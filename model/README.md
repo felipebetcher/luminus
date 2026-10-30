@@ -82,8 +82,8 @@ read again against its extern and the file is written again with
 | `machine.lus` | 32 | 3 | | 29 | 29 | | |
 | `floats.lus` | 18 | 2 | | 16 | 16 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| `system.lus` | 25 | | | 25 | | | 25 |
-| all | 250 | 48 | 1 | 201 | 176 | | 25 |
+| `system.lus` | 26 | | | 26 | | | 26 |
+| all | 251 | 48 | 1 | 202 | 176 | | 26 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -639,8 +639,8 @@ of the buffer and none past them; `write` and `send` load the cells they
 send; `fstat`, `clock_gettime`, `accept` and `getsockname` take an empty
 cell and, where they succeed, have stored a whole value of its type there,
 every byte of it, and load nothing else, and where they fail they may
-store nothing; `nanosleep` and `poll` store some value of the type of the
-cell they are given and load nothing else; `accept4` does what `accept`
+store nothing; `nanosleep`, `getsockopt` and `poll` store some value of the type of
+the cell they are given and load nothing else; `accept4` does what `accept`
 does; `clock_nanosleep` is given `TIMER_ABSTIME` and a null rest, so it
 loads the time it is given and stores nothing; `open`, `getenv`, `connect`, `bind` and `setsockopt` load
 the string or the record they are given; `getenv` gives a string that is
@@ -657,7 +657,7 @@ cell.
 | `system.open`, `getenv`, `connect`, `bind`, `setsockopt` | call to C | | | none |
 | `system.read`, `recv` | call to C | | | none |
 | `system.write`, `send` | call to C | | | none |
-| `fstat`, `clock_gettime`, `nanosleep`, `clock_nanosleep`, `accept`, `accept4`, `getsockname`, `poll` | call to C | | | none |
+| `fstat`, `clock_gettime`, `nanosleep`, `clock_nanosleep`, `accept`, `accept4`, `getsockname`, `getsockopt`, `poll` | call to C | | | none |
 
 ### `driver.lus`
 

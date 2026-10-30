@@ -102,7 +102,11 @@
     (field_pat
       (name Instant))
     (field_pat
-      (name never)))
+      (name never))
+    (field_pat
+      (name Endpoint))
+    (field_pat
+      (name Interest)))
   (path
     (name std)
     system))
@@ -818,6 +822,47 @@
                 (name file))
               (arg
                 (ctor NonBlocking)))))))
+    (ctor_decl (pub) Connect
+      (fields
+        (binder file
+          (type
+            (name Descriptor)))
+        (binder open
+          (type
+            (call
+              (name Open)
+              (arg
+                (name file))
+              (arg
+                (ctor NonBlocking)))))
+        (binder to
+          (type
+            (name Endpoint)))))
+    (ctor_decl (pub) Ready
+      (fields
+        (binder file
+          (type
+            (name Descriptor)))
+        (binder waits
+          (type
+            (name Waits)))
+        (binder open
+          (type
+            (call
+              (name Open)
+              (arg
+                (name file))
+              (arg
+                (name waits)))))
+        (binder free
+          (type
+            (call
+              (name Free)
+              (arg
+                (name waits)))))
+        (binder interest
+          (type
+            (name Interest)))))
     (ctor_decl (pub) Notify
       (fields
         (binder ev
@@ -1474,6 +1519,131 @@
                     (name given))))
               (arg
                 (name bound)))))))
+    (ctor_decl (pub) Connect
+      (fields
+        (binder file
+          (type
+            (mark 0
+              (name Descriptor))))
+        (binder given
+          (type
+            (mark 0
+              (call
+                (name Open)
+                (arg
+                  (name file))
+                (arg
+                  (ctor NonBlocking))))))
+        (binder to
+          (type
+            (mark 0
+              (name Endpoint))))
+        (binder bound
+          (type
+            (mark 0
+              (name Bound))))
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Stopped)))))
+        (binder open
+          (type
+            (call
+              (name Open)
+              (arg
+                (name file))
+              (arg
+                (ctor NonBlocking))))))
+      (type
+        (call
+          (self_type)
+          (arg
+            (call
+              (ctor Request)
+              (arg op
+                (call
+                  (ctor Connect)
+                  (arg
+                    (name file))
+                  (arg
+                    (name to))
+                  (arg open
+                    (name given))))
+              (arg
+                (name bound)))))))
+    (ctor_decl (pub) Ready
+      (fields
+        (binder file
+          (type
+            (mark 0
+              (name Descriptor))))
+        (binder waits
+          (type
+            (name Waits)))
+        (binder given
+          (type
+            (mark 0
+              (call
+                (name Open)
+                (arg
+                  (name file))
+                (arg
+                  (name waits))))))
+        (binder free
+          (type
+            (call
+              (name Free)
+              (arg
+                (name waits)))))
+        (binder interest
+          (type
+            (mark 0
+              (name Interest))))
+        (binder bound
+          (type
+            (mark 0
+              (name Bound))))
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Stopped)))))
+        (binder open
+          (type
+            (call
+              (name Open)
+              (arg
+                (name file))
+              (arg
+                (name waits))))))
+      (type
+        (call
+          (self_type)
+          (arg
+            (call
+              (ctor Request)
+              (arg op
+                (call
+                  (ctor Ready)
+                  (arg
+                    (name file))
+                  (arg
+                    (name interest))
+                  (arg waits
+                    (name waits))
+                  (arg open
+                    (name given))
+                  (arg free
+                    (name free))))
+              (arg
+                (name bound)))))))
     (ctor_decl (pub) Notify
       (fields
         (binder ev
@@ -1851,6 +2021,208 @@
                   (ctor Yield))
                 (arg bound
                   (name no_bound))))
+            (arg same
+              (ctor Refl))))))))
+(def (pub) accept
+  (function
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file))
+          (arg
+            (ctor NonBlocking)))))
+    (binder bound
+      (type
+        (name Bound)))
+    (result
+      (tuple_type
+        (binder want
+          (type
+            (name Request)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name want))
+              (arg
+                (call
+                  (ctor Request)
+                  (arg op
+                    (call
+                      (ctor Accept)
+                      (arg
+                        (name file))
+                      (arg open
+                        (name open))))
+                  (arg
+                    (name bound)))))))))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg want
+              (call
+                (ctor Request)
+                (arg op
+                  (call
+                    (ctor Accept)
+                    (arg
+                      (name file))
+                    (arg open
+                      (name open))))
+                (arg
+                  (name bound))))
+            (arg same
+              (ctor Refl))))))))
+(def (pub) connect
+  (function
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file))
+          (arg
+            (ctor NonBlocking)))))
+    (binder to
+      (type
+        (name Endpoint)))
+    (binder bound
+      (type
+        (name Bound)))
+    (result
+      (tuple_type
+        (binder want
+          (type
+            (name Request)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name want))
+              (arg
+                (call
+                  (ctor Request)
+                  (arg op
+                    (call
+                      (ctor Connect)
+                      (arg
+                        (name file))
+                      (arg
+                        (name to))
+                      (arg open
+                        (name open))))
+                  (arg
+                    (name bound)))))))))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg want
+              (call
+                (ctor Request)
+                (arg op
+                  (call
+                    (ctor Connect)
+                    (arg
+                      (name file))
+                    (arg
+                      (name to))
+                    (arg open
+                      (name open))))
+                (arg
+                  (name bound))))
+            (arg same
+              (ctor Refl))))))))
+(def (pub) ready
+  (function
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder waits
+      (type
+        (name Waits)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file))
+          (arg
+            (name waits)))))
+    (binder free
+      (type
+        (call
+          (name Free)
+          (arg
+            (name waits)))))
+    (binder interest
+      (type
+        (name Interest)))
+    (binder bound
+      (type
+        (name Bound)))
+    (result
+      (tuple_type
+        (binder want
+          (type
+            (name Request)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name want))
+              (arg
+                (call
+                  (ctor Request)
+                  (arg op
+                    (call
+                      (ctor Ready)
+                      (arg
+                        (name file))
+                      (arg
+                        (name interest))
+                      (arg waits
+                        (name waits))
+                      (arg open
+                        (name open))
+                      (arg free
+                        (name free))))
+                  (arg
+                    (name bound)))))))))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg want
+              (call
+                (ctor Request)
+                (arg op
+                  (call
+                    (ctor Ready)
+                    (arg
+                      (name file))
+                    (arg
+                      (name interest))
+                    (arg waits
+                      (name waits))
+                    (arg open
+                      (name open))
+                    (arg free
+                      (name free))))
+                (arg
+                  (name bound))))
             (arg same
               (ctor Refl))))))))
 (def (pub) Step
@@ -4003,7 +4375,7 @@
           (let
             (ctor Refl)
             (name is)))))))
-(def ready
+(def wait_ready
   (function
     (binder done
       (type
@@ -4280,7 +4652,7 @@
                     (field_pat result
                       (name found)))
                   (call
-                    (name ready)
+                    (name wait_ready)
                     (arg
                       (name file))
                     (arg interest
@@ -4471,7 +4843,7 @@
                     (field_pat result
                       (name found)))
                   (call
-                    (name ready)
+                    (name wait_ready)
                     (arg
                       (name file))
                     (arg interest
@@ -4633,7 +5005,7 @@
                     (field_pat result
                       (name found)))
                   (call
-                    (name ready)
+                    (name wait_ready)
                     (arg
                       (name file))
                     (arg interest
@@ -4696,6 +5068,203 @@
                                 (name failed)
                                 (arg got
                                   (name result))))))))))))
+            (branch
+              (ctor Connect
+                (fields
+                  (field_pat
+                    (name file))
+                  (field_pat
+                    (name to))))
+              (block
+                (let
+                  (tuple
+                    (field_pat result
+                      (name begun)))
+                  (call
+                    (path
+                      (name system)
+                      begin_connect)
+                    (arg
+                      (name file))
+                    (arg
+                      (name to))))
+                (let
+                  (ctor Ok
+                    (fields
+                      (field_pat value
+                        (name how))))
+                  (name begun)
+                  (else
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat
+                            (name reason))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Ok)
+                            (arg value
+                              (tuple
+                                (arg reply
+                                  (call
+                                    (ctor Connect)
+                                    (arg result
+                                      (call
+                                        (ctor Error)
+                                        (arg reason
+                                          (call
+                                            (ctor Failed)
+                                            (arg error
+                                              (name reason))))))))))))))))
+                (let
+                  (ctor InProgress)
+                  (name how)
+                  (else
+                    (branch
+                      (ctor Connected)
+                      (block
+                        (tail
+                          (call
+                            (ctor Ok)
+                            (arg value
+                              (tuple
+                                (arg reply
+                                  (call
+                                    (ctor Connect)
+                                    (arg result
+                                      (call
+                                        (ctor Ok)
+                                        (arg value
+                                          (ctor Unit))))))))))))))
+                (let
+                  (tuple
+                    (field_pat result
+                      (name found)))
+                  (call
+                    (name wait_ready)
+                    (arg
+                      (name file))
+                    (arg interest
+                      (ctor Writable))
+                    (arg until
+                      (path
+                        (name bound)
+                        until))
+                    (arg waits
+                      (ctor NonBlocking))))
+                (let
+                  (ctor Ok)
+                  (name found)
+                  (else
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat reason
+                            (name why))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Ok)
+                            (arg value
+                              (tuple
+                                (arg reply
+                                  (call
+                                    (ctor Connect)
+                                    (arg result
+                                      (call
+                                        (ctor Error)
+                                        (arg reason
+                                          (name why))))))))))))))
+                (let
+                  (tuple
+                    (field_pat result
+                      (name made)))
+                  (call
+                    (path
+                      (name system)
+                      pending_error)
+                    (arg
+                      (name file))
+                    (arg waits
+                      (ctor NonBlocking))))
+                (tail
+                  (match
+                    (name made)
+                    (branch
+                      (ctor Ok)
+                      (block
+                        (tail
+                          (call
+                            (ctor Ok)
+                            (arg value
+                              (tuple
+                                (arg reply
+                                  (call
+                                    (ctor Connect)
+                                    (arg result
+                                      (call
+                                        (ctor Ok)
+                                        (arg value
+                                          (ctor Unit))))))))))))
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat
+                            (name reason))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Ok)
+                            (arg value
+                              (tuple
+                                (arg reply
+                                  (call
+                                    (ctor Connect)
+                                    (arg result
+                                      (call
+                                        (ctor Error)
+                                        (arg reason
+                                          (call
+                                            (ctor Failed)
+                                            (arg error
+                                              (name reason))))))))))))))))))
+            (branch
+              (ctor Ready
+                (fields
+                  (field_pat
+                    (name file))
+                  (field_pat
+                    (name interest))
+                  (field_pat waits
+                    (name waits))))
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name result)))
+                  (call
+                    (name wait_ready)
+                    (arg
+                      (name file))
+                    (arg
+                      (name interest))
+                    (arg until
+                      (path
+                        (name bound)
+                        until))
+                    (arg waits
+                      (name waits))))
+                (tail
+                  (call
+                    (ctor Ok)
+                    (arg value
+                      (tuple
+                        (arg reply
+                          (call
+                            (ctor Ready)
+                            (arg
+                              (name result))))))))))
             (branch
               (ctor Notify
                 (fields

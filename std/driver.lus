@@ -21,7 +21,7 @@ invariant = std.invariant;
 ghost = std.ghost;
 (View, In, At) = std.atomic;
 atomic = std.atomic;
-(Descriptor, Waits, Open, May, Accepted, Came, Wrote, Stopped, Instant, never) = std.system;
+(Descriptor, Waits, Open, May, Accepted, Came, Wrote, Stopped, Instant, never, Endpoint, Interest) = std.system;
 system = std.system;
 
 // ---- Bells -----------------------------------------------------------------
@@ -171,6 +171,8 @@ pub Op = type {
         full: Filled(cells),
     ),
     pub Accept(file: Descriptor, open: Open(file, .NonBlocking)),
+    pub Connect(file: Descriptor, open: Open(file, .NonBlocking), to: Endpoint),
+    pub Ready(file: Descriptor, waits: Waits, open: Open(file, waits), free: Free(waits), interest: Interest),
     pub Notify(ev: Ref(Bell), listen: Listen(ev)),
     pub Sleep,
     pub Yield,
@@ -266,6 +268,18 @@ pub Reply = type (want: Request) {
     )),
     pub Accept(file: 0 Descriptor, given: 0 Open(file, .NonBlocking), bound: 0 Bound, result: Result(Accepted(.NonBlocking), Stopped), open: Open(file, .NonBlocking))
         : Self(.Request(op = .Accept(file, open = given), bound)),
+    pub Connect(file: 0 Descriptor, given: 0 Open(file, .NonBlocking), to: 0 Endpoint, bound: 0 Bound, result: Result(Unit, Stopped), open: Open(file, .NonBlocking))
+        : Self(.Request(op = .Connect(file, to, open = given), bound)),
+    pub Ready(
+        file: 0 Descriptor,
+        waits: Waits,
+        given: 0 Open(file, waits),
+        free: Free(waits),
+        interest: 0 Interest,
+        bound: 0 Bound,
+        result: Result(Unit, Stopped),
+        open: Open(file, waits),
+    ): Self(.Request(op = .Ready(file, interest, waits = waits, open = given, free = free), bound)),
     pub Notify(ev: 0 Ref(Bell), given: 0 Listen(ev), bound: 0 Bound, result: Result(Rung(ev), Stopped), listen: Listen(ev))
         : Self(.Request(op = .Notify(ev, listen = given), bound)),
     pub Sleep(bound: 0 Bound, result: Result(Unit, Stopped)): Self(.Request(op = .Sleep, bound)),
@@ -299,6 +313,28 @@ pub sleep_until = function (until: Instant)
 
 pub yield_now = function () -> (want: Request, same: Eq(want, .Request(op = .Yield, bound = no_bound))) {
     (want = .Request(op = .Yield, bound = no_bound), same = .Refl)
+};
+
+// A connection on the listening socket `file`, at `.NonBlocking`, so that it
+// is the descriptor of the next request.
+pub accept = function (file: Descriptor, open: Open(file, .NonBlocking), bound: Bound)
+    -> (want: Request, same: Eq(want, .Request(op = .Accept(file, open = open), bound))) {
+    (want = .Request(op = .Accept(file, open = open), bound), same = .Refl)
+};
+
+// A connection of the socket `file` to `to`: `.Ok` once the peer answered.
+// The socket is one of `system.socket_tcp` at `.NonBlocking`.
+pub connect = function (file: Descriptor, open: Open(file, .NonBlocking), to: Endpoint, bound: Bound)
+    -> (want: Request, same: Eq(want, .Request(op = .Connect(file, to, open = open), bound))) {
+    (want = .Request(op = .Connect(file, to, open = open), bound), same = .Refl)
+};
+
+// The wait until `file` is ready for `interest`, with no call made: the
+// program makes the call, and it says what happened, since a descriptor
+// whose peer closed or that failed is ready too (lang.md 4.11).
+pub ready = function (file: Descriptor, waits: Waits, open: Open(file, waits), free: Free(waits), interest: Interest, bound: Bound)
+    -> (want: Request, same: Eq(want, .Request(op = .Ready(file, interest, waits = waits, open = open, free = free), bound))) {
+    (want = .Request(op = .Ready(file, interest, waits = waits, open = open, free = free), bound), same = .Refl)
 };
 
 // ---- Steps -----------------------------------------------------------------
@@ -623,7 +659,7 @@ ended_at = tracked function (F: 0 Machine, args: 0 F.Args, at: 0 Ref(TaskCell(F,
 // Waits until `file` is ready for `interest`, or until the monotonic clock
 // reads `until`: a request on a descriptor that reaches its deadline ends
 // `.TimedOut` (lang.md 4.11).
-ready = function (
+wait_ready = function (
     done: List(Event),
     host: Host(done),
     file: Descriptor,
@@ -664,7 +700,7 @@ pub perform = function (
     .Request(op, bound) = want;
     match op {
         .Read(file, buffer, size, waits = waits, free = free) {
-            (result = found) = ready(file, interest = .Readable, until = bound.until, waits = waits);
+            (result = found) = wait_ready(file, interest = .Readable, until = bound.until, waits = waits);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .ReadStopped(why))) } };
             (may = clear) = unblocked(waits = waits, free = free);
             (result, may = back, fresh = fresh) = system.read_bytes(file, buffer, size, waits = waits, may = clear);
@@ -680,7 +716,7 @@ pub perform = function (
             reblocked(waits = waits, free = free, may = back);
             .Error(reason = error) = first else { .Ok(value) { .Ok(value = (reply = .Write(result = .Ok(value)))) } };
             .WouldBlock = error else { _ { .Ok(value = (reply = .Write(result = .Error(reason = .Failed(error))))) } };
-            (result = found) = ready(file, interest = .Writable, until = bound.until, waits = waits);
+            (result = found) = wait_ready(file, interest = .Writable, until = bound.until, waits = waits);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Write(result = .Error(reason = why)))) } };
             (may = again) = unblocked(waits = waits, free = free);
             (result, may = after) = system.write_bytes(file, buffer, count, waits = waits, may = again);
@@ -691,10 +727,26 @@ pub perform = function (
             (result = first) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
             .Error(reason = error) = first else { .Ok(value) { .Ok(value = (reply = .Accept(result = .Ok(value)))) } };
             .WouldBlock = error else { _ { .Ok(value = (reply = .Accept(result = .Error(reason = .Failed(error))))) } };
-            (result = found) = ready(file, interest = .Readable, until = bound.until, waits = .NonBlocking);
+            (result = found) = wait_ready(file, interest = .Readable, until = bound.until, waits = .NonBlocking);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Accept(result = .Error(reason = why)))) } };
             (result) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
             .Ok(value = (reply = .Accept(result = failed(got = result))))
+        }
+        .Connect(file, to) {
+            (result = begun) = system.begin_connect(file, to);
+            .Ok(value = how) = begun else { .Error(reason) { .Ok(value = (reply = .Connect(result = .Error(reason = .Failed(error = reason))))) } };
+            .InProgress = how else { .Connected { .Ok(value = (reply = .Connect(result = .Ok(value = .Unit)))) } };
+            (result = found) = wait_ready(file, interest = .Writable, until = bound.until, waits = .NonBlocking);
+            .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Connect(result = .Error(reason = why)))) } };
+            (result = made) = system.pending_error(file, waits = .NonBlocking);
+            match made {
+                .Ok { .Ok(value = (reply = .Connect(result = .Ok(value = .Unit)))) }
+                .Error(reason) { .Ok(value = (reply = .Connect(result = .Error(reason = .Failed(error = reason))))) }
+            }
+        }
+        .Ready(file, interest, waits = waits) {
+            (result) = wait_ready(file, interest, until = bound.until, waits = waits);
+            .Ok(value = (reply = .Ready(result)))
         }
         .Notify(ev) {
             (listen = heard, rung = rang) = wait_bell(ev);

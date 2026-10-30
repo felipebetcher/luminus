@@ -1120,6 +1120,21 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// `(field = name, ...)` with every label written, as a token field is
+    /// bound: a bare name never fills one (`lang.md` 2.13).
+    fn pat_tuple_labelled(&mut self, names: &[Symbol]) -> PatId {
+        let list: Vec<FieldPat> = names
+            .iter()
+            .map(|name| FieldPat {
+                is_pub: false,
+                name: Some(Ident::new(*name, self.span)),
+                pat: self.pat_name(*name),
+            })
+            .collect();
+        let fields = self.out.add_field_pats(&list);
+        self.out.add_pat(Pat::Tuple(fields), self.span)
+    }
+
     /// `(field = pattern, ...)`, or `(pattern, ...)` by position.
     fn pat_tuple(&mut self, fields: &[(Option<Symbol>, PatId)]) -> PatId {
         let list: Vec<FieldPat> = fields
@@ -2679,6 +2694,19 @@ struct Lowering<'g, 'a, 'c, 's> {
     frame_cells: Vec<FrameCell>,
     /// The statement of the source that binds each, by `k`.
     frame_stmts: BTreeMap<StmtId, usize>,
+    /// Whether the types of the frame name the parameters the state keeps
+    /// as the arguments they equal: where the type of a cell in the frame
+    /// names a parameter, the parts over the arguments state facts of the
+    /// cell and of the state in one name (`lang.md` 4.11). Elsewhere a type
+    /// of a state names the fields, so that `Filled` of a state whose
+    /// fields' types name a parameter is decided by the layout, which no
+    /// variable of the arguments may leave open (`lang.md` 5).
+    by_args: bool,
+    /// Of each loop written again where a stop resumes, by its label, the
+    /// token states the turn gave away before the stop: `from#` hands them
+    /// on from a `self` to the next turn, as the loop has nothing to start
+    /// them from.
+    moved: BTreeMap<Symbol, Vec<Symbol>>,
 }
 
 /// A local with an address whose scope holds an `await`: its cell is a
@@ -2899,6 +2927,10 @@ fn build_parts<'s>(
     let mut tree = Gen::new(src, interner, src.expr_span(root), fallback);
     let name_text = item_name(ctx, function);
     let (keys, data_params) = all_params.split_at(key_count);
+    let by_args = frame_cells.iter().any(|cell| {
+        free_levels(ctx.cx(), cell.ty, cell.depth)
+            .is_ok_and(|named| named.iter().any(|level| *level as usize >= key_count))
+    });
     let mut lowering = Lowering {
         tree: &mut tree,
         ctx,
@@ -2927,8 +2959,10 @@ fn build_parts<'s>(
         got: None,
         child_args: None,
         slots,
+        by_args,
         frame_cells,
         frame_stmts,
+        moved: BTreeMap::new(),
     };
     let defs = lowering.parts(&name_text, &data, body, result)?;
     let (tree, cores) = tree.finish(&[]);
@@ -3281,6 +3315,35 @@ fn zonk_seen(ctx: &mut Ctx, seen: Seen) -> Elab<Seen> {
 }
 
 /// The levels of the plain function a term names, under `depth` binders.
+/// The levels below `depth` a term names, as [`free_levels`], but for the
+/// proof in a `Sized`: the list it sizes is read, and its length proof is
+/// not.
+fn levels_held(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreError> {
+    let mut found = BTreeSet::new();
+    let mut todo = vec![(term, 0u32)];
+    while let Some((term, inside)) = todo.pop() {
+        let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+        if let Term::Var(Ix(ix)) = node {
+            if ix >= inside
+                && let Some(level) = depth.checked_sub((ix - inside).saturating_add(1))
+            {
+                found.insert(level);
+            }
+            continue;
+        }
+        if let Term::Form(form) = node
+            && let Some(lus_core::term::Form::Sized(list, _)) = cx.store().form(form)
+        {
+            todo.push((list, inside));
+            continue;
+        }
+        for child in children(cx.store(), cx.signature(), node)? {
+            todo.push((child.term, inside.saturating_add(child.binders)));
+        }
+    }
+    Ok(found)
+}
+
 fn free_levels(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreError> {
     let mut found = BTreeSet::new();
     let mut todo = vec![(term, 0u32)];
@@ -3490,8 +3553,8 @@ impl Lowering<'_, '_, '_, '_> {
     /// `.Refl = held#.f#i;` for each parameter kept equal to its argument,
     /// in the order of the parameters.
     fn held_refls(&mut self, values: &[Option<Symbol>], out: &mut Vec<StmtId>) {
-        for index in self.equated_in(values) {
-            out.push(self.held_refl(&format!("f#{}", EQS + index)));
+        for name in self.held_names(values) {
+            out.push(self.held_refl(&name));
         }
     }
 
@@ -3589,21 +3652,53 @@ impl Lowering<'_, '_, '_, '_> {
             && let Some(frame) = rest.get(at)
             && let Some((looped, within)) = frame.looped
         {
-            let (head, from) = match within {
-                Within::Inside(_, from) => (self.tree.expr(Expr::SelfFn), from),
-                Within::Around(label, from) => (self.tree.expr(Expr::Name(label)), from),
+            let (head, from, label) = match within {
+                Within::Inside(label, from) => (self.tree.expr(Expr::SelfFn), from, label),
+                Within::Around(label, from) => (self.tree.expr(Expr::Name(label)), from, label),
+            };
+            let moved = match from {
+                true => self.moved.get(&label.sym).cloned().unwrap_or_default(),
+                false => Vec::new(),
             };
             let mut list: Vec<Arg> = self.tree.src.args(args).to_vec();
             let mut copied = Vec::with_capacity(list.len() + 1);
+            let mut carried = Vec::new();
             for arg in list.drain(..) {
+                let value = self.copy_expr(arg.value)?;
+                if let Some(name) = arg.name
+                    && moved.contains(&name.sym)
+                {
+                    carried.push(Arg {
+                        name: Some(name),
+                        value,
+                    });
+                    continue;
+                }
                 copied.push(Arg {
                     name: arg.name,
-                    value: self.copy_expr(arg.value)?,
+                    value,
                 });
             }
             if from {
-                let none = self.tree.ctor("None");
-                copied.push(self.tree.arg(Some(FROM), none));
+                // `from#` runs, and a call writes what runs before what is
+                // erased and before a token (`lang.md` 2.3): it goes before
+                // the first state written by name that is either.
+                let at = copied
+                    .iter()
+                    .position(|arg| arg.name.is_some_and(|name| self.not_run(name.sym)))
+                    .unwrap_or(copied.len());
+                let value = match moved.is_empty() {
+                    true => self.tree.ctor("None"),
+                    false => {
+                        // The states the turn gave away, as `self` gives
+                        // them; one it leaves to be found is found here.
+                        let tuple = self.tree.tuple(&carried);
+                        let error = self.tree.ctor("Error");
+                        let arg = self.tree.arg(Some("reason"), tuple);
+                        self.tree.call(error, &[arg])
+                    }
+                };
+                copied.insert(at, self.tree.arg(Some(FROM), value));
             }
             // What each cell in the frame holds at the next turn.
             for k in self.frame_cells_live_at(looped) {
@@ -3657,6 +3752,19 @@ impl Lowering<'_, '_, '_, '_> {
                         first_await(self.tree.src, lus_syntax::ast::NodeId::Expr(id)).unwrap_or(id),
                     )),
                 }
+            }
+            // A `match` with no `await` whose branches start a loop written
+            // again: each `self` there hands on `from#`, so each branch is
+            // lowered as a tail, as one with an `await` is.
+            Some(Val::Source(id))
+                if rest.iter().any(|frame| frame.looped.is_some())
+                    && let Expr::Match {
+                        scrutinee,
+                        branches,
+                    } = *self.tree.src.expr(id)
+                    && calls_a_loop(self.tree.src, id) =>
+            {
+                self.cut_match(scrutinee, branches, rest)
             }
             _ => self.flow(tail, rest, out),
         }
@@ -3777,6 +3885,21 @@ impl Lowering<'_, '_, '_, '_> {
             cut.push((pat, body));
         }
         Ok(self.tree.matching(scrutinee, &cut))
+    }
+
+    /// Whether the local a `self` names by `sym` is erased or a token where
+    /// the `await`s of the body saw it, and never a value that runs.
+    fn not_run(&self, sym: Symbol) -> bool {
+        let mut found = false;
+        for seen in self.seen.values() {
+            for local in seen.locals.values().filter(|local| local.sym == Some(sym)) {
+                if !(local.token || local.zero || local.held == Held::Erased) {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
     }
 
     /// The frame of the loop a call in tail position starts again, and its
@@ -3974,6 +4097,27 @@ fn first_await(src: &Ast, node: lus_syntax::ast::NodeId) -> Option<ExprId> {
         todo.extend(kids);
     }
     None
+}
+
+/// Whether a node calls `self` of the loop around it: a function or a loop
+/// written inside has `self`s of its own.
+fn calls_a_loop(src: &Ast, node: ExprId) -> bool {
+    let mut todo = vec![lus_syntax::ast::NodeId::Expr(node)];
+    while let Some(node) = todo.pop() {
+        if let lus_syntax::ast::NodeId::Expr(id) = node
+            && let Expr::Call { head, .. } = *src.expr(id)
+            && matches!(src.expr(head), Expr::SelfFn)
+        {
+            return true;
+        }
+        if let lus_syntax::ast::NodeId::Expr(id) = node
+            && matches!(src.expr(id), Expr::Function(_) | Expr::Loop(_))
+        {
+            continue;
+        }
+        todo.extend(src.children(node));
+    }
+    false
 }
 
 /// How a statement holds an `await`.
@@ -4255,9 +4399,9 @@ impl Lowering<'_, '_, '_, '_> {
         };
         // Each parameter kept equal to the argument it is.
         let mut entries: Vec<Arg> = Vec::new();
-        for index in self.equated_in(&self.param_fields(stop)) {
+        for name in self.held_names(&self.param_fields(stop)) {
             let value = self.tree.ctor("Refl");
-            entries.push(self.tree.arg(Some(&format!("f#{}", EQS + index)), value));
+            entries.push(self.tree.arg(Some(&name), value));
         }
 
         let held_value = if entries.is_empty() {
@@ -4402,6 +4546,11 @@ impl Lowering<'_, '_, '_, '_> {
         let tail = match loops.len() {
             0 => self.resumed_turn(at, &stop, &cont, &mut out)?,
             count => {
+                // The loops written again type their states by the
+                // parameters, as the code before the stop did: the kept
+                // ones are the arguments before the loops start.
+                let kept = self.param_fields(&stop);
+                self.held_refls(&kept, &mut out);
                 let labels = self.resumed_labels(&cont, &loops)?;
                 let mut resumed = Resumed {
                     stop: &stop,
@@ -4570,6 +4719,26 @@ impl Lowering<'_, '_, '_, '_> {
         }
         let mut copied = Vec::with_capacity(states.len() + 4);
         let mut equations: Vec<(Symbol, ExprId, ExprId)> = Vec::new();
+        // The token states the turn gave away before the stop, to a request
+        // or a call: nothing holds them where the loop is written again, and
+        // the `self` that ends the turn gives them back (`lang.md` 2.5).
+        let mut moved: Vec<(Symbol, ExprId)> = Vec::new();
+        // The proofs among them, the type the loop declares and the field
+        // that keeps each: `from#` gives the first turn each at that type.
+        let mut proofs: Vec<(Symbol, ExprId, Symbol)> = Vec::new();
+        // What the types of the states name: a state of class `0` one of them
+        // names is a value they are at, no proof, and stays a state.
+        let mut typed_by = Free {
+            src: self.tree.src,
+            bound: Vec::new(),
+            out: BTreeSet::new(),
+        };
+        for state in &states {
+            if let Some(ty) = state.ty {
+                typed_by.expr(ty);
+            }
+        }
+        let typed_by = typed_by.out;
         for state in &states {
             let given = is_given(self.tree, state.name.sym);
             if given || restarts.contains(&state.name.sym) {
@@ -4594,12 +4763,27 @@ impl Lowering<'_, '_, '_, '_> {
                 });
                 continue;
             }
-            let Some(field) = resumed
+            let field = resumed
                 .stop
                 .fields
                 .iter()
-                .find(|field| field.user == Some(state.name.sym))
-            else {
+                .find(|field| field.user == Some(state.name.sym));
+            let token = resumed.stop.seen.locals.values().any(|local| {
+                local.sym == Some(state.name.sym) && (local.token || local.held == Held::Token)
+            });
+            if token && !field.is_some_and(|field| matches!(field.how, How::Kept(Held::Token))) {
+                let Some(ty) = state.ty else {
+                    return Err(never(
+                        self.ctx,
+                        looped,
+                        "a token state of a loop around an `await` whose type is not written",
+                    ));
+                };
+                let ty = self.copy_expr(ty)?;
+                moved.push((state.name.sym, ty));
+                continue;
+            }
+            let Some(field) = field else {
                 return Err(never(
                     self.ctx,
                     looped,
@@ -4611,6 +4795,24 @@ impl Lowering<'_, '_, '_, '_> {
                 .get(&field.level)
                 .copied()
                 .ok_or(CoreError::BadId)?;
+            // A proof is handed on as a token is: its type may name the
+            // states before it, which start from fields of their own, and the
+            // first turn binds it from its field (`lang.md` 2.14).
+            if let Some(written) = state.ty
+                && self.zero_field(resumed.stop, field)
+                && !typed_by.contains(&state.name.sym)
+            {
+                let ty = self.copy_expr(written)?;
+                moved.push((state.name.sym, ty));
+                let ty = self.copy_expr(written)?;
+                let from = resumed
+                    .binders
+                    .get(&field.level)
+                    .copied()
+                    .ok_or(CoreError::BadId)?;
+                proofs.push((state.name.sym, ty, from));
+                continue;
+            }
             copied.push(LoopState {
                 name: state.name,
                 ty: match state.ty {
@@ -4622,8 +4824,11 @@ impl Lowering<'_, '_, '_, '_> {
             resumed.binders.insert(field.level, state.name.sym);
             // A value the program holds many times, or erased, is equal to
             // what it starts from; a token or a value used once has no
-            // equation.
-            if matches!(field.how, How::Kept(Held::Many) | How::Erased) {
+            // equation, nor has a proof, which says no more than its type,
+            // and whose type may name the states before it.
+            if matches!(field.how, How::Kept(Held::Many) | How::Erased)
+                && !self.zero_field(resumed.stop, field)
+            {
                 let label = self.tree.sym(&format!("e#{}", equations.len()));
                 let head = self.tree.name("Eq");
                 let state_name = self.tree.name_of(state.name.sym);
@@ -4662,6 +4867,11 @@ impl Lowering<'_, '_, '_, '_> {
             entries.push((field.field, ty, value));
             once.push(field.level);
         }
+        let carried_proofs = proofs.len();
+        for (sym, ty, from) in &proofs {
+            let value = self.tree.name_of(*from);
+            entries.push((*sym, *ty, value));
+        }
         let eqs = equations.len();
         entries.extend(equations);
         // `from#: Option((...)) = .Some(value = (...))`.
@@ -4670,9 +4880,33 @@ impl Lowering<'_, '_, '_, '_> {
             .map(|(label, ty, _)| self.tree.binder_of(*label, *ty))
             .collect();
         let payload = self.tree.tuple_type(&binders);
-        let option = self.tree.name("Option");
-        let arg = self.tree.arg(None, payload);
-        let ty = self.tree.call(option, &[arg]);
+        let carried = !moved.is_empty();
+        // `from#: Result((...), (moved: T, ...)) = .Ok(value = (...))` where
+        // a token state was given away: the first turn is `.Ok`, and each
+        // `self` gives `.Error` of the moved states.
+        let (first_ctor, other_ctor, first_field, other_field) = match carried {
+            true => ("Ok", "Error", "value", "reason"),
+            false => ("Some", "None", "value", "value"),
+        };
+        let ty = match carried {
+            true => {
+                let carry: Vec<Binder> = moved
+                    .iter()
+                    .map(|(sym, ty)| self.tree.binder_of(*sym, *ty))
+                    .collect();
+                let carry = self.tree.tuple_type(&carry);
+                let result = self.tree.name("Result");
+                let list = [self.tree.arg(None, payload), self.tree.arg(None, carry)];
+                self.tree.call(result, &list)
+            }
+            false => {
+                let option = self.tree.name("Option");
+                let arg = self.tree.arg(None, payload);
+                self.tree.call(option, &[arg])
+            }
+        };
+        self.moved
+            .insert(label.sym, moved.iter().map(|(sym, _)| *sym).collect());
         let values: Vec<Arg> = entries
             .iter()
             .map(|(label, _, value)| Arg {
@@ -4681,11 +4915,11 @@ impl Lowering<'_, '_, '_, '_> {
             })
             .collect();
         let tuple = self.tree.tuple(&values);
-        let some = self.tree.ctor("Some");
-        let arg = self.tree.arg(Some("value"), tuple);
+        let some = self.tree.ctor(first_ctor);
+        let arg = self.tree.arg(Some(first_field), tuple);
         let start = self.tree.call(some, &[arg]);
         // `kids#` reads `from#`, so it comes after it.
-        let mut written = self.written_states(true);
+        let mut written = self.written_states(true, carried);
         let kids = (written.len() > 2).then(|| written.remove(2));
         copied.extend(written);
         copied.push(LoopState {
@@ -4712,12 +4946,19 @@ impl Lowering<'_, '_, '_, '_> {
             names.push(name);
         }
         let tuple = self.tree.pat_tuple(&pats);
-        let value_sym = self.tree.sym("value");
-        let some = self.tree.pat_ctor("Some", &[(value_sym, tuple)]);
+        let value_sym = self.tree.sym(first_field);
+        let some = self.tree.pat_ctor(first_ctor, &[(value_sym, tuple)]);
         let mut first = Vec::new();
         for name in names.iter().skip(names.len() - eqs) {
             let text = self.text(*name).to_string();
             first.push(self.refl(&text));
+        }
+        // Each proof `from#` gave, by the name of its state.
+        let start = names.len() - eqs - carried_proofs;
+        for ((sym, _, _), name) in proofs.iter().zip(names.iter().skip(start)) {
+            let pat = self.tree.pat_name(*sym);
+            let value = self.tree.name_of(*name);
+            first.push(self.tree.let_stmt(pat, None, value, None));
         }
         resumed.got = names.first().copied().ok_or(CoreError::BadId)?;
         for (level, name) in once.iter().zip(names.iter().skip(1)) {
@@ -4810,7 +5051,15 @@ impl Lowering<'_, '_, '_, '_> {
         let mut body = Vec::new();
         let value = self.lower(&stmts, tail.map(Val::Source), &Rc::new(frames), &mut body)?;
         let none_body = self.tree.block(&body, Some(value));
-        let none = self.tree.pat_ctor("None", &[]);
+        let none = match carried {
+            true => {
+                let names: Vec<Symbol> = moved.iter().map(|(sym, _)| *sym).collect();
+                let tuple = self.tree.pat_tuple_labelled(&names);
+                let reason = self.tree.sym(other_field);
+                self.tree.pat_ctor(other_ctor, &[(reason, tuple)])
+            }
+            false => self.tree.pat_ctor(other_ctor, &[]),
+        };
         let from = self.tree.name(FROM);
         let dispatch = self
             .tree
@@ -5199,7 +5448,7 @@ impl Lowering<'_, '_, '_, '_> {
                 },
             });
         }
-        copied.extend(self.written_states(false));
+        copied.extend(self.written_states(false, false));
         copied.extend(self.frame_states(looped, false));
         let depth = after.iter().filter(|frame| frame.looped.is_some()).count();
         let label = match data.label {
@@ -5262,7 +5511,7 @@ impl Lowering<'_, '_, '_, '_> {
     ///     .None { std.memory.Access(at#.slots.ref, .Uninit) }
     /// },
     /// ```
-    fn written_states(&mut self, resumed: bool) -> Vec<LoopState> {
+    fn written_states(&mut self, resumed: bool, carried: bool) -> Vec<LoopState> {
         let token = |this: &mut Self, field: &str, content: ExprId| -> ExprId {
             let at = this.tree.name("at#");
             let place = this.tree.field(at, field);
@@ -5306,8 +5555,12 @@ impl Lowering<'_, '_, '_, '_> {
                     let held = self.kids_of(&names, "whole#");
                     let held = self.tree.block(&[], Some(held));
                     let empty = self.tree.block(&[], Some(empty));
-                    let some = self.tree.pat_ctor("Some", &[]);
-                    let none = self.tree.pat_ctor("None", &[]);
+                    let (first, other) = match carried {
+                        true => ("Ok", "Error"),
+                        false => ("Some", "None"),
+                    };
+                    let some = self.tree.pat_ctor(first, &[]);
+                    let none = self.tree.pat_ctor(other, &[]);
                     let from = self.tree.name(FROM);
                     let chosen = self.tree.matching(from, &[(some, held), (none, empty)]);
                     self.tree.block(&[], Some(chosen))
@@ -5456,6 +5709,16 @@ impl Lowering<'_, '_, '_, '_> {
             if excluded(local) || *level < keys {
                 continue;
             }
+            // A token the body used before the stop is not there to keep: in
+            // a loop the code after names a state again where `self` gives it
+            // anew. So is one the future awaited took, which went into the
+            // child's arguments.
+            if local.held == Held::Token
+                && (!seen.unused.iter().any(|(root, _, _)| root == level)
+                    || awaited.contains(level))
+            {
+                continue;
+            }
             let how = match (local.held, self.alias_held(&seen, *level, local)) {
                 // A local with an address whose cell is in the frame stays
                 // there: the state keeps what it holds erased (`lang.md`
@@ -5492,12 +5755,20 @@ impl Lowering<'_, '_, '_, '_> {
                 kept.insert(*level, How::Frame(k));
             }
         }
+        // A token the request names goes into the request where the call
+        // that answers it takes it, after the scope was noted: the reply
+        // gives it back, and the state does not keep it (`lang.md` 4.11).
+        let into_request = match child {
+            Some(_) => BTreeSet::new(),
+            None => self.named_in_value(&seen, want, want_level)?,
+        };
         // The tokens nothing used yet: the code after finds them by type.
         for (root, steps, path) in &seen.unused {
             let Some(local) = seen.locals.get(root) else {
                 continue;
             };
             if excluded(local)
+                || into_request.contains(root)
                 || kept.contains_key(root)
                 || seen.cells.contains(root)
                 || awaited.contains(root)
@@ -6005,6 +6276,9 @@ impl Lowering<'_, '_, '_, '_> {
     fn params_reach(&self) -> Rc<BTreeMap<u32, Reach>> {
         let args = self.tree.sym("args#");
         let mut reach = BTreeMap::new();
+        if !self.by_args {
+            return Rc::new(reach);
+        }
         for (number, (level, sym)) in self.param_levels.iter().zip(&self.params).enumerate() {
             if !self.param_equated(number) {
                 continue;
@@ -6288,6 +6562,31 @@ impl Lowering<'_, '_, '_, '_> {
         let named = level.checked_sub(ix.checked_add(1)?)?;
         let held = seen.locals.get(&named)?.held;
         (held != Held::Erased).then_some(held)
+    }
+
+    /// The locals a value holds, through the transparent bindings it reads:
+    /// as [`Lowering::through_values`], but not the proof that a list given
+    /// for an array is as long as it, which nothing computes on and which
+    /// may name the whole scope.
+    fn named_in_value(&self, seen: &Seen, term: TermId, depth: u32) -> Elab<BTreeSet<u32>> {
+        let mut out = BTreeSet::new();
+        let mut todo = vec![(term, depth)];
+        let mut read = BTreeSet::new();
+        while let Some((term, depth)) = todo.pop() {
+            for level in levels_held(self.ctx.cx(), term, depth)? {
+                match seen.locals.get(&level).and_then(|local| local.value) {
+                    Some(value) => {
+                        if read.insert(level) {
+                            todo.push((value, level));
+                        }
+                    }
+                    None => {
+                        out.insert(level);
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn through_values(&self, seen: &Seen, term: TermId, depth: u32) -> Elab<BTreeSet<u32>> {
@@ -6654,7 +6953,10 @@ impl Lowering<'_, '_, '_, '_> {
         // arguments they equal, as every type of the frame does:
         // `Ref(Array(u64, args#.n))`.
         let all: Vec<Option<Symbol>> = self.params.iter().map(|param| Some(*param)).collect();
-        let equated = self.equated_in(&all);
+        let equated = match self.by_args {
+            true => self.equated_in(&all),
+            false => Vec::new(),
+        };
         let mut copied = Vec::with_capacity(params.len());
         for (at, binder) in params.iter().enumerate() {
             self.tree.through_args = equated
@@ -6756,7 +7058,7 @@ impl Lowering<'_, '_, '_, '_> {
         // so the frame of a function with keys says none (`lang.md` 1.3).
         let mark = (!runs_once && self.keys.is_empty()).then_some(Mark::Many);
         let mut binders = self.key_binders(true)?;
-        if let Some(names) = self.names {
+        if let Some(names) = self.names.filter(|_| self.by_args) {
             binders.push(self.args_binder(&names, true));
         }
         Ok(self.tree.type_def(mark, &binders, &ctors))
@@ -6895,11 +7197,119 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// The numbers of the parameters kept equal to their arguments among
     /// those `values` names a field for.
+    /// The fields of what a state holds that keep the parameters equal to
+    /// the arguments, with the parameters `values` names a field for: one
+    /// equation for each where the frame is typed by the arguments, and
+    /// one of the two tuples elsewhere, typed by the parameters' own
+    /// telescope, which casts no parameter along the ones its type names.
+    fn held_eqs(&mut self, binders: &[Binder], values: &[Option<Symbol>]) -> Elab<Vec<Binder>> {
+        if self.by_args {
+            return Ok(self.args_eqs(values));
+        }
+        if self.equated_in(values).is_empty() {
+            return Ok(Vec::new());
+        }
+        let ty = self.args_eq(binders, values)?;
+        Ok(vec![self.tree.binder(&format!("f#{EQS}"), ty)])
+    }
+
+    /// The names of the fields of [`Lowering::held_eqs`].
+    fn held_names(&self, values: &[Option<Symbol>]) -> Vec<String> {
+        let equated = self.equated_in(values);
+        match (self.by_args, equated.is_empty()) {
+            (_, true) => Vec::new(),
+            (true, false) => equated
+                .iter()
+                .map(|index| format!("f#{}", EQS + index))
+                .collect(),
+            (false, false) => vec![format!("f#{EQS}")],
+        }
+    }
+
     fn equated_in(&self, values: &[Option<Symbol>]) -> Vec<usize> {
         (0..self.params.len())
             .filter(|index| self.param_equated(*index))
             .filter(|index| values.get(*index).is_some_and(Option::is_some))
             .collect()
+    }
+
+    /// `Eq((p = value, ...), (p = args#.p, ...), T = (p: P, ...))`: the
+    /// parameters the state keeps, each the field `values` names, equal to
+    /// the arguments; a token is left out (see [`Lowering::param_equated`]).
+    /// A parameter the state does not keep is not read, and its type may
+    /// name one it keeps, so it is left out too. One equation of the two tuples, typed
+    /// by the parameters' own telescope, casts no parameter along the
+    /// parameters its type names: matched, it gives each field in the order
+    /// of the type (`lang.md` 2.6, 2.13).
+    ///
+    /// Cost: linear in the parameters, with a copy of each type.
+    /// Invariants: `values` has one entry per parameter; the type of a
+    /// parameter in the equation names only parameters in it, as the state
+    /// keeps what the types of what it keeps name.
+    /// Mirrors: [`Lowering::args_value`], which builds the tuple of them all.
+    /// Called by: [`Lowering::held_def`].
+    fn args_eq(&mut self, binders: &[Binder], values: &[Option<Symbol>]) -> Elab<ExprId> {
+        let params = self.params.clone();
+        let equated: Vec<usize> = (0..params.len())
+            .filter(|index| self.param_equated(*index))
+            .filter(|index| values.get(*index).is_some_and(Option::is_some))
+            .collect();
+        // A tuple of erased fields only takes two or more by position.
+        let positional = equated.len() >= 2 && equated.iter().all(|index| !self.param_runs(*index));
+        let mut fields = Vec::with_capacity(equated.len());
+        let mut left = Vec::with_capacity(equated.len());
+        let mut right = Vec::with_capacity(equated.len());
+        for index in equated {
+            let (Some(param), Some(binder), Some(value)) =
+                (params.get(index), binders.get(index), values.get(index))
+            else {
+                continue;
+            };
+            fields.push(Binder {
+                name: binder.name,
+                ty: self.copy_expr(binder.ty)?,
+                default: None,
+            });
+            let Some(field) = value else {
+                continue;
+            };
+            let left_value = self.tree.name_of(*field);
+            let pun = *field == *param;
+            let mut entry = self.args_entry(index, *param, left_value, pun);
+            if positional {
+                entry.name = None;
+            }
+            left.push((index, entry));
+            let right_value = self.arg_of(*param);
+            let mut entry = self.args_entry(index, *param, right_value, false);
+            if positional {
+                entry.name = None;
+            }
+            right.push((index, entry));
+        }
+        let left = self.runs_first(left);
+        let right = self.runs_first(right);
+        let left = self.tree.tuple(&left);
+        let right = self.tree.tuple(&right);
+        let ty = self.tree.tuple_type(&fields);
+        let eq = self.tree.name("Eq");
+        let list = [
+            self.tree.arg(None, left),
+            self.tree.arg(None, right),
+            self.tree.arg(Some("T"), ty),
+        ];
+        Ok(self.tree.call(eq, &list))
+    }
+
+    /// An entry of a value of `name#Args`: a parameter held in the program
+    /// and given its own name is the bare name, which `name = name` written
+    /// out is not; any other is `param = value` (`lang.md` 2.13).
+    fn args_entry(&self, index: usize, param: Symbol, value: ExprId, pun: bool) -> Arg {
+        let named = !(pun && self.param_runs(index));
+        Arg {
+            name: named.then(|| Ident::new(param, self.tree.span)),
+            value,
+        }
     }
 
     /// `args#.param`.
@@ -6930,7 +7340,7 @@ impl Lowering<'_, '_, '_, '_> {
         binders.push(self.tree.binder("frame", frame_ty));
         let start = self.start_pattern(params);
         let values: Vec<Option<Symbol>> = params.iter().map(|param| Some(*param)).collect();
-        let eqs = self.args_eqs(&values);
+        let eqs = self.held_eqs(binders_of, &values)?;
         let start_held = self.tuple_or_unit(&eqs);
         let mut branches = vec![(start, self.tree.block(&[], Some(start_held)))];
         for at in 0..self.numbers.len() {
@@ -6962,7 +7372,7 @@ impl Lowering<'_, '_, '_, '_> {
                 .tree
                 .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
             let values = self.param_fields(&stop);
-            let held = self.args_eqs(&values);
+            let held = self.held_eqs(binders_of, &values)?;
             let held = self.tuple_or_unit(&held);
             branches.push((pat, self.tree.block(&[], Some(held))));
         }
@@ -6991,12 +7401,18 @@ impl Lowering<'_, '_, '_, '_> {
         let frame_ty = self.frame_at(names);
         let args_name = self.tree.name("args#");
         let frame_name = self.tree.name("frame");
-        // The type of `frame` names the arguments, so they are given by
+        // Where the type of `frame` names the arguments, they are given by
         // name, after it (`lang.md` 2.3).
-        let args = vec![
-            self.tree.arg(None, frame_name),
-            self.tree.arg(Some("args#"), args_name),
-        ];
+        let args = match self.by_args {
+            true => vec![
+                self.tree.arg(None, frame_name),
+                self.tree.arg(Some("args#"), args_name),
+            ],
+            false => vec![
+                self.tree.arg(None, args_name),
+                self.tree.arg(None, frame_name),
+            ],
+        };
         let held_ty = self.keyed(names.held, args, true);
         let fields = vec![
             self.tree.binder("frame", frame_ty),
@@ -7262,9 +7678,9 @@ impl Lowering<'_, '_, '_, '_> {
         };
         let all: Vec<Option<Symbol>> = self.params.iter().map(|param| Some(*param)).collect();
         let mut eqs = Vec::new();
-        for index in self.equated_in(&all) {
+        for name in self.held_names(&all) {
             let refl = self.tree.ctor("Refl");
-            eqs.push(self.tree.arg(Some(&format!("f#{}", EQS + index)), refl));
+            eqs.push(self.tree.arg(Some(&name), refl));
         }
         let held = if eqs.is_empty() {
             self.tree.ctor("Unit")
@@ -7956,8 +8372,12 @@ impl Lowering<'_, '_, '_, '_> {
         self.tree.call(access, &list)
     }
 
-    /// `name#Frame(args#)`.
+    /// `name#Frame(args#)`, or `name#Frame` where the frame is not typed
+    /// by the arguments.
     fn frame_at(&mut self, names: &PartNames) -> ExprId {
+        if !self.by_args {
+            return self.keyed(names.frame, Vec::new(), false);
+        }
         let args = self.tree.name("args#");
         let arg = self.tree.arg(None, args);
         let found = self.keys_in_args();
