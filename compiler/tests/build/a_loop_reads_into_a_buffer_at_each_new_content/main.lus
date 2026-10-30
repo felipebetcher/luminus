@@ -72,6 +72,11 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     (result = wrote) = system.write_bytes(file = s, buffer = sent.ref, count = 8, open = so, within = .LeRefl);
     .Ok(value = .Wrote(written = w)) = wrote else { .Error { .Error(reason = exit(status = 1)) } };
     .Yes = w == 8 else { .No { .Error(reason = exit(status = 1)) } };
+    // The listener does not block, and `connect` may return before the
+    // connection is queued: wait until it can be accepted.
+    .Ok = system.wait_until(file = l, interest = .Readable, until = system.never).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
     .Ok(value = .Accepted(file = c, open = co)) =
         system.accept_connection(listener = l, waits = .NonBlocking, may = .Unit, mode = .NonBlocking).result else {
         .Error { .Error(reason = exit(status = 1)) }

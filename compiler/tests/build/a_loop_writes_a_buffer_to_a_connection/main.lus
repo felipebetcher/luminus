@@ -70,6 +70,11 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     memory.free(at = cell);
     driver.close(rt = again);
+    // The listener does not block, and `connect` may return before the
+    // connection is queued: wait until it can be accepted.
+    .Ok = system.wait_until(file = l, interest = .Readable, until = system.never).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
     .Ok(value = .Accepted(file = c, open = co)) =
         system.accept_connection(listener = l, waits = .NonBlocking, may = .Unit, mode = .Blocking).result else {
         .Error { .Error(reason = exit(status = 1)) }
