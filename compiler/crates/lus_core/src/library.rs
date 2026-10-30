@@ -335,6 +335,14 @@ table! {
     /// taken changed too, that change comes out of the mend.
     PreludeMendUpdateAfter: "prelude" "mend_update_after" Global;
     ///
+    /// `mend_same` of the prelude: the pieces around a cell, with that cell
+    /// two equal contents, are equal.
+    PreludeMendSame: "prelude" "mend_same" Global;
+    ///
+    /// `updated_alike` of the prelude: two equal lists written at one index
+    /// are equal.
+    PreludeUpdatedAlike: "prelude" "updated_alike" Global;
+    ///
     /// `array_eq` of the prelude: an equation between two lists is one
     /// between the arrays they are.
     PreludeArrayEq: "prelude" "array_eq" Global;

@@ -4939,9 +4939,10 @@ fn spelling(
     Ok(None)
 }
 
-/// `cong` of the prelude over `function (x) { update(x, index, value) }`:
-/// from a proof of `Eq(from, to)`, one of `Eq(update(from, index, value),
-/// update(to, index, value))`.
+/// `updated_alike` of the prelude: from a proof of `Eq(from, to)`, one of
+/// `Eq(update(from, index, value), update(to, index, value))`. A lemma and
+/// no `cong`: a function over the list would capture `value`, which may
+/// hold facts of one thread (`lang.md` 2.5).
 fn under_update(
     ctx: &mut Ctx,
     origin: Origin,
@@ -4950,95 +4951,52 @@ fn under_update(
     (index, value): (&Value, &Value),
     proof: TermId,
 ) -> Elab<TermId> {
-    let builtins = *ctx.cx().signature().builtins();
-    let (Some(update), Some(cong)) = (
-        builtins.global(Known::PreludeUpdate),
-        builtins.global(Known::PreludeCong),
-    ) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let (_, cells_ty) = cells_types(ctx, elem)?;
-    let list_term = ctx.quote(&cells_ty)?;
-    let here = ctx.locals_len();
-    let name = ctx.no_name();
-    let level = ctx.push_bound(
-        None,
-        name,
-        cells_ty.clone(),
-        Some(lus_core::ids::Mark::Erased),
-    );
-    let at = applied(
-        ctx,
-        update,
-        vec![
-            elem.clone(),
-            Value::var(level),
-            index.clone(),
-            value.clone(),
-        ],
-    );
-    let body = at.and_then(|at| ctx.quote(&at));
-    ctx.truncate_locals(here);
-    let body = body?;
-    let telescope = ctx
-        .cx_mut()
-        .store_mut()
-        .add_telescope(&[lus_core::term::Binder::new(
-            name,
-            list_term,
-            Written::None,
-            false,
-        )]);
-    let family = ctx.add(Term::Lam(telescope, body), origin);
-    let from = ctx.quote(from)?;
-    let to = ctx.quote(to)?;
-    crate::bundled::cong_call(
-        ctx,
-        cong,
-        [list_term, list_term, family, from, to, proof],
-        origin,
-    )
+    let lemma = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeUpdatedAlike)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let mut terms = Vec::with_capacity(6);
+    for value in [elem, from, to, index, value] {
+        terms.push(ctx.quote(value)?);
+    }
+    terms.push(proof);
+    Ok(lemma_call(ctx, lemma, &terms, origin))
 }
 
-/// `cong` of the prelude over the cell of a list of pieces: from a proof of
-/// `Eq(from, to)` between two contents, one of `Eq(pieces(from),
-/// pieces(to))`.
+/// A call of a lemma of the prelude, with every argument.
+fn lemma_call(ctx: &mut Ctx, lemma: GlobalId, args: &[TermId], origin: Origin) -> TermId {
+    let head = ctx.add(Term::Global(lemma), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(args);
+    ctx.add(Term::App(head, range), origin)
+}
+
+/// `mend_same` of the prelude: from a proof of `Eq(from, to)` between two
+/// contents, one of `Eq(append(front, .Cons(from, tail)), append(front,
+/// .Cons(to, tail)))`, the pieces around a cell. A lemma and no `cong`: a
+/// function over the cell would capture the list, whose contents may hold
+/// facts of one thread (`lang.md` 2.5).
 fn over_cell(
     ctx: &mut Ctx,
     origin: Origin,
-    (held, cells_ty): (&Value, &Value),
+    elem: &Value,
+    (front, tail): (&Value, &Value),
     (from, to): (&Value, &Value),
-    pieces: &dyn Fn(&mut Ctx, &Value) -> Elab<Value>,
     proof: TermId,
 ) -> Elab<TermId> {
-    let cong = ctx.cx().signature().builtins().global(Known::PreludeCong);
-    let cong = cong.ok_or(ElabError::Core(CoreError::BadId))?;
-    let held_term = ctx.quote(held)?;
-    let list_term = ctx.quote(cells_ty)?;
-    let here = ctx.locals_len();
-    let name = ctx.no_name();
-    let level = ctx.push_bound(None, name, held.clone(), Some(lus_core::ids::Mark::Erased));
-    let body = pieces(ctx, &Value::var(level)).and_then(|at| ctx.quote(&at));
-    ctx.truncate_locals(here);
-    let body = body?;
-    let telescope = ctx
-        .cx_mut()
-        .store_mut()
-        .add_telescope(&[lus_core::term::Binder::new(
-            name,
-            held_term,
-            Written::None,
-            false,
-        )]);
-    let family = ctx.add(Term::Lam(telescope, body), origin);
-    let from = ctx.quote(from)?;
-    let to = ctx.quote(to)?;
-    crate::bundled::cong_call(
-        ctx,
-        cong,
-        [held_term, list_term, family, from, to, proof],
-        origin,
-    )
+    let lemma = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeMendSame)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let mut terms = Vec::with_capacity(6);
+    for value in [elem, front, from, to, tail] {
+        terms.push(ctx.quote(value)?);
+    }
+    terms.push(proof);
+    Ok(lemma_call(ctx, lemma, &terms, origin))
 }
 
 /// `trans` of the prelude between two proofs over lists of contents:
@@ -5199,14 +5157,8 @@ fn around_cell(
         };
         let found = pieces(ctx, value)?;
         let cut = pieces(ctx, &as_cut)?;
-        let along = over_cell(
-            ctx,
-            origin,
-            (&held, &cells_ty),
-            (value, &as_cut),
-            &pieces,
-            back,
-        )?;
+        let front = applied(ctx, take, vec![held.clone(), k.clone(), cells.clone()])?;
+        let along = over_cell(ctx, origin, elem, (&front, &tail), (value, &as_cut), back)?;
         let proof = joined(ctx, origin, elem, (&found, &cut, &to), along, lemma.term)?;
         return Ok(proof.map(|proof| (proof, to)));
     }
