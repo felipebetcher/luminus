@@ -735,8 +735,9 @@ pub struct Closure {
 
 impl Closure {
     /// Which closure this is: its environment by where it is kept, and its
-    /// telescope and body by their ids.
-    fn identity(&self) -> (usize, usize, usize) {
+    /// telescope and body by their ids. Kept as a key, the closure is kept
+    /// too, so that no other environment takes the address.
+    pub(crate) fn identity(&self) -> (usize, usize, usize) {
         (
             self.env.address(),
             self.telescope.index() as usize,

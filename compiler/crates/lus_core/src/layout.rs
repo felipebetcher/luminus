@@ -22,8 +22,8 @@ use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, number_of};
 use crate::float::{Float, float_at};
-use crate::ids::{CtorId, GlobalId, Ix, Lvl, TypeConId};
-use crate::integer::{Integer, Sign, integer_at};
+use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, TypeConId};
+use crate::integer::{Integer, IntegerType, Sign, integer_at};
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
@@ -300,6 +300,126 @@ pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError
     Ok(closed_laid(cx, &forced)?.map(|laid| writer.write(&laid)))
 }
 
+/// One piece of the shape of a type, the key its layout is kept under: the
+/// type written out in prefix order, each argument forced.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Piece {
+    TypeCon(TypeConId, usize),
+    Ctor(CtorId, usize),
+    Global(GlobalId, usize),
+    Array,
+    Nat(BigUint),
+    Integer(IntegerType, u64),
+    /// The level past the locals a branch defined, where the walk opens the
+    /// binders of the type: the first piece of every shape.
+    Past(u32),
+    /// A local, which has no type in a closed layout, by its level, then
+    /// what is taken of it: a field, or an application to so many arguments.
+    Local(u32),
+    Field(u32),
+    Applied(usize),
+    /// A tuple type, by the closure it is: [`Closure::identity`].
+    Tuple(usize, usize, usize, Option<Class>),
+}
+
+/// The shape of a forced type made of formers, constructors, declared types,
+/// numbers, locals and tuple types alone; or `None` where any part is
+/// something else: an unknown, a function. A layout holds numbers alone, so
+/// it is the same for every type of one shape.
+///
+/// # Cost
+///
+/// One [`force_at`] of each argument, and a walk over the type. A tuple type
+/// is one piece, whatever it holds.
+fn shape_of(cx: &Cx, forced: &Value, depth: u32) -> Result<Option<Vec<Piece>>, CoreError> {
+    let mut shape = vec![Piece::Past(cx.past_defs().0)];
+    Ok(shape_into(cx, forced, depth, &mut shape)?.then_some(shape))
+}
+
+/// Writes the shape of `forced` after `shape`: false where it has none.
+fn shape_into(
+    cx: &Cx,
+    forced: &Value,
+    depth: u32,
+    shape: &mut Vec<Piece>,
+) -> Result<bool, CoreError> {
+    let next = depth.saturating_add(1);
+    if next >= MAX_DEPTH {
+        return Ok(false);
+    }
+    let args: &[Value] = match forced {
+        Value::TypeCon(id, args) => {
+            shape.push(Piece::TypeCon(*id, args.len()));
+            args
+        }
+        Value::Ctor(id, args) => {
+            shape.push(Piece::Ctor(*id, args.len()));
+            args
+        }
+        Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
+            [] => {
+                shape.push(Piece::Global(*id, 0));
+                &[]
+            }
+            [Elim::App(args)] => {
+                shape.push(Piece::Global(*id, args.len()));
+                args
+            }
+            _ => return Ok(false),
+        },
+        Value::Array(parts) => {
+            shape.push(Piece::Array);
+            for part in [&parts.0, &parts.1] {
+                let part = force_at(cx, part.clone(), next)?;
+                if !shape_into(cx, &part, next, shape)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        Value::Nat(n) => {
+            shape.push(Piece::Nat(n.clone()));
+            return Ok(true);
+        }
+        Value::Integer(ty, n) => {
+            shape.push(Piece::Integer(*ty, *n));
+            return Ok(true);
+        }
+        Value::Rigid(Head::Var(level), spine) => {
+            shape.push(Piece::Local(level.0));
+            for elim in spine.iter() {
+                match elim {
+                    Elim::Proj(field, _) => shape.push(Piece::Field(*field)),
+                    Elim::App(args) => {
+                        shape.push(Piece::Applied(args.len()));
+                        for arg in args.iter() {
+                            let arg = force_at(cx, arg.clone(), next)?;
+                            if !shape_into(cx, &arg, next, shape)? {
+                                return Ok(false);
+                            }
+                        }
+                    }
+                    Elim::Match(..) | Elim::Scope(..) => return Ok(false),
+                }
+            }
+            return Ok(true);
+        }
+        Value::TupleTy(closure, class) => {
+            let (env, telescope, body) = closure.identity();
+            shape.push(Piece::Tuple(env, telescope, body, *class));
+            return Ok(true);
+        }
+        _ => return Ok(false),
+    };
+    for arg in args {
+        let arg = force_at(cx, arg.clone(), next)?;
+        if !shape_into(cx, &arg, next, shape)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The layout of a forced type that `layout` computes whole: every part of
 /// it known, under no local. A local it names has no type here, so a part
 /// whose layout reads one is not known, and the call is stuck; a type of
@@ -308,8 +428,11 @@ pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError
 ///
 /// # Cost
 ///
-/// One [`Walk::lay`] with no count of the types it reads: only the depth of the
-/// walk is bounded, by `MAX_DEPTH`. Each type read costs one [`force_at`], one
+/// First the shape of the type, one [`force_at`] of each argument: a type of
+/// that shape laid out before since the metas and the terms last changed, that
+/// read no former being laid out now, is answered from [`Cx::kept_layout`].
+/// Otherwise one [`Walk::lay`] with no count of the types it reads: only the
+/// depth of the walk is bounded, by `MAX_DEPTH`. Each type read costs one [`force_at`], one
 /// [`integer_at`] and one [`float_at`], which force the type again at their own
 /// keys, and a class, [`crate::class::class_of`]. A record costs one
 /// [`eval_at`] for each field. A type of several constructors also costs
@@ -332,6 +455,40 @@ pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError
 ///
 /// [`value`], [`rep`].
 pub(crate) fn closed_laid(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreError> {
+    // The layout of a type is the same at each mention, and conversion and
+    // a reading of the facts ask it of the same types again and again. Under
+    // another layout a type that reads a former being laid out holds itself
+    // and is cut: a layout is kept with the formers it read, and only one
+    // that cut nothing is kept.
+    let Some(shape) = shape_of(cx, forced, 0)? else {
+        return laid_now(cx, forced);
+    };
+    if let Some(kept) = cx.kept_layout(&shape) {
+        return Ok(kept);
+    }
+    // Outside every layout nothing reads the formers laid before.
+    let outermost = cx.sizing.borrow().is_empty();
+    if outermost {
+        cx.laid.borrow_mut().clear();
+    }
+    let start = cx.laid.borrow().len();
+    let cuts = cx.layout_cuts();
+    let found = laid_now(cx, forced);
+    let mut read: Vec<TypeConId> = cx.laid.borrow().get(start..).unwrap_or_default().to_vec();
+    if outermost {
+        cx.laid.borrow_mut().truncate(start);
+    }
+    let found = found?;
+    if cx.layout_cuts() == cuts {
+        read.sort_unstable();
+        read.dedup();
+        cx.keep_layout(shape, (found.clone(), forced.clone()), Rc::from(read));
+    }
+    Ok(found)
+}
+
+/// [`closed_laid`] of a type not kept.
+fn laid_now(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreError> {
     let former = match forced {
         Value::TypeCon(id, _) => Some(*id),
         _ => None,
@@ -342,6 +499,7 @@ pub(crate) fn closed_laid(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreE
             return Ok(None);
         }
         cx.sizing.borrow_mut().push(id);
+        cx.laid.borrow_mut().push(id);
     }
     let mut walk = Walk {
         outer: Locals::closed_in(cx),

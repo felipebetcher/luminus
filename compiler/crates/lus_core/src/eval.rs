@@ -12,6 +12,7 @@
 //! that evaluation reads and quoting alone writes.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::count;
@@ -312,6 +313,25 @@ struct Globals {
     values: Vec<Option<(TermId, Lazy)>>,
 }
 
+/// The layouts of types computed so far, by the shape of the type, each
+/// standing while what the globals' values stand on stands.
+#[derive(Default)]
+struct Layouts {
+    stands: Stands,
+    values: HashMap<Vec<crate::layout::Piece>, Kept>,
+}
+
+/// One layout kept.
+struct Kept {
+    /// The layout, or `None` where it is stuck.
+    found: Option<crate::layout::Laid>,
+    /// The type, held so that what its shape names by address is not freed
+    /// and its address given to another.
+    _ty: Value,
+    /// The formers its layout read.
+    read: Rc<[TypeConId]>,
+}
+
 /// The name of the table each global is, by the global.
 #[derive(Default)]
 struct Knowns {
@@ -381,6 +401,11 @@ pub struct Cx {
     layout_cuts: Cell<u64>,
     /// The value of each transparent global, shared by every mention of it.
     globals: RefCell<Globals>,
+    /// The layout of each type laid out so far, by its shape.
+    layouts: RefCell<Layouts>,
+    /// Each former laid out, in order, while a layout is being kept: what
+    /// the kept layout read.
+    pub(crate) laid: RefCell<Vec<TypeConId>>,
     /// The name of the table each global is, by the global, for the version
     /// of the builtins it was read from.
     knowns: RefCell<Knowns>,
@@ -423,6 +448,8 @@ impl Cx {
             sizing: RefCell::new(Vec::new()),
             layout_cuts: Cell::new(0),
             globals: RefCell::new(Globals::default()),
+            layouts: RefCell::new(Layouts::default()),
+            laid: RefCell::new(Vec::new()),
             knowns: RefCell::new(Knowns::default()),
             here: None,
             quoted: crate::quote::Quoted::default(),
@@ -1039,6 +1066,80 @@ impl Cx {
         self.forces.set(self.forces.get().saturating_add(1));
     }
 
+    /// What a value computed now stands on: the terms, the solutions of the
+    /// metas and the layouts cut short so far.
+    fn stands(&self) -> Stands {
+        Stands {
+            rewrites: self.store.rewrites(),
+            changes: self.metas.changes(),
+            layout_cuts: self.layout_cuts.get(),
+        }
+    }
+
+    /// How many layouts were cut short so far.
+    pub(crate) fn layout_cuts(&self) -> u64 {
+        self.layout_cuts.get()
+    }
+
+    /// The layout kept for the type of this shape, while what it was
+    /// computed on stands, and where no former it read is being laid out:
+    /// there the type holds itself and has none. A change drops every kept
+    /// layout.
+    ///
+    /// # Cost
+    ///
+    /// One hash of the shape, linear in its length, and one look at the open
+    /// layouts for each former the kept one read.
+    pub(crate) fn kept_layout(
+        &self,
+        shape: &[crate::layout::Piece],
+    ) -> Option<Option<crate::layout::Laid>> {
+        let stands = self.stands();
+        let mut layouts = self.layouts.borrow_mut();
+        if layouts.stands != stands {
+            layouts.values.clear();
+            layouts.stands = stands;
+        }
+        let Kept { found, read, .. } = layouts.values.get(shape)?;
+        if read
+            .iter()
+            .any(|former| self.sizing.borrow().contains(former))
+        {
+            return None;
+        }
+        // A layout that reads this one read its formers too.
+        self.laid.borrow_mut().extend(read.iter().copied());
+        Some(found.clone())
+    }
+
+    /// Keeps the layout found for the type of this shape, with the type,
+    /// which holds what the shape names by address, and the formers it read.
+    ///
+    /// # Cost
+    ///
+    /// One hash of the shape, linear in its length.
+    pub(crate) fn keep_layout(
+        &self,
+        shape: Vec<crate::layout::Piece>,
+        (found, ty): (Option<crate::layout::Laid>, Value),
+        read: Rc<[TypeConId]>,
+    ) {
+        let stands = self.stands();
+        let mut layouts = self.layouts.borrow_mut();
+        if layouts.stands != stands {
+            layouts.values.clear();
+            layouts.stands = stands;
+        }
+        layouts.values.insert(
+            shape,
+            Kept {
+                found,
+                _ty: ty,
+                read,
+            },
+        );
+    }
+
     /// Says that a layout was cut short because its type held itself.
     pub(crate) fn cut_layout(&self) {
         self.layout_cuts
@@ -1053,11 +1154,7 @@ impl Cx {
     /// itself still knows when its value rests on a local definition, and
     /// computes it again where that one is gone.
     fn global_work(&self, id: GlobalId, body: TermId) -> Lazy {
-        let stands = Stands {
-            rewrites: self.store.rewrites(),
-            changes: self.metas.changes(),
-            layout_cuts: self.layout_cuts.get(),
-        };
+        let stands = self.stands();
         let mut globals = self.globals.borrow_mut();
         if globals.stands != stands {
             globals.values.clear();
