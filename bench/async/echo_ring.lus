@@ -1,0 +1,247 @@
+// An echo server on the loopback, port 47001, with a handler per connection
+// in a group of 64 seats. It accepts 50 connections. A handler writes back
+// what each read gives, until the peer closes; the server then closes the
+// connection, and ends once it closed all 50.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Alloc) = std.memory;
+(TaskCell, GroupCell, Group, Request) = std.driver;
+(join_next) = std.group;
+(ring) = std.ring;
+(Descriptor, Open, loopback, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+port: u16 = 47001;
+conns: u64 = 50;
+window: u64 = 64;
+// The most requests a connection is served: a group refuses a member whose
+// loop is `unbounded`, so the handler's loop counts down from a number no
+// run reaches.
+most: u64 = 1099511627776;
+
+// A socket that does not block, with its token.
+Socket = type { Socket(file: Descriptor, open: Open(file, .NonBlocking)) };
+
+hang_up = function (done: List(Event), host: Host(done), conn: Socket) -> (host: Host(append(_, done))) {
+    .Socket(file, open = given) = conn;
+    system.close_descriptor(file, open = given);
+};
+
+// Writes zeros over an empty buffer.
+zero = function (room: Ref(Array(u8, 32)), access: Access(room, .Uninit))
+    -> (cells: 0 Array(u8, 32), full: Filled(cells), access: Access(room, cells)) {
+    (access = zeroed) = memory.write(at = room, value = [0; 32], access = access);
+    (cells = [0; 32], access = zeroed)
+};
+
+// Echoes what comes on a connection until the peer closes it or a read or a
+// write fails, with a buffer of its own on the heap: each read takes what is
+// there, up to 32 bytes, and the write sends those bytes back. Gives how
+// many reads it echoed, and the connection back.
+handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
+    .Socket(file, open = given) = conn;
+    (heap = mine) = open_heap();
+    (made, state = after_alloc) = memory.alloc(T = Array(u8, 32), state = mine);
+    .Some(value = (at = room, access = empty, alloc = owned)) = made else {
+        .None {
+            close_heap(heap = after_alloc);
+            (served = 0, conn = .Socket(file, open = given))
+        }
+    };
+    close_heap(heap = after_alloc);
+    (cells = blank, full = filled, access = zeroed) = zero(room, access = empty);
+    ended: (served: u64, after: 0 Array(u8, 32), open: Open(file, .NonBlocking), access: Access(room, after), alloc: Alloc(room)) = loop (
+        budget: u64 = most,
+        served: u64 = 0,
+        content: 0 Array(u8, 32) = blank,
+        full: Filled(content) = filled,
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+        usable: Open(file, .NonBlocking) = given,
+        whole: Access(room, content) = zeroed,
+        kept: Alloc(room) = owned,
+    ) {
+        .Yes = 0 < budget else { .No { (served, after = content, open = usable, access = whole, alloc = kept) } };
+        asked: Request = .Request(
+            op = .Read(file, buffer = room, size = 32, waits = .NonBlocking, open = usable, free = .Unit, n = 32, before = content, access = whole, whole = .Refl, full = full),
+            bound = driver.no_bound,
+        );
+        reply = asked.await;
+        .Read(result = came, fresh = bytes, open = read_open, after = now, access = read_access, still = still) = reply else {
+            .ReadStopped(open = back, after = left_at, access = given_back, still = left_full) {
+                (served, after = left_at, open = back, access = given_back, alloc = kept)
+            }
+        };
+        .Ok(value = .Came(count)) = came else { .Error { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
+        .Yes(proof = some) = 0 < count else { .No { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
+        .Yes(proof = below) = count < 33 else { .No { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
+        fits: Le(nat(count), 32) = le_pred_both(below);
+        wanted: Request = .Request(
+            op = .Write(file, buffer = room, count, waits = .NonBlocking, open = read_open, free = .Unit, n = 32, cells = now, access = read_access, within = fits, full = still),
+            bound = driver.no_bound,
+        );
+        answer = wanted.await;
+        .Write(result = went, open = wrote_open, access = wrote_access) = answer;
+        .Ok(value = .Wrote(written)) = went else { .Error { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };
+        .Yes = written == count else { .No { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };
+        self(budget = budget - 1, served = add_wrap(a = served, b = 1).sum, content = now, full = still, usable = wrote_open, whole = wrote_access)
+    };
+    (served = echoed, open = left, access = last, alloc = mine_back) = ended;
+    (access = gone) = memory.forget(at = room, access = last);
+    open_heap();
+    memory.free(at = room, access = gone, alloc = mine_back);
+    close_heap();
+    (served = echoed, conn = .Socket(file, open = left))
+};
+
+Held = tracked type (gc: Ref(GroupCell(handle, 64))) {
+    Held(seated: 0 List(Option(handle.Args)), group: Group(gc, seated)),
+};
+
+// Whether a turn accepts: while connections are left to accept and a seat
+// is free.
+accepts = function (accepted: u64, live: u64) -> u64 {
+    match accepted < conns {
+        .Yes {
+            match live < window {
+                .Yes { 1 }
+                .No { 0 }
+            }
+        }
+        .No { 0 }
+    }
+};
+
+// Accepts `conns` connections, each in a seat of the group, and closes each
+// once its handler ends. Gives how many it closed.
+serve = async function (
+    gc: Ref(GroupCell(handle, 64)),
+    listener: Socket,
+    owned: Alloc(gc),
+    opened: Group(gc, driver.empty_seats(64, A = handle.Args)),
+) -> u64 {
+    .Socket(file = ear, open = listening) = listener;
+    loop (
+        accepted: u64 = 0,
+        live: u64 = 0,
+        closed: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held(gc) = .Held(seated = driver.empty_seats(64, A = handle.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        usable: Open(ear, .NonBlocking) = listening,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match accepts(accepted, live) == 1 {
+            .Yes {
+                .Accept(result = taken, file = heard, open = back) = driver.accept(file = ear, bound = driver.no_bound, open = usable).await;
+                heard_is: Eq(heard, ear) = .Refl;
+                match taken {
+                    .Error {
+                        .Refl = heard_is;
+                        self(accepted, live, closed, held = .Held(seated = seated, group = group), usable = back)
+                    }
+                    .Ok(value = .Accepted(file = c, open = co)) {
+                        conn: Socket = .Socket(file = c, open = co);
+                        (placed = got) = driver.place(at = gc, fut = handle(conn), F = handle, n = 64, group = group);
+                        match got {
+                            .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) {
+                                .Spawn(key, held = promised) = driver.member_spawn(
+                                    cell = seat,
+                                    run,
+                                    step,
+                                    F = handle,
+                                    head = gc.head.ref,
+                                    ids = ids,
+                                    part = memory.part_half(kept),
+                                    sid = sid,
+                                    first = first,
+                                    begun = begun,
+                                    seen = seen,
+                                    n = nm,
+                                    stake = sealed,
+                                    words = words,
+                                    ender = ender,
+                                    waiter = waiter,
+                                ).await;
+                                .Refl = heard_is;
+                                (group = again) = driver.placed(F = handle, head = gc.head.ref, s, n = 64, at = gc, is = .Refl, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                                self(accepted = add_wrap(a = accepted, b = 1).sum, live = add_wrap(a = live, b = 1).sum, closed, held = .Held(group = again), usable = back)
+                            }
+                            // No seat is free, which a turn that accepts
+                            // rules out: the connection is closed.
+                            .Error(reason = (fut = refused, group = full)) {
+                                .Future(args = (conn = turned)) = refused;
+                                hang_up(conn = turned);
+                                .Refl = heard_is;
+                                self(accepted = add_wrap(a = accepted, b = 1).sum, live, closed = add_wrap(a = closed, b = 1).sum, held = .Held(seated = seated, group = full), usable = back)
+                            }
+                        }
+                    }
+                }
+            }
+            .No {
+                (next = answer) = driver.next(at = gc, F = handle, n = 64, group = group);
+                match answer {
+                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                        (got = (served = did, conn = gone), access = emptied) = memory.move_out(at = done_cell.result.ref, T = handle.Output(got_args), access = finished);
+                        hang_up(conn = gone);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = handle, n = 64, args = got_args, joining = joining, result = emptied);
+                        self(accepted, live = sub_wrap(a = live, b = 1).diff, closed = add_wrap(a = closed, b = 1).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                    }
+                    .NotYet(group = waiting) {
+                        (group = looked) = join_next(at = gc, bound = driver.forever, group = waiting).await;
+                        self(accepted, live, closed, held = .Held(seated = seated, group = looked))
+                    }
+                    .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                        .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                        (group = again) = driver.rejoined(F = handle, n = 64, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(accepted, live, closed, held = .Held(seated = seated, group = again))
+                    }
+                    .Drained(group = empty_group, empty = empty) {
+                        match accepted < conns {
+                            .Yes { self(accepted, live = 0, closed, held = .Held(seated = seated, group = empty_group)) }
+                            .No {
+                                driver.close_group(at = gc, F = handle, n = 64, group = empty_group, empty = empty);
+                                system.close_descriptor(file = ear, open = usable);
+                                open_heap();
+                                memory.free(at = gc, alloc = cell_alloc);
+                                close_heap();
+                                closed
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = .Opened(file = ear, open = listening)) = system.listen_tcp(at = .Endpoint(address = loopback, port), backlog = 64, mode = .NonBlocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    listener: Socket = .Socket(file = ear, open = listening);
+    .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(handle, 64)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    (group = opened) = driver.open_group(at = gc, count = 64, F = handle, n = 64);
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(serve, (gc, listener, owned = owned, opened = opened))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = serve(gc, listener, owned = owned, opened = opened), at = root, rt = here, D = ring) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == conns {
+        .Yes { puts(text = "echo: 50 connections served"); }
+        .No { puts(text = "echo: another count of connections served"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again, D = ring);
+    close_heap();
+    .Ok(value = { })
+};
