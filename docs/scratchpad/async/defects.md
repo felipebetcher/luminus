@@ -503,6 +503,8 @@ main = function () -> u8 { 0 };
 
 ## 24. A member's arguments that hold a token do not survive the spawn's `await`
 
+Open. Not the cause of 8: there the fact was dropped; here the state keeps a copy of the descriptor and the `Open` in the arguments names the binder, as in 15. Not reached by this round's programs, which spawn their long-lived tasks one by one, not in a group.
+
 A server loop accepts a connection `(file = c, open = co)` and places `handle(file = c, open = co)` in a group. After `member_spawn(...).await`, `placed` gives `Group(gc, reseat(seated, nat(s), .Some(value = args)))`, and the loop's next state is refused (LUS2001): `expected Open(file, NonBlocking), found Open(f#11, NonBlocking)`. The state keeps a copy of `c` (`f#11`), and the `Open` in the arguments still names the binder. This looks like 15 above. Until it is fixed, a group cannot serve connections whose handler holds the connection's `Open`.
 
 ## 7. The way back from a cell laid over another's bytes misses the address law
@@ -527,6 +529,8 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `memory.Aligned
 The way there, from the access to `word` to the cell at `value_at(raw = bytes_of(at = word))`, is not made at all (LUS4018 at the write). lang.md 2.10 states it only from an access held at `raw`, so a program calls `bytes.as_bytes` first.
 
 ## 8. A spawned task whose arguments hold a token loses its cell's alignment across an `await`
+
+Fixed in `3b293823`, with `a_task_that_holds_a_token_is_joined_after_another_await`. The stop chose the facts it keeps before it closed the kept set over the types of what it keeps, so a fact that named a value kept only erased, the `Listen` the spawn took, was dropped. The rule of lang.md 2.5 was right; the checker now closes the set first, then chooses the facts.
 
 A parent spawns a child whose arguments hold a token, a `Listen`, then awaits anything else before the join. The join is refused: it owes `Aligned(TaskCell(holds, (ev, ear)), child)`, and the facts of `placed` the state kept do not give it. The same program with the `yield` taken out checks, and so does one whose child takes a `u64` where it takes the token, with a spawn between the spawn and the join. Where it holds, the fixtures spawn the task whose arguments hold a token last, with no `await` before its join.
 
@@ -1270,7 +1274,9 @@ LUS4018: "no `effects.Host(done)` is in scope for `host`: `host` went to
 
 ## 28. A task cell's alignment is lost across an `await` where its type names a variable
 
-Open. An async parent allocates a task cell with `memory.alloc(T =
+Fixed with 8 (`3b293823`): the same order of the stop's passes. A parent whose child's cell is typed by a parameter, joined after another `await`, checks. The fixtures that carry the fact in a `Placed(at)` can drop it.
+
+Was open. An async parent allocates a task cell with `memory.alloc(T =
 TaskCell(serve, (until, late, place)))`, spawns into it and joins it after
 an `await`. The join's hole `memory.Aligned(TaskCell(serve, (until, late,
 place)), cell)` fails: LUS3001, with only `placed(cell0#)` and
@@ -1972,6 +1978,17 @@ main = function () -> u8 { 0 };
 
 ## 50. Two long-lived tasks cannot signal each other, and there is no channel
 
+Fixed in `e4ed7a26` and the commits after it on `feat/channel`. A bell is
+rung any number of times and a wait takes one ring, so one bell carries every
+signal between two long-lived tasks. `std/channel.lus` is a channel of `n`
+cells from one sender to one receiver (lang.md 4.11). With 8 fixed, a task
+whose arguments hold the channel's tokens is joined after any `await`.
+`prodcons_{inline,evented,workers}.lus` and `pingpong_long_{evented,workers,ring}.lus`
+use it. Left: a message must be objective (no `Access` through a channel),
+and `inline` cannot run two tasks that answer each other.
+
+Was:
+
 Not a new defect: 8, open. A bell rings once, and its `Listen` and `Ring`
 come back together only where one task holds both: a task that was given
 one gives it back at its end, through the join. So a value or a signal
@@ -2013,3 +2030,32 @@ channel needs a type of its own over an invariant, a library question.
   one of their 256 seats holds a task ("evented: every seat of the loop
   holds a task"); the spawn does not fail. A group holds at most 64
   members (`driver.seat_bit` asks `Lt(nat(s), 64)`).
+
+## 52. The mend of a record whose fact field is a function of a content is an internal error
+
+Open. A record with a field `late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit)`, written at `len`, gives LUS9003 ("an id that this store does not hold") at the function, not a refusal: the mend cannot build the field as a hole, and should say so. `std/channel.lus` keeps such facts outside its record, in `Holds`.
+
+```lus
+(Ref, Access) = std.memory;
+Q = type (T: 1 Type, n: Nat) {
+    Q(len: u64, slots: Array(T, n),
+      late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit))
+};
+set = function (T: 1 Type, n: Nat, q: Ref(Q(T, n)), held: 0 Q(T, n), access: Access(q, held))
+    -> (after: 0 Q(T, n), access: Access(q, after)) {
+    len = q.len;
+    mut q.len = 7;
+};
+main = function () -> u8 { 0 };
+```
+
+## 53. A lambda that captures a fact about a value of a generic type runs the checker too deep
+
+Open. In a function generic in `T: 1 Type`, a lambda for a field of type
+`function (i: Nat, ...) -> ...` that captures `filled: Filled(item)`, or
+calls a lemma whose type names `add(k, add(head, len1))`, gives LUS9002 at
+the function, where the same call outside the lambda checks; two lambdas
+that each check alone are LUS9002 together. `std/channel.lus` works around
+it: its facts say `Held`, not `Full`, the lambdas take `Objective(T)`, and
+each fact of `Holds` is built by a function of its own.
+
