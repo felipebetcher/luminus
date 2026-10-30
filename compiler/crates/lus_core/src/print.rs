@@ -796,6 +796,22 @@ impl<'a> Printer<'a> {
                 let field = (self.names)(name);
                 let _ = write!(self.out, ".{field}.ref");
             }
+            // The field of a constructor is written by its name, as the
+            // program writes it in the branch that holds that constructor.
+            Form::Arm(at, ctor, field) => {
+                self.term(at, Place::Head, depth);
+                let name = self
+                    .signature
+                    .ctor(ctor)
+                    .and_then(|decl| self.store.telescope(decl.fields))
+                    .and_then(|fields| fields.get(field as usize))
+                    .map(|binder| binder.name);
+                let field = match name {
+                    Some(name) => (self.names)(name),
+                    None => field.to_string(),
+                };
+                let _ = write!(self.out, ".{field}.ref");
+            }
             Form::Bytes(id) => match self.store.str_bytes(id) {
                 Some(bytes) => self.out.push_str(&quoted(bytes)),
                 None => {

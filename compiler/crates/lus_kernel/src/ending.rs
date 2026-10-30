@@ -310,6 +310,12 @@ pub(crate) fn parts_into<S: Terms>(
                     edge: Edge::Tail,
                 });
             }
+            // The cell a `match` on an address reads its tag from
+            // (`lang.md` 2.6).
+            if let Some(place) = data.place {
+                out.push(plain(place.at, 0));
+                out.push(plain(place.access, 0));
+            }
         }
         Term::Fix(id) => {
             let data = store.fix_data(id)?;
@@ -2149,6 +2155,13 @@ impl<'w, S: Terms> Pieces<'w, S> {
             Term::Match(id) => {
                 let data = self.store.match_data(id).ok_or(malformed)?;
                 self.walk(data.scrutinee)?;
+                // A `match` on an address takes apart the value in the cell
+                // as any `match` takes apart its scrutinee, and names the
+                // address and the access as well (`lang.md` 2.6).
+                if let Some(place) = data.place {
+                    self.walk(place.at)?;
+                    self.walk(place.access)?;
+                }
                 let taken = matches!(
                     self.path_kind(data.scrutinee),
                     Some(Kind::Same | Kind::Piece)

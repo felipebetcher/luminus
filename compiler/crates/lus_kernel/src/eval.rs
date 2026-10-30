@@ -657,6 +657,9 @@ fn eval_form<S: Terms>(
         Form::Field(record, field, _) => {
             Value::new(ValueKind::FieldAt(eval(kernel, env, record)?, field))
         }
+        Form::Arm(cell, ctor, field) => {
+            Value::new(ValueKind::ArmAt(eval(kernel, env, cell)?, ctor, field))
+        }
         // A view is the address it views (`lang.md` 2.10).
         Form::View(place, _) => eval(kernel, env, place)?,
         Form::Bytes(id) => Value::new(ValueKind::Bytes(id)),
@@ -1666,6 +1669,13 @@ fn subst_kind<S: Terms>(
                 return Ok(value.clone());
             }
             ValueKind::FieldAt(made, *field)
+        }
+        ValueKind::ArmAt(at, ctor, field) => {
+            let made = subst_value(kernel, work, at)?;
+            if made.same(at) {
+                return Ok(value.clone());
+            }
+            ValueKind::ArmAt(made, *ctor, *field)
         }
         ValueKind::Pi(telescope, closure, class) => {
             let made = subst_telescope(kernel, work, telescope)?;

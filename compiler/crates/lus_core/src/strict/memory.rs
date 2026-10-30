@@ -489,7 +489,7 @@ impl Run<'_, '_> {
             }
             current = match &current {
                 Value::Rigid(Head::Form(form), _) => match &**form {
-                    FormValue::Field(base, ..) => base.clone(),
+                    FormValue::Field(base, ..) | FormValue::Arm(base, ..) => base.clone(),
                     _ => return false,
                 },
                 other => match call_of(other) {

@@ -133,6 +133,7 @@ fn match_on(
         motive,
         branches: range,
         default: None,
+        place: None,
     });
     b.add(Term::Match(id))
 }

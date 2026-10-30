@@ -229,6 +229,8 @@ pub enum FormValue {
     End(Value, Value),
     /// The address of a field of the record at that address.
     Field(Value, u32, Name),
+    /// The address of a field of a constructor in the cell at that address.
+    Arm(Value, CtorId, u32),
     /// The cut by field of that access.
     Cut(Value),
     /// The mend of an access to a record: its content, then the shell and
@@ -281,6 +283,7 @@ impl FormValue {
             FormValue::Cell(part)
             | FormValue::Frame(part)
             | FormValue::Field(part, ..)
+            | FormValue::Arm(part, ..)
             | FormValue::Cut(part) => vec![part.clone()],
             FormValue::End(frame, access) => vec![frame.clone(), access.clone()],
             FormValue::Sized(list, proof) => vec![list.clone(), proof.clone()],

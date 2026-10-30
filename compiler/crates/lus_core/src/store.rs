@@ -606,6 +606,7 @@ impl TermStore {
             (Form::Cell(_), [part]) => Form::Cell(*part),
             (Form::Frame(_), [part]) => Form::Frame(*part),
             (Form::Field(_, field, name), [part]) => Form::Field(*part, field, name),
+            (Form::Arm(_, ctor, field), [part]) => Form::Arm(*part, ctor, field),
             (Form::View(..), [at, access]) => Form::View(*at, *access),
             (Form::Cut(_), [part]) => Form::Cut(*part),
             (Form::ValueRef(..), [ty, value]) => Form::ValueRef(*ty, *value),
@@ -998,6 +999,9 @@ impl TermStore {
                     if let Some(data) = self.match_data(at) {
                         todo.extend([data.scrutinee, data.motive]);
                         todo.extend(data.default);
+                        if let Some(place) = data.place {
+                            todo.extend([place.at, place.access]);
+                        }
                         for branch in self.branches(data.branches) {
                             self.reach_telescope(branch.hypotheses, reached, delta, &mut todo);
                             todo.push(branch.body);
@@ -1543,9 +1547,11 @@ pub trait Terms {
             Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
                 Vec::new()
             }
-            Form::Cell(part) | Form::Frame(part) | Form::Field(part, ..) | Form::Cut(part) => {
-                vec![part]
-            }
+            Form::Cell(part)
+            | Form::Frame(part)
+            | Form::Field(part, ..)
+            | Form::Arm(part, ..)
+            | Form::Cut(part) => vec![part],
             Form::End(frame, access)
             | Form::View(frame, access)
             | Form::Sized(frame, access)
@@ -1575,6 +1581,7 @@ pub trait Terms {
                 | Form::Frame(_)
                 | Form::Sized(..) => Vec::new(),
                 Form::Field(part, ..)
+                | Form::Arm(part, ..)
                 | Form::Cut(part)
                 | Form::View(part, _)
                 | Form::Empty(part, _) => vec![part],

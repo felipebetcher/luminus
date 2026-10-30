@@ -2569,6 +2569,7 @@ fn open_fuel(
         motive,
         branches,
         default: None,
+        place: None,
     });
     Ok(ctx.add(Term::Match(id), plan.origin))
 }

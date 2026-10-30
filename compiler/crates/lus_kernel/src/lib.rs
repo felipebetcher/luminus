@@ -175,8 +175,9 @@ pub enum Why {
     /// (`lang.md` 2.15).
     Const,
     /// The cell of a local is made of a type that is not in the program, or
-    /// the address of a field is asked of what is no record, or of a field
-    /// that is not in the program (`lang.md` 2.10).
+    /// the address of a field is asked of what is no record, of a
+    /// constructor of what is no variant, or of a field that is not in the
+    /// program (`lang.md` 2.10).
     Cell,
     /// A cell dies at its `}` holding a linear content (`lang.md` 2.10).
     Dies,
@@ -189,12 +190,14 @@ pub enum Why {
     /// than its shell has, with an access that is not whole (`lang.md`
     /// 2.10).
     Whole,
-    /// An access is cut by field that is to no record, or whose content is
-    /// neither `.Uninit` nor `.Init` (`lang.md` 2.10).
+    /// An access is cut by field that is to no record, whose content is
+    /// neither `.Uninit` nor `.Init`, or that is to a variant whose content
+    /// states no constructor (`lang.md` 2.10).
     Cut,
     /// A mend is given a content that is neither `.Uninit` nor `.Init`, or a
     /// piece that is not what the cut of its content gives for that field:
-    /// another address, another part, another content, or another token
+    /// another address, another part, another content, or another token;
+    /// or a variant is mended to another constructor than its shell keeps
     /// (`lang.md` 2.10).
     Mend,
     /// An access below part 1 is cut or mended whose content holds a token

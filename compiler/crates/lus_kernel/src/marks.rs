@@ -1687,7 +1687,9 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// function that runs, a scrutinee that is not in the program, erased or
     /// held `tracked`, may be matched only under rule 5 of `lang.md` 1.3: an
     /// erased one is then looked at with no use, and one held `tracked` is
-    /// used once. A tracked function admits any `match`.
+    /// used once. A tracked function admits any `match`. A `match` on an
+    /// address uses its address, and takes apart the erased value in the
+    /// cell with no use and under no rule 5 (`lang.md` 2.6).
     fn count_match(
         &mut self,
         scope: &Scope,
@@ -1702,18 +1704,32 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             return Err(self.refuse(at, Why::Malformed));
         };
         let scrutinee_at = self.origin(data.scrutinee);
-        let root = self.root(scope, data.scrutinee, scrutinee_at)?;
         let mut before = Flow::empty();
-        let whole = match &root {
-            Root::Path(lvl, path) => self.path_class(scope, *lvl, path, scrutinee_at)?,
-            Root::Global(global) => {
-                self.mention(*global, scrutinee_at)?;
-                Class::Many
+        // A `match` on an address takes apart the value in the cell, which
+        // is erased: the tag is read through the address, a value held at
+        // `*` and only mentioned where nothing is in the program, and the
+        // access is only mentioned (`lang.md` 2.4, 2.6). Its fields are
+        // held at `0`.
+        let (root, whole) = match data.place {
+            Some(place) => {
+                before = self.count(scope, place.at, times(scale, Class::Many))?;
+                (None, Class::Zero)
             }
-            // A value made on the spot is owned by the match alone.
-            Root::Other => {
-                before = self.count(scope, data.scrutinee, scale)?;
-                Class::One
+            None => {
+                let root = self.root(scope, data.scrutinee, scrutinee_at)?;
+                let whole = match &root {
+                    Root::Path(lvl, path) => self.path_class(scope, *lvl, path, scrutinee_at)?,
+                    Root::Global(global) => {
+                        self.mention(*global, scrutinee_at)?;
+                        Class::Many
+                    }
+                    // A value made on the spot is owned by the match alone.
+                    Root::Other => {
+                        before = self.count(scope, data.scrutinee, scale)?;
+                        Class::One
+                    }
+                };
+                (Some(root), whole)
             }
         };
         let ty = typing::checked_type(self.kernel, &scope.typing, data.scrutinee)?;
@@ -1721,7 +1737,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         // A token made on the spot is held `tracked`, and so is what is made
         // where nothing is in the program.
         let whole = match root {
-            Root::Other => {
+            Some(Root::Other) => {
                 let class = class::class_of(self.kernel, &scope.typing, &ty)?.counted();
                 if class == Class::Tracked || scale == Class::Tracked {
                     Class::Tracked
@@ -1779,11 +1795,14 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         // constructor only is ever built. A tracked function runs
         // nothing, and admits any `match`. A key is a closed value in each copy
         // of the body, so a `match` on it, or on a path on it, is decided there
-        // and compiles to the branch taken (`lang.md` 2.15).
-        let on_key = matches!(root, Root::Path(lvl, _)
+        // and compiles to the branch taken (`lang.md` 2.15). A `match` on an
+        // address reads the tag from the cell, so the rule does not apply to
+        // the value it takes apart (`lang.md` 2.6).
+        let on_key = matches!(root, Some(Root::Path(lvl, _))
             if matches!(scope.typing.closedness(lvl), Closedness::Key));
         let allowed = match whole {
             _ if self.kind == Kind::Tracked => true,
+            _ if data.place.is_some() => true,
             Class::Zero if on_key => true,
             Class::Zero => {
                 subsingleton
@@ -1820,7 +1839,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             let mut flow = self.count_at_end(&inner, branch.body, scale, stands)?;
             self.check_binders(&inner, &mut flow, base, &classes, at)?;
             self.leave_branch(scope, &mut flow, self.origin(branch.body))?;
-            if takes_apart && let Root::Path(lvl, path) = &root {
+            if takes_apart && let Some(Root::Path(lvl, path)) = &root {
                 let taken = self.use_path(scope, *lvl, path, Count::at(scale), scrutinee_at)?;
                 flow = Flow::of(taken).then(flow);
             }

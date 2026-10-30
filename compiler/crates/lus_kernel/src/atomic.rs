@@ -891,7 +891,12 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let Some(data) = store.match_data(id) else {
             return Err(self.refuse(at, Why::Malformed));
         };
-        self.walk(cx, data.scrutinee, scale, state)?;
+        // A `match` on an address reads the tag through the address, and
+        // the value in the cell is erased (`lang.md` 2.6).
+        match data.place {
+            Some(place) => self.walk(cx, place.at, scale, state)?,
+            None => self.walk(cx, data.scrutinee, scale, state)?,
+        }
         let ty = typing::checked_type(self.kernel, cx, data.scrutinee)?;
         let ty = whnf(self.kernel, &ty)?;
         let branches = store.branches(data.branches).to_vec();

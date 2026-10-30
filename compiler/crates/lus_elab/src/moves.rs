@@ -935,8 +935,26 @@ fn address_text(ctx: &mut Ctx, at: &Value) -> String {
 /// The one constructor of the record a cell of this type holds, and whether
 /// it is visible here. A tuple is always open, and a value with parameters
 /// of its type left out is the record its value is (`lang.md` 2.3 and
-/// 2.10). `None` for a cell that holds no record.
-fn record_ctor(ctx: &mut Ctx, cell: &Value) -> Elab<Option<Option<(CtorId, bool)>>> {
+/// 2.10). A variant is the record of the constructor its content states.
+/// `None` for a cell that holds no record.
+fn record_ctor(
+    ctx: &mut Ctx,
+    cell: &Value,
+    content: Option<&Value>,
+) -> Elab<Option<Option<(CtorId, bool)>>> {
+    if let Some(content) = content
+        && lus_core::check::tokens::variant(ctx.cx(), cell, 0)?
+    {
+        let Some(Some(ctor)) = lus_core::check::tokens::stated_arm(ctx.cx(), cell, content, 0)?
+        else {
+            return Ok(None);
+        };
+        let Value::TypeCon(type_con, _) = ctx.force(cell)? else {
+            return Ok(None);
+        };
+        let visible = ctx.ctor_is_visible(type_con, ctor);
+        return Ok(Some(Some((ctor, visible))));
+    }
     let mut current = cell.clone();
     for _ in 0..crate::path::MAX_PATH {
         match ctx.force(&current)? {
@@ -1023,7 +1041,7 @@ pub fn field_outside(
     (place, field): (&str, lus_syntax::ast::Ident),
     otherwise: ElabError,
 ) -> ElabError {
-    let Ok(Some(Some((_, false)))) = record_ctor(ctx, cell) else {
+    let Ok(Some(Some((_, false)))) = record_ctor(ctx, cell, None) else {
         return otherwise;
     };
     let names = ctx.names();
@@ -1108,7 +1126,7 @@ fn cut(
     let Some(record) = at_record(ctx, &ty)? else {
         return Err(made.error());
     };
-    match record_ctor(ctx, &record.cell)? {
+    match record_ctor(ctx, &record.cell, record.content.as_ref())? {
         None => return Err(made.error()),
         Some(Some((_, false))) => {
             let asked = to.unwrap_or(&record.at);
@@ -1568,7 +1586,7 @@ fn mend(
         }
     };
     let place = address_text(ctx, &at);
-    let ctor = match record_ctor(ctx, &cell)? {
+    let ctor = match record_ctor(ctx, &cell, shell.as_ref().map(|(_, held)| held))? {
         None => return Err(made.error()),
         Some(Some((_, false))) => {
             return Err(not_visible(ctx, made, (taken, &cell), &at, "whole"));

@@ -30,7 +30,7 @@ use crate::ids::{DecidedId, FixId, FormId, IdHash, Ix, LetId, Lvl, MatchId, Meta
 use crate::ids::{Origin, TelescopeId, TermId};
 use crate::library::Known;
 use crate::nat::BigUint;
-use crate::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Range, Term};
+use crate::term::{Binder, BranchData, FixData, Form, InPlace, LetData, MatchData, Range, Term};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Identity, Spine};
 use crate::value::{UnfoldHead, Value};
 
@@ -819,6 +819,11 @@ fn quote_form<V: Vars, S: Sink>(
             *field,
             *name,
         ),
+        FormValue::Arm(at, ctor, field) => Form::Arm(
+            quote_in(cx, sink, vars, depth, at, mode, rec)?,
+            *ctor,
+            *field,
+        ),
         FormValue::Cut(access) => Form::Cut(quote_in(cx, sink, vars, depth, access, mode, rec)?),
         FormValue::Mend(content, parts) => {
             let content = quote_in(cx, sink, vars, depth, content, mode, rec)?;
@@ -1542,6 +1547,17 @@ fn quote_match<V: Vars, S: Sink>(
         }
         None => None,
     };
+    let place = match data.place {
+        Some(place) => {
+            let at = eval_at(cx, made_in, place.at, rec)?;
+            let access = eval_at(cx, made_in, place.access, rec)?;
+            Some(InPlace {
+                at: quote_in(cx, sink, vars, depth, &at, mode, next)?,
+                access: quote_in(cx, sink, vars, depth, &access, mode, next)?,
+            })
+        }
+        None => None,
+    };
     let made = sink.matching(
         cx,
         MatchData {
@@ -1551,6 +1567,7 @@ fn quote_match<V: Vars, S: Sink>(
             motive,
             branches: range,
             default,
+            place,
         },
     );
     Ok(sink.term(cx, Term::Match(made)))

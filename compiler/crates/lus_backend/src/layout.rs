@@ -374,6 +374,60 @@ pub fn lay_alone(program: &Program, target: Target, lay: &Lay) -> Result<SizeAli
     Ok(SizeAlign::new(size, align))
 }
 
+/// Where a field of the constructor `ctor` of the variant `id` sits in a
+/// place of that variant, in bytes from its start: the offset where the
+/// payloads start, after the tag, plus the offset of the field in the struct
+/// of its constructor (`lang.md` 2.10 and 5). The field is numbered among
+/// those the constructor holds in memory, one for each of its layouts, or
+/// one for each leaf where it lists none; `None` asks for the start of the
+/// struct, where a field of no byte is. `Ok(None)` when the variant has no
+/// such constructor or field. Only the structs and variants the variant
+/// holds by value are laid out.
+pub fn arm_offset(
+    program: &Program,
+    target: Target,
+    id: VariantId,
+    ctor: u32,
+    field: Option<u32>,
+) -> Result<Option<u64>, LayoutError> {
+    let mut walk = Walk::new(program, target)?;
+    walk.visit(variant_node(id, walk.layout_count))?;
+    let laid = walk
+        .variants
+        .get(id.index() as usize)
+        .and_then(Option::as_ref)
+        .ok_or(LayoutError::UnknownVariant(id))?;
+    let def = program.variant(id).ok_or(LayoutError::UnknownVariant(id))?;
+    let (Some(one), Some(payload)) = (def.ctor(ctor), laid.ctor(ctor)) else {
+        return Ok(None);
+    };
+    let Some(field) = field else {
+        return Ok(Some(laid.payload_offset));
+    };
+    // The struct of a constructor keeps the offset of each leaf, and a
+    // field that is a struct or an array holds several: the offsets of its
+    // fields are those of the struct of their layouts, as `ctor_payloads`
+    // lays it out.
+    let inside = match &one.memory {
+        Some(lays) => {
+            let mut sizes = Vec::with_capacity(lays.len());
+            for lay in lays {
+                sizes.push(walk.of_field(lay)?);
+            }
+            struct_layout(&sizes)?.offset(field)
+        }
+        None => payload.offset(field),
+    };
+    match inside {
+        Some(inside) => laid
+            .payload_offset
+            .checked_add(inside)
+            .map(Some)
+            .ok_or(LayoutError::Overflow),
+        None => Ok(None),
+    }
+}
+
 /// One scalar of a constant as it sits in read-only static data.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scalar {

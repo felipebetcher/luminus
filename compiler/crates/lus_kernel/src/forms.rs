@@ -1,7 +1,9 @@
 //! The forms of memory the language has built in (`lang.md` 0, 2.10, 2.11):
 //! a `Part` literal, the cell of a local with its frame mark and its end,
-//! the address of a field, the cut of an access to a record by field and
-//! its mend, with the shell, and the three readings of a string literal.
+//! the address of a field, of a record or of a constructor of a variant,
+//! the cut of an access to a record or a variant by field and its mend,
+//! with the shell, and the three readings of a string literal. The cell
+//! a `match` on an address reads its tag from is checked here too (2.6).
 //! `Splits`, the judgment on a type that a split by part asks, is here too
 //! (3.7).
 //!
@@ -20,10 +22,10 @@
 use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::ids::{Class, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, CELL_FRAME, Form, Range, SortClass, Term, Written};
+use lus_core::term::{Binder, CELL_FRAME, Form, InPlace, Range, SortClass, Term, Written};
 use num_bigint::BigUint;
 
 use crate::class::{self, Class4};
@@ -411,6 +413,9 @@ pub(crate) fn is_some_type<S: Terms>(
 /// fields of the value, and the parameters left out are variables as the
 /// fields are.
 struct Record {
+    /// The constructor of a variant whose fields these are, or `None` for a
+    /// record of one constructor and a tuple type (`lang.md` 2.10).
+    arm: Option<CtorId>,
     /// The context with the parameters left out and then the fields in
     /// scope.
     inner: Context,
@@ -431,6 +436,16 @@ struct Record {
 impl Record {
     fn depth(&self) -> Lvl {
         self.inner.depth()
+    }
+
+    /// The address of the cell of field `number` of this record at `at`:
+    /// a field of the record, or a field of the constructor a variant
+    /// holds (`lang.md` 2.10).
+    fn field_at(&self, at: &Value, number: usize) -> Value {
+        match self.arm {
+            Some(ctor) => Value::new(ValueKind::ArmAt(at.clone(), ctor, count(number))),
+            None => Value::new(ValueKind::FieldAt(at.clone(), count(number))),
+        }
     }
 
     fn slot(&self, slot: Slot) -> Option<&(Value, Value)> {
@@ -470,20 +485,108 @@ fn visible_here<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Res
     let ValueKind::TypeCon(id, _) = ty.kind() else {
         return Ok(());
     };
-    let signature = kernel.signature;
-    let here = signature.module(kernel.global);
-    let seen = signature.type_con(*id).is_none_or(|decl| {
-        decl.ctors.iter().all(|ctor| {
-            signature
-                .ctor(*ctor)
-                .is_none_or(|data| data.visible.from(here))
-        })
-    });
+    let seen = kernel
+        .signature
+        .type_con(*id)
+        .is_none_or(|decl| decl.ctors.iter().all(|ctor| sees(kernel, *ctor)));
     if seen {
         Ok(())
     } else {
         Err(kernel.refuse(at, Why::Hidden))
     }
+}
+
+/// True when the global being checked sees the constructor `ctor`
+/// (`lang.md` 2.9).
+fn sees<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> bool {
+    let signature = kernel.signature;
+    let here = signature.module(kernel.global);
+    signature
+        .ctor(ctor)
+        .is_none_or(|data| data.visible.from(here))
+}
+
+/// True when the `type` `id` is given `given` arguments, its parameters
+/// only, and none of its constructors refines an index: its cell is one
+/// `match` on an address takes apart (`lang.md` 2.6, 2.10).
+fn refines_no_index<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId, given: usize) -> bool {
+    let signature = kernel.signature;
+    let Some(decl) = signature.type_con(id) else {
+        return false;
+    };
+    let params = kernel.store.telescope_len(decl.params) as usize;
+    given == params
+        && decl.ctors.iter().all(|ctor| {
+            signature
+                .ctor(*ctor)
+                .is_some_and(|data| data.result_indices.is_empty())
+        })
+}
+
+/// True when the `type` `id` given `given` arguments is a variant: it has
+/// two constructors or more, and none refines an index (`lang.md` 2.10).
+fn is_variant<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId, given: usize) -> bool {
+    let several = kernel
+        .signature
+        .type_con(id)
+        .is_some_and(|decl| decl.ctors.len() >= 2);
+    several && refines_no_index(kernel, id, given)
+}
+
+/// The fields of the constructor `ctor` of a variant in weak head normal
+/// form, at its parameters: the record a cell of it is where an access
+/// states `ctor` (`lang.md` 2.10). `None` when `ty` is no variant, or
+/// `ctor` is not one of its constructors.
+fn arm_telescope<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, ctor: CtorId) -> Option<Telescope> {
+    let ValueKind::TypeCon(id, args) = ty.kind() else {
+        return None;
+    };
+    let decl = kernel.signature.type_con(*id)?;
+    if !is_variant(kernel, *id, args.len()) || !decl.ctors.contains(&ctor) {
+        return None;
+    }
+    let fields = kernel.signature.ctor(ctor)?.fields;
+    Some(Telescope::of_term(Env::new().extend(args), fields))
+}
+
+/// Which record a cell of type `ty` holding `content` is cut into
+/// (`lang.md` 2.10): `Some(None)` where `ty` is no variant, the record of
+/// its type; `Some(Some(ctor))` where it is a variant and `content` is
+/// `.Init` of `ctor` applied; `None` where it is a variant and `content`
+/// states no constructor, or there is no content, as for a `Device`.
+fn arm_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+    content: Option<&Value>,
+) -> Result<Option<Option<CtorId>>, Refusal> {
+    let normal = whnf(kernel, ty)?;
+    let ValueKind::TypeCon(id, args) = normal.kind() else {
+        return Ok(Some(None));
+    };
+    if !is_variant(kernel, *id, args.len()) {
+        return Ok(Some(None));
+    }
+    let Some(content) = content else {
+        return Ok(None);
+    };
+    let Some(Held::Full(value)) = held(kernel, content)? else {
+        return Ok(None);
+    };
+    let value = whnf(kernel, &value)?;
+    Ok(match value.kind() {
+        ValueKind::Ctor(ctor, _) => Some(Some(*ctor)),
+        _ => None,
+    })
+}
+
+/// True when `value` computes to the constructor `ctor` applied.
+fn is_ctor<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+    ctor: CtorId,
+) -> Result<bool, Refusal> {
+    let normal = whnf(kernel, value)?;
+    Ok(matches!(normal.kind(), ValueKind::Ctor(id, _) if *id == ctor))
 }
 
 /// The fields of the one constructor of a `type` given `given` arguments,
@@ -526,17 +629,33 @@ fn some_type<'b, S: Terms>(
 }
 
 /// Reads the type of a cell as a record, or `None` when it has no fields.
+/// `arm` is the constructor of a variant whose fields are read: a cell of
+/// a variant is the record of the constructor an access states, and only
+/// that constructor need be seen (`lang.md` 2.9, 2.10). `None` reads a
+/// record of one constructor or a tuple type.
 fn record_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
+    arm: Option<CtorId>,
     at: Origin,
 ) -> Result<Option<Record>, Refusal> {
     let normal = whnf(kernel, ty)?;
-    visible_here(kernel, &normal, at)?;
     let mut inner = cx.clone();
     let mut outs = Vec::new();
-    let mut telescope = match telescope_of(kernel, &normal) {
+    let found = match arm {
+        Some(ctor) => {
+            if !sees(kernel, ctor) {
+                return Err(kernel.refuse(at, Why::Hidden));
+            }
+            arm_telescope(kernel, &normal, ctor)
+        }
+        None => {
+            visible_here(kernel, &normal, at)?;
+            telescope_of(kernel, &normal)
+        }
+    };
+    let mut telescope = match found {
         Some(telescope) => telescope,
         None => return Ok(None),
     };
@@ -589,6 +708,7 @@ fn record_of<S: Terms>(
         });
     }
     let mut record = Record {
+        arm,
         inner,
         outs,
         fields,
@@ -725,6 +845,7 @@ fn occurring_in<S: Terms>(
         ValueKind::Array(..)
         | ValueKind::Frame(_)
         | ValueKind::FieldAt(..)
+        | ValueKind::ArmAt(..)
         | ValueKind::ValueAt(..)
         | ValueKind::FrozenValue(..) => {
             for part in value.memory_parts() {
@@ -1047,6 +1168,13 @@ struct Cutting {
 /// the program is not cut (`unreadable`): its mend would make a `Device`
 /// from nothing. `stated` is the content that states the erased entries,
 /// the content of the shell for a mend; `None` takes `content`.
+///
+/// A variant is cut into the fields of the constructor `stated` holds, and
+/// one that states none is not cut (`unreadable`). The content is then
+/// `.Uninit` or of that same constructor: the shell keeps the tag, and
+/// another constructor is written whole into the empty cell (`lang.md`
+/// 2.10). A `Device` states no constructor, so the `Device` of a variant
+/// is not cut.
 fn cutting<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1063,14 +1191,25 @@ fn cutting<S: Terms>(
             origin,
         )?),
     };
-    let Some(record) = record_of(kernel, cx, ty, origin)? else {
+    let Some(arm) = arm_of(kernel, ty, stated.or(content))? else {
+        return Err(kernel.refuse(origin, unreadable));
+    };
+    let Some(record) = record_of(kernel, cx, ty, arm, origin)? else {
         return Err(kernel.refuse(origin, unreadable));
     };
     let instance = match content {
         None => None,
         Some(content) => match held(kernel, content)? {
             Some(Held::Empty) => None,
-            Some(Held::Full(value)) => Some(Instance::of(kernel, &record, &value)?),
+            Some(Held::Full(value)) => {
+                // A variant is of the constructor its shell keeps.
+                if let Some(ctor) = arm
+                    && !is_ctor(kernel, &value, ctor)?
+                {
+                    return Err(kernel.refuse(origin, unreadable));
+                }
+                Some(Instance::of(kernel, &record, &value)?)
+            }
             None => return Err(kernel.refuse(origin, unreadable)),
         },
     };
@@ -1171,7 +1310,7 @@ fn piece_type<S: Terms>(
         Some(stated) => stated,
         None => cell_type(kernel, &cut.record, number, at)?,
     };
-    let field_at = Value::new(ValueKind::FieldAt(cut.at.clone(), count(number)));
+    let field_at = cut.record.field_at(&cut.at, number);
     match cut.taken {
         Taken::Device(device) => Ok(applied_to(
             device,
@@ -1322,7 +1461,7 @@ fn fits<S: Terms>(
     if !is_cell {
         return Ok(false);
     }
-    let field_at = Value::new(ValueKind::FieldAt(cut.at.clone(), count(number)));
+    let field_at = cut.record.field_at(&cut.at, number);
     if !conv(kernel, depth, cell_at, &field_at)? || !conv(kernel, depth, part, &cut.part)? {
         return Ok(false);
     }
@@ -1477,7 +1616,8 @@ pub(crate) fn type_of_form<S: Terms>(
             Ok(Value::new(ValueKind::Sort(level, SortClass::Tracked)))
         }
         Form::End(frame, access) => end_type(kernel, cx, frame, access, at),
-        Form::Field(record, field, _) => field_type(kernel, cx, record, field, None, at),
+        Form::Field(record, field, _) => field_type(kernel, cx, record, (None, field), None, at),
+        Form::Arm(cell, ctor, field) => field_type(kernel, cx, cell, (Some(ctor), field), None, at),
         Form::View(place, access) => view_type(kernel, cx, place, access, at),
         Form::Mend(content, parts) => mend_type(kernel, cx, content, parts, at),
         Form::Empty(access, parts) => empty_type(kernel, cx, access, parts, at),
@@ -1697,7 +1837,10 @@ pub(crate) fn checked<S: Terms>(
         }
         Some(Form::Cut(access)) => check_cut(kernel, cx, access, expected, at)?,
         Some(Form::Field(record, field, _)) => {
-            field_type(kernel, cx, record, field, Some(expected), at)?;
+            field_type(kernel, cx, record, (None, field), Some(expected), at)?;
+        }
+        Some(Form::Arm(cell, ctor, field)) => {
+            field_type(kernel, cx, cell, (Some(ctor), field), Some(expected), at)?;
         }
         _ => return Ok(false),
     }
@@ -1937,11 +2080,17 @@ pub(crate) fn frame_mark_ends<S: Terms>(
 /// the `Ref` of the cell of one of its fields in the program (`Why::Cell`
 /// else). The type of the cell is checked against `expected` when the place
 /// states one, and read off the field otherwise ([`cell_type`]).
+///
+/// The field is `(arm, number)`: with `arm` a constructor, the address is
+/// of that field of that constructor in a cell of a variant, typed as the
+/// field of a record of the fields of that constructor. It names the field
+/// whatever the cell holds: only an access cut at that constructor is at it
+/// (`lang.md` 2.10).
 fn field_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     record: TermId,
-    field: u32,
+    (arm, field): (Option<CtorId>, u32),
     expected: Option<&Value>,
     at: Origin,
 ) -> Result<Value, Refusal> {
@@ -1953,7 +2102,7 @@ fn field_type<S: Terms>(
     let [pointee] = args.as_slice() else {
         return Err(kernel.refuse_at(record, Why::Mismatch));
     };
-    let Some(read) = record_of(kernel, cx, pointee, at)? else {
+    let Some(read) = record_of(kernel, cx, pointee, arm, at)? else {
         return Err(kernel.refuse(at, Why::Cell));
     };
     let number = field as usize;
@@ -2354,7 +2503,9 @@ fn check_cut<S: Terms>(
 /// that is not erased, in order (`Why::Mend` else). The content is a value
 /// of `Content` of the type of the record, its erased fields included.
 /// Either it is the content of the shell, and the mend gives it back at the
-/// part of the shell, or the part is 1 (`Why::Whole` else).
+/// part of the shell, or the part is 1 (`Why::Whole` else). A variant is
+/// mended to the constructor the content of its shell states, or to
+/// `.Uninit`, and to no other ([`cutting`]).
 fn mend_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2546,6 +2697,72 @@ fn mended<S: Terms>(
         if !fits(kernel, depth, cut, piece, &given_ty, at)? {
             return Err(kernel.refuse_at(given, Why::Mend));
         }
+    }
+    Ok(())
+}
+
+// ---- a `match` on an address ------------------------------------------------------
+
+/// Checks the cell a `match` on an address reads its tag from (`lang.md`
+/// 2.6, `Why::Mismatch` else). The type of the scrutinee, `S`, is a `type`
+/// whose constructors refine no index: a variant or a record. `place.at`
+/// is an address in the program of type `Ref(S)`, and `place.access` is a
+/// token, at any part, of type `Access(S, at, .Init(scrutinee), part)`. The
+/// access stands erased: it is mentioned and not taken, and says which
+/// value the cell holds.
+///
+/// # Cost
+///
+/// One typing of the address and one of the access, one evaluation of the
+/// address and one of the scrutinee, and four conversions.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::tokens::place_fits`], the cell of a `match` on an
+/// address (`lang.md` 2.6).
+///
+/// # Called by
+///
+/// `crate::typing::match_type`.
+pub(crate) fn check_place<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    place: InPlace,
+    (scrutinee, scrutinee_ty): (TermId, &Value),
+    at: Origin,
+) -> Result<(), Refusal> {
+    let normal = whnf(kernel, scrutinee_ty)?;
+    let taken_apart = match normal.kind() {
+        ValueKind::TypeCon(id, args) => refines_no_index(kernel, *id, args.len()),
+        _ => false,
+    };
+    if !taken_apart {
+        return Err(kernel.refuse_at(place.at, Why::Mismatch));
+    }
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let depth = cx.depth();
+    let address_ty = type_of(kernel, cx, place.at)?;
+    let pointed = arguments(kernel, &address_ty, builtins.global(Known::MemoryRef), 1)?;
+    let fits_address = match pointed.as_deref() {
+        Some([pointee]) => conv(kernel, depth, pointee, scrutinee_ty)?,
+        _ => false,
+    };
+    if !fits_address {
+        return Err(kernel.refuse_at(place.at, Why::Mismatch));
+    }
+    let access_ty = type_of(kernel, &cx.erased(), place.access)?;
+    let args = arguments(kernel, &access_ty, builtins.global(Known::MemoryAccess), 4)?;
+    let Some([ty, cell, content, _]) = args.as_deref() else {
+        return Err(kernel.refuse_at(place.access, Why::Mismatch));
+    };
+    let address = eval(kernel, cx.env(), place.at)?;
+    let value = eval(kernel, cx.env(), scrutinee)?;
+    let wanted = init(kernel, scrutinee_ty, value, at)?;
+    let holds = conv(kernel, depth, ty, scrutinee_ty)?
+        && conv(kernel, depth, cell, &address)?
+        && conv(kernel, depth, content, &wanted)?;
+    if !holds {
+        return Err(kernel.refuse_at(place.access, Why::Mismatch));
     }
     Ok(())
 }

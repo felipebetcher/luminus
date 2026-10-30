@@ -868,7 +868,7 @@ impl<'a> Walk<'a> {
             Form::Cell(_) => return Err(CoreError::Malformed),
             // An address is a value of the program. A tracked function
             // holds it at `0`, and only mentions it.
-            Form::Field(at, ..) => match self.tracked {
+            Form::Field(at, ..) | Form::Arm(at, ..) => match self.tracked {
                 true => self.erased_position(at, rec)?,
                 false => {
                     self.count(at, scale, rec)?;
@@ -3509,7 +3509,23 @@ impl<'a> Walk<'a> {
         let Some(path) = self.read_path(data.scrutinee, rec)? else {
             return Err(CoreError::Malformed);
         };
-        let class = self.path_class(&path, rec)?;
+        // A `match` on an address takes apart the value in the cell, which
+        // is erased: it reads the tag through the address, and the access
+        // that states the value is only mentioned (`lang.md` 2.6).
+        let class = match data.place {
+            Some(place) => {
+                self.erased_position(data.scrutinee, rec)?;
+                self.erased_position(place.access, rec)?;
+                match self.tracked {
+                    true => self.erased_position(place.at, rec)?,
+                    false => {
+                        self.count(place.at, scale, rec)?;
+                    }
+                }
+                Class::Zero
+            }
+            None => self.path_class(&path, rec)?,
+        };
         // A top-level name is never counted, but an erased one may not be
         // mentioned at runtime at all (`lang.md` 2.2).
         if let Base::Global(global) = path.base {
@@ -3521,7 +3537,7 @@ impl<'a> Walk<'a> {
         if self.watches() {
             let taken = Taken {
                 origin,
-                branches: class.in_program() && !at_most_one_fits(&data),
+                branches: (class.in_program() || data.place.is_some()) && !at_most_one_fits(&data),
             };
             self.seen.matches.insert(id, taken);
         }
@@ -3590,7 +3606,7 @@ impl<'a> Walk<'a> {
                 .is_some_and(|slot| slot.key),
             Base::Global(_) => false,
         };
-        if class == Class::Zero && reads && !any && !on_key {
+        if class == Class::Zero && reads && !any && !on_key && data.place.is_none() {
             let mut error = CheckError::new(origin, CheckCode::RuntimeMatchOnErased).with(
                 "value",
                 Datum::Path(
@@ -3996,7 +4012,8 @@ fn static_cell_of(cx: &Cx, at: &Value, rec: u32) -> Result<Option<GlobalId>, Cor
                 return Ok(cx.signature().static_cell(*cell).map(|_| *cell));
             }
             Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
-                crate::value::FormValue::Field(base, ..) => base.clone(),
+                crate::value::FormValue::Field(base, ..)
+                | crate::value::FormValue::Arm(base, ..) => base.clone(),
                 _ => return Ok(None),
             },
             // A cell, a range, or the same address at another type: each

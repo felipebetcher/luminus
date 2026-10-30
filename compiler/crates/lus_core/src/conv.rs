@@ -1311,6 +1311,9 @@ impl Conversion<'_> {
                 mine == theirs
             }
             (FormValue::Field(_, mine, _), FormValue::Field(_, theirs, _)) => mine == theirs,
+            (FormValue::Arm(_, mine, one), FormValue::Arm(_, theirs, other)) => {
+                mine == theirs && one == other
+            }
             (FormValue::Cell(_), FormValue::Cell(_))
             | (FormValue::Frame(_), FormValue::Frame(_))
             | (FormValue::End(..), FormValue::End(..))

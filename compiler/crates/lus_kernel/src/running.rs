@@ -185,7 +185,12 @@ pub(crate) fn mentions<S: Terms>(
                 let Some(data) = store.match_data(id) else {
                     return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
                 };
-                todo.push((data.scrutinee, scope.clone()));
+                // A `match` on an address runs its address, and the value
+                // in the cell it takes apart is erased (`lang.md` 2.6).
+                match data.place {
+                    Some(place) => todo.push((place.at, scope.clone())),
+                    None => todo.push((data.scrutinee, scope.clone())),
+                }
                 for branch in store.branches(data.branches) {
                     let Some(fields) = ending::branch_fields(store, signature, branch) else {
                         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

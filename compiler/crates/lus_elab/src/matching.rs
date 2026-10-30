@@ -88,6 +88,20 @@ pub(crate) struct Subject {
     /// the pattern written on that field. A catch-all there is never LUS2026
     /// (`lang.md` 2.6).
     pub from_field: bool,
+    /// The cell the scrutinee lies in, for a `match` on an address: the
+    /// scrutinee is the value the cell holds, erased, and the tag is read
+    /// through the access (`lang.md` 2.6).
+    pub place: Option<Placed>,
+}
+
+/// The cell a `match` on an address reads its tag from: its address, and
+/// the access in scope that states what it holds, which is only mentioned.
+#[derive(Clone)]
+pub(crate) struct Placed {
+    /// The address.
+    pub at: Value,
+    /// The access, by its path.
+    pub token: crate::moves::Token,
 }
 
 /// `match e { branches }` against the type its place asks for, which is the
@@ -146,13 +160,83 @@ fn elaborate_match(
     let at = ctx.origin_of_expr(expr);
     let origin = ctx.origin_of_expr(scrutinee);
     let (term, ty) = crate::expr::infer(ctx, scrutinee)?;
-    let subject = Subject {
-        term,
-        ty,
-        origin,
-        from_field: false,
+    let subject = match in_place(ctx, term, &ty, origin)? {
+        Some(subject) => subject,
+        None => Subject {
+            term,
+            ty,
+            origin,
+            from_field: false,
+            place: None,
+        },
     };
     run(ctx, subject, &cases, at, expected, &mut None)
+}
+
+/// The subject of a `match` on an address (`lang.md` 2.6): the value the
+/// cell at the address holds, read off the access in scope, which is only
+/// mentioned. `None` where the scrutinee is no address, or stands where
+/// nothing runs: a `Ref` has no constructor there.
+fn in_place(ctx: &mut Ctx, term: TermId, ty: &Value, origin: Origin) -> Elab<Option<Subject>> {
+    if ctx.position() == crate::ctx::Position::Erased || !crate::memory::addresses_are_values(ctx) {
+        return Ok(None);
+    }
+    let Some(cell) = crate::memory::pointee(ctx, ty)? else {
+        return Ok(None);
+    };
+    // A variant, or a record: a `type` whose constructors refine no index.
+    let fits = match ctx.force(&cell)? {
+        Value::TypeCon(type_con, _) => {
+            let ctors = ctx
+                .cx()
+                .signature()
+                .type_con(type_con)
+                .map(|decl| decl.ctors.clone())
+                .unwrap_or_default();
+            !ctors.is_empty()
+                && ctors.iter().all(|ctor| {
+                    ctx.cx()
+                        .signature()
+                        .ctor(*ctor)
+                        .is_some_and(|decl| decl.result_indices.is_empty())
+                })
+        }
+        _ => false,
+    };
+    if !fits {
+        return Err(no_constructors(ctx, &cell, origin));
+    }
+    let at = ctx.eval(term)?;
+    let (token, value) = crate::memory::place_of_match(ctx, &at, &cell, origin)?;
+    let scrutinee = ctx.quote(&value)?;
+    // Only a name or a path is refined in each branch, and a constructor
+    // states itself: anything else would leave every branch without the
+    // constructor the cell holds (`lang.md` 2.6).
+    if !matches!(ctx.force(&value)?, Value::Ctor(..)) && !is_path(ctx, scrutinee, 0) {
+        let names = ctx.names();
+        let shown = ctx.show(&value, &names);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::MATCH_WITHOUT_CONSTRUCTORS,
+                ctx.loc(origin),
+                format!(
+                    "the cell holds `{shown}`, which is no name, no path and no constructor: \
+                     no branch would know which constructor it is"
+                ),
+            )
+            .with_data("value", Data::str(shown)),
+        ));
+    }
+    Ok(Some(Subject {
+        term: scrutinee,
+        ty: cell,
+        origin,
+        from_field: false,
+        place: Some(Placed {
+            at,
+            token: crate::moves::Token::of(&token),
+        }),
+    }))
 }
 
 /// The walk from the scrutinee to the term. `expected` is the type the
@@ -199,7 +283,8 @@ pub(crate) fn run(
     // not know: no call it runs stands in one (`lang.md` 2.15).
     let on_input = !from_field
         && ctx.position() != crate::ctx::Position::Erased
-        && crate::constant::runtime_variable(ctx, subject.term)?.is_some();
+        && (subject.place.is_some()
+            || crate::constant::runtime_variable(ctx, subject.term)?.is_some());
     let was = ctx.branches_on_input();
     if on_input {
         ctx.set_branches_on_input(was.saturating_add(1));
@@ -269,6 +354,7 @@ fn after_the_scrutinee(
             ty: subject.ty.clone(),
             origin,
             from_field: false,
+            place: subject.place.clone(),
         };
         let (term, ty) = walk_all(ctx, subject, cases, at, expected, &mut *rest)?;
         found = Some(ty);
@@ -1240,6 +1326,18 @@ fn inductive(
     made.sort_by_key(|(position, _)| *position);
     let branches: Vec<BranchData> = made.into_iter().map(|(_, data)| data).collect();
     let range = ctx.cx_mut().store_mut().add_branches(&branches);
+    let place = match &shape.subject.place {
+        Some(placed) => {
+            let at_term = ctx.quote(&placed.at)?;
+            let (access, _, _) =
+                crate::tokens::at_path(ctx, placed.token.root, &placed.token.steps, at)?;
+            Some(lus_core::term::InPlace {
+                at: at_term,
+                access,
+            })
+        }
+        None => None,
+    };
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
         scrutinee: shape.scrutinee,
         type_con: Some(type_con),
@@ -1247,6 +1345,7 @@ fn inductive(
         motive: shape.motive_term,
         branches: range,
         default: default_body,
+        place,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -1699,7 +1798,9 @@ fn branch(
         }
         let env = Env::empty().extend(params.iter().cloned());
         let path = shape.text.as_deref();
-        let erased = subject_at_zero(ctx, shape.subject.term);
+        // The fields of a value in a cell taken apart in place are what the
+        // cells hold, erased (`lang.md` 2.6).
+        let erased = shape.subject.place.is_some() || subject_at_zero(ctx, shape.subject.term);
         let opened = open_fields(
             ctx,
             (&binders, erased),
@@ -1932,6 +2033,7 @@ pub(crate) fn open_token(
         motive,
         branches,
         default: None,
+        place: None,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -2077,6 +2179,18 @@ fn hold_fields(
     values: &[Value],
     pat: PatId,
 ) -> Elab<()> {
+    // A value in a cell taken apart in place is not used: its fields are
+    // what the cells hold, erased, and a token among them is no token here.
+    // It comes out where the cell is cut (`lang.md` 2.6, 2.10).
+    if shape.subject.place.is_some() {
+        for value in values {
+            if let Value::Rigid(Head::Var(level), _) = value {
+                ctx.set_held(*level, false, false);
+                ctx.hold_out_of_program(*level);
+            }
+        }
+        return Ok(());
+    }
     if ctx.position() != crate::ctx::Position::Runtime {
         return Ok(());
     }
@@ -3293,6 +3407,7 @@ fn tuple(
         motive: shape.motive_term,
         branches: range,
         default,
+        place: None,
     });
     Ok(ctx.add(Term::Match(id), at))
 }

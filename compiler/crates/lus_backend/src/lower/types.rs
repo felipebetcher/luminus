@@ -487,6 +487,12 @@ fn free_in(
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
             free_in(cx, data.scrutinee, bound, found, next)?;
             free_in(cx, data.motive, bound.saturating_add(1), found, next)?;
+            // The cell of a `match` on an address stands where the `match`
+            // does (`lang.md` 2.6).
+            if let Some(place) = data.place {
+                free_in(cx, place.at, bound, found, next)?;
+                free_in(cx, place.access, bound, found, next)?;
+            }
             for branch in store.branches(data.branches) {
                 // A constructor's branch binds every field it declares; a
                 // tuple's binds every field too, one name for each.
@@ -609,6 +615,9 @@ pub(crate) fn children(
                 todo.push(branch.body);
             }
             todo.extend(data.default);
+            if let Some(place) = data.place {
+                todo.extend([place.at, place.access]);
+            }
         }
         Term::Fix(id) => {
             let data = store.fix_data(id).ok_or(CoreError::BadId)?;

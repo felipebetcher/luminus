@@ -394,6 +394,7 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
         ValueKind::Array(..)
         | ValueKind::Frame(_)
         | ValueKind::FieldAt(..)
+        | ValueKind::ArmAt(..)
         | ValueKind::ValueAt(..)
         | ValueKind::FrozenValue(..) => {
             out.extend(value.memory_parts());
@@ -991,7 +992,13 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                     at,
                     forced: false,
                 })?;
-                Control::Eval(data.scrutinee, env)
+                // A `match` on an address takes apart the value its access
+                // says the cell holds: erased, and read lazily, as the tag
+                // the cell holds is that value's (`lang.md` 2.6).
+                match data.place {
+                    Some(_) => Control::Return(self.lazy(&env, data.scrutinee)?),
+                    None => Control::Eval(data.scrutinee, env),
+                }
             }
             Term::Global(id) => return self.global(id),
             Term::Fix(id) => {

@@ -199,6 +199,12 @@ pub enum Form {
     /// The address of a field of the record at that address, by its number.
     /// The name rides along, as on `Proj`.
     Field(TermId, u32, Name),
+    /// The address of a field of one constructor of a type of several, in
+    /// the cell at that address: the constructor, then the number of the
+    /// field among its fields (`lang.md` 2.10). The cell holds that
+    /// constructor where an access to it is cut so; the address names the
+    /// field whatever the cell holds.
+    Arm(TermId, CtorId, u32),
     /// The address of a cell of a some-type, viewed at the parameters the
     /// access to it states: the address, then that access, which says the
     /// cell holds `.Init(value)`. Its type is a `Ref` of the full type at
@@ -551,6 +557,20 @@ pub struct MatchData {
     /// The body of a catch-all branch, under no binder. A constructor with no
     /// branch of its own takes this one.
     pub default: Option<TermId>,
+    /// Where the scrutinee lies, for a `match` on an address (`lang.md`
+    /// 2.6): the scrutinee is the value in that cell, erased, and the tag
+    /// is read from the cell. `None` for a `match` on a value.
+    pub place: Option<InPlace>,
+}
+
+/// The cell a `match` on an address reads its tag from (`lang.md` 2.6).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct InPlace {
+    /// The address of the cell, a term in the program.
+    pub at: TermId,
+    /// The access to the cell, which states `.Init` of the scrutinee. It
+    /// stands erased and is not used: the tag is read through it.
+    pub access: TermId,
 }
 
 /// One branch of a `match`.
@@ -627,6 +647,7 @@ mod tests {
         assert!(size_of::<Form>() <= size_of::<Term>());
         assert!(Form::Cut(TermId::new(0)).acts());
         assert!(!Form::Field(TermId::new(0), 1, Name(2)).acts());
+        assert!(!Form::Arm(TermId::new(0), CtorId::new(1), 2).acts());
     }
 
     #[test]

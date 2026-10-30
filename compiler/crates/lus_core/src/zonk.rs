@@ -661,6 +661,12 @@ fn unsolved_in_spine(cx: &Cx, spine: &Spine, rec: u32) -> Option<MetaId> {
                     data.default
                         .and_then(|body| unsolved_in_term(cx, body, rec))
                 })
+                .or_else(|| {
+                    data.place.and_then(|place| {
+                        unsolved_in_term(cx, place.at, rec)
+                            .or_else(|| unsolved_in_term(cx, place.access, rec))
+                    })
+                })
                 .or_else(|| unsolved_in_env(cx, env, rec))
         }
     })

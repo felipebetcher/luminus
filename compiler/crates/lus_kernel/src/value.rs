@@ -247,7 +247,9 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
             visit(Part::Value(elem));
             visit(Part::Value(len));
         }
-        ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => visit(Part::Value(at)),
+        ValueKind::Frame(at) | ValueKind::FieldAt(at, _) | ValueKind::ArmAt(at, ..) => {
+            visit(Part::Value(at));
+        }
         ValueKind::ValueAt(ty, at) | ValueKind::FrozenValue(ty, at) => {
             visit(Part::Value(ty));
             visit(Part::Value(at));
@@ -491,6 +493,10 @@ pub enum ValueKind {
     /// The address of the field of that number of the record at that
     /// address (`lang.md` 2.10).
     FieldAt(Value, u32),
+    /// The address of the field of that number of that constructor, in the
+    /// cell at that address of a variant (`lang.md` 2.10). It names that
+    /// field whatever the cell holds.
+    ArmAt(Value, CtorId, u32),
     /// The bytes of a string literal, a `Str`: what the literal is in an
     /// erased position (`lang.md` 2.11).
     Bytes(StrId),
@@ -1215,7 +1221,9 @@ impl Value {
     pub fn memory_parts(&self) -> Vec<Value> {
         match self.kind() {
             ValueKind::Array(elem, len) => vec![elem.clone(), len.clone()],
-            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => vec![at.clone()],
+            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) | ValueKind::ArmAt(at, ..) => {
+                vec![at.clone()]
+            }
             ValueKind::ValueAt(ty, at) | ValueKind::FrozenValue(ty, at) => {
                 vec![ty.clone(), at.clone()]
             }
@@ -1348,7 +1356,9 @@ impl Dismantle {
                 self.env(env);
                 self.spine(spine);
             }
-            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => self.value(at),
+            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) | ValueKind::ArmAt(at, ..) => {
+                self.value(at);
+            }
             ValueKind::Array(one, two)
             | ValueKind::ValueAt(one, two)
             | ValueKind::FrozenValue(one, two) => {
@@ -1420,6 +1430,7 @@ fn holds_parts(kind: &ValueKind) -> bool {
         | ValueKind::Array(..)
         | ValueKind::Frame(_)
         | ValueKind::FieldAt(..)
+        | ValueKind::ArmAt(..)
         | ValueKind::ValueAt(..)
         | ValueKind::FrozenValue(..) => true,
     }
