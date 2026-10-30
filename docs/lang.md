@@ -10766,7 +10766,8 @@ bytes, and a function that runs it:
 **Seats.** `driver.open` takes `tasks`, a key, the most spawned tasks the
 loop runs at once; where the program gives none it is `driver.default_tasks`,
 1048576. A driver that keeps a seat for each live task, `evented` and
-`ring`, makes the tables of its seats at `open`, one allocation each for
+`ring`, takes fewer than 2^32 and gives `.None` at more; it makes the tables
+of its seats at `open`, one allocation each for
 `tasks` seats, and writes a seat's cells only once a task first takes it: the
 system maps a page of a table once a task is placed in it, so the memory a
 loop holds follows the most tasks it ran at once, and not `tasks`. A seat
@@ -11113,9 +11114,9 @@ the count of seats used hold seats and the rest are empty, so a run sets up
 nothing it does not use, and empties at its end only the cells it used. A
 seat holds what steps a task, its cell, its `run` and its header; what a
 task whose request waits keeps, the request with the answer it will read,
-is at the same index of a second array; the third holds the seat's link on
-the ring of seats to visit, its mark, its deadline and an entry of the
-stack of freed seats. The loop's counts are in one cell, and its functions
+is at the same index of a second array; and four arrays of words hold the
+seat's link on the ring of seats to visit, its mark, its deadline and an
+entry of the stack of freed seats. The loop's counts are in one cell, and its functions
 take that cell's address. A spawned task
 sits in a seat and is stepped through its cell and its `run`; the key of a
 spawn is its seat, and `.Cancel` checks the header's address in the seat
