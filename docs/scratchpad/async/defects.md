@@ -2006,14 +2006,21 @@ main = function () -> u8 { 0 };
 
 ## 50. Two long-lived tasks cannot signal each other, and there is no channel
 
-Fixed in `e4ed7a26` and the commits after it on `feat/channel`. A bell is
-rung any number of times and a wait takes one ring, so one bell carries every
-signal between two long-lived tasks. `std/channel.lus` is a channel of `n`
-cells from one sender to one receiver (lang.md 4.11). With 8 fixed, a task
-whose arguments hold the channel's tokens is joined after any `await`.
-`prodcons_{inline,evented,workers}.lus` and `pingpong_long_{evented,workers,ring}.lus`
-use it. Left: a message must be objective (no `Access` through a channel),
-and `inline` cannot run two tasks that answer each other.
+Fixed on `feat/channel`. A bell is rung any number of times and a wait
+takes one ring, so one bell carries every signal between two long-lived
+tasks. `std/channel.lus` is a channel of `n` cells from one sender to one
+receiver (lang.md 4.11). `evented` and `ring` park a task that waits on a
+bell, where they blocked their thread in `wait_bell`: a ring from a task of
+the same loop costs no system call. With 8 fixed, a task whose arguments
+hold the channel's tokens is joined after any `await`, and with 18 fixed
+(`fix/async-ends`) its loop may be `unbounded`.
+`prodcons_{inline,evented,workers}.lus` and
+`pingpong_long_{evented,workers,ring}.lus` use it, and
+`a_channel_carries_numbers_between_two_tasks_on_{inline,workers,evented,ring}`
+test it. Left: a message must be objective (no `Access` through a channel);
+`inline` cannot run two tasks that answer each other, and its producer must
+fit its messages in the ring; on `ring` a ring from another thread is seen
+within a tick of 1 ms where the loop sleeps (no doorbell there yet).
 
 Was:
 
