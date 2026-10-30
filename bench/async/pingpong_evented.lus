@@ -1,0 +1,104 @@
+// A hundred thousand rounds of a signal handed to a partner task. A bell
+// rings once, and its two tokens come back together only where one task
+// holds both, so each round makes a bell: the root spawns a partner with the
+// right to wait on it, rings it, and joins the partner, which waits on the
+// bell and gives its token back through its end. The pong is the join: a
+// root that waited on a second bell between the spawn and the join would
+// lose the alignment of the partner's cell, which holds a token.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Heap) = std.memory;
+(ThreadId, Mask) = std.invariant;
+(Name) = std.ghost;
+(TaskCell, Loop, Bell, Listen, make_bell, end_bell, ring_bell) = std.driver;
+(evented) = std.evented;
+memory = std.memory;
+driver = std.driver;
+
+rounds: u64 = 100000;
+
+partner = async function (ping: Ref(Bell), heard: Listen(ping)) -> (woke: u64, heard: Listen(ping)) {
+    .Notify(result = rang, listen = back) = driver.notify(ev = ping, bound = driver.no_bound, listen = heard).await;
+    woke: u64 = match rang {
+        .Ok { 1 }
+        .Error { 0 }
+    };
+    (woke, heard = back)
+};
+
+// One round: gives 1 where the partner heard the bell.
+round = async function () -> u64 {
+    (heap = mine) = open_heap();
+    (made = ping_made, state = after_ping) = memory.alloc(T = Bell, state = mine);
+    .Some(value = (at = ping, access = ping_cell, alloc = ping_owned)) = ping_made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    mut ping.deref = .Bell(state = 0, pad = 0, waiter = 0);
+    (listen = ear, ring = bell) = make_bell(ev = ping);
+    (made = cell_made, state = after_cell) = memory.alloc(T = TaskCell(partner, (ping, heard = ear)), state = after_ping);
+    .Some(value = (at = cell, access = cell_access, alloc = cell_owned)) = cell_made else {
+        .None {
+            end_bell(ev = ping, listen = ear, ring = bell);
+            memory.free(at = ping);
+            close_heap();
+            0
+        }
+    };
+    close_heap();
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = partner(ping, heard = ear), at = cell, F = partner, args = (ping, heard = ear), cell = cell_access);
+    .Spawn(key, held = promised) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = cell, key, held = promised);
+    (ring = rung) = ring_bell(ev = ping, ring = bell);
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    driver.ended(at = cell, held = back, joined = driver.surely(joined));
+    (got = (woke, heard = ear_back)) = memory.move_out(at = cell.result.ref);
+    end_bell(ev = ping, listen = ear_back, ring = rung);
+    open_heap();
+    memory.free(at = cell);
+    memory.free(at = ping);
+    close_heap();
+    woke
+};
+
+// Plays the rounds one after another, each the root of `block_on`, and
+// gives how many the partner heard its bell in.
+rounds_on = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Loop(evented, inst, thread),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result((rt: Loop(evented, inst, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done)), sum: u64), Exited) {
+    loop (r: u64 = 0, sum: u64 = 0, rt = rt, root = root, may = may, heap = heap, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = r < rounds else { .No { .Ok(value = (rt, sum)) } };
+        .Some(value = (at = cell)) = memory.alloc(T = TaskCell(round, .Args)).made else {
+            .None { .Error(reason = exit(status = 1)) }
+        };
+        .Ok(value = (rt = again)) = driver.block_on(fut = round(), at = cell, rt, D = evented) else {
+            .Error(reason) { .Error(reason) }
+        };
+        got = cell.result;
+        memory.free(at = cell);
+        self(r = r + 1, sum = add_wrap(a = sum, b = got).sum, rt = again)
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Ok(value = (rt = after, sum = total)) = rounds_on(rt = here) else { .Error(reason) { .Error(reason) } };
+    match total == rounds {
+        .Yes { puts(text = "pingpong: 100000 rounds"); }
+        .No { puts(text = "pingpong: another count of rounds"); }
+    };
+    driver.close(rt = after, D = evented);
+    close_heap();
+    .Ok(value = { })
+};
