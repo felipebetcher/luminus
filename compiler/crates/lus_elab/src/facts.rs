@@ -818,6 +818,18 @@ fn reading(ctx: &mut Ctx, left: &Held, right: &Held) -> Elab<Option<Reading>> {
     )))
 }
 
+/// Whether an address is the address of a field, `p.f.ref`.
+fn is_field_address(ctx: &mut Ctx, at: &Value) -> Elab<bool> {
+    let term = ctx.quote(at)?;
+    let store = ctx.cx().store();
+    Ok(match store.term(term) {
+        Some(lus_core::term::Term::Form(form)) => {
+            matches!(store.form(form), Some(lus_core::term::Form::Field(..)))
+        }
+        _ => false,
+    })
+}
+
 /// The variables that these values name.
 pub(crate) fn levels_of(ctx: &mut Ctx, values: &[Value]) -> Elab<Vec<Lvl>> {
     let depth = ctx.depth();
@@ -1166,20 +1178,38 @@ pub fn state_pair(
         ) else {
             return Ok(None);
         };
-        let ([cell, at, x, p], [_, to, y, q]) = (one.as_slice(), other.as_slice()) else {
+        let ([cell, at, x, p], [other_cell, to, y, q]) = (one.as_slice(), other.as_slice()) else {
             return Ok(None);
         };
         let mut of = vec![at.clone(), to.clone()];
         if fact == PairFact::Agree {
             of = vec![at.clone(), x.clone(), y.clone()];
         }
+        // `apart` is of two cells of one type, by conversion (`lang.md`
+        // 4.6). The address of a field is at the values its type leaves out
+        // that the type it is written at names (`lang.md` 2.10), so the call
+        // is written at the cell of the access whose address is one: the
+        // other address is at that type by conversion alone.
+        let cell = match fact == PairFact::Apart
+            && !is_field_address(ctx, at)?
+            && is_field_address(ctx, to)?
+        {
+            true => other_cell,
+            false => cell,
+        };
         let Some(goals) = asked_of_pair(ctx, fact, (cell, at, p), (to, q))? else {
             return Ok(None);
         };
+        let mut entries: Vec<(&str, Entry)> = Vec::new();
+        if fact == PairFact::Apart {
+            let Some(cell_ty) = crate::memory::type_of_value(ctx, cell) else {
+                return Ok(None);
+            };
+            entries.push(("T", Entry::Term(ctx.quote(cell)?, cell_ty)));
+        }
         let part_ty = builtins
             .type_con(Known::MemoryPart)
             .map(|part| Value::TypeCon(part, std::rc::Rc::from(Vec::new())));
-        let mut entries: Vec<(&str, Entry)> = Vec::new();
         for (name, goal) in goals {
             // The two parts are written before the proof of their sum,
             // which no unknown stands in.

@@ -552,6 +552,7 @@ impl MachinePart {
                 format!("r#{at}"),
                 format!("fa#{at}"),
                 format!("fs#{at}"),
+                format!("fg#{at}"),
                 format!("first#{at}"),
                 format!("fe#{at}"),
                 format!("loop#{at}"),

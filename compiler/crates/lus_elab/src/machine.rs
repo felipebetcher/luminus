@@ -186,6 +186,10 @@ struct Seen {
     /// For an `await` on a future: the machine, as the call of `child#` in
     /// the plain function names it, with how many binders it stands under.
     child: Option<(TermId, u32)>,
+    /// For an `await` on a future: the child's arguments, as the call of
+    /// `child#` in the plain function names them, with how many binders they
+    /// stand under.
+    args: Option<(TermId, u32)>,
     /// The levels of what the cells of the locals with an address gave. A
     /// cell is of the frame of the function that runs (`lang.md` 2.10): the
     /// state keeps the local by value, and the step gives it a cell of its
@@ -720,6 +724,7 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
         unused,
         want: None,
         child: None,
+        args: None,
         cells,
         places,
         frames,
@@ -2549,6 +2554,12 @@ struct Stop {
     /// For an `await` on a future: the machine awaited, a term under as
     /// many binders as it says.
     child: Option<(TermId, u32)>,
+    /// For an `await` on a future, where the state can name them: the
+    /// child's arguments, a term under as many binders as it says. The state
+    /// keeps erased what they name, and `fg#k`, the equation of `fa#k` to
+    /// them, so the child's result is at the parent's values where it
+    /// resumes (`lang.md` 4.11).
+    args: Option<ChildArgs>,
     /// The facts the stop keeps that name the address of a cell in the
     /// frame, which only `SlotAccess` can state: a state is over the
     /// arguments, and names no frame (`lang.md` 4.11). Each is named
@@ -2558,6 +2569,18 @@ struct Stop {
     /// in the frame, by their level, with the cell's number: the step binds
     /// them to that address again where it resumes.
     frame_addresses: Vec<(u32, Symbol, usize)>,
+}
+
+/// The arguments of the child of an `await` on a future, as the state names
+/// them.
+#[derive(Clone)]
+struct ChildArgs {
+    /// The term, under `level` binders of the plain function.
+    term: TermId,
+    level: u32,
+    /// Each local the term names that the state reaches by another, a name
+    /// the program bound to it, by their levels.
+    through: BTreeMap<u32, u32>,
 }
 
 /// What the loops written around a resumed turn share (see
@@ -2601,6 +2624,9 @@ fn erased_fields(tree: &Gen, at: usize, stop: &Stop) -> BTreeSet<Symbol> {
     if stop.child.is_some() {
         out.insert(tree.sym(&format!("fa#{at}")));
         out.insert(tree.sym(&format!("fs#{at}")));
+    }
+    if stop.args.is_some() {
+        out.insert(tree.sym(&format!("fg#{at}")));
     }
     out
 }
@@ -2897,14 +2923,19 @@ fn build_parts<'s>(
     // `child#`.
     let calls = performed(ctx, function, data.params.len, 1)?;
     let machines = performed(ctx, function, data.params.len.saturating_add(1), 0)?;
+    let arguments = performed(ctx, function, data.params.len.saturating_add(1), 1)?;
     let futures = future_awaits(ctx, src, data.params, body);
     if calls.len().saturating_add(machines.len()) == zonked.len() {
         let mut calls = calls.into_iter();
         let mut machines = machines.into_iter();
+        let mut arguments = arguments.into_iter();
         for (at, one) in zonked.iter_mut() {
             let node = awaits.get(*at).copied();
             match node.is_some_and(|node| futures.contains(&node)) {
-                true => one.child = machines.next(),
+                true => {
+                    one.child = machines.next();
+                    one.args = arguments.next();
+                }
                 false => one.want = calls.next(),
             }
         }
@@ -4390,6 +4421,10 @@ impl Lowering<'_, '_, '_, '_> {
             first.push(self.tree.arg(Some(&format!("fa#{at}")), value));
             let value = self.tree.name(&format!("after#{at}"));
             first.push(self.tree.arg(Some(&format!("fs#{at}")), value));
+            if stop.args.is_some() {
+                let value = self.tree.ctor("Refl");
+                first.push(self.tree.arg(Some(&format!("fg#{at}")), value));
+            }
         }
         let ctor = self.tree.ctor(&format!("Await{}", at + 1));
         let frame = if first.is_empty() {
@@ -4504,6 +4539,10 @@ impl Lowering<'_, '_, '_, '_> {
             let field = self.tree.sym(&format!("fs#{at}"));
             let state = self.tree.sym(&format!("s#{at}"));
             fields.push((field, self.tree.pat_name(state)));
+            if stop.args.is_some() {
+                let field = self.tree.sym(&format!("fg#{at}"));
+                fields.push((field, self.tree.pat_name(field)));
+            }
         }
         let pat = self.tree.pat_ctor_with(
             &format!("Await{}", at + 1),
@@ -4527,6 +4566,10 @@ impl Lowering<'_, '_, '_, '_> {
         for eq in &stop.eqs {
             let name = self.text(eq.field).to_string();
             out.push(self.refl(&name));
+        }
+        // The child's arguments are the values the parent passed.
+        if stop.args.is_some() {
+            out.push(self.refl(&format!("fg#{at}")));
         }
         // Each linked local is its definition again, read off what the state
         // holds in the program; the equation taken apart above makes it the
@@ -5868,6 +5911,77 @@ impl Lowering<'_, '_, '_, '_> {
             self.frame_of(&seen, *level).is_some()
                 || frame_addresses.iter().any(|(at, _, _)| at == level)
         };
+        // A name a loop around the `await` binds is read by its field where
+        // the step resumes, not by its name.
+        let in_loops: BTreeSet<Symbol> = cont
+            .rest
+            .iter()
+            .filter_map(|frame| frame.looped)
+            .flat_map(|(looped, _)| bound_in(self.tree.src, looped))
+            .collect();
+        // The child's arguments: the state keeps erased what they name, as
+        // what a request names, and their equation to `fa#k`, so the result
+        // the child gives where the parent resumes is at the values the
+        // parent passed (`lang.md` 4.11). An argument that names a cell of
+        // the frame, or a value with no name, cannot be in a state, which
+        // names no frame; the child's arguments are then the slot's alone.
+        // So is a name the lowering made for itself, with a `#`, which the
+        // step does not bind.
+        let args = match (child, seen.args) {
+            (Some(_), Some((args, level))) => {
+                let named = |at: &u32| {
+                    *at < keys
+                        || kept.contains_key(at)
+                        || seen.locals.get(at).is_some_and(|local| {
+                            !excluded(local)
+                                && !seen.cells.contains(at)
+                                && !in_frame(at)
+                                && local.sym.is_some_and(|sym| {
+                                    visible(&seen, *at, sym)
+                                        && !in_loops.contains(&sym)
+                                        && !self.tree.interner.get(sym).contains('#')
+                                })
+                        })
+                };
+                let mut through = BTreeMap::new();
+                let mut reached = true;
+                for at in free_levels(self.ctx.cx(), args, level)? {
+                    if named(&at) {
+                        through.insert(at, at);
+                        continue;
+                    }
+                    // A value the checker bound for itself and the program
+                    // named, `first = reply#0`, is read by the program's
+                    // name.
+                    match self.alias_of(&seen, at).filter(|alias| named(alias)) {
+                        Some(alias) => {
+                            through.insert(at, alias);
+                        }
+                        None => {
+                            reached = false;
+                            break;
+                        }
+                    }
+                }
+                match reached {
+                    true => {
+                        for at in through.values() {
+                            if *at >= keys {
+                                kept.entry(*at).or_insert(How::Erased);
+                            }
+                        }
+                        through.retain(|at, alias| at != alias);
+                        Some(ChildArgs {
+                            term: args,
+                            level,
+                            through,
+                        })
+                    }
+                    false => None,
+                }
+            }
+            _ => None,
+        };
         // The facts the checker holds of what is kept: each local whose type
         // is a fact of numbers or an equation of addresses that names only
         // kept values, so that the code after the stop is checked under what
@@ -6071,6 +6185,7 @@ impl Lowering<'_, '_, '_, '_> {
             want,
             want_level,
             child,
+            args,
         })
     }
 
@@ -6542,6 +6657,19 @@ impl Lowering<'_, '_, '_, '_> {
             [_, _, other] => (*other, *level),
             _ => (want, depth),
         }
+    }
+
+    /// A local whose value is the local at `level`, as `first = reply#0`
+    /// makes one: the name the program gave that value.
+    fn alias_of(&self, seen: &Seen, level: u32) -> Option<u32> {
+        let store = self.ctx.cx().store();
+        seen.locals.iter().find_map(|(alias, local)| {
+            let value = local.value?;
+            let Some(Term::Var(Ix(ix))) = store.term(value) else {
+                return None;
+            };
+            (alias.checked_sub(ix.checked_add(1)?)? == level).then_some(*alias)
+        })
     }
 
     /// The levels a term names, under `depth` binders, read through the
@@ -7045,6 +7173,21 @@ impl Lowering<'_, '_, '_, '_> {
                 let state = self.tree.marked(Mark::Zero, state);
                 let name = self.tree.sym(&format!("fs#{at}"));
                 fields.push(self.tree.binder_of(name, state));
+                if let Some(args) = &stop.args {
+                    let mut by = (*reach).clone();
+                    for (named, alias) in &args.through {
+                        if let Some(how) = reach.get(alias) {
+                            by.insert(*named, how.clone());
+                        }
+                    }
+                    let head = self.tree.name("Eq");
+                    let of = self.tree.name(&format!("fa#{at}"));
+                    let value = self.core_of(args.term, args.level, Rc::new(by));
+                    let list = [self.tree.arg(None, of), self.tree.arg(None, value)];
+                    let ty = self.tree.call(head, &list);
+                    let name = self.tree.sym(&format!("fg#{at}"));
+                    fields.push(self.tree.binder_of(name, ty));
+                }
             }
             next += 1;
             ctors.push((name, fields));
