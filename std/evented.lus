@@ -56,8 +56,12 @@ mask_of = function (interest: Interest) -> u32 {
     }
 };
 
-// The registration of `file`, made, or made again where it was there: a
-// modification reports the descriptor at once where it is ready.
+// The registration of `file`, made again where it is there, or made: a
+// modification reports the descriptor at once where it is ready. A
+// descriptor is parked on again and again once it is registered, so the
+// modification comes first and costs one call; a descriptor the poller does
+// not hold, a new one or one closed and opened again under its number, is
+// added.
 arm = function (
     done: List(Event),
     host: Host(done),
@@ -67,14 +71,14 @@ arm = function (
     waits: Waits,
     open: Open(file, waits),
 ) -> (host: Host(append(_, done)), polls, open, result: Result(Unit, system.Error)) {
-    (result = added) = poller.add(poller = held, file, key = key_of(file), interest = .Both);
-    match added {
+    (result = changed) = poller.modify(poller = held, file, key = key_of(file), interest = .Both);
+    match changed {
         .Ok { (result = .Ok(value = .Unit)) }
         .Error(reason) {
             match reason {
-                .AlreadyExists {
-                    (result = changed) = poller.modify(poller = held, file, key = key_of(file), interest = .Both);
-                    (result = changed)
+                .NotFound {
+                    (result = added) = poller.add(poller = held, file, key = key_of(file), interest = .Both);
+                    (result = added)
                 }
                 _ { (result = .Error(reason)) }
             }
