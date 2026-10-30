@@ -1,0 +1,145 @@
+// Skynet one level deep: a hundred thousand nodes, one after another, each
+// the root of `block_on`. A node spawns ten leaves in a group of ten seats;
+// leaf (r, i) gives r*10 + i, and the node adds what they give. A node that
+// is itself spawned and opens a group is deeper than the checker goes, so the
+// tree has one level of tasks below its root.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Alloc, Heap) = std.memory;
+(ThreadId, Mask) = std.invariant;
+(Name) = std.ghost;
+(TaskCell, GroupCell, Group, Loop) = std.driver;
+(join_next) = std.group;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+nodes: u64 = 100000;
+
+leaf = async function (base: u64) -> u64 {
+    base
+};
+
+Held_leaf = tracked type (gc: Ref(GroupCell(leaf, 10))) {
+    Held(seated: List(Option(leaf.Args)), group: Group(gc, seated)),
+};
+
+// Spawns the ten leaves from `base` and adds what they give.
+mid = async function (base: u64) -> u64 {
+    open_heap();
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(leaf, 10)).made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    close_heap();
+    (group = opened) = driver.open_group(at = gc, count = 10, F = leaf, n = 10);
+    loop (
+        item: u64 = 0,
+        sum: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held_leaf(gc) = .Held(seated = driver.empty_seats(10, A = leaf.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match item < 10 {
+            .Yes {
+                x = add_wrap(a = base, b = item).sum;
+                (placed = got) = driver.place(at = gc, fut = leaf(base = x), F = leaf, n = 10, group = group);
+                .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+                    .Error(reason = (fut = back, group = full)) {
+                        .Future = back;
+                        self(item = 10, sum, held = .Held(seated = seated, group = full))
+                    }
+                };
+                .Spawn(key, held = promised) = driver.member_spawn(
+                    cell = seat,
+                    run,
+                    step,
+                    F = leaf,
+                    head = gc.head.ref,
+                    ids = ids,
+                    part = memory.part_half(kept),
+                    sid = sid,
+                    first = first,
+                    begun = begun,
+                    seen = seen,
+                    n = nm,
+                    stake = sealed,
+                    words = words,
+                    ender = ender,
+                    waiter = waiter,
+                ).await;
+                (group = again) = driver.placed(F = leaf, head = gc.head.ref, s, n = 10, at = gc, is = .Refl, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                self(item = item + 1, sum, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (base = x))), group = again))
+            }
+            .No {
+                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
+                (next = answer) = driver.next(at = gc, F = leaf, n = 10, group = looked);
+                match answer {
+                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = leaf.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = leaf, n = 10, args = got_args, joining = joining, result = emptied);
+                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                    }
+                    .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
+                    .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                        .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                        (group = again) = driver.rejoined(F = leaf, n = 10, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(item, sum, held = .Held(seated = seated, group = again))
+                    }
+                    .Drained(group = empty_group, empty = empty) {
+                        driver.close_group(at = gc, F = leaf, n = 10, group = empty_group, empty = empty);
+                        open_heap();
+                        memory.free(at = gc, alloc = cell_alloc);
+                        close_heap();
+                        sum
+                    }
+                }
+            }
+        }
+    }
+};
+
+
+// Runs the nodes one after another, each with `block_on`, and adds what
+// they give.
+nodes_on = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Loop(inline, inst, thread),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result((rt: Loop(inline, inst, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done)), sum: u64), Exited) {
+    loop (r: u64 = 0, sum: u64 = 0, rt = rt, root = root, may = may, heap = heap, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = r < nodes else { .No { .Ok(value = (rt, sum)) } };
+        base = mul_wrap(a = r, b = 10).product;
+        .Some(value = (at = cell)) = memory.alloc(T = TaskCell(mid, (base))).made else {
+            .None { .Error(reason = exit(status = 1)) }
+        };
+        .Ok(value = (rt = again)) = driver.block_on(fut = mid(base), at = cell, rt, D = inline) else {
+            .Error(reason) { .Error(reason) }
+        };
+        got = cell.result;
+        memory.free(at = cell);
+        self(r = r + 1, sum = add_wrap(a = sum, b = got).sum, rt = again)
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Ok(value = (rt = after, sum = total)) = nodes_on(rt = here) else { .Error(reason) { .Error(reason) } };
+    match total == 499999500000 {
+        .Yes { puts(text = "skynet: the sum is right"); }
+        .No { puts(text = "skynet: the sum is wrong"); }
+    };
+    driver.close(rt = after, D = inline);
+    close_heap();
+    .Ok(value = { })
+};
