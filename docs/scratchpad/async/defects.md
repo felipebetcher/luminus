@@ -2123,3 +2123,51 @@ channel needs a type of its own over an invariant, a library question.
   one of their 256 seats holds a task ("evented: every seat of the loop
   holds a task"); the spawn does not fail. A group holds at most 64
   members (`driver.seat_bit` asks `Lt(nat(s), 64)`).
+
+## 52. The step of an async function grows with the square of its children
+
+Open; the baseline of the rewrite of the step lowering. Measured on the
+generated programs of one async function that awaits k children,
+`io.read_exact` and `io.write_all` in turn on one buffer, in sequence or
+in a loop (`lus check`, the checked profile, Linux x86_64):
+
+| k | statements of `name#step` | `start_machine` in it | calls of the step | instructions of the whole check | peak |
+|--:|--:|--:|--:|--:|--:|
+| 1 in sequence | 36 | 1 | 0.53 M | 77.0 G | 189 MB |
+| 2 in sequence | 75 | 3 | 1.90 M | | 191 MB |
+| 3 in sequence | 126 | 6 | 4.39 M | | 250 MB |
+| 4 in sequence | 189 | 10 | 8.28 M | 118.7 G | 357 MB |
+| 1 in a loop | 57 | 2 | 1.93 M | 83.7 G | 190 MB |
+| 2 in a loop | 146 | 7 | 9.06 M | 118.1 G | 330 MB |
+| 3 in a loop | | | > 10 M, LUS9002 | | 343 MB |
+
+Instructions are callgrind's, of the whole `lus check` with `std`; the step
+is the difference between rows. Two things grow:
+
+- The copies. At each child's `await` the step writes the code after it
+  twice: where the child ends at its first step (the start path) and in the
+  branch that resumes the child after a stop. Each copy holds the next
+  child's start path, so the code after child j is written j times:
+  `start_machine` appears 1, 3, 6, 10 times. In a loop, the loop is
+  written again at each resume, with its whole body, so the copies
+  multiply again.
+- The cost of a statement, 15,000 calls at k = 1 and 44,000 at k = 4. A
+  sampling profile taken while the step alone is checked puts most of it
+  in the move of the child's result out of its slot and in the reads of
+  the tokens in scope (`tokens::scope::read_under`, `roles::class_here`);
+  the statements a move retries waste little (2 M calls, nested, of 574 M
+  at k = 4).
+
+The generated code follows the copies: the runtime IR of the step of
+`a_loop_echoes_through_read_exact_and_write_all` (two children in a loop)
+is 312 instructions, of `a_line_read_and_written_back_by_one_async_function`
+(two in sequence) 190; skynet's `tree#step` 540 and `mid#step` 416. The
+peak of `lus check` of skynet, 304 MB, is 188 MB of `std/driver.lus` and
+82 and 35 MB of those two steps.
+
+The fix that makes it linear: each child's continuation is written once,
+a function the start path and the resume both call in tail position, and
+a loop's turn is a function the loop and each continuation call, with the
+measure handed on (lang.md 2.14 already reads a loop so). The echo
+handlers of `bench/async/` over `io.read_exact` and `io.write_all` wait on
+it: their step spends 23 M calls, past the 10 M of a definition.

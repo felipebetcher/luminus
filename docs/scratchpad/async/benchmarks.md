@@ -29,7 +29,7 @@ Luminus task B: the seat of a task in its group (`many`, `yield_many`, `timers`:
 | program | what one operation is | N (thread per task) |
 |---|---|---|
 | many | a task spawned, yielded once, joined; at most 64 alive (`_all_`: 1,000,000 alive) | 1,000,000 (20,000) |
-| skynet | a task: 100,000 nodes run one after another, each the root of its own `block_on`, each spawning 10 leaves that give r*10+i; an op is a node or a leaf (`_full_`: the tree of 10^6 leaves, all spawned) | 1,100,000 (22,000) |
+| skynet | a task: in Luminus a tree, the root placing 100,000 nodes as members of a group of 10 seats and each node its 10 leaves in a group of its own, leaf (r, i) giving r*10+i, at most 110 tasks alive; in the macOS rows below, 100,000 nodes one after another, each the root of its own `block_on`; an op is a node or a leaf (`_full_`: the tree of 10^6 leaves, all spawned) | 1,100,000 (22,000) |
 | yield_many | a yield: 64 tasks each yield 10,000 times | 640,000 |
 | pingpong | a round, the root of its own `block_on`: make a one-shot signal, spawn a partner that waits on it, signal, join (`_long_`: two long-lived tasks wake each other) | 100,000 (20,000) |
 | prodcons | a value sent from a producer task to a consumer over a channel of 64 | 1,000,000 |
@@ -81,6 +81,20 @@ Luminus builds each from what `std` has: groups of `std/driver.lus` for many, sk
 | rs_tokio_ct | 2834 | 771 | 1296 | 0.91 | 116.4 | 788 | 16 | 1190 |
 | rs_tokio_mt | 6495 | 3833 | 1440 | 0.91 | 116.4 | 788 | 16 | 780 |
 
+
+The rows above are macOS, with each node the root of its own `block_on`. The tree, measured on Linux x86_64 (the cloud virtual machine, instructions by callgrind as `linux.sh` counts them, the start of the process taken out), beside the one-level program it replaced and C on the same machine:
+
+| variant | ins/op | peak KB | allocs/op | bytes/op | bin KB |
+|---|--:|--:|--:|--:|--:|
+| lus_inline, tree | 373 | 1380 | 0.09 | 97.5 | 33 |
+| lus_evented, tree | 2518 | 1536 | 0.09 | 97.5 | 62 |
+| lus_ring, tree | 2623 | 1616 | 0.09 | 97.5 | 78 |
+| lus_inline, `block_on` per node | 237 | 1368 | 0.18 | 117.8 | 21 |
+| lus_evented, `block_on` per node | 7560 | 1528 | 0.18 | 117.8 | 53 |
+| c_machine | 169 | 1364 | 0.91 | 36.4 | 16 |
+| c_evented | 172 | 1364 | 0.91 | 36.4 | 16 |
+
+A leaf's seat is 104 bytes, as before (`GroupCell(leaf, 10)` is 1,072, one allocation a node); the root's `GroupCell(mid, 10)` and its `TaskCell` are 6,592 bytes together, allocated once. On `evented` the tree costs a third of the one-level program, which set the loop up at each node's `block_on`. On `inline` it costs 136 instructions an op more: a node is now a member, placed, spawned, waited on with `join_next` and released, where a `block_on` on `inline` cost 31. The check of `skynet_inline.lus` peaks at 304 MB: 188 MB is `std/driver.lus` (its `next` alone adds 84 MB), and the steps of `mid` and `tree` add 82 and 35 MB, which grow with the code the step lowering writes again at each child's `await` (defects.md 52).
 ### yield_many
 
 | variant | ins/op | cyc/op | peak KB | allocs/op | bytes/op | bin KB | task B | wall ms |
@@ -166,7 +180,7 @@ Luminus builds each from what `std` has: groups of `std/driver.lus` for many, sk
 
 **`evented` costs about what tokio's current_thread costs, and 5 to 40 times what C over kqueue costs.** Per task: 2,668 against tokio 2,918 and C 290; per yield 1,507 against tokio 854 and C 37; per skynet task 1,811 against 2,834 and 256. A sample of a long yield_many and the IR show where it goes: each yield moves the task's 112-byte `Seat` out of the seat array and back (`swap_seat`, `put_seat`), copies `Parked` and `Reply` values of 136 bytes, and parks the task as `.Yielding` with a deadline of 0, so a round of yields is woken by a `turn`: a `kevent` with a timeout of 0, a read of the clock, and `expire`, which reads the deadline of every seat ever used (`expire` in `std/evented.lus` loops over `fresh`). C keeps a yielded task on its run queue. `evented` also waits in the poller only when its ring is empty and the root is not woken; C now follows that rule, and on Linux `evented` makes one `epoll_wait` per 64 tasks of many.
 
-**A `block_on` on `evented` sets the loop up each time.** `run_loop` allocates its arrays on the stack (256 seats of 112 bytes, five tables of 256 words, a watch table of 8,192 words, about 100 KB) and wipes the seats at each call. A `block_on` of a root that yields once costs 7,700 instructions on `evented` and 31 on `inline` (100,000 of them, measured apart). skynet and pingpong call it once per node and per round: it is three quarters of pingpong's 10,445 instructions a round (C 726; tokio 16,226, which builds no loop but parks and unparks its thread) and about a third of a skynet node's 20,000.
+**A `block_on` on `evented` sets the loop up each time.** `run_loop` allocates its arrays on the stack (256 seats of 112 bytes, five tables of 256 words, a watch table of 8,192 words, about 100 KB) and wipes the seats at each call. A `block_on` of a root that yields once costs 7,700 instructions on `evented` and 31 on `inline` (100,000 of them, measured apart). skynet and pingpong call it once per node and per round: it is three quarters of pingpong's 10,445 instructions a round (C 726; tokio 16,226, which builds no loop but parks and unparks its thread) and about a third of a skynet node's 20,000. skynet no longer does on Linux: it is a tree under one `block_on` (above).
 
 **Timers cost one wait each.** The deadlines are 10 µs apart. Luminus (`inline` 6,901, `evented` 15,289) and C (`machine` 4,628, `evented` 12,719) wait for each one in the system; tokio's wheel has a resolution of 1 ms, so it fires about a hundred per wake-up (3,937). On `evented` each fire also reads every seat's deadline.
 
@@ -178,7 +192,7 @@ Luminus builds each from what `std` has: groups of `std/driver.lus` for many, sk
 
 **Echo.** The Luminus server on `evented` has the lowest tail of the six (p99 24 µs, p999 53 µs) at 20,000 requests a second, and spends 59,500 instructions a request against 37,600 for C over kqueue and 55,600 for tokio current_thread. Most of a request's instructions are the kernel's (a read, a write and the waits); how many system calls each server makes is for the Linux rows (strace). The thread-per-connection C server has a p999 of 15 ms: 50 threads woken in turn. The Luminus handler echoes what each read gives with `.Read` and `.Write` requests, since `io.read_exact` and `io.write_all` in a loop are refused (defects.md 48).
 
-**Where the comparison is not like for like.** skynet and pingpong run one `block_on` per node or round in every language, because Luminus cannot spawn a task that opens a group nor await a child that spawns (defects.md 45, 46); this adds the cost of `block_on` to each, which on `evented` is large. pingpong signals once a round and joins, because two long-lived tasks cannot signal each other (defects.md 50); `_long_` is the real two-way ping-pong in C and Rust. The C pool's `block_on` hands each root to a worker through a condition variable, which makes `c_pool` slow on skynet and pingpong (8,542 and 79,574); tokio's `block_on` runs the root on the calling thread. The Rust window of 64 is a `VecDeque` of handles, awaited oldest first, which was cheaper than `JoinSet` here.
+**Where the comparison is not like for like.** In the macOS rows skynet and pingpong run one `block_on` per node or round in every language, because Luminus could not spawn a task that opens a group nor await a child that spawns (defects.md 45, 46, both fixed; skynet is a tree in the Linux rows); this adds the cost of `block_on` to each, which on `evented` is large. pingpong signals once a round and joins, because two long-lived tasks cannot signal each other (defects.md 50); `_long_` is the real two-way ping-pong in C and Rust. The C pool's `block_on` hands each root to a worker through a condition variable, which makes `c_pool` slow on skynet and pingpong (8,542 and 79,574); tokio's `block_on` runs the root on the calling thread. The Rust window of 64 is a `VecDeque` of handles, awaited oldest first, which was cheaper than `JoinSet` here.
 
 ## Defects met
 
