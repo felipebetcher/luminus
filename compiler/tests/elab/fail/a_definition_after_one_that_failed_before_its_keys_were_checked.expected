@@ -1,0 +1,7 @@
+error[LUS2002]: cannot infer: a tuple takes its type from where it is used
+  --> compiler/tests/elab/fail/a_definition_after_one_that_failed_before_its_keys_were_checked/main.lus:77:46
+   |
+77 |         .Yes = written == count else { .No { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };   //~ ERROR LUS2002
+   |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = reason: a tuple takes its type from where it is used
+1 error
