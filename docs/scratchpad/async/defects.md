@@ -299,6 +299,10 @@ A fourth, LUS9003 when the step of an async function asks a single slot empty at
 
 ## 7. A parameter of an async function named `at` is taken for the machine's own
 
+Fixed: `name#start` and `name#Kids` bind the address of the record of
+slots as `at#`, which no parameter can be named; `join_next` of
+`group.lus` takes `at`.
+
 An async function whose parameter is named `at` is refused, whatever the parameter's type. The parts of the machine bind `at` themselves (`start(args, at, empty)`, `Kids(args, at, state)`), and the parameter is read as theirs. Any other name checks. Found at `54e7be6`, before any change to `machine.rs`.
 
 ```lus
@@ -471,6 +475,8 @@ main = function () -> u8 { 0 };
 In `std/driver.lus`, `Seats` had a parameter `capturable: Capturable(F.Args)` and its field `seat: SeatOf(...)` built `Promised(member_done(..., capturable), ...)`, where `member_done` is a lambda family. The checker accepts it; the kernel refuses (LUS7001, "a type is mentioned where it is not strictly positive", field 4). With the same proof carried in each list item instead of a parameter, both accept it.
 
 ## 21. A parameter named `at` of an async function meets the step's own `at`
+
+Fixed with 7 of the first list: the parts bind `at#`; `join_next` takes `at`.
 
 An async function with a parameter `at: Ref(GroupCell(F, n))` fails with LUS2001, "expected `spawn_in#Kids(at, State(...))`, found `memory.Access(at, Uninit)`": the step's binder `at`, the address of the slots, and the parameter share the name. Renamed `gc`, it passes.
 
@@ -859,7 +865,11 @@ error[LUS2044]: what lives across an `await` cannot be kept: this request names 
 
 ## 13. The kernel refuses the first turn of a loop written again where it mixes a state with what the state kept
 
-Open. In the first turn of a loop written again, the checker takes a
+Fixed with 33: what `from#` hands the first turn is typed by the fields
+the states start from; fixture
+`build/a_resumed_turn_reads_a_fact_of_the_field_its_state_starts_from`.
+
+Was open. In the first turn of a loop written again, the checker takes a
 state and the field it starts from as one, by the equation `from#` hands
 on (`.Refl = t#i` with `Eq(sent, f#11)`); the kernel does not refine
 there, and refuses a kept fact typed by `f#11` given where the code reads
@@ -1299,7 +1309,13 @@ checks.
 
 ## 32. The end of an `alloca`'s scope does not gather `[.Uninit; n]`
 
-Open. `as_cell` on an `alloca` of one cell asks the element, and the checker
+Fixed: the end of a cell of an array whose cells are not of class `*`
+asks `.Uninit`, and writes the `gather` the request asks there; the
+step's end asks each cell of the frame `.Uninit` by `emptied`, in a
+statement of its own; `a_child_runs_in_a_cell_of_its_parents_frame`
+writes no `gather`.
+
+Was open. `as_cell` on an `alloca` of one cell asks the element, and the checker
 spreads the whole access `.Uninit` into `[.Uninit; 1]` to answer it (lang.md
 4.6). After the cell is emptied and `as_array` gives the array back, its
 content is `[.Uninit]`, and the end of the block, which asks `.Uninit`
@@ -1311,7 +1327,14 @@ the same moves, so the reverse is the checker's to write.
 
 ## 33. A member's token from a tracked call, typed by a loop state, is refused by the kernel
 
-Open. The checker accepts the loop below and the kernel refuses `map#step`
+Fixed: the type of `from#`, a state of the loop written again, named the
+loop state `item` beside the field `f#5`, typed by the field `f#1`, in
+the member's arguments: well formed only at the start value, and the
+kernel reads the states before a state as variables (lang.md 2.14).
+What the first turn alone takes is now typed by the fields; fixture
+`build/a_member_takes_a_token_a_tracked_call_typed_by_a_loop_state`.
+
+Was open. The checker accepts the loop below and the kernel refuses `map#step`
 (LUS7001, "the type of this term is not the type its place asks for"). It
 checks with `t = .Ticket` built in the arguments, with a `Ticket` whose type
 does not name `item`, or with the same placement written straight, with no
@@ -1371,6 +1394,13 @@ main = function () -> u8 { 0 };
 
 ## 34. A result token typed by a runtime field and an erased field of the same result
 
+Looked at, still open. The two uses are in `scale#plain`'s end: the
+result is bound whole, `result# = _'1._`, and after it the checker opens
+`placed(_'1._.range)` for the facts of the address (`at_offset` at
+`mul(4, nat(_'1._.j))`), which reads the token the binding moved. The
+open is asked where the type of `result#` is checked; it would have to
+come before the binding, or read the facts off `result#.range`.
+
 Open. LUS4001 at the function: "`_._.range` is a token that has no name,
 and it is used more than once". A result typed by the argument `k` and its
 own erased `after` checks, and so does one typed by a runtime field alone,
@@ -1394,6 +1424,11 @@ main = function () -> u8 { 0 };
 ```
 
 ## 35. Awaiting a child that places a member in a group
+
+Looked at, still open: it is 18 by another road. `driver.place` may not
+end: it calls `member_prepare`, whose run code drives the member through
+`drive`, which may not end. So `spawn_one#plain`, its step and its
+machine may not end, and `child#` takes the machine erased (LUS5003).
 
 Open. LUS5003, "something that may not end is in an erased position", at
 the `.await` in `parent`. The child has no loop, so it is not 18. Which
@@ -1440,6 +1475,12 @@ main = function () -> u8 { 0 };
 ```
 
 ## 36. `exit` in an async body after `driver.place`
+
+Looked at, still open. It reproduces as written. `exit` takes the `host`
+that `place` gave back, and the end of the `else` branch still asks a
+`Host` for the plain function's own result: the branch is not read as
+one that gives an `Exited` there, as it is where the `.Error` stands at
+the end of the body.
 
 Open. In `spawn_one` of 35, with the result `Result((n: u64, held:
 Held(gc)), Exited)` and the `else` branch `.Error(reason = (fut = back,
@@ -1523,7 +1564,12 @@ awaits no child, or where the cell comes in as arguments.
 
 ## 41. A request that takes a token the reply before gave is refused by the kernel
 
-Open, looked at only. `twice#Asks` builds the second request as
+Fixed: what index unification gave a pattern variable (the reply's own
+`file` and `waits`) is kept as its value where an `await` sees it, as a
+binding's is, so `Await2` keeps `back` at `Open(f#0, .NonBlocking)`;
+fixture `build/a_request_takes_the_token_the_reply_before_gave`.
+
+Was open, looked at only. `twice#Asks` builds the second request as
 `.Ready(f#0, .NonBlocking, f#3, ...)` off `Await2(f#0, f#1, f#2, f#3)`,
 where `f#3` is the first reply's `open`, kept beside erased fields that
 stand for the reply's own `file` and `waits`; the next step is to read the
