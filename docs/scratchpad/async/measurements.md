@@ -253,3 +253,27 @@ grep -o "@malloc(i64 noundef [0-9]*)" $B/probe_inline.ll        # in the order o
 for f in driver inline workers; do /usr/bin/time -l sh -c "exec ./target/release/lus check --timings --root std=../std ../std/$f.lus >/dev/null 2>$CLAUDE_JOB_DIR/tmp/t_$f.txt"; done
 # take the line "instructions retired" and the "count ..." lines of the t_*.txt; the lowest of 3 runs is used above
 ```
+
+## Benchmark targets (final comparison)
+
+The round's final numbers put Luminus beside two reference programs, not one:
+
+- **C**, hand-written on the platform's poller (epoll on Linux, kqueue on macOS).
+- **Rust**, on `tokio`, which shares the stackless state-machine, poll-based,
+  library-executor model. This is the closer architecture, so the diff isolates
+  what the proofs buy: no waker (parked by cell address), no per-task heap cell
+  (the child cell lives in the parent frame), no atomic refcount where a proof
+  ties ownership, smaller machines from state-in-place and linked-field erasure.
+
+Match executor for executor:
+
+| Luminus | C | Rust |
+|---|---|---|
+| `inline` | a straight call, no poller | `futures::executor::block_on` |
+| `evented` | one-thread epoll/kqueue loop | `tokio` current-thread |
+| `workers` | a thread pool | `tokio` multi-thread |
+
+Read instructions retired (callgrind) and bytes of state per round, not wall time.
+On the shared state-machine path the expectation is Luminus <= Rust: we start from
+the same machine and subtract the runtime parts the proofs make unnecessary. A round
+where Luminus sits above tokio points at a runtime cost a proof should have erased.
