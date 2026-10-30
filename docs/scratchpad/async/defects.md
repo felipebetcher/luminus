@@ -1642,3 +1642,374 @@ because their members end later.
 - `driver.place` does not say the seat it took was empty: the `none` fact
   of `Placing` is not `pub`, so a program cannot prove that every member it
   placed comes back before `Drained`, and checks a count at run time.
+
+
+# Defects found by the async benchmarks
+
+Each program is checked with `lus check --root std=std` at the head of
+`bench/async`. The benchmarks are in `bench/async/`; each section says
+which one it blocks and what the benchmark does instead.
+
+## 45. A task that is spawned and opens a group is too deep
+
+Open. 42 reduced: a root spawns, with `driver.spawn`, a task that opens a
+group of one seat, places one member that does nothing, and drains the
+group. LUS9002 at the root, on `inline`. The same task run as the root of
+`block_on` checks (`bench/async/skynet_*.lus`, `many_*.lus`).
+
+Blocks skynet as a tree: a node that spawns nodes that spawn leaves.
+`skynet_*.lus` runs one level, a hundred thousand nodes one after another,
+each the root of its own `block_on`, each spawning ten leaves in a group
+of ten. C and Rust run the same shape, and the whole tree of a million
+leaves as `skynet_full`.
+
+```lus
+(Event, Host, Exited, exit, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+leaf = async function (base: u64) -> u64 {
+    base
+};
+
+(Ref, Alloc) = std.memory;
+(GroupCell, Group) = std.driver;
+(join_next) = std.group;
+
+Held_leaf = tracked type (gc: Ref(GroupCell(leaf, 1))) {
+    Held(seated: List(Option(leaf.Args)), group: Group(gc, seated)),
+};
+
+// Spawns the ten leaves from `base` and adds what they give.
+mid = async function (base: u64) -> u64 {
+    open_heap();
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(leaf, 1)).made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    close_heap();
+    (group = opened) = driver.open_group(at = gc, count = 1, F = leaf, n = 1);
+    loop (
+        item: u64 = 0,
+        sum: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held_leaf(gc) = .Held(seated = driver.empty_seats(1, A = leaf.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match item < 1 {
+            .Yes {
+                x = add_wrap(a = base, b = item).sum;
+                (placed = got) = driver.place(at = gc, fut = leaf(base = x), F = leaf, n = 1, group = group);
+                .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+                    .Error(reason = (fut = back, group = full)) {
+                        .Future = back;
+                        self(item = 1, sum, held = .Held(seated = seated, group = full))
+                    }
+                };
+                .Spawn(key, held = promised) = driver.member_spawn(
+                    cell = seat,
+                    run,
+                    step,
+                    F = leaf,
+                    head = gc.head.ref,
+                    ids = ids,
+                    part = memory.part_half(kept),
+                    sid = sid,
+                    first = first,
+                    begun = begun,
+                    seen = seen,
+                    n = nm,
+                    stake = sealed,
+                    words = words,
+                    ender = ender,
+                    waiter = waiter,
+                ).await;
+                (group = again) = driver.placed(F = leaf, head = gc.head.ref, s, n = 1, at = gc, is = .Refl, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                self(item = item + 1, sum, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (base = x))), group = again))
+            }
+            .No {
+                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
+                (next = answer) = driver.next(at = gc, F = leaf, n = 1, group = looked);
+                match answer {
+                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = leaf.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = leaf, n = 1, args = got_args, joining = joining, result = emptied);
+                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                    }
+                    .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
+                    .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                        .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                        (group = again) = driver.rejoined(F = leaf, n = 1, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(item, sum, held = .Held(seated = seated, group = again))
+                    }
+                    .Drained(group = empty_group, empty = empty) {
+                        driver.close_group(at = gc, F = leaf, n = 1, group = empty_group, empty = empty);
+                        open_heap();
+                        memory.free(at = gc, alloc = cell_alloc);
+                        close_heap();
+                        sum
+                    }
+                }
+            }
+        }
+    }
+};
+
+
+
+
+// Spawns a leaf and joins it.
+spawner = async function () -> u64 {
+    (heap = mine) = open_heap();
+    (made, state = after) = memory.alloc(T = TaskCell(mid, (base = 7)), state = mine);
+    .Some(value = (at = cell, access = cell_access, alloc = owned)) = made else {
+        .None {
+            close_heap(heap = after);
+            0
+        }
+    };
+    close_heap(heap = after);
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = mid(base = 7), at = cell, F = mid, args = (base = 7), cell = cell_access);
+    .Spawn(key, held = promised) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = cell, key, held = promised);
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    driver.ended(at = cell, held = back, joined = driver.surely(joined));
+    (got) = memory.move_out(at = cell.result.ref);
+    open_heap();
+    memory.free(at = cell);
+    close_heap();
+    got
+};
+
+
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(spawner, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = spawner(), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};
+```
+
+## 46. A child that spawns a task and joins it cannot be awaited
+
+Open, the form of 18 for a child with no loop. `parent` awaits `spawner`,
+which spawns a leaf with `driver.spawn` and joins it: LUS5003, "something
+that may not end is in an erased position", at the `await`. The join at
+`driver.forever` is what may not end. Run as the root of `block_on`,
+`spawner` checks.
+
+Blocks a round of pingpong, or a node of skynet, awaited as a child of a
+root that loops over them. `pingpong_*.lus` and `skynet_*.lus` loop in
+`main` instead, one `block_on` per round or node, and C and Rust do the
+same (`rt.block_on` per round on tokio).
+
+```lus
+(Event, Host, Exited, exit, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+leaf = async function (x: u64) -> u64 {
+    x
+};
+
+// Spawns a leaf and joins it.
+spawner = async function () -> u64 {
+    (heap = mine) = open_heap();
+    (made, state = after) = memory.alloc(T = TaskCell(leaf, (x = 7)), state = mine);
+    .Some(value = (at = cell, access = cell_access, alloc = owned)) = made else {
+        .None {
+            close_heap(heap = after);
+            0
+        }
+    };
+    close_heap(heap = after);
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = leaf(x = 7), at = cell, F = leaf, args = (x = 7), cell = cell_access);
+    .Spawn(key, held = promised) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = cell, key, held = promised);
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    driver.ended(at = cell, held = back, joined = driver.surely(joined));
+    (got) = memory.move_out(at = cell.result.ref);
+    open_heap();
+    memory.free(at = cell);
+    close_heap();
+    got
+};
+
+parent = async function () -> u64 {
+    got = spawner().await;
+    got
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};
+```
+
+## 47. A group's member whose loop is `unbounded` is refused where it is placed
+
+Open, the form of 18 for a member. `bench/async/echo_evented.lus` with
+`unbounded` on the handler's loop, in place of the count `budget` it has:
+LUS5003 at `serve`, the async function that places the handler. A
+function that only names `GroupCell(spin, 1)` of such a member checks, so
+it is the place, or `member_spawn`, that takes the machine in an erased
+position.
+
+Blocks a connection handler that serves until its peer closes. The
+echo servers count down from 2^40 requests, a turn of the loop that no run
+reaches, one compare and one subtraction a request.
+
+## 48. A child whose result is typed by its arguments, awaited in a loop, keeps them unread
+
+Open, the form of 15 in a loop. `io.read_exact` awaited at each turn of a
+loop: its `after` is `Array(u8, nat(ra#0.size))`, where `ra#0` is the
+child's arguments the state kept, and does not meet the loop's
+`Array(u8, 32)` (LUS2001). Written with `write_all` after it, as an echo
+handler is, the handler is LUS9002 instead. The same calls outside a loop
+check (`an_echo_server_in_two_seats_on_evented`).
+
+Blocks an echo handler over `io.read_exact` and `io.write_all`. The echo
+servers await `.Read` and `.Write` requests directly and echo what each
+read gives, which is what an echo server does.
+
+```lus
+(Event, Host) = std.effects;
+(Ref, Access) = std.memory;
+(Descriptor, Open) = std.system;
+driver = std.driver;
+io = std.io;
+
+// Reads 32 bytes at each turn until a read comes short, and gives how many
+// reads came whole.
+pulls = async function (file: Descriptor, room: Ref(Array(u8, 32)), first: 0 Array(u8, 32), filled: Filled(first), open: Open(file, .NonBlocking), access: Access(room, first))
+    -> (n: u64, after: 0 Array(u8, 32), open: Open(file, .NonBlocking), access: Access(room, after)) {
+    loop (
+        n: u64 = 0,
+        content: 0 Array(u8, 32) = first,
+        full: Filled(content) = filled,
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+        usable: Open(file, .NonBlocking) = open,
+        whole: Access(room, content) = access,
+    ) unbounded {
+        (got, after = heard, full = heard_full, open = read_open, access = read_access) =
+            io.read_exact(file, size = 32, buffer = room, bound = driver.no_bound, before = content, full = full, open = usable, access = whole).await;
+        .Yes = got == 32 else { .No { (n, after = heard, open = read_open, access = read_access) } };
+        self(n = add_wrap(a = n, b = 1).sum, content = heard, full = heard_full, usable = read_open, whole = read_access)
+    }
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 49. A bound the checker finds for a request, or a hole bound to a name, is "a value with no name"
+
+Open. A `.Write` request whose `within`, that the count is at most the
+buffer, is left for the checker to find from `count < 33`: LUS2044, "this
+request names a value with no name, which the state keeps a copy of", at
+its `await`. `fits: Le(nat(count), 32) = _;` and `within = fits` give the
+same. A proof term written out, `le_pred_both(below)` from
+`.Yes(proof = below) = count < 33`, checks. LUS2020 says "`within` is
+found by the checker: leave it out", so the first form is the one the
+messages lead to.
+
+```lus
+(Event, Host) = std.effects;
+(Ref, Access) = std.memory;
+(Request) = std.driver;
+(Descriptor, Open) = std.system;
+driver = std.driver;
+
+// Reads what is there into a buffer of 32 bytes, and writes those bytes
+// back. The write's `within`, that the count is at most 32, is left for the
+// checker to find from `count < 33`.
+once = async function (file: Descriptor, room: Ref(Array(u8, 32)), content: 0 Array(u8, 32), full: Filled(content), open: Open(file, .NonBlocking), access: Access(room, content))
+    -> (n: u64, after: 0 Array(u8, 32), open: Open(file, .NonBlocking), access: Access(room, after)) {
+    asked: Request = .Request(op = .Read(file, buffer = room, size = 32, waits = .NonBlocking, open = open, free = .Unit, n = 32, before = content, access = access, whole = .Refl, full = full), bound = driver.no_bound);
+    reply = asked.await;
+    .Read(result = came, open = read_open, after = now, access = read_access, still = still) = reply else {
+        .ReadStopped(open = back, after = left_at, access = given) { (n = 0, after = left_at, open = back, access = given) }
+    };
+    .Ok(value = .Came(count)) = came else { .Error { (n = 0, after = now, open = read_open, access = read_access) } };
+    .Yes = count < 33 else { .No { (n = 0, after = now, open = read_open, access = read_access) } };
+    wanted: Request = .Request(op = .Write(file, buffer = room, count, waits = .NonBlocking, open = read_open, free = .Unit, n = 32, cells = now, access = read_access, full = still), bound = driver.no_bound);
+    answer = wanted.await;
+    .Write(open = wrote_open, access = wrote_access) = answer;
+    (n = 1, after = now, open = wrote_open, access = wrote_access)
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 50. Two long-lived tasks cannot signal each other, and there is no channel
+
+Not a new defect: 8, open. A bell rings once, and its `Listen` and `Ring`
+come back together only where one task holds both: a task that was given
+one gives it back at its end, through the join. So a value or a signal
+goes from one long-lived task to another only through a new bell for each
+message, whose token the receiver must already hold: given at its spawn.
+A task whose arguments hold a token loses the alignment of its cell
+across any `await` between its spawn and its join (8), so even the round
+"ring `ping`, wait on `pong`, join" is refused; and a member of a group
+loses such arguments at the spawn's `await` (24).
+
+Blocks pingpong between two long-lived tasks, and producer-consumer, for
+which no program is written in Luminus. `pingpong_*.lus` measures what
+checks: each round makes one bell, spawns a partner that holds its
+`Listen`, rings it and joins the partner; the join is the pong. C and
+Rust run that shape, and the two long-lived tasks as `pingpong_long`. A
+channel needs a type of its own over an invariant, a library question.
+
+## 51. Smaller ones, from the benchmarks
+
+- The states of a loop stay in scope after the loop ends: a binding of
+  `left` or `count` after a loop that had a state or a binding of that
+  name is LUS2032, "a binding takes a name already in scope".
+- A tuple that leaves a loop from an `else`, `(served, open = o, access =
+  a)`, cannot be typed (LUS2002, "a tuple takes its type from where it is
+  used"), and beside it one LUS9003, "an id that this store does not
+  hold", at a function that is right (as in 44). Declaring the loop's
+  type at its binding checks.
+- A loop in `main` whose turn calls `block_on` cannot leave by
+  `.Error(reason = exit(...))`: a constructor of `Result` with nothing
+  to give its type (LUS2025), and `match reason { }` on the `Exited` is
+  LUS2042. The loop has to be its own function, whose result type names
+  the loop's `Loop(D, inst, thread)`.
+- On `workers`, `.JoinNext` sleeps a tick of 1 ms (`driver.tick`) and
+  answers, since a thread has no wait with a deadline. A group that waits
+  for its members pays it at each wait: skynet on `workers` takes 8.4 s on
+  the wall for 2,000 nodes, against 0.14 s for the same work in C with a
+  thread per task.
+- `evented` and `ring` end the process, status 70, at a spawn when every
+  one of their 256 seats holds a task ("evented: every seat of the loop
+  holds a task"); the spawn does not fail. A group holds at most 64
+  members (`driver.seat_bit` asks `Lt(nat(s), 64)`).
