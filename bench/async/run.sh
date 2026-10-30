@@ -93,8 +93,6 @@ extra_variants() {
     :
 }
 
-[ "$(uname)" = Linux ] && . ./linux.sh
-
 # ---- Building ---------------------------------------------------------------
 
 (cd ../../compiler && cargo build --release --quiet)
@@ -263,6 +261,9 @@ run_echo() {
     printf '%-16s %10s %10s %8s %8s %8s %8s %6s %10s %10s\n' "" "ins/req" "peak KB" "p50 us" "p99 us" "p999 us" "max us" "errors" "allocs/req" "bin KB"
     awk '{ printf "%-16s %10d %10d %8d %8d %8d %8d %6d %10s %10d\n", $1, $2, $3 / 1024, $4, $5, $6, $7, $8, $9, $10 / 1024 }' "$OUT/echo"
 }
+
+# Linux replaces `measure`, `echo_once` and `extra_variants` here.
+[ "$(uname)" = Linux ] && . ./linux.sh
 
 if [ "${1:-}" = echo ]; then
     run_echo
