@@ -11,12 +11,13 @@
 //! that answer a request no token answers as it is have one place each at
 //! the end of this file.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use lus_core::check::typing;
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId};
 use lus_core::integer::{IntegerType, integer_type_value};
 use lus_core::library::Known;
 use lus_core::nat::BigUint;
@@ -281,12 +282,50 @@ pub fn has_the_length(
     })
 }
 
+/// The proofs of length still open that the lists `value` gives for arrays
+/// carry (`lang.md` 2.10). Each is a hole of the definition, and no unknown
+/// of `value`: what is open of such a list is the list.
+///
+/// # Cost
+///
+/// One quote of `value` and one walk of the term, each part read once.
+///
+/// # Called by
+///
+/// `crate::ctx::Ctx::decide_in_place`.
+pub fn open_lengths(ctx: &mut Ctx, value: &Value) -> Elab<Vec<MetaId>> {
+    let term = ctx.quote(value)?;
+    let cx = ctx.cx();
+    let mut found = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![term];
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let node = cx.store().term(at).ok_or(CoreError::BadId)?;
+        if let Term::Form(form) = node
+            && let Some(Form::Sized(_, proof)) = cx.store().form(form)
+            && let Some(Term::Meta(meta) | Term::MetaIn(meta, _)) = cx.store().term(proof)
+            && !cx.metas().is_solved(meta)
+            && !found.contains(&meta)
+        {
+            found.push(meta);
+        }
+        for child in lus_core::children::children(cx.store(), cx.signature(), node)? {
+            todo.push(child.term);
+        }
+    }
+    Ok(found)
+}
+
 /// A fresh unknown for an erased binder of type `Array(T, n)`, as the list
 /// it stands for with the proof of its length (`lang.md` 2.10): an unknown
-/// for the list, and a hole of `Eq(length(list), n)`, decided at the end of
-/// the definition as a proof the call left out is. Whatever the unknown is
-/// solved to, every term that names the binder names the proof with it.
-/// `None` for a binder of any other type.
+/// for the list, and a hole of `Eq(length(list), n)`, decided as a proof the
+/// call left out is, or first where a hole whose goal holds it is decided
+/// (`lang.md` 3.1, "When"). Whatever the unknown is solved to, every term
+/// that names the binder names the proof with it. `None` for a binder of any
+/// other type.
 pub fn sized_meta(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<(TermId, Value)>> {
     let Value::Array(parts) = ctx.force(ty)? else {
         return Ok(None);
@@ -302,7 +341,7 @@ pub fn sized_meta(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<(Ter
     };
     // Both stand in an erased position, also in the body of a function
     // that does not run, where the position says nothing: the proof is a
-    // hole decided at the end of the definition.
+    // hole of the definition.
     let was = ctx.set_erased(ErasedAs::Argument);
     let made: Elab<_> = (|ctx: &mut Ctx| {
         let (list, list_value) = ctx.fresh_meta(ty, origin)?;
@@ -327,9 +366,10 @@ pub fn sized_meta(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<(Ter
 /// scope of the call: `term`, whose value is `value`. Where `ty` is an
 /// `Array(T, n)` and the argument a list whose `length` does not convert
 /// with `n`, the list carries the proof of its length (`lang.md` 2.10): a
-/// hole of `Eq(length(list), n)`, decided at the end of the definition as a
-/// proof the call left out is. The argument may still be an unknown here,
-/// and its length is owed then too.
+/// hole of `Eq(length(list), n)`, decided as a proof the call left out is,
+/// or first where a hole whose goal holds it is decided (`lang.md` 3.1,
+/// "When"). The argument may still be an unknown here, and its length is
+/// owed then too.
 pub fn left_out_with_length(
     ctx: &mut Ctx,
     term: TermId,

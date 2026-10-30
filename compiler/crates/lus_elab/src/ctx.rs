@@ -4081,6 +4081,18 @@ impl<'s> Ctx<'s> {
         if !lus_core::quote::unsolved_metas(&mut self.cx, depth, ty)?.is_empty() {
             return Ok(());
         }
+        // A list the goal gives for an array carries the proof of its
+        // length, which is no unknown of the goal (`lang.md` 2.10). Still
+        // open, it may name any local of its scope, and the goal closed
+        // over it would read all of them: it is decided first, where it
+        // stands (`lang.md` 3.1, "When").
+        for proof in crate::memory::open_lengths(self, ty)? {
+            match self.decide_hole_here(proof) {
+                Ok(_) => {}
+                Err(ElabError::Hole(at)) => self.found_holes.truncate(at as usize),
+                Err(other) => return Err(other),
+            }
+        }
         match self.decide_hole_here(meta) {
             Ok(true) => {
                 self.decided_in_place.push(origin);

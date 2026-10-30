@@ -5597,7 +5597,10 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   every product of two parts that is one unknown, and it has a number as any
   fact has (below).
 - **When.** A hole of the program whose expected type holds no unknown where
-  it stands is decided there, under the hypotheses in scope there. Any other
+  it stands is decided there, under the hypotheses in scope there. The proof
+  of its length that a list given for an array carries (section 2.10) is no
+  unknown of that type: where it is still open, it is decided first, where
+  it stands, when its own type holds no unknown. Any other
   is decided last, after unification has fixed the expected type, so a hole
   can stand for a field or an argument whose type depends on its neighbours.
   A goal the search for a token asks is decided
