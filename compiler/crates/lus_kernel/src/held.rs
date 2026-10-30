@@ -418,7 +418,7 @@ fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
 /// # Mirrors
 ///
 /// `lus_core::check::usage::Walk::static_that_dies`, what a cell of static
-/// memory may hold at the `}` of `main` (`lang.md` 4.2).
+/// memory may hold at the end of main (`lang.md` 4.2).
 ///
 /// # Called by
 ///

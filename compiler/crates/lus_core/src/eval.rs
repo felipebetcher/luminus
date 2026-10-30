@@ -733,7 +733,7 @@ impl Cx {
     ///
     /// # Called by
     ///
-    /// `lus_elab::error`, where an error writes a value.
+    /// `lus_elab::error::Ctx::written_term`, where an error writes a value.
     pub fn without_names<T>(&mut self, body: impl FnOnce(&mut Cx) -> T) -> T {
         self.names_off.set(self.names_off.get().saturating_add(1));
         let made = body(self);
