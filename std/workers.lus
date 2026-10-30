@@ -14,8 +14,10 @@
 // which the child's thread wrote last (lang.md 4.11).
 //
 // A thread has no wait with a deadline, so a `.Join` with one looks at the
-// end word every millisecond until the deadline. A stop is not delivered to
-// a task on another thread, and a `.Cancel` gives the task back.
+// end word every millisecond until the deadline. A `.JoinNext` sleeps on the
+// futex of the group's `waiter` word, which the member that ends next wakes,
+// for a tick at most (`sleep_on_group` of driver.lus). A stop is not
+// delivered to a task on another thread, and a `.Cancel` gives the task back.
 //
 // The state of a task moves to another thread once, through the start of a
 // thread, which synchronizes (lang.md 4.2): `threads.spawn` asks `NoMask` of
