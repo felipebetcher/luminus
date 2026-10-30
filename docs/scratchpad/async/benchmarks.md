@@ -441,6 +441,36 @@ On `evented` a request is now one `epoll_ctl` (two before, one of them failing),
 
 A yield on `evented` is 275 instructions against 22 in C. A profile: the `Request` and the `Stepped` the task's step returns, by value, through `step_task`, `settle` and `begin` (a `Request` is 56 bytes and a `Step` 64, the largest kind of request whatever the task asks); the root's loop, whose state holds the root's parked request; and the task's own step, which makes the invariants of its mailbox. What is left needs the request written where the driver reads it, and the reply where the task reads it, which changes the `Machine` contract and its lowering in the compiler; and a mailbox sized by the requests a machine can make, which needs either the reply in the frame's state at the stop that awaits it, or a layout rule for a family over an erased index limited to values known where the program is built.
 
+### The seat count at `open`, and a spawn on a full loop that waits
+
+`driver.open` takes `tasks` (default `default_tasks` = 2^20). `evented` allocates its seat tables once for that count and writes a cell only once a task first takes its seat. Same measures as above. "Before" is the library at `a6057ac2` (`feat/channel`, which holds the cheaper drivers); the programs are those of `bench/async` there (pingpong and skynet are one `block_on`, with rounds and nodes as children).
+
+Address space against memory touched (`many_evented`, 64 tasks live at most, a million spawned):
+
+| `tasks` | mapped by `mmap` | peak RSS |
+|---|--:|--:|
+| 2^20 (default) | 178.1 MB | 1,576 KB |
+| 64 | 2.1 MB | 1,576 KB |
+
+The 176 MB of the default (32 B seat + 112 B sleeper + 4 words, 176 B a seat) are reserved and not touched: peak RSS is the same to the kilobyte. The bytes per operation below count that one allocation spread over the operations (184 B a task of many is 178 MB over a million); the number of allocations per operation is unchanged.
+
+Instructions per operation on `evented`, before → after:
+
+| program | before | rows of words, cycle | word tables, cycle | word tables, front and tail (kept) |
+|---|--:|--:|--:|--:|
+| many (a task) | 1,030 | 1,234 | 1,176 | 1,049 |
+| skynet (a node or leaf) | 780 | 936 | 901 | 790 |
+| yield_many (a yield) | 293 | 339 | 315 | 300 |
+| pingpong (a round) | 2,625 | 3,140 | | 2,755 |
+| timers (a timer) | 2,892 | 3,141 | | 2,577 |
+
+- Rows: one table of `(next, mark, until, spare)` rows was read and written whole at each change of one word: +20%.
+- Cycle: a ring with only its tail in the loop's cell (to keep the cell at eight words of one type, the most the checker states facts between) cost a read and a write more per queue and unqueue. Packing the poller and bell counts into one word gave the room for `front` back.
+- `perform` called from the retry paths too was no longer inlined into `begin`: +110 a spawn. A key `again` gives `begin` a copy of its own.
+- What is left, 1 to 5%: the check `i < fresh` at each word of a seat table, where the tables were 256 cells and the check `i < 256`; and in pingpong the root's retry path, which can now seat a spawn that waited. The check stays: the index comes from the ring, a mark or a key, and no proof here says it is below `fresh`; a ghost list of the ring with that fact would erase it at the cost of a proof at each queue.
+- timers falls by 11%: its `epoll_pwait2` calls vary from run to run with the clock (11.2 k to 11.7 k for 100 k timers), and so does the work of a wake.
+- Peak RSS and allocations per operation are unchanged in every row.
+
 ## Producer-consumer and two long-lived tasks over a channel (Linux)
 
 Measured with `run.sh prodcons pingpong`, RUNS=3, on the cloud machine
