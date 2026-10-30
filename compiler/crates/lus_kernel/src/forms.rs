@@ -2247,6 +2247,12 @@ fn bind_erased<S: Terms>(
         (ValueKind::Ctor(a, left), ValueKind::Ctor(b, right)) if a == b => {
             Some(left.iter().cloned().zip(right.iter().cloned()).collect())
         }
+        // An array is read by its element and its length: the length of a
+        // buffer is the erased field its address names (`lang.md` 2.10).
+        (ValueKind::Array(elem, len), ValueKind::Array(other, count)) => Some(vec![
+            (elem.clone(), other.clone()),
+            (len.clone(), count.clone()),
+        ]),
         _ => None,
     };
     if let Some(pairs) = pairs {
