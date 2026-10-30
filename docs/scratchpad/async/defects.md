@@ -2041,3 +2041,18 @@ channel needs a type of its own over an invariant, a library question.
   one of their 256 seats holds a task ("evented: every seat of the loop
   holds a task"); the spawn does not fail. A group holds at most 64
   members (`driver.seat_bit` asks `Lt(nat(s), 64)`).
+
+## 52. A ghost constant that names a machine is taken to run
+
+Open, an over-refusal of the rule of 46. The table of what may not end
+counts every field of a record a definition mentions when the definition
+runs by its type, and only the fields code that has to end may call when it
+is erased or tracked by its type (lang.md 2.8). The core reads the kind off
+the type alone (`lus_core::check::erased::runs_by_type`), so a constant
+written `0`, `0 g: T = f(F)` with `F` a machine whose step may not end and
+`T` of class `*`, is read as one that runs: its entry is true, and every
+erased mention of `g` is LUS5003. Nothing of `g` runs, and 2.8 says the
+machine stands there as any value does. The kernel reads the same entry
+(`marks.rs` keeps such a constant erased only where it ends), so both agree
+and the program is refused. The fix reads the mark written on the
+definition with its type.
