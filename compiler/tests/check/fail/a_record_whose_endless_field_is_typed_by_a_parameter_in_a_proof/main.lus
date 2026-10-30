@@ -1,0 +1,42 @@
+// `spin` takes a token and may not end. In `boxed` it is held in a field
+// whose declared type is the parameter `G`: a function that takes `ops: 0
+// Box(G)` reads the field at `G`, a call through it is a term there, and
+// an erased use of it would give an `Empty`. So `boxed` stands in a proof
+// only where every field that may not end is declared of a function type
+// that takes or gives a token (lang.md 2.8, rule 6 of 1.3). `held` has such
+// a field, and stands there; its field projected is still a mention of
+// `spin`.
+
+Tok = tracked type { Tok };
+
+Box = type (G: * Type) { Box(go: G) };
+
+Held = * type { Held(go: function (t: Tok) -> (t: Tok, no: Empty)) };
+
+spin = function (t: Tok) -> (t: Tok, no: Empty) {
+    loop (t: Tok = t) unbounded { self(t = t) }
+};
+
+boxed: Box(function (t: Tok) -> (t: Tok, no: Empty)) = .Box(go = spin);
+
+held: Held = .Held(go = spin);
+
+reads = function (G: * Type, ops: 0 Box(G), x: u64) -> u64 { x };
+
+holds = function (ops: 0 Held, x: u64) -> u64 { x };
+
+Go = function (t: Tok) -> (t: Tok, no: Empty);
+
+calls = function (go: 0 Go, x: u64) -> u64 { x };
+
+bad = function (x: u64) -> u64 {
+    reads(x, ops = boxed)   //~ ERROR LUS5003
+};
+
+good = function (x: u64) -> u64 {
+    holds(x, ops = held)
+};
+
+also_bad = function (x: u64) -> u64 {
+    calls(x, go = held.go)   //~ ERROR LUS5003
+};

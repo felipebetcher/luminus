@@ -554,6 +554,21 @@ pub(super) fn erased_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
     Ok(matches!(by_type(cx, ty)?, ByType::Erased(_)))
 }
 
+/// Whether the type of a definition makes it one that runs: neither erased
+/// nor tracked (`lang.md` 1.2).
+///
+/// # Cost
+///
+/// One [`by_type`]: evaluates the type and reads its `Pi`s until one settles
+/// the kind. Reads no body.
+///
+/// # Called by
+///
+/// [`crate::check::ends::fill_may_not_end`].
+pub(super) fn runs_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
+    Ok(matches!(by_type(cx, ty)?, ByType::Runs))
+}
+
 /// [`super::function_type::Reading::used_once`], with the types of the variables as a caller has them.
 /// A type that counts as `tracked`, `P` with `P: tracked Type`, holds what is
 /// counted as a token at every instance, so it is used once here as a type

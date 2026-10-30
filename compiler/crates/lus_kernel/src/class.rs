@@ -724,7 +724,8 @@ pub fn erased_by_type<S: Terms>(
 ///
 /// [`crate::action::loop_acts_by_type`], `crate::action::held_at_zero`,
 /// [`crate::action::is_term`], `crate::atomic::Walk::head`,
-/// [`kind_of_global`], [`crate::formation::Walk::function`].
+/// [`kind_of_global`], [`crate::formation::Walk::function`],
+/// [`crate::ending::check_code_only`].
 pub fn kind_of_function<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -854,7 +855,8 @@ pub fn takes_or_gives_once<S: Terms>(
 /// # Called by
 ///
 /// [`crate::action::acts_through`], [`crate::action::is_term`],
-/// [`takes_or_gives_once`], [`crate::formation::Walk::function`].
+/// [`takes_or_gives_once`], [`crate::formation::Walk::function`],
+/// [`crate::ending::check_code_only`].
 pub fn takes_or_gives_once_in<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

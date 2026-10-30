@@ -1162,7 +1162,12 @@ note: the equation section 3.4 could not prove: `Eq(f#1, args#.file)`
 
 ## 18. A child whose body has an `unbounded` loop cannot be awaited
 
-Open. `child#` takes the child's machine as `F: 0 Machine`, and the
+Fixed, with 46 and 47: lang.md 2.8 now leaves out, where code has to end,
+a field of a constructor declared of a function type that takes or gives a
+value used once. The `start` and the `step` of a machine are such fields, so
+a machine whose step may not end stands as `F: 0 Machine`.
+
+Was open. `child#` takes the child's machine as `F: 0 Machine`, and the
 machine of a function with an `unbounded` loop may not end. A record that
 may not end stands in an erased position only as an argument of a type
 former (lang.md 2.8), so every `await` of such a child is LUS5003. An
@@ -1814,7 +1819,23 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
 
 ## 46. A child that spawns a task and joins it cannot be awaited
 
-Open, the form of 18 for a child with no loop. `parent` awaits `spawner`,
+Fixed, with `an_awaited_child_spawns_a_task_and_joins_it`. The erased
+position was `F: 0 Machine` of `child#`, through which the plain function
+awaits a future: `spawner`'s step mentions functions of `driver.lus`
+whose loops are `unbounded`, so it may not end, and lang.md 2.8 let a record
+holding it stand in an erased position only as an argument of a type former.
+A call
+through a field whose type takes or gives a token is no term (rule 6 of
+1.3), so erased and tracked code never run it: 2.8 now leaves such a field
+out where code has to end (`CheckInfo::code_only`, filled where type
+formers are checked, and `lus_kernel::ending::check_code_only`). The table
+of what may not end still counts every field in a definition that runs, and
+only the others in one erased or tracked by its type, where the families of
+a machine that names the child stand. `pingpong_*.lus` and `skynet_*.lus`
+now await each round or node as a child, under one `block_on`. Refused
+still: `a_record_whose_endless_field_is_typed_by_a_parameter_in_a_proof`.
+
+Was open, the form of 18 for a child with no loop. `parent` awaits `spawner`,
 which spawns a leaf with `driver.spawn` and joins it: LUS5003, "something
 that may not end is in an erased position", at the `await`. The join at
 `driver.forever` is what may not end. Run as the root of `block_on`,
@@ -1883,7 +1904,14 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
 
 ## 47. A group's member whose loop is `unbounded` is refused where it is placed
 
-Open, the form of 18 for a member. `bench/async/echo_evented.lus` with
+Fixed with 46, with `a_group_member_whose_loop_is_unbounded`. The erased
+positions were the machine in `level_of`, `spawned_into` and the other
+families of `driver.lus` that `place` and `member_spawn` put in the types
+of the parent's states, and the parent's own families, which the table
+said may not end for naming the member. The echo servers' handlers loop
+`unbounded`.
+
+Was open, the form of 18 for a member. `bench/async/echo_evented.lus` with
 `unbounded` on the handler's loop, in place of the count `budget` it has:
 LUS5003 at `serve`, the async function that places the handler. A
 function that only names `GroupCell(spin, 1)` of such a member checks, so

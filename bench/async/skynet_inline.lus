@@ -1,14 +1,12 @@
 // Skynet one level deep: a hundred thousand nodes, one after another, each
-// the root of `block_on`. A node spawns ten leaves in a group of ten seats;
-// leaf (r, i) gives r*10 + i, and the node adds what they give. A node that
-// is itself spawned and opens a group is deeper than the checker goes, so the
-// tree has one level of tasks below its root.
+// awaited as a child of the root. A node spawns ten leaves in a group of ten
+// seats; leaf (r, i) gives r*10 + i, and the node adds what they give. A
+// node that is itself spawned and opens a group is deeper than the checker
+// goes, so the tree has one level of tasks below its root.
 
-(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Alloc, Heap) = std.memory;
-(ThreadId, Mask) = std.invariant;
-(Name) = std.ghost;
-(TaskCell, GroupCell, Group, Loop) = std.driver;
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Alloc) = std.memory;
+(TaskCell, GroupCell, Group) = std.driver;
 (join_next) = std.group;
 (inline) = std.inline;
 memory = std.memory;
@@ -104,37 +102,27 @@ mid = async function (base: u64) -> u64 {
 };
 
 
-// Runs the nodes one after another, each with `block_on`, and adds what
+// Runs the nodes one after another, each awaited as a child, and adds what
 // they give.
-nodes_on = function (
-    inst: Name,
-    thread: ThreadId,
-    rt: Loop(inline, inst, thread),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    heap: Heap,
-    done: List(Event),
-    host: Host(done),
-) -> Result((rt: Loop(inline, inst, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done)), sum: u64), Exited) {
-    loop (r: u64 = 0, sum: u64 = 0, rt = rt, root = root, may = may, heap = heap, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
-        .Yes = r < nodes else { .No { .Ok(value = (rt, sum)) } };
-        base = mul_wrap(a = r, b = 10).product;
-        .Some(value = (at = cell)) = memory.alloc(T = TaskCell(mid, (base))).made else {
-            .None { .Error(reason = exit(status = 1)) }
-        };
-        .Ok(value = (rt = again)) = driver.block_on(fut = mid(base), at = cell, rt, D = inline) else {
-            .Error(reason) { .Error(reason) }
-        };
-        got = cell.result;
-        memory.free(at = cell);
-        self(r = r + 1, sum = add_wrap(a = sum, b = got).sum, rt = again)
+tree = async function () -> u64 {
+    loop (r: u64 = 0, sum: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = r < nodes else { .No { sum } };
+        got = mid(base = mul_wrap(a = r, b = 10).product).await;
+        self(r = r + 1, sum = add_wrap(a = sum, b = got).sum)
     }
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Ok(value = (rt = after, sum = total)) = nodes_on(rt = here) else { .Error(reason) { .Error(reason) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(tree, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = driver.block_on(fut = tree(), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    total = root.result;
+    memory.free(at = root);
     match total == 499999500000 {
         .Yes { puts(text = "skynet: the sum is right"); }
         .No { puts(text = "skynet: the sum is wrong"); }

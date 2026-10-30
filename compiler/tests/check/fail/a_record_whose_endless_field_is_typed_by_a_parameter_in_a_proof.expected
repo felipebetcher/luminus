@@ -1,0 +1,12 @@
+error[LUS5003]: something that may not end is in an erased position
+  --> compiler/tests/check/fail/a_record_whose_endless_field_is_typed_by_a_parameter_in_a_proof/main.lus:33:20
+   |
+33 |     reads(x, ops = boxed)   //~ ERROR LUS5003
+   |                    ^^^^^
+
+error[LUS5003]: something that may not end is in an erased position
+  --> compiler/tests/check/fail/a_record_whose_endless_field_is_typed_by_a_parameter_in_a_proof/main.lus:41:19
+   |
+41 |     calls(x, go = held.go)   //~ ERROR LUS5003
+   |                   ^^^^^^^
+2 errors

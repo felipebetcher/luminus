@@ -974,6 +974,9 @@ fn check_rest<S: Terms>(
     size::check_table(kernel, id)?;
     if let Some(type_con) = bound_type_con(kernel, id) {
         ending::check_former_ending(kernel, type_con)?;
+        let checked = ending::check_code_only(kernel, type_con);
+        kernel.cache.clear();
+        checked?;
         formation::check_former_stored(kernel, type_con)?;
     }
     let acted = action::check_action(kernel, cycles, id);
@@ -1064,6 +1067,9 @@ fn check_former<S: Terms>(
     kernel.cache.clear();
     checked?;
     ending::check_former_ending(kernel, type_con)?;
+    let checked = ending::check_code_only(kernel, type_con);
+    kernel.cache.clear();
+    checked?;
     formation::check_former_stored(kernel, type_con)?;
     held::check_former_held(kernel, type_con)
 }

@@ -12,7 +12,9 @@ use lus_core::check::CheckInfo;
 use lus_core::check::ends::{fill_may_not_end, global_may_not_end};
 use lus_core::check::ends::{term_may_not_end, term_may_not_end_at};
 use lus_core::error::{CoreError, MAX_DEPTH};
+use lus_core::eval::Cx;
 use lus_core::ids::{GlobalId, Mark, Origin, TermId};
+use lus_core::meta::MetaStore;
 use lus_core::signature::{GlobalKind, Signature};
 use lus_core::store::TermStore;
 use lus_core::term::{FixData, FixKind, Term, Unfold};
@@ -29,11 +31,18 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 /// The table after the groups were run, in the order the driver gives them:
 /// callees first, a cycle as one group.
 fn run(store: &TermStore, signature: &Signature, groups: &[&[GlobalId]]) -> CheckInfo {
+    let cx = cx_of(store, signature);
     let mut info = CheckInfo::default();
     for group in groups {
-        ok(fill_may_not_end(store, signature, group, &mut info));
+        ok(fill_may_not_end(&cx, group, &mut info));
     }
     info
+}
+
+/// A context over a copy of the builder's terms, for the pass that reads the
+/// kind of each definition from its type.
+fn cx_of(store: &TermStore, signature: &Signature) -> Cx {
+    Cx::new(store.clone(), signature.clone(), MetaStore::new())
 }
 
 /// What the table says about each of `ids`.
@@ -170,7 +179,7 @@ fn a_global_the_signature_does_not_hold_is_a_fault_of_the_compiler() {
     let mut info = CheckInfo::default();
     let missing = GlobalId::new(p.b.signature.global_count());
     assert_eq!(
-        fill_may_not_end(&p.b.store, &p.b.signature, &[missing], &mut info),
+        fill_may_not_end(&cx_of(&p.b.store, &p.b.signature), &[missing], &mut info),
         Err(CoreError::BadId)
     );
 }
@@ -184,8 +193,7 @@ fn the_table_grows_to_the_ids_it_is_asked_about() {
     assert!(info.may_not_end.is_empty());
     assert!(!global_may_not_end(&info, spin));
     ok(fill_may_not_end(
-        &p.b.store,
-        &p.b.signature,
+        &cx_of(&p.b.store, &p.b.signature),
         &[spin],
         &mut info,
     ));
