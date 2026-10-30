@@ -918,6 +918,22 @@ impl Scan<'_> {
                     }));
                 }
             }
+            // The binders of a function stand for themselves, each at the
+            // type it is declared, so a call through one, or through a field
+            // of one, is read by its type (rule 6 of `lang.md` 1.3). The
+            // default of a binder is not read, as below.
+            Term::Lam(telescope, body) => {
+                let binders = self
+                    .cx
+                    .store()
+                    .telescope(telescope)
+                    .ok_or(CoreError::BadId)?
+                    .to_vec();
+                let (inner, env) = (self.inner, self.env.clone());
+                let found = self.under_typed(&binders, body, next);
+                self.leave(inner, env);
+                return found;
+            }
             // A loop is called where it is written (`lang.md` 2.14): one
             // that takes or gives a value used once is a call that is no
             // term.
@@ -953,6 +969,25 @@ impl Scan<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// The types of `binders`, then `body` under them, each binder a
+    /// variable of the type it is declared.
+    fn under_typed(
+        &mut self,
+        binders: &[crate::term::Binder],
+        body: TermId,
+        rec: u32,
+    ) -> Result<Option<NoTerm>, CoreError> {
+        for binder in binders {
+            if let Some(found) = self.term(binder.ty, rec)? {
+                return Ok(Some(found));
+            }
+            let ty = eval_at(self.cx, &self.env, binder.ty, rec)?;
+            self.env = self.env.push_typed(Value::var(self.level()), ty);
+            self.inner = self.inner.saturating_add(1);
+        }
+        self.term(body, rec)
     }
 
     /// Whether one call is no term.
