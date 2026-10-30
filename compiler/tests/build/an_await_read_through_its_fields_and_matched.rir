@@ -77,39 +77,15 @@ string s0 = "the parent gave 2"
 string s1 = "the parent gave another result"
 string s2 = "the side came left"
 string s3 = "the side came right"
-string s4 = "the side came left"
-string s5 = "the side came right"
-string s6 = "the side came left"
-string s7 = "the side came right"
-string s8 = "the parent slept"
+string s4 = "the parent slept"
+string s5 = "the first field was 1"
+string s6 = "the first field was another"
+string s7 = "the second field was 2"
+string s8 = "the second field was another"
 string s9 = "the first field was 1"
 string s10 = "the first field was another"
 string s11 = "the second field was 2"
 string s12 = "the second field was another"
-string s13 = "the first field was 1"
-string s14 = "the first field was another"
-string s15 = "the second field was 2"
-string s16 = "the second field was another"
-string s17 = "the first field was 1"
-string s18 = "the first field was another"
-string s19 = "the second field was 2"
-string s20 = "the second field was another"
-string s21 = "the first field was 1"
-string s22 = "the first field was another"
-string s23 = "the second field was 2"
-string s24 = "the second field was another"
-string s25 = "the first field was 1"
-string s26 = "the first field was another"
-string s27 = "the second field was 2"
-string s28 = "the second field was another"
-string s29 = "the first field was 1"
-string s30 = "the first field was another"
-string s31 = "the second field was 2"
-string s32 = "the second field was another"
-string s33 = "the first field was 1"
-string s34 = "the first field was another"
-string s35 = "the second field was 2"
-string s36 = "the second field was another"
 
 function main_dmain() -> () {
 b0():
@@ -655,48 +631,48 @@ b1():
     v12 = call std_dprelude_dcast_d36(v2)
     switch v12 { Start => b8, Replied => b9 }
 b2():
-    v71 = call std_dprelude_dcast_d36(v2)
-    v72 = fieldaddr v0, Frame, 1
-    v73 = fieldaddr v72, parent_x23_Children, 0
-    v74 = fieldaddr v73, Slot, 1
-    v75 = fieldaddr v73, Slot, 0
-    v76 = call std_ddriver_dstep__machine_d39(v74, v75, v71)
-    switch v76 { Done => b16, Wait => b17 }
+    v36 = call std_dprelude_dcast_d36(v2)
+    v37 = fieldaddr v0, Frame, 1
+    v38 = fieldaddr v37, parent_x23_Children, 0
+    v39 = fieldaddr v38, Slot, 1
+    v40 = fieldaddr v38, Slot, 0
+    v41 = call std_ddriver_dstep__machine_d39(v39, v40, v36)
+    switch v41 { Done => b12, Wait => b13 }
 b3(v5: i64):
-    v125 = call std_dprelude_dcast_d36(v2)
-    v126 = fieldaddr v0, Frame, 1
-    v127 = fieldaddr v126, parent_x23_Children, 1
-    v128 = fieldaddr v127, Slot_1, 1
-    v129 = fieldaddr v127, Slot_1, 0
-    v130 = call std_ddriver_dstep__machine_d42(v128, v129, v125)
-    switch v130 { Done => b22, Wait => b23 }
+    v55 = call std_dprelude_dcast_d36(v2)
+    v56 = fieldaddr v0, Frame, 1
+    v57 = fieldaddr v56, parent_x23_Children, 1
+    v58 = fieldaddr v57, Slot_1, 1
+    v59 = fieldaddr v57, Slot_1, 0
+    v60 = call std_ddriver_dstep__machine_d41(v58, v59, v55)
+    switch v60 { Done => b14, Wait => b15 }
 b4(v6: i64):
-    v158 = call std_dprelude_dcast_d36(v2)
-    switch v158 { Start => b26, Replied => b27 }
+    v71 = call std_dprelude_dcast_d36(v2)
+    switch v71 { Start => b16, Replied => b17 }
 b5(v7: i64):
-    v250 = call std_dprelude_dcast_d36(v2)
-    v251 = fieldaddr v0, Frame, 1
-    v252 = fieldaddr v251, parent_x23_Children, 0
-    v253 = fieldaddr v252, Slot, 1
-    v254 = fieldaddr v252, Slot, 0
-    v255 = call std_ddriver_dstep__machine_d39(v253, v254, v250)
-    switch v255 { Done => b49, Wait => b50 }
+    v74 = call std_dprelude_dcast_d36(v2)
+    v75 = fieldaddr v0, Frame, 1
+    v76 = fieldaddr v75, parent_x23_Children, 0
+    v77 = fieldaddr v76, Slot, 1
+    v78 = fieldaddr v76, Slot, 0
+    v79 = call std_ddriver_dstep__machine_d39(v77, v78, v74)
+    switch v79 { Done => b18, Wait => b19 }
 b6(v8: i64, v9: i64):
-    v334 = call std_dprelude_dcast_d36(v2)
-    v335 = fieldaddr v0, Frame, 1
-    v336 = fieldaddr v335, parent_x23_Children, 1
-    v337 = fieldaddr v336, Slot_1, 1
-    v338 = fieldaddr v336, Slot_1, 0
-    v339 = call std_ddriver_dstep__machine_d42(v337, v338, v334)
-    switch v339 { Done => b69, Wait => b70 }
+    v93 = call std_dprelude_dcast_d36(v2)
+    v94 = fieldaddr v0, Frame, 1
+    v95 = fieldaddr v94, parent_x23_Children, 1
+    v96 = fieldaddr v95, Slot_1, 1
+    v97 = fieldaddr v95, Slot_1, 0
+    v98 = call std_ddriver_dstep__machine_d41(v96, v97, v93)
+    switch v98 { Done => b20, Wait => b21 }
 b7(v10: i64, v11: i64):
-    v397 = call std_dprelude_dcast_d36(v2)
-    v398 = fieldaddr v0, Frame, 1
-    v399 = fieldaddr v398, parent_x23_Children, 0
-    v400 = fieldaddr v399, Slot, 1
-    v401 = fieldaddr v399, Slot, 0
-    v402 = call std_ddriver_dstep__machine_d39(v400, v401, v397)
-    switch v402 { Done => b87, Wait => b88 }
+    v109 = call std_dprelude_dcast_d36(v2)
+    v110 = fieldaddr v0, Frame, 1
+    v111 = fieldaddr v110, parent_x23_Children, 0
+    v112 = fieldaddr v111, Slot, 1
+    v113 = fieldaddr v111, Slot, 0
+    v114 = call std_ddriver_dstep__machine_d39(v112, v113, v109)
+    switch v114 { Done => b22, Wait => b23 }
 b8():
     call main_dpair_x23_future()
     v14 = fieldaddr v0, Frame, 1
@@ -719,530 +695,88 @@ b10():
     v29 = fieldaddr v26, tuple, 1
     v30 = load v29 : i64
     v31 = fieldaddr v0, Frame, 1
-    call main_dside_x23_future()
-    v32 = fieldaddr v0, Frame, 1
-    v33 = fieldaddr v32, parent_x23_Children, 1
-    v34 = fieldaddr v33, Slot_1, 1
-    v35 = call std_ddriver_dstart__machine_d41(v34)
-    v36 = fieldaddr v33, Slot_1, 1
-    store v36, v35
-    v37 = fieldaddr v33, Slot_1, 1
-    v38 = fieldaddr v33, Slot_1, 0
-    v39 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
-    v40 = call std_ddriver_dstep__machine_d42(v37, v38, v39)
-    switch v40 { Done => b12, Wait => b13 }
+    v32 = call main_dparent_x23_after0(v0, v1, v28, v30)
+    return v32
 b11(v23: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v24: i64, v25: Shielded):
-    v68 = fieldaddr v0, Frame, 0
-    v69 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await1()
-    store v68, v69
-    v70 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v23, v24, v25)
-    return v70
+    v33 = fieldaddr v0, Frame, 0
+    v34 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await1()
+    store v33, v34
+    v35 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v23, v24, v25)
+    return v35
 b12():
-    v44 = fieldaddr v33, Slot_1, 0
-    v45 = load v44 : Side
-    v46 = fieldaddr v0, Frame, 1
-    switch v45 { Left => b14, Right => b15 }
-b13(v41: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v42: i64, v43: Shielded):
-    v65 = fieldaddr v0, Frame, 0
-    v66 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await2(v28)
-    store v65, v66
-    v67 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v41, v42, v43)
-    return v67
+    v45 = fieldaddr v38, Slot, 0
+    v46 = fieldaddr v45, tuple, 0
+    v47 = load v46 : i64
+    v48 = fieldaddr v45, tuple, 1
+    v49 = load v48 : i64
+    v50 = fieldaddr v0, Frame, 1
+    v51 = call main_dparent_x23_after0(v0, v1, v47, v49)
+    return v51
+b13(v42: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v43: i64, v44: Shielded):
+    v52 = fieldaddr v0, Frame, 0
+    v53 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await1()
+    store v52, v53
+    v54 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v42, v43, v44)
+    return v54
 b14():
-    v47 = string s2
-    v48 = callsymbol puts(v47)
-    v49 = const 0
-    v50, v51, v52 = call std_ddriver_dsleep__until(v49)
-    v53 = fieldaddr v0, Frame, 0
-    v54 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await3(v28)
-    store v53, v54
-    v55 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v50, v51, v52)
-    return v55
-b15():
-    v56 = string s3
-    v57 = callsymbol puts(v56)
-    v58 = const 0
-    v59, v60, v61 = call std_ddriver_dsleep__until(v58)
-    v62 = fieldaddr v0, Frame, 0
-    v63 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await3(v28)
-    store v62, v63
-    v64 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v59, v60, v61)
-    return v64
+    v64 = fieldaddr v57, Slot_1, 0
+    v65 = load v64 : Side
+    v66 = fieldaddr v0, Frame, 1
+    v67 = call main_dparent_x23_after1(v0, v1, v5, v65)
+    return v67
+b15(v61: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v62: i64, v63: Shielded):
+    v68 = fieldaddr v0, Frame, 0
+    v69 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await2(v5)
+    store v68, v69
+    v70 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v61, v62, v63)
+    return v70
 b16():
-    v80 = fieldaddr v73, Slot, 0
-    v81 = fieldaddr v80, tuple, 0
-    v82 = load v81 : i64
-    v83 = fieldaddr v80, tuple, 1
-    v84 = load v83 : i64
-    v85 = fieldaddr v0, Frame, 1
-    call main_dside_x23_future()
-    v86 = fieldaddr v0, Frame, 1
-    v87 = fieldaddr v86, parent_x23_Children, 1
-    v88 = fieldaddr v87, Slot_1, 1
-    v89 = call std_ddriver_dstart__machine_d41(v88)
-    v90 = fieldaddr v87, Slot_1, 1
-    store v90, v89
-    v91 = fieldaddr v87, Slot_1, 1
-    v92 = fieldaddr v87, Slot_1, 0
-    v93 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
-    v94 = call std_ddriver_dstep__machine_d42(v91, v92, v93)
-    switch v94 { Done => b18, Wait => b19 }
-b17(v77: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v78: i64, v79: Shielded):
-    v122 = fieldaddr v0, Frame, 0
-    v123 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await1()
-    store v122, v123
-    v124 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v77, v78, v79)
-    return v124
-b18():
-    v98 = fieldaddr v87, Slot_1, 0
-    v99 = load v98 : Side
-    v100 = fieldaddr v0, Frame, 1
-    switch v99 { Left => b20, Right => b21 }
-b19(v95: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v96: i64, v97: Shielded):
-    v119 = fieldaddr v0, Frame, 0
-    v120 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await2(v82)
-    store v119, v120
-    v121 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v95, v96, v97)
-    return v121
-b20():
-    v101 = string s4
-    v102 = callsymbol puts(v101)
-    v103 = const 0
-    v104, v105, v106 = call std_ddriver_dsleep__until(v103)
-    v107 = fieldaddr v0, Frame, 0
-    v108 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await3(v82)
-    store v107, v108
-    v109 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v104, v105, v106)
-    return v109
-b21():
-    v110 = string s5
-    v111 = callsymbol puts(v110)
-    v112 = const 0
-    v113, v114, v115 = call std_ddriver_dsleep__until(v112)
-    v116 = fieldaddr v0, Frame, 0
-    v117 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await3(v82)
-    store v116, v117
-    v118 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v113, v114, v115)
-    return v118
-b22():
-    v134 = fieldaddr v127, Slot_1, 0
-    v135 = load v134 : Side
-    v136 = fieldaddr v0, Frame, 1
-    switch v135 { Left => b24, Right => b25 }
-b23(v131: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v132: i64, v133: Shielded):
-    v155 = fieldaddr v0, Frame, 0
-    v156 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await2(v5)
-    store v155, v156
-    v157 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v131, v132, v133)
-    return v157
-b24():
-    v137 = string s6
-    v138 = callsymbol puts(v137)
-    v139 = const 0
-    v140, v141, v142 = call std_ddriver_dsleep__until(v139)
-    v143 = fieldaddr v0, Frame, 0
-    v144 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await3(v5)
-    store v143, v144
-    v145 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v140, v141, v142)
-    return v145
-b25():
-    v146 = string s7
-    v147 = callsymbol puts(v146)
-    v148 = const 0
-    v149, v150, v151 = call std_ddriver_dsleep__until(v148)
-    v152 = fieldaddr v0, Frame, 0
-    v153 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await3(v5)
-    store v152, v153
-    v154 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v149, v150, v151)
-    return v154
-b26():
     unreachable
-b27(v159: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    switch v159 { Sleep => b28 }
-b28(v160: Result_Stopped_Error_i32):
-    v161 = string s8
-    v162 = callsymbol puts(v161)
-    call main_dpair_x23_future()
-    v163 = fieldaddr v0, Frame, 1
-    v164 = fieldaddr v163, parent_x23_Children, 0
-    v165 = fieldaddr v164, Slot, 1
-    v166 = call std_ddriver_dstart__machine_d38(v165)
-    v167 = fieldaddr v164, Slot, 1
-    store v167, v166
-    v168 = fieldaddr v164, Slot, 1
-    v169 = fieldaddr v164, Slot, 0
-    v170 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
-    v171 = call std_ddriver_dstep__machine_d39(v168, v169, v170)
-    switch v171 { Done => b29, Wait => b30 }
-b29():
-    v175 = fieldaddr v164, Slot, 0
-    v176 = fieldaddr v175, tuple, 0
-    v177 = load v176 : i64
-    v178 = fieldaddr v175, tuple, 1
-    v179 = load v178 : i64
-    v180 = fieldaddr v0, Frame, 1
-    call main_dside_x23_future()
-    v181 = fieldaddr v0, Frame, 1
-    v182 = fieldaddr v181, parent_x23_Children, 1
-    v183 = fieldaddr v182, Slot_1, 1
-    v184 = call std_ddriver_dstart__machine_d41(v183)
-    v185 = fieldaddr v182, Slot_1, 1
-    store v185, v184
-    v186 = fieldaddr v182, Slot_1, 1
-    v187 = fieldaddr v182, Slot_1, 0
-    v188 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
-    v189 = call std_ddriver_dstep__machine_d42(v186, v187, v188)
-    switch v189 { Done => b31, Wait => b32 }
-b30(v172: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v173: i64, v174: Shielded):
-    v247 = fieldaddr v0, Frame, 0
-    v248 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await4(v6)
-    store v247, v248
-    v249 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v172, v173, v174)
-    return v249
-b31():
-    v193 = fieldaddr v182, Slot_1, 0
-    v194 = load v193 : Side
-    v195 = fieldaddr v0, Frame, 1
-    switch v194 { Left => b33, Right => b34 }
-b32(v190: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v191: i64, v192: Shielded):
-    v244 = fieldaddr v0, Frame, 0
-    v245 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await5(v6, v179)
-    store v244, v245
-    v246 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v190, v191, v192)
-    return v246
-b33():
-    v196 = const 0
-    v197 = const 1
-    v198 = compare eq i64 v6, v197 : Dec
-    switch v198 { Yes => b35, No => b36 }
-b34():
-    call main_dpair_x23_future()
-    v210 = fieldaddr v0, Frame, 1
-    v211 = fieldaddr v210, parent_x23_Children, 0
-    v212 = fieldaddr v211, Slot, 1
-    v213 = call std_ddriver_dstart__machine_d38(v212)
-    v214 = fieldaddr v211, Slot, 1
-    store v214, v213
-    v215 = fieldaddr v211, Slot, 1
-    v216 = fieldaddr v211, Slot, 0
-    v217 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
-    v218 = call std_ddriver_dstep__machine_d39(v215, v216, v217)
-    switch v218 { Done => b41, Wait => b42 }
-b35():
-    v199 = string s9
-    v200 = callsymbol puts(v199)
-    jump b37()
-b36():
-    v201 = string s10
-    v202 = callsymbol puts(v201)
-    jump b37()
-b37():
-    v203 = const 2
-    v204 = compare eq i64 v179, v203 : Dec
-    switch v204 { Yes => b38, No => b39 }
-b38():
-    v205 = string s11
-    v206 = callsymbol puts(v205)
-    jump b40()
-b39():
-    v207 = string s12
-    v208 = callsymbol puts(v207)
-    jump b40()
-b40():
-    store v1, v196
-    v209 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v209
-b41():
-    v222 = fieldaddr v211, Slot, 0
-    v223 = fieldaddr v222, tuple, 0
-    v224 = load v223 : i64
-    v225 = fieldaddr v222, tuple, 1
-    v226 = load v225 : i64
-    v227 = fieldaddr v0, Frame, 1
-    v228 = const 1
-    v229 = compare eq i64 v6, v228 : Dec
-    switch v229 { Yes => b43, No => b44 }
-b42(v219: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v220: i64, v221: Shielded):
-    v241 = fieldaddr v0, Frame, 0
-    v242 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await6(v6, v179)
-    store v241, v242
-    v243 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v219, v220, v221)
-    return v243
-b43():
-    v230 = string s13
-    v231 = callsymbol puts(v230)
-    jump b45()
-b44():
-    v232 = string s14
-    v233 = callsymbol puts(v232)
-    jump b45()
-b45():
-    v234 = const 2
-    v235 = compare eq i64 v179, v234 : Dec
-    switch v235 { Yes => b46, No => b47 }
-b46():
-    v236 = string s15
-    v237 = callsymbol puts(v236)
-    jump b48()
-b47():
-    v238 = string s16
-    v239 = callsymbol puts(v238)
-    jump b48()
-b48():
-    store v1, v226
-    v240 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v240
-b49():
-    v259 = fieldaddr v252, Slot, 0
-    v260 = fieldaddr v259, tuple, 0
-    v261 = load v260 : i64
-    v262 = fieldaddr v259, tuple, 1
-    v263 = load v262 : i64
-    v264 = fieldaddr v0, Frame, 1
-    call main_dside_x23_future()
-    v265 = fieldaddr v0, Frame, 1
-    v266 = fieldaddr v265, parent_x23_Children, 1
-    v267 = fieldaddr v266, Slot_1, 1
-    v268 = call std_ddriver_dstart__machine_d41(v267)
-    v269 = fieldaddr v266, Slot_1, 1
-    store v269, v268
-    v270 = fieldaddr v266, Slot_1, 1
-    v271 = fieldaddr v266, Slot_1, 0
-    v272 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
-    v273 = call std_ddriver_dstep__machine_d42(v270, v271, v272)
-    switch v273 { Done => b51, Wait => b52 }
-b50(v256: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v257: i64, v258: Shielded):
-    v331 = fieldaddr v0, Frame, 0
-    v332 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await4(v7)
-    store v331, v332
-    v333 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v256, v257, v258)
-    return v333
-b51():
-    v277 = fieldaddr v266, Slot_1, 0
-    v278 = load v277 : Side
-    v279 = fieldaddr v0, Frame, 1
-    switch v278 { Left => b53, Right => b54 }
-b52(v274: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v275: i64, v276: Shielded):
-    v328 = fieldaddr v0, Frame, 0
-    v329 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await5(v7, v263)
-    store v328, v329
-    v330 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v274, v275, v276)
-    return v330
-b53():
-    v280 = const 0
-    v281 = const 1
-    v282 = compare eq i64 v7, v281 : Dec
-    switch v282 { Yes => b55, No => b56 }
-b54():
-    call main_dpair_x23_future()
-    v294 = fieldaddr v0, Frame, 1
-    v295 = fieldaddr v294, parent_x23_Children, 0
-    v296 = fieldaddr v295, Slot, 1
-    v297 = call std_ddriver_dstart__machine_d38(v296)
-    v298 = fieldaddr v295, Slot, 1
-    store v298, v297
-    v299 = fieldaddr v295, Slot, 1
-    v300 = fieldaddr v295, Slot, 0
-    v301 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
-    v302 = call std_ddriver_dstep__machine_d39(v299, v300, v301)
-    switch v302 { Done => b61, Wait => b62 }
-b55():
-    v283 = string s17
-    v284 = callsymbol puts(v283)
-    jump b57()
-b56():
-    v285 = string s18
-    v286 = callsymbol puts(v285)
-    jump b57()
-b57():
-    v287 = const 2
-    v288 = compare eq i64 v263, v287 : Dec
-    switch v288 { Yes => b58, No => b59 }
-b58():
-    v289 = string s19
-    v290 = callsymbol puts(v289)
-    jump b60()
-b59():
-    v291 = string s20
-    v292 = callsymbol puts(v291)
-    jump b60()
-b60():
-    store v1, v280
-    v293 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v293
-b61():
-    v306 = fieldaddr v295, Slot, 0
-    v307 = fieldaddr v306, tuple, 0
-    v308 = load v307 : i64
-    v309 = fieldaddr v306, tuple, 1
-    v310 = load v309 : i64
-    v311 = fieldaddr v0, Frame, 1
-    v312 = const 1
-    v313 = compare eq i64 v7, v312 : Dec
-    switch v313 { Yes => b63, No => b64 }
-b62(v303: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v304: i64, v305: Shielded):
-    v325 = fieldaddr v0, Frame, 0
-    v326 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await6(v7, v263)
-    store v325, v326
-    v327 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v303, v304, v305)
-    return v327
-b63():
-    v314 = string s21
-    v315 = callsymbol puts(v314)
-    jump b65()
-b64():
-    v316 = string s22
-    v317 = callsymbol puts(v316)
-    jump b65()
-b65():
-    v318 = const 2
-    v319 = compare eq i64 v263, v318 : Dec
-    switch v319 { Yes => b66, No => b67 }
-b66():
-    v320 = string s23
-    v321 = callsymbol puts(v320)
-    jump b68()
-b67():
-    v322 = string s24
-    v323 = callsymbol puts(v322)
-    jump b68()
-b68():
-    store v1, v310
-    v324 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v324
-b69():
-    v343 = fieldaddr v336, Slot_1, 0
-    v344 = load v343 : Side
-    v345 = fieldaddr v0, Frame, 1
-    switch v344 { Left => b71, Right => b72 }
-b70(v340: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v341: i64, v342: Shielded):
-    v394 = fieldaddr v0, Frame, 0
-    v395 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await5(v8, v9)
-    store v394, v395
-    v396 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v340, v341, v342)
-    return v396
-b71():
-    v346 = const 0
-    v347 = const 1
-    v348 = compare eq i64 v8, v347 : Dec
-    switch v348 { Yes => b73, No => b74 }
-b72():
-    call main_dpair_x23_future()
-    v360 = fieldaddr v0, Frame, 1
-    v361 = fieldaddr v360, parent_x23_Children, 0
-    v362 = fieldaddr v361, Slot, 1
-    v363 = call std_ddriver_dstart__machine_d38(v362)
-    v364 = fieldaddr v361, Slot, 1
-    store v364, v363
-    v365 = fieldaddr v361, Slot, 1
-    v366 = fieldaddr v361, Slot, 0
-    v367 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
-    v368 = call std_ddriver_dstep__machine_d39(v365, v366, v367)
-    switch v368 { Done => b79, Wait => b80 }
-b73():
-    v349 = string s25
-    v350 = callsymbol puts(v349)
-    jump b75()
-b74():
-    v351 = string s26
-    v352 = callsymbol puts(v351)
-    jump b75()
-b75():
-    v353 = const 2
-    v354 = compare eq i64 v9, v353 : Dec
-    switch v354 { Yes => b76, No => b77 }
-b76():
-    v355 = string s27
-    v356 = callsymbol puts(v355)
-    jump b78()
-b77():
-    v357 = string s28
-    v358 = callsymbol puts(v357)
-    jump b78()
-b78():
-    store v1, v346
-    v359 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v359
-b79():
-    v372 = fieldaddr v361, Slot, 0
-    v373 = fieldaddr v372, tuple, 0
-    v374 = load v373 : i64
-    v375 = fieldaddr v372, tuple, 1
-    v376 = load v375 : i64
-    v377 = fieldaddr v0, Frame, 1
-    v378 = const 1
-    v379 = compare eq i64 v8, v378 : Dec
-    switch v379 { Yes => b81, No => b82 }
-b80(v369: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v370: i64, v371: Shielded):
-    v391 = fieldaddr v0, Frame, 0
-    v392 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await6(v8, v9)
-    store v391, v392
-    v393 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v369, v370, v371)
-    return v393
-b81():
-    v380 = string s29
-    v381 = callsymbol puts(v380)
-    jump b83()
-b82():
-    v382 = string s30
-    v383 = callsymbol puts(v382)
-    jump b83()
-b83():
-    v384 = const 2
-    v385 = compare eq i64 v9, v384 : Dec
-    switch v385 { Yes => b84, No => b85 }
-b84():
-    v386 = string s31
-    v387 = callsymbol puts(v386)
-    jump b86()
-b85():
-    v388 = string s32
-    v389 = callsymbol puts(v388)
-    jump b86()
-b86():
-    store v1, v376
-    v390 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v390
-b87():
-    v406 = fieldaddr v399, Slot, 0
-    v407 = fieldaddr v406, tuple, 0
-    v408 = load v407 : i64
-    v409 = fieldaddr v406, tuple, 1
-    v410 = load v409 : i64
-    v411 = fieldaddr v0, Frame, 1
-    v412 = const 1
-    v413 = compare eq i64 v10, v412 : Dec
-    switch v413 { Yes => b89, No => b90 }
-b88(v403: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v404: i64, v405: Shielded):
-    v425 = fieldaddr v0, Frame, 0
-    v426 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await6(v10, v11)
-    store v425, v426
-    v427 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v403, v404, v405)
-    return v427
-b89():
-    v414 = string s33
-    v415 = callsymbol puts(v414)
-    jump b91()
-b90():
-    v416 = string s34
-    v417 = callsymbol puts(v416)
-    jump b91()
-b91():
-    v418 = const 2
-    v419 = compare eq i64 v11, v418 : Dec
-    switch v419 { Yes => b92, No => b93 }
-b92():
-    v420 = string s35
-    v421 = callsymbol puts(v420)
-    jump b94()
-b93():
-    v422 = string s36
-    v423 = callsymbol puts(v422)
-    jump b94()
-b94():
-    store v1, v410
-    v424 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v424
+b17(v72: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v73 = call main_dparent_x23_after2(v0, v1, v6, v72)
+    return v73
+b18():
+    v83 = fieldaddr v76, Slot, 0
+    v84 = fieldaddr v83, tuple, 0
+    v85 = load v84 : i64
+    v86 = fieldaddr v83, tuple, 1
+    v87 = load v86 : i64
+    v88 = fieldaddr v0, Frame, 1
+    v89 = call main_dparent_x23_after3(v0, v1, v7, v85, v87)
+    return v89
+b19(v80: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v81: i64, v82: Shielded):
+    v90 = fieldaddr v0, Frame, 0
+    v91 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await4(v7)
+    store v90, v91
+    v92 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v80, v81, v82)
+    return v92
+b20():
+    v102 = fieldaddr v95, Slot_1, 0
+    v103 = load v102 : Side
+    v104 = fieldaddr v0, Frame, 1
+    v105 = call main_dparent_x23_after4(v0, v1, v8, v9, v103)
+    return v105
+b21(v99: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v100: i64, v101: Shielded):
+    v106 = fieldaddr v0, Frame, 0
+    v107 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await5(v8, v9)
+    store v106, v107
+    v108 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v99, v100, v101)
+    return v108
+b22():
+    v118 = fieldaddr v111, Slot, 0
+    v119 = fieldaddr v118, tuple, 0
+    v120 = load v119 : i64
+    v121 = fieldaddr v118, tuple, 1
+    v122 = load v121 : i64
+    v123 = fieldaddr v0, Frame, 1
+    v124 = call main_dparent_x23_after5(v0, v1, v10, v11, v120, v122)
+    return v124
+b23(v115: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v116: i64, v117: Shielded):
+    v125 = fieldaddr v0, Frame, 0
+    v126 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await6(v10, v11)
+    store v125, v126
+    v127 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v115, v116, v117)
+    return v127
 }
 
 function std_ddriver_dlook(v0: Option_ptr, v1: Shielded) -> (Stop) total {
@@ -1257,7 +791,7 @@ b3():
     v4 = make Stop.Go()
     return v4
 b4():
-    v5 = call std_ddriver_dpeek_d44(v2)
+    v5 = call std_ddriver_dpeek_d47(v2)
     return v5
 }
 
@@ -1342,7 +876,7 @@ b0(v0: i32):
     v2 = const i32 16
     v3 = slot i32
     store v3, v2
-    v4 = call std_dsystem_dtake__connection_d47(v0, v1, v3)
+    v4 = call std_dsystem_dtake__connection_d50(v0, v1, v3)
     v5 = const i32 0
     v6 = compare slt i32 v4, v5 : Dec
     switch v6 { Yes => b1, No => b2 }
@@ -1364,7 +898,7 @@ b2():
     v19 = fieldaddr v10, __, 4
     v20 = load v19 : i64
     v21, v22 = call std_dsystem_dendpoint__of(v12, v14, v16, v18, v20)
-    v23 = call std_dsystem_dquiet_d49(v4)
+    v23 = call std_dsystem_dquiet_d52(v4)
     switch v23 { Ok => b3, Error => b4 }
 b3(v24: i32):
     v26 = make Result_i32_i32_i16_Error_i32.Ok(v24, v21, v22)
@@ -1595,7 +1129,7 @@ b6(v19: ptr):
     return v23
 b7(v20: ptr, v21: code, v22: ptr):
     callcode v3(v20, v21, v22) : (ptr, code, ptr) -> ()
-    call std_dprelude_dcast_d54()
+    call std_dprelude_dcast_d57()
     v24 = make Running_ptr.Done()
     return v24
 }
@@ -1617,8 +1151,8 @@ b0(v0: ptr, v1: Option_ptr):
     v4 = fieldaddr v0, Header, 0
     v5 = fieldaddr v0, Header, 0
     v6 = fieldaddr v0, Header, 0
-    v7 = call std_dbytes_dbytes__of_d56(v6)
-    v8 = call std_dbytes_dvalue__at_d55(v7)
+    v7 = call std_dbytes_dbytes__of_d59(v6)
+    v8 = call std_dbytes_dvalue__at_d58(v7)
     store v8, v1
     return
 }
@@ -1626,17 +1160,17 @@ b0(v0: ptr, v1: Option_ptr):
 function std_ddriver_djoin__thread_d31(v0: ptr nonnull, v1: i64) -> (Result_Stopped_Error_i32) {
 b0(v0: ptr, v1: i64):
     v2 = fieldaddr v0, Header, 3
-    v3 = call std_ddriver_dwaited_d57(v2, v1)
+    v3 = call std_ddriver_dwaited_d60(v2, v1)
     switch v3 { Ended => b1, Running => b2 }
 b1():
     v4 = fieldaddr v0, Header, 0
-    v5 = call std_dbytes_dbytes__of_d56(v4)
-    v6 = call std_dbytes_dvalue__at_d55(v5)
+    v5 = call std_dbytes_dbytes__of_d59(v4)
+    v6 = call std_dbytes_dvalue__at_d58(v5)
     v7 = load v6 : Option_ptr
     call std_ddriver_djoin__worker(v7)
     v8 = make Option_ptr.None()
     store v6, v8
-    v9 = call std_ddriver_djoin__ended_d59(v0)
+    v9 = call std_ddriver_djoin__ended_d62(v0)
     return v9
 b2():
     v10 = make Stopped_Error_i32.TimedOut()
@@ -1666,7 +1200,7 @@ b1(v2: i64):
 b2():
     v5 = const 9223372036854775808
     v6 = int addnuw i64 v2, v5
-    v7 = call std_ddriver_dmeet_d61(v0, v2, v6)
+    v7 = call std_ddriver_dmeet_d64(v0, v2, v6)
     switch v7 { Waiting => b4, Over => b5, Other => b6 }
 b3():
     return
@@ -1757,31 +1291,222 @@ b0(v0: ptr, v1: ptr, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Resul
     return v3
 }
 
-function main_dside_x23_future() -> () total {
-b0():
-    return
+function main_dparent_x23_after0(v0: ptr nonnull, v1: ptr nonnull, v2: i64, v3: i64) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
+b0(v0: ptr, v1: ptr, v2: i64, v3: i64):
+    call main_dside_x23_future()
+    v4 = fieldaddr v0, Frame, 1
+    v5 = fieldaddr v4, parent_x23_Children, 1
+    v6 = fieldaddr v5, Slot_1, 1
+    v7 = call std_ddriver_dstart__machine_d70(v6)
+    v8 = fieldaddr v5, Slot_1, 1
+    store v8, v7
+    v9 = fieldaddr v5, Slot_1, 1
+    v10 = fieldaddr v5, Slot_1, 0
+    v11 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
+    v12 = call std_ddriver_dstep__machine_d41(v9, v10, v11)
+    switch v12 { Done => b1, Wait => b2 }
+b1():
+    v16 = fieldaddr v5, Slot_1, 0
+    v17 = load v16 : Side
+    v18 = fieldaddr v0, Frame, 1
+    v19 = call main_dparent_x23_after1(v0, v1, v2, v17)
+    return v19
+b2(v13: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v14: i64, v15: Shielded):
+    v20 = fieldaddr v0, Frame, 0
+    v21 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await2(v2)
+    store v20, v21
+    v22 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v13, v14, v15)
+    return v22
 }
 
-function std_ddriver_dstart__machine_d41(v0: ptr nonnull) -> (side_x23_Frame) total {
-b0(v0: ptr):
-    v1 = call main_dside_x23_start(v0)
-    return v1
-}
-
-function std_ddriver_dstep__machine_d42(v0: ptr nonnull, v1: ptr nonnull, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
+function std_ddriver_dstep__machine_d41(v0: ptr nonnull, v1: ptr nonnull, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
 b0(v0: ptr, v1: ptr, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
     v3 = call main_dside_x23_step(v0, v1, v2)
     return v3
 }
 
-function std_ddriver_dsleep__until(v0: i64) -> (Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, i64, Shielded) total {
-b0(v0: i64):
-    v1 = make Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr.Sleep()
-    v2 = make Shielded.No()
-    return v1, v0, v2
+function main_dparent_x23_after1(v0: ptr nonnull, v1: ptr nonnull, v2: i64, v3: Side) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
+b0(v0: ptr, v1: ptr, v2: i64, v3: Side):
+    switch v3 { Left => b1, Right => b2 }
+b1():
+    v4 = string s2
+    v5 = callsymbol puts(v4)
+    v6 = const 0
+    v7, v8, v9 = call std_ddriver_dsleep__until(v6)
+    v10 = fieldaddr v0, Frame, 0
+    v11 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await3(v2)
+    store v10, v11
+    v12 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v7, v8, v9)
+    return v12
+b2():
+    v13 = string s3
+    v14 = callsymbol puts(v13)
+    v15 = const 0
+    v16, v17, v18 = call std_ddriver_dsleep__until(v15)
+    v19 = fieldaddr v0, Frame, 0
+    v20 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await3(v2)
+    store v19, v20
+    v21 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v16, v17, v18)
+    return v21
 }
 
-function std_ddriver_dpeek_d44(v0: ptr nonnull) -> (Stop) total {
+function main_dparent_x23_after2(v0: ptr nonnull, v1: ptr nonnull, v2: i64, v3: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
+b0(v0: ptr, v1: ptr, v2: i64, v3: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    switch v3 { Sleep => b1 }
+b1(v4: Result_Stopped_Error_i32):
+    v5 = string s4
+    v6 = callsymbol puts(v5)
+    call main_dpair_x23_future()
+    v7 = fieldaddr v0, Frame, 1
+    v8 = fieldaddr v7, parent_x23_Children, 0
+    v9 = fieldaddr v8, Slot, 1
+    v10 = call std_ddriver_dstart__machine_d38(v9)
+    v11 = fieldaddr v8, Slot, 1
+    store v11, v10
+    v12 = fieldaddr v8, Slot, 1
+    v13 = fieldaddr v8, Slot, 0
+    v14 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
+    v15 = call std_ddriver_dstep__machine_d39(v12, v13, v14)
+    switch v15 { Done => b2, Wait => b3 }
+b2():
+    v19 = fieldaddr v8, Slot, 0
+    v20 = fieldaddr v19, tuple, 0
+    v21 = load v20 : i64
+    v22 = fieldaddr v19, tuple, 1
+    v23 = load v22 : i64
+    v24 = fieldaddr v0, Frame, 1
+    v25 = call main_dparent_x23_after3(v0, v1, v2, v21, v23)
+    return v25
+b3(v16: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v17: i64, v18: Shielded):
+    v26 = fieldaddr v0, Frame, 0
+    v27 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await4(v2)
+    store v26, v27
+    v28 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v16, v17, v18)
+    return v28
+}
+
+function main_dparent_x23_after3(v0: ptr nonnull, v1: ptr nonnull, v2: i64, v3: i64, v4: i64) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
+b0(v0: ptr, v1: ptr, v2: i64, v3: i64, v4: i64):
+    call main_dside_x23_future()
+    v5 = fieldaddr v0, Frame, 1
+    v6 = fieldaddr v5, parent_x23_Children, 1
+    v7 = fieldaddr v6, Slot_1, 1
+    v8 = call std_ddriver_dstart__machine_d70(v7)
+    v9 = fieldaddr v6, Slot_1, 1
+    store v9, v8
+    v10 = fieldaddr v6, Slot_1, 1
+    v11 = fieldaddr v6, Slot_1, 0
+    v12 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
+    v13 = call std_ddriver_dstep__machine_d41(v10, v11, v12)
+    switch v13 { Done => b1, Wait => b2 }
+b1():
+    v17 = fieldaddr v6, Slot_1, 0
+    v18 = load v17 : Side
+    v19 = fieldaddr v0, Frame, 1
+    v20 = call main_dparent_x23_after4(v0, v1, v2, v4, v18)
+    return v20
+b2(v14: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v15: i64, v16: Shielded):
+    v21 = fieldaddr v0, Frame, 0
+    v22 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await5(v2, v4)
+    store v21, v22
+    v23 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v14, v15, v16)
+    return v23
+}
+
+function main_dparent_x23_after4(v0: ptr nonnull, v1: ptr nonnull, v2: i64, v3: i64, v4: Side) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
+b0(v0: ptr, v1: ptr, v2: i64, v3: i64, v4: Side):
+    switch v4 { Left => b1, Right => b2 }
+b1():
+    v5 = const 0
+    v6 = const 1
+    v7 = compare eq i64 v2, v6 : Dec
+    switch v7 { Yes => b3, No => b4 }
+b2():
+    call main_dpair_x23_future()
+    v19 = fieldaddr v0, Frame, 1
+    v20 = fieldaddr v19, parent_x23_Children, 0
+    v21 = fieldaddr v20, Slot, 1
+    v22 = call std_ddriver_dstart__machine_d38(v21)
+    v23 = fieldaddr v20, Slot, 1
+    store v23, v22
+    v24 = fieldaddr v20, Slot, 1
+    v25 = fieldaddr v20, Slot, 0
+    v26 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
+    v27 = call std_ddriver_dstep__machine_d39(v24, v25, v26)
+    switch v27 { Done => b9, Wait => b10 }
+b3():
+    v8 = string s5
+    v9 = callsymbol puts(v8)
+    jump b5()
+b4():
+    v10 = string s6
+    v11 = callsymbol puts(v10)
+    jump b5()
+b5():
+    v12 = const 2
+    v13 = compare eq i64 v3, v12 : Dec
+    switch v13 { Yes => b6, No => b7 }
+b6():
+    v14 = string s7
+    v15 = callsymbol puts(v14)
+    jump b8()
+b7():
+    v16 = string s8
+    v17 = callsymbol puts(v16)
+    jump b8()
+b8():
+    store v1, v5
+    v18 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v18
+b9():
+    v31 = fieldaddr v20, Slot, 0
+    v32 = fieldaddr v31, tuple, 0
+    v33 = load v32 : i64
+    v34 = fieldaddr v31, tuple, 1
+    v35 = load v34 : i64
+    v36 = fieldaddr v0, Frame, 1
+    v37 = call main_dparent_x23_after5(v0, v1, v2, v3, v33, v35)
+    return v37
+b10(v28: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v29: i64, v30: Shielded):
+    v38 = fieldaddr v0, Frame, 0
+    v39 = make parent_x23_Frame_i64_i64_i64_i64_i64_i64_i64.Await6(v2, v3)
+    store v38, v39
+    v40 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v28, v29, v30)
+    return v40
+}
+
+function main_dparent_x23_after5(v0: ptr nonnull, v1: ptr nonnull, v2: i64, v3: i64, v4: i64, v5: i64) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
+b0(v0: ptr, v1: ptr, v2: i64, v3: i64, v4: i64, v5: i64):
+    v6 = const 1
+    v7 = compare eq i64 v2, v6 : Dec
+    switch v7 { Yes => b1, No => b2 }
+b1():
+    v8 = string s9
+    v9 = callsymbol puts(v8)
+    jump b3()
+b2():
+    v10 = string s10
+    v11 = callsymbol puts(v10)
+    jump b3()
+b3():
+    v12 = const 2
+    v13 = compare eq i64 v3, v12 : Dec
+    switch v13 { Yes => b4, No => b5 }
+b4():
+    v14 = string s11
+    v15 = callsymbol puts(v14)
+    jump b6()
+b5():
+    v16 = string s12
+    v17 = callsymbol puts(v16)
+    jump b6()
+b6():
+    store v1, v5
+    v18 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v18
+}
+
+function std_ddriver_dpeek_d47(v0: ptr nonnull) -> (Stop) total {
 b0(v0: ptr):
     v1 = atomicload relaxed v0
     v2 = const 9223372036854775808
@@ -1855,7 +1580,7 @@ b0():
     return v2
 }
 
-function std_dsystem_dtake__connection_d47(v0: i32, v1: ptr nonnull, v2: ptr nonnull) -> (i32) {
+function std_dsystem_dtake__connection_d50(v0: i32, v1: ptr nonnull, v2: ptr nonnull) -> (i32) {
 b0(v0: i32, v1: ptr, v2: ptr):
     v3 = callsymbol accept(v0, v1, v2)
     return v3
@@ -1868,7 +1593,7 @@ b0(v0: i8, v1: i8, v2: i16, v3: i32, v4: i64):
     return v6, v5
 }
 
-function std_dsystem_dquiet_d49(v0: i32) -> (Result_i32_Error_i32) {
+function std_dsystem_dquiet_d52(v0: i32) -> (Result_i32_Error_i32) {
 b0(v0: i32):
     v1 = const i32 4130
     v2 = call std_dsystem_dset__option(v0, v1)
@@ -2190,22 +1915,22 @@ b0(v0: ptr):
     return
 }
 
-function std_dprelude_dcast_d54() -> () total {
+function std_dprelude_dcast_d57() -> () total {
 b0():
     return
 }
 
-function std_dbytes_dvalue__at_d55(v0: ptr nonnull) -> (ptr nonnull) total {
+function std_dbytes_dvalue__at_d58(v0: ptr nonnull) -> (ptr nonnull) total {
 b0(v0: ptr):
     return v0
 }
 
-function std_dbytes_dbytes__of_d56(v0: ptr nonnull) -> (ptr nonnull) total {
+function std_dbytes_dbytes__of_d59(v0: ptr nonnull) -> (ptr nonnull) total {
 b0(v0: ptr):
     return v0
 }
 
-function std_ddriver_dwaited_d57(v0: ptr nonnull, v1: i64) -> (Probed) {
+function std_ddriver_dwaited_d60(v0: ptr nonnull, v1: i64) -> (Probed) {
 b0(v0: ptr, v1: i64):
     v2 = const 18446744073709551615
     v3 = compare eq i64 v1, v2 : Dec
@@ -2216,7 +1941,7 @@ b1():
 b2():
     jump b3()
 b3():
-    v5 = call std_ddriver_dprobe_d75(v0)
+    v5 = call std_ddriver_dprobe_d80(v0)
     switch v5 { Ended => b4, Running => b5 }
 b4():
     v6 = make Probed.Ended()
@@ -2260,11 +1985,11 @@ b2(v1: ptr):
     return
 }
 
-function std_ddriver_djoin__ended_d59(v0: ptr nonnull) -> (Result_Stopped_Error_i32) total {
+function std_ddriver_djoin__ended_d62(v0: ptr nonnull) -> (Result_Stopped_Error_i32) total {
 b0(v0: ptr):
     v1 = fieldaddr v0, Header, 0
-    v2 = call std_dbytes_dbytes__of_d56(v1)
-    v3 = call std_dbytes_dvalue__at_d55(v2)
+    v2 = call std_dbytes_dbytes__of_d59(v1)
+    v3 = call std_dbytes_dvalue__at_d58(v2)
     v4 = load v3 : Option_ptr
     switch v4 { None => b1, Some => b2 }
 b1():
@@ -2273,7 +1998,7 @@ b1():
     v7 = fieldaddr v0, Header, 3
     v8 = const 0
     v9 = const 2
-    v10 = call std_ddriver_dmeet_d61(v7, v8, v9)
+    v10 = call std_ddriver_dmeet_d64(v7, v8, v9)
     switch v10 { Waiting => b3, Over => b4, Other => b5 }
 b2(v5: ptr):
     v23 = make Option_ptr.Some(v5)
@@ -2286,7 +2011,7 @@ b3():
     v12 = fieldaddr v0, Header, 3
     v13 = const 2
     v14 = const 0
-    v15 = call std_ddriver_dmeet_d61(v12, v13, v14)
+    v15 = call std_ddriver_dmeet_d64(v12, v13, v14)
     v16 = make Error_i32.InvalidArgument()
     v17 = make Stopped_Error_i32.Failed(v16)
     v18 = make Result_Stopped_Error_i32.Error(v17)
@@ -2331,7 +2056,7 @@ b7():
     jump b7()
 }
 
-function std_ddriver_dmeet_d61(v0: ptr nonnull, v1: i64, v2: i64) -> (Met_i64) total {
+function std_ddriver_dmeet_d64(v0: ptr nonnull, v1: i64, v2: i64) -> (Met_i64) total {
 b0(v0: ptr, v1: i64, v2: i64):
     v3, v4 = atomicexchange relaxed acquire v0, v1, v2 : Dec
     switch v4 { Yes => b1, No => b2 }
@@ -2414,21 +2139,18 @@ b4(v4: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32
 b5():
     unreachable
 b6(v11: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    switch v11 { Sleep => b7 }
-b7(v12: Result_Stopped_Error_i32):
-    v13 = const 1
-    v14 = const 2
-    v15 = fieldaddr v1, tuple, 0
-    store v15, v13
-    v16 = fieldaddr v1, tuple, 1
-    store v16, v14
-    v17 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v17
+    v12 = call main_dpair_x23_after0(v0, v1, v11)
+    return v12
 }
 
-function main_dside_x23_start(v0: ptr noalias readonly nonnull) -> (side_x23_Frame) total {
+function main_dside_x23_future() -> () total {
+b0():
+    return
+}
+
+function std_ddriver_dstart__machine_d70(v0: ptr nonnull) -> (side_x23_Frame) total {
 b0(v0: ptr):
-    v1 = make side_x23_Frame.Start()
+    v1 = call main_dside_x23_start(v0)
     return v1
 }
 
@@ -2452,12 +2174,15 @@ b4(v4: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32
 b5():
     unreachable
 b6(v11: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    switch v11 { Sleep => b7 }
-b7(v12: Result_Stopped_Error_i32):
-    v13 = make Side.Right()
-    store v1, v13
-    v14 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v14
+    v12 = call main_dside_x23_after0(v0, v1, v11)
+    return v12
+}
+
+function std_ddriver_dsleep__until(v0: i64) -> (Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, i64, Shielded) total {
+b0(v0: i64):
+    v1 = make Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr.Sleep()
+    v2 = make Shielded.No()
+    return v1, v0, v2
 }
 
 function std_dsystem_dwait__ever(v0: i32, v1: i16) -> (Result_Readiness_Error_i32) {
@@ -2605,16 +2330,16 @@ b0(v0: i64):
     return v3, v6
 }
 
-function std_ddriver_dprobe_d75(v0: ptr nonnull) -> (Probed) total {
+function std_ddriver_dprobe_d80(v0: ptr nonnull) -> (Probed) total {
 b0(v0: ptr):
     v1 = const 0
     v2 = const 2
-    v3 = call std_ddriver_dmeet_d61(v0, v1, v2)
+    v3 = call std_ddriver_dmeet_d64(v0, v1, v2)
     switch v3 { Waiting => b1, Over => b2, Other => b3 }
 b1():
     v5 = const 2
     v6 = const 0
-    v7 = call std_ddriver_dmeet_d61(v0, v5, v6)
+    v7 = call std_ddriver_dmeet_d64(v0, v5, v6)
     switch v7 { Waiting => b4, Over => b5, Other => b6 }
 b2():
     v12 = make Probed.Ended()
@@ -2631,6 +2356,36 @@ b5():
 b6(v8: i64):
     v11 = make Probed.Running()
     return v11
+}
+
+function main_dpair_x23_after0(v0: ptr nonnull, v1: ptr nonnull, v2: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
+b0(v0: ptr, v1: ptr, v2: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    switch v2 { Sleep => b1 }
+b1(v3: Result_Stopped_Error_i32):
+    v4 = const 1
+    v5 = const 2
+    v6 = fieldaddr v1, tuple, 0
+    store v6, v4
+    v7 = fieldaddr v1, tuple, 1
+    store v7, v5
+    v8 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v8
+}
+
+function main_dside_x23_start(v0: ptr noalias readonly nonnull) -> (side_x23_Frame) total {
+b0(v0: ptr):
+    v1 = make side_x23_Frame.Start()
+    return v1
+}
+
+function main_dside_x23_after0(v0: ptr nonnull, v1: ptr nonnull, v2: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
+b0(v0: ptr, v1: ptr, v2: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    switch v2 { Sleep => b1 }
+b1(v3: Result_Stopped_Error_i32):
+    v4 = make Side.Right()
+    store v1, v4
+    v5 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v5
 }
 
 main = main_dmain

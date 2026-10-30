@@ -26,8 +26,6 @@ variant Connecting { Connected; InProgress; }
 variant Result_Connecting_Error_i32 { Ok(Connecting); Error(Error_i32); }
 variant niche Running_ptr { Started(ptr); Done; }
 variant Clock { Monotonic; Calendar; }
-variant Kind { Regular; Directory; Special; }
-variant Result_i64_Kind_Error_i32 { Ok(FileStatus); Error(Error_i32); }
 variant Readiness { Ready; TimedOut; }
 variant Result_Readiness_Error_i32 { Ok(Readiness); Error(Error_i32); }
 variant Option_i64 { None; Some(i64); }
@@ -37,19 +35,21 @@ variant Result_ptr_ptr_code_ptr { Ok(ptr); Error(tuple); }
 variant Probed { Ended; Running; }
 variant Met_i64 { Waiting; Over; Other(i64); }
 variant Result_i64 { Ok(i64); Error; }
+variant Kind { Regular; Directory; Special; }
+variant Result_i64_Kind_Error_i32 { Ok(FileStatus); Error(Error_i32); }
 layout Endpoint = struct { i32, i16 }
 layout Accepted = struct { i32, Endpoint }
 layout Header = struct { i64, i64, i64, i64, i64 }
 layout TaskCell = struct { Header, Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32, i64, sizes_x23_Frame_i32_i32 }
 layout Bound = struct { i64, Shielded }
 layout Request = struct { Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, Bound }
-layout FileStatus = struct { i64, Kind }
 layout __ = struct { i8, i8, i16, i32, i64 }
 layout Woken = struct { Error_i32, i64 }
 layout Job = struct { ptr, code, ptr }
 layout tuple = struct { Job }
 layout thread = struct { i64, code, Job }
 layout Time = struct { i64, i64 }
+layout FileStatus = struct { i64, Kind }
 layout ___1 = struct { i32, i16, i16, i64, i32, i32, i32, i32, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i32, i32, i32, i32, i64, i64 }
 layout Watched = struct { i32, i16, i16 }
 symbol exit(int)
@@ -65,9 +65,9 @@ symbol write(signed i32, ptr, i64) -> i64
 symbol connect(signed i32, ptr, i32) -> i32
 symbol getsockopt(signed i32, signed i32, signed i32, ptr, ptr) -> i32
 symbol clock_gettime(signed i32, ptr) -> i32
-symbol fstat(signed i32, ptr) -> i32
 symbol accept(signed i32, ptr, ptr) -> i32
 symbol nanosleep(ptr, ptr) -> i32
+symbol fstat(signed i32, ptr) -> i32
 symbol poll(ptr, i32, signed i32) -> i32
 symbol setsockopt(signed i32, signed i32, signed i32, ptr, i32) -> i32
 symbol fcntl(signed i32, signed i32, ...) -> i32
@@ -921,29 +921,8 @@ b4(v6: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32
 b5():
     unreachable
 b6(v14: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    switch v14 { Sleep => b7 }
-b7(v15: Result_Stopped_Error_i32):
-    switch v15 { Ok => b8, Error => b9 }
-b8():
-    v17 = string s3
-    v18 = callsymbol puts(v17)
-    jump b10()
-b9(v16: Stopped_Error_i32):
-    v19 = string s4
-    v20 = callsymbol puts(v19)
-    jump b10()
-b10():
-    v21 = call std_dsystem_dfile__status(v5)
-    switch v21 { Ok => b11, Error => b12 }
-b11(v22: i64, v23: Kind):
-    store v1, v22
-    v25 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v25
-b12(v24: Error_i32):
-    v26 = const 1
-    store v1, v26
-    v27 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v27
+    v15 = call main_dsizes_x23_after0(v0, v1, v5, v14)
+    return v15
 }
 
 function std_ddriver_dlook(v0: Option_ptr, v1: Shielded) -> (Stop) total {
@@ -1456,105 +1435,31 @@ b0(v0: i64):
     return v1, v0, v2
 }
 
-function std_dsystem_dfile__status(v0: i32) -> (Result_i64_Kind_Error_i32) {
-b0(v0: i32):
-    v1 = slot [___1; 1]
-    v2 = callsymbol fstat(v0, v1)
-    v3 = const i32 0
-    v4 = compare eq i32 v2, v3 : Dec
-    switch v4 { Yes => b1, No => b2 }
-b1():
-    v5 = const 0
-    v6 = elemaddr inbounds v1, ___1, v5
-    v7 = fieldaddr v6, ___1, 0
-    v8 = load v7 : i32
-    v9 = fieldaddr v6, ___1, 1
-    v10 = load v9 : i16
-    v11 = fieldaddr v6, ___1, 2
-    v12 = load v11 : i16
-    v13 = fieldaddr v6, ___1, 3
-    v14 = load v13 : i64
-    v15 = fieldaddr v6, ___1, 4
-    v16 = load v15 : i32
-    v17 = fieldaddr v6, ___1, 5
-    v18 = load v17 : i32
-    v19 = fieldaddr v6, ___1, 6
-    v20 = load v19 : i32
-    v21 = fieldaddr v6, ___1, 7
-    v22 = load v21 : i32
-    v23 = fieldaddr v6, ___1, 8
-    v24 = load v23 : i64
-    v25 = fieldaddr v6, ___1, 9
-    v26 = load v25 : i64
-    v27 = fieldaddr v6, ___1, 10
-    v28 = load v27 : i64
-    v29 = fieldaddr v6, ___1, 11
-    v30 = load v29 : i64
-    v31 = fieldaddr v6, ___1, 12
-    v32 = load v31 : i64
-    v33 = fieldaddr v6, ___1, 13
-    v34 = load v33 : i64
-    v35 = fieldaddr v6, ___1, 14
-    v36 = load v35 : i64
-    v37 = fieldaddr v6, ___1, 15
-    v38 = load v37 : i64
-    v39 = fieldaddr v6, ___1, 16
-    v40 = load v39 : i64
-    v41 = fieldaddr v6, ___1, 17
-    v42 = load v41 : i64
-    v43 = fieldaddr v6, ___1, 18
-    v44 = load v43 : i32
-    v45 = fieldaddr v6, ___1, 19
-    v46 = load v45 : i32
-    v47 = fieldaddr v6, ___1, 20
-    v48 = load v47 : i32
-    v49 = fieldaddr v6, ___1, 21
-    v50 = load v49 : i32
-    v51 = fieldaddr v6, ___1, 22
-    v52 = load v51 : i64
-    v53 = fieldaddr v6, ___1, 23
-    v54 = load v53 : i64
-    v55 = const i16 61440
-    v56 = int and i16 v10, v55
-    v57 = const i16 32768
-    v58 = compare eq i16 v56, v57 : Dec
-    switch v58 { Yes => b3, No => b4 }
+function main_dsizes_x23_after0(v0: ptr nonnull, v1: ptr nonnull, v2: i32, v3: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) {
+b0(v0: ptr, v1: ptr, v2: i32, v3: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    switch v3 { Sleep => b1 }
+b1(v4: Result_Stopped_Error_i32):
+    switch v4 { Ok => b2, Error => b3 }
 b2():
-    v74 = call std_dsystem_dlast__os__error()
-    v75 = make Result_i64_Kind_Error_i32.Error(v74)
-    return v75
-b3():
-    v59 = make Kind.Regular()
-    jump b5(v59)
+    v6 = string s3
+    v7 = callsymbol puts(v6)
+    jump b4()
+b3(v5: Stopped_Error_i32):
+    v8 = string s4
+    v9 = callsymbol puts(v8)
+    jump b4()
 b4():
-    v61 = const i16 16384
-    v62 = compare eq i16 v56, v61 : Dec
-    switch v62 { Yes => b6, No => b7 }
-b5(v60: Kind):
-    v65 = convert checked signed i64 to i64 v40 : u64_checked
-    switch v65 { value => b8, overflow => b9 }
-b6():
-    v63 = make Kind.Directory()
-    jump b5(v63)
-b7():
-    v64 = make Kind.Special()
-    jump b5(v64)
-b8(v66: i64):
-    v68 = make Option_i64.Some(v66)
-    jump b10(v68)
-b9():
-    v69 = make Option_i64.None()
-    jump b10(v69)
-b10(v67: Option_i64):
-    switch v67 { None => b11, Some => b12 }
-b11():
-    v71 = const 0
-    jump b13(v71)
-b12(v70: i64):
-    jump b13(v70)
-b13(v72: i64):
-    v73 = make Result_i64_Kind_Error_i32.Ok(v72, v60)
-    return v73
+    v10 = call std_dsystem_dfile__status(v2)
+    switch v10 { Ok => b5, Error => b6 }
+b5(v11: i64, v12: Kind):
+    store v1, v11
+    v14 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v14
+b6(v13: Error_i32):
+    v15 = const 1
+    store v1, v15
+    v16 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v16
 }
 
 function std_ddriver_dpeek_d44(v0: ptr nonnull) -> (Stop) total {
@@ -1775,7 +1680,7 @@ b1():
 b2():
     jump b3()
 b3():
-    v5 = call std_ddriver_dprobe_d69(v0)
+    v5 = call std_ddriver_dprobe_d70(v0)
     switch v5 { Ended => b4, Running => b5 }
 b4():
     v6 = make Probed.Ended()
@@ -1947,6 +1852,107 @@ b4():
     return v12
 }
 
+function std_dsystem_dfile__status(v0: i32) -> (Result_i64_Kind_Error_i32) {
+b0(v0: i32):
+    v1 = slot [___1; 1]
+    v2 = callsymbol fstat(v0, v1)
+    v3 = const i32 0
+    v4 = compare eq i32 v2, v3 : Dec
+    switch v4 { Yes => b1, No => b2 }
+b1():
+    v5 = const 0
+    v6 = elemaddr inbounds v1, ___1, v5
+    v7 = fieldaddr v6, ___1, 0
+    v8 = load v7 : i32
+    v9 = fieldaddr v6, ___1, 1
+    v10 = load v9 : i16
+    v11 = fieldaddr v6, ___1, 2
+    v12 = load v11 : i16
+    v13 = fieldaddr v6, ___1, 3
+    v14 = load v13 : i64
+    v15 = fieldaddr v6, ___1, 4
+    v16 = load v15 : i32
+    v17 = fieldaddr v6, ___1, 5
+    v18 = load v17 : i32
+    v19 = fieldaddr v6, ___1, 6
+    v20 = load v19 : i32
+    v21 = fieldaddr v6, ___1, 7
+    v22 = load v21 : i32
+    v23 = fieldaddr v6, ___1, 8
+    v24 = load v23 : i64
+    v25 = fieldaddr v6, ___1, 9
+    v26 = load v25 : i64
+    v27 = fieldaddr v6, ___1, 10
+    v28 = load v27 : i64
+    v29 = fieldaddr v6, ___1, 11
+    v30 = load v29 : i64
+    v31 = fieldaddr v6, ___1, 12
+    v32 = load v31 : i64
+    v33 = fieldaddr v6, ___1, 13
+    v34 = load v33 : i64
+    v35 = fieldaddr v6, ___1, 14
+    v36 = load v35 : i64
+    v37 = fieldaddr v6, ___1, 15
+    v38 = load v37 : i64
+    v39 = fieldaddr v6, ___1, 16
+    v40 = load v39 : i64
+    v41 = fieldaddr v6, ___1, 17
+    v42 = load v41 : i64
+    v43 = fieldaddr v6, ___1, 18
+    v44 = load v43 : i32
+    v45 = fieldaddr v6, ___1, 19
+    v46 = load v45 : i32
+    v47 = fieldaddr v6, ___1, 20
+    v48 = load v47 : i32
+    v49 = fieldaddr v6, ___1, 21
+    v50 = load v49 : i32
+    v51 = fieldaddr v6, ___1, 22
+    v52 = load v51 : i64
+    v53 = fieldaddr v6, ___1, 23
+    v54 = load v53 : i64
+    v55 = const i16 61440
+    v56 = int and i16 v10, v55
+    v57 = const i16 32768
+    v58 = compare eq i16 v56, v57 : Dec
+    switch v58 { Yes => b3, No => b4 }
+b2():
+    v74 = call std_dsystem_dlast__os__error()
+    v75 = make Result_i64_Kind_Error_i32.Error(v74)
+    return v75
+b3():
+    v59 = make Kind.Regular()
+    jump b5(v59)
+b4():
+    v61 = const i16 16384
+    v62 = compare eq i16 v56, v61 : Dec
+    switch v62 { Yes => b6, No => b7 }
+b5(v60: Kind):
+    v65 = convert checked signed i64 to i64 v40 : u64_checked
+    switch v65 { value => b8, overflow => b9 }
+b6():
+    v63 = make Kind.Directory()
+    jump b5(v63)
+b7():
+    v64 = make Kind.Special()
+    jump b5(v64)
+b8(v66: i64):
+    v68 = make Option_i64.Some(v66)
+    jump b10(v68)
+b9():
+    v69 = make Option_i64.None()
+    jump b10(v69)
+b10(v67: Option_i64):
+    switch v67 { None => b11, Some => b12 }
+b11():
+    v71 = const 0
+    jump b13(v71)
+b12(v70: i64):
+    jump b13(v70)
+b13(v72: i64):
+    v73 = make Result_i64_Kind_Error_i32.Ok(v72, v60)
+    return v73
+}
+
 function std_dsystem_dwait__ever(v0: i32, v1: i16) -> (Result_Readiness_Error_i32) {
 b0(v0: i32, v1: i16):
     jump b1()
@@ -2092,7 +2098,7 @@ b0(v0: i64):
     return v3, v6
 }
 
-function std_ddriver_dprobe_d69(v0: ptr nonnull) -> (Probed) total {
+function std_ddriver_dprobe_d70(v0: ptr nonnull) -> (Probed) total {
 b0(v0: ptr):
     v1 = const 0
     v2 = const 2

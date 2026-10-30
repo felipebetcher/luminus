@@ -1782,7 +1782,7 @@ b1():
 b2():
     switch v2 { Start => b6, Replied => b7 }
 b3():
-    switch v2 { Start => b12, Replied => b13 }
+    switch v2 { Start => b8, Replied => b9 }
 b4():
     v5 = const 1000000
     v6 = call main_dwake__at(v5)
@@ -1796,44 +1796,13 @@ b5(v4: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32
 b6():
     unreachable
 b7(v12: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    switch v12 { Sleep => b8 }
-b8(v13: Result_Stopped_Error_i32):
-    switch v13 { Ok => b9, Error => b10 }
-b9():
-    v15 = string s2
-    v16 = callsymbol puts(v15)
-    jump b11()
-b10(v14: Stopped_Error_i32):
-    v17 = string s3
-    v18 = callsymbol puts(v17)
-    jump b11()
-b11():
-    v19 = const 1000000
-    v20 = call main_dwake__at(v19)
-    v21, v22, v23 = call std_ddriver_dsleep__until(v20)
-    v24 = make naps_x23_Frame.Await2()
-    store v0, v24
-    v25 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v21, v22, v23)
-    return v25
-b12():
+    v13 = call main_dnaps_x23_after0(v0, v1, v12)
+    return v13
+b8():
     unreachable
-b13(v26: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    switch v26 { Sleep => b14 }
-b14(v27: Result_Stopped_Error_i32):
-    switch v27 { Ok => b15, Error => b16 }
-b15():
-    v29 = string s4
-    v30 = callsymbol puts(v29)
-    jump b17()
-b16(v28: Stopped_Error_i32):
-    v31 = string s5
-    v32 = callsymbol puts(v31)
-    jump b17()
-b17():
-    v33 = const 2
-    store v1, v33
-    v34 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v34
+b9(v14: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v15 = call main_dnaps_x23_after1(v0, v1, v14)
+    return v15
 }
 
 function std_dsystem_dwait__ever(v0: i32, v1: i16) -> (Result_Readiness_Error_i32) {
@@ -2027,6 +1996,49 @@ b0(v0: i64):
     v1 = make Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr.Sleep()
     v2 = make Shielded.No()
     return v1, v0, v2
+}
+
+function main_dnaps_x23_after0(v0: ptr nonnull, v1: ptr nonnull, v2: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) {
+b0(v0: ptr, v1: ptr, v2: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    switch v2 { Sleep => b1 }
+b1(v3: Result_Stopped_Error_i32):
+    switch v3 { Ok => b2, Error => b3 }
+b2():
+    v5 = string s2
+    v6 = callsymbol puts(v5)
+    jump b4()
+b3(v4: Stopped_Error_i32):
+    v7 = string s3
+    v8 = callsymbol puts(v7)
+    jump b4()
+b4():
+    v9 = const 1000000
+    v10 = call main_dwake__at(v9)
+    v11, v12, v13 = call std_ddriver_dsleep__until(v10)
+    v14 = make naps_x23_Frame.Await2()
+    store v0, v14
+    v15 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v11, v12, v13)
+    return v15
+}
+
+function main_dnaps_x23_after1(v0: ptr nonnull, v1: ptr nonnull, v2: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
+b0(v0: ptr, v1: ptr, v2: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    switch v2 { Sleep => b1 }
+b1(v3: Result_Stopped_Error_i32):
+    switch v3 { Ok => b2, Error => b3 }
+b2():
+    v5 = string s4
+    v6 = callsymbol puts(v5)
+    jump b4()
+b3(v4: Stopped_Error_i32):
+    v7 = string s5
+    v8 = callsymbol puts(v7)
+    jump b4()
+b4():
+    v9 = const 2
+    store v1, v9
+    v10 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v10
 }
 
 main = main_dmain
