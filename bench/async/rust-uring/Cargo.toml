@@ -1,0 +1,19 @@
+[package]
+name = "bench-async-uring"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Linux only: the programs of ../rust on the runtime of tokio-uring, which
+# waits on io_uring. A project of its own, so ../rust builds on macOS.
+[workspace]
+
+[features]
+cell-sizes = ["bench-async/cell-sizes"]
+
+[dependencies]
+bench-async = { path = "../rust" }
+tokio = { version = "=1.54.1", features = ["rt", "time", "net", "io-util", "sync", "macros"] }
+tokio-uring = "=0.5.0"
+
+# No [profile.release], as in ../rust: the release defaults are measured.
