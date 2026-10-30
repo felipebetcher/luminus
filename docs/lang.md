@@ -10856,9 +10856,10 @@ sets its bit at its end with one `fetch_or` (section 4.10), but the answer
 comes from the seat's own end word, so a wrong bit costs one look. `start`
 is the seat the next look begins from, so answers go round the seats, and a
 member that ended is answered within `n` answers. `count` is the number of
-seats in use at run time, at most `n`. `waiter` is who sleeps on the
-group. `Group(F, n, at, members)` is a token; `n` is a key wherever a
-group is named, since the cell's layout reads it.
+seats in use at run time, at most `n`. `waiter` is `sleeper`, `1`, where
+the program may sleep on the group, and `0` where no one does. `Group(F,
+n, at, members)` is a token; `n` is a key wherever a group is named, since
+the cell's layout reads it.
 
 A group lives in plain functions and request builders, and the program
 writes each `await`, but for the wait for an end, `join_next` of
@@ -10878,8 +10879,10 @@ since its state would hold the future, which has no layout at a generic
   promise in the seat. The program proves nothing of the seat.
 - The program awaits `join_next(at, group, bound)`, which gives the group
   back and names no seat. It looks first, as `next` does, at `ended & live`
-  (`ended_mask`): where a member ended that `next` has not answered, it
-  ends at once and asks nothing. Otherwise it awaits `wait_next(head,
+  (`ended_mask`): where a member ended that `next` has not answered, or no
+  seat is live, it ends at once and asks nothing. Otherwise it sets
+  `waiter` to `sleeper` and looks again (`armed_mask`), each at seq_cst,
+  and where that look finds none either it awaits `wait_next(head,
   bound)`, the `.JoinNext` request, which waits until a member may have
   ended. So no order of the calls misses a member that ended: the program
   may wait before it looks, or after `next` said `.NotYet`. Then
@@ -10887,7 +10890,8 @@ since its state would hold the future, which has no layout at a generic
   gives one of four: `.Answered`, with the seat, its cell, the access to its
   result at `.Init(value)` and the `Host` at `.Joined(did)` in front;
   `.NotYet`, no member ended; `.Drained`, no seat is live, with
-  `AllFree`; `.Threaded`, a member that ran on a thread of its own, which
+  `AllFree`; `.Threaded`, a member that ran on a thread of its own, or
+  that set its bit there and has not written its end word yet, which
   the program joins with `driver.join(task, forever)` and gives back with
   `rejoined`.
 - `release(group, seat)` takes the seat back at `.Uninit`, once the caller
@@ -11048,9 +11052,19 @@ millisecond until the task ended or the clock reads `until`, then answers
 deadline, and `system.lus` makes no descriptor a thread could wake
 another through. For the same reason a stop reaches a task on `workers` at
 its next request, and a request it is blocked in runs to its end or its
-deadline. A `.JoinNext` sleeps one tick of a millisecond and answers, and
-the program looks again; a member that ran on a thread of its own is
-joined with `join` at `forever`.
+deadline. A `.JoinNext` sleeps on the futex of the group's `waiter`
+word while it holds `sleeper`, `__ulock_wait` on macOS, for a tick of a
+millisecond at most and to the deadline at most, and answers, and the
+program looks again. A member at its end sets its bit of `ended` with a
+`fetch_or` at seq_cst, then loads `waiter`; where it finds `sleeper` it
+swaps in `0` with a compare and exchange, and the one whose swap took it
+wakes the word. Against the program's store and look, at seq_cst too,
+no end is missed: where the look found no bit, the member's load comes
+after the store. The sleep and the wake are system calls on the word's
+address, which load it atomically to compare or read nothing. A member
+of `inline`, or one a loop steps, makes no wake: no thread sleeps on the
+word there. A member that ran on a thread of its own is joined with
+`join` at `forever`.
 
 **`evented`.** `evented` of `evented.lus` runs the root and every task
 spawned while it runs on one thread, over epoll or kqueue, chosen by `match
@@ -11094,8 +11108,8 @@ bell, as one on `inline` does. The loop steps the tasks on its ring a pass
 at a time, each that was queued when the pass began, then the root where it
 can run. At the end of a pass it waits on the poller, until the nearest
 deadline, only where no task is queued and the root cannot run; it looks at
-the poller without waiting where a request waits on it or on a deadline;
-and it makes no call otherwise. A `.Yield` is answered at once, and its task
+the poller without waiting where a request waits on it or on a deadline and
+61 tasks were stepped since its last look; and it makes no call otherwise. A `.Yield` is answered at once, and its task
 goes to the back of the ring, after every task queued before it. `.Spawn` puts
 the child in a free seat; a `.Join` of a task that has not ended parks the
 joiner, whose key it writes in the end word, keeping the stop bit. A
@@ -11755,7 +11769,7 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `armed_mask`, `sleeper`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
 | `group.lus` | `join_next`, the wait of a group for the end of a member, which looks at the group first (section 4.11) |
 | `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
 | `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |

@@ -28,6 +28,7 @@ threads = std.threads;
 bytes = std.bytes;
 (Descriptor, Waits, Open, May, Accepted, Came, Wrote, Stopped, Instant, never, Endpoint, Interest) = std.system;
 system = std.system;
+(target) = std.target;
 
 // ---- Bells -----------------------------------------------------------------
 // A bell is a word that one side waits on and another rings, any number of
@@ -1240,8 +1241,8 @@ pub RunOf = function (size: Nat, cell: Ref(Array(u8, size)), n: Name, v: View, D
     ) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), ender: Ender(Done, stop), task: Joinable(Done)), Exited)
 };
 
-// The head of a group's cell: who sleeps on the group, the mask of its
-// members that ended, the mask of its live seats, the seat the next answer
+// The head of a group's cell: whether the program may sleep on the group,
+// the mask of its members that ended, the mask of its live seats, the seat the next answer
 // looks from, and the number of seats (`GroupCell`, below).
 pub GroupHead = type { pub GroupHead(waiter: u64, ended: u64, live: u64, start: u32, count: u32) };
 
@@ -2099,7 +2100,7 @@ probe = function (Done: function (m: Name, w: View) -> 0 Type, word: Ref(u64), w
 
 // How long a join with a deadline sleeps between two looks: a thread has no
 // wait with a deadline (threads.lus), so the join looks at the end word every
-// millisecond until the deadline.
+// millisecond until the deadline. A sleep on a group lasts a tick at most.
 tick: u64 = 1000000;
 
 // Looks at the end word until the task ended or the clock reads `until`.
@@ -2190,6 +2191,161 @@ join_thread = function (
     mut lane.deref = .None;
     (result, held = back) = join_ended(place, here = .Refl, held = .Promised(lane = .None, waiter = looked));
     .Ok(value = (result, held = back))
+};
+
+// ---- The sleep on a group --------------------------------------------------
+// The program that waits on a group sets its `waiter` word to 1 and then
+// looks at `ended` (`armed_mask`); a member sets its bit of `ended`, then
+// reads `waiter` and, where it reads 1, swaps it for 0 and wakes the word
+// (`member_end`). All four are at seq_cst, so they fall in one order: where
+// the look found no bit, the member's read comes after the write of 1, and
+// reads 1 or the 0 another member swapped in after it. The driver sleeps on
+// the word while it holds 1, and the kernel compares it with 1 and sleeps
+// as one step against a wake, so the sleep either sees the 0 and returns,
+// or is asleep when the wake comes. No end is missed.
+//
+// The calls take the word as an address and no token: the kernel loads its
+// low 32 bits atomically to compare them, the low half on both targets, which
+// are little-endian, and writes no cell. The program learns nothing of what
+// it loaded: the sleep may end at once, at the deadline, at a signal or for
+// no cause, and the program looks at the group again whatever ended it. A
+// wake reads nothing. So neither reaches a cell the program holds, as a read
+// or a write of system.lus would, and each is sound at any address. Both are
+// instructions of the word as the atomics are, and write no event on the
+// trace.
+
+// The timeout of the futex, a `timespec`.
+Span = type { Span(seconds: i64, nanoseconds: i64) };
+
+// `syscall(SYS_futex, word, FUTEX_WAIT_PRIVATE, 1, span, 0, 0)` on Linux:
+// the kernel sleeps while the word holds `value`, up to the span it loads,
+// on the monotonic clock. It may wait for a wake, so it asks the thread's
+// Blocking (lang.md 4.2). The shape is the one of uring.lus (lang.md 5).
+extern futex_wait: function (
+    done: List(Event),
+    host: Host(done),
+    may: Blocking,
+    number: u64,
+    word: u64,
+    op: u64,
+    value: u64,
+    span_at: u64,
+    second: u64,
+    third: u64,
+    span: 0 Ref(Span),
+    at_span: Eq(span_at, memory.address(at = span)),
+    held: 0 Span,
+    part: Part,
+    span_read: Access(span, held, part),
+    ...,
+) -> (host: Host(append(_, done)), may, span_read, result: i64) = "syscall";
+
+// `syscall(SYS_futex, word, FUTEX_WAKE_PRIVATE, count, 0, 0, 0)`: wakes at
+// most `count` threads asleep on the word.
+extern futex_wake: function (
+    thread: ThreadId,
+    mask: Mask(thread, .Top),
+    number: u64,
+    word: u64,
+    op: u64,
+    count: u64,
+    second: u64,
+    third: u64,
+    fourth: u64,
+    ...,
+) -> (mask, result: i64) = "syscall";
+
+// `__ulock_wait(UL_COMPARE_AND_WAIT, word, value, micros)` on macOS: the
+// same sleep, up to `micros` microseconds, where 0 is no limit.
+extern ulock_wait: function (done: List(Event), host: Host(done), may: Blocking, operation: u32, word: Ref(u64), value: u64, micros: u32)
+    -> (host: Host(append(_, done)), may, result: i32) = "__ulock_wait";
+
+// `__ulock_wake(UL_COMPARE_AND_WAIT, word, 0)`: wakes one thread asleep on
+// the word.
+extern ulock_wake: function (thread: ThreadId, mask: Mask(thread, .Top), operation: u32, word: Ref(u64), value: u64)
+    -> (mask, result: i32) = "__ulock_wake";
+
+// `SYS_futex` of x86_64, and the operations at `FUTEX_PRIVATE_FLAG`: the
+// word is of this process.
+call_futex: u64 = 202;
+futex_wait_private: u64 = 128;
+futex_wake_private: u64 = 129;
+
+// `UL_COMPARE_AND_WAIT`.
+compare_and_wait: u32 = 1;
+
+// The value of `waiter` while the program may sleep on the group.
+pub sleeper: u64 = 1;
+
+// Sleeps on the group's `waiter` word while it holds `sleeper`, until a
+// member wakes it, the clock reads `until`, or a tick has passed. The tick
+// bounds the sleep as the look of a join with a deadline is bounded: a stop
+// of the task that waits reaches it at its next request (lang.md 4.11). With
+// no deadline it reads no clock.
+sleep_on_group = function (word: Ref(u64), until: Instant, done: List(Event), host: Host(done), may: Blocking)
+    -> (host: Host(append(_, done)), may: Blocking) {
+    rest: u64 = match until == never {
+        .Yes { tick }
+        .No {
+            (result = clock) = system.now(clock = .Monotonic);
+            // Where the clock fails the program looks again at once.
+            match clock {
+                .Ok(value = now) {
+                    match system.elapsed(earlier = now, later = until) {
+                        .Some(value = left) {
+                            match left < tick {
+                                .Yes { left }
+                                .No { tick }
+                            }
+                        }
+                        .None { 0 }
+                    }
+                }
+                .Error { 0 }
+            }
+        }
+    };
+    .No = rest == 0 else { .Yes { } };
+    match target {
+        .X86_64Linux {
+            // The rest is below a second, so it fits the nanoseconds.
+            (to = nanos) = convert_wrap(x = rest, sign = .Signed, width = .W64);
+            span: Span = .Span(seconds = 0, nanoseconds = nanos);
+            futex_wait(
+                number = call_futex,
+                word = memory.address(at = word),
+                op = futex_wait_private,
+                value = sleeper,
+                span_at = memory.address(at = span.ref),
+                second = 0,
+                third = 0,
+                span = span.ref,
+                at_span = .Refl,
+            );
+        }
+        .Arm64Apple {
+            // A rest below a microsecond waits one, since 0 is no limit.
+            micros: u64 = match rest < 1000 {
+                .Yes { 1 }
+                .No { rest / 1000 }
+            };
+            (to = limit) = convert_wrap(x = micros, sign = .Unsigned, width = .W32);
+            ulock_wait(operation = compare_and_wait, word, value = sleeper, micros = limit);
+        }
+    }
+};
+
+// Wakes the thread asleep on the group's `waiter` word, if one is: at most
+// one thread sleeps there, the one that holds the group.
+wake_group = function (word: Ref(u64), thread: ThreadId, mask: Mask(thread, .Top)) -> (mask: Mask(thread, .Top)) {
+    match target {
+        .X86_64Linux {
+            futex_wake(number = call_futex, word = memory.address(at = word), op = futex_wake_private, count = 1, second = 0, third = 0, fourth = 0);
+        }
+        .Arm64Apple {
+            ulock_wake(operation = compare_and_wait, word, value = 0);
+        }
+    }
 };
 
 // Performs one request with the blocking call of system.lus, on the thread
@@ -2354,26 +2510,19 @@ pub perform = function (
             (waiter = stopping) = halt(word = place.waiter.ref, waiter = waits);
             .Ok(value = (reply = .Cancel(key, held = .Promised(lane = old, waiter = stopping)), stopper = looked))
         }
-        // A member ends inside its spawn here, so there is nothing to wait
-        // for and nothing in flight to stop: the group is looked at again.
-        .JoinNext {
+        .JoinNext(group) {
             .Go = halted else { .Halt { .Ok(value = (reply = .JoinNext(result = .Error(reason = .Cancelled)), stopper = looked)) } };
             match spawning {
                 // A member ends inside its spawn here, so there is nothing to
                 // wait for: the group is looked at again.
                 .Here { .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), stopper = looked)) }
-                // A member runs on a thread of its own, and a thread has no wait
-                // with a deadline (threads.lus): the driver sleeps a tick, and the
+                // A member runs on a thread of its own: the driver sleeps on
+                // the group's `waiter` word, which `join_next` of group.lus set
+                // before its last look, until a member's end wakes it, and the
                 // program looks at the group again (`next`).
                 .Apart {
                     (host = mine) = take_back(aside = aside);
-                    (result = clock, host = after) = system.now(clock = .Monotonic, host = mine);
-                    // Where the clock fails the program looks again at once.
-                    wake: Instant = match clock {
-                        .Ok(value = now) { system.after(now, duration = tick) }
-                        .Error { 0 }
-                    };
-                    (result = slept, host = later) = system.sleep_until(until = wake, host = after);
+                    (host = later) = sleep_on_group(word = group.waiter.ref, until = bound.until, host = mine);
                     (aside = again) = put_back(done = spent, host = later);
                     .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), aside = again, stopper = looked))
                 }
@@ -3752,8 +3901,9 @@ total_free = function (A: Type, k: Part, l: List(Option(Member(A))), empty: AllF
 // four words and `n` seats, each a TaskCell at any arguments (lang.md 4.11).
 // `ended` has bit `i` set where the task of seat `i` ended and was not
 // answered yet; `live` has bit `i` set where seat `i` holds a task; `waiter`
-// says who sleeps on the group; `start` is the seat the next answer looks
-// from, and `count` the number of seats, which the program gives at the open.
+// is `sleeper` where the program may sleep on the group, and 0 where no one
+// does (`sleep_on_group`); `start` is the seat the next answer looks from,
+// and `count` the number of seats, which the program gives at the open.
 // A member sets its bit of `ended` as it ends, with one instruction, so the
 // next of `n` costs a load and a `ctz`, never a scan of the seats.
 //
@@ -4311,9 +4461,15 @@ right_at = tracked function (
 
 // The group's part of a member's end: the seat's bit set in `ended` with one
 // `fetch_or`, and `waiter` read. The group is the address in the run word.
+// At `.Apart` the program that holds the group may sleep on `waiter` on
+// another thread, so where the member reads `sleeper` it swaps in 0 and
+// wakes the word (`sleep_on_group`). At `.Here` it ran on the thread of the
+// program, which is not asleep, or a loop steps it, which is not asleep on
+// the word either, and it makes no system call.
 member_end = function (
     F: const Machine,
     seat: Ref(TaskCell(F = F)),
+    spawning: Spawning,
     head: 0 Ref(GroupHead),
     ids: GroupIds,
     part: Part,
@@ -4352,9 +4508,31 @@ member_end = function (
     invariant.close(handle = there);
     (held = ended_back) = atomic.at_elim(saw = here, kept = lent);
     (inside = (waiter = word_waiter)) = invariant.open(handle = there);
-    (got = sleeper, seen = lent_w, saw = here_w) = atomic.seq_load(at = group.waiter.ref, cell = word_waiter, seen = moved_waiter, saw = here);
+    (got = found, seen = lent_w, saw = here_w) = atomic.seq_load(at = group.waiter.ref, cell = word_waiter, seen = moved_waiter, saw = here);
     invariant.close(handle = there);
-    (held = waiter_back) = atomic.at_elim(saw = here_w, kept = lent_w);
+    (held = waiter_read) = atomic.at_elim(saw = here_w, kept = lent_w);
+    // Only the member whose swap takes `sleeper` wakes, so a sleep costs one
+    // wake however many members end.
+    waiter_back: Seen(group.waiter.ref, ids.wid, part) = match spawning {
+        .Here { waiter_read }
+        .Apart {
+            match found == sleeper {
+                .No { waiter_read }
+                .Yes {
+                    (inside = (waiter = word_swap)) = invariant.open(handle = there);
+                    (ok = swapped, seen = lent_s, saw = here_s) =
+                        atomic.seq_compare_exchange(at = group.waiter.ref, expected = sleeper, desired = 0, cell = word_swap, seen = waiter_read, saw = here_w);
+                    invariant.close(handle = there);
+                    (held = swapped_back) = atomic.at_elim(saw = here_s, kept = lent_s);
+                    match swapped {
+                        .Yes { wake_group(word = group.waiter.ref); }
+                        .No { }
+                    };
+                    swapped_back
+                }
+            }
+        }
+    };
     (words = shared_back, right = right_back) = right_at(
         a = group,
         b = head,
@@ -4439,7 +4617,7 @@ run_member = function (
     };
     ends: Ender(member_done(args, cell, head, ids, part, capturable, F = F), stop) =
         .Ender(id = id, parent = parent, child = kid, m = m_end, ticket = ticket_back, seen = half_back, fact = ends_fact, lasts = lasts);
-    (run = slot_back, right = right_back) = member_end(seat, head = head, ids = ids, part = part, run = slot, words = shared, right = part_right);
+    (run = slot_back, right = right_back) = member_end(seat, spawning, head = head, ids = ids, part = part, run = slot, words = shared, right = part_right);
     (held = over) = member_closed_at(
         cell = cell,
         back = seat,
@@ -4570,7 +4748,7 @@ member_stepped_from = function (
     match next {
         .Done {
             (access = gone, value = value, result = filled, slots = empty) = left;
-            (run = slot_back, right = right_back) = member_end(seat, head = head, ids = ids, part = part, run = run, words = words, right = right);
+            (run = slot_back, right = right_back) = member_end(seat, spawning = .Here, head = head, ids = ids, part = part, run = run, words = words, right = right);
             (held = over) = member_closed_at(
                 cell = cell,
                 back = seat,
@@ -5499,10 +5677,11 @@ pub Next = type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), members: List(Opt
     pub Drained(group: Group(at, members), empty: AllFree(members)),
     // No live member has ended yet.
     pub NotYet(group: Group(at, members)),
-    // Seat `s` ended on a thread of its own, which the driver joins: the
-    // promise of its end, taken out of the group as a task. The program
-    // joins it, `driver.join(task, bound = driver.forever)`, and gives the
-    // promise back with `rejoined`; `next` then answers the seat.
+    // Seat `s` ended on a thread of its own, which the driver joins, or set
+    // its bit there and is writing its end word: the promise of its end,
+    // taken out of the group as a task. The program joins it,
+    // `driver.join(task, bound = driver.forever)`, and gives the promise back
+    // with `rejoined`; `next` then answers the seat.
     pub Threaded(
         s: u64,
         cell: Ref(TaskCell(F = F)),
@@ -5771,6 +5950,49 @@ pub next = function (
                                 was_open = two_open(.Refl),
                                 open = zero_open(.Refl),
                             );
+                            // A member on a thread of its own that set its bit
+                            // and has not written its end word yet is a few
+                            // instructions from its end: the program joins its
+                            // thread, which waits for them, where a `.NotYet`
+                            // would have it look again and again.
+                            early = bytes.value_at(raw = bytes.bytes_of(at = cell.header.link.ref), T = Lane);
+                            (got = early_handle, same = early_was) = memory.move_out(at = early);
+                            .None = early_handle else {
+                                .Some(value = early_thread) {
+                                    mut early.deref = .Some(value = early_thread);
+                                    .Refl = inited(early_was);
+                                    (
+                                        next = .Threaded(
+                                            s,
+                                            cell,
+                                            task = .Child(
+                                                place = cell.header.ref,
+                                                key = 0,
+                                                here = .Refl,
+                                                held = .Promised(lane = old_lane, waiter = undone),
+                                            ),
+                                            ids = ids,
+                                            m = m,
+                                            away = .Away(
+                                                words = shared,
+                                                kept = kept,
+                                                right = (stake = whole_seen, ended = seen_back, waiter = seen_waiter),
+                                                slots = l,
+                                                named = named,
+                                                long = long,
+                                                masked = masked,
+                                                sum = sum,
+                                                inside = inside,
+                                                is = is,
+                                                at_seat = at_seat,
+                                                rest = others,
+                                            ),
+                                        ),
+                                    )
+                                }
+                            };
+                            mut early.deref = .None;
+                            .Refl = inited(early_was);
                             (next = waiting) = unjoined(
                                 F,
                                 at,
@@ -5791,7 +6013,7 @@ pub next = function (
                                 cell = cell,
                                 at_seat = at_seat,
                                 rest = others,
-                                promised = .Promised(lane = old_lane, link = laid, waiter = undone),
+                                promised = .Promised(lane = old_lane, waiter = undone),
                             );
                             (next = waiting)
                         }
@@ -6026,8 +6248,8 @@ pub release = function (
 
 // The members that ended and that `next` has not answered, as a mask: the
 // first look of `next`, `ended & live`, which `join_next` of group.lus takes
-// before it asks a `.JoinNext`. It runs on the head's address alone, which
-// names no machine.
+// before it asks a `.JoinNext`, and `live`, the seats that hold a member. It
+// runs on the head's address alone, which names no machine.
 pub ended_mask = function (
     F: Machine,
     n: Nat,
@@ -6038,7 +6260,7 @@ pub ended_mask = function (
     group: Group(at, members),
     thread: ThreadId,
     root: Mask(thread, .Top),
-) -> (mask: u64, root: Mask(thread, .Top), group: Group(at, members)) {
+) -> (mask: u64, live: u64, root: Mask(thread, .Top), group: Group(at, members)) {
     .Group(
         mask = word,
         live = mine,
@@ -6073,6 +6295,83 @@ pub ended_mask = function (
         same = is,
         words = there,
         right = (ended = ended_back, waiter = moved_waiter),
+    );
+    live_at(a = head, b = at.head.ref, same = is, mask = word);
+    (result = ready) = and(a = ended_now, b = current);
+    (
+        mask = ready,
+        live = current,
+        group = .Group(ids = ids, words = shared_back, kept = kept, right = right_back, slots = l, named = named, long = long, masked = masked, sum = sum, seats = seats),
+    )
+};
+
+// Says that the program may sleep on the group, then looks as `ended_mask`
+// does: `waiter` set to `sleeper`, then `ended & live`, each at seq_cst, as
+// the sleep on a group asks (`sleep_on_group`). `join_next` of group.lus
+// takes it after a first look found none ended and before it asks a
+// `.JoinNext`. A `waiter` that holds `sleeper` already is only loaded: a
+// member that swapped it out since makes the sleep end at once, and one that
+// has not finds it there. Nothing clears it but a member at `.Apart`, so on
+// any other driver it stays set and each later look is two loads.
+pub armed_mask = function (
+    F: Machine,
+    n: Nat,
+    at: 0 Ref(GroupCell(F, n)),
+    members: 0 List(Option(F.Args)),
+    head: Ref(GroupHead),
+    is: Eq(head, at.head.ref),
+    group: Group(at, members),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (mask: u64, root: Mask(thread, .Top), group: Group(at, members)) {
+    .Group(
+        mask = word,
+        live = mine,
+        ids = ids,
+        words = shared,
+        kept = kept,
+        right = right,
+        slots = l,
+        named = named,
+        long = long,
+        masked = masked,
+        sum = sum,
+        seats = seats,
+    ) = group;
+    (access = here) = live_at(a = at.head.ref, b = head, same = sym(is), mask = word, access = mine);
+    current = head.live;
+    (words = there, right = (stake = moved_stake, ended = moved_ended, waiter = moved_waiter)) = right_at(
+        a = at.head.ref,
+        b = head,
+        same = sym(is),
+        words = shared,
+        right = right,
+    );
+    (saw = nothing) = atomic.in_none();
+    (inside = (waiter = word_waiter)) = invariant.open(handle = there);
+    (got = found, seen = lent_w, saw = loaded_w) = atomic.seq_load(at = head.waiter.ref, cell = word_waiter, seen = moved_waiter, saw = nothing);
+    invariant.close(handle = there);
+    (held = waiter_read) = atomic.at_elim(saw = loaded_w, kept = lent_w);
+    waiter_set: Seen(head.waiter.ref, ids.wid, kept) = match found == sleeper {
+        .Yes { waiter_read }
+        .No {
+            (inside = (waiter = word_set)) = invariant.open(handle = there);
+            (seen = lent_s, saw = stored) = atomic.seq_store(at = head.waiter.ref, value = sleeper, cell = word_set, seen = waiter_read, saw = loaded_w);
+            invariant.close(handle = there);
+            (held = set_back) = atomic.at_elim(saw = stored, kept = lent_s);
+            set_back
+        }
+    };
+    (inside = (ended = flags)) = invariant.open(handle = there);
+    (got = ended_now, seen = lent, saw = loaded) = atomic.seq_load(at = head.ended.ref, cell = flags, seen = moved_ended, saw = loaded_w);
+    invariant.close(handle = there);
+    (held = ended_back) = atomic.at_elim(saw = loaded, kept = lent);
+    (words = shared_back, right = right_back) = right_at(
+        a = head,
+        b = at.head.ref,
+        same = is,
+        words = there,
+        right = (ended = ended_back, waiter = waiter_set),
     );
     live_at(a = head, b = at.head.ref, same = is, mask = word);
     (result = ready) = and(a = ended_now, b = current);

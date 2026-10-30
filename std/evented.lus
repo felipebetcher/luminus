@@ -2280,6 +2280,11 @@ queued_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
     (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd, slept = sl), queued = count, pending = waits)
 };
 
+// How many tasks the loop steps between two looks at the poller while tasks
+// are queued: tokio's number. A look at every pass made a call for each
+// step of a task that went on at once, as a server's read that came.
+look_every: u64 = 61;
+
 // How many seats wait on a bell.
 bells_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), belled: u64) {
     .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd, slept = sl) = tasks;
@@ -2358,10 +2363,11 @@ touch_bells = function (
 // The end of a pass over the ring: the loop waits on the poller where no
 // seat is queued and the root cannot run (`idle`), until the nearest
 // deadline; it looks at the poller without waiting where a request of a
-// seat, or the root's (`waits`), is on the poller or has a deadline; and it
-// asks nothing otherwise, as a loop with tasks to run and nothing to wait
-// for has no reason to (lang.md 4.11). It gives the root's bits and the
-// clock, which is `now` where it asked nothing.
+// seat, or the root's (`waits`), is on the poller or has a deadline, and
+// `since`, the tasks stepped since the last look, reached `look_every`; and
+// it asks nothing otherwise, as a loop with tasks to run and nothing to wait
+// for has no reason to (lang.md 4.11). It gives the root's bits, the clock,
+// which is `now` where it asked nothing, and whether it asked.
 look_out = function (
     done: List(Event),
     host: Host(done),
@@ -2381,6 +2387,7 @@ look_out = function (
     root_until: Instant,
     idle: u64,
     waits: u64,
+    since: u64,
     now: Instant,
     door: u64,
 ) -> Result(
@@ -2394,6 +2401,7 @@ look_out = function (
         still: Filled(after),
         root_bits: u64,
         now: Instant,
+        asked: u64,
     ),
     Exited,
 ) {
@@ -2415,18 +2423,22 @@ look_out = function (
                 .Yes { root_until }
                 .No { 0 }
             };
-            .Ok(value = (tasks = turned, root_bits, now = later, still = kept)) = turn(held, tasks = armed, events, size, root_until = stops, full = full) else {
+            .Ok(value = (tasks = turned, root_bits = bits, now = later, still = kept)) = turn(held, tasks = armed, events, size, root_until = stops, full = full) else {
                 .Error(reason) { .Error(reason) }
             };
             .Ok(value = (tasks = awake)) = touch_bells(tasks = turned, how = 2, door) else { .Error(reason) { .Error(reason) } };
-            .Ok(value = (tasks = awake, root_bits, now = later, still = kept))
+            .Ok(value = (tasks = awake, root_bits = bits, now = later, asked = 1, still = kept))
         }
         .No {
-            .No = pending | waits == 0 else { .Yes { .Ok(value = (tasks = counted, root_bits = 0, now, still = full)) } };
-            .Ok(value = (tasks = looked, root_bits, now = later, still = kept)) = turn(held, tasks = counted, events, size, root_until = 0, full = full) else {
+            due: u64 = match since < look_every {
+                .Yes { 0 }
+                .No { pending | waits }
+            };
+            .No = due == 0 else { .Yes { .Ok(value = (tasks = counted, root_bits = 0, now, asked = 0, still = full)) } };
+            .Ok(value = (tasks = turned, root_bits = bits, now = later, still = kept)) = turn(held, tasks = counted, events, size, root_until = 0, full = full) else {
                 .Error(reason) { .Error(reason) }
             };
-            .Ok(value = (tasks = looked, root_bits, now = later, still = kept))
+            .Ok(value = (tasks = turned, root_bits = bits, now = later, asked = 1, still = kept))
         }
     }
 };
@@ -2572,6 +2584,7 @@ drain = function (
         tasks: Tasks(places) = tasks,
         now: Instant = now,
         pass: u64 = 0,
+        since: u64 = 0,
         cells: 0 Array(poller.Event, k) = cells,
         access: Access(events, cells) = access,
         full: Filled(cells) = full,
@@ -2584,21 +2597,25 @@ drain = function (
         match pass == 0 {
             .No {
                 (tasks = taken, next = i, mark) = unqueue(tasks);
-                .Yes = i < seat_room else { .No { self(tasks = taken, now, pass = 0) } };
+                .Yes = i < seat_room else { .No { self(tasks = taken, now, pass = 0, since) } };
                 .Ok(value = (tasks = visited, over, joiner)) = visit(held, tasks = taken, i, mark, now) else {
                     .Error(reason) { .Error(reason) }
                 };
                 (tasks = woke) = ends_wake(tasks = visited, over, joiner, root_group = 0);
-                self(tasks = woke, now, pass = pass - 1)
+                self(tasks = woke, now, pass = pass - 1, since = add_wrap(a = since, b = 1).sum)
             }
             .Yes {
                 (tasks = counted, live) = live_tasks(tasks);
                 .No = live == 0 else { .Yes { .Ok(value = (tasks = counted, still = full)) } };
-                .Ok(value = (tasks = looked, now = later, still = kept)) = look_out(held, tasks = counted, events, size = slots, root_until = never, idle = 1, waits = 0, now, door, full = full) else {
+                .Ok(value = (tasks = looked, now = later, asked, still = kept)) = look_out(held, tasks = counted, events, size = slots, root_until = never, idle = 1, waits = 0, since, now, door, full = full) else {
                     .Error(reason) { .Error(reason) }
                 };
                 (tasks = next_pass, queued) = queued_of(tasks = looked);
-                self(tasks = next_pass, now = later, pass = queued, full = kept)
+                left: u64 = match asked == 1 {
+                    .Yes { 0 }
+                    .No { since }
+                };
+                self(tasks = next_pass, now = later, pass = queued, since = left, full = kept)
             }
         }
     }
@@ -2662,6 +2679,7 @@ run_loop = function (
         root_group: u64 = 0,
         pass: u64 = 0,
         looked: u64 = 0,
+        since: u64 = 0,
         cells: 0 Array(poller.Event, k) = cells,
         access: Access(events, cells) = access,
         full: Filled(cells) = full,
@@ -2692,7 +2710,7 @@ run_loop = function (
                     .Answered(reply) {
                         match group & yielded == 0 {
                             .Yes {
-                                self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = begun, now, root_until, root_bits, root_group, pass, looked, current = after, own = (access = a, filled = f, result = r, slots = s))
+                                self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = begun, now, root_until, root_bits, root_group, pass, looked, since, current = after, own = (access = a, filled = f, result = r, slots = s))
                             }
                             .No {
                                 // Where no pass is under way, the one after
@@ -2702,12 +2720,12 @@ run_loop = function (
                                     .Yes { queued }
                                     .No { pass }
                                 };
-                                self(rooted = .Queued(got = .Replied(reply, want = want, same = told)), tasks = counted, now, root_until, root_bits, root_group, pass = started, looked, current = after, own = (access = a, filled = f, result = r, slots = s))
+                                self(rooted = .Queued(got = .Replied(reply, want = want, same = told)), tasks = counted, now, root_until, root_bits, root_group, pass = started, looked, since, current = after, own = (access = a, filled = f, result = r, slots = s))
                             }
                         }
                     }
                     .Waiting(parked = waiting) {
-                        self(rooted = .Sleeping(waiting, want = want, same = told), tasks = begun, now, root_until = until, root_bits = 0, root_group = group, pass, looked, current = after, own = (access = a, filled = f, result = r, slots = s))
+                        self(rooted = .Sleeping(waiting, want = want, same = told), tasks = begun, now, root_until = until, root_bits = 0, root_group = group, pass, looked, since, current = after, own = (access = a, filled = f, result = r, slots = s))
                     }
                 }
             }
@@ -2715,24 +2733,28 @@ run_loop = function (
                 match pass == 0 {
                     .No {
                         (tasks = taken, next = i, mark) = unqueue(tasks);
-                        .Yes = i < seat_room else { .No { self(rooted = .Queued(got), tasks = taken, now, root_until, root_bits, root_group, pass = 0, looked) } };
+                        .Yes = i < seat_room else { .No { self(rooted = .Queued(got), tasks = taken, now, root_until, root_bits, root_group, pass = 0, looked, since) } };
                         .Ok(value = (tasks = visited, over, joiner)) = visit(held, tasks = taken, i, mark, now) else {
                             .Error(reason) { .Error(reason) }
                         };
                         (tasks = woke, root_bits = by_end) = ends_wake(tasks = visited, over, joiner, root_group);
-                        self(rooted = .Queued(got), tasks = woke, now, root_until, root_bits = root_bits | by_end, root_group, pass = pass - 1, looked)
+                        self(rooted = .Queued(got), tasks = woke, now, root_until, root_bits = root_bits | by_end, root_group, pass = pass - 1, looked, since = add_wrap(a = since, b = 1).sum)
                     }
                     .Yes {
                         match looked == 0 {
                             .Yes {
-                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, still = kept)) = look_out(held, tasks, events, size = slots, root_until = never, idle = 0, waits = 0, now, door, full = full) else {
+                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, asked, still = kept)) = look_out(held, tasks, events, size = slots, root_until = never, idle = 0, waits = 0, since, now, door, full = full) else {
                                     .Error(reason) { .Error(reason) }
                                 };
-                                self(rooted = .Queued(got), tasks = looked_out, now = later, root_until, root_bits = root_bits | by_turn, root_group, pass, looked = 1, full = kept)
+                                forgot: u64 = match asked == 1 {
+                                    .Yes { 0 }
+                                    .No { since }
+                                };
+                                self(rooted = .Queued(got), tasks = looked_out, now = later, root_until, root_bits = root_bits | by_turn, root_group, pass, looked = 1, since = forgot, full = kept)
                             }
                             .No {
                                 (tasks = counted, queued) = queued_of(tasks);
-                                self(rooted = .Running(got), tasks = counted, now, root_until, root_bits, root_group, pass = queued, looked = 0)
+                                self(rooted = .Running(got), tasks = counted, now, root_until, root_bits, root_group, pass = queued, looked = 0, since)
                             }
                         }
                     }
@@ -2742,12 +2764,12 @@ run_loop = function (
                 match pass == 0 {
                     .No {
                         (tasks = taken, next = i, mark) = unqueue(tasks);
-                        .Yes = i < seat_room else { .No { self(rooted = .Sleeping(waiting, want = want, same = told), tasks = taken, now, root_until, root_bits, root_group, pass = 0, looked) } };
+                        .Yes = i < seat_room else { .No { self(rooted = .Sleeping(waiting, want = want, same = told), tasks = taken, now, root_until, root_bits, root_group, pass = 0, looked, since) } };
                         .Ok(value = (tasks = visited, over, joiner)) = visit(held, tasks = taken, i, mark, now) else {
                             .Error(reason) { .Error(reason) }
                         };
                         (tasks = woke, root_bits = by_end) = ends_wake(tasks = visited, over, joiner, root_group);
-                        self(rooted = .Sleeping(waiting, want = want, same = told), tasks = woke, now, root_until, root_bits = root_bits | by_end, root_group, pass = pass - 1, looked)
+                        self(rooted = .Sleeping(waiting, want = want, same = told), tasks = woke, now, root_until, root_bits = root_bits | by_end, root_group, pass = pass - 1, looked, since = add_wrap(a = since, b = 1).sum)
                     }
                     .Yes {
                         // The root runs where it was woken or its deadline
@@ -2789,7 +2811,7 @@ run_loop = function (
                                     }
                                     .No { 1 }
                                 };
-                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, still = kept)) = look_out(held, tasks, events, size = slots, root_until, idle, waits, now, door, full = full) else {
+                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, asked, still = kept)) = look_out(held, tasks, events, size = slots, root_until, idle, waits, since, now, door, full = full) else {
                                     .Error(reason) { .Error(reason) }
                                 };
                                 (parked = disarmed, rang = late) = match quiet == 1 {
@@ -2800,12 +2822,16 @@ run_loop = function (
                                     .Yes { 0 }
                                     .No { in_ring }
                                 };
-                                self(rooted = .Sleeping(waiting = disarmed, want = want, same = told), tasks = looked_out, now = later, root_until, root_bits = root_bits | by_turn | rung, root_group, pass, looked = 1, full = kept)
+                                forgot: u64 = match asked == 1 {
+                                    .Yes { 0 }
+                                    .No { since }
+                                };
+                                self(rooted = .Sleeping(waiting = disarmed, want = want, same = told), tasks = looked_out, now = later, root_until, root_bits = root_bits | by_turn | rung, root_group, pass, looked = 1, since = forgot, full = kept)
                             }
                             .No {
                                 (tasks = counted, queued) = queued_of(tasks);
                                 .No = woken == 0 else {
-                                    .Yes { self(rooted = .Sleeping(waiting, want = want, same = told), tasks = counted, now, root_until, root_bits, root_group, pass = queued, looked = 0) }
+                                    .Yes { self(rooted = .Sleeping(waiting, want = want, same = told), tasks = counted, now, root_until, root_bits, root_group, pass = queued, looked = 0, since) }
                                 };
                                 (to = bits) = convert_wrap(x = root_bits & low_bits, sign = .Unsigned, width = .W32);
                                 match due == 1 {
@@ -2813,10 +2839,10 @@ run_loop = function (
                                         (tried) = give_up(parked = waiting, why = .TimedOut, mine, want = want, low = low);
                                         match tried {
                                             .Answered(reply) {
-                                                self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = counted, now, root_until = never, root_bits = 0, root_group = 0, pass = queued, looked = 0)
+                                                self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = counted, now, root_until = never, root_bits = 0, root_group = 0, pass = queued, looked = 0, since)
                                             }
                                             .Waiting(parked = kept) {
-                                                self(rooted = .Sleeping(waiting = kept, want = want, same = told), tasks = counted, now, root_until, root_bits = 0, root_group, pass = queued, looked = 0)
+                                                self(rooted = .Sleeping(waiting = kept, want = want, same = told), tasks = counted, now, root_until, root_bits = 0, root_group, pass = queued, looked = 0, since)
                                             }
                                         }
                                     }
@@ -2824,10 +2850,10 @@ run_loop = function (
                                         (tried) = retry(parked = waiting, bits, now, mine, want = want, low = low);
                                         match tried {
                                             .Answered(reply) {
-                                                self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = counted, now, root_until = never, root_bits = 0, root_group = 0, pass = queued, looked = 0)
+                                                self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = counted, now, root_until = never, root_bits = 0, root_group = 0, pass = queued, looked = 0, since)
                                             }
                                             .Waiting(parked = kept) {
-                                                self(rooted = .Sleeping(waiting = kept, want = want, same = told), tasks = counted, now, root_until, root_bits = 0, root_group, pass = queued, looked = 0)
+                                                self(rooted = .Sleeping(waiting = kept, want = want, same = told), tasks = counted, now, root_until, root_bits = 0, root_group, pass = queued, looked = 0, since)
                                             }
                                         }
                                     }
