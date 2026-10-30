@@ -781,6 +781,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **No unnamed tuple fields, no `()` for `Unit`, no `in` clause on `match`.** Two spellings of one type; a production for one line of prelude; indices are unified. Rejected: all three, each for the reason given.
 
+
+**A tuple that makes its own type reads a loop's state at the class of its type.** A state of a loop has no mark of its own while the body is read: the usage pass finds it after, and until then it is held at `0`. An exit `(served, after = heard)` read inside the loop, as the code after a loop that awaits is written at each of its exits, then declared `served` erased, and the binding of the loop's value used it as a ghost (LUS4001). The class of the state's type is what the usage pass gives a state not written `0`, so the field reads that. A name bound to another local, as a part of the step binds a field of the state back to the program's name, is held as that local is: it is the same value. Rejected: declaring the loop's type where it is bound, which the echo handlers did and which every program that binds a loop that awaits would have to.
 ### 2.14 `loop`
 
 **`loop` is a function called where it is written; the back edge is a call.** With no SMT solver the new proofs are passed by hand, and an argument list is where they go. It is what the backend builds, a block with parameters, and of its two forms the one ATS recommends.

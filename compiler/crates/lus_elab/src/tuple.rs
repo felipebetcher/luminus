@@ -8,9 +8,10 @@
 //! from the type its place asks for, so only `check` exists.
 
 use lus_core::class::Class4;
+use lus_core::ids::Mark;
 use lus_core::ids::{Class, LevelId, TermId};
 use lus_core::term::{Binder, Role, SortClass, Term};
-use lus_core::value::Value;
+use lus_core::value::{Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Arg, Binder as AstBinder, Expr, ExprId, Ident, Range};
@@ -252,9 +253,35 @@ pub fn synthesize(
         let local = bare_name
             .and_then(|bare| ctx.lookup_local(bare.sym))
             .and_then(|at| ctx.local(at))
+            .cloned()
             .map(|local| {
+                // A name bound to another local is held as that local is.
+                let held = match &local.kind {
+                    crate::ctx::LocalKind::Defined(Value::Rigid(Head::Var(other), spine))
+                        if spine.is_empty() =>
+                    {
+                        ctx.locals()
+                            .iter()
+                            .rev()
+                            .find(|held| held.level == *other && held.kind.binds())
+                            .cloned()
+                    }
+                    _ => None,
+                }
+                .unwrap_or_else(|| local.clone());
                 let variable = !matches!(local.kind, crate::ctx::LocalKind::Defined(_));
-                (local.level, !local.in_program && !local.tracked, variable)
+                // A state of a loop around has no holding of its own while the
+                // body is read: it is held at what its type says, or `0`
+                // where it is written so (`lang.md` 1.2, 2.14).
+                let erased = match is_loop_state(ctx, held.level) {
+                    true => {
+                        held.mark == Some(Mark::Erased)
+                            || roles::class_here(ctx, &held.ty)
+                                .is_ok_and(|class| class == Class4::Zero)
+                    }
+                    false => !held.in_program && !held.tracked,
+                };
+                (local.level, erased, variable)
             });
         let erased = local.is_some_and(|(_, erased, _)| erased);
         let was = erased.then(|| ctx.set_position(Position::Erased));
@@ -360,6 +387,18 @@ pub fn synthesize(
     let terms: Vec<TermId> = fields.iter().map(|field| field.term).collect();
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     Ok((ctx.add(Term::Tuple(ty_term, range), origin), ty))
+}
+
+/// Whether the local at `level` is a state of a `loop` around: one of the
+/// variables its name starts a turn from.
+fn is_loop_state(ctx: &Ctx, level: lus_core::ids::Lvl) -> bool {
+    ctx.locals().iter().any(|local| match &local.kind {
+        crate::ctx::LocalKind::SelfLoop(data) => data
+            .entry
+            .iter()
+            .any(|value| matches!(value, Value::Rigid(Head::Var(at), _) if *at == level)),
+        _ => false,
+    })
 }
 
 /// Whether the type `ty` holds, as one of its parts, what the term `value`

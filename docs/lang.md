@@ -4485,7 +4485,10 @@ function gives back several things, a value, a fact about it and a token:
   written by name, `name = e`, or as a bare local, `served`, which is the
   field of that name. A field's type is the type of its value; a field
   whose value is a local held at `0` is declared `0`, and any other field
-  is unmarked. Where a later field's type names a local that exactly one
+  is unmarked. A state of a loop around the tuple is held at the class of
+  its type, or at `0` where it is written so, since how the body holds it
+  is found only once the body is read; a name bound to another local is
+  held as that local is. Where a later field's type names a local that exactly one
   field before it holds as that bare local, the mention is that field: in
   `(after = now, access = a)` with `a: Access(room, now)`, the type is
   `(after: 0 Array(u8, n), access: Access(room, after))`. A local bound to
