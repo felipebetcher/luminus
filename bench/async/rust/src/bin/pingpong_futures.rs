@@ -1,6 +1,6 @@
-//! pingpong: 100,000 rounds one after another, each the root task of its
-//! own `run_until`; a round spawns a partner holding a oneshot receiver,
-//! sends on it, then joins the partner, which returns 1.
+//! pingpong: 100,000 rounds one after another, each awaited by one root
+//! task under one `run_until`; a round spawns a partner holding a oneshot
+//! receiver, sends on it, then joins the partner, which returns 1.
 
 use bench_async::{bench_sizes, check, futures_sizes};
 use futures::channel::oneshot;
@@ -21,6 +21,14 @@ async fn round(sp: LocalSpawner) -> u64 {
     h.await
 }
 
+async fn play(sp: LocalSpawner) -> u64 {
+    let mut rounds = 0;
+    for _ in 0..ROUNDS {
+        rounds += round(sp.clone()).await;
+    }
+    rounds
+}
+
 fn main() {
     let mut pool = LocalPool::new();
     let spawner = pool.spawner();
@@ -31,9 +39,6 @@ fn main() {
             partner(rx)
         }));
     }
-    let mut rounds = 0;
-    for _ in 0..ROUNDS {
-        rounds += pool.run_until(round(spawner.clone()));
-    }
+    let rounds = pool.run_until(play(spawner));
     check(rounds == ROUNDS, "pingpong: 100000 rounds");
 }
