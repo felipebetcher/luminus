@@ -1286,8 +1286,9 @@ pub Op = type {
     ),
     pub Join(Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
     pub Cancel(Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
-    // The wait of a group until a member ends: `next` found none ended. The
-    // group's head is where its members set their bits and read `waiter`.
+    // The wait of a group until a member ends: the look of `join_next` of
+    // group.lus found none ended. The group's head is where its members set
+    // their bits and read `waiter`.
     pub JoinNext(group: Ref(GroupHead)),
     // The stop of every live member of a group: `live` is the mask of its
     // seats, `seats` the address of seat 0 and `stride` the size of a seat,
@@ -5010,9 +5011,9 @@ pub seat_bit = function (s: u64, below: Lt(nat(s), 64)) -> (bit: u64, worth: Eq(
 };
 
 // ---- Spawning into a group -------------------------------------------------
-// `spawn_in` of group.lus is an async function, and its body is the two
-// halves below around one `.Spawn`: `place` takes a free seat and prepares
-// the member there, and `placed` puts the answer of the spawn in the seat.
+// A spawn into a group is the two halves below around one `.Spawn`, which
+// the program awaits: `place` takes a free seat and prepares the member
+// there, and `placed` puts the answer of the spawn in the seat.
 
 // What a group holds while a member's spawn is out: the group with seat `s`
 // taken out, and half of what it kept.
@@ -6011,11 +6012,71 @@ pub release = function (
     )
 };
 
-// Waits until a member of the group ends, within `bound`: a `.JoinNext`
-// request, which `next` answered `.NotYet` before. Its reply says nothing of
-// which: `next` looks again. A program that asks with `until` at 0 does not
-// wait, and asks nothing.
-pub join_next = function (head: Ref(GroupHead), bound: Bound)
+// The members that ended and that `next` has not answered, as a mask: the
+// first look of `next`, `ended & live`, which `join_next` of group.lus takes
+// before it asks a `.JoinNext`. It runs on the head's address alone, which
+// names no machine.
+pub ended_mask = function (
+    F: Machine,
+    n: Nat,
+    at: 0 Ref(GroupCell(F, n)),
+    members: 0 List(Option(F.Args)),
+    head: Ref(GroupHead),
+    is: Eq(head, at.head.ref),
+    group: Group(at, members),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (mask: u64, root: Mask(thread, .Top), group: Group(at, members)) {
+    .Group(
+        mask = word,
+        live = mine,
+        ids = ids,
+        words = shared,
+        kept = kept,
+        right = right,
+        slots = l,
+        named = named,
+        long = long,
+        masked = masked,
+        sum = sum,
+        seats = seats,
+    ) = group;
+    (access = here) = live_at(a = at.head.ref, b = head, same = sym(is), mask = word, access = mine);
+    current = head.live;
+    (words = there, right = (stake = moved_stake, ended = moved_ended, waiter = moved_waiter)) = right_at(
+        a = at.head.ref,
+        b = head,
+        same = sym(is),
+        words = shared,
+        right = right,
+    );
+    (saw = nothing) = atomic.in_none();
+    (inside = (ended = flags)) = invariant.open(handle = there);
+    (got = ended_now, seen = lent, saw = loaded) = atomic.seq_load(at = head.ended.ref, cell = flags, seen = moved_ended, saw = nothing);
+    invariant.close(handle = there);
+    (held = ended_back) = atomic.at_elim(saw = loaded, kept = lent);
+    (words = shared_back, right = right_back) = right_at(
+        a = head,
+        b = at.head.ref,
+        same = is,
+        words = there,
+        right = (ended = ended_back, waiter = moved_waiter),
+    );
+    live_at(a = head, b = at.head.ref, same = is, mask = word);
+    (result = ready) = and(a = ended_now, b = current);
+    (
+        mask = ready,
+        group = .Group(ids = ids, words = shared_back, kept = kept, right = right_back, slots = l, named = named, long = long, masked = masked, sum = sum, seats = seats),
+    )
+};
+
+// The wait of a group until a member of it may have ended, within `bound`:
+// a `.JoinNext` request. A driver answers it once a task it runs ends, so an
+// end that came before it is not seen here: a program waits through
+// `group.join_next`, which looks first. Its reply says nothing of which:
+// `next` looks again. A program that asks with `until` at 0 does not wait,
+// and asks nothing.
+pub wait_next = function (head: Ref(GroupHead), bound: Bound)
     -> (want: Request, same: Eq(want, .Request(op = .JoinNext(group = head), bound))) {
     (want = .Request(op = .JoinNext(group = head), bound), same = .Refl)
 };

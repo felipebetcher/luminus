@@ -7,6 +7,7 @@
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Alloc) = std.memory;
 (TaskCell, GroupCell, Group, Shielded) = std.driver;
+(join_next) = std.group;
 (evented) = std.evented;
 (Instant) = std.system;
 memory = std.memory;
@@ -85,8 +86,8 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
                     .Yes { .No }
                     .No { .Yes }
                 };
-                .JoinNext = driver.join_next(head = gc.head.ref, bound = .Bound(until, shielded = guard)).await;
-                (next = answer) = driver.next(at = gc, F = slow, n = 1, group = group);
+                (group = looked) = join_next(gc, bound = .Bound(until, shielded = guard), group = group).await;
+                (next = answer) = driver.next(at = gc, F = slow, n = 1, group = looked);
                 match answer {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = slow.Output(got_args), access = finished);

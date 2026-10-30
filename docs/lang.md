@@ -10829,9 +10829,11 @@ group. `Group(F, n, at, members)` is a token; `n` is a key wherever a
 group is named, since the cell's layout reads it.
 
 A group lives in plain functions and request builders, and the program
-writes each `await`: a function of the library generic in `F` cannot be an
-async function, since its state would hold a `Future(F, args)`, which has
-no layout there.
+writes each `await`, but for the wait for an end, `join_next` of
+`group.lus`, an async function generic in `F`. It awaits a request only. A
+function of the library that awaits a `Future(F, args)` cannot be one,
+since its state would hold the future, which has no layout at a generic
+`F`.
 
 - `open_group(at)` takes the empty cell and gives the `Group`.
   `close_group(group)` asks `AllFree(members)`, no seat holding a member,
@@ -10842,8 +10844,13 @@ no layout there.
   `.Error` with the future back where every seat is live. The program
   awaits `member_spawn(...)`, the `.Spawn` request, and `placed` puts the
   promise in the seat. The program proves nothing of the seat.
-- The program awaits `join_next(head, bound)`, the `.JoinNext` request,
-  which waits until a member may have ended and names no seat. Then
+- The program awaits `join_next(gc, group, bound)`, which gives the group
+  back and names no seat. It looks first, as `next` does, at `ended & live`
+  (`ended_mask`): where a member ended that `next` has not answered, it
+  ends at once and asks nothing. Otherwise it awaits `wait_next(head,
+  bound)`, the `.JoinNext` request, which waits until a member may have
+  ended. So no order of the calls misses a member that ended: the program
+  may wait before it looks, or after `next` said `.NotYet`. Then
   `next(group)` looks, clears the bit it answers with one `fetch_and`, and
   gives one of four: `.Answered`, with the seat, its cell, the access to its
   result at `.Init(value)` and the `Host` at `.Joined(did)` in front;
@@ -10967,7 +10974,8 @@ the child in a free seat; a `.Join` of a task that has not ended parks the
 joiner, whose key it writes in the end word, keeping the stop bit. A
 `.JoinNext` waits until any task of the loop ends, not only a member of
 that group, and is answered at once where no task is live; the program
-then looks with `next`. A stop reads the end word before each request; a
+then looks with `next`. An end before it is seen by the look of
+`join_next`, since no task runs between the look and the wait. A stop reads the end word before each request; a
 request already parked is woken by `.Cancel`, which sets the bit and wakes
 the task at its key, or by `.CancelAll`, which wakes every stopped task
 parked, and ends `.Cancelled`.
@@ -11593,7 +11601,8 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `join_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `group.lus` | `join_next`, the wait of a group for the end of a member, which looks at the group first (section 4.11) |
 | `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
 | `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |
 | `evented.lus` | the driver `evented`, which runs the tasks of one thread over epoll or kqueue, through `poller.lus` (section 4.11) |

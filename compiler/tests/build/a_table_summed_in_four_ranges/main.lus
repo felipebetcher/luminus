@@ -8,6 +8,7 @@
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Alloc) = std.memory;
 (TaskCell, GroupCell, Group) = std.driver;
+(join_next) = std.group;
 (inline) = std.inline;
 memory = std.memory;
 driver = std.driver;
@@ -74,8 +75,8 @@ map = async function (gc: Ref(GroupCell(quarter, 4)), owned: Alloc(gc), opened: 
                     // the turn joins one.
                     .Error(reason = (fut = back, group = full)) {
                         .Future = back;
-                        .JoinNext = driver.join_next(head = gc.head.ref, bound = driver.forever).await;
-                        (next = answer) = driver.next(at = gc, F = quarter, n = 4, group = full);
+                        (group = looked) = join_next(gc, bound = driver.forever, group = full).await;
+                        (next = answer) = driver.next(at = gc, F = quarter, n = 4, group = looked);
                         match answer {
                             .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                                 (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = quarter.Output(got_args), access = finished);
@@ -95,8 +96,8 @@ map = async function (gc: Ref(GroupCell(quarter, 4)), owned: Alloc(gc), opened: 
                 }
             }
             .No {
-                .JoinNext = driver.join_next(head = gc.head.ref, bound = driver.forever).await;
-                (next = answer) = driver.next(at = gc, F = quarter, n = 4, group = group);
+                (group = looked) = join_next(gc, bound = driver.forever, group = group).await;
+                (next = answer) = driver.next(at = gc, F = quarter, n = 4, group = looked);
                 match answer {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = quarter.Output(got_args), access = finished);

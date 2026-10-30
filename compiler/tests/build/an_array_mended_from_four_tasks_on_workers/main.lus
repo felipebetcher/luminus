@@ -18,6 +18,7 @@
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Alloc) = std.memory;
 (TaskCell, GroupCell, Group) = std.driver;
+(join_next) = std.group;
 (workers) = std.workers;
 memory = std.memory;
 driver = std.driver;
@@ -536,9 +537,9 @@ collect = async function (gc: Ref(GroupCell(scale, 4)), owned: Alloc(gc), starte
         cell_alloc: Alloc(gc) = owned,
         host: Host(append(ran, done)),
     ) unbounded {
-        .JoinNext = driver.join_next(head = gc.head.ref, bound = driver.forever).await;
         .Held(seated = seated, group = group) = held;
-        (next = answer) = driver.next(at = gc, F = scale, n = 4, group = group);
+        (group = looked) = join_next(gc, bound = driver.forever, group = group).await;
+        (next = answer) = driver.next(at = gc, F = scale, n = 4, group = looked);
         match answer {
             .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                 (got = (total = range_sum, range = r), access = emptied) = memory.move_out(at = done_cell.result.ref, T = scale.Output(got_args), access = finished);
