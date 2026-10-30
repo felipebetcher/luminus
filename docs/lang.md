@@ -10519,9 +10519,10 @@ A value that only the request names is kept as an erased field of the
 frame. So is each value the child's arguments name, with the equation of
 the arguments the state keeps to them: where the parent resumes after a
 stop of the child, the child's result is at the values the parent passed,
-and a token it gives back is at the parent's own. Arguments that name a
-cell of the frame, a name a loop around the `.await` binds, or a value
-with no name, have no such equation: the result is at the slot's
+and a token it gives back is at the parent's own. A binding with no name
+is read through its value. Arguments that name a cell of the frame, a
+name a loop around the `.await` binds, or a value that no name and no
+binding reaches, have no such equation: the result is at the slot's
 arguments. A frame is laid out by
 `Slots`, which no driver reads and no program names, so the slots of
 different machines may share one area, whose size is that of the deepest
