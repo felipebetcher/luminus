@@ -281,6 +281,9 @@ impl<'f> Walk<'f> {
     /// most `MAX_OPEN` (64) open at once, else [`Why::Limit`]. A walk reads at
     /// most `MAX_READS` (65 536) types in all, else [`Why::Limit`], so a former
     /// that grows its parameters at each step costs up to that many reads.
+    /// Under `NoChoice`, `NoMask` and `Stored` each part first asks its class,
+    /// a [`crate::class::class_of`], and is clear at a class that holds no
+    /// value in the program.
     /// Under `Objective`, `NoMask` and `Splits` each part asks each fact in
     /// `known` before the rules, and each fact that is a function type is
     /// opened and matched against the part by `says`, with a
@@ -328,6 +331,20 @@ impl<'f> Walk<'f> {
                 class::class_of(kernel, cx, &normal)?,
                 Class4::Zero | Class4::Tracked | Class4::Absent
             )
+        {
+            return Ok(true);
+        }
+        // A type of class `0` has no value in the program and stores
+        // nothing, so it mentions no `Mask` (`lang.md` 4.8). A tuple type is
+        // read field by field, each asked on its own, so its class is not
+        // asked whole: on a tuple that doubles at each level that would read
+        // the same fields again at each.
+        if matches!(self.judgment, Judgment::NoMask(_) | Judgment::Stored)
+            && !matches!(
+                normal.kind(),
+                ValueKind::TupleTy(..) | ValueKind::Pi(..) | ValueKind::Array(..)
+            )
+            && class::class_of(kernel, cx, &normal)? == Class4::Zero
         {
             return Ok(true);
         }

@@ -9032,10 +9032,14 @@ no kept part of a `Trade` has a type that mentions one (LUS4025), and
 `NoMask(S)` says that `S` mentions none. They are
 binders and results of functions, and nothing else: a result gives one back.
 A type mentions one when the walk of section 3.6 meets one in it, but for
-two things it does not read: a function type, whose binders and result are
-where the two stand, and the `Give` and the `Get` of a `Trade`, which are
-the binder and the result of its step. A family that calls itself on other
-terms for ever, a definition by cases on a variable as `Filled` is, mentions
+three things it does not read: a function type, whose binders and result are
+where the two stand; the `Give` and the `Get` of a `Trade`, which are
+the binder and the result of its step; and a type of class `0`, which has no
+value in the program and so stores nothing, as `Filled(state)` and
+`Valid(T, bytes)`. A field held at `0` whose type is a `Mask` still mentions
+one: the type is `tracked`. A family that calls itself on other
+terms for ever, a definition by cases on a variable whose type is of
+another class, mentions
 none the walk meets: the walk stops at the limit of 3.6 inside the first
 `match` of it that does not reduce, and goes on with the rest of the type,
 so a field after it is read. What is stored there is asked again at each
@@ -9052,7 +9056,8 @@ pub extern NoMask: function (S: Type) -> 0 Type;
 
 It is a goal form, decided by looking at the type with the walk of
 "mentions", as `Splits` and `Objective` are (sections 3.7 and 3.8): every
-field counts, the erased ones too. `spawn` owes it of its state,
+field counts, the erased ones too, and a type of class `0` mentions none.
+`spawn` owes it of its state,
 `invariant.create` of its content, and `trade.make` of its kept part. On a
 type variable, an application of a variable and a call of a definition that
 does not reduce it is not decided by looking: a hole reads the facts

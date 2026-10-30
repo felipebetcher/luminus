@@ -116,8 +116,10 @@ pub fn reaches(
 /// Forces `ty` once per lambda it is under, at most [`MAX_DEPTH`] of
 /// them, closing each body with fresh variables ([`close_body`], one per
 /// family). Then one [`Walk::judge`] with the rules of what a type mentions,
-/// which stops at the first `Mask` or `Opened`. A reach that does not end
-/// (`TooDeep`) is no mention and gives `None`.
+/// which stops at the first `Mask` or `Opened`. At each type it reads it
+/// calls [`Walk::class_of_whole`], a class walk of that type, and goes no
+/// further into one of class `0`. A reach that does not end (`TooDeep`) is no mention and
+/// gives `None`.
 ///
 /// # Mirrors
 ///
@@ -206,7 +208,8 @@ impl NoMask {
 /// # Cost
 ///
 /// One [`Walk::judge`] of `ty`, which stops at the first part that is not
-/// decided. For each type it meets, it asks every fact in `known` through
+/// decided. For each type it meets, it calls [`Walk::class_of_whole`] and goes
+/// no further into one of class `0`, and asks every fact in `known` through
 /// [`Walk::said`]: a [`crate::check::nosize::covers_with`] per fact, so a type
 /// read costs the number of facts in scope times a conversion. Clones `ty`
 /// once. A `match` whose reach does not end mentions none and the walk goes
@@ -459,8 +462,14 @@ impl Rules for Mentions<'_> {
         answer.is_yes()
     }
 
-    /// A fact in scope says it of the whole type, whatever it is made of.
+    /// A type of class `0` has no value in the program and stores nothing,
+    /// so it mentions none (`lang.md` 4.8): a fact such as `Filled(state)`
+    /// is not read through. Otherwise a fact in scope says it of the whole
+    /// type, whatever it is made of.
     fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        if walk.class_of_whole(ty, rec)? == Some(Class4::Zero) {
+            return Ok(true);
+        }
         let former = walk.cx.signature().builtins().global(Known::PreludeNoMask);
         let known = walk.rules.known;
         walk.said(former, known, ty, rec)

@@ -319,10 +319,17 @@ impl<'a, R: Rules> Walk<'a, R> {
     ///
     /// # Called by
     ///
-    /// `crate::check::chosen::Holds::fact`.
-    pub(crate) fn class_of_whole(&mut self, ty: &Value, rec: u32) -> Result<Option<Class4>, CoreError> {
+    /// `crate::depth::Mentions::fact`, `crate::check::chosen::Holds::fact`.
+    pub(crate) fn class_of_whole(
+        &mut self,
+        ty: &Value,
+        rec: u32,
+    ) -> Result<Option<Class4>, CoreError> {
         let forced = force_at(self.cx, ty.clone(), rec)?;
-        if matches!(forced, Value::TupleTy(..) | Value::Pi(..) | Value::Array(..)) {
+        if matches!(
+            forced,
+            Value::TupleTy(..) | Value::Pi(..) | Value::Array(..)
+        ) {
             return Ok(None);
         }
         self.class(&forced).map(Some)
