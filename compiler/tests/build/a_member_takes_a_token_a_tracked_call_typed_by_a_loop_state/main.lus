@@ -1,9 +1,9 @@
 // A loop places a member at each turn, with a token a tracked call made at
 // the turn's item, so the member's arguments are typed by a state of the
 // loop. The state of the task keeps them across the spawn's `await`, and
-// where the step resumes the loop is written again: what the first turn
-// alone takes is typed by the fields the states start from, since the type
-// of a state reads the states before it as variables (lang.md 2.14, 4.11).
+// where the step resumes the part after the `await` takes them typed by the
+// fields that kept them, and gives the loop's part the next states
+// (lang.md 2.5, 2.14, 4.11).
 // A second task joins the members and takes their tokens apart.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;

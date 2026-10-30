@@ -1,10 +1,10 @@
 // One async function echoes a connection in a loop: at each turn it awaits
 // `read_exact` of 8 bytes into a buffer and `write_all` of what came from
 // the same buffer, until a read comes short. Each child's result is typed by
-// its arguments, which name states of the loop: where the function resumes
-// after a child's stop, the loop is written again and its states start from
-// what the state kept, so the result is at the values the turn passed, and
-// the access the read gives back is the one the write takes (lang.md 4.11).
+// its arguments, which name states of the loop: the state keeps them, so
+// where the function resumes after a child's stop the result is at the
+// values the turn passed, and the access the read gives back is the one the
+// write takes (lang.md 4.11).
 //
 // The rest is `an_echo_server_and_client_on_the_inline_driver`: on the
 // inline driver nothing runs beside a task, so the client connects, writes

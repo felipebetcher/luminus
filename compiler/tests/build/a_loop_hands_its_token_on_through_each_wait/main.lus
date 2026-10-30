@@ -1,7 +1,7 @@
 // A loop whose turn gives a token state to a request, and takes it back from
-// the reply before `self`: where the step resumes, the loop is written again
-// with nothing to start that state from, so the turn after the stop hands it
-// on to the next turn with the proof the loop carries (lang.md 2.5, 2.14).
+// the reply before `self`: where the step resumes, the part after the
+// `await` hands it on to the loop's part, where the next turn starts
+// (lang.md 2.5, 2.14).
 // Each turn waits for a connection to a listener that no one connects to,
 // until a deadline a millisecond away, and counts down.
 
