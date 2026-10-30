@@ -4003,14 +4003,18 @@ fn unspent_under(ctx: &mut Ctx, former: Option<Former>) -> Elab<Vec<Unspent>> {
 }
 
 /// Every value in scope and every field of one that the search reaches,
-/// used or not, whose type former may be this one, in scope order: where a
-/// fact of that former that the search reads may stand (`lang.md` 4.6).
+/// used or not, whose type is of this former, in scope order: where a fact of
+/// that former that the search reads stands (`lang.md` 4.6).
 ///
 /// # Cost
 ///
-/// One read of the scope for every value in scope and every field of one that the
-/// search reaches, whose type former may be the one given, used or not: linear in
-/// the values in scope and the size of the records on them.
+/// One read of the scope for every value in scope and every field of one that
+/// the search reaches, whose type former may be the one given, used or not:
+/// linear in the values in scope and the size of the records on them. Then one
+/// [`Ctx::force`] of the type of each, and a copy of the path of each that is
+/// of the former. A path is copied only there: a proof over the cells of a
+/// long array holds a field at each depth, and copying every path would be
+/// quadratic in its length.
 ///
 /// # Called by
 ///
@@ -4019,15 +4023,19 @@ pub(crate) fn every_value(
     ctx: &mut Ctx,
     former: impl Into<lus_core::value::Former>,
 ) -> Elab<Vec<Unspent>> {
-    let wanted = Wanted::Of(former.into().into());
+    let former = former.into();
+    let wanted = Wanted::Of(former.into());
     let scan = scope::read(ctx, ctx.locals_len(), None, true, wanted)?;
-    Ok(scan
-        .candidates
-        .into_iter()
-        .map(|candidate| Unspent {
+    let mut found = Vec::new();
+    for candidate in scan.candidates {
+        if former.arguments(&ctx.force(&candidate.ty)?).is_none() {
+            continue;
+        }
+        found.push(Unspent {
             root: candidate.root,
             steps: candidate.steps.to_vec(),
             ty: candidate.ty,
-        })
-        .collect())
+        });
+    }
+    Ok(found)
 }
