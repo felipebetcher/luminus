@@ -298,8 +298,8 @@ try_now = function (
             .Go = halted else { .Halt { (tried = .Answered(reply = .Sleep(result = .Error(reason = .Cancelled))), bound) } };
             (tried = .Waiting(parked = .Sleeping(bound, same = .Refl)), bound)
         }
-        // A yield lets every other task that can run run first: it waits
-        // until the next turn of the loop.
+        // A yield is answered before it gets here (`begin`, `settle`); one
+        // that did would wait for the next pass of the loop.
         .Yield {
             .Go = halted else { .Halt { (tried = .Answered(reply = .Yield(result = .Error(reason = .Cancelled))), bound) } };
             (tried = .Waiting(parked = .Yielding(bound, same = .Refl)), bound)

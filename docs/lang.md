@@ -11023,11 +11023,13 @@ completion then answers it, with `-ECANCELED` as `.Cancelled` or
 `.TimedOut`, a read as stopped with its buffer as the kernel left it, or
 with the result that came first: the bytes that came, the count written.
 The completion of the cancel is read and dropped. A sleep, a yield and a
-deadline of a request the loop answers itself write no entry. The entries a
-turn writes go to the kernel in one `io_uring_enter`, which waits until a
-completion comes or the nearest deadline only where no task can run and no
-completion is there; a turn with nothing to hand over and nothing to wait
-for makes no call. The kernel posts a completion, and writes the buffer of
+deadline of a request the loop answers itself write no entry. The loop goes
+a pass at a time and its tables and seats are kept and written as
+`evented`'s are. The entries a pass writes go to the kernel in one
+`io_uring_enter` at its end, which waits until a completion comes or the
+nearest deadline only where no task is queued and the root cannot run; it
+looks without waiting where an entry is to be handed over, a request is in
+the kernel or a request has a deadline, and otherwise makes no call. The kernel posts a completion, and writes the buffer of
 a read, only inside that call. A `.Notify` waits on the bell with the
 thread's `Blocking`, as on `evented`.
 
