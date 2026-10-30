@@ -1,0 +1,4 @@
+the parent spawned the child into its frame
+the parent joined the child
+the child gave 42
+exit 0

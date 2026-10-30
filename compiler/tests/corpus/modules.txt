@@ -1559,31 +1559,36 @@ module std.system
   item pub socket_tcp def after 98
   item fail_closing def after 99
   item pub connect_tcp def after 100
-  item pub listen_tcp def after 101
-  item pub local_endpoint def after 102
-  item pub Accepted def after 103
-  item accept4 extern after 104
-  item take_connection def after 105
-  item pub accept_connection def after 106
-  item shutdown extern after 107
-  item shut_write def after 108
-  item pub shutdown_write def after 109
-  item pub receive_bytes def after 110
-  item pub send_bytes def after 111
-  item Watched def after 112
-  item WatchedCountOn def after 113
-  item WatchedCount def after 114
-  item poll extern after 115
-  item pub Readiness def after 116
-  item wait_for def after 117
-  item pub Interest def after 118
-  item events_of def after 119
-  item longest_wait def after 120
-  item timeout_to def after 121
-  item wait_ever def after 122
-  item pub wait_until def after 123
-  item pub wait_readable def after 124
-  item pub wait_writable def after 125
+  item pub Connecting def after 101
+  item pub begin_connect def after 102
+  item getsockopt extern after 103
+  item error_option def after 104
+  item pub pending_error def after 105
+  item pub listen_tcp def after 106
+  item pub local_endpoint def after 107
+  item pub Accepted def after 108
+  item accept4 extern after 109
+  item take_connection def after 110
+  item pub accept_connection def after 111
+  item shutdown extern after 112
+  item shut_write def after 113
+  item pub shutdown_write def after 114
+  item pub receive_bytes def after 115
+  item pub send_bytes def after 116
+  item Watched def after 117
+  item WatchedCountOn def after 118
+  item WatchedCount def after 119
+  item poll extern after 120
+  item pub Readiness def after 121
+  item wait_for def after 122
+  item pub Interest def after 123
+  item events_of def after 124
+  item longest_wait def after 125
+  item timeout_to def after 126
+  item wait_ever def after 127
+  item pub wait_until def after 128
+  item pub wait_readable def after 129
+  item pub wait_writable def after 130
 module std.driver
   path std/driver.lus
   state ok
@@ -1630,6 +1635,8 @@ module std.driver
   bound Stopped = system.Stopped
   bound Instant = system.Instant
   bound never = system.never
+  bound Endpoint = system.Endpoint
+  bound Interest = system.Interest
   bound system = std.system
   item pub Bell def after 11
   item pub Listen def after 12
@@ -1652,52 +1659,55 @@ module std.driver
   item pub Reply def after 29
   item pub sleep_until def after 30
   item pub yield_now def after 31
-  item pub Step def after 32
-  item pub Wake def after 33
-  item pub Frame def after 34
-  item pub NoSlots def after 35
-  item pub OwnOf def after 36
-  item pub AfterOf def after 37
-  item pub Machine def after 38
-  item pub Own def after 39
-  item pub After def after 40
-  item pub start_machine def after 41
-  item pub start_at def after 42
-  item pub step_machine def after 43
-  item pub Slot def after 44
-  item pub emptied def after 45
-  item pub Future def after 46
-  item pub Header def after 47
-  item pub TaskCell def after 48
-  item pub level_of def after 49
-  item pub Fresh def after 50
-  item pub Ended def after 51
-  item pub Task def after 52
-  item pub done_of def after 53
-  item pub cell_of def after 54
-  item fresh_at def after 55
-  item ended_at def after 56
-  item ready def after 57
-  item failed def after 58
-  item pub perform def after 59
-  item pub drive def after 60
-  item run_task def after 61
-  item pub make_run def after 62
-  item at_depth def after 63
-  item seal def after 64
-  item pub prepare def after 65
-  item pub spawn def after 66
-  item pub spawned def after 67
-  item pub join def after 68
-  item pub cancel def after 69
-  item pub ended def after 70
-  item pub Driver def after 71
-  item pub Loop def after 72
-  item unit_join def after 73
-  item names def after 74
-  item pub open def after 75
-  item pub close def after 76
-  item pub block_on def after 77
+  item pub accept def after 32
+  item pub connect def after 33
+  item pub ready def after 34
+  item pub Step def after 35
+  item pub Wake def after 36
+  item pub Frame def after 37
+  item pub NoSlots def after 38
+  item pub OwnOf def after 39
+  item pub AfterOf def after 40
+  item pub Machine def after 41
+  item pub Own def after 42
+  item pub After def after 43
+  item pub start_machine def after 44
+  item pub start_at def after 45
+  item pub step_machine def after 46
+  item pub Slot def after 47
+  item pub emptied def after 48
+  item pub Future def after 49
+  item pub Header def after 50
+  item pub TaskCell def after 51
+  item pub level_of def after 52
+  item pub Fresh def after 53
+  item pub Ended def after 54
+  item pub Task def after 55
+  item pub done_of def after 56
+  item pub cell_of def after 57
+  item fresh_at def after 58
+  item ended_at def after 59
+  item wait_ready def after 60
+  item failed def after 61
+  item pub perform def after 62
+  item pub drive def after 63
+  item run_task def after 64
+  item pub make_run def after 65
+  item at_depth def after 66
+  item seal def after 67
+  item pub prepare def after 68
+  item pub spawn def after 69
+  item pub spawned def after 70
+  item pub join def after 71
+  item pub cancel def after 72
+  item pub ended def after 73
+  item pub Driver def after 74
+  item pub Loop def after 75
+  item unit_join def after 76
+  item names def after 77
+  item pub open def after 78
+  item pub close def after 79
+  item pub block_on def after 80
 module std.inline
   path std/inline.lus
   state ok
@@ -1728,6 +1738,79 @@ module std.inline
   item close def after 8
   item block_on def after 9
   item pub inline def after 10
+module std.io
+  path std/io.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.memory
+  reaches std.driver
+  reaches std.system
+  bound Event = effects.Event
+  bound Host = effects.Host
+  bound Ref = memory.Ref
+  bound Access = memory.Access
+  bound at_offset = memory.at_offset
+  bound memory = std.memory
+  bound Bound = driver.Bound
+  bound Free = driver.Free
+  bound Request = driver.Request
+  bound Descriptor = system.Descriptor
+  bound Waits = system.Waits
+  bound Open = system.Open
+  bound Stopped = system.Stopped
+  item pub Short def after 5
+  item recount def after 6
+  item cut_from def after 7
+  item mend_from def after 8
+  item mend_back def after 9
+  item remaining def after 10
+  item advance def after 11
+  item write_all#plain def after 12
+  item write_all#Args def after 13
+  item write_all#Frame def after 14
+  item write_all#Held def after 15
+  item write_all#State def after 16
+  item write_all#Output def after 17
+  item write_all#Children def after 18
+  item write_all#Kids def after 19
+  item write_all#Asks def after 20
+  item write_all#start def after 21
+  item write_all#step def after 22
+  item pub write_all def after 23
+  item pub write_all#future def after 24
+  item place def after 25
+  item hold def after 26
+  item grown def after 27
+  item read_exact#plain def after 28
+  item read_exact#Args def after 29
+  item read_exact#Frame def after 30
+  item read_exact#Held def after 31
+  item read_exact#State def after 32
+  item read_exact#Output def after 33
+  item read_exact#Children def after 34
+  item read_exact#Kids def after 35
+  item read_exact#Asks def after 36
+  item read_exact#start def after 37
+  item read_exact#step def after 38
+  item pub read_exact def after 39
+  item pub read_exact#future def after 40
+  item find def after 41
+  item line_of def after 42
+  item read_line#plain def after 43
+  item read_line#Args def after 44
+  item read_line#Frame def after 45
+  item read_line#Held def after 46
+  item read_line#State def after 47
+  item read_line#Output def after 48
+  item read_line#Children def after 49
+  item read_line#Kids def after 50
+  item read_line#Asks def after 51
+  item read_line#start def after 52
+  item read_line#step def after 53
+  item pub read_line def after 54
+  item pub read_line#future def after 55
 module std.threads
   path std/threads.lus
   state ok

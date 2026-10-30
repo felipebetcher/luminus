@@ -290,6 +290,7 @@ impl<'a> Printer<'a> {
             Expr::AddressOf(inner) => self.wrap(level, "address_of", inner),
             Expr::Async(inner) => self.wrap(level, "async", inner),
             Expr::Await(inner) => self.wrap(level, "await", inner),
+            Expr::InFrame(inner) => self.wrap(level, "in_frame", inner),
             Expr::Machine { part, .. } => {
                 self.open("machine");
                 self.word(part.suffix());

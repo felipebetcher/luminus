@@ -627,6 +627,65 @@ error[LUS5004]: a type mentions itself where it is not strictly positive
   = function: Trade
 ```
 
+# Three checker defects found keeping state in place
+
+## 12. The cell of an `alloca` of one cell is not reached by `x[0].ref`
+
+`alloca(count = 1)` gives the access to an array of one cell, `.Uninit`. A call that asks the access to that cell at the address `x[0].ref` is refused, though `as_cell` of `memory.lus` is a move the checker writes (lang.md 2.10, 4.6). Writing `memory.as_cell(at = x);` first, and the address as `memory.index(at = x, i = 0)`, checks.
+
+```lus
+(Ref, Access, alloca) = std.memory;
+
+take = function (at: Ref(u64), cell: Access(at, .Uninit)) -> (cell: Access(at, .Uninit)) {
+    (cell)
+};
+
+probe = function (n: u64) -> u64 {
+    (kids, cells) = alloca(count = 1, T = u64);
+    take(at = kids[0].ref);
+    n
+};
+```
+
+```
+error[LUS4018]: there is no access here: no `memory.Access(kids[..].ref.cell, Uninit)` is in scope for `cell`
+ --> main.lus:9:5
+  |
+9 |     take(at = kids[0].ref);
+  = request: memory.Access(kids[..].ref.cell, Uninit)
+```
+
+## 13. A loop with a `Host` state at the end of an async body that holds an array loses the `Host`
+
+The loop is the tail of the body, and an array local is in scope. Binding the loop's value first, `got = loop (...) { ... }; got`, checks. The same body with no array local checks as written.
+
+```lus
+(Event, Host) = std.effects;
+driver = std.driver;
+
+counts = async function (first: u64) -> u64 {
+    mine: Array(u64, 4) = [1; 4];
+    loop (left: u64 = first, last: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = 0 < left else {
+            .No { last }
+        };
+        .Yield(result = yielded) = driver.yield_now().await;
+        match yielded { .Ok { } .Error { } };
+        self(left = left - 1, last = mine[1])
+    }
+};
+```
+
+```
+error[LUS4018]: there is no access here: no `effects.Host(append(_, done))` is in scope for `host`: `host` was used at line 6
+ --> main.lus:4:10
+  = went: `host` was used at line 6
+```
+
+## 14. The core accepted two parts of a machine that the kernel refused
+
+While the step learned to keep a local's cell in the frame, two parts the checker wrote were accepted by `lus_core` and refused by the kernel with LUS7001: `name#Kids` and then `name#Asks` of an async function that spawns into an `alloca` of one `TaskCell(child, (n))`. In both, a type named the parameter `n` by the state's field in one place and by the argument `args#.n` in another, with no equation between the two in scope. The kernel is right (lang.md 3.4): the two are different variables. The parts are now written with one name for each, so the shipped compiler does not reach it; the core's acceptance of such a term is the defect, and it shows when a part mixes the two names.
+
 ## Left on the driver
 
 - `inline` performs `Notify` with no deadline: `wait_bell` waits until the bell rings, whatever the request's bound.

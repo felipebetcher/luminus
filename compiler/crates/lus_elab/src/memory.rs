@@ -592,6 +592,28 @@ pub struct CellLocal {
     /// The expressions that give the value of its scope: the cell ends in
     /// front of each.
     leaves: Rc<[ExprId]>,
+    /// Where it was bound: the statement or the function that made it.
+    site: Loc,
+    /// Whether its cell is one of the frame of a task, which the step of an
+    /// async function is given and neither makes nor ends (`lang.md` 2.10,
+    /// 4.11).
+    in_frame: bool,
+}
+
+/// A local with an address in scope, as an async function reads it where
+/// an `await` stands (`lang.md` 2.10, 4.11).
+pub struct CellPlace {
+    /// The level of the local's value, and of what its cell gave.
+    pub value: Lvl,
+    pub cell: Lvl,
+    /// The name the source gave it, where a binding of the source made it.
+    pub sym: Option<Symbol>,
+    /// Where it was bound.
+    pub site: Loc,
+    /// The type of the cell.
+    pub ty: Value,
+    /// The address of the cell.
+    pub at: Value,
 }
 
 /// How a message names the end of the cell of a local, before its name.
@@ -608,6 +630,109 @@ pub fn cell_levels(ctx: &Ctx) -> Vec<(Lvl, Lvl)> {
         .iter()
         .map(|cell| (cell.value, cell.cell))
         .collect()
+}
+
+/// Each local with an address in scope, with its name, where it was bound,
+/// the type of its cell and its address.
+pub fn places(ctx: &mut Ctx) -> Elab<Vec<CellPlace>> {
+    let cells = ctx.memory_now().cells.clone();
+    let mut out = Vec::with_capacity(cells.len());
+    for cell in cells {
+        let at = cell_field(ctx, cell.cell, CELL_AT, Origin::CHECKER)?;
+        let at = ctx.eval(at)?;
+        let sym = ctx.local(cell.value.0 as usize).and_then(|local| local.sym);
+        out.push(CellPlace {
+            value: cell.value,
+            cell: cell.cell,
+            sym,
+            site: cell.site,
+            ty: cell.ty,
+            at,
+        });
+    }
+    Ok(out)
+}
+
+/// The content and the part of the access in scope at an address, with
+/// nothing taken: what the cell holds where the checker stands.
+pub fn held_at(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Value)>> {
+    let access = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::MemoryAccess)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let held = match crate::tokens::token_at(ctx, Former::Global(access), at, Origin::CHECKER)? {
+        Some(held) => arguments_of(ctx, &held, access, 4)?,
+        None => None,
+    };
+    Ok(held.and_then(|args| Some((args.get(2)?.clone(), args.get(3)?.clone()))))
+}
+
+/// `name = in_frame(address)`, in the step of an async function: `name` is
+/// a local with an address whose cell is the one at `address` in the
+/// task's frame, whose access is in scope (`lang.md` 2.10, 4.11). Nothing
+/// is made and nothing is written: the cell is the frame's, and so is its
+/// end. What the local is bound to is a tuple of the address alone, read
+/// through by name as the cell of any local is.
+pub fn in_frame(
+    ctx: &mut Ctx,
+    sym: Symbol,
+    address: ExprId,
+    origin: Origin,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let bad = || ElabError::Core(CoreError::BadId);
+    let (at, at_ty) = infer(ctx, address)?;
+    let held = pointee(ctx, &at_ty)?.ok_or_else(bad)?;
+    let held_term = ctx.quote(&held)?;
+    let cell_ty = form_type(ctx, Form::Cell(held_term))?;
+    let cell_ty_term = ctx.quote(&cell_ty)?;
+    let Some(Term::TupleTy(telescope, class)) = ctx.cx().store().term(cell_ty_term) else {
+        return Err(bad());
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(telescope)
+        .ok_or_else(bad)?
+        .to_vec();
+    let given = binders.get(..=CELL_AT as usize).ok_or_else(bad)?.to_vec();
+    let given = ctx.cx_mut().store_mut().add_telescope(&given);
+    let given_term = ctx.add(Term::TupleTy(given, class), origin);
+    let given_ty = ctx.eval(given_term)?;
+    let fields = ctx.cx_mut().store_mut().add_terms(&[at]);
+    let tuple = ctx.add(Term::Tuple(given_term, fields), origin);
+    let tuple_value = ctx.eval(tuple)?;
+    let name = ctx.name(sym);
+    let here = ctx.locals_len();
+    let known = ctx.memory_now().cells.len();
+    let made: Elab<TermId> = (|ctx: &mut Ctx| {
+        let cell = ctx.push_defined(Some(sym), name, given_ty, tuple_value);
+        let site = ctx.loc(origin);
+        ctx.memory().cells.push(CellLocal {
+            name,
+            value: cell,
+            cell,
+            ty: held,
+            leaves: Rc::from(Vec::new()),
+            site,
+            in_frame: true,
+        });
+        let inner = body(ctx)?;
+        Ok(binding(
+            ctx,
+            name,
+            given_term,
+            Written::None,
+            tuple,
+            inner,
+            origin,
+        ))
+    })(ctx);
+    ctx.memory().cells.truncate(known);
+    ctx.truncate_locals(here);
+    made
 }
 
 /// What a field of the cell of a local is written as in a message, when
@@ -983,12 +1108,15 @@ fn cells(
         let wrote_result = wrote.result.clone();
         let wrote_ty = ctx.quote(&wrote_result)?;
         ctx.push_bound(None, *name, wrote_result, None);
+        let site = ctx.loc(origin);
         ctx.memory().cells.push(CellLocal {
             name: *name,
             value: *level,
             cell,
             ty: held,
             leaves: Rc::clone(leaves),
+            site,
+            in_frame: false,
         });
         let inner = cells(ctx, rest, leaves, origin, body)?;
         let inner = binding(
@@ -1045,7 +1173,7 @@ pub fn end_cells(ctx: &mut Ctx, leaf: ExprId, body: Rest<'_>) -> Elab<TermId> {
         .cells
         .iter()
         .rev()
-        .filter(|cell| cell.leaves.contains(&leaf))
+        .filter(|cell| !cell.in_frame && cell.leaves.contains(&leaf))
         .cloned()
         .collect();
     if ending.is_empty() {
@@ -3629,12 +3757,15 @@ fn bind_alloca(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) ->
         let cell_ty_term = ctx.quote(&cell_ty)?;
         let cell = ctx.push_bound(None, name, cell_ty.clone(), None);
         let leaves = scope_leaves(ctx, block);
+        let site = ctx.loc(origin);
         ctx.memory().cells.push(CellLocal {
             name,
             value: cell,
             cell,
             ty: array,
             leaves,
+            site,
+            in_frame: false,
         });
         // The access moves out of the cell into what the call gives.
         let at = cell_field(ctx, cell, CELL_AT, origin)?;

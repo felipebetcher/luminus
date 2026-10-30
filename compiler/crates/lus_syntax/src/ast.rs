@@ -324,6 +324,11 @@ pub enum Expr {
     /// A term the checker made, by its number among the terms of the tree it
     /// builds for a part of an async function. No file holds one.
     Core(u32),
+    /// `x = in_frame;` in the step of an async function: `x` is a local
+    /// with an address whose cell is the one at this address in the task's
+    /// frame, with its access in scope (`lang.md` 2.10, 4.11). The step
+    /// neither makes the cell nor ends it. No file holds one.
+    InFrame(ExprId),
 }
 
 /// The most `await`s an async function holds, and the most fields the
@@ -505,6 +510,7 @@ pub const MACHINE_NAMES: &[&str] = &[
     "cell0#",
     "slot0#",
     "emptied",
+    "cells#",
 ];
 
 impl MachinePart {
@@ -517,7 +523,12 @@ impl MachinePart {
     /// step gives what it takes apart there, `loop#0` for the label of a
     /// loop the step writes, at the depth of the loops around it, and `t#0`
     /// for what a loop written where a stop resumes hands its first turn, and
-    /// `h#0` for a fact a stop decides again, each to `MACHINE_LIMIT`.
+    /// `h#0` for a fact a stop decides again; for a local whose cell is in
+    /// the task's frame, `l#0` for the cell, `fv#0` and `ff#0` for what a
+    /// state keeps of it and that it is filled, `hf#0` for that fact where
+    /// a stop decides it, `fc#0` and `ffc#0` for the same two as states of
+    /// a loop the step writes, `la#0` for the address of the cell, and
+    /// `kf#0` for a fact of it the slots keep; each to `MACHINE_LIMIT`.
     pub fn numbered() -> impl Iterator<Item = String> {
         (0..MACHINE_LIMIT).flat_map(|at| {
             [
@@ -546,6 +557,14 @@ impl MachinePart {
                 format!("loop#{at}"),
                 format!("t#{at}"),
                 format!("h#{at}"),
+                format!("l#{at}"),
+                format!("fv#{at}"),
+                format!("ff#{at}"),
+                format!("hf#{at}"),
+                format!("fc#{at}"),
+                format!("ffc#{at}"),
+                format!("kf#{at}"),
+                format!("la#{at}"),
             ]
         })
     }
@@ -1071,7 +1090,8 @@ impl Ast {
             | Expr::Deref(inner)
             | Expr::AddressOf(inner)
             | Expr::Async(inner)
-            | Expr::Await(inner) => out.expr(inner),
+            | Expr::Await(inner)
+            | Expr::InFrame(inner) => out.expr(inner),
             Expr::Path { base, .. } => out.expr(base),
             Expr::Index { base, index } => {
                 out.expr(base);
@@ -1524,6 +1544,7 @@ mod tests {
                 Expr::Await(_) => "await",
                 Expr::Machine { .. } => "machine",
                 Expr::Core(_) => "core",
+                Expr::InFrame(_) => "in frame",
             },
             NodeId::Pat(id) => match ast.pat(id) {
                 Pat::Error => "pat error",

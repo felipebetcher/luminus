@@ -6,7 +6,3 @@ hole compiler/tests/holes/ok/an_array_cast_to_another_length_given_to_an_erased_
   goal Eq(length(cast(value = a)), n)
   hypothesis same: Eq(m, n)
   decided
-hole compiler/tests/holes/ok/an_array_cast_to_another_length_given_to_an_erased_binder/main.lus:12:5
-  goal Eq(length(cast(value = a)), n)
-  hypothesis same: Eq(m, n)
-  decided
