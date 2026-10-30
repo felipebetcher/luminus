@@ -657,8 +657,8 @@ watch_words: usize = 8192;
 
 // An array of words of the loop, full: plain values that a turn reads and
 // writes by index, each index checked against `size`.
-Table = type (n: Nat, at: Ref(Array(u64, n))) {
-    Table(place: Ref(Array(u64, n)), here: Eq(place, at), size: usize, whole: Eq(nat(size), n), cells: 0 Array(u64, n), access: Access(at, cells), full: Filled(cells)),
+Token = tracked type (n: Nat, at: Ref(Array(u64, n))) {
+    Token(cells: 0 Array(u64, n), access: Access(at, cells), full: Filled(cells), alloc: memory.Alloc(at)),
 };
 
 // Full cells, once one of them is taken out and a value put back.
@@ -672,31 +672,29 @@ refilled = function (T: Type, cells: List(Content(T)), at: Nat, value: T, all: F
 };
 
 // The word at `i`, or 0 past the end.
-word_at = function (n: Nat, at: 0 Ref(Array(u64, n)), table: Table(at), i: u64) -> (table: Table(at), word: u64) {
-    .Table(place, size, here = here, whole = whole, cells = cells, access = access, full = full) = table;
-    .Refl = here;
+word_at = function (n: Nat, at: Ref(Array(u64, n)), size: usize, whole: Eq(nat(size), n), i: u64, table: Token(at)) -> (word: u64, table: Token(at)) {
+    .Token(cells = cells, access = access, full = full, alloc = alloc) = table;
     .Refl = whole;
     match i < size {
         .Yes(proof = inside) {
-            (got, access = back) = memory.read_at(at = place, i, inside = inside, full = filled_at(cells, nat(i), full, inside), access = access);
-            (table = .Table(place, size, here = .Refl, whole = .Refl, cells = cells, access = back, full = full), word = got)
+            (got, access = back) = memory.read_at(at, i, inside = inside, full = filled_at(cells, nat(i), full, inside), access = access);
+            (word = got, table = .Token(cells = cells, access = back, full = full, alloc = alloc))
         }
-        .No { (table = .Table(place, size, here = .Refl, whole = .Refl, cells = cells, access = access, full = full), word = 0) }
+        .No { (word = 0, table = .Token(cells = cells, access = access, full = full, alloc = alloc)) }
     }
 };
 
 // The word at `i`, written; nothing past the end.
-set_at = function (n: Nat, at: 0 Ref(Array(u64, n)), table: Table(at), i: u64, value: u64) -> (table: Table(at)) {
-    .Table(place, size, here = here, whole = whole, cells = cells, access = access, full = full) = table;
-    .Refl = here;
+set_at = function (n: Nat, at: Ref(Array(u64, n)), size: usize, whole: Eq(nat(size), n), i: u64, value: u64, table: Token(at)) -> (table: Token(at)) {
+    .Token(cells = cells, access = access, full = full, alloc = alloc) = table;
     .Refl = whole;
     match i < size {
         .Yes(proof = inside) {
-            (got = old, access = gone) = memory.move_out_at(at = place, i, inside = inside, full = filled_at(cells, nat(i), full, inside), access = access);
-            (access = back) = memory.write_at(at = place, i, value, inside = inside, access = gone);
-            (table = .Table(place, size, here = .Refl, whole = .Refl, cells = update(update(cells, nat(i), .Uninit), nat(i), .Init(value)), access = back, full = refilled(cells, nat(i), value, full, _)))
+            (got = old, access = gone) = memory.move_out_at(at, i, inside = inside, full = filled_at(cells, nat(i), full, inside), access = access);
+            (access = back) = memory.write_at(at, i, value, inside = inside, access = gone);
+            (table = .Token(cells = update(update(cells, nat(i), .Uninit), nat(i), .Init(value)), access = back, full = refilled(cells, nat(i), value, full, _), alloc = alloc))
         }
-        .No { (table = .Table(place, size, here = .Refl, whole = .Refl, cells = cells, access = access, full = full)) }
+        .No { (table = .Token(cells = cells, access = access, full = full, alloc = alloc)) }
     }
 };
 
@@ -723,7 +721,7 @@ fill = function (T: * Type, n: Nat, place: Ref(Array(T, n)), count: usize, whole
 };
 
 // A table of `count` words on the heap, each `value`, with its Alloc.
-Made = type (n: Nat) { Made(at: Ref(Array(u64, n)), table: Table(at), alloc: memory.Alloc(at)) };
+Made = type (n: Nat) { Made(at: Ref(Array(u64, n)), table: Token(at)) };
 
 make_table = function (n: Nat, count: usize, whole: Eq(nat(count), n), value: u64, heap: Heap) -> (heap, made: Option(Made(n))) {
     .Refl = whole;
@@ -731,14 +729,12 @@ make_table = function (n: Nat, count: usize, whole: Eq(nat(count), n), value: u6
     (access = written) = fill(place, count, value, whole = .Refl, access = blank);
     (made = .Some(value = .Made(
         at = place,
-        table = .Table(place, size = count, here = .Refl, whole = .Refl, cells = replicate(nat(count), Content.Init(value)), access = written, full = filled_replicate(nat(count), value, _)),
-        alloc = owned,
+        table = .Token(cells = replicate(nat(count), Content.Init(value)), access = written, full = filled_replicate(nat(count), value, _), alloc = owned),
     )))
 };
 
 free_table = function (n: Nat, made: Made(n), heap: Heap) -> (heap) {
-    .Made(at = place, table = .Table(here = here, access = cells), alloc = owned) = made;
-    .Refl = here;
+    .Made(at = place, table = .Token(access = cells, alloc = owned)) = made;
     (access = gone) = memory.forget(at = place, access = cells);
     (access = spread) = memory.spread(at = place, access = gone);
     memory.free_array(at = place, access = spread, alloc = owned);
@@ -954,49 +950,61 @@ wiped = function (T: Type, c: List(Content(T)), k: Nat, m: Nat, n: Nat, long: Eq
     }
 };
 
-// The addresses of the arrays of a loop.
-Places = type (thread: ThreadId) {
-    Places(
+// The words of a loop, in a cell of the stack of `block_on`: the addresses
+// of its seats and of its tables, and its counts. Each function of the loop
+// is given the cell's address, and reads and writes the words it needs in
+// place, as a C loop reads its struct through a pointer (lang.md 2.10).
+Run = type (thread: ThreadId) {
+    Run(
         seats: Ref(Array(Seat(thread), 256)),
         ring: Ref(Array(u64, 256)),
         marks: Ref(Array(u64, 256)),
         untils: Ref(Array(u64, 256)),
         spare: Ref(Array(u64, 256)),
         watch: Ref(Array(u64, 8192)),
-    ),
-};
-
-// The tasks of a loop: their seats, and beside them, at a seat's index, its
-// mark and its deadline. The ring holds the seats to visit, `count` of them
-// from `front`, each once: the mark of a seat in it has `in_ring`. A mark
-// holds too what the poller reported for the seat since it was parked, and
-// `on_group` where it waits for a group. The deadline of a seat is that of
-// the request it waits on, `never` where it waits on none. `spare` is a stack
-// of `spares` freed seats, and below `fresh` every seat has been used. The
-// watch table holds for each descriptor the task that waits to read it and
-// the one that waits to write it, as `who` says, 0 for none. `soonest` is no
-// later than every seat's deadline, so a turn looks at the deadlines only
-// once the clock reaches it, `grouped` counts the marks with `on_group`, and
-// `polled` those with `on_poller`.
-Tasks = type (thread: ThreadId, places: Places(thread)) {
-    Tasks(
-        seats: Ref(Array(Seat(thread), 256)),
-        ring: Table(places.ring),
         front: u64,
         count: u64,
-        marks: Table(places.marks),
-        untils: Table(places.untils),
-        spare: Table(places.spare),
         spares: u64,
         fresh: u64,
-        watch: Table(places.watch),
         soonest: Instant,
         grouped: u64,
         polled: u64,
-        here: Eq(seats, places.seats),
-        seated: Seated(seats, fresh),
     ),
 };
+
+// Where the words of a run and its seats are, from its start to its end.
+Places = type (thread: ThreadId) { Places(seats: Ref(Array(Seat(thread), 256)), words: Ref(Run(thread))) };
+
+// The tasks of a loop: the address of its words, and the tokens of its
+// arrays, at the addresses the words hold. At run time it is that one
+// address. The seats are the cells below `fresh` (`Seated`), and beside
+// them, at a seat's index, its mark and its deadline. The ring holds the
+// seats to visit, `count` of them from `front`, each once: the mark of a
+// seat in it has `in_ring`. A mark holds too what the poller reported for the
+// seat since it was parked, `on_group` where it waits for a group, and
+// `on_poller` where it waits on the poller. The deadline of a seat is that of
+// the request it waits on, `never` where it waits on none. `spare` is a stack
+// of `spares` freed seats. The watch table holds for each descriptor the task
+// that waits to read it and the one that waits to write it, as `who` says, 0
+// for none. `soonest` is no later than every seat's deadline, so a turn looks
+// at the deadlines only once the clock reaches it, `grouped` counts the marks
+// with `on_group`, and `polled` those with `on_poller`.
+Tasks = type (thread: ThreadId, places: Places(thread)) {
+    Tasks(
+        t: Ref(Run(thread)),
+        v: 0 Run(thread),
+        run: Access(t, .Init(v)),
+        ring: Token(v.ring),
+        marks: Token(v.marks),
+        untils: Token(v.untils),
+        spare: Token(v.spare),
+        watch: Token(v.watch),
+        seated: Seated(v.seats, v.fresh),
+        at_t: Eq(t, places.words),
+        at_seats: Eq(v.seats, places.seats),
+    ),
+};
+
 
 // The poller's bits take the low four of a mark (poller.lus). The flags
 // above them are small numbers: a type that names a word's bits names them,
@@ -1020,9 +1028,17 @@ root_who: u64 = 1;
 // gives `seat` back: no task sits there.
 swap_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64, seat: Seat(thread))
     -> (tasks: Tasks(places), old: Seat(thread)) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = .Seated(used = cells, long = long, room = room, holds = all, full = filled)) = tasks;
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = .Seated(used = cells, long = long, room = room, holds = all, full = filled)) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
     .Yes(proof = below) = i < fresh else {
-        .No { (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = .Seated(used = cells, long = long, room = room, holds = all, full = filled)), old = seat) }
+        .No { (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = .Seated(used = cells, long = long, room = room, holds = all, full = filled)), old = seat) }
     };
     inside: Lt(nat(i), 256) = _;
     in_front: Lt(nat(i), length(cells)) = _;
@@ -1039,8 +1055,12 @@ swap_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
     kept_long = trans(length_update(update(cells, nat(i), .Uninit), nat(i), .Init(seat)), trans(once, long));
     (
         tasks = .Tasks(
-            seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled,
-            here = here,
+            t,
+            ring = ring,
+            marks = marks,
+            untils = untils,
+            spare = spare,
+            watch = watch,
             seated = .Seated(used = update(update(cells, nat(i), .Uninit), nat(i), .Init(seat)), long = kept_long, room = room, holds = back, full = again),
         ),
         old,
@@ -1064,17 +1084,26 @@ put_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(pl
 // Puts the seat `i` at the back of the ring, with `bits` added to its mark,
 // unless it is there.
 queue = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64, bits: u64) -> (tasks: Tasks(places)) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
-    (table = m, word = mark) = word_at(table = marks, i);
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
+    (word = mark, table = m) = word_at(at = t.marks, size = seat_room, i, table = marks);
     match mark & in_ring == 0 {
         .Yes {
-            (table = m2) = set_at(table = m, i, value = mark | bits | in_ring);
-            (table = r2) = set_at(table = ring, i = add_wrap(a = front, b = count).sum % seat_room, value = i);
-            (tasks = .Tasks(seats, ring = r2, front, count = add_wrap(a = count, b = 1).sum, marks = m2, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd))
+            (table = m2) = set_at(at = t.marks, size = seat_room, i, value = mark | bits | in_ring, table = m);
+            (table = r2) = set_at(at = t.ring, size = seat_room, i = add_wrap(a = front, b = count).sum % seat_room, value = i, table = ring);
+            mut t.count = add_wrap(a = count, b = 1).sum;
+            (tasks = .Tasks(t, ring = r2, marks = m2, untils = untils, spare = spare, watch = watch, seated = sd))
         }
         .No {
-            (table = m2) = set_at(table = m, i, value = mark | bits);
-            (tasks = .Tasks(seats, ring, front, count, marks = m2, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd))
+            (table = m2) = set_at(at = t.marks, size = seat_room, i, value = mark | bits, table = m);
+            (tasks = .Tasks(t, ring = ring, marks = m2, untils = untils, spare = spare, watch = watch, seated = sd))
         }
     }
 };
@@ -1082,13 +1111,21 @@ queue = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(place
 // The seat at the front of the ring, taken off it, with its mark, which is
 // cleared: `seat_room` where the ring is empty.
 unqueue = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), next: u64, mark: u64) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
     .No = count == 0 else {
-        .Yes { (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd), next = seat_room, mark = 0) }
+        .Yes { (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd), next = seat_room, mark = 0) }
     };
-    (table = r2, word = i) = word_at(table = ring, i = front);
-    (table = m, word = mark) = word_at(table = marks, i);
-    (table = m2) = set_at(table = m, i, value = 0);
+    (word = i, table = r2) = word_at(at = t.ring, size = seat_room, i = front, table = ring);
+    (word = mark, table = m) = word_at(at = t.marks, size = seat_room, i, table = marks);
+    (table = m2) = set_at(at = t.marks, size = seat_room, i, value = 0, table = m);
     (sum = after) = add_wrap(a = front, b = 1);
     gone: u64 = match mark & on_group == 0 {
         .Yes { 0 }
@@ -1100,7 +1137,8 @@ unqueue = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(pla
         .No { 1 }
     };
     (diff = still) = sub_wrap(a = polled, b = off);
-    (tasks = .Tasks(seats, ring = r2, front = after % seat_room, count = count - 1, marks = m2, untils, spare, spares, fresh, watch, soonest, grouped = left, polled = still, here = here, seated = sd), next = i, mark)
+    mut t.front = after % seat_room; mut t.count = count - 1; mut t.grouped = left; mut t.polled = still;
+    (tasks = .Tasks(t, ring = r2, marks = m2, untils = untils, spare = spare, watch = watch, seated = sd), next = i, mark)
 };
 
 // Wakes `who`: the seat is queued with `bits`; the root's are given back,
@@ -1123,11 +1161,20 @@ wake = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places
 // A seat for a new task: one freed, or one never used. `seat_room` where
 // every seat is taken.
 take_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), seat: u64) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
     match spares == 0 {
         .No {
-            (table = s2, word = got) = word_at(table = spare, i = spares - 1);
-            (tasks = .Tasks(seats, ring, front, count, marks, untils, spare = s2, spares = spares - 1, fresh, watch, soonest, grouped, polled, here = here, seated = sd), seat = got)
+            (word = got, table = s2) = word_at(at = t.spare, size = seat_room, i = spares - 1, table = spare);
+            mut t.spares = spares - 1;
+            (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = s2, watch = watch, seated = sd), seat = got)
         }
         .Yes {
             match fresh < seat_room {
@@ -1141,12 +1188,15 @@ take_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
                     grown = update_next(cells, Content.Init(free_seat(thread = thread)), long, left, i = nat(fresh), m = sub(256, nat(fresh)), k = sub(256, nat(next)));
                     free_full: Filled(free_seat(thread = thread)) = _;
                     (access = put) = memory.write_at(at = seats, i = fresh, value = .Free, inside = below, access = all);
+                    mut t.fresh = next;
                     (
                         tasks = .Tasks(
-                            seats, ring, front, count, marks, untils, spare, spares,
-                            fresh = next,
-                            watch, soonest, grouped, polled,
-                            here = here,
+                            t,
+                            ring = ring,
+                            marks = marks,
+                            untils = untils,
+                            spare = spare,
+                            watch = watch,
                             seated = .Seated(
                                 used = append(cells, .Cons(Content.Init(free_seat(thread = thread)), .Nil)),
                                 long = trans(length_append_one(cells, Content.Init(free_seat(thread = thread))), cong(function (k) { .Succ(k) }, long)),
@@ -1157,7 +1207,7 @@ take_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
                         seat = fresh,
                     )
                 }
-                .No { (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd), seat = seat_room) }
+                .No { (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd), seat = seat_room) }
             }
         }
     }
@@ -1165,21 +1215,39 @@ take_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
 
 // The seat `i`, freed: no deadline, and on the stack of spares.
 give_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64) -> (tasks: Tasks(places)) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
-    (table = u2) = set_at(table = untils, i, value = never);
-    (table = s2) = set_at(table = spare, i = spares, value = i);
-    (tasks = .Tasks(seats, ring, front, count, marks, untils = u2, spare = s2, spares = add_wrap(a = spares, b = 1).sum, fresh, watch, soonest, grouped, polled, here = here, seated = sd))
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
+    (table = u2) = set_at(at = t.untils, size = seat_room, i, value = never, table = untils);
+    (table = s2) = set_at(at = t.spare, size = seat_room, i = spares, value = i, table = spare);
+    mut t.spares = add_wrap(a = spares, b = 1).sum;
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = u2, spare = s2, watch = watch, seated = sd))
 };
 
 // The deadline of the seat `i`, set.
 set_until = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64, until: Instant) -> (tasks: Tasks(places)) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
-    (table = u2) = set_at(table = untils, i, value = until);
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
+    (table = u2) = set_at(at = t.untils, size = seat_room, i, value = until, table = untils);
     sooner: Instant = match until < soonest {
         .Yes { until }
         .No { soonest }
     };
-    (tasks = .Tasks(seats, ring, front, count, marks, untils = u2, spare, spares, fresh, watch, soonest = sooner, grouped, polled, here = here, seated = sd))
+    mut t.soonest = sooner;
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = u2, spare = spare, watch = watch, seated = sd))
 };
 
 // Who the seat `i` is.
@@ -1196,15 +1264,31 @@ mine_of = function (who: u64) -> (mine: u64, low: Lt(1, nat(mine))) {
 
 // How many seats have been used: every task sits below it.
 used = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), fresh: u64) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
-    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd), fresh)
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd), fresh)
 };
 
 // How many seats hold a task.
 live_tasks = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), live: u64) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
     (diff = live) = sub_wrap(a = fresh, b = spares);
-    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd), live)
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd), live)
 };
 
 // Wakes the task at seat `i` where its end word is stopped and the request
@@ -1392,19 +1476,35 @@ write_side: u64 = 1;
 
 // Writes `who` as the task that waits on `side` of the descriptor `key`.
 set_watcher = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), key: u64, who: u64, side: u64) -> (tasks: Tasks(places)) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
     (sum = twice) = add_wrap(a = key, b = key);
-    (table = w1) = set_at(table = watch, i = twice | side, value = who);
-    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch = w1, soonest, grouped, polled, here = here, seated = sd))
+    (table = w1) = set_at(at = t.watch, size = watch_words, i = twice | side, value = who, table = watch);
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = w1, seated = sd))
 };
 
 // Who waits on each side of the descriptor `key`.
 watchers = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), key: u64) -> (tasks: Tasks(places), reader: u64, writer: u64) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
     (sum = twice) = add_wrap(a = key, b = key);
-    (table = w1, word = reader) = word_at(table = watch, i = twice);
-    (table = w2, word = writer) = word_at(table = w1, i = twice | 1);
-    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch = w2, soonest, grouped, polled, here = here, seated = sd), reader, writer)
+    (word = reader, table = w1) = word_at(at = t.watch, size = watch_words, i = twice, table = watch);
+    (word = writer, table = w2) = word_at(at = t.watch, size = watch_words, i = twice | 1, table = w1);
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = w2, seated = sd), reader, writer)
 };
 
 // The registration of `file` made or made again, and `who` written as the
@@ -1523,9 +1623,17 @@ arm_parked = function (
 
 // Adds `bits` to the mark of the seat `i`, which stays where it is.
 mark_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64, bits: u64) -> (tasks: Tasks(places)) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
-    (table = m1, word = mark) = word_at(table = marks, i);
-    (table = m2) = set_at(table = m1, i, value = mark | bits);
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
+    (word = mark, table = m1) = word_at(at = t.marks, size = seat_room, i, table = marks);
+    (table = m2) = set_at(at = t.marks, size = seat_room, i, value = mark | bits, table = m1);
     // A mark that takes `on_group` now is one more that waits for a group.
     added: u64 = match { mark | bits } & on_group == mark & on_group {
         .Yes { 0 }
@@ -1536,27 +1644,52 @@ mark_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
         .Yes { 0 }
         .No { 1 }
     };
-    (tasks = .Tasks(seats, ring, front, count, marks = m2, untils, spare, spares, fresh, watch, soonest, grouped = add_wrap(a = grouped, b = added).sum, polled = add_wrap(a = polled, b = armed).sum, here = here, seated = sd))
+    mut t.grouped = add_wrap(a = grouped, b = added).sum; mut t.polled = add_wrap(a = polled, b = armed).sum;
+    (tasks = .Tasks(t, ring = ring, marks = m2, untils = untils, spare = spare, watch = watch, seated = sd))
 };
 
 // How many marks have `on_group`.
 grouped_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), grouped: u64) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
-    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd), grouped)
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd), grouped)
 };
 
 // The mark of the seat `i`.
 mark_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64) -> (tasks: Tasks(places), mark: u64) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
-    (table = m1, word = mark) = word_at(table = marks, i);
-    (tasks = .Tasks(seats, ring, front, count, marks = m1, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd), mark)
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
+    (word = mark, table = m1) = word_at(at = t.marks, size = seat_room, i, table = marks);
+    (tasks = .Tasks(t, ring = ring, marks = m1, untils = untils, spare = spare, watch = watch, seated = sd), mark)
 };
 
 // The deadline of the seat `i`.
 until_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64) -> (tasks: Tasks(places), until: Instant) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
-    (table = u1, word = until) = word_at(table = untils, i);
-    (tasks = .Tasks(seats, ring, front, count, marks, untils = u1, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd), until)
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
+    (word = until, table = u1) = word_at(at = t.untils, size = seat_room, i, table = untils);
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = u1, spare = spare, watch = watch, seated = sd), until)
 };
 
 // A request a task of `who` hands up, begun: tried at once, answered by the
@@ -1830,25 +1963,42 @@ ends_wake = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
 // bound may be earlier than every deadline: a wait then ends early, and the
 // turn finds the bound again.
 nearest = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), from: Instant) -> (tasks: Tasks(places), until: Instant) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
     until: Instant = match soonest < from {
         .Yes { soonest }
         .No { from }
     };
-    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd), until)
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd), until)
 };
 
 
 // The bound of the seats' deadlines.
 soonest_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), soonest: Instant) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
-    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd), soonest)
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd), soonest)
 };
 
 // The bound of the seats' deadlines, set.
 set_soonest = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), soonest: Instant) -> (tasks: Tasks(places)) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest = old, grouped, polled, here = here, seated = sd) = tasks;
-    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd))
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    mut t.soonest = soonest;
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd))
 };
 // Queues each seat whose deadline `now` reached, once the clock reached the
 // bound, and finds the bound again from the deadlines still ahead.
@@ -1965,7 +2115,15 @@ turn = function (
 // How many seats are queued, and whether a request of a seat waits on the
 // poller or on a deadline.
 queued_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), queued: u64, pending: u64) {
-    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd) = tasks;
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
+    front = t.front;
+    count = t.count;
+    spares = t.spares;
+    fresh = t.fresh;
+    soonest = t.soonest;
+    grouped = t.grouped;
+    polled = t.polled;
+    seats = t.seats;
     waits: u64 = match polled == 0 {
         .Yes {
             match soonest == never {
@@ -1975,7 +2133,7 @@ queued_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
         }
         .No { 1 }
     };
-    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, soonest, grouped, polled, here = here, seated = sd), queued = count, pending = waits)
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd), queued = count, pending = waits)
 };
 
 // The end of a pass over the ring: the loop waits on the poller where no
@@ -2100,8 +2258,8 @@ drain = function (
     held: Poller,
     polls: Polls(held),
     thread: ThreadId,
-    root: Mask(thread, .Top),
     places: 0 Places(thread),
+    root: Mask(thread, .Top),
     tasks: Tasks(places),
     now: Instant,
     k: Nat,
@@ -2376,6 +2534,30 @@ run_loop = function (
     }
 };
 
+// What a run leaves, at the addresses its words hold: its seats, how many
+// it used, and its tables with their tokens.
+finish_run = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places))
+    -> (fresh: u64, ring: Made(256), marks: Made(256), untils: Made(256), spare: Made(256), watch: Made(8192), seated: Seated(places.seats, fresh), words: Access(places.words, .Uninit)) {
+    .Tasks(t, run = run, ring = r, marks = m, untils = u, spare = p, watch = w, seated = sd, at_t = at_t, at_seats = at_seats) = tasks;
+    seats = t.seats;
+    fresh = t.fresh;
+    ring = t.ring;
+    marks = t.marks;
+    untils = t.untils;
+    spare = t.spare;
+    watch = t.watch;
+    memory.forget(at = t);
+    (
+        fresh,
+        ring = .Made(at = ring, table = r),
+        marks = .Made(at = marks, table = m),
+        untils = .Made(at = untils, table = u),
+        spare = .Made(at = spare, table = p),
+        watch = .Made(at = watch, table = w),
+        seated = sd,
+    )
+};
+
 // Runs the root on its own Host, with the tables the loop keeps and its
 // seats on this thread's stack, which a run writes in order and does not
 // wipe first (`Seated`). The state of a task never leaves this thread, so
@@ -2397,29 +2579,41 @@ block_on = function (
     .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
     .Polling(poller = held, tables = kept, polls = right) = rt;
     .Tables(ring = r, marks = m, untils = u, spare = p, watch = w, events, cells = caught_cells, caught = caught, full = caught_full, owned = owned) = kept;
-    .Made(at = ring_at, table = ring_table, alloc = ring_alloc) = r;
-    .Made(at = marks_at, table = marks_table, alloc = marks_alloc) = m;
-    .Made(at = untils_at, table = untils_table, alloc = untils_alloc) = u;
-    .Made(at = spare_at, table = spare_table, alloc = spare_alloc) = p;
-    .Made(at = watch_at, table = watch_table, alloc = watch_alloc) = w;
+    .Made(at = ring_at, table = ring_table) = r;
+    .Made(at = marks_at, table = marks_table) = m;
+    .Made(at = untils_at, table = untils_table) = u;
+    .Made(at = spare_at, table = spare_table) = p;
+    .Made(at = watch_at, table = watch_table) = w;
     (seats, blank) = memory.alloca(count = seat_room, T = Seat(thread));
     (access = cells) = memory.spread(at = seats, access = blank);
-    places: Places(thread) = .Places(seats, ring = ring_at, marks = marks_at, untils = untils_at, spare = spare_at, watch = watch_at);
-    tasks: Tasks(places) = .Tasks(
+    (room_for, none_yet) = memory.alloca(count = 1, T = Run(thread));
+    (cell = words, same = there) = memory.index(at = room_for, i = 0);
+    (access = one) = memory.spread(at = room_for, access = none_yet);
+    (access = empty_words) = memory.as_cell(at = room_for, access = one);
+    .Refl = there;
+    mut words.deref = .Run(
         seats,
-        ring = ring_table,
+        ring = ring_at,
+        marks = marks_at,
+        untils = untils_at,
+        spare = spare_at,
+        watch = watch_at,
         front = 0,
         count = 0,
-        marks = marks_table,
-        untils = untils_table,
-        spare = spare_table,
         spares = 0,
         fresh = 0,
-        watch = watch_table,
         soonest = never,
         grouped = 0,
         polled = 0,
-        here = .Refl,
+    );
+    places: Places(thread) = .Places(seats, words);
+    tasks: Tasks(places) = .Tasks(
+        t = words,
+        ring = ring_table,
+        marks = marks_table,
+        untils = untils_table,
+        spare = spare_table,
+        watch = watch_table,
         seated = .Seated(used = .Nil, long = .Refl, holds = cells, full = .Unit),
     );
     .Ok(value = (tasks = left, polls = back, still = kept_full, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) = run_loop(
@@ -2441,20 +2635,12 @@ block_on = function (
     ) else {
         .Error(reason) { .Error(reason) }
     };
-    .Tasks(seats = s, ring = r2, marks = m2, untils = u2, spare = p2, fresh = used, watch = w2, soonest, grouped, polled, here = there, seated = seated) = left;
-    .Refl = there;
-    .Ok(value = (access = cleared)) = empty_seats(at = s, fresh = used, seated = seated, host = host) else { .Error(reason) { .Error(reason) } };
+    (fresh = used, ring = r2, marks = m2, untils = u2, spare = p2, watch = w2, seated = seated, words = emptied) = finish_run(tasks = left);
+    .Ok(value = (access = cleared)) = empty_seats(at = seats, fresh = used, seated = seated, host = host) else { .Error(reason) { .Error(reason) } };
     memory.gather(at = seats, access = cleared);
-    tables: Tables = .Tables(
-        ring = .Made(at = ring_at, table = r2, alloc = ring_alloc),
-        marks = .Made(at = marks_at, table = m2, alloc = marks_alloc),
-        untils = .Made(at = untils_at, table = u2, alloc = untils_alloc),
-        spare = .Made(at = spare_at, table = p2, alloc = spare_alloc),
-        watch = .Made(at = watch_at, table = w2, alloc = watch_alloc),
-        events,
-        full = kept_full,
-        owned = owned,
-    );
+    (access = whole_words) = memory.as_array(at = room_for, access = emptied);
+    memory.gather(at = room_for, access = whole_words);
+    tables: Tables = .Tables(ring = r2, marks = m2, untils = u2, spare = p2, watch = w2, events, full = kept_full, owned = owned);
     .Ok(value = (
         rt = .Polling(poller = held, tables, polls = back),
         ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
