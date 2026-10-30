@@ -1104,3 +1104,47 @@ is erased; write it after `from#`"). The proof `full` was decided by a
 hole at the type the loop declares, and said nothing of the content it
 stood for (LUS4005 at the read). `from#` now carries the proof, and the
 first turn binds it by its name.
+
+## 23. Two type keys that name two large constants never compare
+
+Open. Met in `std/evented.lus`. The backend keys each type it lowers by
+converting it against every key it holds (`TypeKeys::intern`). The result
+type of `mark & in_ring` and that of `mark & on_group`, with
+`in_ring = 2^63` and `on_group = 2^62`, differ only in the constant. The
+conversion unfolds both globals and compares `pattern` of the two values,
+and does not end: `lus build` ran over 30 minutes in `ends_wake`, deep in
+`conv::Conversion::{attempt, values, spines, glued}` under
+`Leaves::held_whole`. `TooDeep` never fires. The same happened between
+`entry & 4294901760` and `entry & 65535`. Evented now keeps its flags
+small (16, 32) and two words per descriptor. With one large constant,
+`x & stop_bit` everywhere, the keys are equal at once.
+
+## 24. A wrapping sum read by field in a constructor's field crashes
+
+Open. `.Tasks(..., front = add_wrap(a = front, b = 1).sum % seat_room, ...)`
+gives LUS9003, "the compiler found its own data wrong: an id that this
+store does not hold", at the function. Binding it first works:
+`(sum = after) = add_wrap(a = front, b = 1);` and `front = after % seat_room`.
+
+## 25. The result of alloca refuses both of its spellings
+
+Open. `(at = seats) = memory.alloca(count = seat_room, T = Seat(thread));`
+gives LUS2020, "this tuple takes `at` by position: write the pattern
+alone". `(seats) = memory.alloca(...)` then gives LUS2011, "this tuple
+has no field `seats`: the closest is `at`". `(seats, blank) = ...`, both by
+position, works. The function has a parameter named `at`.
+
+## 26. `[.Uninit; n]` is refused as a local of a type of class `1`
+
+Open. lang.md 2.11 says `[e; n]` takes an `e` of class `*`, or `.Uninit`.
+`seats: Array(Seat(thread), 256) = [.Uninit; 256];` gives LUS2024,
+"`.Uninit` is no constructor of `Seat(thread)`". `memory.alloca` then
+`memory.spread` gives the same cells.
+
+## 27. A call in tail place after a call that took the Host
+
+Open. In a branch, `(tried) = retry(...)` takes `host`, and a call in tail
+place, `resume(...)`, whose result is `Host(append(_, done))`, gives
+LUS4018: "no `effects.Host(done)` is in scope for `host`: `host` went to
+`retry`". Binding the result first and giving it back works:
+`.Ok(value = (tasks = later, over, joiner)) = resume(...) else { ... };`.
