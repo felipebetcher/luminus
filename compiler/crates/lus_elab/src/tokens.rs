@@ -311,6 +311,10 @@ struct Fit {
     /// The unknowns the candidate fixes before it is taken, each with its
     /// value: the `did` of a trace of the `Host` (`lang.md` 4.2).
     solved: Vec<(Value, Value)>,
+    /// True where only a candidate that answers as it stands counts: an
+    /// address that does not convert is then not asked of 3.1, since a proof
+    /// would ask a cast and a doubt would not answer either.
+    as_it_stands: bool,
 }
 
 /// A token in scope whose fields the search does not reach by a path: its
@@ -2352,7 +2356,8 @@ pub fn found(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<Term
 ///
 /// One [`Ctx::force`] and one [`Ctx::quote`] of the type, one read of the scope for
 /// the tokens of its former, and one `answers` for each unused candidate until
-/// one holds what is asked as it stands.
+/// one holds what is asked as it stands. An address is compared by conversion
+/// alone: no goal of 3.1 is asked.
 ///
 /// # Called by
 ///
@@ -2402,7 +2407,10 @@ fn holds_as(ctx: &mut Ctx, ty: &Value, parts: bool) -> Elab<bool> {
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
         // A candidate that would need a cast or that leaves a doubt does
         // not hold what is asked as it stands.
-        let mut fit = Fit::default();
+        let mut fit = Fit {
+            as_it_stands: true,
+            ..Fit::default()
+        };
         let answer = answers(ctx, &request, &asked, &candidate.ty, true, &mut fit)?;
         if answer == Answer::Yes
             && fit.casts.is_empty()
@@ -2905,6 +2913,9 @@ fn same_argument(
         return Ok(Answer::No);
     }
     if crate::memory::pointee(ctx, &ty)?.is_none() {
+        return Ok(Answer::No);
+    }
+    if fit.as_it_stands {
         return Ok(Answer::No);
     }
     // An address loaded from a table computes to a `match` on the index,
