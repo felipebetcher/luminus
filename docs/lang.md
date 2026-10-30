@@ -11127,10 +11127,12 @@ a pass at a time and its tables and seats are kept and written as
 nearest deadline only where no task is queued and the root cannot run; it
 looks without waiting where an entry is to be handed over, a request is in
 the kernel or a request has a deadline, and otherwise makes no call. The kernel posts a completion, and writes the buffer of
-a read, only inside that call. A `.Notify` waits on the bell with the
-thread's `Blocking`, as on `inline`: on `ring` a task that waits on a bell
-another task of the loop rings waits for ever, until `ring` parks it as
-`evented` does.
+a read, only inside that call. A `.Notify` parks the task as on `evented`,
+and the loop looks at the parked bells at each pass. `ring` has no poller to
+arm a doorbell in: while a task waits on a bell, the loop waits in the
+kernel a millisecond at most, `bell_tick`, so a ring from another thread is
+seen within that tick, and one from a task of the same loop at the next
+pass. A program on `ring` links the C of the bell.
 
 **The trace of a task.** A task has a `Host` of its own (section 4.2):
 `prepare` forks it from the spawner's, and `block_on` from its caller's;
