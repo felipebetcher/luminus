@@ -1657,7 +1657,24 @@ which one it blocks and what the benchmark does instead.
 
 ## 45. A task that is spawned and opens a group is too deep
 
-Open. 42 reduced: a root spawns, with `driver.spawn`, a task that opens a
+Fixed (`4f405e22`), with `build/a_spawned_task_that_opens_a_group` and
+`holes/ok/a_depth_of_a_type_that_names_one_type_many_times`. The walk of
+lang.md 3.6 (`lus_core::walk`, `lus_kernel::formation`), which `NoMask`
+and `depth` holes run, read a `type` again at every mention: the type of
+the root's cell holds the spawned task's frame, which holds the group's
+cell, its seats and the leaf's cell, each naming the same types at the
+same parameters many times, and read as a tree it passed the 10,000
+formers of the limit. A `type` read to its end at parameters that name no
+binder the walk opened now adds nothing where it is met again, in the
+checker and in the kernel (lang.md 3.6). The program below then met 47's
+LUS5003, fixed on `fix/async-ends`; with both it checks, builds and
+runs, at 2.5 million unfoldings and 271 MB peak for `lus check`.
+`skynet_*.lus` is a tree of spawned tasks: the root places the nodes in a
+group of ten seats, each node its leaves in a group of its own. A full
+tree of six levels would have every task alive at once on `evented` and
+`ring`, past their 256 seats (51).
+
+Was open. 42 reduced: a root spawns, with `driver.spawn`, a task that opens a
 group of one seat, places one member that does nothing, and drains the
 group. LUS9002 at the root, on `inline`. The same task run as the root of
 `block_on` checks (`bench/async/skynet_*.lus`, `many_*.lus`).
@@ -1918,7 +1935,28 @@ reaches, one compare and one subtraction a request.
 
 ## 48. A child whose result is typed by its arguments, awaited in a loop, keeps them unread
 
-Open, the form of 15 in a loop. `io.read_exact` awaited at each turn of a
+Fixed (`ac41630e`), with `build/a_loop_echoes_through_read_exact_and_write_all`.
+The state kept no equation for a child's arguments that named a state of
+a loop around the `await`; it now keeps them as any other value, since
+the loop written again where the step resumes starts each state from its
+field (lang.md 4.11). A token state the turn handed to the child is not in
+scope where the child waits again in that turn: the state written there
+names the field the resumed state held it in. The program below and the
+one with `write_all` after the read check.
+
+Left: the echo handlers of `bench/async/` still await `.Read` and
+`.Write` requests. Written over `io.read_exact` and `io.write_all`, the
+handler's `handle#step` spends 23 million evaluated calls, past the 10
+million of a definition (LUS9002). Measured: one child awaited in a loop,
+1.9 million (`pulls#step` below); two children in sequence, 1.9 million;
+two children in a loop, 9.06 million, just under the limit; the handler,
+which also carries its `Alloc` and a count, 23 million. A sampling profile
+spreads it over the elaboration of the step: the loop is written again at
+each of the two resumes with the code after it, and the reads of the
+tokens in scope (`tokens::scope::read_under`, `tokens::walk`,
+`roles::class_here`) run at each statement of each copy.
+
+Was open, the form of 15 in a loop. `io.read_exact` awaited at each turn of a
 loop: its `after` is `Array(u8, nat(ra#0.size))`, where `ra#0` is the
 child's arguments the state kept, and does not meet the loop's
 `Array(u8, 32)` (LUS2001). Written with `write_all` after it, as an echo
@@ -1961,7 +1999,18 @@ main = function () -> u8 { 0 };
 
 ## 49. A bound the checker finds for a request, or a hole bound to a name, is "a value with no name"
 
-Open. A `.Write` request whose `within`, that the count is at most the
+Fixed in the message (`19f1bc72`), with
+`check/fail/a_request_that_names_a_fact_a_pattern_left_out`. The checker
+finds `within`; what it reads is the proof of `count < 33`, which the
+pattern `.Yes = count < 33` left out, a local with no name, and the state
+keeps what a request names by its name. With the proof named,
+`.Yes(proof = below) = count < 33`, `within` left out checks. LUS2044 now
+names the fact and the pattern that left it out, with that fix, so
+LUS2020's "leave it out" holds. `fits: Le(...) = _;` is no fix: the
+binding reads through to the same fact. Left: the checker naming the
+fact itself (lang.md 2.5 says why it does not yet).
+
+Was open. A `.Write` request whose `within`, that the count is at most the
 buffer, is left for the checker to find from `count < 33`: LUS2044, "this
 request names a value with no name, which the state keeps a copy of", at
 its `await`. `fits: Le(nat(count), 32) = _;` and `within = fits` give the
@@ -2019,7 +2068,18 @@ channel needs a type of its own over an invariant, a library question.
 
 ## 51. Smaller ones, from the benchmarks
 
-- The states of a loop stay in scope after the loop ends: a binding of
+- Fixed in the message (`4ad06313`), with
+  `check/fail/a_name_after_a_loop_that_awaits`. The step writes the code
+  after a loop that holds an `await` at each exit of the loop, where the
+  loop's names are bound. A name bound again there was LUS2032 with the
+  advice to write `mut`; worse, a name outside that a state hides, a
+  parameter `n` beside a state `n`, was read as the state with no error,
+  and the program printed the state's value. Both are now LUS2044, "the
+  code after the loop at line N names `n`, which the loop binds", fix
+  another name in the loop. Left: renaming the loop's names in the step,
+  which needs to know for each bare argument whether it fills the binder
+  of its name (`f(file)`) or a place (`nat(file)`).
+  Was: the states of a loop stay in scope after the loop ends: a binding of
   `left` or `count` after a loop that had a state or a binding of that
   name is LUS2032, "a binding takes a name already in scope".
 - A tuple that leaves a loop from an `else`, `(served, open = o, access =
@@ -2027,11 +2087,28 @@ channel needs a type of its own over an invariant, a library question.
   used"), and beside it one LUS9003, "an id that this store does not
   hold", at a function that is right (as in 44). Declaring the loop's
   type at its binding checks.
+  The LUS9003 is fixed (`f494bb7f`), with
+  `elab/fail/a_definition_after_one_that_failed_before_its_keys_were_checked`:
+  a definition that failed before its keys were checked left them, with
+  unknowns that were gone, to the next one. The LUS2002 is the rule of
+  lang.md 2.13, a tuple takes its type from where it is used, and stays:
+  inferring a tuple's type from its entries is a change of that rule,
+  left for a decision; it would type `(served, left)` and not an exit whose
+  fields name each other, `(after = now, access = a)`.
 - A loop in `main` whose turn calls `block_on` cannot leave by
   `.Error(reason = exit(...))`: a constructor of `Result` with nothing
   to give its type (LUS2025), and `match reason { }` on the `Exited` is
   LUS2042. The loop has to be its own function, whose result type names
   the loop's `Loop(D, inst, thread)`.
+  Not changed, and left for a decision. The loop's value is a `Result`,
+  and its exits are constructors with no type around them (LUS2025, the
+  rule of lang.md 2.6); `Result.Ok(value = (rt, sum))` meets the tuple of
+  the item above. Declaring the type with holes, `Result((rt: Loop(inline,
+  _, _), sum: u64), Exited)`, stops at the state `host: Host(append(ran,
+  _))`: the step of lang.md 2.3 that unifies two calls of `append`
+  argument by argument pairs `ran` with what the driver did first and
+  never goes back (LUS2001, "expected `Nil`, found
+  `driver.open(D = inline)._`").
 - On `workers`, `.JoinNext` sleeps a tick of 1 ms (`driver.tick`) and
   answers, since a thread has no wait with a deadline. A group that waits
   for its members pays it at each wait: skynet on `workers` takes 8.4 s on
