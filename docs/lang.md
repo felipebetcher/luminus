@@ -479,9 +479,12 @@ position that runs or is tracked is reported at the mention (LUS4002).
    call under `const` is not in the body: the checker runs it, and the body
    holds its value form (section 2.15). The body of a function the checker
    runs is not read either: such a function is an action by its type only,
-   and a call of it stands for the value form it gives. In a type it is a term, and
+   and a call of it stands for the value form it gives, whatever its
+   arguments hold. In a type it is a term, and
    computes there as any term does: the machine of an async function at its
-   keys, `Future(ident(T = T), (x))`, is one (section 2.5). A
+   keys, `Future(ident(T = T), (x))`, is one (section 2.5), and so is
+   `Future(join_next(F = F), args)`, whose key is a machine whose step is an
+   action. A
    binder or a result of a type that is not known to be used once makes no
    action: `absurd` and `cast` of the prelude, which give a bare `T` and a
    `Family(to)`, stand in a type. The checker works this out, as it works
@@ -492,7 +495,7 @@ position that runs or is tracked is reported at the mention (LUS4002).
 
    A call is a **term** only when its callee is no tracked function, the
    type of its callee neither takes nor gives a value used once, its callee
-   is no action, and every argument for
+   is no action, and, but for a function the checker runs, every argument for
    a binder in the program that holds a code address is closed (section
    2.15) and holds no action. The first test is by the type of the callee,
    whatever its head: a definition, a declared function, a parameter, or a
@@ -527,7 +530,9 @@ position that runs or is tracked is reported at the mention (LUS4002).
    function value held at `0` is closed, so a call through it is a term,
    unless its type takes or gives a value used once: `Eq(f(a), f(b))` in
    the type of `cong` of the prelude, with `f: 0 function (x: A) -> B`, is
-   one. A call of a tracked function is no term, whatever its type: with
+   one. So is a field of class `0` read off a value whose other fields hold
+   actions, `F.Output(args)` of a machine `F`: the other fields run nothing
+   there. A call of a tracked function is no term, whatever its type: with
    `P, Q: tracked Type`, `step: tracked function (held: P) -> (got: Q)` has
    no binder known to be used once by the letter, and a call of it counts
    its tokens, and is no term wherever `step` is held. A function that calls

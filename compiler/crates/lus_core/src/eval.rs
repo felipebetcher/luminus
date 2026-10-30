@@ -1829,9 +1829,9 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
 // ---- what is a term ----------------------------------------------------------
 
 /// Whether a call of a global with these arguments is a term (rule 6 of
-/// `lang.md` 1.3): its callee is no action, and every argument that holds a
-/// code address is closed and holds no action. A call that is no term never
-/// reduces.
+/// `lang.md` 1.3): its callee is no action, and it is a function the checker
+/// runs, or every argument that holds a code address is closed and holds no
+/// action. A call that is no term never reduces.
 ///
 /// An argument is closed when it mentions no variable of the program
 /// (`lang.md` 2.15), which [`Cx::hold_in_program`] says of a variable.
@@ -2095,6 +2095,13 @@ fn code_given_by<T>(
     value: impl Fn(&T) -> Result<Value, CoreError>,
     depth: u32,
 ) -> Result<Code, CoreError> {
+    // A function the checker runs is an action by its type only, and a call
+    // of it stands for the value form it gives, whatever its arguments hold:
+    // the machine of an async function at its keys is one (rule 6 of
+    // `lang.md` 1.3, 2.15).
+    if cx.signature.runs_in_checker(id) {
+        return Ok(Code::Closed);
+    }
     if cx.signature.code_binders(id).is_none() {
         let found = code_binders(cx, id, depth)?;
         cx.signature.keep_code_binders(id, found);

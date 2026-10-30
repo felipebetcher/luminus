@@ -737,6 +737,13 @@ pub(crate) fn is_term<S: Terms>(
             if kernel.is_action(id) {
                 return Ok(false);
             }
+            // A function the checker runs is an action by its type only, and
+            // a call of it stands for the value form it gives, whatever its
+            // arguments hold: the machine of an async function at its keys
+            // is one (rule 6 of `lang.md` 1.3, 2.15).
+            if kernel.signature.runs_in_checker(id) {
+                return Ok(true);
+            }
         }
         // A function written where it is called is known.
         Some(Term::Lam(..)) => {
@@ -756,15 +763,15 @@ pub(crate) fn is_term<S: Terms>(
         // known function (`lang.md` 2.14).
         Some(Term::Var(ix))
             if Lvl::of_index(cx.depth(), ix).is_some_and(|lvl| cx.names_loop_at(lvl)) => {}
+        // A function value held at `0` is closed, whatever it is read off:
+        // a field of a record in the program included, or of the machine of
+        // an async function at its keys, whose other fields hold its steps.
+        // A value of an erased function type is of class `0` (`lang.md`
+        // 1.2), so it is held at `0`, and nothing there runs (rule 6 of 1.3).
         _ => {
-            if holds_action(kernel, cx, fun)? {
-                return Ok(false);
-            }
-            // A function value held at `0` is closed, whatever it is read
-            // off: a field of a record in the program included. A value of
-            // an erased function type is of class `0` (`lang.md` 1.2), so
-            // it is held at `0` (rule 6 of 1.3).
-            if !typing::is_closed(kernel, cx, fun)? && !held_at_zero(kernel, cx, fun)? {
+            if !held_at_zero(kernel, cx, fun)?
+                && (holds_action(kernel, cx, fun)? || !typing::is_closed(kernel, cx, fun)?)
+            {
                 return Ok(false);
             }
         }
