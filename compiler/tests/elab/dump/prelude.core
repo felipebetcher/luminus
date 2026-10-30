@@ -371,7 +371,7 @@ roles Filled(T implicit, value positional)
 Filled = function (T: Type, value: T) { FilledRep(layout(T), rep(T, value)); }
 Solid erased : function (T: Type) -> 0 Type
 roles Solid(T positional)
-Solid = function (T: Type) { function (value: T) -> Filled(T, value); }
+Solid = function (T: Type) { function (value: 0 T) -> Filled(T, value); }
 Full erased : function (T: Type, content: Content(T)) -> Type
 roles Full(T implicit, content positional)
 Full = function (T: Type, content: Content(T)) { Full(T, content); }
@@ -449,7 +449,7 @@ roles filled_no_array(T implicit, value positional, none positional)
 filled_no_array = function (T: Type, value: T, none: Eq(Bool, has_array(layout(T)), No)) { filled_rep_no_array(layout(T), rep(T, value), none); }
 solid_no_array erased : function (T: Type, none: Eq(Bool, has_array(layout(T)), No)) -> Solid(T)
 roles solid_no_array(T positional, none positional)
-solid_no_array = function (T: Type, none: Eq(Bool, has_array(layout(T)), No)) { function (value: T) { filled_no_array(T, value, none); }; }
+solid_no_array = function (T: Type, none: Eq(Bool, has_array(layout(T)), No)) { function (value: 0 T) { filled_no_array(T, value, none); }; }
 extern held erased : function (T: Type, value: T) -> Filled(T, value)
 roles held(T implicit, value positional)
 FilledCells erased : function (T: Type, cells: List(Content(T))) -> 0 Type

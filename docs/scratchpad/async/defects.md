@@ -503,6 +503,8 @@ main = function () -> u8 { 0 };
 
 ## 24. A member's arguments that hold a token do not survive the spawn's `await`
 
+Open. Not the cause of 8: there the fact was dropped; here the state keeps a copy of the descriptor and the `Open` in the arguments names the binder, as in 15. Not reached by this round's programs, which spawn their long-lived tasks one by one, not in a group.
+
 A server loop accepts a connection `(file = c, open = co)` and places `handle(file = c, open = co)` in a group. After `member_spawn(...).await`, `placed` gives `Group(gc, reseat(seated, nat(s), .Some(value = args)))`, and the loop's next state is refused (LUS2001): `expected Open(file, NonBlocking), found Open(f#11, NonBlocking)`. The state keeps a copy of `c` (`f#11`), and the `Open` in the arguments still names the binder. This looks like 15 above. Until it is fixed, a group cannot serve connections whose handler holds the connection's `Open`.
 
 ## 7. The way back from a cell laid over another's bytes misses the address law
@@ -527,6 +529,8 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `memory.Aligned
 The way there, from the access to `word` to the cell at `value_at(raw = bytes_of(at = word))`, is not made at all (LUS4018 at the write). lang.md 2.10 states it only from an access held at `raw`, so a program calls `bytes.as_bytes` first.
 
 ## 8. A spawned task whose arguments hold a token loses its cell's alignment across an `await`
+
+Fixed in `3b293823`, with `a_task_that_holds_a_token_is_joined_after_another_await`. The stop chose the facts it keeps before it closed the kept set over the types of what it keeps, so a fact that named a value kept only erased, the `Listen` the spawn took, was dropped. The rule of lang.md 2.5 was right; the checker now closes the set first, then chooses the facts.
 
 A parent spawns a child whose arguments hold a token, a `Listen`, then awaits anything else before the join. The join is refused: it owes `Aligned(TaskCell(holds, (ev, ear)), child)`, and the facts of `placed` the state kept do not give it. The same program with the `yield` taken out checks, and so does one whose child takes a `u64` where it takes the token, with a spawn between the spawn and the join. Where it holds, the fixtures spawn the task whose arguments hold a token last, with no `await` before its join.
 
@@ -1275,7 +1279,9 @@ LUS4018: "no `effects.Host(done)` is in scope for `host`: `host` went to
 
 ## 28. A task cell's alignment is lost across an `await` where its type names a variable
 
-Open. An async parent allocates a task cell with `memory.alloc(T =
+Fixed with 8 (`3b293823`): the same order of the stop's passes. A parent whose child's cell is typed by a parameter, joined after another `await`, checks. The fixtures that carry the fact in a `Placed(at)` can drop it.
+
+Was open. An async parent allocates a task cell with `memory.alloc(T =
 TaskCell(serve, (until, late, place)))`, spawns into it and joins it after
 an `await`. The join's hole `memory.Aligned(TaskCell(serve, (until, late,
 place)), cell)` fails: LUS3001, with only `placed(cell0#)` and
@@ -2049,6 +2055,24 @@ main = function () -> u8 { 0 };
 
 ## 50. Two long-lived tasks cannot signal each other, and there is no channel
 
+Fixed on `feat/channel`. A bell is rung any number of times and a wait
+takes one ring, so one bell carries every signal between two long-lived
+tasks. `std/channel.lus` is a channel of `n` cells from one sender to one
+receiver (lang.md 4.11). `evented` and `ring` park a task that waits on a
+bell, where they blocked their thread in `wait_bell`: a ring from a task of
+the same loop costs no system call. With 8 fixed, a task whose arguments
+hold the channel's tokens is joined after any `await`, and with 18 fixed
+(`fix/async-ends`) its loop may be `unbounded`.
+`prodcons_{inline,evented,workers}.lus` and
+`pingpong_long_{evented,workers,ring}.lus` use it, and
+`a_channel_carries_numbers_between_two_tasks_on_{inline,workers,evented,ring}`
+test it. Left: a message must be objective (no `Access` through a channel);
+`inline` cannot run two tasks that answer each other, and its producer must
+fit its messages in the ring; on `ring` a ring from another thread is seen
+within a tick of 1 ms where the loop sleeps (no doorbell there yet).
+
+Was:
+
 Not a new defect: 8, open. A bell rings once, and its `Listen` and `Ring`
 come back together only where one task holds both: a task that was given
 one gives it back at its end, through the join. So a value or a signal
@@ -2128,7 +2152,141 @@ channel needs a type of its own over an invariant, a library question.
   holds a task"); the spawn does not fail. A group holds at most 64
   members (`driver.seat_bit` asks `Lt(nat(s), 64)`).
 
-## 52. The step of an async function grows with the square of its children
+## 52. The mend of a record whose fact field is a function of a content is an internal error
+
+Open. A record with a field `late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit)`, written at `len`, gives LUS9003 ("an id that this store does not hold") at the function, not a refusal: the mend cannot build the field as a hole, and should say so. `std/channel.lus` keeps such facts outside its record, in `Holds`.
+
+```lus
+(Ref, Access) = std.memory;
+Q = type (T: 1 Type, n: Nat) {
+    Q(len: u64, slots: Array(T, n),
+      late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit))
+};
+set = function (T: 1 Type, n: Nat, q: Ref(Q(T, n)), held: 0 Q(T, n), access: Access(q, held))
+    -> (after: 0 Q(T, n), access: Access(q, after)) {
+    len = q.len;
+    mut q.len = 7;
+};
+main = function () -> u8 { 0 };
+```
+
+## 53. A lambda that captures a fact about a value of a generic type runs the checker too deep
+
+Open. In a function generic in `T: 1 Type`, a lambda for a field of type
+`function (i: Nat, ...) -> ...` that captures `filled: Filled(item)`, or
+calls a lemma whose type names `add(k, add(head, len1))`, gives LUS9002 at
+the function, where the same call outside the lambda checks; two lambdas
+that each check alone are LUS9002 together. `std/channel.lus` works around
+it: its facts say `Held`, not `Full`, the lambdas take `Objective(T)`, and
+each fact of `Holds` is built by a function of its own. Since the facts of
+the queue are lists, `std/channel.lus` has no such lambda left; the limit
+stands for any other.
+
+
+## 54. An async function named `root` is a match on the step's Mask
+
+Fixed in `537335ce`, with `async_functions_named_like_the_binders_of_a_step`.
+The parts bound `own#`, which the parser did not intern, so it took the
+function's own name: a step of `root` had two binders `root`, and a pattern
+matched the Mask. `own#` is interned; the step's thread, Mask and erased
+state are `thread#`, `root#` and `state#`, which no program writes. Was open. The driver gives each step `root: Mask(thread, .Top)`, and an async
+function whose own name is `root` meets it, as a parameter named `at` meets
+the step's own `at` (21): LUS2013, "a match on a value whose type has no
+constructors to look at: `invariant.Mask(thread, Top)`", at the function.
+Renamed, it checks.
+
+```lus
+driver = std.driver;
+
+root = async function () -> u64 {
+    .Yield = driver.yield_now().await;
+    1
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 55. One more field in `ring`'s `Run` is past the checker's eight states
+
+Open. `ring.lus` with `door: u64` added after `flying` in `Run`, and
+`door = 0` where `block_on` writes the record, gives LUS9006 ("a goal or a
+request taken apart or built more than eight times: the facts of the tokens
+in scope are more than the checker states in front of one statement") at
+`swap_seat`, `swap_sleeper` and every function that takes `Tasks` apart.
+Nothing else changes: the record's facts, one per field, are what the
+checker counts. `evented`'s took one more field before it did. The doorbell
+of `ring` is a parameter of its loop for that reason, and its count of
+parked bells shares `grouped` with the groups.
+
+## 56. A loop variable of `Option(R)`, with a token in `R`, kept across an `await`
+
+Open. A loop that carries an `Option` of a record holding a token, matches
+it and keeps the payload across an `await`, gives LUS2020 on a name the
+compiler made: "write `f#2`: a bare name fills the binder of its name". The
+same record as the loop variable itself, or the `Option` matched outside a
+loop, checks. The test of a channel that hands cells over sends each cell
+from an async function of its own for this reason.
+
+```lus
+(Event, Host) = std.effects;
+(Ref, Access) = std.memory;
+driver = std.driver;
+
+Boxed = type { Boxed(at: Ref(u64), access: Access(at, .Init(5))) };
+
+hold = async function (item: Boxed) -> Option(Boxed) {
+    loop (pending: Option(Boxed) = .Some(value = item), ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
+        match pending {
+            .Some(value = got) {
+                .Yield = driver.yield_now().await;
+                self(pending = .Some(value = got))
+            }
+            .None { .None }
+        }
+    }
+};
+```
+
+## 57. An error in one function is an internal error in the next
+
+Open. In `bench/async/prodcons_workers.lus`, a `self` of `produce` that
+leaves out the loop's `spins` gives the LUS2020 it should, then LUS9003
+("an id that this store does not hold") at `receive`, the async function
+after it, which is correct. The second error is not the program's: the
+store of the first function's failed elaboration is read by the next. A
+lone program of two async functions with the same mistake does not show
+it, so it takes a function that names the module's types.
+
+## 58. The LUS9002 of a big loop, not reproduced
+
+Open, and not reproduced. While `ring` got its doorbell, one more variable
+of `run_loop` gave LUS9002 at the function. At `27fdc4f1`, one more `u64`
+variable threaded through every `self` of the `run_loop` of `ring` and of
+`evented` checks. Kept so that the next time it shows, its program is
+written here.
+
+
+## 59. `Solid(T)` at a type of class `1` is refused
+
+Fixed with the channel of any message: `Solid`'s binder is `0`. The hole of
+`Solid(T)` is a lambda over a value of `T`, and its binder took the class of
+`T`, so at a record that holds a token the proof bound the value once and
+used it nowhere: LUS4001, "`value` is used 0 times, and its binder says
+`1`", at the function that called. A call that passed the proof by hand was
+refused too, as a function used at run time. `try_recv` of a channel of
+cells and their `Access` met it.
+
+```lus
+(Ref, Access, Alloc) = std.memory;
+
+Boxed = type { Boxed(at: Ref(u64), alloc: Alloc(at)) };
+
+g = function (T: 1 Type, x: T, solid: Solid(T)) -> T { x };
+
+h = function (b: Boxed) -> Boxed { g(x = b) };
+```
+
+## 60. The step of an async function grows with the square of its children
 
 Fixed on `perf/step-linear`; the numbers after the fix close the section.
 Was: measured on the

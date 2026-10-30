@@ -413,6 +413,28 @@ extern epoll_wait: function (
     count: i32,
 );
 
+// The same wait with a timeout to the nanosecond, a `struct timespec`, and
+// no signal mask: no address, `.None`, for both. Linux has it from 5.11; an
+// older kernel fails it, and the wait is made again with `epoll_wait`.
+extern epoll_pwait2: function (
+    done: List(effects.Event),
+    host: Host(done),
+    poller: i32,
+    n: Nat,
+    events: Ref(Array(Event, n)),
+    before: 0 Array(Event, n),
+    access: Access(events, before),
+    room: i32,
+    timeout: Option(Ref(Span)),
+    mask: Option(Ref(u64)),
+) -> (
+    host: Host(append(_, done)),
+    after: 0 Array(Event, n),
+    access: Access(events, after),
+    still: function (full: Filled(before)) -> Filled(after),
+    count: i32,
+);
+
 // How many events a wait gave, at most the room of the array.
 pub Caught = type (n: Nat) { pub Caught(count: usize, within: Le(nat(count), n)) };
 
@@ -483,10 +505,41 @@ take_events = function (
             );
             (count, after = written, access = given, still = kept(full))
         }
+        // A timer waits to its nanosecond: `epoll_wait` counts milliseconds,
+        // and a deadline rounded up to one ends the wait up to a millisecond
+        // late.
         .X86_64Linux {
-            (count, after = written, access = given, still = kept) =
-                epoll_wait(poller, events, room, timeout = milliseconds_to(start, until), access = access);
-            (count, after = written, access = given, still = kept(full))
+            span: Span = span_to(start, until);
+            timeout: Option(Ref(Span)) = match until == never {
+                .Yes { .None }
+                .No { .Some(value = span.ref) }
+            };
+            (count = first, after = written, access = given, still = kept) = epoll_pwait2(poller, events, room, timeout, mask = .None, access = access);
+            // ENOSYS, 38: a kernel before 5.11. Any other failure is the
+            // wait's, and `errno` still holds it for `wait`.
+            unsupported: u64 = match first < 0 {
+                .Yes {
+                    (error) = last_os_error();
+                    match error {
+                        .Other(number) {
+                            match number == 38 {
+                                .Yes { 1 }
+                                .No { 0 }
+                            }
+                        }
+                        _ { 0 }
+                    }
+                }
+                .No { 0 }
+            };
+            .No = unsupported == 1 else {
+                .Yes {
+                    (count, after = again, access = back, still = also) =
+                        epoll_wait(poller, events, room, timeout = milliseconds_to(start, until), access = given);
+                    (count, after = again, access = back, still = also(kept(full)))
+                }
+            };
+            (count = first, after = written, access = given, still = kept(full))
         }
     }
 };
@@ -718,6 +771,41 @@ pub open_doorbell = function (
             }
         }
     }
+};
+
+// `EFD_CLOEXEC`: a read of a doorbell that did not ring waits for a ring.
+blocking_eventfd_flags: i32 = 524288;
+
+// Makes a doorbell that no poller watches, for a loop that waits on it
+// another way: on Linux an `eventfd` whose read waits for a ring, which
+// `ring` keeps a read of in its io_uring (ring.lus). macOS has no io_uring,
+// and gives `.InvalidArgument`.
+pub open_lone_doorbell = function (done: List(effects.Event), host: Host(done))
+    -> (host: Host(append(_, done)), result: Result((bell: Doorbell, rings: Rings(bell), clears: Clears(bell)), Error)) {
+    match target {
+        .Arm64Apple { (result = .Error(reason = .InvalidArgument)) }
+        .X86_64Linux {
+            (descriptor) = eventfd(initial = 0, flags = blocking_eventfd_flags);
+            match descriptor < 0 {
+                .Yes {
+                    (error) = last_os_error();
+                    (result = .Error(reason = error))
+                }
+                .No {
+                    bell: Doorbell = .Doorbell(number = descriptor);
+                    (result = .Ok(value = (bell, rings = .Rings, clears = .Clears)))
+                }
+            }
+        }
+    }
+};
+
+// The word through which a bell's ring rings the doorbell from C (driver.lus):
+// its descriptor and 1, the kqueue's on macOS and the eventfd's on Linux, so
+// it is never 0.
+pub door_word = function (bell: Doorbell) -> u64 {
+    (to = number) = convert_wrap(x = bell.number, sign = .Unsigned, width = .W64);
+    add_wrap(a = number, b = 1).sum
 };
 
 // Rings the doorbell, from any thread.

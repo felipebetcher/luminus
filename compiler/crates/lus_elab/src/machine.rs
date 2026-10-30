@@ -295,11 +295,18 @@ const LOOP_MARK: usize = 1 << 20;
 /// write, so no name of the program is hidden by one.
 const PERFORM: &str = "perform#";
 const CHILD: &str = "child#";
+/// The thread and the `Mask` the driver gives a step: a body finds the
+/// `Mask` by its type and never names either, so a definition of the
+/// program named `thread` or `root` stays its own (`lang.md` 2.5).
+const THREAD: &str = "thread#";
+const ROOT: &str = "root#";
+/// The state a step is at, erased: a body never names it.
+const STATE: &str = "state#";
 
 /// The names of what the driver gives a step and takes back at each exit:
 /// none of them is kept in a state (`lang.md` 4.2, 4.8). `done` is the
 /// trace the `Host` is given at.
-const GIVEN: [&str; 4] = ["thread", "done", "host", "root"];
+const GIVEN: [&str; 4] = [THREAD, "done", "host", ROOT];
 
 /// A family of a machine, as `std.driver.Machine` names it.
 #[derive(Clone, Copy)]
@@ -2007,10 +2014,10 @@ fn given_binders(tree: &mut Gen) -> Vec<Binder> {
     let host = tree.call(host, &[arg]);
     let root = mask_type(tree);
     vec![
-        tree.binder("thread", thread),
+        tree.binder(THREAD, thread),
         tree.binder("done", done_ty),
         tree.binder("host", host),
-        tree.binder("root", root),
+        tree.binder(ROOT, root),
     ]
 }
 
@@ -2040,11 +2047,11 @@ fn piece_given(tree: &mut Gen) -> Vec<Binder> {
     let host = tree.call(host, &[arg]);
     let root = mask_type(tree);
     vec![
-        tree.binder("thread", thread),
+        tree.binder(THREAD, thread),
         tree.binder("done", done_ty),
         tree.binder(RAN, ran_ty),
         tree.binder("host", host),
-        tree.binder("root", root),
+        tree.binder(ROOT, root),
     ]
 }
 
@@ -2053,7 +2060,7 @@ fn piece_given(tree: &mut Gen) -> Vec<Binder> {
 const RAN: &str = "ran#";
 
 /// The mask of the thread as a state of a loop the step writes.
-const ROOT: &str = "root#";
+const MASK: &str = "mask#";
 
 /// The fields the driver takes back from a step: `host` and `root`.
 /// The `Host` is at what the step did in front of `done`, which a body
@@ -2074,7 +2081,7 @@ fn given_fields(tree: &mut Gen) -> Vec<Binder> {
 /// `std.invariant.Mask(thread, .Top)`.
 fn mask_type(tree: &mut Gen) -> ExprId {
     let mask = tree.path(&["std", "invariant", "Mask"]);
-    let thread = tree.name("thread");
+    let thread = tree.name(THREAD);
     let top = tree.ctor("Top");
     let args = [tree.arg(None, thread), tree.arg(None, top)];
     tree.call(mask, &args)
@@ -5717,7 +5724,7 @@ impl Lowering<'_, '_, '_, '_> {
         };
         let eq = self.tree.name("Eq");
         let whole = self.tree.name("whole#");
-        let state = self.tree.name("state");
+        let state = self.tree.name(STATE);
         let list = [self.tree.arg(None, whole), self.tree.arg(None, state)];
         let ty = self.tree.call(eq, &list);
         let init_same = self.tree.name("init_same");
@@ -6141,7 +6148,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// cell#: std.memory.Access(at#.state.ref, .Uninit),
     /// slot#: std.memory.Access(out#, .Uninit),
     /// kids#: std.memory.Access(at#.slots.ref, .Uninit),
-    /// root#: std.invariant.Mask(thread, .Top),
+    /// mask#: std.invariant.Mask(thread#, .Top),
     /// ```
     fn written_states(&mut self) -> Vec<LoopState> {
         let token = |this: &mut Self, field: &str, content: ExprId| -> ExprId {
@@ -6188,7 +6195,7 @@ impl Lowering<'_, '_, '_, '_> {
         // elaborated again for it (`lang.md` 2.14).
         let ty = mask_type(self.tree);
         states.push(LoopState {
-            name: self.tree.ident(ROOT),
+            name: self.tree.ident(MASK),
             ty: Some(ty),
             start: None,
         });
@@ -6328,9 +6335,10 @@ impl Lowering<'_, '_, '_, '_> {
                 looped_names.extend(bound_in(src, outer));
             }
         }
-        // What the first values of the states read where the loop starts,
-        // a token a state is found as among them: the caller gives the
-        // first values, and the part does not take them again.
+        // What the first values of the states take where the loop starts:
+        // a token a state is found as, and a local a first value is whole,
+        // which it moves. The caller gives the first values, and the part
+        // does not take them again.
         let mut taken = BTreeSet::new();
         if let Some(inner) = lus_syntax::ast::async_awaits(src, looped)
             .first()
@@ -6342,8 +6350,13 @@ impl Lowering<'_, '_, '_, '_> {
                 let Some(value) = local.value else {
                     break;
                 };
+                let whole = matches!(self.ctx.cx().store().term(value), Some(Term::Var(_)));
                 for named in free_levels(self.ctx.cx(), value, *level)? {
-                    if named < seen.depth {
+                    let token = seen
+                        .locals
+                        .get(&named)
+                        .is_some_and(|local| local.held == Held::Token);
+                    if named < seen.depth && (whole || token) {
                         taken.insert(named);
                     }
                 }
@@ -6406,12 +6419,8 @@ impl Lowering<'_, '_, '_, '_> {
             }
             _ => BTreeSet::new(),
         };
-        // The tokens the first values of a loop's states take.
-        awaited.extend(taken.iter().filter(|level| {
-            seen.locals
-                .get(level)
-                .is_some_and(|local| local.held == Held::Token)
-        }));
+        // What the first values of a loop's states take.
+        awaited.extend(&taken);
         let excluded = |local: &SeenLocal| {
             local.sym.is_some_and(|sym| {
                 let text = self.tree.interner.get(sym);
@@ -6685,6 +6694,11 @@ impl Lowering<'_, '_, '_, '_> {
             }
             _ => None,
         };
+        // What the types of what is kept name, erased. A fact below is kept
+        // where it names only kept values, and these are kept values: so
+        // they are reached first (`lang.md` 2.5).
+        let roots: Vec<u32> = kept.keys().copied().collect();
+        self.keep_named(&seen, &mut kept, &roots, keys, &in_frame, &excluded, node)?;
         // The facts the checker holds of what is kept: each local whose type
         // is a fact of numbers or an equation of addresses that names only
         // kept values, so that the code after the stop is checked under what
@@ -6726,56 +6740,17 @@ impl Lowering<'_, '_, '_, '_> {
                 }
             }
         }
-        // What the types of those name, erased, each with the kept local it
-        // is read for, which an error names.
-        let mut todo: Vec<TermId> = Vec::new();
-        let mut depths: Vec<u32> = Vec::new();
-        let mut owners: Vec<u32> = Vec::new();
-        for level in kept.keys().chain(&kids_levels) {
-            if let Some(local) = seen.locals.get(level) {
-                todo.push(local.ty);
-                depths.push(*level);
-                owners.push(*level);
-            }
-        }
-        while let (Some(term), Some(depth), Some(owner)) = (todo.pop(), depths.pop(), owners.pop())
-        {
-            for level in self.through_values(&seen, term, depth)? {
-                if kept.contains_key(&level)
-                    || seen.cells.contains(&level)
-                    || level < keys
-                    || in_frame(&level)
-                {
-                    continue;
-                }
-                let Some(local) = seen.locals.get(&level) else {
-                    continue;
-                };
-                if excluded(local) {
-                    let text = local.sym.map_or("", |sym| self.tree.interner.get(sym));
-                    let held = seen
-                        .locals
-                        .get(&owner)
-                        .and_then(|owner| owner.sym)
-                        .map_or("what lives across it", |sym| self.tree.interner.get(sym));
-                    return Err(cannot_keep(
-                        self.ctx,
-                        node,
-                        format!(
-                            "`{held}` cannot live across this `await`: its type names `{text}`, which the driver gives again at each step"
-                        ),
-                        GIVEN_WHY,
-                        format!(
-                            "use `{held}` before the `await`, or make it again after it from what the driver gives there"
-                        ),
-                    ));
-                }
-                kept.insert(level, How::Erased);
-                todo.push(local.ty);
-                depths.push(level);
-                owners.push(owner);
-            }
-        }
+        // What the types of the facts name, erased: kept values all, but for
+        // the facts of the frame's cells, whose types may name more.
+        self.keep_named(
+            &seen,
+            &mut kept,
+            &kids_levels,
+            keys,
+            &in_frame,
+            &excluded,
+            node,
+        )?;
         let mut fields = Vec::new();
         for (index, (level, how)) in kept.iter().enumerate() {
             let Some(local) = seen.locals.get(level) else {
@@ -6884,6 +6859,71 @@ impl Lowering<'_, '_, '_, '_> {
             child,
             args,
         })
+    }
+
+    /// Keeps erased what the types of the locals at `roots` name, and what
+    /// the types of those name in turn, each with the kept local it is read
+    /// for, which an error names.
+    #[allow(clippy::too_many_arguments)]
+    fn keep_named(
+        &self,
+        seen: &Seen,
+        kept: &mut BTreeMap<u32, How>,
+        roots: &[u32],
+        keys: u32,
+        in_frame: &dyn Fn(&u32) -> bool,
+        excluded: &dyn Fn(&SeenLocal) -> bool,
+        node: ExprId,
+    ) -> Elab<()> {
+        let mut todo: Vec<TermId> = Vec::new();
+        let mut depths: Vec<u32> = Vec::new();
+        let mut owners: Vec<u32> = Vec::new();
+        for level in roots {
+            if let Some(local) = seen.locals.get(level) {
+                todo.push(local.ty);
+                depths.push(*level);
+                owners.push(*level);
+            }
+        }
+        while let (Some(term), Some(depth), Some(owner)) = (todo.pop(), depths.pop(), owners.pop())
+        {
+            for level in self.through_values(seen, term, depth)? {
+                if kept.contains_key(&level)
+                    || seen.cells.contains(&level)
+                    || level < keys
+                    || in_frame(&level)
+                {
+                    continue;
+                }
+                let Some(local) = seen.locals.get(&level) else {
+                    continue;
+                };
+                if excluded(local) {
+                    let text = local.sym.map_or("", |sym| self.tree.interner.get(sym));
+                    let held = seen
+                        .locals
+                        .get(&owner)
+                        .and_then(|owner| owner.sym)
+                        .map_or("what lives across it", |sym| self.tree.interner.get(sym));
+                    return Err(cannot_keep(
+                        self.ctx,
+                        node,
+                        format!(
+                            "`{held}` cannot live across this `await`: its type names `{text}`, which the driver gives again at each step"
+                        ),
+                        GIVEN_WHY,
+                        format!(
+                            "use `{held}` before the `await`, or make it again after it from what the driver gives there"
+                        ),
+                    ));
+                }
+                kept.insert(level, How::Erased);
+                todo.push(local.ty);
+                depths.push(level);
+                owners.push(owner);
+            }
+        }
+        Ok(())
     }
 
     /// The frame cell of the local at that level where an `await` saw it,
@@ -8589,14 +8629,14 @@ impl Lowering<'_, '_, '_, '_> {
                 let value = self.family(names, family);
                 list.push(self.tree.arg(None, value));
             }
-            for name in ["args#", "at#", "out#", "state"] {
+            for name in ["args#", "at#", "out#", STATE] {
                 let value = self.tree.name(name);
                 list.push(self.tree.arg(None, value));
             }
             self.tree.call(head, &list)
         };
         let got_ty = {
-            let asked = self.asks_of(names, "state");
+            let asked = self.asks_of(names, STATE);
             let wake = self.tree.path(&["std", "driver", "Wake"]);
             let arg = self.tree.arg(None, asked);
             self.tree.call(wake, &[arg])
@@ -8621,7 +8661,7 @@ impl Lowering<'_, '_, '_, '_> {
         let host_ty = host_at(self, done_name);
         let mask = |this: &mut Self| -> ExprId {
             let head = this.tree.path(&["std", "invariant", "Mask"]);
-            let thread = this.tree.name("thread");
+            let thread = this.tree.name(THREAD);
             let top = this.tree.ctor("Top");
             let list = [this.tree.arg(None, thread), this.tree.arg(None, top)];
             this.tree.call(head, &list)
@@ -8632,13 +8672,13 @@ impl Lowering<'_, '_, '_, '_> {
             args,
             self.tree.binder("at#", at_ty),
             self.tree.binder("out#", out_ty),
-            self.tree.binder("state", state),
+            self.tree.binder(STATE, state),
             self.tree.binder("own#", own_ty),
             self.tree.binder(got, got_ty),
-            self.tree.binder("thread", thread_ty),
+            self.tree.binder(THREAD, thread_ty),
             self.tree.binder("done", done_ty),
             self.tree.binder("host", host_ty),
-            self.tree.binder("root", root_ty),
+            self.tree.binder(ROOT, root_ty),
         ]);
         let result = self.step_result(names);
         // `(access = cell0#, filled = filled#, result = slot0#, slots =
@@ -8705,7 +8745,7 @@ impl Lowering<'_, '_, '_, '_> {
         };
         let mask = |this: &mut Self| -> ExprId {
             let head = this.tree.path(&["std", "invariant", "Mask"]);
-            let thread = this.tree.name("thread");
+            let thread = this.tree.name(THREAD);
             let top = this.tree.ctor("Top");
             let list = [this.tree.arg(None, thread), this.tree.arg(None, top)];
             this.tree.call(head, &list)
@@ -9358,7 +9398,7 @@ impl Lowering<'_, '_, '_, '_> {
             let value = self.tree.name(value);
             list.push(self.tree.arg(Some(binder), value));
         }
-        for (binder, value) in [("args#", "args"), ("state", "state"), ("own#", "own")] {
+        for (binder, value) in [("args#", "args"), (STATE, "state"), ("own#", "own")] {
             let value = self.tree.name(value);
             list.push(self.tree.arg(Some(binder), value));
         }

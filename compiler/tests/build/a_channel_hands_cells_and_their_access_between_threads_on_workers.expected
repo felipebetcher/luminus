@@ -1,0 +1,2 @@
+the parent read and freed a hundred cells the task wrote, summing 4950
+exit 0

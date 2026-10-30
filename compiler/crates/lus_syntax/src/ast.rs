@@ -508,6 +508,10 @@ pub const MACHINE_NAMES: &[&str] = &[
     "fresh",
     "empty",
     "out#",
+    "own#",
+    "thread#",
+    "root#",
+    "state#",
     "own",
     "out",
     "done",
@@ -523,7 +527,7 @@ pub const MACHINE_NAMES: &[&str] = &[
     "cells#",
     "ran#",
     "slots#",
-    "root#",
+    "mask#",
 ];
 
 impl MachinePart {

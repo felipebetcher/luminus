@@ -1921,7 +1921,9 @@ T, token: P)`.
   type names a key, whose layout
   is known only at each instance, as an array's is (section 3.1). An
   address is one word at every instance, so a parameter `Ref(T)` keeps its
-  equation whatever `T` names. A stop
+  equation whatever `T` names. A value the type of a kept local names is
+  kept, erased, and counts as kept for a fact: the alignment of the cell of
+  a task whose type names a token the spawn took lives across the stop. A stop
   decides each fact again where it stands (section 3.1, "When"), and the code after it reads them as hypotheses. What the
   driver gives a step, its `Host`, the trace `done` the `Host` is at, its
   `Mask` and the thread, is found again after the stop and never kept. A
@@ -6162,12 +6164,13 @@ value written out is the tuple of the proofs of its fields with bytes. The
 proof is a term, and the kernel types it against the goal.
 
 ```
-pub Solid = function (T: Type) -> 0 Type { function (value: T) -> Filled(value) };
+pub Solid = function (T: Type) -> 0 Type { function (value: 0 T) -> Filled(value) };
 ```
 
 `Solid(T)` is that fact of every value of `T`. It is a definition: a hole of
 that type is the hole of `Filled` under its binder, decided when `T` holds no
-array. A generic function that reads a `T` whole takes `solid: Solid(T)`, and
+array. The binder is erased, so the fact takes no value: it holds at a type
+of class `1` as at one of class `*`. A generic function that reads a `T` whole takes `solid: Solid(T)`, and
 a call at a type that is known leaves it to the checker: `get` of `vec.lus`
 and of `arc.lus`. A state that is an erased array which a loop fills carries
 `filled: Filled(items)`, and the hole of each turn reads the `update` the
@@ -10489,7 +10492,7 @@ mailbox where a driver that steps the task writes the reply to its request
 ```
 pub Frame = type (S: Type, C: Type) { pub Frame(state: S, slots: C) };
 pub NoSlots = * type { pub NoSlots };
-pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64, start: u64) };
+pub Header = type { pub Header(link: u64, run: u64, waiter: u64) };
 pub TaskCell = type (F: Machine, args: 0 F.Args) {
     pub TaskCell(header: Header, mail: Letter, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
 };
@@ -10498,15 +10501,16 @@ pub TaskCell = type (F: Machine, args: 0 F.Args) {
 `NoSlots` is the slots of a task that awaits no child.
 
 The program allocates a `TaskCell` empty, as `memory.alloc` gives it, and
-never reads its header. The header is the same 40 bytes on every driver, so
+never reads its header. The header is the same 24 bytes on every driver, so
 a body that spawns lays out the cell of its child without naming a driver.
 A driver lays a type of its own over a word, as a union of section 2.10:
 `link`, the next cell in a list the driver keeps, or the handle of the
-task's thread; `run`, the code address that resumes the task; `flags`, the
-driver's own; `waiter`, the end word: whether the task ended, whether it
-is stopped, and who waits for its end, a task that joins it or a group
-(below). A driver that has no use for a word leaves it. `start` is no
-driver's: `prepare` makes it atomic and writes it once, and the task's
+task's thread; `run`, the code address that resumes the task, or what the
+spawner leaves there for the task's end, as a group leaves its head;
+`waiter`, the end word: whether the task ended, whether it is stopped, and
+who waits for its end, a task that joins it or a group (below). A driver
+that has no use for a word leaves it. Before the driver has it, `link` is
+the spawn's: `prepare` makes it atomic and writes it once, and the task's
 tokens wait under the view of that write (below).
 
 The cell is indexed by the arguments, not by a state: the result's type is
@@ -10776,24 +10780,23 @@ bytes, and a function that runs it:
   forks the child's `Host` from the spawner's, which gets `.Spawned`, and
   puts the cell's tokens, `Started(at)`, in an `.Atomic` invariant at a new name, at the
   level `level_of(F, args)`. They are under the stamp of the first write of
-  the header's `start` word, which `prepare` makes atomic (section 4.10).
+  the header's `link` word, which `prepare` makes atomic (section 4.10).
   The request carries the word's `Cell` and its whole `Seen`, tokens, and no
   fact of the thread: a request is a value that a lambda may name, and a
   lambda captures no `In` (section 2.5). The driver that performs it takes
   the `In` of that write from the whole `Seen` (`whole_seen`), ends the
-  atomic word, and keeps its access with the header's other words until the
-  join. It gives the name's `Stake` and `run`, a function of
-  the cell's bytes that takes the tokens out, runs the task to its end with
-  the `Blocking` of the thread that calls it, and puts the ended cell in a
-  new invariant. Its premises, that no `Mask` is in the state, the result
+  atomic word, and lays its own value over it until the join. It gives the
+  name's `Stake` and `run`, a function of the cell's bytes that takes the
+  tokens out, runs the task to its end with the `Blocking` of the thread
+  that calls it, and puts the ended cell in a new invariant. Its premises, that no `Mask` is in the state, the result
   or the slots, and the depth of what the invariant holds, are decided
   where `F` is known.
 - `driver.spawn(at, run, ...).await` hands the prepared task to the driver,
   which runs it where it runs tasks, never inside the spawner's step. The
   reply comes while the child may still run, and gives a `Child(Done,
   head)`, the promise of the task's end: the header's address, a word its
-  driver keeps there, `key`, and `Promised`, the tokens of the header's
-  `link` and `flags` words and the waiting side of the end word.
+  driver keeps there, `key`, and `Promised`, the token of the header's
+  `link` word and the waiting side of the end word.
 - `driver.join(task, bound).await` waits for the task to end. It gives
   `Joined(head, id, lane)`, the fact that the end word was met ended and no
   thread is left to join, or `GaveUp(bound)`, why it gave up, `.TimedOut`
@@ -10907,9 +10910,10 @@ sets its bit at its end with one `fetch_or` (section 4.10), but the answer
 comes from the seat's own end word, so a wrong bit costs one look. `start`
 is the seat the next look begins from, so answers go round the seats, and a
 member that ended is answered within `n` answers. `count` is the number of
-seats in use at run time, at most `n`. `waiter` is who sleeps on the
-group. `Group(F, n, at, members)` is a token; `n` is a key wherever a
-group is named, since the cell's layout reads it.
+seats in use at run time, at most `n`. `waiter` is `sleeper`, `1`, where
+the program may sleep on the group, and `0` where no one does. `Group(F,
+n, at, members)` is a token; `n` is a key wherever a group is named, since
+the cell's layout reads it.
 
 A group lives in plain functions and request builders, and the program
 writes each `await`, but for the wait for an end, `join_next` of
@@ -10929,8 +10933,10 @@ since its state would hold the future, which has no layout at a generic
   promise in the seat. The program proves nothing of the seat.
 - The program awaits `join_next(at, group, bound)`, which gives the group
   back and names no seat. It looks first, as `next` does, at `ended & live`
-  (`ended_mask`): where a member ended that `next` has not answered, it
-  ends at once and asks nothing. Otherwise it awaits `wait_next(head,
+  (`ended_mask`): where a member ended that `next` has not answered, or no
+  seat is live, it ends at once and asks nothing. Otherwise it sets
+  `waiter` to `sleeper` and looks again (`armed_mask`), each at seq_cst,
+  and where that look finds none either it awaits `wait_next(head,
   bound)`, the `.JoinNext` request, which waits until a member may have
   ended. So no order of the calls misses a member that ended: the program
   may wait before it looks, or after `next` said `.NotYet`. Then
@@ -10938,7 +10944,8 @@ since its state would hold the future, which has no layout at a generic
   gives one of four: `.Answered`, with the seat, its cell, the access to its
   result at `.Init(value)` and the `Host` at `.Joined(did)` in front;
   `.NotYet`, no member ended; `.Drained`, no seat is live, with
-  `AllFree`; `.Threaded`, a member that ran on a thread of its own, which
+  `AllFree`; `.Threaded`, a member that ran on a thread of its own, or
+  that set its bit there and has not written its end word yet, which
   the program joins with `driver.join(task, forever)` and gives back with
   `rejoined`.
 - `release(group, seat)` takes the seat back at `.Uninit`, once the caller
@@ -10981,15 +10988,96 @@ pub Rung = 0 type (ev: Ref(Bell)) { Rung };
 `make_bell` and `end_bell` make the two tokens and end them. `ring_bell`
 rings it. A thread waits on it with `wait_bell`, which asks `Blocking`
 (section 4.2), and a task with `.Notify`. `Rung(ev)` says that the bell
-rang; only a wait gives it, and its constructor is private. `state` is
-`0` before the ring, `1` after, and `2` while a waiter sleeps, in 32 bits, then 4 bytes of padding and the
-waiter word. A ring swaps
-it to `1`, and makes a system call only where it was `2`: where `waiter` is
-`0` a thread sleeps on the word, and the ring is a futex wake; where it is
-not, it is the address of the header of a task parked in a loop, and the
-ring pushes it on the loop's inbox with one compare and exchange, and wakes
-the loop only where the inbox was empty. A bell rings once. `wait_bell`
-and `ring_bell` are externs, written in C.
+rang; only a wait gives it, and its constructor is private. A bell is rung
+any number of times, and a wait takes one ring: `state` is `0` with no ring
+to take, `1` with one, and `2` while a waiter sleeps, in 32 bits, then 4
+bytes of padding and the waiter word. A ring swaps it to `1`, and makes a
+system call only where it was `2`: where `waiter` is `0` a thread sleeps on
+the word, and the ring is a futex wake; where it is not, it is the doorbell
+of a loop asleep in its poller (`poller.lus`), and the ring rings it. A loop
+that runs several tasks on one thread parks a task that waits on a bell and
+never sleeps on the word: at each pass it takes a ring that is there,
+`take_ring`, and only before it sleeps in its poller does it mark the bell
+`2` with its doorbell, `arm_bell`, and take the mark back when it wakes,
+`disarm_bell`. So a ring from a task of the same loop costs no system call.
+A wait takes a ring that is there by a compare and
+exchange of `1` for `0`, and otherwise sleeps until a ring, which it takes:
+two rings with no wait between them are one. So a side that waits on a
+condition looks at it after it is woken, as a channel does (below).
+`wait_bell` and `ring_bell` are externs, written in C.
+
+**Channels.** A channel of `channel.lus` carries messages of a type `T`
+from one sender to one receiver, across tasks, threads and drivers. It is a
+ring of `n` cells under a mutex (section 4.10), and a bell for each side.
+The program allocates it as any cell, `Channel(T, n)`, and `make` gives
+the two sides, each a token used once, and the `Listen` of each bell:
+
+```
+pub Channel = type (T: 1 Type, n: Nat) { pub Channel(lock: u64, rx: Bell, tx: Bell, queue: Queue(T, n)) };
+```
+
+- `n` is the capacity, which the caller chooses. It is a key wherever a
+  function's code reaches the cell, `n: const Nat`, since the cell's layout
+  reads it (section 2.15); `make` takes it at run time too, as `cap` with
+  `Eq(nat(cap), n)`, `Lt(0, n)`, and `Lt(add(n, n), pow2(64))`, so the sum
+  of the head and the length, where the next cell is computed, does not
+  overflow. The cell is the lock, two
+  bells of 16 bytes, the head, the length and the capacity, three bytes of
+  flags, and `n` cells of `T`: nothing is allocated per message, and a
+  message is written once and moved out once.
+- `try_send(at, item, waiting, sender)` gives `.Sent`, or the item back: `.Full`,
+  where the ring is, `.Busy`, where the other side holds the mutex on
+  another thread, or `.Closed`, which no sender meets. `try_recv(at,
+  waiting, receiver)` gives `.Got` with the message, `.Empty`, `.Busy`, or `.Ended`
+  where the channel is closed and empty, which ends the receiver. Each is a
+  plain function: a `try_lock` of the mutex, which waits on nothing, so a
+  step calls it, then the queue, then `unlock`. On one thread no side holds
+  the mutex while the other runs, so `.Busy` is met only across threads.
+- `waiting` says what a side does where it finds the ring full or empty:
+  `.Spins(next)`, it tries again after a yield, with `next` its count of
+  tries; `.Sleeps`, it waits on its bell. `waiting_after(spins)` gives
+  `.Spins` while `spins` is below `spin_turns`, 32, then `.Sleeps`, and a
+  side counts from `0` again after a message. A side that sleeps sets a flag
+  under the mutex, `rx_waits` or `tx_waits`, in the same call, and awaits
+  its bell, `.Notify`: the receiver on `at.rx`, the sender on `at.tx`. The
+  other side rings that bell after its next receive or send, and only where
+  the flag is set, so a channel whose sides do not sleep makes no ring. A
+  ring before the wait is taken by the wait (above), so no wake is lost,
+  and a side that is woken tries again.
+- `close(at, sender)` takes the sender and gives `Closed`, the right to end
+  the channel from its side: no message is sent after the close. `end` takes
+  `Closed`, `Drained`, which only `.Ended` gives, and the two `Listen`, and
+  gives the cell back `.Uninit`.
+
+What the proofs say: the mutex guards the queue with `Holds`, which says what
+the cells hold as lists, by the shape of the queue in the ring. `.Straight`:
+`head` empty cells, the `len` messages in order, and empty cells to the
+last. `.Wrapped`: the newer messages from the first cell, then empty cells,
+then the older ones from `head` to the last. A send writes the empty cell
+after the last message, and a receive moves the message at `head` out; each
+is a lemma over `append`, `replicate`, `contents` and `update`, and a push
+that reaches the last cell turns a straight queue into a wrapped one, and a
+pop that leaves it turns it back. A stage beside the queue says whether
+it is open, shut, or drained, with two marks of ghost state (section 4.9):
+the receiver's `Drained` holds the mark the mutex held until it found the
+channel closed and empty, so `end` finds the stage drained and the length
+`0`, and gives every cell back empty: no message is lost, and a message of
+class `1` left in the channel cannot be. `abandon` ends a channel whose two
+sides one holder has, where the task that was to take one could not be
+made: with both halves of the mutex it holds every ticket, cancels it with
+no lock, and lets what is left go, for a `T` of class `*`. `reclaim` does the
+same from `Closed` and a `Receiver` that stopped before it found the channel
+empty.
+
+A message is of a type that holds no mask, whose depth is below the level
+of the mutex: `make` asks `NoMask(T)` and `Lt(depth(T), 1)`, which the
+checker decides where `T` is known (sections 3.8, 4.8). A number, an
+address, a record of them is one, and so is an `Access` with its address: a
+receiver that took the message holds the access, under the view the mutex
+gave it, so a buffer goes from one task to another, on any thread, with no
+copy. A receive moves the message out whole, so `try_recv` asks
+`Solid(T)`, which the checker decides where `T` holds no array (section
+3.1).
 
 **`inline`.** `inline` of `inline.lus` performs every request at once, on
 the thread that asks, with the blocking call of `system.lus` and the
@@ -11026,16 +11114,34 @@ millisecond until the task ended or the clock reads `until`, then answers
 deadline, and `system.lus` makes no descriptor a thread could wake
 another through. For the same reason a stop reaches a task on `workers` at
 its next request, and a request it is blocked in runs to its end or its
-deadline. A `.JoinNext` sleeps one tick of a millisecond and answers, and
-the program looks again; a member that ran on a thread of its own is
-joined with `join` at `forever`.
+deadline. A `.JoinNext` sleeps on the futex of the group's `waiter`
+word while it holds `sleeper`, `__ulock_wait` on macOS, for a tick of a
+millisecond at most and to the deadline at most, and answers, and the
+program looks again. A member at its end sets its bit of `ended` with a
+`fetch_or` at seq_cst, then loads `waiter`; where it finds `sleeper` it
+swaps in `0` with a compare and exchange, and the one whose swap took it
+wakes the word. Against the program's store and look, at seq_cst too,
+no end is missed: where the look found no bit, the member's load comes
+after the store. The sleep and the wake are system calls on the word's
+address, which load it atomically to compare or read nothing. A member
+of `inline`, or one a loop steps, makes no wake: no thread sleeps on the
+word there. A member that ran on a thread of its own is joined with
+`join` at `forever`.
 
 **`evented`.** `evented` of `evented.lus` runs the root and every task
 spawned while it runs on one thread, over epoll or kqueue, chosen by `match
 target`, edge-triggered, through `poller.lus`. Its `Loop` holds the
-poller's descriptor and the doorbell of the bells. Its seats, one for each
-live task, 256, and its registrations, indexed by descriptor, 4096, are
-arrays on the stack of `block_on`, so no request allocates. A spawned task
+poller's descriptor, the doorbell of the bells, and the tables of the
+loop, made once by `open`: the ring of seats to visit, the mark, deadline
+and spare entry of each seat, and its registrations, indexed by
+descriptor, 4096. Its seats, one for each live task, 256, are an array on
+the stack of `block_on`, written in order and never wiped: the cells below
+the count of seats used hold seats and the rest are empty, so a run sets up
+nothing it does not use and no request allocates. A seat holds what steps a
+task, its cell, its `run` and its header; what a task whose request waits
+keeps, the request with the answer it will read, is at the same index of a
+second such array. The loop's counts are in one cell, and its functions
+take that cell's address. A spawned task
 sits in a seat and is stepped through its cell and its `run`; the key of a
 spawn is its seat, and `.Cancel` checks the header's address in the seat
 before it acts. The root is stepped through `step_machine`. When the root
@@ -11046,15 +11152,27 @@ group by a later root.
 The key of a registration is the descriptor's number, so one registration
 serves a reader and a writer at once. A read, a write or an accept is
 called at once; where it would block, the task is parked on the
-descriptor's registration, which is made again at each park, added or
-modified where it is there, and the call made again when it is ready. The
+descriptor's registration, which is made again at each park, modified
+where it is there and added where it is not, and the call made again when
+it is ready. The
 language gives a driver no hook at `close_descriptor`, and an `Open`
 carries no identity of the open file, so a number reused after a close
 would otherwise be taken as registered: the cost is one `epoll_ctl` per
-park on Linux, and none for a call that does not block. A bell's ring
-reaches the loop through its doorbell, an eventfd on Linux and a user event
-of kqueue. A turn of the loop is one wait of the poller, whose timeout is
-the nearest deadline, then a run of each task made ready. `.Spawn` puts
+park on Linux, and none for a call that does not block. A `.Notify` takes a
+ring that is there, and otherwise parks the task with the mark `on_bell`:
+at each pass the loop looks at the bell of every such task and queues the
+ones that rang, whose step takes the ring, so a ring from a task of the same
+loop costs no system call. Before the loop sleeps in the poller it arms
+those bells with its doorbell, an eventfd on Linux and a user event of
+kqueue, which a ring from another thread rings, and it takes the arms back
+once it is awake (Bells, above). A program on `evented` links the C of the
+bell, as one on `inline` does. The loop steps the tasks on its ring a pass
+at a time, each that was queued when the pass began, then the root where it
+can run. At the end of a pass it waits on the poller, until the nearest
+deadline, only where no task is queued and the root cannot run; it looks at
+the poller without waiting where a request waits on it or on a deadline and
+61 tasks were stepped since its last look; and it makes no call otherwise. A `.Yield` is answered at once, and its task
+goes to the back of the ring, after every task queued before it. `.Spawn` puts
 the child in a free seat; a `.Join` of a task that has not ended parks the
 joiner, whose key it writes in the end word, keeping the stop bit. A
 `.JoinNext` waits until any task of the loop ends, not only a member of
@@ -11083,13 +11201,24 @@ completion then answers it, with `-ECANCELED` as `.Cancelled` or
 `.TimedOut`, a read as stopped with its buffer as the kernel left it, or
 with the result that came first: the bytes that came, the count written.
 The completion of the cancel is read and dropped. A sleep, a yield and a
-deadline of a request the loop answers itself write no entry. The entries a
-turn writes go to the kernel in one `io_uring_enter`, which waits until a
-completion comes or the nearest deadline only where no task can run and no
-completion is there; a turn with nothing to hand over and nothing to wait
-for makes no call. The kernel posts a completion, and writes the buffer of
-a read, only inside that call. A `.Notify` waits on the bell with the
-thread's `Blocking`, as on `evented`.
+deadline of a request the loop answers itself write no entry. The loop goes
+a pass at a time and its tables and seats are kept and written as
+`evented`'s are. The entries a pass writes go to the kernel in one
+`io_uring_enter` at its end, which waits until a completion comes or the
+nearest deadline only where no task is queued and the root cannot run; it
+looks without waiting where an entry is to be handed over, a request is in
+the kernel or a request has a deadline, and otherwise makes no call. The kernel posts a completion, and writes the buffer of
+a read, only inside that call. A `.Notify` parks the task as on `evented`,
+and the loop looks at the parked bells at each pass. The doorbell of `ring`
+is an `eventfd` that no poller watches, `open_lone_doorbell` of
+`poller.lus`, made by `open`: the kernel holds a read of it, of key `0`,
+for the whole of a run, written at its start and again each time it comes,
+and its completion ends a wait in the kernel. Before the loop sleeps it
+arms the parked bells with that doorbell as `evented` does, so a ring from
+another thread wakes it at once, and one from a task of the same loop is
+seen at the next pass with no call. At the end of a run the loop rings the
+doorbell itself and waits for the read, so between two runs the kernel
+holds nothing of the loop's. A program on `ring` links the C of the bell.
 
 **The trace of a task.** A task has a `Host` of its own (section 4.2):
 `prepare` forks it from the spawner's, and `block_on` from its caller's;
@@ -11702,12 +11831,12 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `armed_mask`, `sleeper`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
 | `group.lus` | `join_next`, the wait of a group for the end of a member, which looks at the group first (section 4.11) |
 | `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
 | `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |
 | `evented.lus` | the driver `evented`, which runs the tasks of one thread over epoll or kqueue, through `poller.lus` (section 4.11) |
-| `poller.lus` | epoll and kqueue over their C functions, chosen by `match target`: `Poller`, `Polls`, `open_poller`, `close_poller`, `Interest`, `.Readable`, `.Writable` or `.Both`, `Event`, `blank`, `add`, `modify`, `remove`, `wait`, `Caught`, `Happened` with its bits `readable`, `writable`, `hung_up`, `failed` and `happened`; the doorbell that wakes a loop, an eventfd or a user event of kqueue, `Doorbell`, `Rings`, `Clears`, `open_doorbell`, `ring_doorbell`, `clear_doorbell`, `close_doorbell` (section 4.11) |
+| `poller.lus` | epoll and kqueue over their C functions, chosen by `match target`: `Poller`, `Polls`, `open_poller`, `close_poller`, `Interest`, `.Readable`, `.Writable` or `.Both`, `Event`, `blank`, `add`, `modify`, `remove`, `wait`, `Caught`, `Happened` with its bits `readable`, `writable`, `hung_up`, `failed` and `happened`; the doorbell that wakes a loop, an eventfd or a user event of kqueue, `Doorbell`, `Rings`, `Clears`, `open_doorbell`, `open_lone_doorbell`, `door_word`, `ring_doorbell`, `clear_doorbell`, `close_doorbell` (section 4.11) |
 | `ring.lus` | the driver `ring`, which runs the tasks of one thread over io_uring, through `uring.lus`, Linux only (section 4.11) |
 | `uring.lus` | io_uring through `syscall` and `mmap`, Linux only, chosen by `match target`: `Ring`, `Mapped`, `Queue`, `pending`, `room`, `open_ring`, `close_ring`; `Entry`, `read_entry`, `write_entry`, `poll_entry` with `poll_in` and `poll_out`, `cancel_entry`, `submit`; `enter`; `Completion`, `reap`, `posted`, `error_of_result`; `landed`, what the kernel stored into the buffer of a read (section 4.11) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
