@@ -624,6 +624,25 @@ impl Reaching<'_, '_> {
     }
 }
 
+/// The value a branch's index unification gave the pattern variable at
+/// `level`, where it names only the locals before it: in the branch the
+/// variable is that value, as a transparent binding is, and a state that
+/// keeps what is typed by it keeps it as that value (`lang.md` 2.6).
+fn solved(ctx: &mut Ctx, level: Lvl) -> Elab<Option<TermId>> {
+    let Some(value) = ctx.cx().def(level).cloned() else {
+        return Ok(None);
+    };
+    let depth = ctx.depth();
+    let whole = quote(ctx.cx_mut(), depth, &value, QuoteMode::Folded)?;
+    if free_levels(ctx.cx(), whole, depth.0)?
+        .iter()
+        .any(|named| *named >= level.0)
+    {
+        return Ok(None);
+    }
+    Ok(Some(quote(ctx.cx_mut(), level, &value, QuoteMode::Folded)?))
+}
+
 /// What is in scope where the elaboration stands, as [`Seen`] keeps it. The
 /// request is read later, off the call that answers it.
 fn see(ctx: &mut Ctx) -> Elab<Seen> {
@@ -641,6 +660,7 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
             LocalKind::Defined(value) => {
                 Some(quote(ctx.cx_mut(), level, value, QuoteMode::Folded)?)
             }
+            LocalKind::Bound => solved(ctx, level)?,
             _ => None,
         };
         let held = if local.tracked {
