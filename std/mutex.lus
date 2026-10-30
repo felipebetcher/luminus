@@ -329,6 +329,61 @@ pub lock = function (
     }
 };
 
+// Takes the mutex where it is free, for a ticket, with one compare and
+// exchange. `ok` says whether it did: then it gives what the mutex protects
+// and the guard, and otherwise the ticket back. It does not wait, so it asks
+// no Blocking: the step of a task takes it, which a thread that holds the
+// mutex for a few instructions leaves free again soon (lang.md 4.11).
+pub try_lock = function (
+    P: tracked Type,
+    flag: Ref(u64),
+    id: Name,
+    name: Name,
+    book: Name,
+    tickets: Nat,
+    level: Nat,
+    thread: ThreadId,
+    bound: Bound,
+    shared: Invariant(name, Inside(P, flag, id, book, tickets), .Atomic, level),
+    above: Below(level, bound),
+    stake: Stake(name, _),
+    seen: Seen(flag, id, _),
+    ticket: Tickets(book, tickets, 1),
+    mask: Mask(thread, bound),
+) -> (
+    found: 0 u64,
+    ok: Dec(Eq(found, 0)),
+    got: match ok {
+        .Yes { (inner: P, guard: Guard(flag, id)) }
+        .No { (ticket: Tickets(book, tickets, 1)) }
+    },
+    stake,
+    seen,
+    mask,
+) {
+    atomic.in_none();
+    atomic.released_none(thread = thread);
+    (inside = (w = last)) = invariant.open(handle = shared, above = above);
+    (found, ok, saw = seen_here) = atomic.compare_exchange(
+        at = flag,
+        expected = 0,
+        desired = 1,
+        success = .Acquire,
+        failure = .Acquire,
+    );
+    (held = fresh, got = taken) = settle(
+        flag,
+        ok,
+        id = id,
+        thread = thread,
+        last = last,
+        saw = seen_here,
+    );
+    invariant.close(handle = shared, inside = (held = fresh));
+    atomic.at_elim();
+    (ok, found = found, got = taken)
+};
+
 // ---- unlock ----------------------------------------------------------------
 
 // The guard is of the last write of the flag, and its thread has seen it.

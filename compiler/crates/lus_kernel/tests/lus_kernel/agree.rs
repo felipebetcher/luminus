@@ -1429,9 +1429,9 @@ fn passes(findings: &mut Findings) {
         let g = p.b.define("g", word_ty, value);
         let cx = p.b.take_cx();
         let mut info = answers(&cx, p.add);
-        lus_core::check::ends::fill_may_not_end(cx.store(), cx.signature(), &[p.add], &mut info)
+        lus_core::check::ends::fill_may_not_end(&cx, &[p.add], &mut info)
             .unwrap_or_else(|error| panic!("{error}"));
-        lus_core::check::ends::fill_may_not_end(cx.store(), cx.signature(), &[g], &mut info)
+        lus_core::check::ends::fill_may_not_end(&cx, &[g], &mut info)
             .unwrap_or_else(|error| panic!("{error}"));
         let core_says = lus_core::check::ends::global_may_not_end(&info, g);
         if !core_says {

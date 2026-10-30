@@ -6,11 +6,9 @@
 // root that waited on a second bell between the spawn and the join would
 // lose the alignment of the partner's cell, which holds a token.
 
-(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Heap) = std.memory;
-(ThreadId, Mask) = std.invariant;
-(Name) = std.ghost;
-(TaskCell, Loop, Bell, Listen, make_bell, end_bell, ring_bell) = std.driver;
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref) = std.memory;
+(TaskCell, Bell, Listen, make_bell, end_bell, ring_bell) = std.driver;
 (inline) = std.inline;
 memory = std.memory;
 driver = std.driver;
@@ -66,36 +64,27 @@ round = async function () -> u64 {
     woke
 };
 
-// Plays the rounds one after another, each the root of `block_on`, and
-// gives how many the partner heard its bell in.
-rounds_on = function (
-    inst: Name,
-    thread: ThreadId,
-    rt: Loop(inline, inst, thread),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    heap: Heap,
-    done: List(Event),
-    host: Host(done),
-) -> Result((rt: Loop(inline, inst, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done)), sum: u64), Exited) {
-    loop (r: u64 = 0, sum: u64 = 0, rt = rt, root = root, may = may, heap = heap, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
-        .Yes = r < rounds else { .No { .Ok(value = (rt, sum)) } };
-        .Some(value = (at = cell)) = memory.alloc(T = TaskCell(round, .Args)).made else {
-            .None { .Error(reason = exit(status = 1)) }
-        };
-        .Ok(value = (rt = again)) = driver.block_on(fut = round(), at = cell, rt, D = inline) else {
-            .Error(reason) { .Error(reason) }
-        };
-        got = cell.result;
-        memory.free(at = cell);
-        self(r = r + 1, sum = add_wrap(a = sum, b = got).sum, rt = again)
+// Plays the rounds one after another, each awaited as a child, and gives
+// how many the partner heard its bell in.
+play = async function () -> u64 {
+    loop (r: u64 = 0, sum: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = r < rounds else { .No { sum } };
+        got = round().await;
+        self(r = r + 1, sum = add_wrap(a = sum, b = got).sum)
     }
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Ok(value = (rt = after, sum = total)) = rounds_on(rt = here) else { .Error(reason) { .Error(reason) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(play, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = driver.block_on(fut = play(), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    total = root.result;
+    memory.free(at = root);
     match total == rounds {
         .Yes { puts(text = "pingpong: 100000 rounds"); }
         .No { puts(text = "pingpong: another count of rounds"); }

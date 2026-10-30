@@ -503,6 +503,8 @@ main = function () -> u8 { 0 };
 
 ## 24. A member's arguments that hold a token do not survive the spawn's `await`
 
+Open. Not the cause of 8: there the fact was dropped; here the state keeps a copy of the descriptor and the `Open` in the arguments names the binder, as in 15. Not reached by this round's programs, which spawn their long-lived tasks one by one, not in a group.
+
 A server loop accepts a connection `(file = c, open = co)` and places `handle(file = c, open = co)` in a group. After `member_spawn(...).await`, `placed` gives `Group(gc, reseat(seated, nat(s), .Some(value = args)))`, and the loop's next state is refused (LUS2001): `expected Open(file, NonBlocking), found Open(f#11, NonBlocking)`. The state keeps a copy of `c` (`f#11`), and the `Open` in the arguments still names the binder. This looks like 15 above. Until it is fixed, a group cannot serve connections whose handler holds the connection's `Open`.
 
 ## 7. The way back from a cell laid over another's bytes misses the address law
@@ -527,6 +529,8 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `memory.Aligned
 The way there, from the access to `word` to the cell at `value_at(raw = bytes_of(at = word))`, is not made at all (LUS4018 at the write). lang.md 2.10 states it only from an access held at `raw`, so a program calls `bytes.as_bytes` first.
 
 ## 8. A spawned task whose arguments hold a token loses its cell's alignment across an `await`
+
+Fixed in `3b293823`, with `a_task_that_holds_a_token_is_joined_after_another_await`. The stop chose the facts it keeps before it closed the kept set over the types of what it keeps, so a fact that named a value kept only erased, the `Listen` the spawn took, was dropped. The rule of lang.md 2.5 was right; the checker now closes the set first, then chooses the facts.
 
 A parent spawns a child whose arguments hold a token, a `Listen`, then awaits anything else before the join. The join is refused: it owes `Aligned(TaskCell(holds, (ev, ear)), child)`, and the facts of `placed` the state kept do not give it. The same program with the `yield` taken out checks, and so does one whose child takes a `u64` where it takes the token, with a spawn between the spawn and the join. Where it holds, the fixtures spawn the task whose arguments hold a token last, with no `await` before its join.
 
@@ -1158,7 +1162,12 @@ note: the equation section 3.4 could not prove: `Eq(f#1, args#.file)`
 
 ## 18. A child whose body has an `unbounded` loop cannot be awaited
 
-Open. `child#` takes the child's machine as `F: 0 Machine`, and the
+Fixed, with 46 and 47: lang.md 2.8 now leaves out, where code has to end,
+a field of a constructor declared of a function type that takes or gives a
+value used once. The `start` and the `step` of a machine are such fields, so
+a machine whose step may not end stands as `F: 0 Machine`.
+
+Was open. `child#` takes the child's machine as `F: 0 Machine`, and the
 machine of a function with an `unbounded` loop may not end. A record that
 may not end stands in an erased position only as an argument of a type
 former (lang.md 2.8), so every `await` of such a child is LUS5003. An
@@ -1270,7 +1279,9 @@ LUS4018: "no `effects.Host(done)` is in scope for `host`: `host` went to
 
 ## 28. A task cell's alignment is lost across an `await` where its type names a variable
 
-Open. An async parent allocates a task cell with `memory.alloc(T =
+Fixed with 8 (`3b293823`): the same order of the stop's passes. A parent whose child's cell is typed by a parameter, joined after another `await`, checks. The fixtures that carry the fact in a `Placed(at)` can drop it.
+
+Was open. An async parent allocates a task cell with `memory.alloc(T =
 TaskCell(serve, (until, late, place)))`, spawns into it and joins it after
 an `await`. The join's hole `memory.Aligned(TaskCell(serve, (until, late,
 place)), cell)` fails: LUS3001, with only `placed(cell0#)` and
@@ -1808,7 +1819,23 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
 
 ## 46. A child that spawns a task and joins it cannot be awaited
 
-Open, the form of 18 for a child with no loop. `parent` awaits `spawner`,
+Fixed, with `an_awaited_child_spawns_a_task_and_joins_it`. The erased
+position was `F: 0 Machine` of `child#`, through which the plain function
+awaits a future: `spawner`'s step mentions functions of `driver.lus`
+whose loops are `unbounded`, so it may not end, and lang.md 2.8 let a record
+holding it stand in an erased position only as an argument of a type former.
+A call
+through a field whose type takes or gives a token is no term (rule 6 of
+1.3), so erased and tracked code never run it: 2.8 now leaves such a field
+out where code has to end (`CheckInfo::code_only`, filled where type
+formers are checked, and `lus_kernel::ending::check_code_only`). The table
+of what may not end still counts every field in a definition that runs, and
+only the others in one erased or tracked by its type, where the families of
+a machine that names the child stand. `pingpong_*.lus` and `skynet_*.lus`
+now await each round or node as a child, under one `block_on`. Refused
+still: `a_record_whose_endless_field_is_typed_by_a_parameter_in_a_proof`.
+
+Was open, the form of 18 for a child with no loop. `parent` awaits `spawner`,
 which spawns a leaf with `driver.spawn` and joins it: LUS5003, "something
 that may not end is in an erased position", at the `await`. The join at
 `driver.forever` is what may not end. Run as the root of `block_on`,
@@ -1877,7 +1904,14 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
 
 ## 47. A group's member whose loop is `unbounded` is refused where it is placed
 
-Open, the form of 18 for a member. `bench/async/echo_evented.lus` with
+Fixed with 46, with `a_group_member_whose_loop_is_unbounded`. The erased
+positions were the machine in `level_of`, `spawned_into` and the other
+families of `driver.lus` that `place` and `member_spawn` put in the types
+of the parent's states, and the parent's own families, which the table
+said may not end for naming the member. The echo servers' handlers loop
+`unbounded`.
+
+Was open, the form of 18 for a member. `bench/async/echo_evented.lus` with
 `unbounded` on the handler's loop, in place of the count `budget` it has:
 LUS5003 at `serve`, the async function that places the handler. A
 function that only names `GroupCell(spin, 1)` of such a member checks, so
@@ -1972,6 +2006,24 @@ main = function () -> u8 { 0 };
 
 ## 50. Two long-lived tasks cannot signal each other, and there is no channel
 
+Fixed on `feat/channel`. A bell is rung any number of times and a wait
+takes one ring, so one bell carries every signal between two long-lived
+tasks. `std/channel.lus` is a channel of `n` cells from one sender to one
+receiver (lang.md 4.11). `evented` and `ring` park a task that waits on a
+bell, where they blocked their thread in `wait_bell`: a ring from a task of
+the same loop costs no system call. With 8 fixed, a task whose arguments
+hold the channel's tokens is joined after any `await`, and with 18 fixed
+(`fix/async-ends`) its loop may be `unbounded`.
+`prodcons_{inline,evented,workers}.lus` and
+`pingpong_long_{evented,workers,ring}.lus` use it, and
+`a_channel_carries_numbers_between_two_tasks_on_{inline,workers,evented,ring}`
+test it. Left: a message must be objective (no `Access` through a channel);
+`inline` cannot run two tasks that answer each other, and its producer must
+fit its messages in the ring; on `ring` a ring from another thread is seen
+within a tick of 1 ms where the loop sleeps (no doorbell there yet).
+
+Was:
+
 Not a new defect: 8, open. A bell rings once, and its `Listen` and `Ring`
 come back together only where one task holds both: a task that was given
 one gives it back at its end, through the join. So a value or a signal
@@ -2013,3 +2065,55 @@ channel needs a type of its own over an invariant, a library question.
   one of their 256 seats holds a task ("evented: every seat of the loop
   holds a task"); the spawn does not fail. A group holds at most 64
   members (`driver.seat_bit` asks `Lt(nat(s), 64)`).
+
+## 52. The mend of a record whose fact field is a function of a content is an internal error
+
+Open. A record with a field `late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit)`, written at `len`, gives LUS9003 ("an id that this store does not hold") at the function, not a refusal: the mend cannot build the field as a hole, and should say so. `std/channel.lus` keeps such facts outside its record, in `Holds`.
+
+```lus
+(Ref, Access) = std.memory;
+Q = type (T: 1 Type, n: Nat) {
+    Q(len: u64, slots: Array(T, n),
+      late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit))
+};
+set = function (T: 1 Type, n: Nat, q: Ref(Q(T, n)), held: 0 Q(T, n), access: Access(q, held))
+    -> (after: 0 Q(T, n), access: Access(q, after)) {
+    len = q.len;
+    mut q.len = 7;
+};
+main = function () -> u8 { 0 };
+```
+
+## 53. A lambda that captures a fact about a value of a generic type runs the checker too deep
+
+Open. In a function generic in `T: 1 Type`, a lambda for a field of type
+`function (i: Nat, ...) -> ...` that captures `filled: Filled(item)`, or
+calls a lemma whose type names `add(k, add(head, len1))`, gives LUS9002 at
+the function, where the same call outside the lambda checks; two lambdas
+that each check alone are LUS9002 together. `std/channel.lus` works around
+it: its facts say `Held`, not `Full`, the lambdas take `Objective(T)`, and
+each fact of `Holds` is built by a function of its own.
+
+
+## 54. An async function named `root` is a match on the step's Mask
+
+Fixed in `537335ce`, with `async_functions_named_like_the_binders_of_a_step`.
+The parts bound `own#`, which the parser did not intern, so it took the
+function's own name: a step of `root` had two binders `root`, and a pattern
+matched the Mask. `own#` is interned; the step's thread, Mask and erased
+state are `thread#`, `root#` and `state#`, which no program writes. Was open. The driver gives each step `root: Mask(thread, .Top)`, and an async
+function whose own name is `root` meets it, as a parameter named `at` meets
+the step's own `at` (21): LUS2013, "a match on a value whose type has no
+constructors to look at: `invariant.Mask(thread, Top)`", at the function.
+Renamed, it checks.
+
+```lus
+driver = std.driver;
+
+root = async function () -> u64 {
+    .Yield = driver.yield_now().await;
+    1
+};
+
+main = function () -> u8 { 0 };
+```

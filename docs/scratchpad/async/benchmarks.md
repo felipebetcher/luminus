@@ -440,3 +440,79 @@ On `evented` a request is now one `epoll_ctl` (two before, one of them failing),
 ### Where the rest goes
 
 A yield on `evented` is 275 instructions against 22 in C. A profile: the `Request` and the `Stepped` the task's step returns, by value, through `step_task`, `settle` and `begin` (a `Request` is 56 bytes and a `Step` 64, the largest kind of request whatever the task asks); the root's loop, whose state holds the root's parked request; and the task's own step, which makes the invariants of its mailbox. What is left needs the request written where the driver reads it, and the reply where the task reads it, which changes the `Machine` contract and its lowering in the compiler; and a mailbox sized by the requests a machine can make, which needs either the reply in the frame's state at the stop that awaits it, or a layout rule for a family over an erased index limited to values known where the program is built.
+
+## Producer-consumer and two long-lived tasks over a channel (Linux)
+
+Measured with `run.sh prodcons pingpong`, RUNS=3, on the cloud machine
+(x86_64 Linux, 4 cores), at `feat/channel` after the parking of `.Notify` on
+`evented` and `ring`. Instructions are valgrind's (callgrind, user space,
+every thread added: it runs the threads one at a time, so a thread that
+waits counts what it spun under its schedule). System calls are from one run
+under `strace -c -f`, the start of the process included (35 to 63 for a
+program that makes none of its own). Wall time is not evidence and is left
+out.
+
+Sizes: `Channel(u64, n)` is 72 bytes and `n` cells of 8: the lock word, two
+bells of 16, then the head, the length and the capacity, three bytes of
+flags padded to 8. A slot is the size of a message, 8 for a `u64`. No message
+allocates.
+
+prodcons: a million `u64` from a producer task to a consumer, over 64
+cells (`inline`: over a million, since it runs the producer to its end
+inside its spawn).
+
+| variant | ins/msg | peak KB | allocs/msg | syscalls |
+|---|---|---|---|---|
+| lus_inline | 51 | 8996 | 0 | 37 |
+| lus_evented | 98 | 1520 | 0 | 40 |
+| lus_workers | 59 | 1756 | 0 | 1,025,588 |
+| c_machine | 17 | 1364 | 0 | 35 |
+| c_evented | 17 | 1364 | 0 | 40 |
+| c_uring | 17 | 1384 | 0 | 50 |
+| c_pool | 24 | 1748 | 0 | 148,864 |
+| rs_futures | 456 | 2232 | 1.02 | 63 |
+| rs_tokio_ct | 465 | 2592 | 0 | 15,707 |
+| rs_tokio_mt | 487 | 2992 | 0 | 892,299 |
+| rs_tokio_uring | 469 | 2764 | 0 | 15,715 |
+
+pingpong_long: two tasks, each spawned once, pass a number back and forth
+100,000 times, over two channels of one cell (Luminus), a `Notify` each
+(Rust), a permit flag with one parked waiter (C).
+
+| variant | ins/round | peak KB | allocs/round | syscalls |
+|---|---|---|---|---|
+| lus_long_evented | 5070 | 1520 | 0 | 40 |
+| lus_long_ring | 5546 | 1596 | 0 | 41 |
+| lus_long_workers | 997 | 1756 | 0 | 203,160 |
+| c_long_machine | 115 | 1364 | 0 | 35 |
+| c_long_evented | 125 | 1364 | 0 | 40 |
+| c_long_uring | 125 | 1384 | 0 | 50 |
+| c_long_pool | 501 | 1748 | 0 | 895,611 |
+| rs_long_futures | 2322 | 2228 | 4.00 | 63 |
+| rs_long_tokio_ct | 1562 | 2756 | 0 | 3,361 |
+| rs_long_tokio_mt | 1500 | 3124 | 0 | 7,515 |
+| rs_long_tokio_uring | 1563 | 2800 | 0 | 3,369 |
+
+The per-round `pingpong` (a new bell and a spawned partner each round) is
+in the same run: lus_inline 961, lus_evented 2578, lus_ring 2902, lus_workers
+3404 ins/round, against c_machine 494 and rs_tokio_ct 3796.
+
+Findings:
+
+- On one thread a channel makes no system call: a ring from a task of the
+  same loop is found at the next pass. prodcons costs 51 to 98 instructions
+  a message, 3 to 6 times C's state machine and a fifth of tokio's: a
+  `try_lock`, the ring's index arithmetic and an `unlock` per message, and
+  on `evented` the step of the task at each park.
+- pingpong_long costs 5070 instructions a round on `evented` against tokio's
+  1562: each round parks each side once, and every pass of the loop takes
+  each parked task's sleeper out and puts it back to look at its bell (the
+  `Sleeper` record is moved whole), then steps the task through the mailbox.
+  A bell's look that reads the parked request in place, and a park that
+  keeps the bell's address beside the mark, would remove most of it.
+- On `workers` the consumer wakes once a message (1,025,588 system calls
+  for a million): it empties the ring, says it waits, and the producer's
+  next send rings it. A receive that spins a little before it waits, or a
+  ring only after a batch, is the fix; tokio's multi-thread runtime shows the
+  same count.
+- `inline`'s peak is the ring of a million cells, 8 MB.

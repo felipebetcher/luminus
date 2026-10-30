@@ -129,6 +129,11 @@ variants() {
         [ "$OUT/lus_${name}_$d" -nt "${name}_$d.lus" ] || build_lus "$OUT/lus_${name}_$d" "${name}_$d.lus"
         echo "lus_$d $OUT/lus_${name}_$d"
     done
+    for d in $drivers; do
+        [ -f "${name}_long_$d.lus" ] || continue
+        [ "$OUT/lus_${name}_long_$d" -nt "${name}_long_$d.lus" ] || build_lus "$OUT/lus_${name}_long_$d" "${name}_long_$d.lus"
+        echo "lus_long_$d $OUT/lus_${name}_long_$d"
+    done
     for f in "${name}"_*.c; do
         [ -f "$f" ] || continue
         rest=${f#"${name}_"}

@@ -133,8 +133,8 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:46:30
   goal memory.Aligned(Array(u64, nat(args#.n)), args#.values)
   hypothesis args#.long: Eq(length(args#.items), nat(args#.n))
-  hypothesis state.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
-  hypothesis largest_later.filled: Filled(State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
+  hypothesis state#.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
+  hypothesis own#.filled: Filled(State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
   hypothesis filled#: Filled(State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
   hypothesis async function (n: u64, values: Ref(Array(u64, nat(n))), items: List(u64), long: Eq(length(items), nat(n)), access: Access(values, items)) -> (most: u64, access: Access(values, items)) { .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (most = 0) } }; .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = short)).await; match slept { .Ok { puts(text = "slept with the buffer borrowed"); } .Error { puts(text = "the sleep failed"); } }; largest(n, values) }.got.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
   hypothesis async function (n: u64, values: Ref(Array(u64, nat(n))), items: List(u64), long: Eq(length(items), nat(n)), access: Access(values, items)) -> (most: u64, access: Access(values, items)) { .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (most = 0) } }; .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = short)).await; match slept { .Ok { puts(text = "slept with the buffer borrowed"); } .Error { puts(text = "the sleep failed"); } }; largest(n, values) }.same: Eq(State(frame = Start(n = args#.n, values = args#.values, access = access'1)), State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
@@ -160,8 +160,8 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:46:30
   goal Filled(State(frame = Await1(f#0 = args#.n, f#1 = args#.values, f#4 = access)))
   hypothesis args#.long: Eq(length(args#.items), nat(args#.n))
-  hypothesis state.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
-  hypothesis largest_later.filled: Filled(State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
+  hypothesis state#.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
+  hypothesis own#.filled: Filled(State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
   hypothesis filled#: Filled(State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
   hypothesis async function (n: u64, values: Ref(Array(u64, nat(n))), items: List(u64), long: Eq(length(items), nat(n)), access: Access(values, items)) -> (most: u64, access: Access(values, items)) { .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (most = 0) } }; .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = short)).await; match slept { .Ok { puts(text = "slept with the buffer borrowed"); } .Error { puts(text = "the sleep failed"); } }; largest(n, values) }.got.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
   hypothesis async function (n: u64, values: Ref(Array(u64, nat(n))), items: List(u64), long: Eq(length(items), nat(n)), access: Access(values, items)) -> (most: u64, access: Access(values, items)) { .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (most = 0) } }; .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = short)).await; match slept { .Ok { puts(text = "slept with the buffer borrowed"); } .Error { puts(text = "the sleep failed"); } }; largest(n, values) }.same: Eq(State(frame = Start(n = args#.n, values = args#.values, access = access'1)), State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
@@ -189,8 +189,8 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:46:30
   goal Eq(largest_later#Asks(State(frame = Await1(f#0 = args#.n, f#1 = args#.values, f#4 = access))), Some(value = Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No))))
   hypothesis args#.long: Eq(length(args#.items), nat(args#.n))
-  hypothesis state.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
-  hypothesis largest_later.filled: Filled(State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
+  hypothesis state#.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
+  hypothesis own#.filled: Filled(State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
   hypothesis filled#: Filled(State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
   hypothesis async function (n: u64, values: Ref(Array(u64, nat(n))), items: List(u64), long: Eq(length(items), nat(n)), access: Access(values, items)) -> (most: u64, access: Access(values, items)) { .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (most = 0) } }; .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = short)).await; match slept { .Ok { puts(text = "slept with the buffer borrowed"); } .Error { puts(text = "the sleep failed"); } }; largest(n, values) }.got.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
   hypothesis async function (n: u64, values: Ref(Array(u64, nat(n))), items: List(u64), long: Eq(length(items), nat(n)), access: Access(values, items)) -> (most: u64, access: Access(values, items)) { .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (most = 0) } }; .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = short)).await; match slept { .Ok { puts(text = "slept with the buffer borrowed"); } .Error { puts(text = "the sleep failed"); } }; largest(n, values) }.same: Eq(State(frame = Start(n = args#.n, values = args#.values, access = access'1)), State(frame = Start(n = args#.n, values = args#.values, access = access'1)))
@@ -218,8 +218,8 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:51:5
   goal Eq(length(args#.items), nat(args#.n))
   hypothesis args#.long: Eq(length(args#.items), nat(args#.n))
-  hypothesis state.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
-  hypothesis largest_later.filled: Filled(State(frame = Await1(f#0 = args#.n, f#1 = args#.values, f#4 = access'1)))
+  hypothesis state#.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
+  hypothesis own#.filled: Filled(State(frame = Await1(f#0 = args#.n, f#1 = args#.values, f#4 = access'1)))
   hypothesis filled#: Filled(State(frame = Await1(f#0 = args#.n, f#1 = args#.values, f#4 = access'1)))
   hypothesis async function (n: u64, values: Ref(Array(u64, nat(n))), items: List(u64), long: Eq(length(items), nat(n)), access: Access(values, items)) -> (most: u64, access: Access(values, items)) { .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (most = 0) } }; .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = short)).await; match slept { .Ok { puts(text = "slept with the buffer borrowed"); } .Error { puts(text = "the sleep failed"); } }; largest(n, values) }.got.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
   hypothesis async function (n: u64, values: Ref(Array(u64, nat(n))), items: List(u64), long: Eq(length(items), nat(n)), access: Access(values, items)) -> (most: u64, access: Access(values, items)) { .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (most = 0) } }; .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = short)).await; match slept { .Ok { puts(text = "slept with the buffer borrowed"); } .Error { puts(text = "the sleep failed"); } }; largest(n, values) }.same: Eq(State(frame = Await1(f#0 = args#.n, f#1 = args#.values, f#4 = access'1)), State(frame = Await1(f#0 = args#.n, f#1 = args#.values, f#4 = access'1)))
