@@ -20,30 +20,39 @@ Ring = Channel(u64, 4);
 // Sends 0..count - 1, then closes the channel.
 produce = async function (at: Ref(Ring), names: Names, sender: Sender(at, names), space: Listen(at.tx.ref))
     -> (sent: u64, closed: Closed(at, names), space: Listen(at.tx.ref)) {
-    loop (i: u64 = 0, sender: Sender(at, names) = sender, space: Listen(at.tx.ref) = space, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
+    loop (i: u64 = 0, spins: u64 = 0, sender: Sender(at, names) = sender, space: Listen(at.tx.ref) = space, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
         match i < count {
             .No {
                 match channel.close(at, sender = sender).result {
                     .Done(closed = shut) { (sent = i, closed = shut, space = space) }
                     .Busy(sender = back) {
                         .Yield = driver.yield_now().await;
-                        self(i, sender = back)
+                        self(i, spins, sender = back)
                     }
                 }
             }
             .Yes {
-                (result = sent, sender = kept) = channel.try_send(at, item = i, sender = sender);
+                waiting = channel.waiting_after(spins);
+                (result = sent, sender = kept) = channel.try_send(at, item = i, waiting, sender = sender);
                 match sent {
-                    .Sent { self(i = i + 1, sender = kept) }
+                    .Sent { self(i = i + 1, spins = 0, sender = kept) }
                     .Full(item) {
-                        .Notify(listen = heard) = driver.notify(ev = at.tx.ref, bound = driver.no_bound, listen = space).await;
-                        self(i, sender = kept, space = heard)
+                        match waiting {
+                            .Spins(next) {
+                                .Yield = driver.yield_now().await;
+                                self(i, spins = next, sender = kept)
+                            }
+                            .Sleeps {
+                                .Notify(listen = heard) = driver.notify(ev = at.tx.ref, bound = driver.no_bound, listen = space).await;
+                                self(i, spins, sender = kept, space = heard)
+                            }
+                        }
                     }
                     .Busy(item) {
                         .Yield = driver.yield_now().await;
-                        self(i, sender = kept)
+                        self(i, spins, sender = kept)
                     }
-                    .Closed(item) { self(i, sender = kept) }
+                    .Closed(item) { self(i, spins, sender = kept) }
                 }
             }
         }
@@ -53,19 +62,28 @@ produce = async function (at: Ref(Ring), names: Names, sender: Sender(at, names)
 // Receives until the channel is closed and empty, and gives the sum.
 receive = async function (at: Ref(Ring), names: Names, receiver: Receiver(at, names), items: Listen(at.rx.ref))
     -> (sum: u64, drained: Drained(at, names), items: Listen(at.rx.ref)) {
-    loop (sum: u64 = 0, receiver: Receiver(at, names) = receiver, items: Listen(at.rx.ref) = items, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
-        match channel.try_recv(at, receiver = receiver).result {
+    loop (sum: u64 = 0, spins: u64 = 0, receiver: Receiver(at, names) = receiver, items: Listen(at.rx.ref) = items, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
+        waiting = channel.waiting_after(spins);
+        match channel.try_recv(at, waiting, receiver = receiver).result {
             .Got(value, receiver = kept) {
                 (sum = more) = add_wrap(a = sum, b = value);
-                self(sum = more, receiver = kept)
+                self(sum = more, spins = 0, receiver = kept)
             }
             .Empty(receiver = kept) {
-                .Notify(listen = heard) = driver.notify(ev = at.rx.ref, bound = driver.no_bound, listen = items).await;
-                self(sum, receiver = kept, items = heard)
+                match waiting {
+                    .Spins(next) {
+                        .Yield = driver.yield_now().await;
+                        self(sum, spins = next, receiver = kept)
+                    }
+                    .Sleeps {
+                        .Notify(listen = heard) = driver.notify(ev = at.rx.ref, bound = driver.no_bound, listen = items).await;
+                        self(sum, spins, receiver = kept, items = heard)
+                    }
+                }
             }
             .Busy(receiver = kept) {
                 .Yield = driver.yield_now().await;
-                self(sum, receiver = kept)
+                self(sum, spins, receiver = kept)
             }
             .Ended(drained = all) { (sum, drained = all, items = items) }
         }

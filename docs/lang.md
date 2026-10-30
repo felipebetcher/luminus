@@ -10967,20 +10967,25 @@ pub Channel = type (T: 1 Type, n: Nat) { pub Channel(lock: u64, rx: Bell, tx: Be
   bells of 16 bytes, the head, the length and the capacity, three bytes of
   flags, and `n` cells of `T`: nothing is allocated per message, and a
   message is written once and moved out once.
-- `try_send(at, item, sender)` gives `.Sent`, or the item back: `.Full`,
+- `try_send(at, item, waiting, sender)` gives `.Sent`, or the item back: `.Full`,
   where the ring is, `.Busy`, where the other side holds the mutex on
   another thread, or `.Closed`, which no sender meets. `try_recv(at,
-  receiver)` gives `.Got` with the message, `.Empty`, `.Busy`, or `.Ended`
+  waiting, receiver)` gives `.Got` with the message, `.Empty`, `.Busy`, or `.Ended`
   where the channel is closed and empty, which ends the receiver. Each is a
   plain function: a `try_lock` of the mutex, which waits on nothing, so a
   step calls it, then the queue, then `unlock`. On one thread no side holds
   the mutex while the other runs, so `.Busy` is met only across threads.
-- A side that cannot go on sets a flag under the mutex, `rx_waits` or
-  `tx_waits`, and awaits its bell, `.Notify`: the receiver on `at.rx`, the
-  sender on `at.tx`. The other side rings that bell after its next receive
-  or send, and only where the flag is set, so a channel whose sides do not
-  wait makes no ring. A ring before the wait is taken by the wait (above),
-  so no wake is lost, and a side that is woken tries again.
+- `waiting` says what a side does where it finds the ring full or empty:
+  `.Spins(next)`, it tries again after a yield, with `next` its count of
+  tries; `.Sleeps`, it waits on its bell. `waiting_after(spins)` gives
+  `.Spins` while `spins` is below `spin_turns`, 32, then `.Sleeps`, and a
+  side counts from `0` again after a message. A side that sleeps sets a flag
+  under the mutex, `rx_waits` or `tx_waits`, in the same call, and awaits
+  its bell, `.Notify`: the receiver on `at.rx`, the sender on `at.tx`. The
+  other side rings that bell after its next receive or send, and only where
+  the flag is set, so a channel whose sides do not sleep makes no ring. A
+  ring before the wait is taken by the wait (above), so no wake is lost,
+  and a side that is woken tries again.
 - `close(at, sender)` takes the sender and gives `Closed`, the right to end
   the channel from its side: no message is sent after the close. `end` takes
   `Closed`, `Drained`, which only `.Ended` gives, and the two `Listen`, and

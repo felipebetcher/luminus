@@ -636,6 +636,33 @@ pub make = function (
 
 // ---- send ------------------------------------------------------------------
 
+// What a side that finds the ring full, or empty, does next: it tries again,
+// `.Spins`, with `next` its count of tries, or it waits on its bell,
+// `.Sleeps`, for which the call marks it waiting under the mutex, so that the
+// other side rings it. A side that spins is not rung: the other side's sends
+// and receives make no ring while it does.
+pub Waiting = * type { pub Spins(next: u64), pub Sleeps };
+
+// How many times a side tries again, with a yield between two tries, before
+// it sleeps. A sleep and the ring that wakes it cost two system calls of the
+// futex where the other side runs on another thread, a few microseconds; a
+// try costs a lock, a look and an unlock, and a yield a step of the task, a
+// hundred or two instructions. Thirty-two tries take about as long as the
+// sleep they may save, so a side that spins and then sleeps never pays more
+// than twice what the better of the two costs. On one thread the other side
+// runs between two tries only on a loop that turns, `evented` and `ring`,
+// and a spin there runs the other tasks first.
+pub spin_turns: u64 = 32;
+
+// What a side asks, after `spins` tries that found nothing: to spin while
+// `spin_turns` allows, then to sleep.
+pub waiting_after = function (spins: u64) -> Waiting {
+    match spins < spin_turns {
+        .Yes { .Spins(next = spins + 1) }
+        .No { .Sleeps }
+    }
+};
+
 // What a send did: the message went in, or it comes back because the ring is
 // full, because the other side holds the mutex for a moment, or because the
 // channel is closed, which no sender sees: a sender is never closed.
@@ -694,6 +721,7 @@ pub try_send = function (
     names: Names,
     sender: Sender(at, names),
     item: T,
+    waiting: Waiting,
     objective: Objective(T),
     thread: ThreadId,
     bound: Bound,
@@ -730,7 +758,12 @@ pub try_send = function (
         .Yes(proof = open) {
             match len < cap {
                 .No {
-                    mut queue.tx_waits = 1;
+                    was = queue.tx_waits;
+                    flag: u8 = match waiting {
+                        .Sleeps { 1 }
+                        .Spins { was }
+                    };
+                    mut queue.tx_waits = flag;
                     mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = facts, stage = stage));
                     (result = .Full(item), sender = .Sender(shared = shared, ring = ring))
                 }
@@ -816,6 +849,7 @@ pub try_recv = function (
     at: Ref(Channel(T, n)),
     names: Names,
     receiver: Receiver(at, names),
+    waiting: Waiting,
     objective: Objective(T),
     solid: Solid(T),
     thread: ThreadId,
@@ -866,7 +900,12 @@ pub try_recv = function (
             closed = queue.closed;
             match closed == 0 {
                 .Yes {
-                    mut queue.rx_waits = 1;
+                    was = queue.rx_waits;
+                    flag: u8 = match waiting {
+                        .Sleeps { 1 }
+                        .Spins { was }
+                    };
+                    mut queue.rx_waits = flag;
                     mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = facts, stage = stage));
                     (result = .Empty(receiver = .Receiver(shared = shared, ring = ring, alive = alive, shell = shell)))
                 }

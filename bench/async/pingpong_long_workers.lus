@@ -2,7 +2,7 @@
 // number back and forth 100,000 times over two channels of one cell, `ping`
 // from the server to the answerer and `pong` back. Each round is a send and
 // a receive on each side; a side that finds its ring full or empty waits on
-// its bell, which the other side rings. At the end each side closes the
+// its bell, which the other side rings, after it tried again a few times. At the end each side closes the
 // channel it sends on and receives on the other until it is closed, and the
 // root ends both.
 
@@ -10,7 +10,7 @@
 (Ref) = std.memory;
 (ThreadId, Mask) = std.invariant;
 (TaskCell, Listen) = std.driver;
-(Channel, Names, Sender, Receiver, Closed, Drained) = std.channel;
+(Channel, Names, Sender, Receiver, Closed, Drained, Waiting) = std.channel;
 (workers) = std.workers;
 memory = std.memory;
 driver = std.driver;
@@ -38,10 +38,11 @@ Out = type (at: Ref(One), names: Names) {
 // the other side holds a mutex.
 Wait = * type { Now, Room, Item, Turn };
 
-// Where a player is after one move: playing on, with what it waits on, or
-// done, with the rounds it played and the two sides back.
+// Where a player is after one move: playing on, with its count of tries
+// that found nothing and what it waits on, or done, with the rounds it played
+// and the two sides back.
 Moved = type (out: Ref(One), out_names: Names, back: Ref(One), back_names: Names) {
-    Go(round: u64, next: u64, outs: Out(out, out_names), ins: Side(back, back_names), wait: Wait),
+    Go(round: u64, next: u64, spins: u64, outs: Out(out, out_names), ins: Side(back, back_names), wait: Wait),
     Over(played: u64, closed: Closed(out, out_names), drained: Drained(back, back_names)),
 };
 
@@ -54,6 +55,15 @@ after_round = function (r: u64) -> (r: u64, phase: u64) {
     }
 };
 
+// What a player whose try found nothing waits on, and its count of tries
+// after: a turn of the loop while it spins, else `sleep`, on its bell.
+idle = function (waiting: Waiting, sleep: Wait, spins: u64) -> (wait: Wait, spins: u64) {
+    match waiting {
+        .Spins(next) { (wait = .Turn, spins = next) }
+        .Sleeps { (wait = sleep, spins) }
+    }
+};
+
 // One move of a player, with no wait: a send, a receive, the close or a
 // receive of the drain, by its phase: 0 and 1 are the two halves of a
 // round, the server sending in 0 and the answerer in 1; 2 closes; 3
@@ -62,6 +72,7 @@ move = function (
     serves: u64,
     r: u64,
     phase: u64,
+    spins: u64,
     out: Ref(One),
     out_names: Names,
     back: Ref(One),
@@ -73,6 +84,7 @@ move = function (
     done: List(Event),
     host: Host(done),
 ) -> (moved: Moved(out, out_names, back, back_names), root, host: Host(append(_, done))) {
+    waiting = channel.waiting_after(spins);
     sends_at: u64 = match serves == 1 {
         .Yes { 0 }
         .No { 1 }
@@ -82,43 +94,49 @@ move = function (
             match phase == sends_at {
                 .Yes {
                     match sending {
-                        .Shut(closed = shut_out) { (moved = .Go(round = r, next = 2, outs = .Shut(closed = shut_out), ins = side, wait = .Now)) }
+                        .Shut(closed = shut_out) { (moved = .Go(round = r, next = 2, spins, outs = .Shut(closed = shut_out), ins = side, wait = .Now)) }
                         .Open(sender = open) {
-                            (result = sent, sender = kept) = channel.try_send(at = out, item = r, sender = open);
+                            (result = sent, sender = kept) = channel.try_send(at = out, item = r, waiting, sender = open);
                             match sent {
                                 .Sent {
                                     match phase == 0 {
-                                        .Yes { (moved = .Go(round = r, next = 1, outs = .Open(sender = kept), ins = side, wait = .Now)) }
+                                        .Yes { (moved = .Go(round = r, next = 1, spins = 0, outs = .Open(sender = kept), ins = side, wait = .Now)) }
                                         .No {
                                             (r = next, phase = then) = after_round(r);
-                                            (moved = .Go(round = next, next = then, outs = .Open(sender = kept), ins = side, wait = .Now))
+                                            (moved = .Go(round = next, next = then, spins = 0, outs = .Open(sender = kept), ins = side, wait = .Now))
                                         }
                                     }
                                 }
-                                .Full(item) { (moved = .Go(round = r, next = phase, outs = .Open(sender = kept), ins = side, wait = .Room)) }
-                                .Busy(item) { (moved = .Go(round = r, next = phase, outs = .Open(sender = kept), ins = side, wait = .Turn)) }
-                                .Closed(item) { (moved = .Go(round = r, next = 2, outs = .Open(sender = kept), ins = side, wait = .Now)) }
+                                .Full(item) {
+                                    (wait, spins = later) = idle(waiting, sleep = .Room, spins);
+                                    (moved = .Go(round = r, next = phase, spins = later, outs = .Open(sender = kept), ins = side, wait))
+                                }
+                                .Busy(item) { (moved = .Go(round = r, next = phase, spins, outs = .Open(sender = kept), ins = side, wait = .Turn)) }
+                                .Closed(item) { (moved = .Go(round = r, next = 2, spins, outs = .Open(sender = kept), ins = side, wait = .Now)) }
                             }
                         }
                     }
                 }
                 .No {
                     match side {
-                        .Gone(drained = all) { (moved = .Go(round = r, next = 2, outs = sending, ins = .Gone(drained = all), wait = .Now)) }
+                        .Gone(drained = all) { (moved = .Go(round = r, next = 2, spins, outs = sending, ins = .Gone(drained = all), wait = .Now)) }
                         .Live(receiver = live) {
-                            match channel.try_recv(at = back, receiver = live).result {
+                            match channel.try_recv(at = back, waiting, receiver = live).result {
                                 .Got(value, receiver = kept) {
                                     match phase == 0 {
-                                        .Yes { (moved = .Go(round = r, next = 1, outs = sending, ins = .Live(receiver = kept), wait = .Now)) }
+                                        .Yes { (moved = .Go(round = r, next = 1, spins = 0, outs = sending, ins = .Live(receiver = kept), wait = .Now)) }
                                         .No {
                                             (r = next, phase = then) = after_round(r);
-                                            (moved = .Go(round = next, next = then, outs = sending, ins = .Live(receiver = kept), wait = .Now))
+                                            (moved = .Go(round = next, next = then, spins = 0, outs = sending, ins = .Live(receiver = kept), wait = .Now))
                                         }
                                     }
                                 }
-                                .Empty(receiver = kept) { (moved = .Go(round = r, next = phase, outs = sending, ins = .Live(receiver = kept), wait = .Item)) }
-                                .Busy(receiver = kept) { (moved = .Go(round = r, next = phase, outs = sending, ins = .Live(receiver = kept), wait = .Turn)) }
-                                .Ended(drained = all) { (moved = .Go(round = r, next = 2, outs = sending, ins = .Gone(drained = all), wait = .Now)) }
+                                .Empty(receiver = kept) {
+                                    (wait, spins = later) = idle(waiting, sleep = .Item, spins);
+                                    (moved = .Go(round = r, next = phase, spins = later, outs = sending, ins = .Live(receiver = kept), wait))
+                                }
+                                .Busy(receiver = kept) { (moved = .Go(round = r, next = phase, spins, outs = sending, ins = .Live(receiver = kept), wait = .Turn)) }
+                                .Ended(drained = all) { (moved = .Go(round = r, next = 2, spins, outs = sending, ins = .Gone(drained = all), wait = .Now)) }
                             }
                         }
                     }
@@ -129,18 +147,21 @@ move = function (
             match sending {
                 .Open(sender = open) {
                     match channel.close(at = out, sender = open).result {
-                        .Done(closed = shut_out) { (moved = .Go(round = r, next = 3, outs = .Shut(closed = shut_out), ins = side, wait = .Now)) }
-                        .Busy(sender = still) { (moved = .Go(round = r, next = phase, outs = .Open(sender = still), ins = side, wait = .Turn)) }
+                        .Done(closed = shut_out) { (moved = .Go(round = r, next = 3, spins, outs = .Shut(closed = shut_out), ins = side, wait = .Now)) }
+                        .Busy(sender = still) { (moved = .Go(round = r, next = phase, spins, outs = .Open(sender = still), ins = side, wait = .Turn)) }
                     }
                 }
                 .Shut(closed = shut_out) {
                     match side {
                         .Gone(drained = all) { (moved = .Over(played = r, closed = shut_out, drained = all)) }
                         .Live(receiver = live) {
-                            match channel.try_recv(at = back, receiver = live).result {
-                                .Got(value, receiver = kept) { (moved = .Go(round = r, next = phase, outs = .Shut(closed = shut_out), ins = .Live(receiver = kept), wait = .Now)) }
-                                .Empty(receiver = kept) { (moved = .Go(round = r, next = phase, outs = .Shut(closed = shut_out), ins = .Live(receiver = kept), wait = .Item)) }
-                                .Busy(receiver = kept) { (moved = .Go(round = r, next = phase, outs = .Shut(closed = shut_out), ins = .Live(receiver = kept), wait = .Turn)) }
+                            match channel.try_recv(at = back, waiting, receiver = live).result {
+                                .Got(value, receiver = kept) { (moved = .Go(round = r, next = phase, spins = 0, outs = .Shut(closed = shut_out), ins = .Live(receiver = kept), wait = .Now)) }
+                                .Empty(receiver = kept) {
+                                    (wait, spins = later) = idle(waiting, sleep = .Item, spins);
+                                    (moved = .Go(round = r, next = phase, spins = later, outs = .Shut(closed = shut_out), ins = .Live(receiver = kept), wait))
+                                }
+                                .Busy(receiver = kept) { (moved = .Go(round = r, next = phase, spins, outs = .Shut(closed = shut_out), ins = .Live(receiver = kept), wait = .Turn)) }
                                 .Ended(drained = all) { (moved = .Over(played = r, closed = shut_out, drained = all)) }
                             }
                         }
@@ -167,6 +188,7 @@ play = async function (
     loop (
         r: u64 = 0,
         phase: u64 = 0,
+        spins: u64 = 0,
         sending: Out(out, out_names) = .Open(sender = sender),
         side: Side(back, back_names) = .Live(receiver = receiver),
         space: Listen(out.tx.ref) = space,
@@ -174,22 +196,22 @@ play = async function (
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
     ) unbounded {
-        match move(serves, r, phase, out, back, sending, side, out_names = out_names, back_names = back_names).moved {
+        match move(serves, r, phase, spins, out, back, sending, side, out_names = out_names, back_names = back_names).moved {
             .Over(played, closed = shut_out, drained = all) { (played, closed = shut_out, space = space, drained = all, items = items) }
-            .Go(round = r, next = phase, outs = sending, ins = side, wait) {
+            .Go(round = r, next = phase, spins, outs = sending, ins = side, wait) {
                 match wait {
-                    .Now { self(r, phase, sending, side) }
+                    .Now { self(r, phase, spins, sending, side) }
                     .Room {
                         .Notify(listen = heard) = driver.notify(ev = out.tx.ref, bound = driver.no_bound, listen = space).await;
-                        self(r, phase, sending, side, space = heard)
+                        self(r, phase, spins, sending, side, space = heard)
                     }
                     .Item {
                         .Notify(listen = heard) = driver.notify(ev = back.rx.ref, bound = driver.no_bound, listen = items).await;
-                        self(r, phase, sending, side, items = heard)
+                        self(r, phase, spins, sending, side, items = heard)
                     }
                     .Turn {
                         .Yield = driver.yield_now().await;
-                        self(r, phase, sending, side)
+                        self(r, phase, spins, sending, side)
                     }
                 }
             }
