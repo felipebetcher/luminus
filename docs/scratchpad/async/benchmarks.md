@@ -29,9 +29,9 @@ Luminus task B: the seat of a task in its group (`many`, `yield_many`, `timers`:
 | program | what one operation is | N (thread per task) |
 |---|---|---|
 | many | a task spawned, yielded once, joined; at most 64 alive (`_all_`: 1,000,000 alive) | 1,000,000 (20,000) |
-| skynet | a task: 100,000 nodes run one after another, each the root of its own `block_on`, each spawning 10 leaves that give r*10+i; an op is a node or a leaf (`_full_`: the tree of 10^6 leaves, all spawned) | 1,100,000 (22,000) |
+| skynet | a task: 100,000 nodes run one after another, each awaited as a child of one root under one `block_on` (the macOS rows: each node the root of its own `block_on`), each spawning 10 leaves that give r*10+i; an op is a node or a leaf (`_full_`: the tree of 10^6 leaves, all spawned) | 1,100,000 (22,000) |
 | yield_many | a yield: 64 tasks each yield 10,000 times | 640,000 |
-| pingpong | a round, the root of its own `block_on`: make a one-shot signal, spawn a partner that waits on it, signal, join (`_long_`: two long-lived tasks wake each other) | 100,000 (20,000) |
+| pingpong | a round, awaited as a child of one root under one `block_on` (the macOS rows: each round the root of its own `block_on`): make a one-shot signal, spawn a partner that waits on it, signal, join (`_long_`: two long-lived tasks wake each other) | 100,000 (20,000) |
 | prodcons | a value sent from a producer task to a consumer over a channel of 64 | 1,000,000 |
 | timers | a task that sleeps until t0 + i·10 µs; at most 64 alive (`_all_`: all alive) | 100,000 (10,000) |
 
@@ -178,11 +178,50 @@ Luminus builds each from what `std` has: groups of `std/driver.lus` for many, sk
 
 **Echo.** The Luminus server on `evented` has the lowest tail of the six (p99 24 µs, p999 53 µs) at 20,000 requests a second, and spends 59,500 instructions a request against 37,600 for C over kqueue and 55,600 for tokio current_thread. Most of a request's instructions are the kernel's (a read, a write and the waits); how many system calls each server makes is for the Linux rows (strace). The thread-per-connection C server has a p999 of 15 ms: 50 threads woken in turn. The Luminus handler echoes what each read gives with `.Read` and `.Write` requests, since `io.read_exact` and `io.write_all` in a loop are refused (defects.md 48).
 
-**Where the comparison is not like for like.** skynet and pingpong run one `block_on` per node or round in every language, because Luminus cannot spawn a task that opens a group nor await a child that spawns (defects.md 45, 46); this adds the cost of `block_on` to each, which on `evented` is large. pingpong signals once a round and joins, because two long-lived tasks cannot signal each other (defects.md 50); `_long_` is the real two-way ping-pong in C and Rust. The C pool's `block_on` hands each root to a worker through a condition variable, which makes `c_pool` slow on skynet and pingpong (8,542 and 79,574); tokio's `block_on` runs the root on the calling thread. The Rust window of 64 is a `VecDeque` of handles, awaited oldest first, which was cheaper than `JoinSet` here.
+**Where the comparison is not like for like.** The macOS rows of skynet and pingpong run one `block_on` per node or round in every language, the shape the programs had while Luminus could not await a child that spawns (defects.md 46, fixed); this adds the cost of `block_on` to each, which on `evented` is large. The programs now await each node or round under one root in every language (below, Linux). skynet is still one level deep, because a spawned task that opens a group is too deep (defects.md 45). pingpong signals once a round and joins, because two long-lived tasks cannot signal each other (defects.md 50); `_long_` is the real two-way ping-pong in C and Rust. The C pool's `block_on` hands each root to a worker through a condition variable, which makes `c_pool` slow on skynet and pingpong (8,542 and 79,574); tokio's `block_on` runs the root on the calling thread. The Rust window of 64 is a `VecDeque` of handles, awaited oldest first, which was cheaper than `JoinSet` here.
+
+## skynet and pingpong with one root, Linux x86_64
+
+The programs as they are now: one `block_on` whose root awaits each round
+or node as a child, in Luminus, C and Rust. Instructions are callgrind's,
+with glibc's `rep stosb` and `rep movsb` turned off so a string operation
+counts as the instructions it runs (`linux.sh`); threads run one at a time
+under callgrind, so the rows of threads count the work and not its
+contention. Peak is GNU time's resident peak, allocations are
+`count_alloc.so`'s, and task B is the cell of a task, for Luminus the
+partner's `TaskCell` and its bell (pingpong) or a seat of the group
+(skynet). C's `_uring` rows need liburing, which this machine lacks. No
+wall time.
+
+| variant | pingpong ins/op | peak KB | allocs/op | bytes/op | task B | skynet ins/op | peak KB | allocs/op | bytes/op | task B |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| lus_inline | 968 | 1304 | 2.00 | 120.0 | 104 + 16 | 302 | 1308 | 0.09 | 97.5 | 104 |
+| lus_evented | 3697 | 1524 | 2.00 | 120.0 | 104 + 16 | 1491 | 1524 | 0.09 | 97.5 | 104 |
+| lus_ring | 3925 | 1440 | 2.00 | 120.0 | 104 + 16 | 1562 | 1440 | 0.09 | 97.5 | 104 |
+| lus_workers | 3422 | 1620 | 3.00 | 160.2 | 104 + 16 | 3010 | 1836 | 1.55 | 291.2 | 104 |
+| c_machine | 474 | 1360 | 2.00 | 64.0 | 48 | 168 | 1364 | 0.91 | 36.4 | 40 |
+| c_evented | 484 | 1296 | 2.00 | 64.0 | 48 | 171 | 1364 | 0.91 | 36.4 | 40 |
+| c_pool | 928 | 1748 | 2.00 | 80.1 | 56 | 487 | 1748 | 0.91 | 43.6 | 48 |
+| rs_futures | 1981 | 2232 | 5.00 | 328.0 | 24 | 1290 | 2264 | 3.64 | 225.5 | 16 |
+| rs_tokio_ct | 2900 | 2780 | 2.00 | 192.3 | 24 | 1433 | 2744 | 0.91 | 116.4 | 16 |
+| rs_tokio_mt | 5085 | 3064 | 2.00 | 192.4 | 24 | 1936 | 2956 | 0.91 | 116.4 | 16 |
+
+lus_workers does 20,000 rounds and 2,000 nodes. Against one `block_on` per
+round or node, measured the same way: on `evented` one root takes pingpong
+from 9,192 instructions a round to 3,697 and skynet from 1,929 per op to
+1,491, and one allocation a round or node fewer; on `inline` it costs more,
+968 against 894 a round and 302 against 237 per op. A stop of an awaited child goes through
+two steps where a root's goes through one: the child's step returns its
+`Step` by memory, writing every slot of the sum (the slots its variant
+does not use are zero, since every word of a value is `noundef`, lang.md
+5), and the parent takes it apart and builds the same `.Wait(want)` in its
+own result, which the driver reads again; that is about 35 instructions a
+stop, against the `TaskCell` and the setup of a `block_on` that the old
+shape paid once a round.
 
 ## Defects met
 
-In `defects.md`, sections 45 to 51: a spawned task that opens a group is LUS9002 (skynet as a tree); a child that spawns and joins cannot be awaited, LUS5003 (rounds as children); a group's member with an `unbounded` loop is refused where it is placed, LUS5003 (the echo handler counts down from 2^40 instead); `io.read_exact` awaited in a loop keeps its arguments unread, LUS2001 or LUS9002 (the echo handler uses requests); a `within` the checker finds for a request is "a value with no name", LUS2044; no two long-lived tasks can signal each other, and there is no channel (open defect 8: no prodcons, pingpong as rounds); and smaller ones.
+In `defects.md`, sections 45 to 51: a spawned task that opens a group is LUS9002 (skynet as a tree); a child that spawns and joins cannot be awaited, LUS5003 (fixed: rounds and nodes are children now); a group's member with an `unbounded` loop is refused where it is placed, LUS5003 (fixed: the echo handler loops `unbounded`); `io.read_exact` awaited in a loop keeps its arguments unread, LUS2001 or LUS9002 (the echo handler uses requests); a `within` the checker finds for a request is "a value with no name", LUS2044; no two long-lived tasks can signal each other, and there is no channel (open defect 8: no prodcons, pingpong as rounds); and smaller ones.
 
 ## Left for Linux
 
