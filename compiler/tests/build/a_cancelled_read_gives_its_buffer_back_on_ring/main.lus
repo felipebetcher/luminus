@@ -1,0 +1,178 @@
+// A read that a stop ends gives its buffer back as it was (lang.md 4.11). A
+// task reads from a connection that nothing writes to, on `ring`: the
+// read is an entry of the ring that the kernel holds, with the buffer, and
+// the task sleeps on it. Its parent cancels it: the loop writes an entry
+// that cancels the read, and the read's own completion ends it `.Cancelled`,
+// with the buffer full and no byte read. The bytes of the buffer are then
+// the ones it held.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access) = std.memory;
+(TaskCell, Request) = std.driver;
+(ring) = std.ring;
+(Descriptor, Endpoint, Instant, Duration, never, loopback) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+// What a wait is given before it gives up.
+patience: Duration = 1000000000;
+
+// The deadline `duration` from now, or never where the clock fails.
+deadline = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// A socket that does not block, with its token.
+Socket = type { Socket(file: Descriptor, open: system.Open(file, .NonBlocking)) };
+
+// Reads into `buffer` from the socket, with no deadline, and gives why the
+// read ended: 1 where it was cancelled, 2 where it read, 3 where it stopped
+// another way. It closes the socket.
+reads = async function (
+    socket: Socket,
+    buffer: Ref(Array(u8, 8)),
+    cells: 0 Array(u8, 8),
+    lent: Access(buffer, cells),
+    filled_before: Filled(cells),
+) -> (why: u64, after: 0 Array(u8, 8), access: Access(buffer, after), still: Filled(after)) {
+    .Socket(file, open = reading) = socket;
+    asked: Request = .Request(
+        op = .Read(file, buffer, size = 8, waits = .NonBlocking, open = reading, free = .Unit, n = 8, before = cells, access = lent, whole = .Refl, full = filled_before),
+        bound = .Bound(until = never, shielded = .No),
+    );
+    reply = asked.await;
+    .ReadStopped(why = stopped, open = back, after = now, access = given, still = filled) = reply else {
+        .Read(open = back, after = now, access = given, still = filled) {
+            system.close_descriptor(file, open = back);
+            (why = 2, after = now, access = given, still = filled)
+        }
+    };
+    system.close_descriptor(file, open = back);
+    code: u64 = match stopped {
+        .Cancelled { 1 }
+        _ { 3 }
+    };
+    (why = code, after = now, access = given, still = filled)
+};
+
+// The alignment of a task's cell, held as a token: a token is kept across
+// an `await` by its name, and the join of the task reads the fact.
+Placed = tracked type (T: Type, at: Ref(T)) { Placed(aligned: memory.Aligned(T, at)) };
+
+// The alignment of the cell `at`, from its access, as a token.
+place_of = tracked function (T: Type, at: Ref(T), access: Access(at, .Uninit)) -> (access: Access(at, .Uninit), kept: Placed(at)) {
+    (aligned = lined) = memory.placed(at, access = access);
+    (kept = .Placed(aligned = lined))
+};
+
+// The root: connects a socket to a listener, spawns a task that reads from
+// the accepted side, lets it sleep on the read, cancels it and joins it. It
+// gives the task's answer, 0 where a step before it failed, and the buffer
+// back.
+both = async function (
+    buffer: Ref(Array(u8, 8)),
+    cells: 0 Array(u8, 8),
+    access: Access(buffer, cells),
+    full: Filled(cells),
+) -> (why: u64, after: 0 Array(u8, 8), access: Access(buffer, after), still: Filled(after)) {
+    .Ok(value = .Opened(file = listener, open = listened)) = system.listen_tcp(at = .Endpoint(address = loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
+        .Error { (why = 0, after = cells, still = full) }
+    };
+    (result = found, open = named) = system.local_endpoint(socket = listener, open = listened);
+    .Ok(value = place) = found else {
+        .Error {
+            system.close_descriptor(file = listener, open = named);
+            (why = 0, after = cells, still = full)
+        }
+    };
+    .Ok(value = .Opened(file = client, open = connecting)) = system.socket_tcp(mode = .NonBlocking).result else {
+        .Error {
+            system.close_descriptor(file = listener, open = named);
+            (why = 0, after = cells, still = full)
+        }
+    };
+    (until) = deadline(duration = patience);
+    .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = place, bound = .Bound(until, shielded = .No), open = connecting).await;
+    dialed_is: Eq(dialed, client) = .Refl;
+    .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = named).await;
+    heard_is: Eq(heard, listener) = .Refl;
+    .Refl = dialed_is;
+    .Refl = heard_is;
+    system.close_descriptor(file = listener, open = listen_open);
+    .Ok(value = .Accepted(file = server, open = serving)) = taken else {
+        .Error {
+            system.close_descriptor(file = client, open = connected_open);
+            (why = 0, after = cells, still = full)
+        }
+    };
+    socket: Socket = .Socket(file = server, open = serving);
+    (heap = mine) = open_heap();
+    (made, state = after_alloc) = memory.alloc(T = TaskCell(reads, (socket, buffer, cells = cells, lent = access, filled_before = full)), state = mine);
+    .Some(value = (at = cell, access = empty, alloc = owned)) = made else {
+        .None {
+            close_heap();
+            .Socket(file = s, open = so) = socket;
+            system.close_descriptor(file = s, open = so);
+            system.close_descriptor(file = client, open = connected_open);
+            (why = 0, after = cells, still = full)
+        }
+    };
+    (access = whole, kept = kept) = place_of(at = cell, access = empty);
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = stake, fact = fact, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = reads(socket, buffer, cells = cells, lent = access, filled_before = full), at = cell, F = reads, args = (socket, buffer, cells = cells, lent = access, filled_before = full), cell = whole);
+    .Spawn(key, held = held) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = stake, words = words, ender = ender, waiter = waiter).await;
+    (task = reading) = driver.spawned(at = cell, key, held = held);
+    // The task runs at the next turn, and its read sleeps on the socket.
+    .Yield = driver.yield_now().await;
+    .Cancel(key = again, held = stopping) = driver.cancel(task = reading).await;
+    (task = stopped) = driver.spawned(at = cell, key = again, held = stopping);
+    .Placed(aligned = lined) = kept;
+    .Join(result = joined, held = back) = driver.join(task = stopped, bound = driver.forever).await;
+    driver.ended(at = cell, held = back, joined = driver.surely(joined));
+    (got = (why = code, after = now, access = given, still = filled)) = memory.move_out(at = cell.result.ref);
+    memory.free(at = cell, state = after_alloc);
+    close_heap();
+    .Refl = dialed_is;
+    system.close_descriptor(file = client, open = connected_open);
+    (why = code, after = now, access = given, still = filled)
+};
+
+// Whether every byte of the buffer is 7.
+sevens = function (buffer: Ref(Array(u8, 8)), cells: 0 Array(u8, 8), full: Filled(cells), held: Access(buffer, cells)) -> (all: u64, held: Access(buffer, cells)) {
+    loop (i: usize = 0) {
+        .Yes = i < 8 else { .No { (all = 1) } };
+        match buffer[i] == 7 {
+            .Yes { self(i = i + 1) }
+            .No { (all = 0) }
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    buffer: Array(u8, 8) = [7; 8];
+    held: 0 Array(u8, 8) = [7; 8];
+    .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(both, (buffer = buffer.ref, cells = held))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = both(buffer = buffer.ref, cells = held), at = root, rt = here, D = ring) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (why = code, after = now, access = given, still = filled)) = memory.move_out(at = root.result.ref);
+    match code == 1 {
+        .Yes { puts(text = "the read was cancelled"); }
+        .No { puts(text = "the read ended another way"); }
+    };
+    (all) = sevens(buffer = buffer.ref, full = filled, held = given);
+    match all == 1 {
+        .Yes { puts(text = "the buffer holds what it held"); }
+        .No { puts(text = "the buffer changed"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

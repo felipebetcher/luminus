@@ -2477,6 +2477,263 @@ module std.trade
   item pub make extern after 1
   item pub use extern after 2
   item pub AtomicUpdate def after 3
+module std.uring
+  path std/uring.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.memory
+  reaches std.device
+  reaches std.target
+  reaches std.system
+  bound Event = effects.Event
+  bound Host = effects.Host
+  bound Blocking = effects.Blocking
+  bound effects = std.effects
+  bound Ref = memory.Ref
+  bound Access = memory.Access
+  bound Part = memory.Part
+  bound size = memory.size
+  bound address = memory.address
+  bound memory = std.memory
+  bound Device = device.Device
+  bound device = std.device
+  bound Target = target.Target
+  bound target = target.target
+  bound Error = system.Error
+  bound Instant = system.Instant
+  bound never = system.never
+  bound error_of = system.error_of
+  bound system = std.system
+  item pub Entry def after 9
+  item entry_laid def after 10
+  item Params def after 11
+  item Span def after 12
+  item Waiting def after 13
+  item setup extern after 14
+  item enter_ring extern after 15
+  item map_failed def after 16
+  item Mapping def after 17
+  item map extern after 18
+  item unmap extern after 19
+  item close extern after 20
+  item pub landed extern after 21
+  item call_setup def after 22
+  item call_enter def after 23
+  item setup_flags def after 24
+  item needed_features def after 25
+  item enter_flags def after 26
+  item span_passed def after 27
+  item busy def after 28
+  item protection def after 29
+  item sharing def after 30
+  item rings_offset def after 31
+  item entries_offset def after 32
+  item pub room def after 33
+  item completions def after 34
+  item words def after 35
+  item words_size def after 36
+  item entries_size def after 37
+  item submit_head def after 38
+  item submit_tail def after 39
+  item complete_head def after 40
+  item complete_tail def after 41
+  item first_completion def after 42
+  item slots def after 43
+  item pub Ring def after 44
+  item pub Mapped def after 45
+  item pub Queue def after 46
+  item pub pending def after 47
+  item param def after 48
+  item laid_out def after 49
+  item none_mapped def after 50
+  item region_of def after 51
+  item open_linux def after 52
+  item pub open_ring def after 53
+  item pub close_ring def after 54
+  item word def after 55
+  item put def after 56
+  item put_entry def after 57
+  item op_poll def after 58
+  item op_cancel def after 59
+  item op_read def after 60
+  item op_write def after 61
+  item pub poll_in def after 62
+  item pub poll_out def after 63
+  item entry def after 64
+  item longest def after 65
+  item length_of def after 66
+  item pub read_entry def after 67
+  item pub write_entry def after 68
+  item pub poll_entry def after 69
+  item pub cancel_entry def after 70
+  item longest_wait def after 71
+  item span_to def after 72
+  item pub enter def after 73
+  item make_room def after 74
+  item pub submit def after 75
+  item pub Completion def after 76
+  item pub reap def after 77
+  item pub posted def after 78
+  item pub error_of_result def after 79
+module std.ring
+  path std/ring.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.memory
+  reaches std.bytes
+  reaches std.effects
+  reaches std.invariant
+  reaches std.mutex
+  reaches std.ghost
+  reaches std.atomic
+  reaches std.driver
+  reaches std.system
+  reaches std.uring
+  bound Ref = memory.Ref
+  bound Access = memory.Access
+  bound Heap = memory.Heap
+  bound Part = memory.Part
+  bound address = memory.address
+  bound memory = std.memory
+  bound bytes = std.bytes
+  bound Event = effects.Event
+  bound Host = effects.Host
+  bound Blocking = effects.Blocking
+  bound Exited = effects.Exited
+  bound exit = effects.exit
+  bound puts = effects.puts
+  bound ThreadId = invariant.ThreadId
+  bound Mask = invariant.Mask
+  bound Stake = invariant.Stake
+  bound Invariant = invariant.Invariant
+  bound Tickets = mutex.Tickets
+  bound Name = ghost.Name
+  bound View = atomic.View
+  bound Write = atomic.Write
+  bound Cell = atomic.Cell
+  bound Seen = atomic.Seen
+  bound view = atomic.view
+  bound atomic = std.atomic
+  bound Driver = driver.Driver
+  bound Machine = driver.Machine
+  bound TaskCell = driver.TaskCell
+  bound Fresh = driver.Fresh
+  bound Ended = driver.Ended
+  bound Request = driver.Request
+  bound Reply = driver.Reply
+  bound Wake = driver.Wake
+  bound Free = driver.Free
+  bound Own = driver.Own
+  bound Header = driver.Header
+  bound Promised = driver.Promised
+  bound Words = driver.Words
+  bound Ender = driver.Ender
+  bound Waiter = driver.Waiter
+  bound RunOf = driver.RunOf
+  bound StepOf = driver.StepOf
+  bound Joinable = driver.Joinable
+  bound GroupHead = driver.GroupHead
+  bound driver = std.driver
+  bound Descriptor = system.Descriptor
+  bound Waits = system.Waits
+  bound Open = system.Open
+  bound May = system.May
+  bound Stopped = system.Stopped
+  bound Instant = system.Instant
+  bound never = system.never
+  bound Interest = system.Interest
+  bound descriptor_number = system.descriptor_number
+  bound system = std.system
+  bound Ring = uring.Ring
+  bound Mapped = uring.Mapped
+  bound Queue = uring.Queue
+  bound uring = std.uring
+  item pub Ringing def after 15
+  item open def after 16
+  item close def after 17
+  item Parked def after 18
+  item Tried def after 19
+  item gave_up def after 20
+  item two_up def after 21
+  item join_once def after 22
+  item try_now def after 23
+  item retry def after 24
+  item give_up def after 25
+  item came_first def after 26
+  item failure def after 27
+  item complete def after 28
+  item Seat def after 29
+  item seat_room def after 30
+  item Table def after 31
+  item refilled def after 32
+  item word_at def after 33
+  item set_at def after 34
+  item Places def after 35
+  item Tasks def after 36
+  item to_visit def after 37
+  item on_group def after 38
+  item root_who def after 39
+  item swap_seat def after 40
+  item put_seat def after 41
+  item queue def after 42
+  item unqueue def after 43
+  item wake def after 44
+  item take_seat def after 45
+  item give_seat def after 46
+  item set_until def after 47
+  item who_of def after 48
+  item mine_of def after 49
+  item used def after 50
+  item live_tasks def after 51
+  item in_kernel def after 52
+  item cancelling def after 53
+  item timed def after 54
+  item completed def after 55
+  item low_flight def after 56
+  item cancel_key def after 57
+  item flight_of def after 58
+  item set_flight def after 59
+  item landed_flight def after 60
+  item result_of def after 61
+  item why_of def after 62
+  item cancel_flight def after 63
+  item sent_or_given_up def after 64
+  item submit_parked def after 65
+  item wake_stopped def after 66
+  item wake_all_stopped def after 67
+  item perform def after 68
+  item mark_seat def after 69
+  item grouped_of def after 70
+  item mark_of def after 71
+  item until_of def after 72
+  item begin def after 73
+  item settle def after 74
+  item resume def after 75
+  item rearm def after 76
+  item visit def after 77
+  item ends_wake def after 78
+  item nearest def after 79
+  item soonest_of def after 80
+  item set_soonest def after 81
+  item expire def after 82
+  item dispatch def after 83
+  item enter_when def after 84
+  item turn def after 85
+  item Rooted def after 86
+  item free_seat def after 87
+  item free_seats def after 88
+  item wipe_step def after 89
+  item wipe_at def after 90
+  item wipe_done def after 91
+  item empty_seats def after 92
+  item drain def after 93
+  item root_completed def after 94
+  item run_loop def after 95
+  item block_on def after 96
+  item pub ring def after 97
 module std.vec
   path std/vec.lus
   state ok

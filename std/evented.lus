@@ -1479,13 +1479,15 @@ visit = function (
 };
 
 // What the end of a task wakes: who joins it, from the value it found in
-// its end word, 2 and more; and every task that waits for a group, which
+// its end word, 2 and more below the stop bit, which a stopped task's word
+// keeps (driver.stop_bit); and every task that waits for a group, which
 // looks again (lang.md 4.11). The root's bits come back.
 ends_wake = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), over: u64, joiner: u64, root_group: u64) -> (tasks: Tasks(places), root_bits: u64) {
     .Yes = over == 1 else { .No { (tasks, root_bits = 0) } };
-    who: u64 = match joiner < 2 {
+    (result = low) = xor(a = joiner, b = joiner & driver.stop_bit);
+    who: u64 = match low < 2 {
         .Yes { 0 }
-        .No { joiner - 1 }
+        .No { low - 1 }
     };
     (tasks = joined, root_bits = by_join) = wake(tasks, who, bits = 0);
     (tasks = counted, fresh) = used(tasks = joined);

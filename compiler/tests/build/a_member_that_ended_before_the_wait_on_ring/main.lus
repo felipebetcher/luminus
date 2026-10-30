@@ -1,0 +1,171 @@
+// A member that ends before the wait, on `ring`. A group of two seats
+// holds a task that yields once and one that sleeps for a minute. The root
+// places both, sleeps until the first surely ended, and then waits with
+// `join_next` before it looks with `next`, at every turn. The end came
+// before the wait and the other task sleeps on, so nothing would wake a
+// `.JoinNext` asked then: `join_next` looks at the group first and ends at
+// once (lang.md 4.11). The root takes the answer and stops the sleeper,
+// whose sleep ends `.Cancelled`, and joins it as any member.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Alloc) = std.memory;
+(TaskCell, GroupCell, Group) = std.driver;
+(join_next) = std.group;
+(Instant, Duration, never) = std.system;
+(ring) = std.ring;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+// Long enough for the first task's two steps to run, and far longer than
+// any run of the test.
+brief: Duration = 20000000;
+minute: Duration = 60000000000;
+
+deadline = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// A member: it yields once where `which` is 0 and gives 1; it sleeps for a
+// minute where it is not, and gives 2, or 0 where a stop ends the sleep.
+nap = async function (which: u32) -> u32 {
+    match which == 0 {
+        .Yes {
+            .Yield(result = yielded) = driver.yield_now().await;
+            1
+        }
+        .No {
+            (until = later) = deadline(duration = minute);
+            .Sleep(result = slept) = driver.sleep_until(until = later).await;
+            match slept {
+                .Ok { 2 }
+                .Error { 0 }
+            }
+        }
+    }
+};
+
+// A group whose members the loop does not name.
+Held = tracked type (gc: Ref(GroupCell(nap, 2))) {
+    Held(seated: List(Option(nap.Args)), group: Group(gc, seated)),
+};
+
+// Places the two tasks and sleeps; then each turn waits first and looks
+// after. It takes the first answer, stops the rest, and joins them, and
+// gives the first answer.
+waits_first = async function (gc: Ref(GroupCell(nap, 2)), owned: Alloc(gc), opened: Group(gc, driver.empty_seats(2, A = nap.Args))) -> u32 {
+    loop (
+        item: u32 = 0,
+        winner: u32 = 0,
+        slept: u32 = 0,
+        ran: List(Event) = .Nil,
+        held: Held(gc) = .Held(seated = driver.empty_seats(2, A = nap.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match item < 2 {
+            .Yes {
+                (placed = got) = driver.place(at = gc, fut = nap(which = item), F = nap, n = 2, group = group);
+                // Two seats hold two naps, so a seat is free.
+                .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+                    .Error(reason = (fut = back, group = full)) {
+                        .Future = back;
+                        self(item = item + 1, winner, slept, held = .Held(seated = seated, group = full))
+                    }
+                };
+                .Spawn(key, held = promised) = driver.member_spawn(
+                    cell = seat,
+                    run,
+                    step,
+                    F = nap,
+                    head = gc.head.ref,
+                    ids = ids,
+                    part = memory.part_half(kept),
+                    sid = sid,
+                    first = first,
+                    begun = begun,
+                    seen = seen,
+                    n = nm,
+                    stake = sealed,
+                    words = words,
+                    ender = ender,
+                    waiter = waiter,
+                ).await;
+                (group = again) = driver.placed(F = nap, head = gc.head.ref, s, n = 2, at = gc, is = .Refl, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                self(item = item + 1, winner, slept, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (which = item))), group = again))
+            }
+            .No {
+                match slept == 1 {
+                    .No {
+                        (until = later) = deadline(duration = brief);
+                        .Sleep = driver.sleep_until(until = later).await;
+                        puts(text = "the first task ended before the wait");
+                        self(item, winner, slept = 1, held = .Held(seated = seated, group = group))
+                    }
+                    .Yes {
+                        (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
+                        (next = answer) = driver.next(at = gc, F = nap, n = 2, group = looked);
+                        match answer {
+                            .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                                (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = nap.Output(got_args), access = finished);
+                                (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = nap, n = 2, args = got_args, joining = joining, result = emptied);
+                                left = driver.reseat(seated, nat(done_seat), .None);
+                                match winner == 0 {
+                                    // The first answer wins: the others are stopped.
+                                    .Yes {
+                                        puts(text = "the task that ended first was answered");
+                                        (group = stopped) = driver.stop_all(at = gc, F = nap, n = 2, group = released);
+                                        .CancelAll = driver.cancel_all(head = gc.head.ref).await;
+                                        self(item, winner = value, slept, held = .Held(seated = left, group = stopped))
+                                    }
+                                    .No {
+                                        puts(text = "the stopped task was joined");
+                                        self(item, winner, slept, held = .Held(seated = left, group = released))
+                                    }
+                                }
+                            }
+                            .NotYet(group = waiting) { self(item, winner, slept, held = .Held(seated = seated, group = waiting)) }
+                            .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                                .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                                (group = again) = driver.rejoined(F = nap, n = 2, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                                self(item, winner, slept, held = .Held(seated = seated, group = again))
+                            }
+                            .Drained(group = empty_group, empty = empty) {
+                                driver.close_group(at = gc, F = nap, n = 2, group = empty_group, empty = empty);
+                                open_heap();
+                                memory.free(at = gc, alloc = cell_alloc);
+                                close_heap();
+                                winner
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(nap, 2)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    (group = opened) = driver.open_group(at = gc, count = 2, F = nap, n = 2);
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(waits_first, (gc, owned = owned, opened = opened))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = waits_first(gc, owned = owned, opened = opened), at = root, rt = here, D = ring) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 1 {
+        .Yes { puts(text = "the task of one turn was answered first"); }
+        .No { puts(text = "the sleeping task was answered first"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again, D = ring);
+    close_heap();
+    .Ok(value = { })
+};

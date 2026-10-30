@@ -1,0 +1,178 @@
+// A listener on the loopback takes one connection and echoes a line, all in
+// one task on `ring`: the connect, the accept and each wait for a read are
+// requests, each an entry of the ring that parks the task until its
+// completion; the reads and the writes are calls the task makes itself on
+// its non-blocking sockets, as `.Ready` is for (lang.md 4.11). A last wait
+// for a read that no one writes ends at its deadline: the loop cancels its
+// entry, and its completion answers it.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(ring) = std.ring;
+(Descriptor, Endpoint, Instant, Duration, never, loopback) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+// What a wait for a read is given before it gives up.
+patience: Duration = 1000000000;
+
+// The deadline `duration` from now, or never where the clock fails.
+deadline = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// Sends the five bytes of `ping\n` on a socket that does not block, and
+// gives how many went.
+send_line = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
+    -> (host: Host(append(_, done)), open, sent: u64) {
+    line: Array(u8, 5) = [112, 105, 110, 103, 10];
+    (result) = system.send_bytes(file, buffer = line.ref, count = 5, waits = .NonBlocking, may = .Unit);
+    match result {
+        .Ok(value = wrote) { (sent = wrote.written) }
+        .Error { (sent = 0) }
+    }
+};
+
+// Reads what is there on a socket that does not block, into 16 bytes, and
+// writes it back. It gives how many came.
+echo_back = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
+    -> (host: Host(append(_, done)), open, echoed: u64) {
+    buffer: Array(u8, 16) = [0; 16];
+    (result) = system.receive_bytes(file, buffer = buffer.ref, size = 16, waits = .NonBlocking, may = .Unit);
+    .Ok(value = came) = result else { .Error { (echoed = 0) } };
+    (result = sent) = system.send_bytes(file, buffer = buffer.ref, count = came.count, waits = .NonBlocking, may = .Unit);
+    match sent {
+        .Ok(value = wrote) { (echoed = wrote.written) }
+        .Error { (echoed = 0) }
+    }
+};
+
+// Reads what is there into 16 bytes, and gives whether it is `ping\n`.
+read_line = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
+    -> (host: Host(append(_, done)), open, same: u64) {
+    buffer: Array(u8, 16) = [0; 16];
+    (result) = system.receive_bytes(file, buffer = buffer.ref, size = 16, waits = .NonBlocking, may = .Unit);
+    .Ok(value = came) = result else { .Error { (same = 0) } };
+    .Yes = came.count == 5 else { .No { (same = 0) } };
+    .Yes = buffer[0] == 112 else { .No { (same = 0) } };
+    .Yes = buffer[4] == 10 else { .No { (same = 0) } };
+    (same = 1)
+};
+
+// Closes the sockets of a task that gives up.
+give_up = function (
+    done: List(Event),
+    host: Host(done),
+    listener: Descriptor,
+    listening: system.Open(listener, .NonBlocking),
+    client: Descriptor,
+    connecting: system.Open(client, .NonBlocking),
+) -> (host: Host(append(_, done))) {
+    system.close_descriptor(file = client);
+    system.close_descriptor(file = listener);
+};
+
+// The sockets, the connection and the echo; it gives 1 where every step did
+// what it should.
+echo = async function (
+    until: Instant,
+    late: Instant,
+    listener: Descriptor,
+    listening: system.Open(listener, .NonBlocking),
+    address: Endpoint,
+    client: Descriptor,
+    connecting: system.Open(client, .NonBlocking),
+) -> u64 {
+    .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = address, bound = .Bound(until, shielded = .No), open = connecting).await;
+    // A token a reply gives back is kept across a later `await` with the
+    // equation that it is of the descriptor asked.
+    dialed_is: Eq(dialed, client) = .Refl;
+    .Ok = connected else {
+        .Error {
+            give_up(listener, client, listening = listening, connecting = connected_open);
+            0
+        }
+    };
+    puts(text = "the client connected");
+    .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = listening).await;
+    heard_is: Eq(heard, listener) = .Refl;
+    .Refl = dialed_is;
+    .Ok(value = .Accepted(file = server, open = serving)) = taken else {
+        .Error {
+            give_up(listener, client, listening = listen_open, connecting = connected_open);
+            0
+        }
+    };
+    puts(text = "the listener took the connection");
+    (sent, open = sent_open) = send_line(file = client, open = connected_open);
+    .Ready(result = readable, file = served, open = server_open) = driver.ready(file = server, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = serving).await;
+    .Ok = readable else {
+        .Error {
+            system.close_descriptor(file = server);
+            give_up(listener, client, listening = listen_open, connecting = sent_open);
+            0
+        }
+    };
+    served_is: Eq(served, server) = .Refl;
+    (echoed, open = echoed_open) = echo_back(file = server, open = server_open);
+    .Ready(result = answered, file = asked, open = answered_open) = driver.ready(file = client, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = sent_open).await;
+    .Ok = answered else {
+        .Error {
+            system.close_descriptor(file = server);
+            give_up(listener, client, listening = listen_open, connecting = answered_open);
+            0
+        }
+    };
+    .Refl = heard_is;
+    .Refl = served_is;
+    asked_is: Eq(asked, client) = .Refl;
+    (same, open = read_open) = read_line(file = client, open = answered_open);
+    match same == 1 {
+        .Yes { puts(text = "the line came back"); }
+        .No { puts(text = "another line came back"); }
+    };
+    .Ready(result = silent, open = silent_open) = driver.ready(file = server, interest = .Readable, bound = .Bound(until = late, shielded = .No), waits = .NonBlocking, open = echoed_open).await;
+    .Refl = heard_is;
+    .Refl = asked_is;
+    match silent {
+        .Ok { puts(text = "the last read did not time out"); }
+        .Error(reason) {
+            match reason {
+                .TimedOut { puts(text = "the last read reached its deadline"); }
+                _ { puts(text = "the last read failed"); }
+            }
+        }
+    };
+    system.close_descriptor(file = server, open = silent_open);
+    give_up(listener, client, listening = listen_open, connecting = read_open);
+    same
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = .Opened(file = listener, open = listening)) = system.listen_tcp(at = .Endpoint(address = loopback, port = 0), backlog = 4, mode = .NonBlocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    (result = found, open = bound_to) = system.local_endpoint(socket = listener, open = listening);
+    .Ok(value = address) = found else { .Error { .Error(reason = exit(status = 1)) } };
+    .Ok(value = .Opened(file = client, open = connecting)) = system.socket_tcp(mode = .NonBlocking).result else { .Error { .Error(reason = exit(status = 1)) } };
+    .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
+    (until) = deadline(duration = patience);
+    (until = late) = deadline(duration = 20000000);
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(echo, (until, late, listener, address, client, listening = bound_to, connecting = connecting))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = driver.block_on(fut = echo(until, late, listener, address, client, listening = bound_to, connecting = connecting), at = cell, rt = here, D = ring) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result == 1 {
+        .Yes { puts(text = "the echo ended"); }
+        .No { puts(text = "the echo failed"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = after);
+    close_heap();
+    .Ok(value = { })
+};

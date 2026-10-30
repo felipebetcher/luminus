@@ -1,0 +1,646 @@
+// uring.lus
+// The completion queue of Linux, io_uring, reached with `syscall` and `mmap`
+// and no C library of its own. There is none on macOS: there `open_ring`
+// gives `.None`, and nothing else can be called (lang.md 4.11).
+//
+// A ring is two queues the kernel shares with the program. The program
+// writes an entry, a submission, at the tail of the first and says what to
+// do: read into a buffer, write from one, wait until a descriptor is ready,
+// cancel another entry. The kernel writes a completion at the tail of the
+// second for each, with the number the program gave the entry, its key, and
+// the result of the work. One call of `io_uring_enter` hands the kernel every
+// entry written since the last, and may wait for completions.
+//
+// The ring is set up with `IORING_SETUP_DEFER_TASKRUN`: the kernel posts a
+// completion only inside `io_uring_enter`, and it is there that it writes
+// the buffer of a read. So the memory the kernel shares with the program
+// changes only inside that call, and a read of it after the call sees what
+// the kernel wrote. The two regions of the ring are held as a Device
+// (device.lus): the kernel changes them, so each load and each store of them
+// is volatile, and the program knows nothing of what they hold.
+//
+// The C functions are declared here and are not `pub`, as in system.lus.
+
+(Event, Host, Blocking) = std.effects;
+effects = std.effects;
+(Ref, Access, Part, size, address) = std.memory;
+memory = std.memory;
+(Device) = std.device;
+device = std.device;
+(Target, target) = std.target;
+(Error, Instant, never, error_of) = std.system;
+system = std.system;
+
+// ---- The shapes the kernel reads -------------------------------------------
+
+// `struct io_uring_sqe`, 64 bytes: the operation, its flags, the descriptor,
+// an offset, an address and a length, the flags of the operation, the key,
+// and fields this file leaves at 0.
+pub Entry = type {
+    Entry(
+        opcode: u8,
+        flags: u8,
+        priority: u16,
+        descriptor: i32,
+        offset: u64,
+        address: u64,
+        length: u32,
+        operation: u32,
+        key: u64,
+        buffer: u16,
+        personality: u16,
+        splice: i32,
+        address3: u64,
+        pad: u64,
+    ),
+};
+
+entry_laid = function () -> (size: Eq(size(Entry), 64), align: Eq(memory.align(Entry), 8)) {
+    (.Refl, .Refl)
+};
+
+// `struct io_uring_params`, 120 bytes, as 30 words: the counts of entries,
+// the flags, the features the kernel has, and the offsets of the words of
+// each queue in the region of the rings. Every field is a number.
+Params = Array(u32, 30);
+
+// `struct __kernel_timespec`.
+Span = type { Span(seconds: i64, nanoseconds: i64) };
+
+// `struct io_uring_getevents_arg`: no signal mask, and the address of the
+// span a wait lasts at most.
+Waiting = type { Waiting(mask: u64, mask_size: u32, least: u32, span: u64) };
+
+// ---- The calls ----------------------------------------------------------
+// `syscall` is variadic: the number of the call, then its arguments, each a
+// word. Every shape here passes seven words before `...` and nothing after
+// (lang.md 5): the tokens and the facts of an address the call reads must
+// stand before `...`, after the number that names the address, so an
+// address crosses as its number, with the fact that it is that address.
+
+// `io_uring_setup(entries, params)`: the kernel reads the flags the
+// parameters hold and, where it makes the ring, writes them all.
+extern setup: function (
+    done: List(Event),
+    host: Host(done),
+    number: u64,
+    entries: u64,
+    params_at: u64,
+    third: u64,
+    fourth: u64,
+    fifth: u64,
+    sixth: u64,
+    params: 0 Ref(Params),
+    at_params: Eq(params_at, address(at = params)),
+    before: 0 Params,
+    access: Access(params, before),
+    ...,
+) -> (
+    host: Host(append(_, done)),
+    after: 0 Params,
+    access: Access(params, after),
+    still: function (full: Filled(before)) -> Filled(after),
+    result: i64,
+) = "syscall";
+
+// `io_uring_enter(ring, submit, wait, flags, argument, size)` with
+// `IORING_ENTER_EXT_ARG`: the kernel takes `submit` entries, posts the
+// completions of the work that ended, and waits until `wait` are there or
+// the span the argument points to has passed. It loads the argument and the
+// span, and changes the regions of the ring and the buffers of the reads it
+// was given, none of which the program reaches but through this file. It
+// may wait on a peer, so it asks the thread's Blocking.
+extern enter_ring: function (
+    done: List(Event),
+    host: Host(done),
+    may: Blocking,
+    number: u64,
+    ring: u64,
+    submit: u64,
+    wait: u64,
+    flags: u64,
+    argument_at: u64,
+    size: u64,
+    argument: 0 Ref(Waiting),
+    at_argument: Eq(argument_at, address(at = argument)),
+    held: 0 Waiting,
+    part: Part,
+    argument_read: Access(argument, held, part),
+    span: 0 Ref(Span),
+    span_held: 0 Span,
+    span_part: Part,
+    span_read: Access(span, span_held, span_part),
+    points: Eq(held.span, address(at = span)),
+    ...,
+) -> (host: Host(append(_, done)), may, argument_read, span_read, result: i64) = "syscall";
+
+// `MAP_FAILED`, the number `mmap` gives where it fails.
+map_failed: u64 = 18446744073709551615;
+
+// What `mmap` gives beside the number: where it failed, the fact; where it
+// mapped the region, the address, exposed with its number, so that
+// `from_exposed` gives it back as a Ref; half of an access to its cells,
+// empty, which reads and writes nothing and goes back to `munmap`; and the
+// Device of it, through which the program loads and stores what the kernel
+// shares.
+Mapping = tracked type (T: 1 Type, n: Nat, number: u64) {
+    Failed(is: Eq(number, map_failed)),
+    Region(
+        mapped: Not(Eq(number, map_failed)),
+        at: 0 Ref(Array(T, n)),
+        same: Eq(nat(number), nat(address(at))),
+        exposed: memory.Exposed(at),
+        lent: Access(at, [.Uninit; n], 1/2),
+        device: Device(at),
+    ),
+};
+
+// `mmap` of `length` bytes of the ring's descriptor at `offset`, shared: the
+// kernel gives a new mapping of the region the offset names, or
+// `MAP_FAILED`. It touches no cell of the program.
+extern map: function (
+    T: 1 Type,
+    n: Nat,
+    done: List(Event),
+    host: Host(done),
+    address: u64,
+    length: usize,
+    protection: i32,
+    flags: i32,
+    descriptor: i32,
+    offset: i64,
+    sized: Eq(nat(length), size(Array(T, n))),
+) -> (host: Host(append(_, done)), number: u64, mapped: Mapping(T, n, number)) = "mmap";
+
+// `munmap`: the mapping is gone, and the program reaches the region no more.
+extern unmap: function (
+    T: 1 Type,
+    n: Nat,
+    done: List(Event),
+    host: Host(done),
+    at: Ref(Array(T, n)),
+    length: usize,
+    lent: Access(at, [.Uninit; n], 1/2),
+    device: Device(at),
+) -> (host: Host(append(_, done)), status: i32) = "munmap";
+
+extern close: function (done: List(Event), host: Host(done), descriptor: i32) -> (host: Host(append(_, done)), status: i32);
+
+// What the kernel stored into the buffer of a read whose completion gave
+// `got`: the bytes `fresh`, into its first cells and none past them, inside
+// the `enter_ring` that posted the completion. It is `read` of system.lus
+// for a read the kernel made, and it writes the same event on the trace.
+// Where the read failed or was cancelled the kernel may have stored some
+// first cells all the same.
+pub extern landed: tracked function (
+    done: List(Event),
+    host: Host(done),
+    descriptor: i32,
+    n: Nat,
+    at: Ref(Array(u8, n)),
+    before: 0 Array(u8, n),
+    access: Access(at, before),
+    got: i64,
+) -> (
+    fresh: List(u8),
+    host: Host(.Cons(.Read(descriptor, fresh), done)),
+    within: Le(length(fresh), n),
+    access: Access(at, append(contents(fresh), drop(length(fresh), before))),
+    told: function (taken: u64, same: Eq(int(taken), int(got))) -> Eq(length(fresh), nat(taken)),
+);
+
+// ---- The numbers of the kernel ---------------------------------------------
+
+// `__NR_io_uring_setup` and `__NR_io_uring_enter` on x86-64.
+call_setup: u64 = 425;
+call_enter: u64 = 426;
+
+// The flags of the setup: `IORING_SETUP_SUBMIT_ALL`, so that an entry that
+// fails at once does not stop the ones after it; `IORING_SETUP_SINGLE_ISSUER`
+// and `IORING_SETUP_DEFER_TASKRUN`, so that the kernel posts completions only
+// inside `io_uring_enter`, on the one thread that runs the ring (Linux 6.1).
+setup_flags: u32 = 12416;
+
+// `IORING_FEAT_SINGLE_MMAP`, `IORING_FEAT_NODROP` and `IORING_FEAT_EXT_ARG`:
+// the two queues are one region, a completion is never dropped where the
+// queue is full, and a wait takes a span (Linux 5.11).
+needed_features: u32 = 259;
+
+// `IORING_ENTER_GETEVENTS | IORING_ENTER_EXT_ARG`.
+enter_flags: u64 = 9;
+
+// `ETIME` and `EBUSY`, which a wait gives where it ends with no failure.
+span_passed: i32 = 62;
+busy: i32 = 16;
+
+// `PROT_READ | PROT_WRITE`, `MAP_SHARED | MAP_POPULATE`, and the offsets of
+// the two regions, `IORING_OFF_SQ_RING` and `IORING_OFF_SQES`.
+protection: i32 = 3;
+sharing: i32 = 32769;
+rings_offset: i64 = 0;
+entries_offset: i64 = 268435456;
+
+// The sizes of the queues: 256 submissions, and twice as many completions,
+// what the kernel gives where it is asked for 256.
+pub room: u32 = 256;
+completions: u32 = 512;
+
+// The region of the rings as words of four bytes, and where each word the
+// program reads is: the head and the tail of the submissions, the head and
+// the tail of the completions, the first completion, and the array that
+// says which entry each slot of the submissions is. The kernel says where
+// they are at the setup; `open_ring` checks it says this.
+words: usize = 3072;
+words_size: usize = 12288;
+entries_size: usize = 16384;
+submit_head: u64 = 0;
+submit_tail: u64 = 1;
+complete_head: u64 = 2;
+complete_tail: u64 = 3;
+first_completion: u64 = 16;
+slots: u64 = 2064;
+
+// ---- The ring --------------------------------------------------------------
+// A Ring is copied as its numbers are: the descriptor and the addresses of
+// the two regions. Mapped(ring) is the right to use it, once: `close_ring`
+// takes it. A Queue is what the program counts of its two queues: the tail
+// of the submissions it wrote, how many of them the kernel has not taken,
+// and the head of the completions it read.
+
+pub Ring = type {
+    Ring(number: i32, rings: Ref(Array(u32, 3072)), entries: Ref(Array(Entry, 256))),
+};
+
+pub Mapped = tracked type (ring: Ring) {
+    Mapped(rings: Device(ring.rings), lent: Access(ring.rings, [.Uninit; 3072], 1/2), entries: Device(ring.entries), given: Access(ring.entries, [.Uninit; 256], 1/2)),
+};
+
+pub Queue = type { Queue(tail: u32, pending: u32, seen: u32) };
+
+// How many entries wait to go to the kernel.
+pub pending = function (queue: Queue) -> u32 { queue.pending };
+
+// The word of the parameters at `i`.
+param = function (params: Ref(Params), cells: 0 Params, access: Access(params, cells), full: Filled(cells), i: u64, inside: Lt(nat(i), 30))
+    -> (access, word: u32) {
+    (word = params[i])
+};
+
+// Whether the kernel laid the ring out as this file reads it: the counts of
+// entries, the features, and the offsets of the words it reads.
+laid_out = function (params: Ref(Params), cells: 0 Params, access: Access(params, cells), full: Filled(cells)) -> (access, laid: u64) {
+    sq = params[0];
+    cq = params[1];
+    features = params[5];
+    head = params[10];
+    tail = params[11];
+    array = params[16];
+    cq_head = params[20];
+    cq_tail = params[21];
+    cqes = params[25];
+    // Each word that differs from what this file reads leaves a bit.
+    off = xor(a = sq, b = room).result | xor(a = cq, b = completions).result
+        | xor(a = features & needed_features, b = needed_features).result
+        | head | xor(a = tail, b = 4).result | xor(a = array, b = 8256).result
+        | xor(a = cq_head, b = 8).result | xor(a = cq_tail, b = 12).result | xor(a = cqes, b = 64).result;
+    match off == 0 {
+        .Yes { (laid = 1) }
+        .No { (laid = 0) }
+    }
+};
+
+// A mapping that failed holds nothing.
+none_mapped = tracked function (T: 1 Type, n: Nat, number: u64, mapped: Mapping(T, n, number), is: Eq(number, map_failed)) {
+    match mapped {
+        .Failed { }
+        .Region(mapped = not) { match not(is) { } }
+    }
+};
+
+// The region of a mapping that did not fail.
+region_of = tracked function (T: 1 Type, n: Nat, number: u64, mapped: Mapping(T, n, number), failed: Not(Eq(number, map_failed)))
+    -> (at: 0 Ref(Array(T, n)), same: Eq(nat(number), nat(address(at))), exposed: memory.Exposed(at), lent: Access(at, [.Uninit; n], 1/2), device: Device(at)) {
+    match mapped {
+        .Failed(is = is) { match failed(is) { } }
+        .Region(mapped = mapped, at = at, same = same, exposed = exposed, lent = lent, device = device) { (at = at, same = same, exposed = exposed, lent = lent, device = device) }
+    }
+};
+
+open_linux = function (done: List(Event), host: Host(done))
+    -> (host: Host(append(_, done)), made: Option((ring: Ring, mapped: Mapped(ring), queue: Queue))) {
+    params: Params = [0; 30];
+    mut params[2] = setup_flags;
+    (result = made, still = kept) = setup(number = call_setup, entries = 256, params_at = address(at = params.ref), third = 0, fourth = 0, fifth = 0, sixth = 0, params = params.ref, at_params = .Refl);
+    filled = kept(_);
+    .No = made < 0 else { .Yes { (made = .None) } };
+    (to = descriptor) = convert_wrap(x = made, sign = .Signed, width = .W32);
+    (laid) = laid_out(params = params.ref, full = filled);
+    .Yes = laid == 1 else {
+        .No {
+            close(descriptor);
+            (made = .None)
+        }
+    };
+    (number = at_rings, mapped = rings) = map(address = 0, length = words_size, protection, flags = sharing, descriptor, offset = rings_offset, T = u32, n = 3072, sized = .Refl);
+    .No(refutation = rings_mapped) = at_rings == map_failed else {
+        .Yes(proof = failed) {
+            none_mapped(number = at_rings, mapped = rings, is = failed);
+            close(descriptor);
+            (made = .None)
+        }
+    };
+    (number = at_entries, mapped = entries) = map(address = 0, length = entries_size, protection, flags = sharing, descriptor, offset = entries_offset, T = Entry, n = 256, sized = .Refl);
+    (at = r, same = r_same, exposed = r_exposed, lent = r_lent, device = r_device) = region_of(number = at_rings, mapped = rings, failed = rings_mapped);
+    .No(refutation = entries_mapped) = at_entries == map_failed else {
+        .Yes(proof = failed) {
+            none_mapped(number = at_entries, mapped = entries, is = failed);
+            (back = r_at, access = r_back) = memory.from_exposed(a = at_rings, at = r, exposed = r_exposed, same = r_same, access = r_lent);
+            unmap(at = r_at, length = words_size, lent = r_back, device = r_device);
+            close(descriptor);
+            (made = .None)
+        }
+    };
+    (at = e, same = e_same, exposed = e_exposed, lent = e_lent, device = e_device) = region_of(number = at_entries, mapped = entries, failed = entries_mapped);
+    (back = r_at, access = r_back) = memory.from_exposed(a = at_rings, at = r, exposed = r_exposed, same = r_same, access = r_lent);
+    (back = e_at, access = e_back) = memory.from_exposed(a = at_entries, at = e, exposed = e_exposed, same = e_same, access = e_lent);
+    ring: Ring = .Ring(number = descriptor, rings = r_at, entries = e_at);
+    (made = .Some(value = (ring, queue = .Queue(tail = 0, pending = 0, seen = 0), mapped = .Mapped(rings = r_device, lent = r_back, entries = e_device, given = e_back))))
+};
+
+// A ring of 256 submissions and 512 completions, mapped, with nothing in it.
+// `.None` where the system has none: on macOS, on a kernel before 6.1, or
+// where a call fails.
+pub open_ring = function (done: List(Event), host: Host(done))
+    -> (host: Host(append(_, done)), made: Option((ring: Ring, mapped: Mapped(ring), queue: Queue))) {
+    match target {
+        .Arm64Apple { (made = .None) }
+        .X86_64Linux { open_linux() }
+    }
+};
+
+// Unmaps the ring and closes it. The kernel cancels what it still holds.
+pub close_ring = function (done: List(Event), host: Host(done), ring: Ring, mapped: Mapped(ring)) -> (host: Host(append(_, done))) {
+    .Mapped(rings = r_device, lent = r_lent, entries = e_device, given = e_lent) = mapped;
+    unmap(at = ring.rings, length = words_size, lent = r_lent, device = r_device);
+    unmap(at = ring.entries, length = entries_size, lent = e_lent, device = e_device);
+    close(descriptor = ring.number);
+};
+
+// The word at `i` of the region of the rings, loaded once.
+word = function (ring: Ring, mapped: Mapped(ring), i: u64, inside: Lt(nat(i), 3072)) -> (mapped, got: u32) {
+    .Mapped(rings = devices, lent = lent, entries = places, given = given) = mapped;
+    got = device.read(at = ring.rings[i].ref).got;
+    (got, mapped = .Mapped(lent = lent, entries = places, given = given))
+};
+
+// The word at `i` of the region of the rings, stored.
+put = function (ring: Ring, mapped: Mapped(ring), i: u64, inside: Lt(nat(i), 3072), value: u32) -> (mapped) {
+    .Mapped(rings = devices, lent = lent, entries = places, given = given) = mapped;
+    device.write(at = ring.rings[i].ref, value);
+    (mapped = .Mapped(lent = lent, entries = places, given = given))
+};
+
+// The entry at `slot` of the submissions, stored.
+put_entry = function (ring: Ring, mapped: Mapped(ring), slot: u64, inside: Lt(nat(slot), 256), value: Entry) -> (mapped) {
+    .Mapped(rings = devices, lent = lent, entries = places, given = given) = mapped;
+    device.write(at = ring.entries[slot].ref, value);
+    (mapped = .Mapped(rings = devices, lent = lent, given = given))
+};
+
+// ---- Submissions -----------------------------------------------------------
+
+// The operations of io_uring this file writes: `IORING_OP_NOP`,
+// `IORING_OP_POLL_ADD`, `IORING_OP_ASYNC_CANCEL`, `IORING_OP_READ` and
+// `IORING_OP_WRITE`.
+op_poll: u8 = 6;
+op_cancel: u8 = 14;
+op_read: u8 = 22;
+op_write: u8 = 23;
+
+// The bits of a poll: `POLLIN` and `POLLOUT`. A poll reports a hang-up and an
+// error too, whatever it asked.
+pub poll_in: u32 = 1;
+pub poll_out: u32 = 4;
+
+// An entry with nothing set but what is given.
+entry = function (opcode: u8, descriptor: i32, offset: u64, address: u64, length: u32, operation: u32, key: u64) -> Entry {
+    .Entry(opcode, flags = 0, priority = 0, descriptor, offset, address, length, operation, key, buffer = 0, personality = 0, splice = 0, address3 = 0, pad = 0)
+};
+
+// The most bytes one entry moves: the length of an entry is 32 bits.
+longest: usize = 4294967295;
+
+// The length of an entry over `size` bytes: all of them, or as many as an
+// entry holds.
+length_of = function (size: usize) -> u32 {
+    match size < longest {
+        .Yes {
+            (to) = convert_wrap(x = size, sign = .Unsigned, width = .W32);
+            to
+        }
+        .No { 4294967295 }
+    }
+};
+
+// A read of at most `size` bytes of `descriptor` into the buffer whose
+// number is `buffer`, at the file's own position (offset -1).
+pub read_entry = function (descriptor: i32, buffer: u64, size: usize, key: u64) -> Entry {
+    entry(opcode = op_read, descriptor, offset = 18446744073709551615, address = buffer, length = length_of(size), operation = 0, key)
+};
+
+// A write of the first `count` bytes of the buffer whose number is `buffer`.
+pub write_entry = function (descriptor: i32, buffer: u64, count: usize, key: u64) -> Entry {
+    entry(opcode = op_write, descriptor, offset = 18446744073709551615, address = buffer, length = length_of(size = count), operation = 0, key)
+};
+
+// A wait until `descriptor` is ready as `events` say, once.
+pub poll_entry = function (descriptor: i32, events: u32, key: u64) -> Entry {
+    entry(opcode = op_poll, descriptor, offset = 0, address = 0, length = 0, operation = events, key)
+};
+
+// The cancel of the entry whose key is `target`: its completion comes, with
+// `-ECANCELED`, or with its result where it ended first.
+pub cancel_entry = function (target: u64, key: u64) -> Entry {
+    entry(opcode = op_cancel, descriptor = -1, offset = 0, address = target, length = 0, operation = 0, key)
+};
+
+// ---- Waiting ---------------------------------------------------------------
+
+// The longest span of one wait, in seconds: the kernel adds it to its clock,
+// and a span past 2^31 seconds would overflow the sum. A wait to `never`
+// waits this long, and the loop that waits turns again after it.
+longest_wait: u64 = 2147483648;
+
+// The span from `start` to `until`, at most `longest_wait` seconds.
+span_to = function (start: Instant, until: Instant) -> Span {
+    left: u64 = match system.elapsed(earlier = start, later = until) {
+        .Some(value) { value }
+        .None { 0 }
+    };
+    whole = left / 1000000000;
+    seconds: u64 = match whole < longest_wait {
+        .Yes { whole }
+        .No { longest_wait }
+    };
+    (to = s) = convert_wrap(x = seconds, sign = .Signed, width = .W64);
+    (to = rest) = convert_wrap(x = left % 1000000000, sign = .Signed, width = .W64);
+    .Span(seconds = s, nanoseconds = rest)
+};
+
+// Hands the kernel every entry written since the last call, then waits until
+// `wait` completions are in the queue, or the monotonic clock reads `until`.
+// `wait` at 0 waits for nothing. A signal or the end of the span ends the
+// wait with no error: the caller looks at the queue either way.
+pub enter = function (
+    done: List(Event),
+    host: Host(done),
+    may: Blocking,
+    ring: Ring,
+    mapped: Mapped(ring),
+    queue: Queue,
+    wait: u32,
+    until: Instant,
+) -> (host: Host(append(_, done)), may, queue: Queue, result: Result(Unit, Error), mapped) {
+    start: Instant = match wait == 0 {
+        .Yes { until }
+        .No {
+            match system.now(clock = .Monotonic).result {
+                .Ok(value) { value }
+                .Error { until }
+            }
+        }
+    };
+    span: Span = span_to(start, until);
+    argument: Waiting = .Waiting(mask = 0, mask_size = 8, least = 0, span = address(at = span.ref));
+    (to = submitting) = convert_wrap(x = queue.pending, sign = .Unsigned, width = .W64);
+    (to = waiting) = convert_wrap(x = wait, sign = .Unsigned, width = .W64);
+    (to = number) = convert_wrap(x = ring.number, sign = .Unsigned, width = .W64);
+    (result = got) = enter_ring(
+        number = call_enter,
+        ring = number,
+        submit = submitting,
+        wait = waiting,
+        flags = enter_flags,
+        argument_at = address(at = argument.ref),
+        size = 24,
+        argument = argument.ref,
+        at_argument = .Refl,
+        span = span.ref,
+        points = .Refl,
+    );
+    match got < 0 {
+        .Yes {
+            (error) = system.last_os_error();
+            match error {
+                .Interrupted { (queue, result = .Ok(value = .Unit)) }
+                // `ETIME`, the span passed; `EBUSY`, the queue of
+                // completions is full and the kernel holds more: the caller
+                // reads it and calls again.
+                .Other(number) {
+                    .No = number == span_passed else { .Yes { (queue, result = .Ok(value = .Unit)) } };
+                    match number == busy {
+                        .Yes { (queue, result = .Ok(value = .Unit)) }
+                        .No { (queue, result = .Error(reason = error)) }
+                    }
+                }
+                _ { (queue, result = .Error(reason = error)) }
+            }
+        }
+        .No {
+            // The kernel took `got` entries, at most those that waited.
+            (to = taken) = convert_wrap(x = got, sign = .Unsigned, width = .W32);
+            left: u32 = match taken < queue.pending {
+                .Yes { queue.pending - taken }
+                .No { 0 }
+            };
+            (queue = .Queue(tail = queue.tail, pending = left, seen = queue.seen), result = .Ok(value = .Unit))
+        }
+    }
+};
+
+// The entries waiting handed to the kernel where `waiting` fill the queue.
+make_room = function (done: List(Event), host: Host(done), may: Blocking, ring: Ring, mapped: Mapped(ring), queue: Queue, waiting: u32)
+    -> (host: Host(append(_, done)), may, queue: Queue, result: Result(Unit, Error), mapped) {
+    match waiting < room {
+        .Yes { (queue, result = .Ok(value = .Unit)) }
+        .No { enter(ring, queue, wait = 0, until = 0, mapped = mapped) }
+    }
+};
+
+// Writes `entry` at the tail of the submissions, for the next `enter`. Where
+// the queue is full, the entries waiting go to the kernel first, with no
+// wait; where it is full still, the entry is not written, and the error is
+// given.
+pub submit = function (
+    done: List(Event),
+    host: Host(done),
+    may: Blocking,
+    ring: Ring,
+    mapped: Mapped(ring),
+    queue: Queue,
+    entry: Entry,
+) -> (host: Host(append(_, done)), may, queue: Queue, result: Result(Unit, Error), mapped) {
+    (got = taken, mapped = looked) = word(ring, i = submit_head, mapped = mapped);
+    (diff = waiting) = sub_wrap(a = queue.tail, b = taken);
+    (queue = room_made, result = flushed, mapped = flushed_mapped) = make_room(ring, queue, waiting, mapped = looked);
+    .Ok = flushed else { .Error(reason) { (queue = room_made, result = .Error(reason), mapped = flushed_mapped) } };
+    (got = taken_after, mapped = again) = word(ring, i = submit_head, mapped = flushed_mapped);
+    (diff = still) = sub_wrap(a = room_made.tail, b = taken_after);
+    .Yes = still < room else { .No { (queue = room_made, result = .Error(reason = .Other(number = busy)), mapped = again) } };
+    (to = tail) = convert_wrap(x = room_made.tail, sign = .Unsigned, width = .W64);
+    slot = tail % 256;
+    (mapped = written) = put_entry(ring, slot, value = entry, mapped = again);
+    (to = numbered) = convert_wrap(x = slot, sign = .Unsigned, width = .W32);
+    (mapped = slotted) = put(ring, i = slots + slot, value = numbered, mapped = written);
+    (sum = next) = add_wrap(a = room_made.tail, b = 1);
+    (mapped = told) = put(ring, i = submit_tail, value = next, mapped = slotted);
+    (
+        queue = .Queue(tail = next, pending = add_wrap(a = room_made.pending, b = 1).sum, seen = room_made.seen),
+        result = .Ok(value = .Unit),
+        mapped = told,
+    )
+};
+
+// ---- Completions -----------------------------------------------------------
+
+// A completion: the key of its entry and the result of the work, a count or
+// a number of the system below zero (`-errno`).
+pub Completion = type { pub Completion(key: u64, result: i32) };
+
+// The next completion of the queue, taken off it, or `.None` where there is
+// none. It makes no call.
+pub reap = function (ring: Ring, mapped: Mapped(ring), queue: Queue) -> (queue: Queue, got: Option(Completion), mapped) {
+    (got = posted, mapped = looked) = word(ring, i = complete_tail, mapped = mapped);
+    .No = posted == queue.seen else { .Yes { (queue, got = .None, mapped = looked) } };
+    (to = seen) = convert_wrap(x = queue.seen, sign = .Unsigned, width = .W64);
+    at = first_completion + seen % 512 * 4;
+    (got = low, mapped = m1) = word(ring, i = at, mapped = looked);
+    (got = high, mapped = m2) = word(ring, i = at + 1, mapped = m1);
+    (got = result, mapped = m3) = word(ring, i = at + 2, mapped = m2);
+    (sum = next) = add_wrap(a = queue.seen, b = 1);
+    (mapped = m4) = put(ring, i = complete_head, value = next, mapped = m3);
+    (to = wide_low) = convert_wrap(x = low, sign = .Unsigned, width = .W64);
+    (to = wide_high) = convert_wrap(x = high, sign = .Unsigned, width = .W64);
+    (to = signed) = convert_wrap(x = result, sign = .Signed, width = .W32);
+    (
+        queue = .Queue(tail = queue.tail, pending = queue.pending, seen = next),
+        got = .Some(value = .Completion(key = wide_high << 32 | wide_low, result = signed)),
+        mapped = m4,
+    )
+};
+
+// Whether the queue of completions holds one the program has not read. It
+// makes no call.
+pub posted = function (ring: Ring, mapped: Mapped(ring), queue: Queue) -> (any: u64, mapped) {
+    (got = tail, mapped = looked) = word(ring, i = complete_tail, mapped = mapped);
+    match tail == queue.seen {
+        .Yes { (any = 0, mapped = looked) }
+        .No { (any = 1, mapped = looked) }
+    }
+};
+
+// The error of a result below zero.
+pub error_of_result = function (result: i32) -> Error {
+    (diff = number) = sub_wrap(a = 0, b = result);
+    error_of(number)
+};

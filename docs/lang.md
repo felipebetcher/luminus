@@ -10626,7 +10626,8 @@ yields.
 driver keeps the task by a key it gives the system, `data` of an epoll
 event, `udata` of a kqueue event, `user_data` of an io_uring entry: the
 address of the task's cell, or on `evented` the number of the descriptor,
-whose registration names the tasks parked on it. When the answer comes, the driver loads the code address
+whose registration names the tasks parked on it, and on `ring` the task's
+seat. When the answer comes, the driver loads the code address
 from the header and calls it with the reply. Only the driver wakes its
 tasks. The one wake whose sender does not know the waiter's driver is the
 ring of a bell, a C protocol of a fixed layout (below).
@@ -10983,15 +10984,31 @@ request already parked is woken by `.Cancel`, which sets the bit and wakes
 the task at its key, or by `.CancelAll`, which wakes every stopped task
 parked, and ends `.Cancelled`.
 
-**`ring`.** `ring` of `ring.lus` runs every task on one thread over
-io_uring, Linux only, through `uring.lus`, which reaches the kernel with
-`syscall` and `mmap`, with no C library. Each request is a submission whose
-`user_data` is the cell's address, and one `io_uring_enter` submits a turn
-and waits. Deadlines are the same heap as in `evented`. A stop submits an
-`ASYNC_CANCEL` for the request, and the reply is built from the request's
-own completion: `-ECANCELED`, or its result where the work finished first.
-The buffer stays in the task's frame, and the task stays parked, so the
-kernel writes memory no other code reaches until the completion.
+**`ring`.** `ring` of `ring.lus` runs the root and every task spawned
+while it runs on one thread over io_uring, Linux only, through
+`uring.lus`, which reaches the kernel with `syscall` and `mmap`, with no C
+library. Its `open` gives `.None` on macOS and on a kernel before 6.1. Its
+`Loop` holds the ring, the counts of its two queues and the right to its
+regions. Its seats, their tables and its deadlines are those of `evented`,
+with no registration. A read and a write are each an entry of the ring, and
+a `.Ready` a poll of the descriptor; the key of an entry is who asks, `1`
+for the root and the seat and `2` for a spawned task. An accept and a
+connect make their call first, as on `evented`, and where it would block
+wait for readiness by a poll, then call again, so the connection is made by
+the call of `system.lus`. A request in the kernel keeps its tokens, the
+`Access` of its buffer included, and only its own completion answers it.
+A stop or a deadline of it writes an entry that cancels it by its key; its
+completion then answers it, with `-ECANCELED` as `.Cancelled` or
+`.TimedOut`, a read as stopped with its buffer as the kernel left it, or
+with the result that came first: the bytes that came, the count written.
+The completion of the cancel is read and dropped. A sleep, a yield and a
+deadline of a request the loop answers itself write no entry. The entries a
+turn writes go to the kernel in one `io_uring_enter`, which waits until a
+completion comes or the nearest deadline only where no task can run and no
+completion is there; a turn with nothing to hand over and nothing to wait
+for makes no call. The kernel posts a completion, and writes the buffer of
+a read, only inside that call. A `.Notify` waits on the bell with the
+thread's `Blocking`, as on `evented`.
 
 **The trace of a task.** A task has a `Host` of its own (section 4.2):
 `prepare` forks it from the spawner's, and `block_on` from its caller's;
@@ -11611,7 +11628,7 @@ the compiler's.
 | `evented.lus` | the driver `evented`, which runs the tasks of one thread over epoll or kqueue, through `poller.lus` (section 4.11) |
 | `poller.lus` | epoll and kqueue over their C functions, chosen by `match target`: `Poller`, `Polls`, `open_poller`, `close_poller`, `Interest`, `.Readable`, `.Writable` or `.Both`, `Event`, `blank`, `add`, `modify`, `remove`, `wait`, `Caught`, `Happened` with its bits `readable`, `writable`, `hung_up`, `failed` and `happened`; the doorbell that wakes a loop, an eventfd or a user event of kqueue, `Doorbell`, `Rings`, `Clears`, `open_doorbell`, `ring_doorbell`, `clear_doorbell`, `close_doorbell` (section 4.11) |
 | `ring.lus` | the driver `ring`, which runs the tasks of one thread over io_uring, through `uring.lus`, Linux only (section 4.11) |
-| `uring.lus` | io_uring through `syscall` and `mmap`: the setup, the three regions, `enter` and `register` (section 4.11) |
+| `uring.lus` | io_uring through `syscall` and `mmap`, Linux only, chosen by `match target`: `Ring`, `Mapped`, `Queue`, `pending`, `room`, `open_ring`, `close_ring`; `Entry`, `read_entry`, `write_entry`, `poll_entry` with `poll_in` and `poll_out`, `cancel_entry`, `submit`; `enter`; `Completion`, `reap`, `posted`, `error_of_result`; `landed`, what the kernel stored into the buffer of a read (section 4.11) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
