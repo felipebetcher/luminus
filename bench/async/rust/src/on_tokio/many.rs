@@ -3,8 +3,8 @@
 
 use std::collections::VecDeque;
 
+use crate::Runtime;
 use bench_async::{bench_sizes, check, tokio_sizes};
-use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
 const N: u64 = 1_000_000;

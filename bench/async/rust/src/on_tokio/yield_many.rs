@@ -1,7 +1,7 @@
 //! yield_many: 64 tasks, each yields 10,000 times.
 
+use crate::Runtime;
 use bench_async::{bench_sizes, check, tokio_sizes};
-use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
 const TASKS: usize = 64;

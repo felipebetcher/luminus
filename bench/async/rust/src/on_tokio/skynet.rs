@@ -2,8 +2,8 @@
 //! `block_on`; a node spawns 10 leaves, leaf (r, i) returns r*10+i, and
 //! awaits them in order.
 
+use crate::Runtime;
 use bench_async::{bench_sizes, check, tokio_sizes};
-use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
 const NODES: u64 = 100_000;

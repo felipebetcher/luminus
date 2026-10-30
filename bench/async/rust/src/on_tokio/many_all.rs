@@ -1,8 +1,8 @@
 //! many_all: 1,000,000 tasks that yield once and return their index, all
 //! spawned before any is joined.
 
+use crate::Runtime;
 use bench_async::{bench_sizes, check, tokio_sizes};
-use tokio::runtime::Runtime;
 
 const N: u64 = 1_000_000;
 

@@ -1,8 +1,8 @@
 //! prodcons: a spawned producer sends 0..999999 over an mpsc channel of
 //! capacity 64; the root task consumes and sums.
 
+use crate::Runtime;
 use bench_async::{bench_sizes, check, tokio_sizes};
-use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
 const N: u64 = 1_000_000;

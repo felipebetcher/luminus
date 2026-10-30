@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
+use crate::Runtime;
 use bench_async::{bench_sizes, check, tokio_sizes};
-use tokio::runtime::Runtime;
 use tokio::time::Instant;
 
 const N: u64 = 100_000;

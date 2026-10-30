@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
+use crate::Runtime;
 use bench_async::{bench_sizes, check, tokio_sizes};
-use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 
 const ROUNDS: u64 = 100_000;

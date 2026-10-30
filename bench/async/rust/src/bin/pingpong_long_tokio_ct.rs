@@ -1,3 +1,5 @@
+use tokio::runtime::Runtime;
+
 #[path = "../on_tokio/pingpong_long.rs"]
 mod prog;
 

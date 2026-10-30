@@ -2,8 +2,8 @@
 //! own `block_on`; a round spawns a partner holding a oneshot receiver,
 //! sends on it, then joins the partner, which returns 1.
 
+use crate::Runtime;
 use bench_async::{bench_sizes, check, tokio_sizes};
-use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
 
 const ROUNDS: u64 = 100_000;
