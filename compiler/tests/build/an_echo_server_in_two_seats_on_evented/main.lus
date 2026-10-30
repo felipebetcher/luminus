@@ -1,9 +1,9 @@
 // An echo server on the loopback, on `evented`, with a handler per
 // connection in a group of two seats. Where both seats are taken, the server
 // joins a handler first, closes its connection and frees its seat (lang.md
-// 4.11). A handler reads a line into a buffer of its own and writes it back
-// from the same buffer: a read request, then a write request, and the
-// access the read gives back is the one the write takes.
+// 4.11). A handler is an async function that awaits `read_line` into a
+// buffer of its own and then `write_all` from the same buffer: the access
+// the read gives back is the one the write takes.
 //
 // The client is `main`, around the server's task. It connects four sockets
 // and sends a line on three of them before it runs the server; the
@@ -15,12 +15,14 @@
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Alloc) = std.memory;
-(TaskCell, GroupCell, Group, Request) = std.driver;
+(TaskCell, GroupCell, Group) = std.driver;
+(join_next) = std.group;
 (evented) = std.evented;
 (Descriptor, Open, Endpoint, Instant, Duration, never, loopback) = std.system;
 memory = std.memory;
 driver = std.driver;
 system = std.system;
+io = std.io;
 
 // How long the server accepts.
 brief: Duration = 200000000;
@@ -50,33 +52,18 @@ zero = function (room: Ref(Array(u8, 16)), access: Access(room, .Uninit))
     (cells = [0; 16], access = zeroed)
 };
 
-// The count of the bytes a read gave, and that they fit the buffer.
-counted = function (k: usize, fresh: List(u8), long: Eq(length(fresh), nat(k)), fits: Le(length(fresh), 16))
-    -> (count: usize, below: Le(nat(count), 16)) {
-    (count = k)
-};
-
-// The token of a socket, at the descriptor its caller names: a reply gives
-// it at the reply's own fields, and the next request asks it at `file`.
-keep = function (file: Descriptor, open: Open(file, .NonBlocking)) -> (open: Open(file, .NonBlocking)) { (open) };
-
-// The buffer at a content of its own name, which a request can name.
-hold = function (room: Ref(Array(u8, 16)), content: 0 Array(u8, 16), full: Filled(content), access: Access(room, content))
-    -> (now: 0 Array(u8, 16), filled: Filled(now), access: Access(room, now)) {
-    (now = content, access = access)
-};
-
 // Gives an empty buffer back to the heap.
 let_go = function (done: List(Event), host: Host(done), room: Ref(Array(u8, 16)), heap: memory.Heap, access: Access(room, .Uninit), owned: Alloc(room)) -> (host: Host(done)) {
     (state = left) = memory.free(at = room, state = heap, access = access, alloc = owned);
     close_heap(heap = left);
 };
 
-// Echoes a line on a connection, with a buffer of its own on the heap: one
-// read into the buffer, then one write of what came from the same buffer.
-// The read gives the access back at the bytes that came, and the write
-// takes it there. It gives 1 where the bytes went back whole, 0 where the
-// read or the write stopped, and the connection back.
+// Echoes a line on a connection, with a buffer of its own on the heap: it
+// awaits `read_line` into the buffer, then `write_all` of what came from the
+// same buffer. Each child's result is at the arguments the handler passed,
+// so the access the read gives back is the one the write takes. It gives 1
+// where the line came and went back whole, 0 where the read or the write
+// stopped or failed, and the connection back.
 handle = async function (conn: Socket) -> (echoed: u64, conn: Socket) {
     .Socket(file, open = given) = conn;
     (heap = mine) = open_heap();
@@ -88,55 +75,27 @@ handle = async function (conn: Socket) -> (echoed: u64, conn: Socket) {
         }
     };
     (cells = blank, full = filled, access = zeroed) = zero(room, access = empty);
-    asked: Request = .Request(
-        op = .Read(file, buffer = room, size = 16, waits = .NonBlocking, open = given, free = .Unit, n = 16, before = blank, access = zeroed, whole = .Refl, full = filled),
-        bound = driver.no_bound,
-    );
-    reply = asked.await;
-    .Read(result = came, fresh = fresh, open = c1, within = fits, after = heard, access = got, still = full) = reply else {
-        .ReadStopped(open = c1, access = got) {
-            (access = gone) = memory.forget(at = room, access = got);
-            (open = closing) = keep(file, open = c1);
-            let_go(room, heap = after_alloc, access = gone, owned = owned);
-            (echoed = 0, conn = .Socket(file, open = closing))
-        }
-    };
-    (open = usable) = keep(file, open = c1);
-    (now = line, filled = whole, access = holding) = hold(room, content = heard, full = full, access = got);
-    .Ok(value = .Came(count = got_count, long = long)) = came else {
-        .Error {
-            (access = gone) = memory.forget(at = room, access = holding);
-            let_go(room, heap = after_alloc, access = gone, owned = owned);
-            (echoed = 0, conn = .Socket(file, open = usable))
-        }
-    };
-    (count = k, below = under) = counted(k = got_count, fresh = fresh, long = long, fits = fits);
-    .Yes = 0 < k else {
-        .No {
-            (access = gone) = memory.forget(at = room, access = holding);
-            let_go(room, heap = after_alloc, access = gone, owned = owned);
-            (echoed = 0, conn = .Socket(file, open = usable))
-        }
-    };
-    told: Request = .Request(
-        op = .Write(file, buffer = room, count = k, waits = .NonBlocking, open = usable, free = .Unit, n = 16, cells = line, access = holding, within = under, full = whole),
-        bound = driver.no_bound,
-    );
-    answer = told.await;
-    .Write(result = went, open = c2, access = back) = answer;
-    (open = done_with) = keep(file, open = c2);
-    (access = gone) = memory.forget(at = room, access = back);
+    (filled = long, result = line, below = under, after = heard, full = got_full, open = read_open, access = read_access) =
+        io.read_line(file, size = 16, buffer = room, held = 0, delimiter = 10, bound = driver.no_bound, before = blank, full = filled, open = given, access = zeroed).await;
+    (sent, result = went, open = wrote_open, access = wrote_access) =
+        io.write_all(file, size = 16, buffer = room, count = long, bound = driver.no_bound, cells = heard, full = got_full, within = under, open = read_open, access = read_access).await;
+    (access = gone) = memory.forget(at = room, access = wrote_access);
     let_go(room, heap = after_alloc, access = gone, owned = owned);
-    all_went: u64 = match went {
-        .Ok(value = wrote) {
-            match wrote.written == k {
-                .Yes { 1 }
-                .No { 0 }
+    all_went: u64 = match line {
+        .Ok {
+            match went {
+                .Ok {
+                    match sent == long {
+                        .Yes { 1 }
+                        .No { 0 }
+                    }
+                }
+                .Error { 0 }
             }
         }
         .Error { 0 }
     };
-    (echoed = all_went, conn = .Socket(file, open = done_with))
+    (echoed = all_went, conn = .Socket(file, open = wrote_open))
 };
 
 // A group whose members the loop does not name.
@@ -259,8 +218,8 @@ serve = async function (
                     // No live member has ended yet: the turn waits until one
                     // does, and looks again.
                     .NotYet(group = waiting) {
-                        .JoinNext = driver.join_next(head = gc.head.ref, bound = driver.forever).await;
-                        self(stopping, live, echoed, closed, held = .Held(seated = seated, group = waiting))
+                        (group = looked) = join_next(gc, bound = driver.forever, group = waiting).await;
+                        self(stopping, live, echoed, closed, held = .Held(seated = seated, group = looked))
                     }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
                         .Join(held = joined) = driver.join(task, bound = driver.forever).await;
