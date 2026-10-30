@@ -4,12 +4,14 @@
 //! `apply(spin)` hands `spin` to someone who calls it.
 //!
 //! This pass raises nothing. LUS5003 is raised by usage, which calls
-//! [`term_may_not_end`] on every erased position and on the value of a `Let`;
-//! erasure reads the table. Both are other passes.
+//! [`erased_may_not_end_at`] on every erased position and on the value of a
+//! `Let`; erasure reads the table. Both are other passes.
 //!
-//! Nothing here evaluates: it reads the terms as they are written. That is
-//! what the rule says, and it is why a mention under a binder, inside a type
-//! or in an argument no caller ever passes counts like any other.
+//! Nothing here evaluates but [`fill_code_only`], which reads the declared
+//! type of each field of a constructor once: the walks read the terms as they
+//! are written. That is what the rule says, and it is why a mention under a
+//! binder, inside a type or in an argument no caller ever passes counts like
+//! any other.
 //!
 //! A name given as a field of a constructor or a tuple is held there and
 //! runs nothing, as an instance of a trait holds the names of its functions.
@@ -17,27 +19,53 @@
 //! record may stand as an argument of a type former, and be the base of a
 //! projection of a field that ends; a projection of the field that may not end
 //! is a mention of that definition, and so is the record anywhere else, where
-//! what takes it may project it (`lang.md` 2.8).
+//! what takes it may project it (`lang.md` 2.8). A field of a constructor
+//! declared of a function type that takes or gives a value used once is
+//! called only where code runs (rule 6 of `lang.md` 1.3), so in an erased
+//! position a record is read as if that field held nothing. The table still
+//! counts it: what mentions the record may run it where code runs.
 
 use crate::children::{children, running_parts};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::{GlobalId, Origin, TermId};
+use crate::eval::{Cx, eval_at, force_at};
+use crate::ids::{CtorId, GlobalId, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::{Term, Unfold};
+use crate::term::{PiClass, Term, Unfold};
+use crate::value::{Env, Value};
 
+use super::action::acts_by_type;
+use super::erased::runs_by_type;
 use super::{CheckInfo, close_over_group};
+
+/// Which fields of a record a walk counts, where a field holds a definition
+/// that may not end.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Fields {
+    /// Every field: what mentions the record may run any of them where code
+    /// runs, so the table counts each.
+    All,
+    /// The fields code that has to end may call: in an erased position, and
+    /// in a `const`, a field only code that runs calls holds nothing.
+    Ending,
+}
 
 /// Fills `may_not_end` for one group of globals: a strongly connected
 /// component of "the body of `a` mentions `b`", in definition order. The
 /// groups are run callees first, so a mention outside the group is read from
 /// the table as it stands.
 ///
+/// A member that runs, by its type, counts every field of a record it
+/// mentions: it may run any. One that is erased or tracked by its type runs
+/// nothing, so it counts only the fields code that has to end may call, as
+/// an erased position does ([`erased_may_not_end_at`]).
+///
 /// # Cost
 ///
-/// Hands the members with a body to [`close_over_group`], which runs rounds
-/// until a round raises nothing. A round calls [`term_may_not_end`] once on
-/// the body of each member not yet marked, so it walks those bodies whole.
+/// Reads the type of each member with a body once, for its kind. Hands the
+/// members with a body to [`close_over_group`], which runs rounds until a
+/// round raises nothing. A round walks the body of each member not yet
+/// marked whole, as [`term_may_not_end`] does.
 /// A member that is marked is skipped. Each round but the last marks at
 /// least one member, so the walks are at most the size of the bodies of the
 /// group times the number of its members; a group of one is walked once, and
@@ -56,12 +84,8 @@ use super::{CheckInfo, close_over_group};
 /// # Called by
 ///
 /// `lus_elab::passes::one_group`.
-pub fn fill_may_not_end(
-    store: &TermStore,
-    signature: &Signature,
-    group: &[GlobalId],
-    info: &mut CheckInfo,
-) -> Result<(), CoreError> {
+pub fn fill_may_not_end(cx: &Cx, group: &[GlobalId], info: &mut CheckInfo) -> Result<(), CoreError> {
+    let (store, signature) = (cx.store(), cx.signature());
     // The members with a body. An `extern` and an `axiom` have none, and
     // neither has a forward declaration whose definition has not come yet:
     // nothing is there to hold a loop or a mention, so the least table says
@@ -69,7 +93,14 @@ pub fn fill_may_not_end(
     let mut bodies = Vec::with_capacity(group.len());
     for &id in group {
         let decl = signature.global(id).ok_or(CoreError::BadId)?;
-        bodies.extend(decl.body.map(|body| (id, body)));
+        let (ty, body) = (decl.ty, decl.body);
+        if let Some(body) = body {
+            let fields = match runs_by_type(cx, ty)? {
+                true => Fields::All,
+                false => Fields::Ending,
+            };
+            bodies.push((id, body, fields));
+        }
         // The table is the least one, so a member of the group starts at no
         // and only the walk below can raise it.
         set(info, id, false);
@@ -80,13 +111,13 @@ pub fn fill_may_not_end(
         |info, at| {
             bodies
                 .get(at)
-                .is_none_or(|&(id, _)| global_may_not_end(info, id))
+                .is_none_or(|&(id, _, _)| global_may_not_end(info, id))
         },
         |info, at| {
-            let Some(&(id, body)) = bodies.get(at) else {
+            let Some(&(id, body, fields)) = bodies.get(at) else {
                 return Ok(false);
             };
-            let raised = term_may_not_end(store, signature, info, body)?.is_some();
+            let raised = walk(store, signature, info, body, 0, fields)?.is_some();
             if raised {
                 set(info, id, true);
             }
@@ -131,7 +162,8 @@ pub fn global_may_not_end(info: &CheckInfo, id: GlobalId) -> bool {
 ///
 /// # Called by
 ///
-/// [`fill_may_not_end`].
+/// The tests of this pass, `lus_core::tests::ends` and
+/// `lus_core::tests::decided`.
 pub fn term_may_not_end(
     store: &TermStore,
     signature: &Signature,
@@ -162,6 +194,36 @@ pub fn term_may_not_end(
 ///
 /// Never evaluates and never writes to the store or the table.
 ///
+/// A record that holds what may not end counts in any field: what mentions it
+/// may run the field where code runs, so it counts for the table.
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::check_ending` checks this again: the reasons a body
+/// gives its entry of the table (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// [`term_may_not_end`].
+pub fn term_may_not_end_at(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    term: TermId,
+    rec: u32,
+) -> Result<Option<Origin>, CoreError> {
+    walk(store, signature, info, term, rec, Fields::All)
+}
+
+/// The same walk for a term in an erased position or in a `const`, where
+/// a record stands whose fields that may not end are all called only where
+/// code runs (`lang.md` 2.8): what takes it there never runs them.
+///
+/// # Cost
+///
+/// That of [`term_may_not_end_at`], with one read of the table of fields
+/// called only where code runs for each field of a record it asks about.
+///
 /// # Mirrors
 ///
 /// `lus_kernel::ending::mention_in` checks this again: a mention of what may
@@ -173,13 +235,24 @@ pub fn term_may_not_end(
 ///
 /// # Called by
 ///
-/// [`term_may_not_end`], `crate::check::usage::Walk::position_at`.
-pub fn term_may_not_end_at(
+/// `crate::check::usage::Walk::position_at`.
+pub fn erased_may_not_end_at(
     store: &TermStore,
     signature: &Signature,
     info: &CheckInfo,
     term: TermId,
     rec: u32,
+) -> Result<Option<Origin>, CoreError> {
+    walk(store, signature, info, term, rec, Fields::Ending)
+}
+
+fn walk(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    term: TermId,
+    rec: u32,
+    fields: Fields,
 ) -> Result<Option<Origin>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
@@ -189,6 +262,7 @@ pub fn term_may_not_end_at(
     if may_not_end_here(store, info, node)? {
         return Ok(Some(origin_of(store, term)?));
     }
+    let holds = |id| holds_at(store, signature, info, id, fields, 0);
     match node {
         // A field that is the name of a definition is held, and runs nothing.
         Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
@@ -196,21 +270,21 @@ pub fn term_may_not_end_at(
                 if matches!(store.term(arg), Some(Term::Global(_))) {
                     continue;
                 }
-                if let Some(origin) = term_may_not_end_at(store, signature, info, arg, next)? {
+                if let Some(origin) = walk(store, signature, info, arg, next, fields)? {
                     return Ok(Some(origin));
                 }
             }
             return Ok(None);
         }
-        Term::Tuple(ty, fields) => {
-            if let Some(origin) = term_may_not_end_at(store, signature, info, ty, next)? {
+        Term::Tuple(ty, items) => {
+            if let Some(origin) = walk(store, signature, info, ty, next, fields)? {
                 return Ok(Some(origin));
             }
-            for &field in store.terms(fields) {
-                if matches!(store.term(field), Some(Term::Global(_))) {
+            for &item in store.terms(items) {
+                if matches!(store.term(item), Some(Term::Global(_))) {
                     continue;
                 }
-                if let Some(origin) = term_may_not_end_at(store, signature, info, field, next)? {
+                if let Some(origin) = walk(store, signature, info, item, next, fields)? {
                     return Ok(Some(origin));
                 }
             }
@@ -221,11 +295,11 @@ pub fn term_may_not_end_at(
         Term::App(head, args) if forms_a_type(store, signature, head) => {
             for &arg in store.terms(args) {
                 if let Some(Term::Global(id)) = store.term(arg)
-                    && holds_may_not_end(store, signature, info, id)
+                    && holds(id)
                 {
                     continue;
                 }
-                if let Some(origin) = term_may_not_end_at(store, signature, info, arg, next)? {
+                if let Some(origin) = walk(store, signature, info, arg, next, fields)? {
                     return Ok(Some(origin));
                 }
             }
@@ -237,8 +311,7 @@ pub fn term_may_not_end_at(
         Term::Proj(base, field, _) => {
             if let Some(held) = held_field(store, signature, base, field) {
                 if let Some(Term::Global(id)) = store.term(held)
-                    && (global_may_not_end(info, id)
-                        || holds_may_not_end(store, signature, info, id))
+                    && (global_may_not_end(info, id) || holds(id))
                 {
                     return Ok(Some(origin_of(store, term)?));
                 }
@@ -246,7 +319,7 @@ pub fn term_may_not_end_at(
             }
         }
         // Anywhere else what takes the record may project it.
-        Term::Global(id) if holds_may_not_end(store, signature, info, id) => {
+        Term::Global(id) if holds(id) => {
             return Ok(Some(origin_of(store, term)?));
         }
         _ => {}
@@ -258,7 +331,7 @@ pub fn term_may_not_end_at(
         if child.default {
             continue;
         }
-        if let Some(origin) = term_may_not_end_at(store, signature, info, child.term, next)? {
+        if let Some(origin) = walk(store, signature, info, child.term, next, fields)? {
             return Ok(Some(origin));
         }
     }
@@ -388,14 +461,14 @@ pub fn held_field(
 ///
 /// # Called by
 ///
-/// [`term_may_not_end_at`], `crate::check::usage::Walk::app`.
+/// `crate::check::usage::Walk::app`.
 pub fn holds_may_not_end(
     store: &TermStore,
     signature: &Signature,
     info: &CheckInfo,
     id: GlobalId,
 ) -> bool {
-    holds_at(store, signature, info, id, 0)
+    holds_at(store, signature, info, id, Fields::All, 0)
 }
 
 fn holds_at(
@@ -403,6 +476,7 @@ fn holds_at(
     signature: &Signature,
     info: &CheckInfo,
     id: GlobalId,
+    counted: Fields,
     rec: u32,
 ) -> bool {
     if rec >= MAX_HELD {
@@ -412,7 +486,9 @@ fn holds_at(
         return false;
     };
     for _ in 0..MAX_HELD {
-        let fields: &[TermId] = match store.term(at) {
+        // The terms the record holds, and the constructor whose fields they
+        // are after its parameters, where it is one.
+        let (held, ctor): (&[TermId], _) = match store.term(at) {
             Some(Term::Global(other)) => match signature.global(other).and_then(|decl| decl.body) {
                 Some(body) => {
                     at = body;
@@ -420,21 +496,127 @@ fn holds_at(
                 }
                 None => return false,
             },
-            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => {
-                store.terms(args)
-            }
-            Some(Term::Tuple(_, fields)) => store.terms(fields),
+            Some(Term::App(head, args)) => match store.term(head) {
+                Some(Term::Ctor(ctor)) => (store.terms(args), Some(ctor)),
+                _ => return false,
+            },
+            Some(Term::Tuple(_, fields)) => (store.terms(fields), None),
             _ => return false,
         };
-        return fields.iter().any(|&field| match store.term(field) {
-            Some(Term::Global(held)) => {
-                global_may_not_end(info, held)
-                    || holds_at(store, signature, info, held, rec.saturating_add(1))
+        let params = ctor
+            .and_then(|ctor| signature.ctor(ctor))
+            .and_then(|decl| signature.type_con(decl.type_con))
+            .map_or(0, |owner| store.telescope_len(owner.params) as usize);
+        return held.iter().enumerate().any(|(place, &term)| {
+            let skipped = counted == Fields::Ending
+                && ctor.is_some_and(|ctor| {
+                    place
+                        .checked_sub(params)
+                        .is_some_and(|field| code_only(info, ctor, field))
+                });
+            match store.term(term) {
+                Some(Term::Global(other)) if !skipped => {
+                    global_may_not_end(info, other)
+                        || holds_at(store, signature, info, other, counted, rec.saturating_add(1))
+                }
+                _ => false,
             }
-            _ => false,
         });
     }
     false
+}
+
+/// Whether the field at `field` of the constructor is called only where code
+/// runs, as the table has it. A constructor or a field the table does not
+/// reach is a no.
+fn code_only(info: &CheckInfo, ctor: CtorId, field: usize) -> bool {
+    info.code_only
+        .get(ctor.index() as usize)
+        .and_then(|fields| fields.get(field))
+        .copied()
+        .unwrap_or(false)
+}
+
+/// Fills [`CheckInfo::code_only`] for the constructors of the type formers of
+/// one group: a field is called only where code runs when its declared type,
+/// under the parameters of its type and the fields before it, is a function
+/// type that runs and takes or gives a value used once (rule 6 of `lang.md`
+/// 1.3). The type as declared is the one any code that holds a value of the
+/// type reads the field at, whatever the parameters are: a field of type `T`
+/// at a parameter `T` is no such field, though a record at
+/// `T = function (t: Tok) -> ...` holds a function that takes a token.
+///
+/// # Cost
+///
+/// For each constructor, one evaluation of the type of each parameter and
+/// each field, and one [`acts_by_type`] of each field of a function type that
+/// runs, which opens its binders until the first used once.
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::check_code_only` checks each entry that says yes
+/// (`lang.md` 2.8, rule 6 of 1.3).
+///
+/// # Called by
+///
+/// `lus_elab::passes::types_of`.
+pub fn fill_code_only(
+    cx: &Cx,
+    group: &[TypeConId],
+    info: &mut CheckInfo,
+) -> Result<(), CoreError> {
+    for &id in group {
+        let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+        let (params, ctors) = (decl.params, decl.ctors.clone());
+        let mut types = Vec::new();
+        let env = open_types(cx, params, Env::empty(), &mut types)?;
+        for ctor in ctors {
+            let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+            let mut inner = types.clone();
+            open_types(cx, fields, env.clone(), &mut inner)?;
+            let lookup = |level: Lvl| inner.get(level.0 as usize).cloned();
+            let mut answers = Vec::with_capacity(inner.len().saturating_sub(types.len()));
+            for (place, ty) in inner.iter().enumerate().skip(types.len()) {
+                let depth = Lvl(u32::try_from(place).map_err(|_| CoreError::TooDeep)?);
+                let answer = match force_at(cx, ty.clone(), 0)? {
+                    function @ Value::Pi(_, PiClass::Computed) => {
+                        acts_by_type(cx, depth, &lookup, &function)?
+                    }
+                    _ => false,
+                };
+                answers.push(answer);
+            }
+            let at = ctor.index() as usize;
+            if info.code_only.len() <= at {
+                info.code_only.resize(at.saturating_add(1), Vec::new());
+            }
+            if let Some(slot) = info.code_only.get_mut(at) {
+                *slot = answers;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The types of the binders of a telescope pushed onto `types`, each
+/// evaluated under the ones before it as fresh variables, the first at the
+/// level `types` holds; and the environment after them.
+fn open_types(
+    cx: &Cx,
+    telescope: TelescopeId,
+    mut env: Env,
+    types: &mut Vec<Value>,
+) -> Result<Env, CoreError> {
+    let binders = cx
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    for binder in binders {
+        types.push(eval_at(cx, &env, binder.ty, 0)?);
+        env = env.push(Value::var(env.level()));
+    }
+    Ok(env)
 }
 
 /// Whether the head of a call is a type former: a `type`, or a global whose

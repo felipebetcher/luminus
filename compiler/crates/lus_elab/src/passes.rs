@@ -24,7 +24,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::action::fill_actions;
-use lus_core::check::ends::fill_may_not_end;
+use lus_core::check::ends::{fill_code_only, fill_may_not_end};
 use lus_core::check::{CheckCode, CheckError, Datum, erased, nosize, positivity, recursion};
 use lus_core::children::children;
 use lus_core::components::components;
@@ -179,7 +179,9 @@ fn placed(ctx: &Ctx, origin: Origin, whose: Option<ItemRef>, at: Loc) -> (Option
 
 // ---- the groups of one module ------------------------------------------------
 
-/// Positivity over the type formers one module declared (`lang.md` 2.4).
+/// Positivity over the type formers one module declared (`lang.md` 2.4),
+/// after the fields of their constructors that only code that runs calls
+/// (`lang.md` 2.8).
 ///
 /// The groups come callees first, so a former that another one mentions is
 /// checked before it: the rule for a parameter of a former outside the group
@@ -199,9 +201,13 @@ fn types_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
             .collect();
         let at = type_loc(run.ctx(), group.first().copied());
         run.ctx().limit_work();
+        // Which fields of each constructor only code that runs calls: a
+        // record that holds what may not end there stands in an erased
+        // position (`lang.md` 2.8).
         let outcome = {
             let (ctx, info) = run.checking();
-            positivity::check(ctx.cx(), &group, info)
+            fill_code_only(ctx.cx(), &group, info)
+                .and_then(|()| positivity::check(ctx.cx(), &group, info))
         };
         match outcome {
             Ok(errors) => push(run, errors, None, at, found),
@@ -262,7 +268,7 @@ fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) 
     {
         let (ctx, info) = run.checking();
         let cx = ctx.cx();
-        let filled = fill_may_not_end(cx.store(), cx.signature(), group, info);
+        let filled = fill_may_not_end(cx, group, info);
         if let Err(error) = filled {
             found.push(Found {
                 item: member,

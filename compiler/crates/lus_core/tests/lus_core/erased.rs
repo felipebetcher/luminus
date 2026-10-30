@@ -427,12 +427,7 @@ impl Run {
     /// Fills what may not end for one group, as the driver does before this
     /// pass runs (`lang.md` 2.8).
     fn ends(&mut self, group: &[GlobalId]) {
-        ok(fill_may_not_end(
-            self.cx.store(),
-            self.cx.signature(),
-            group,
-            &mut self.info,
-        ));
+        ok(fill_may_not_end(&self.cx, group, &mut self.info));
     }
 
     /// Says that the global may not end, which the pass reads (`lang.md` 2.8).
@@ -1551,12 +1546,7 @@ fn kinds(t: &mut Tokens, group: &[GlobalId]) -> (Vec<(GlobalId, Vec<CheckError>)
     let mut levels = t.b.level_graph();
     let mut cx = t.b.take_cx();
     let mut info = CheckInfo::default();
-    ok(fill_may_not_end(
-        cx.store(),
-        cx.signature(),
-        group,
-        &mut info,
-    ));
+    ok(fill_may_not_end(&cx, group, &mut info));
     let no_size =
         |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
     let answer = ok(check_group(

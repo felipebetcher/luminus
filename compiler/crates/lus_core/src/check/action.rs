@@ -177,7 +177,8 @@ pub fn action_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
 /// # Called by
 ///
 /// [`action_by_type`], [`callee_acts`], [`loop_acts_by_type`],
-/// `crate::check::closed::Walk::app`, `lus_elab::hoist::acts_by_type`.
+/// `crate::check::closed::Walk::app`, `crate::check::ends::fill_code_only`,
+/// `lus_elab::hoist::acts_by_type`.
 pub fn acts_by_type(
     cx: &Cx,
     depth: Lvl,

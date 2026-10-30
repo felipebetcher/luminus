@@ -15,16 +15,17 @@
 use lus_core::store::Terms;
 use std::collections::BTreeMap;
 
-use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::store::Evidence;
-use lus_core::term::{FixKind, Term, Unfold};
+use lus_core::term::{FixKind, PiClass, Term, Unfold};
 
-use crate::eval::Depth;
+use crate::class::{open_binders, takes_or_gives_once_in};
+use crate::eval::{Depth, whnf};
 use crate::fx::FxSet;
 use crate::level::strong_components;
 use crate::typing::{Context, Position};
-use crate::value::{Elim, Value, ValueKind};
+use crate::value::{Elim, Telescope, Value, ValueKind};
 use crate::{Kernel, Refinements, Refusal, Why};
 
 /// How many choices of parameters a cycle of globals is tried with before the
@@ -607,7 +608,11 @@ pub(crate) fn held_field<S: Terms>(
 
 /// Whether the global is, through the bodies of globals, a constructor or a
 /// tuple that holds in a field the name of a definition that may not end, or
-/// of another such record (`lang.md` 2.8).
+/// of another such record (`lang.md` 2.8). With `code_only`, the table of the
+/// fields of each constructor that only code that runs calls, those fields
+/// are left out: where code has to end, nothing runs what they hold. Without
+/// it every field counts, as for the table of what may not end, since what
+/// mentions the record may run any field where code runs.
 ///
 /// # Cost
 ///
@@ -631,6 +636,7 @@ pub(crate) fn holds_endless<S: Terms>(
     store: &S,
     signature: &Signature,
     table: &[bool],
+    code_only: Option<&[Vec<bool>]>,
     id: GlobalId,
     rec: u32,
 ) -> bool {
@@ -641,7 +647,9 @@ pub(crate) fn holds_endless<S: Terms>(
         return false;
     };
     for _ in 0..MAX_HELD {
-        let fields: &[TermId] = match store.term(at) {
+        // The terms the record holds, and its constructor, whose fields come
+        // after the parameters of its type.
+        let (held, ctor): (&[TermId], _) = match store.term(at) {
             Some(Term::Global(other)) => match signature.global(other).and_then(|decl| decl.body) {
                 Some(body) => {
                     at = body;
@@ -649,18 +657,44 @@ pub(crate) fn holds_endless<S: Terms>(
                 }
                 None => return false,
             },
-            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => {
-                store.terms(args)
-            }
-            Some(Term::Tuple(_, fields)) => store.terms(fields),
+            Some(Term::App(head, args)) => match store.term(head) {
+                Some(Term::Ctor(ctor)) => (store.terms(args), Some(ctor)),
+                _ => return false,
+            },
+            Some(Term::Tuple(_, fields)) => (store.terms(fields), None),
             _ => return false,
         };
-        return fields.iter().any(|&field| match store.term(field) {
-            Some(Term::Global(held)) => {
-                entry(table, held)
-                    || holds_endless(store, signature, table, held, rec.saturating_add(1))
+        let params = ctor
+            .and_then(|ctor| signature.ctor(ctor))
+            .and_then(|decl| signature.type_con(decl.type_con))
+            .map_or(0, |owner| store.telescope_len(owner.params) as usize);
+        return held.iter().enumerate().any(|(place, &term)| {
+            // A field only code that runs calls runs nothing where code has
+            // to end.
+            let left_out = match (code_only, ctor) {
+                (Some(fields), Some(ctor)) => place.checked_sub(params).is_some_and(|field| {
+                    fields
+                        .get(ctor.index() as usize)
+                        .and_then(|answers| answers.get(field))
+                        .copied()
+                        .unwrap_or(false)
+                }),
+                _ => false,
+            };
+            match store.term(term) {
+                Some(Term::Global(other)) if !left_out => {
+                    entry(table, other)
+                        || holds_endless(
+                            store,
+                            signature,
+                            table,
+                            code_only,
+                            other,
+                            rec.saturating_add(1),
+                        )
+                }
+                _ => false,
             }
-            _ => false,
         });
     }
     false
@@ -708,7 +742,7 @@ const MAX_HELD: u32 = 64;
 
 /// True where a mention of the global `id` would let what may not end run
 /// where it must end: a definition that may not end, or a record that holds
-/// one (`lang.md` 2.8).
+/// one in a field that code that has to end may call (`lang.md` 2.8).
 ///
 /// # Cost
 ///
@@ -723,6 +757,7 @@ fn endless<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
             kernel.store,
             kernel.signature,
             &kernel.info.may_not_end,
+            Some(&kernel.info.code_only),
             id,
             0,
         )
@@ -1015,6 +1050,82 @@ pub fn check_former_ending<S: Terms>(
     Ok(())
 }
 
+/// The entries of the table of the fields that only code that runs calls,
+/// for the constructors of one type former: each field the table says yes
+/// of is declared of a function type that runs and takes or gives a value
+/// used once, under the parameters of its type and the fields before it. A
+/// call through such a field is no term, so it stands only where code runs
+/// (rule 6 of `lang.md` 1.3), and a definition that may not end held there
+/// never runs where code has to end (`lang.md` 2.8). An entry that says no
+/// asks nothing: the field counts as any other. It names the global
+/// `kernel.global`.
+///
+/// # Cost
+///
+/// Nothing for a constructor whose entries all say no. Otherwise one
+/// opening of the parameters and of the fields, each binder's type evaluated
+/// once, then for each field that says yes one `whnf` and one
+/// [`takes_or_gives_once_in`].
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::fill_code_only`], which fills the table
+/// (`lang.md` 2.8, rule 6 of 1.3).
+///
+/// # Called by
+///
+/// [`crate::check_rest`], [`crate::check_former`].
+pub fn check_code_only<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    type_con: TypeConId,
+) -> Result<(), Refusal> {
+    let malformed = |kernel: &Kernel<'_, S>| kernel.refuse(Origin::CHECKER, Why::Malformed);
+    let Some(decl) = kernel.signature.type_con(type_con) else {
+        return Err(malformed(kernel));
+    };
+    let (params, ctors) = (decl.params, decl.ctors.clone());
+    let says = |kernel: &Kernel<'_, S>, ctor: CtorId| {
+        kernel
+            .info
+            .code_only
+            .get(ctor.index() as usize)
+            .cloned()
+            .unwrap_or_default()
+    };
+    if ctors.iter().all(|&ctor| !says(kernel, ctor).contains(&true)) {
+        return Ok(());
+    }
+    let cx = Context::new().erased();
+    let (after_params, _) = open_binders(kernel, &cx, &Telescope::of_term(cx.env().clone(), params))?;
+    for ctor in ctors {
+        let answers = says(kernel, ctor);
+        if !answers.contains(&true) {
+            continue;
+        }
+        let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
+            return Err(malformed(kernel));
+        };
+        if answers.len() != kernel.store.telescope_len(fields) as usize {
+            return Err(malformed(kernel));
+        }
+        let telescope = Telescope::of_term(after_params.env().clone(), fields);
+        let (inner, _) = open_binders(kernel, &after_params, &telescope)?;
+        let base = after_params.depth().0 as usize;
+        for (place, _) in answers.iter().enumerate().filter(|(_, says)| **says) {
+            let level = u32::try_from(base.saturating_add(place)).map_err(|_| malformed(kernel))?;
+            let Some(ty) = inner.at_level(Lvl(level)).map(|local| local.ty.clone()) else {
+                return Err(malformed(kernel));
+            };
+            let normal = whnf(kernel, &ty)?;
+            let runs = matches!(normal.kind(), ValueKind::Pi(_, _, PiClass::Computed));
+            if !runs || !takes_or_gives_once_in(kernel, &inner, &normal)? {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Ending(kernel.global)));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A walk for a declaration: no cycle, since a type is no call of the
 /// definitions around it, and no function whose binders are the global's.
 fn declaration_rules<'a, S: Terms>(kernel: &'a Kernel<'a, S>, top: TermId) -> Rules<'a, S> {
@@ -1136,6 +1247,7 @@ pub fn held_argument<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
             kernel.store,
             kernel.signature,
             &kernel.info.may_not_end,
+            None,
             id,
             0,
         )
@@ -1214,15 +1326,27 @@ fn check_entry<S: Terms>(
     // A global of the cycle mentions every other, so they are all true as soon
     // as one has a reason; the reason of `id` itself is named first.
     let table = &info.may_not_end;
-    let endless = |id: GlobalId| {
-        entry(table, id) || holds_endless(kernel.store, kernel.signature, table, id, 0)
+    // A definition that runs may run any field of a record it mentions. One
+    // that is erased or tracked runs nothing, so a field only code that runs
+    // calls holds nothing there (`lang.md` 2.8, rule 6 of 1.3).
+    let endless_in = |member: GlobalId| {
+        let runs = !matches!(
+            info.erased.get(member.index() as usize),
+            Some(lus_core::check::Kind::Erased | lus_core::check::Kind::Tracked)
+        );
+        let code_only = (!runs).then_some(info.code_only.as_slice());
+        move |id: GlobalId| {
+            entry(table, id)
+                || holds_endless(kernel.store, kernel.signature, table, code_only, id, 0)
+        }
     };
-    let mut reason = own_reason(info, cycle, facts, &endless);
+    let mut reason = own_reason(info, cycle, facts, &endless_in(id));
     if reason.is_none() {
-        let theirs = cycle
-            .iter()
-            .filter_map(|member| cycles.facts(*member))
-            .any(|theirs| own_reason(info, cycle, theirs, &endless).is_some());
+        let theirs = cycle.iter().any(|member| {
+            cycles.facts(*member).is_some_and(|theirs| {
+                own_reason(info, cycle, theirs, &endless_in(*member)).is_some()
+            })
+        });
         if theirs {
             reason = Some(
                 facts

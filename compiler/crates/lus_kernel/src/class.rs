@@ -854,7 +854,8 @@ pub fn takes_or_gives_once<S: Terms>(
 /// # Called by
 ///
 /// [`crate::action::acts_through`], [`crate::action::is_term`],
-/// [`takes_or_gives_once`], [`crate::formation::Walk::function`].
+/// [`takes_or_gives_once`], [`crate::formation::Walk::function`],
+/// [`crate::ending::check_code_only`].
 pub fn takes_or_gives_once_in<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

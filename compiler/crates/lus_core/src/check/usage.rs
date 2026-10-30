@@ -66,7 +66,7 @@ use super::atomic::{self, Binder, Call, Function, FunctionAt, Runs, Seen, Taken,
 use super::chosen::{chosen, holds_chosen, in_the_program, on_no_definition};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{
-    global_may_not_end, holds_may_not_end, runtime_may_not_end_at, term_may_not_end_at,
+    erased_may_not_end_at, global_may_not_end, holds_may_not_end, runtime_may_not_end_at,
 };
 use super::erased::is_zero_function;
 use super::tokens::{form_type, is_frame};
@@ -1048,7 +1048,7 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<(), CoreError> {
         let found =
-            term_may_not_end_at(self.cx.store(), self.cx.signature(), self.info, term, rec)?;
+            erased_may_not_end_at(self.cx.store(), self.cx.signature(), self.info, term, rec)?;
         if let Some(origin) = found {
             let at = match origin.is_checker() {
                 true => fallback,
