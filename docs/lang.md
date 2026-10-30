@@ -8130,8 +8130,8 @@ by field reads the fields of the value. The cut of an array gives the cell
 at `i` the content `content_at(cells, i)` (section 2.10), which is no
 constructor where nothing reduces it. The checker then **opens** the
 content, and nothing is written: it decides `Full` of it (section 3.1), by
-the steps of the contents with `Filled` of the value they reach, or as a
-cell of an array in hand, and takes the proof apart with `full_parts` of
+a fact `Full` of that content in scope, by the steps of the contents with
+`Filled` of the value they reach, or as a cell of an array in hand, and takes the proof apart with `full_parts` of
 the prelude:
 
 ```

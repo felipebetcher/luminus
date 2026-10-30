@@ -3071,6 +3071,22 @@ pub(crate) fn opening(
         return Ok(None);
     };
     let goal = Value::TypeCon(full, Rc::from(vec![cell.clone(), content.clone()]));
+    // A fact in scope that the content is full says it as it stands
+    // (`lang.md` 4.6).
+    let depth = ctx.depth();
+    let stated: Vec<(Lvl, Value)> = ctx
+        .locals()
+        .iter()
+        .filter(|local| matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_)))
+        .map(|local| (local.level, local.ty.clone()))
+        .collect();
+    for (level, ty) in stated.into_iter().rev() {
+        if crate::call::converts_as_is(ctx, &ty, &goal)?
+            && let Some(ix) = level.to_index(depth)
+        {
+            return Ok(Some(ctx.add(Term::Var(ix), origin)));
+        }
+    }
     if let Some(names) = lus_decide::contents::ContentNames::from_builtins(&builtins) {
         let facts = hypotheses_in_scope(ctx)?;
         let found = {
