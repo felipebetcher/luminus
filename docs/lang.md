@@ -3288,9 +3288,9 @@ its constructor, `.Init(.C(fields))`, the cell is the record of `.C`:
   a record is mended to `.Uninit`: the tokens of the content came out at
   the cut, and are the program's. A mend to another constructor is LUS3002:
   "the cell is mended at the constructor its shell keeps".
-- A token in the content is a candidate where the access states the
-  constructor, and comes out at the cut, as a token of a record does
-  (section 4.6).
+- A token in the content comes out at the cut, as a token of a record
+  does: as itself at part 1, and at its part scaled below it (section
+  4.6).
 - The tag is read by a `match` on the address, and written by a write of
   the whole cell, `mut p.deref = .D(...);`, which stores the tag and the
   fields of `.D`. It asks the whole access with a content `.Uninit` or of
@@ -8180,8 +8180,7 @@ a cut below 1 of a content that holds a token with no part.
 constructor of that content is visible (section 2.9). A content, or a
 `tracked` value, is opened for a request when a field of its one constructor
 has the type former that is asked, read off the declaration of the
-constructor. The content of a variant is opened the same way, by the
-constructor it states (section 2.10). The arguments are compared after it is open. A request that
+constructor. The arguments are compared after it is open. A request that
 such a token answers cuts the access to the cell by field. At the cut every
 `tracked` field of the content comes out: as itself when the access is
 whole, and at its part scaled by the part of the access when it is not
