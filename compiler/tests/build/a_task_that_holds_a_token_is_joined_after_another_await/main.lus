@@ -1,0 +1,70 @@
+// A task whose arguments hold a token, the Listen of a bell, is spawned,
+// and its parent awaits a yield before it joins it. The state at the yield
+// keeps the fact that the task's cell is aligned, though the cell's type
+// names the Listen the spawn took (lang.md 2.5).
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref) = std.memory;
+(TaskCell, Bell, Listen, make_bell, end_bell) = std.driver;
+memory = std.memory;
+driver = std.driver;
+(evented) = std.evented;
+
+holds = async function (ev: Ref(Bell), listen: Listen(ev)) -> (value: u64, listen: Listen(ev)) {
+    .Yield = driver.yield_now().await;
+    (value = 1, listen = listen)
+};
+
+parent = async function () -> u64 {
+    (heap = mine) = open_heap();
+    (made = bell_made, state = after_bell) = memory.alloc(T = Bell, state = mine);
+    .Some(value = (at = ev, access = bell_cell, alloc = bell_owned)) = bell_made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    mut ev.deref = .Bell(state = 0, pad = 0, waiter = 0);
+    (listen = ear, ring = bell) = make_bell(ev);
+    (made = cell_made, state = after_cell) = memory.alloc(T = TaskCell(holds, (ev, listen = ear)), state = after_bell);
+    .Some(value = (at = child, access = cell, alloc = owned)) = cell_made else {
+        .None {
+            end_bell(ev, listen = ear, ring = bell);
+            memory.free(at = ev);
+            close_heap();
+            0
+        }
+    };
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = holds(ev, listen = ear), at = child, F = holds, args = (ev, listen = ear), cell = cell);
+    .Spawn(key, held = promised) = driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = child, key, held = promised);
+    .Yield = driver.yield_now().await;
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    driver.ended(at = child, held = back, joined = driver.surely(joined));
+    (got = (value = one, listen = ear_back)) = memory.move_out(at = child.result.ref);
+    (state = after_free) = memory.free(at = child, state = after_cell);
+    end_bell(ev, listen = ear_back, ring = bell);
+    memory.free(at = ev, state = after_free);
+    close_heap();
+    one
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = driver.block_on(fut = parent(), at = root, rt = here, D = evented) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 1 {
+        .Yes { puts(text = "the task gave 1 after the yield"); }
+        .No { puts(text = "the task gave another value"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = after, D = evented);
+    close_heap();
+    .Ok(value = { })
+};

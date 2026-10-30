@@ -6070,6 +6070,11 @@ impl Lowering<'_, '_, '_, '_> {
             }
             _ => None,
         };
+        // What the types of what is kept name, erased. A fact below is kept
+        // where it names only kept values, and these are kept values: so
+        // they are reached first (`lang.md` 2.5).
+        let roots: Vec<u32> = kept.keys().copied().collect();
+        self.keep_named(&seen, &mut kept, &roots, keys, &in_frame, &excluded, node)?;
         // The facts the checker holds of what is kept: each local whose type
         // is a fact of numbers or an equation of addresses that names only
         // kept values, so that the code after the stop is checked under what
@@ -6111,56 +6116,17 @@ impl Lowering<'_, '_, '_, '_> {
                 }
             }
         }
-        // What the types of those name, erased, each with the kept local it
-        // is read for, which an error names.
-        let mut todo: Vec<TermId> = Vec::new();
-        let mut depths: Vec<u32> = Vec::new();
-        let mut owners: Vec<u32> = Vec::new();
-        for level in kept.keys().chain(&kids_levels) {
-            if let Some(local) = seen.locals.get(level) {
-                todo.push(local.ty);
-                depths.push(*level);
-                owners.push(*level);
-            }
-        }
-        while let (Some(term), Some(depth), Some(owner)) = (todo.pop(), depths.pop(), owners.pop())
-        {
-            for level in self.through_values(&seen, term, depth)? {
-                if kept.contains_key(&level)
-                    || seen.cells.contains(&level)
-                    || level < keys
-                    || in_frame(&level)
-                {
-                    continue;
-                }
-                let Some(local) = seen.locals.get(&level) else {
-                    continue;
-                };
-                if excluded(local) {
-                    let text = local.sym.map_or("", |sym| self.tree.interner.get(sym));
-                    let held = seen
-                        .locals
-                        .get(&owner)
-                        .and_then(|owner| owner.sym)
-                        .map_or("what lives across it", |sym| self.tree.interner.get(sym));
-                    return Err(cannot_keep(
-                        self.ctx,
-                        node,
-                        format!(
-                            "`{held}` cannot live across this `await`: its type names `{text}`, which the driver gives again at each step"
-                        ),
-                        GIVEN_WHY,
-                        format!(
-                            "use `{held}` before the `await`, or make it again after it from what the driver gives there"
-                        ),
-                    ));
-                }
-                kept.insert(level, How::Erased);
-                todo.push(local.ty);
-                depths.push(level);
-                owners.push(owner);
-            }
-        }
+        // What the types of the facts name, erased: kept values all, but for
+        // the facts of the frame's cells, whose types may name more.
+        self.keep_named(
+            &seen,
+            &mut kept,
+            &kids_levels,
+            keys,
+            &in_frame,
+            &excluded,
+            node,
+        )?;
         let mut fields = Vec::new();
         for (index, (level, how)) in kept.iter().enumerate() {
             let Some(local) = seen.locals.get(level) else {
@@ -6275,6 +6241,71 @@ impl Lowering<'_, '_, '_, '_> {
             child,
             args,
         })
+    }
+
+    /// Keeps erased what the types of the locals at `roots` name, and what
+    /// the types of those name in turn, each with the kept local it is read
+    /// for, which an error names.
+    #[allow(clippy::too_many_arguments)]
+    fn keep_named(
+        &self,
+        seen: &Seen,
+        kept: &mut BTreeMap<u32, How>,
+        roots: &[u32],
+        keys: u32,
+        in_frame: &dyn Fn(&u32) -> bool,
+        excluded: &dyn Fn(&SeenLocal) -> bool,
+        node: ExprId,
+    ) -> Elab<()> {
+        let mut todo: Vec<TermId> = Vec::new();
+        let mut depths: Vec<u32> = Vec::new();
+        let mut owners: Vec<u32> = Vec::new();
+        for level in roots {
+            if let Some(local) = seen.locals.get(level) {
+                todo.push(local.ty);
+                depths.push(*level);
+                owners.push(*level);
+            }
+        }
+        while let (Some(term), Some(depth), Some(owner)) = (todo.pop(), depths.pop(), owners.pop())
+        {
+            for level in self.through_values(seen, term, depth)? {
+                if kept.contains_key(&level)
+                    || seen.cells.contains(&level)
+                    || level < keys
+                    || in_frame(&level)
+                {
+                    continue;
+                }
+                let Some(local) = seen.locals.get(&level) else {
+                    continue;
+                };
+                if excluded(local) {
+                    let text = local.sym.map_or("", |sym| self.tree.interner.get(sym));
+                    let held = seen
+                        .locals
+                        .get(&owner)
+                        .and_then(|owner| owner.sym)
+                        .map_or("what lives across it", |sym| self.tree.interner.get(sym));
+                    return Err(cannot_keep(
+                        self.ctx,
+                        node,
+                        format!(
+                            "`{held}` cannot live across this `await`: its type names `{text}`, which the driver gives again at each step"
+                        ),
+                        GIVEN_WHY,
+                        format!(
+                            "use `{held}` before the `await`, or make it again after it from what the driver gives there"
+                        ),
+                    ));
+                }
+                kept.insert(level, How::Erased);
+                todo.push(local.ty);
+                depths.push(level);
+                owners.push(owner);
+            }
+        }
+        Ok(())
     }
 
     /// The frame cell of the local at that level where an `await` saw it,

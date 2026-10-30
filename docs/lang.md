@@ -1921,7 +1921,9 @@ T, token: P)`.
   type names a key, whose layout
   is known only at each instance, as an array's is (section 3.1). An
   address is one word at every instance, so a parameter `Ref(T)` keeps its
-  equation whatever `T` names. A stop
+  equation whatever `T` names. A value the type of a kept local names is
+  kept, erased, and counts as kept for a fact: the alignment of the cell of
+  a task whose type names a token the spawn took lives across the stop. A stop
   decides each fact again where it stands (section 3.1, "When"), and the code after it reads them as hypotheses. What the
   driver gives a step, its `Host`, the trace `done` the `Host` is at, its
   `Mask` and the thread, is found again after the stop and never kept. A
