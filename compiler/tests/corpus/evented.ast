@@ -13532,12 +13532,26 @@
                     (arg root_bits
                       (number 0))))))))
         (let
+          (tuple
+            (field_pat result
+              (name low)))
+          (call
+            (name xor)
+            (arg a
+              (name joiner))
+            (arg b
+              (binary &
+                (name joiner)
+                (path
+                  (name driver)
+                  stop_bit)))))
+        (let
           (name who)
           (type
             (name u64))
           (match
             (binary <
-              (name joiner)
+              (name low)
               (number 2))
             (branch
               (ctor Yes)
@@ -13549,7 +13563,7 @@
               (block
                 (tail
                   (binary -
-                    (name joiner)
+                    (name low)
                     (number 1)))))))
         (let
           (tuple

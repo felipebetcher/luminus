@@ -189,8 +189,7 @@ const TARGETS: [(Target, &str); 2] = [
 /// that file for another target only, and so runs only there.
 fn expected_here(name: &str) -> Option<String> {
     let read = |path: PathBuf| {
-        fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+        fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
     };
     let every = cases_dir().join(format!("{name}.expected"));
     if every.is_file() {
