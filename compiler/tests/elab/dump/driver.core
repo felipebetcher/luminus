@@ -19,6 +19,12 @@ extern wait_bell : function (done: List(Event), host: Host(done), may: Blocking,
 roles wait_bell(done implicit, host found, may found, ev named, listen found)
 extern ring_bell : function (done: List(Event), host: Host(done), ev: Ref(Bell), ring: Ring(ev)) -> (_: 0 List(Event), host'1: Host(append(Event, _, done)), ring'1: Ring(ev))
 roles ring_bell(done implicit, host found, ev named, ring found)
+extern take_ring : function (ev: Ref(Bell), listen: Listen(ev)) -> (listen'1: Listen(ev), rung: Maybe(Rung(ev)))
+roles take_ring(ev named, listen found)
+extern arm_bell : function (ev: Ref(Bell), listen: Listen(ev), door: u64) -> (listen'1: Listen(ev), rung: Maybe(Rung(ev)))
+roles arm_bell(ev named, listen found, door named)
+extern disarm_bell : function (ev: Ref(Bell), listen: Listen(ev)) -> (listen'1: Listen(ev), rung: Maybe(Rung(ev)))
+roles disarm_bell(ev named, listen found)
 Free erased : function (waits: Waits) -> 0 Type
 roles Free(waits positional)
 Free = function (waits: Waits) { match waits as _ return 0 Type { Never with (_: 0 Eq(Waits, waits, Never)) => Unit, Blocking with (_: 0 Eq(Waits, waits, Blocking)) => Empty, NonBlocking with (_: 0 Eq(Waits, waits, NonBlocking)) => Unit, }; }

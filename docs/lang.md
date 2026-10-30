@@ -10914,10 +10914,14 @@ any number of times, and a wait takes one ring: `state` is `0` with no ring
 to take, `1` with one, and `2` while a waiter sleeps, in 32 bits, then 4
 bytes of padding and the waiter word. A ring swaps it to `1`, and makes a
 system call only where it was `2`: where `waiter` is `0` a thread sleeps on
-the word, and the ring is a futex wake; where it is not, it is the address
-of the header of a task parked in a loop, and the ring pushes it on the
-loop's inbox with one compare and exchange, and wakes the loop only where
-the inbox was empty. A wait takes a ring that is there by a compare and
+the word, and the ring is a futex wake; where it is not, it is the doorbell
+of a loop asleep in its poller (`poller.lus`), and the ring rings it. A loop
+that runs several tasks on one thread parks a task that waits on a bell and
+never sleeps on the word: at each pass it takes a ring that is there,
+`take_ring`, and only before it sleeps in its poller does it mark the bell
+`2` with its doorbell, `arm_bell`, and take the mark back when it wakes,
+`disarm_bell`. So a ring from a task of the same loop costs no system call.
+A wait takes a ring that is there by a compare and
 exchange of `1` for `0`, and otherwise sleeps until a ring, which it takes:
 two rings with no wait between them are one. So a side that waits on a
 condition looks at it after it is woken, as a channel does (below).
