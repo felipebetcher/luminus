@@ -1,10 +1,10 @@
 /* many on one thread over an event loop: the program of many_machine.c,
    driven the way an evented runtime drives it. The poller of POLLER
-   (kqueue on macOS, epoll on Linux, by default) is opened, polled with a
-   zero timeout after each pass over the run queue, and would be waited on
-   if the queue ran dry before the root ended. The program does no I/O, so
-   no poll returns an event: it measures the cost of the loop. Tasks are
-   malloc'd per spawn. */
+   (kqueue on macOS, epoll on Linux, by default) is opened, waited on only
+   when the run queue is empty, as the loop of Luminus's `evented` waits
+   only when its ring is empty: a loop with tasks queued makes no system
+   call. The program does no I/O, so no poll returns an event: it measures
+   the cost of the loop. Tasks are malloc'd per spawn. */
 #include "bench_async.h"
 
 #ifndef POLLER
@@ -75,8 +75,8 @@ int main(void) {
     poller_open();
     struct root root = {.h.state = ROOT};
     rq_push(&rq, &root.h);
-    /* One pass runs the tasks queued when it starts; the poller is polled
-       once between passes and waited on only when nothing is queued. */
+    /* One pass runs the tasks queued when it starts; the poller is
+       waited on only when nothing is queued. */
     for (;;) {
         struct task *end = rq.tail;
         if (!end) {
@@ -94,7 +94,6 @@ int main(void) {
                 break;
             }
         }
-        poller_wait(0);
     }
     poller_close();
     if (root.sum != 499999500000u) {

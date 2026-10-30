@@ -1,12 +1,12 @@
 /* pingpong_long on one thread over an event loop: the program of
    pingpong_long_machine.c, driven the way an evented runtime drives it.
    The poller of POLLER (kqueue on macOS, epoll on Linux, by default) is
-   opened, polled with a zero timeout after each pass over the run queue,
-   and would be waited on if the queue ran dry before the root ended. No
-   I/O is registered, so no poll returns an event. The root spawns two
-   long-lived players, malloc'd at spawn, and joins both; each wakes the
-   other 100,000 times through a notify, a permit flag with one parked
-   waiter, as tokio's Notify keeps. */
+   opened, waited on only when the run queue is empty, as the loop of
+   Luminus's `evented` waits only when its ring is empty: a loop with tasks
+   queued makes no system call. No I/O is registered, so no poll returns an
+   event. The root spawns two long-lived players, malloc'd at spawn, and
+   joins both; each wakes the other 100,000 times through a notify, a
+   permit flag with one parked waiter, as tokio's Notify keeps. */
 #include "bench_async.h"
 
 #ifndef POLLER
@@ -144,8 +144,8 @@ int main(void) {
     poller_open();
     struct root root = {.h.state = ROOT_START};
     rq_push(&rq, &root.h);
-    /* One pass runs the tasks queued when it starts; the poller is polled
-       once between passes and waited on only when nothing is queued. */
+    /* One pass runs the tasks queued when it starts; the poller is
+       waited on only when nothing is queued. */
     for (;;) {
         struct task *end = rq.tail;
         if (!end) {
@@ -167,7 +167,6 @@ int main(void) {
                 break;
             }
         }
-        poller_wait(0);
     }
     poller_close();
     if (!root.done || root.ra != ROUNDS || root.rb != ROUNDS) {

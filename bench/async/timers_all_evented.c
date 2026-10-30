@@ -4,9 +4,9 @@
    the root adds what they give. Each task is malloc'd at spawn. A sleeping
    task sits in a min-heap of deadlines that the loop owns. The loop runs a
    pass over the tasks queued when the pass starts, then moves the tasks
-   whose deadline has passed to the queue. If the queue is not empty it
-   polls the poller of POLLER with a zero timeout; if it is empty it blocks
-   in the poller until the earliest deadline, then moves the expired tasks
+   whose deadline has passed to the queue. Only where the queue is empty
+   does it wait, in the poller of POLLER, until the earliest deadline, as
+   the loop of Luminus's `evented` does, then moves the expired tasks
    again. With the default poller.h that wait is the timeout of kevent on
    macOS, and on Linux a timerfd in the epoll set armed to the time left. A
    task whose deadline has already passed when it first runs ends at once
@@ -119,7 +119,6 @@ int main(void) {
         }
         fire_timers();
         if (rq.head) {
-            poller_wait(0);
             continue;
         }
         if (root.done) {

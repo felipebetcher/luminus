@@ -1,11 +1,11 @@
 /* skynet_full on one thread over an event loop: the program of
    skynet_full_machine.c, driven the way an evented runtime drives it. The
-   poller of POLLER (kqueue on macOS, epoll on Linux, by default) is opened,
-   polled with a zero timeout after each pass over the run queue, and would
-   be waited on if the queue ran dry before the root ended. The program does
-   no I/O, so no poll returns an event. Every one of the 1,111,111 tasks is
-   malloc'd at spawn; a node spawns all 10 children, then parks until the
-   last one wakes it. */
+   poller of POLLER (kqueue on macOS, epoll on Linux, by default) is
+   opened, waited on only when the run queue is empty, as the loop of
+   Luminus's `evented` waits only when its ring is empty: a loop with tasks
+   queued makes no system call. The program does no I/O, so no poll returns
+   an event. Every one of the 1,111,111 tasks is malloc'd at spawn; a node
+   spawns all 10 children, then parks until the last one wakes it. */
 #include "bench_async.h"
 
 #ifndef POLLER
@@ -97,7 +97,6 @@ int main(void) {
                 break;
             }
         }
-        poller_wait(0);
     }
     poller_close();
     if (result != 499999500000u) {

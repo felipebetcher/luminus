@@ -1,13 +1,13 @@
 /* pingpong on one thread over an event loop: the program of
    pingpong_machine.c, driven the way an evented runtime drives it. The
    poller of POLLER (kqueue on macOS, epoll on Linux, by default) is
-   opened, polled with a zero timeout after each pass over the run queue,
-   and would be waited on if the queue ran dry before the round ended. No
-   I/O is registered, so no poll returns an event. 100,000 rounds run one
-   after another, each the root of its own run of the loop; a round mallocs
-   a one-shot signal and the partner task, spawns the partner, sends the
-   signal and joins it. The receiver frees the signal, the round frees the
-   partner. */
+   opened, waited on only when the run queue is empty, as the loop of
+   Luminus's `evented` waits only when its ring is empty: a loop with tasks
+   queued makes no system call. No I/O is registered, so no poll returns an
+   event. 100,000 rounds run one after another, each the root of its own
+   run of the loop; a round mallocs a one-shot signal and the partner task,
+   spawns the partner, sends the signal and joins it. The receiver frees
+   the signal, the round frees the partner. */
 #include "bench_async.h"
 
 #ifndef POLLER
@@ -109,8 +109,7 @@ int main(void) {
         struct round round = {.h.state = ROUND_START};
         rq_push(&rq, &round.h);
         /* One pass runs the tasks queued when it starts; the poller is
-           polled once between passes and waited on only when nothing is
-           queued. */
+       waited on only when nothing is queued. */
         for (;;) {
             struct task *end = rq.tail;
             if (!end) {
@@ -128,7 +127,6 @@ int main(void) {
                     break;
                 }
             }
-            poller_wait(0);
         }
         if (round.done) {
             rounds += round.result;

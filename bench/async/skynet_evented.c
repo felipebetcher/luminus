@@ -1,10 +1,12 @@
 /* skynet on one thread over an event loop: the program of
-   skynet_machine.c, driven the way an evented runtime drives it. The poller
-   of POLLER (kqueue on macOS, epoll on Linux, by default) is opened once,
-   polled with a zero timeout after each pass over the run queue, and would
-   be waited on if the queue ran dry before the node ended. The program does
-   no I/O, so no poll returns an event. Nodes run one after another, each the root of its own run of the
-   loop; the node is on the stack of main, each leaf is malloc'd at spawn. */
+   skynet_machine.c, driven the way an evented runtime drives it. The
+   poller of POLLER (kqueue on macOS, epoll on Linux, by default) is opened
+   once, waited on only when the run queue is empty, as the loop of
+   Luminus's `evented` waits only when its ring is empty: a loop with tasks
+   queued makes no system call. The program does no I/O, so no poll returns
+   an event. Nodes run one after another, each the root of its own run of
+   the loop; the node is on the stack of main, each leaf is malloc'd at
+   spawn. */
 #include "bench_async.h"
 
 #ifndef POLLER
@@ -87,7 +89,6 @@ int main(void) {
                     break;
                 }
             }
-            poller_wait(0);
         }
         total += node.sum;
     }
