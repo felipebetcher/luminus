@@ -43184,7 +43184,321 @@
                       (name long))))
                 (arg seats
                   (name freed))))))))))
-(def (pub) join_next
+(def (pub) ended_mask
+  (function
+    (binder F
+      (type
+        (name Machine)))
+    (binder n
+      (type
+        (name Nat)))
+    (binder at
+      (type
+        (mark 0
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name GroupCell)
+                (arg
+                  (name F))
+                (arg
+                  (name n))))))))
+    (binder members
+      (type
+        (mark 0
+          (call
+            (name List)
+            (arg
+              (call
+                (name Option)
+                (arg
+                  (path
+                    (name F)
+                    Args))))))))
+    (binder head
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name GroupHead)))))
+    (binder is
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name head))
+          (arg
+            (address_of
+              (path
+                (name at)
+                head))))))
+    (binder group
+      (type
+        (call
+          (name Group)
+          (arg
+            (name at))
+          (arg
+            (name members)))))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (result
+      (tuple_type
+        (binder mask
+          (type
+            (name u64)))
+        (binder root
+          (type
+            (call
+              (name Mask)
+              (arg
+                (name thread))
+              (arg
+                (ctor Top)))))
+        (binder group
+          (type
+            (call
+              (name Group)
+              (arg
+                (name at))
+              (arg
+                (name members)))))))
+    (body
+      (block
+        (let
+          (ctor Group
+            (fields
+              (field_pat mask
+                (name word))
+              (field_pat live
+                (name mine))
+              (field_pat ids
+                (name ids))
+              (field_pat words
+                (name shared))
+              (field_pat kept
+                (name kept))
+              (field_pat right
+                (name right))
+              (field_pat slots
+                (name l))
+              (field_pat named
+                (name named))
+              (field_pat long
+                (name long))
+              (field_pat masked
+                (name masked))
+              (field_pat sum
+                (name sum))
+              (field_pat seats
+                (name seats))))
+          (name group))
+        (let
+          (tuple
+            (field_pat access
+              (name here)))
+          (call
+            (name live_at)
+            (arg a
+              (address_of
+                (path
+                  (name at)
+                  head)))
+            (arg b
+              (name head))
+            (arg same
+              (call
+                (name sym)
+                (arg
+                  (name is))))
+            (arg mask
+              (name word))
+            (arg access
+              (name mine))))
+        (let
+          (name current)
+          (path
+            (name head)
+            live))
+        (let
+          (tuple
+            (field_pat words
+              (name there))
+            (field_pat right
+              (tuple
+                (field_pat stake
+                  (name moved_stake))
+                (field_pat ended
+                  (name moved_ended))
+                (field_pat waiter
+                  (name moved_waiter)))))
+          (call
+            (name right_at)
+            (arg a
+              (address_of
+                (path
+                  (name at)
+                  head)))
+            (arg b
+              (name head))
+            (arg same
+              (call
+                (name sym)
+                (arg
+                  (name is))))
+            (arg words
+              (name shared))
+            (arg right
+              (name right))))
+        (let
+          (tuple
+            (field_pat saw
+              (name nothing)))
+          (call
+            (path
+              (name atomic)
+              in_none)))
+        (let
+          (tuple
+            (field_pat inside
+              (tuple
+                (field_pat ended
+                  (name flags)))))
+          (call
+            (path
+              (name invariant)
+              open)
+            (arg handle
+              (name there))))
+        (let
+          (tuple
+            (field_pat got
+              (name ended_now))
+            (field_pat seen
+              (name lent))
+            (field_pat saw
+              (name loaded)))
+          (call
+            (path
+              (name atomic)
+              seq_load)
+            (arg at
+              (address_of
+                (path
+                  (name head)
+                  ended)))
+            (arg cell
+              (name flags))
+            (arg seen
+              (name moved_ended))
+            (arg saw
+              (name nothing))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              close)
+            (arg handle
+              (name there))))
+        (let
+          (tuple
+            (field_pat held
+              (name ended_back)))
+          (call
+            (path
+              (name atomic)
+              at_elim)
+            (arg saw
+              (name loaded))
+            (arg kept
+              (name lent))))
+        (let
+          (tuple
+            (field_pat words
+              (name shared_back))
+            (field_pat right
+              (name right_back)))
+          (call
+            (name right_at)
+            (arg a
+              (name head))
+            (arg b
+              (address_of
+                (path
+                  (name at)
+                  head)))
+            (arg same
+              (name is))
+            (arg words
+              (name there))
+            (arg right
+              (tuple
+                (arg ended
+                  (name ended_back))
+                (arg waiter
+                  (name moved_waiter))))))
+        (expr
+          (call
+            (name live_at)
+            (arg a
+              (name head))
+            (arg b
+              (address_of
+                (path
+                  (name at)
+                  head)))
+            (arg same
+              (name is))
+            (arg mask
+              (name word))))
+        (let
+          (tuple
+            (field_pat result
+              (name ready)))
+          (call
+            (name and)
+            (arg a
+              (name ended_now))
+            (arg b
+              (name current))))
+        (tail
+          (tuple
+            (arg mask
+              (name ready))
+            (arg group
+              (call
+                (ctor Group)
+                (arg ids
+                  (name ids))
+                (arg words
+                  (name shared_back))
+                (arg kept
+                  (name kept))
+                (arg right
+                  (name right_back))
+                (arg slots
+                  (name l))
+                (arg named
+                  (name named))
+                (arg long
+                  (name long))
+                (arg masked
+                  (name masked))
+                (arg sum
+                  (name sum))
+                (arg seats
+                  (name seats))))))))))
+(def (pub) wait_next
   (function
     (binder head
       (type

@@ -1,0 +1,188 @@
+(let
+  (tuple
+    (field_pat
+      (name Ref)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Machine))
+    (field_pat
+      (name Bound))
+    (field_pat
+      (name GroupCell))
+    (field_pat
+      (name Group)))
+  (path
+    (name std)
+    driver))
+(let
+  (tuple
+    (field_pat
+      (name Stopped)))
+  (path
+    (name std)
+    system))
+(def driver
+  (path
+    (name std)
+    driver))
+(def join_next#plain
+  (machine #plain))
+(def join_next#Args
+  (machine #Args))
+(def join_next#Frame
+  (machine #Frame))
+(def join_next#Held
+  (machine #Held))
+(def join_next#State
+  (machine #State))
+(def join_next#Output
+  (machine #Output))
+(def join_next#Children
+  (machine #Children))
+(def join_next#Kids
+  (machine #Kids))
+(def join_next#Asks
+  (machine #Asks))
+(def join_next#start
+  (machine #start))
+(def join_next#step
+  (machine #step))
+(def (pub) join_next
+  (async
+    (function
+      (binder F
+        (type
+          (const
+            (name Machine))))
+      (binder n
+        (type
+          (const
+            (name Nat))))
+      (binder gc
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name GroupCell)
+                (arg
+                  (name F))
+                (arg
+                  (name n)))))))
+      (binder members
+        (type
+          (mark 0
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Option)
+                  (arg
+                    (path
+                      (name F)
+                      Args))))))))
+      (binder group
+        (type
+          (call
+            (name Group)
+            (arg
+              (name gc))
+            (arg
+              (name members)))))
+      (binder bound
+        (type
+          (name Bound)))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Result)
+                (arg
+                  (name Unit))
+                (arg
+                  (name Stopped)))))
+          (binder group
+            (type
+              (call
+                (name Group)
+                (arg
+                  (name gc))
+                (arg
+                  (name members)))))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat mask
+                (name ended))
+              (field_pat group
+                (name looked)))
+            (call
+              (path
+                (name driver)
+                ended_mask)
+              (arg
+                (name F))
+              (arg head
+                (address_of
+                  (path
+                    (name gc)
+                    head)))
+              (arg n
+                (name n))
+              (arg at
+                (name gc))
+              (arg members
+                (name members))
+              (arg is
+                (ctor Refl))
+              (arg group
+                (name group))))
+          (let
+            (ctor Yes)
+            (binary ==
+              (name ended)
+              (number 0))
+            (else
+              (branch
+                (ctor No)
+                (block
+                  (tail
+                    (tuple
+                      (arg result
+                        (call
+                          (ctor Ok)
+                          (arg value
+                            (ctor Unit))))
+                      (arg group
+                        (name looked))))))))
+          (let
+            (ctor JoinNext
+              (fields
+                (field_pat
+                  (name result))))
+            (await
+              (call
+                (path
+                  (name driver)
+                  wait_next)
+                (arg head
+                  (address_of
+                    (path
+                      (name gc)
+                      head)))
+                (arg
+                  (name bound)))))
+          (tail
+            (tuple
+              (arg
+                (name result))
+              (arg group
+                (name looked)))))))))
+(def (pub) join_next#future
+  (machine #future))

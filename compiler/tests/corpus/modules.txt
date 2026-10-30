@@ -2179,16 +2179,17 @@ module std.driver
   item unjoined def after 277
   item pub next def after 278
   item pub release def after 279
-  item pub join_next def after 280
-  item pub stop_all def after 281
-  item pub cancel_all def after 282
-  item pub Driver def after 283
-  item pub Loop def after 284
-  item unit_join def after 285
-  item names def after 286
-  item pub open def after 287
-  item pub close def after 288
-  item pub block_on def after 289
+  item pub ended_mask def after 280
+  item pub wait_next def after 281
+  item pub stop_all def after 282
+  item pub cancel_all def after 283
+  item pub Driver def after 284
+  item pub Loop def after 285
+  item unit_join def after 286
+  item names def after 287
+  item pub open def after 288
+  item pub close def after 289
+  item pub block_on def after 290
 module std.evented
   path std/evented.lus
   state ok
@@ -2336,6 +2337,34 @@ module std.evented
   item run_loop def after 87
   item block_on def after 88
   item pub evented def after 89
+module std.group
+  path std/group.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.memory
+  reaches std.driver
+  reaches std.system
+  bound Ref = memory.Ref
+  bound Machine = driver.Machine
+  bound Bound = driver.Bound
+  bound GroupCell = driver.GroupCell
+  bound Group = driver.Group
+  bound Stopped = system.Stopped
+  bound driver = std.driver
+  item join_next#plain def after 4
+  item join_next#Args def after 5
+  item join_next#Frame def after 6
+  item join_next#Held def after 7
+  item join_next#State def after 8
+  item join_next#Output def after 9
+  item join_next#Children def after 10
+  item join_next#Kids def after 11
+  item join_next#Asks def after 12
+  item join_next#start def after 13
+  item join_next#step def after 14
+  item pub join_next def after 15
+  item pub join_next#future def after 16
 module std.inline
   path std/inline.lus
   state ok
