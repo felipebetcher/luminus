@@ -315,12 +315,21 @@ try_now = function (
     want: Request,
     mine: u64,
     low: Lt(1, nat(mine)),
+    stop: driver.Stop,
     done: List(Event),
     host: Host(done),
 ) -> (root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), tried: Tried(want), bound: driver.Bound) {
     .Request(op, bound) = want;
+    // A stopped task's request that is not shielded ends `.Cancelled` at
+    // once, with nothing done; a spawn, a join and a stop are never stopped
+    // (lang.md 4.11).
+    halted: driver.Stop = match bound.shielded {
+        .Yes { .Go }
+        .No { stop }
+    };
     match op {
         .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = before, access = lent, whole = sized, full = filled) {
+            .Go = halted else { .Halt { (tried = .Answered(reply = .ReadStopped(why = .Cancelled, access = lent, still = filled)), bound) } };
             (may = clear) = driver.unblocked(waits = waits, free = free);
             (result, may = back, fresh = fresh, access = got, still = kept) =
                 system.read_bytes(file, buffer, size, waits = waits, may = clear, access = lent, whole = sized, full = filled);
@@ -330,6 +339,7 @@ try_now = function (
             (tried = .Waiting(parked = .Reading(file, buffer, size, bound, waits = waits, given = given, free = free, n = n, before = before, lent = lent, whole = sized, full = filled, access = got, still = kept, same = .Refl)), bound)
         }
         .Write(file, buffer, count, waits = waits, open = given, free = free, n = n, cells = cells, access = lent, within = under, full = filled) {
+            .Go = halted else { .Halt { (tried = .Answered(reply = .Write(result = .Error(reason = .Cancelled))), bound) } };
             (may = clear) = driver.unblocked(waits = waits, free = free);
             (result = wrote, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear, access = lent, within = under, full = filled);
             driver.reblocked(waits = waits, free = free, may = back);
@@ -338,26 +348,37 @@ try_now = function (
             (tried = .Waiting(parked = .Writing(file, buffer, count, bound, waits = waits, given = given, free = free, n = n, cells = cells, lent = lent, within = under, full = filled, same = .Refl)), bound)
         }
         .Accept(file, open = given) {
+            .Go = halted else { .Halt { (tried = .Answered(reply = .Accept(result = .Error(reason = .Cancelled))), bound) } };
             (result = took) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
             .Error(reason) = took else { .Ok(value) { (tried = .Answered(reply = .Accept(result = .Ok(value))), bound) } };
             .WouldBlock = reason else { _ { (tried = .Answered(reply = .Accept(result = .Error(reason = .Failed(error = reason)))), bound) } };
             (tried = .Waiting(parked = .Accepting(file, bound, given = given, same = .Refl)), bound)
         }
         .Connect(file, to, open = given) {
+            .Go = halted else { .Halt { (tried = .Answered(reply = .Connect(result = .Error(reason = .Cancelled))), bound) } };
             (result = begun) = system.begin_connect(file, to);
             .Ok(value = how) = begun else { .Error(reason) { (tried = .Answered(reply = .Connect(result = .Error(reason = .Failed(error = reason)))), bound) } };
             .InProgress = how else { .Connected { (tried = .Answered(reply = .Connect(result = .Ok(value = .Unit))), bound) } };
             (tried = .Waiting(parked = .Connecting(file, to, bound, given = given, same = .Refl)), bound)
         }
-        .Ready(file, interest, waits = waits, open = given, free = free) { (tried = .Waiting(parked = .Readying(file, interest, bound, waits = waits, given = given, free = free, same = .Refl)), bound) }
+        .Ready(file, interest, waits = waits, open = given, free = free) {
+            .Go = halted else { .Halt { (tried = .Answered(reply = .Ready(result = .Error(reason = .Cancelled))), bound) } };
+            (tried = .Waiting(parked = .Readying(file, interest, bound, waits = waits, given = given, free = free, same = .Refl)), bound)
+        }
         .Notify(ev) {
             (listen = heard, rung = rang) = driver.wait_bell(ev);
             (tried = .Answered(reply = .Notify(result = .Ok(value = rang), listen = heard)), bound)
         }
-        .Sleep { (tried = .Waiting(parked = .Sleeping(bound, same = .Refl)), bound) }
+        .Sleep {
+            .Go = halted else { .Halt { (tried = .Answered(reply = .Sleep(result = .Error(reason = .Cancelled))), bound) } };
+            (tried = .Waiting(parked = .Sleeping(bound, same = .Refl)), bound)
+        }
         // A yield lets every other task that can run run first: it waits
         // until the next turn of the loop.
-        .Yield { (tried = .Waiting(parked = .Yielding(bound, same = .Refl)), bound) }
+        .Yield {
+            .Go = halted else { .Halt { (tried = .Answered(reply = .Yield(result = .Error(reason = .Cancelled))), bound) } };
+            (tried = .Waiting(parked = .Yielding(bound, same = .Refl)), bound)
+        }
         .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parks, stake = whole, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter) {
             (tried = .Waiting(parked = .Spawning(cell, run, step, head, bound, size = size, n = n, sid = sid, first = first, Done = Done, Parks = Parks, given = whole, began = begun, saw = seen, lent = words, ends = ender, waits = waiter, stake = whole, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter, same = .Refl)), bound)
         }
@@ -383,7 +404,10 @@ try_now = function (
         .Cancel(place, key, here = here, held = held) { (tried = .Waiting(parked = .Cancelling(place, key, bound, here = here, given = held, held = held, same = .Refl)), bound) }
         // A group's join waits until a task of the loop ends: the program
         // looks at the group again then (lang.md 4.11).
-        .JoinNext(group) { (tried = .Waiting(parked = .Grouping(group, bound, same = .Refl)), bound) }
+        .JoinNext(group) {
+            .Go = halted else { .Halt { (tried = .Answered(reply = .JoinNext(result = .Error(reason = .Cancelled))), bound) } };
+            (tried = .Waiting(parked = .Grouping(group, bound, same = .Refl)), bound)
+        }
         .CancelAll(group) { (tried = .Waiting(parked = .Stopping(group, bound, same = .Refl)), bound) }
     }
 };
@@ -1247,12 +1271,13 @@ begin = function (
     tasks: Tasks(places),
     want: Request,
     who: u64,
+    stop: driver.Stop,
 ) -> Result(
     (host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, tasks: Tasks(places), tried: Tried(want), bound: driver.Bound, until: Instant, group: u64),
     Exited,
 ) {
     (mine, low = low) = mine_of(who);
-    (tried = first, bound) = try_now(want, mine, low = low);
+    (tried = first, bound) = try_now(want, mine, stop, low = low);
     .Ok(value = (tasks = after, tried = second)) = perform(tasks, tried = first, want = want) else {
         .Error(reason) { .Error(reason) }
     };
@@ -1298,28 +1323,11 @@ settle = function (
             .Ok(value = (tasks = freed, over = 1, joiner = old))
         }
     };
-    .Ok(value = (tasks = begun, tried = first_try, bound, until, group)) = begin(held, tasks, want, who = who_of(i)) else {
-        .Error(reason) { .Error(reason) }
-    };
-    // A stopped task's request that waits, and is not shielded, ends
-    // `.Cancelled` (lang.md 4.11): the stop is the high bit of its end word.
+    // The stop is the high bit of the task's end word, read before its
+    // request (lang.md 4.11).
     (stop, ender = looked) = driver.stopped(word = head.waiter.ref, ender = ender);
-    (tried = tried) = match stop {
-        .Halt {
-            match bound.shielded {
-                .No {
-                    match first_try {
-                        .Waiting(parked = waiting) {
-                            (mine, low = low) = mine_of(who = who_of(i));
-                            give_up(parked = waiting, why = .Cancelled, mine, want = want, low = low)
-                        }
-                        .Answered(reply) { (tried = .Answered(reply)) }
-                    }
-                }
-                .Yes { (tried = first_try) }
-            }
-        }
-        .Go { (tried = first_try) }
+    .Ok(value = (tasks = begun, tried, bound, until, group)) = begin(held, tasks, want, who = who_of(i), stop) else {
+        .Error(reason) { .Error(reason) }
     };
     match tried {
         .Answered(reply) {
@@ -1890,7 +1898,7 @@ run_loop = function (
                     }
                 };
                 (access = a, filled = f, result = r, slots = s, asks = told) = left;
-                .Ok(value = (tasks = begun, tried, until, group)) = begin(held, tasks, want, who = root_who) else {
+                .Ok(value = (tasks = begun, tried, until, group)) = begin(held, tasks, want, who = root_who, stop = .Go) else {
                     .Error(reason) { .Error(reason) }
                 };
                 match tried {
