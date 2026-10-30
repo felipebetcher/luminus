@@ -11050,9 +11050,17 @@ joined with `join` at `forever`.
 **`evented`.** `evented` of `evented.lus` runs the root and every task
 spawned while it runs on one thread, over epoll or kqueue, chosen by `match
 target`, edge-triggered, through `poller.lus`. Its `Loop` holds the
-poller's descriptor and the doorbell of the bells. Its seats, one for each
-live task, 256, and its registrations, indexed by descriptor, 4096, are
-arrays on the stack of `block_on`, so no request allocates. A spawned task
+poller's descriptor, the doorbell of the bells, and the tables of the
+loop, made once by `open`: the ring of seats to visit, the mark, deadline
+and spare entry of each seat, and its registrations, indexed by
+descriptor, 4096. Its seats, one for each live task, 256, are an array on
+the stack of `block_on`, written in order and never wiped: the cells below
+the count of seats used hold seats and the rest are empty, so a run sets up
+nothing it does not use and no request allocates. A seat holds what steps a
+task, its cell, its `run` and its header; what a task whose request waits
+keeps, the request with the answer it will read, is at the same index of a
+second such array. The loop's counts are in one cell, and its functions
+take that cell's address. A spawned task
 sits in a seat and is stepped through its cell and its `run`; the key of a
 spawn is its seat, and `.Cancel` checks the header's address in the seat
 before it acts. The root is stepped through `step_machine`. When the root
@@ -11063,8 +11071,9 @@ group by a later root.
 The key of a registration is the descriptor's number, so one registration
 serves a reader and a writer at once. A read, a write or an accept is
 called at once; where it would block, the task is parked on the
-descriptor's registration, which is made again at each park, added or
-modified where it is there, and the call made again when it is ready. The
+descriptor's registration, which is made again at each park, modified
+where it is there and added where it is not, and the call made again when
+it is ready. The
 language gives a driver no hook at `close_descriptor`, and an `Open`
 carries no identity of the open file, so a number reused after a close
 would otherwise be taken as registered: the cost is one `epoll_ctl` per
@@ -11076,8 +11085,13 @@ loop costs no system call. Before the loop sleeps in the poller it arms
 those bells with its doorbell, an eventfd on Linux and a user event of
 kqueue, which a ring from another thread rings, and it takes the arms back
 once it is awake (Bells, above). A program on `evented` links the C of the
-bell, as one on `inline` does. A turn of the loop is one wait of the poller, whose timeout is
-the nearest deadline, then a run of each task made ready. `.Spawn` puts
+bell, as one on `inline` does. The loop steps the tasks on its ring a pass
+at a time, each that was queued when the pass began, then the root where it
+can run. At the end of a pass it waits on the poller, until the nearest
+deadline, only where no task is queued and the root cannot run; it looks at
+the poller without waiting where a request waits on it or on a deadline;
+and it makes no call otherwise. A `.Yield` is answered at once, and its task
+goes to the back of the ring, after every task queued before it. `.Spawn` puts
 the child in a free seat; a `.Join` of a task that has not ended parks the
 joiner, whose key it writes in the end word, keeping the stop bit. A
 `.JoinNext` waits until any task of the loop ends, not only a member of
@@ -11106,11 +11120,13 @@ completion then answers it, with `-ECANCELED` as `.Cancelled` or
 `.TimedOut`, a read as stopped with its buffer as the kernel left it, or
 with the result that came first: the bytes that came, the count written.
 The completion of the cancel is read and dropped. A sleep, a yield and a
-deadline of a request the loop answers itself write no entry. The entries a
-turn writes go to the kernel in one `io_uring_enter`, which waits until a
-completion comes or the nearest deadline only where no task can run and no
-completion is there; a turn with nothing to hand over and nothing to wait
-for makes no call. The kernel posts a completion, and writes the buffer of
+deadline of a request the loop answers itself write no entry. The loop goes
+a pass at a time and its tables and seats are kept and written as
+`evented`'s are. The entries a pass writes go to the kernel in one
+`io_uring_enter` at its end, which waits until a completion comes or the
+nearest deadline only where no task is queued and the root cannot run; it
+looks without waiting where an entry is to be handed over, a request is in
+the kernel or a request has a deadline, and otherwise makes no call. The kernel posts a completion, and writes the buffer of
 a read, only inside that call. A `.Notify` waits on the bell with the
 thread's `Blocking`, as on `inline`: on `ring` a task that waits on a bell
 another task of the loop rings waits for ever, until `ring` parks it as

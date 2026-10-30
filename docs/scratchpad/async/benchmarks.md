@@ -184,6 +184,207 @@ Luminus builds each from what `std` has: groups of `std/driver.lus` for many, sk
 
 In `defects.md`, sections 45 to 51: a spawned task that opens a group is LUS9002 (skynet as a tree); a child that spawns and joins cannot be awaited, LUS5003 (rounds as children); a group's member with an `unbounded` loop is refused where it is placed, LUS5003 (the echo handler counts down from 2^40 instead); `io.read_exact` awaited in a loop keeps its arguments unread, LUS2001 or LUS9002 (the echo handler uses requests); a `within` the checker finds for a request is "a value with no name", LUS2044; no two long-lived tasks can signal each other, and there is no channel (open defect 8: no prodcons, pingpong as rounds); and smaller ones.
 
-## Left for Linux
+## Results, Linux x86-64
 
-The epoll and io_uring rows: Luminus on `evented` (epoll) and `ring`, C over epoll and over liburing (`NAME_uring.c`), Rust on tokio-uring (`rust-uring/`), and the echo servers on each. `linux.sh`, which `run.sh` sources on Linux, counts instructions with callgrind (the virtual machine has no hardware counter), memory with GNU time, heap allocations with `count_alloc.so`, and system calls with `strace -c -f`: the system calls per request of each echo server, and how often each loop waits, which this machine cannot count without root.
+Measured at e5aa584b of this branch: pingpong and skynet are still one `block_on` a round or a node.
+
+### Machine and versions
+
+- Intel Xeon, family 6 model 207 (Emerald Rapids), 2.1 GHz, 4 vCPUs and 15 GB under KVM (Firecracker), kernel 6.18.44, Ubuntu 24.04, glibc 2.39. The guest has no PMU (`dmesg`: "no PMU driver, software events only"), so there is no `perf stat`.
+- Luminus `lus` built `cargo build --release`; `lus build` hands its IR to Ubuntu clang 21.1.8 at -O2. C: the same clang, `-O2 -pthread`, `-luring` (liburing 2.5) for `*_uring.c`. Rust: rustc 1.96.0, release defaults; tokio 1.54.1, futures 0.3.34, tokio-uring 0.5.0 (`rust-uring/Cargo.lock`).
+- valgrind 3.22.0, strace 6.8. Each binary ran once to warm up, then 5 times for peak and wall; the median is kept. Nothing else ran on the machine during the runs.
+
+### How these tables differ from the macOS ones
+
+- **ins/op** is callgrind's count, minus an empty C program (227,000 here), over the operations. It counts **user space only**: the kernel's side of a system call is not in it, where the macOS count has it. So `c_threads` and `lus_workers` look cheap here: creating a thread, a futex wait and `sched_yield` are kernel work. Read **calls/op** beside it.
+- Valgrind counts each byte of a `rep stosb` or `rep movsb` as an instruction; glibc's memset and memcpy use them from 2 KB up. `linux.sh` runs valgrind with glibc's tunables set to keep its vector loops, so a memset counts the instructions of a vector loop, as many as a processor running that loop retires. Without them `lus_evented` pingpong read 71,139 a round, nearly all of it the wipe of the 64 KB watch table in each `block_on`.
+- Valgrind runs threads one at a time, so in the rows with threads a waiting thread counts what it spun under valgrind's schedule.
+- **calls/op**: system calls of the whole run (`strace -c -f`), minus the empty program's 35, over the operations.
+- **peak KB**: maximum resident set (GNU time), not the macOS footprint, so 1.3 to 1.6 MB of a C or Luminus row is mostly the C library and the loader.
+- Variants added on Linux: `lus_ring` (Luminus on `std/ring.lus`), `c_uring` (the C evented program whose loop waits with `io_uring_enter` through liburing, `poller_uring.h`), `rs_tokio_uring`. `c_evented` waits with `epoll_wait`, with a timerfd for deadlines below a millisecond.
+- task B for Luminus pingpong: the partner's `TaskCell` (104) and its bell (16); the round's own root cell is 120, which is why a round allocates 240 bytes.
+
+#### many
+
+| variant | ins/op | calls/op | peak KB | allocs/op | bytes/op | bin KB | task B | wall ms |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| lus_inline | 384 | 0.000 | 1,440 | 0.00 | 0.0 | 25 | 112 | 46 |
+| lus_evented | 3,025 | 0.016 | 1,596 | 0.00 | 0.0 | 53 | 112 | 362 |
+| lus_workers | 2,899 | 8.010 | 2,136 | 1.00 | 41.5 | 25 | 112 | 496 |
+| lus_ring | 3,244 | 0.000 | 1,524 | 0.00 | 0.0 | 69 | 112 | 379 |
+| c_all_evented | 433 | 0.000 | 48,408 | 1.00 | 32.0 | 16 | 32 | 93 |
+| c_all_machine | 429 | 0.000 | 48,408 | 1.00 | 32.0 | 15 | 32 | 88 |
+| c_all_pool | 748 | 0.076 | 3,224 | 1.00 | 40.0 | 17 | 40 | 1646 |
+| c_all_uring | 433 | 0.000 | 48,428 | 1.00 | 32.0 | 16 | 32 | 100 |
+| c_evented | 243 | 0.000 | 1,432 | 1.00 | 32.0 | 16 | 32 | 24 |
+| c_machine | 239 | 0.000 | 1,432 | 1.00 | 32.0 | 15 | 32 | 21 |
+| c_pool | 627 | 0.066 | 1,816 | 1.00 | 40.0 | 17 | 40 | 2304 |
+| c_threads | 3,357 | 9.010 | 2,200 | 1.00 | 9.1 | 16 | 8 | 473 |
+| c_uring | 243 | 0.000 | 1,452 | 1.00 | 32.0 | 16 | 32 | 22 |
+| rs_all_futures | 2,376 | 0.002 | 322,344 | 4.00 | 322.3 | 543 | 24 | 677 |
+| rs_all_tokio_ct | 2,603 | 0.036 | 393,500 | 1.00 | 280.8 | 838 | 40 | 607 |
+| rs_all_tokio_mt | 2,747 | 0.030 | 385,444 | 1.00 | 264.0 | 838 | 40 | 890 |
+| rs_futures | 1,841 | 0.000 | 2,256 | 4.00 | 256.0 | 545 | 24 | 480 |
+| rs_tokio_ct | 1,933 | 0.047 | 2,724 | 1.00 | 256.0 | 842 | 40 | 272 |
+| rs_tokio_mt | 2,090 | 0.168 | 2,956 | 1.00 | 256.0 | 842 | 40 | 862 |
+| rs_all_tokio_uring | 2,605 | 0.036 | 393,672 | 1.00 | 280.8 | 943 | 40 | 597 |
+| rs_tokio_uring | 1,884 | 0.047 | 2,788 | 1.00 | 256.0 | 940 | 40 | 291 |
+
+#### skynet
+
+| variant | ins/op | calls/op | peak KB | allocs/op | bytes/op | bin KB | task B | wall ms |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| lus_inline | 237 | 0.000 | 1,436 | 0.18 | 117.8 | 20 | 104 | 49 |
+| lus_evented | 1,928 | 0.000 | 1,596 | 0.18 | 117.8 | 53 | 104 | 396 |
+| lus_workers | 2,848 | 9.016 | 1,892 | 1.64 | 311.5 | 24 | 104 | 4521 |
+| lus_ring | 1,665 | 0.000 | 1,544 | 0.18 | 117.8 | 65 | 104 | 235 |
+| c_evented | 172 | 0.000 | 1,432 | 0.91 | 36.4 | 16 | 40 | 18 |
+| c_full_evented | 422 | 0.000 | 70,936 | 1.01 | 56.6 | 16 | 56 | 107 |
+| c_full_machine | 418 | 0.000 | 70,936 | 1.01 | 56.6 | 16 | 56 | 100 |
+| c_full_pool | 590 | 0.028 | 71,632 | 1.01 | 64.7 | 17 | 64 | 529 |
+| c_full_uring | 422 | 0.000 | 70,956 | 1.01 | 56.6 | 16 | 56 | 100 |
+| c_machine | 169 | 0.000 | 1,432 | 0.91 | 36.4 | 15 | 40 | 24 |
+| c_pool | 737 | 4.101 | 1,808 | 1.00 | 48.0 | 17 | 48 | 12865 |
+| c_threads | 3,898 | 10.004 | 1,900 | 1.64 | 198.8 | 16 | 16 | 1054 |
+| c_uring | 172 | 0.000 | 1,452 | 0.91 | 36.4 | 16 | 40 | 18 |
+| rs_full_futures | 2,347 | 0.004 | 615,708 | 4.04 | 554.9 | 543 | 272 | 787 |
+| rs_full_tokio_ct | 2,539 | 0.021 | 427,384 | 1.01 | 273.9 | 845 | 152 | 656 |
+| rs_full_tokio_mt | 2,850 | 0.085 | 136,576 | 1.01 | 258.6 | 845 | 152 | 843 |
+| rs_futures | 1,311 | 0.000 | 2,292 | 3.64 | 225.5 | 546 | 16 | 338 |
+| rs_tokio_ct | 1,520 | 0.091 | 2,776 | 0.91 | 116.4 | 849 | 16 | 277 |
+| rs_tokio_mt | 1,912 | 1.113 | 3,000 | 0.91 | 116.4 | 849 | 16 | 4284 |
+| rs_full_tokio_uring | 2,497 | 0.021 | 427,548 | 1.01 | 273.9 | 942 | 152 | 593 |
+| rs_tokio_uring | 1,600 | 0.091 | 2,800 | 0.91 | 116.4 | 948 | 16 | 278 |
+
+#### yield_many
+
+| variant | ins/op | calls/op | peak KB | allocs/op | bytes/op | bin KB | task B | wall ms |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| lus_inline | 83 | 0.000 | 1,440 | 0.00 | 0.0 | 25 | 112 | 8 |
+| lus_evented | 1,553 | 0.016 | 1,596 | 0.00 | 0.0 | 53 | 112 | 110 |
+| lus_workers | 83 | 0.001 | 2,008 | 0.00 | 0.1 | 25 | 112 | 10 |
+| lus_ring | 1,725 | 0.000 | 1,524 | 0.00 | 0.0 | 69 | 112 | 130 |
+| c_evented | 22 | 0.000 | 1,432 | 0.00 | 0.0 | 16 | 32 | 8 |
+| c_machine | 20 | 0.000 | 1,432 | 0.00 | 0.0 | 15 | 32 | 7 |
+| c_pool | 195 | 0.007 | 1,872 | 0.00 | 0.0 | 17 | 40 | 128 |
+| c_threads | 10 | 1.001 | 2,244 | 0.00 | 0.0 | 16 | 8 | 150 |
+| c_uring | 22 | 0.000 | 1,452 | 0.00 | 0.0 | 16 | 32 | 6 |
+| rs_futures | 407 | 0.000 | 2,248 | 0.00 | 0.0 | 545 | 40 | 87 |
+| rs_tokio_ct | 513 | 0.024 | 2,660 | 0.00 | 0.1 | 840 | 56 | 47 |
+| rs_tokio_mt | 630 | 0.003 | 3,012 | 0.00 | 0.1 | 840 | 56 | 61 |
+| rs_tokio_uring | 512 | 0.024 | 2,836 | 0.00 | 0.1 | 941 | 56 | 47 |
+
+#### pingpong
+
+| variant | ins/op | calls/op | peak KB | allocs/op | bytes/op | bin KB | task B | wall ms |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| lus_inline | 892 | 0.000 | 1,436 | 3.00 | 240.0 | 21 | 104 + 16 | 10 |
+| lus_evented | 9,190 | 0.000 | 1,592 | 3.00 | 240.0 | 49 | 104 + 16 | 247 |
+| lus_workers | 3,331 | 9.021 | 1,748 | 4.00 | 280.2 | 21 | 104 + 16 | 1014 |
+| lus_ring | 5,911 | 0.000 | 1,544 | 3.00 | 240.0 | 65 | 104 + 16 | 67 |
+| c_evented | 512 | 0.000 | 1,432 | 2.00 | 64.0 | 16 | 48 | 6 |
+| c_long_evented | 125 | 0.000 | 1,432 | 0.00 | 0.0 | 16 | 72 | 7 |
+| c_long_machine | 115 | 0.000 | 1,432 | 0.00 | 0.0 | 16 | 72 | 5 |
+| c_long_pool | 501 | 8.521 | 1,688 | 0.00 | 0.1 | 17 | 88 | 1524 |
+| c_long_uring | 125 | 0.000 | 1,452 | 0.00 | 0.0 | 16 | 72 | 5 |
+| c_machine | 494 | 0.000 | 1,432 | 2.00 | 64.0 | 16 | 48 | 7 |
+| c_pool | 2,998 | 17.255 | 1,688 | 3.00 | 112.1 | 16 | 56 | 6980 |
+| c_threads | 3,908 | 9.028 | 1,744 | 2.00 | 104.2 | 16 | 8 | 1005 |
+| c_uring | 512 | 0.000 | 1,452 | 2.00 | 64.0 | 16 | 48 | 7 |
+| rs_futures | 2,039 | 0.000 | 2,256 | 5.00 | 328.0 | 549 | 24 | 57 |
+| rs_long_futures | 2,322 | 0.000 | 2,228 | 4.00 | 64.1 | 556 | 120 | 62 |
+| rs_long_tokio_ct | 1,562 | 0.033 | 2,796 | 0.00 | 0.3 | 848 | 136 | 28 |
+| rs_long_tokio_mt | 1,500 | 0.030 | 2,944 | 0.00 | 0.4 | 848 | 136 | 79 |
+| rs_tokio_ct | 3,796 | 1.001 | 2,816 | 2.00 | 192.3 | 857 | 24 | 82 |
+| rs_tokio_mt | 5,368 | 5.986 | 2,996 | 2.00 | 192.4 | 857 | 24 | 4054 |
+| rs_long_tokio_uring | 1,563 | 0.033 | 2,760 | 0.00 | 0.3 | 944 | 136 | 36 |
+| rs_tokio_uring | 4,329 | 1.001 | 2,728 | 2.00 | 192.3 | 955 | 24 | 111 |
+
+#### prodcons
+
+| variant | ins/op | calls/op | peak KB | allocs/op | bytes/op | bin KB | task B | wall ms |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| c_evented | 17 | 0.000 | 1,432 | 0.00 | 0.0 | 16 | 48 | 5 |
+| c_machine | 17 | 0.000 | 1,432 | 0.00 | 0.0 | 16 | 48 | 5 |
+| c_pool | 24 | 0.137 | 1,868 | 0.00 | 0.0 | 17 | 56 | 261 |
+| c_uring | 17 | 0.000 | 1,452 | 0.00 | 0.0 | 16 | 48 | 5 |
+| rs_futures | 456 | 0.000 | 2,272 | 1.02 | 24.3 | 553 | 104 | 65 |
+| rs_tokio_ct | 465 | 0.016 | 2,704 | 0.00 | 0.0 | 873 | 216 | 93 |
+| rs_tokio_mt | 487 | 0.865 | 2,924 | 0.00 | 0.0 | 873 | 216 | 425 |
+| rs_tokio_uring | 469 | 0.016 | 2,868 | 0.00 | 0.0 | 968 | 216 | 105 |
+
+#### timers
+
+| variant | ins/op | calls/op | peak KB | allocs/op | bytes/op | bin KB | task B | wall ms |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| lus_inline | 466 | 1.000 | 1,256 | 0.00 | 0.1 | 25 | 112 | 2266 |
+| lus_evented | 3,984 | 0.026 | 1,412 | 0.00 | 0.1 | 53 | 112 | 1006 |
+| lus_workers | 3,018 | 9.020 | 2,136 | 1.01 | 43.0 | 25 | 112 | 228 |
+| lus_ring | 4,407 | 0.113 | 1,520 | 0.00 | 0.1 | 69 | 112 | 1005 |
+| c_all_evented | 838 | 0.153 | 7,524 | 1.00 | 48.0 | 16 | 32 | 1007 |
+| c_all_machine | 770 | 0.092 | 7,524 | 1.00 | 48.0 | 16 | 32 | 1007 |
+| c_all_pool | 1,134 | 0.362 | 6,936 | 1.00 | 56.1 | 17 | 40 | 1005 |
+| c_all_uring | 871 | 0.119 | 7,552 | 1.00 | 48.0 | 16 | 32 | 1007 |
+| c_evented | 485 | 0.151 | 1,252 | 1.00 | 32.1 | 16 | 32 | 1005 |
+| c_machine | 392 | 0.093 | 1,252 | 1.00 | 32.1 | 16 | 32 | 1005 |
+| c_pool | 980 | 0.377 | 1,816 | 1.00 | 40.1 | 17 | 40 | 1004 |
+| c_threads | 3,448 | 9.021 | 2,072 | 1.01 | 10.3 | 16 | 8 | 228 |
+| c_uring | 511 | 0.110 | 1,280 | 1.00 | 32.1 | 16 | 32 | 1005 |
+| rs_all_tokio_ct | 2,968 | 0.046 | 41,744 | 1.00 | 285.2 | 860 | 136 | 1010 |
+| rs_all_tokio_mt | 3,162 | 0.114 | 41,040 | 1.00 | 264.4 | 860 | 136 | 1010 |
+| rs_tokio_ct | 2,252 | 0.143 | 2,816 | 1.00 | 256.3 | 864 | 136 | 1007 |
+| rs_tokio_mt | 2,385 | 0.304 | 3,088 | 1.00 | 256.4 | 865 | 136 | 1007 |
+| rs_all_tokio_uring | 2,969 | 0.052 | 42,000 | 1.00 | 285.3 | 950 | 136 | 1010 |
+| rs_tokio_uring | 2,265 | 0.159 | 2,652 | 1.00 | 256.3 | 957 | 136 | 1008 |
+
+#### echo
+
+50 connections, 20,000 requests a second for 5 s (100,000 requests of 32 bytes) from `loadgen`, measured from the time each request was due. Medians of 5 runs. Valgrind and strace slow a server many times over, so **ins/req** (user space, the start of the process included, about 25 a request for C) and **calls/req** come from one run of their own at 1,000 requests a second for 10 s, which every server keeps up with under them.
+
+| server | ins/req | calls/req | peak KB | p50 µs | p99 µs | p999 µs | max µs | errors | allocs/req | bin KB |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| lus_evented | 3,762 | 6.93 | 1,484 | 21 | 2,281 | 6,312 | 9,518 | 0 | 0.00 | 58 |
+| lus_workers | 919 | 3.90 | 2,260 | 23 | 826 | 3,692 | 8,056 | 0 | 0.00 | 29 |
+| lus_ring | 4,924 | 1.96 | 1,528 | 21 | 2,097 | 4,999 | 7,438 | 0 | 0.00 | 74 |
+| c_evented | 178 | 4.02 | 1,428 | 20 | 2,051 | 6,553 | 11,528 | 0 | 0.00 | 16 |
+| c_threads | 196 | 2.09 | 1,936 | 20 | 351 | 4,088 | 8,880 | 0 | 0.00 | 16 |
+| c_uring | 314 | 1.89 | 1,548 | 21 | 2,044 | 5,484 | 8,311 | 0 | 0.00 | 16 |
+| rs_tokio_ct | 2,455 | 4.01 | 2,820 | 21 | 6,386 | 19,205 | 22,284 | 0 | 0.00 | 938 |
+| rs_tokio_mt | 3,451 | 4.14 | 3,144 | 20 | 1,819 | 5,823 | 8,899 | 0 | 0.00 | 938 |
+| rs_tokio_uring | 8,293 | 5.74 | 2,816 | 25 | 3,156 | 9,817 | 12,073 | 0 | 0.00 | 1,003 |
+
+The tail is the machine's, not the servers': a thread that only reads the clock on an idle vCPU of this guest sees about 25 pauses a second longer than 1 ms (the longest 3.9 ms), the host taking the vCPU away. p50 is the number to compare; p99 and beyond move by several ms from run to run for every server.
+
+### Findings on Linux
+
+**Luminus `inline` is within a factor of 2 of C state machines on x86, and 5 times cheaper than Rust.** A task spawned, yielded and joined: 384 against 239 for C and 1,841 to 1,933 for futures and tokio; a yield 83 against 20 and 408 to 513; a skynet task 237 against 169; a pingpong round 892 against 494. As on macOS, no allocation per task in a group, where tokio makes one of 256 bytes and futures four.
+
+**`evented` and `ring` cost what tokio costs per task, 12 times C's, and 3 times tokio's per yield.** many: 3,025 (`evented`) and 3,244 (`ring`) a task, against 1,933 (tokio current_thread), 1,885 (tokio-uring) and 243 (C over epoll or io_uring). yield_many: 1,553 and 1,725 a yield, against 513 and 22. A profile of many on `ring` puts 21% in `swap_seat` (two calls a task, 341 instructions each), 16% in `begin`, 15% in `visit`, 12% in `settle`: the helpers of the loop take the whole `Tasks` record of sixteen fields by value and give it back, and each moves a 112-byte `Seat` out and in. `ring` and `evented` share that code, so they cost the same.
+
+**A `block_on` on `evented` wipes 64 KB, on `ring` 10 KB.** `evented` clears its watch table (8,192 words) at each `block_on`, `ring` has no watch table and clears five tables of 256 words (about 670 instructions). A pingpong round, one `block_on`, costs 9,190 on `evented`, 5,911 on `ring`, 3,796 on tokio and 512 in C. skynet, one `block_on` a node: 1,928 a task on `evented`, 1,665 on `ring`.
+
+**`ring` makes no system call where no task waits on the kernel; `evented` polls once per 64 tasks.** many and yield_many: 0 calls on `ring`, 0.016 a task or yield on `evented` (15,625 and 10,000 `epoll_wait` with a timeout of 0), 0.024 to 0.047 on tokio, 0 in C, which waits only when its run queue is empty.
+
+**`evented` sleeps to the millisecond on Linux.** `poller.lus` gives `epoll_wait` its timeout in milliseconds, rounded up, so on timers, whose deadlines are 10 µs apart, `evented` wakes 2,643 times in 1 s and fires about 38 timers a wake, each up to 1 ms late. `ring` gives `io_uring_enter` a timeout in nanoseconds and wakes 11,000 times (0.113 a timer), as C over epoll with a timerfd (0.151) or io_uring (0.110) and tokio (0.143). Per timer: 3,984 on `evented`, 4,407 on `ring`, 485 to 511 in C, 2,252 on tokio.
+
+**Echo: `ring` makes the fewest system calls of any server, and Luminus spends the most user instructions.** A request on `ring` is 1.96 system calls (a read and a write are entries of the ring, sent with the wait in one `io_uring_enter`), the same as C over liburing (1.89) and half of epoll's (C 4.02, tokio 4.01). `evented` makes 6.93. strace of one run gives, per request: two `read`s, the first `EAGAIN`; two `epoll_ctl`, of which one fails (2,990 errors in 6,031 calls), so the interest is armed again at each wait and its first try is refused; about two `epoll_wait`; one `write`. tokio-uring makes 5.74. In user space a request costs 3,762 instructions on `evented` and 4,924 on `ring`, against 178 and 314 in C and 2,455 and 8,293 on tokio and tokio-uring: the same loop costs as above, a step, a `settle` and the moves of the seat at each request. Latency: p50 21 µs on every single-thread server.
+
+**Memory and size.** Peak RSS 1.3 to 1.6 MB for every Luminus row on one thread, the C rows' 1.3 to 1.5 MB, against 2.2 to 3.1 MB for Rust. Binaries: 20 to 74 KB for Luminus (`ring` the largest), 15 to 17 KB for C, 540 to 1,030 KB for Rust.
+
+**`workers` against C threads.** Both start a thread per task: 8 to 9 system calls a task (on `workers`: `clone3`, `madvise`, four `rt_sigprocmask`, `set_robust_list`, `rseq`), about 3,000 user instructions. A yield on `workers` is answered at once (83, no call), where C calls `sched_yield` (1.00 a yield). skynet on `workers` takes 4.5 s on the wall against 1.1 s in C, the tick of 1 ms in `join_next`, as on macOS.
+
+### Measurement problems met on Linux
+
+- No PMU in the guest: instructions come from valgrind, user space only.
+- Valgrind counts a `rep stosb` per byte: the tunables in `linux.sh` fix it (e5aa584b).
+- `run.sh` sourced `linux.sh` before it defined the echo functions, so the macOS `echo_once` ran on Linux (e5aa584b).
+- `run.sh`'s table took the line `empty c size N` as the empty program's count, so it never took the start of the process out. On macOS that is 8.3M instructions over the operations: about 8 an operation for 1,000,000, 415 to 830 for the rows of a thread per task. Fixed with these tables; the macOS tables above are as they were measured.
+- The guest's own pauses make echo's p99 and beyond the machine's.
+
+No defect of the checker or the library blocked a Linux program: every `ring` variant is its `evented` twin with the driver's name changed, and builds and runs.
+
+### Left undone
+
+- Echo with more connections than one group holds (64): the Luminus servers take 50.
+- Cycles per operation: no counter here.
+- pingpong and skynet in their new shape (one `block_on`, rounds and nodes as children): measured on the branch that changed them, not here.

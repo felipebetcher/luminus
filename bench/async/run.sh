@@ -93,8 +93,6 @@ extra_variants() {
     :
 }
 
-[ "$(uname)" = Linux ] && . ./linux.sh
-
 # ---- Building ---------------------------------------------------------------
 
 (cd ../../compiler && cargo build --release --quiet)
@@ -269,6 +267,9 @@ run_echo() {
     awk '{ printf "%-16s %10d %10d %8d %8d %8d %8d %6d %10s %10d\n", $1, $2, $3 / 1024, $4, $5, $6, $7, $8, $9, $10 / 1024 }' "$OUT/echo"
 }
 
+# Linux replaces `measure`, `echo_once` and `extra_variants` here.
+[ "$(uname)" = Linux ] && . ./linux.sh
+
 if [ "${1:-}" = echo ]; then
     run_echo
     exit 0
@@ -310,7 +311,8 @@ done
 # allocations and bytes per operation, the size of the binary and of one
 # task's state, and the median time on the wall.
 awk '
-    $2 == "c" && $1 == "empty" { base = $3; basec = $4; next }
+    $2 == "c" && $1 == "empty" && $3 != "size" { base = $3; basec = $4; next }
+    $1 == "empty" { next }
     $3 == "size" { size[$1, $2] = $4; next }
     $3 == "task_bytes" { task[$1, $2] = $4; next }
     $3 == "ops" { ops[$1, $2] = $4; next }

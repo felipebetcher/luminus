@@ -14,8 +14,14 @@
 #
 #   OUT=../../compiler/target/bench/async sh -c '. ./linux.sh; syscall_table'
 
+# Valgrind counts each byte a `rep stosb` or `rep movsb` writes as an
+# instruction, where the processor retires the instruction once; glibc's
+# memset and memcpy use them from 2 KB on. The tunables keep glibc on its
+# vector loops, whose instructions valgrind counts as the processor does.
+COUNTED_GLIBC=glibc.cpu.x86_rep_stosb_threshold=0x7fffffffffffffff:glibc.cpu.x86_rep_movsb_threshold=0x7fffffffffffffff
+
 instructions() {
-    valgrind --tool=callgrind --callgrind-out-file=/dev/null "$@" 2>&1 >/dev/null \
+    GLIBC_TUNABLES=$COUNTED_GLIBC valgrind --tool=callgrind --callgrind-out-file=/dev/null "$@" 2>&1 >/dev/null \
         | awk '/Collected :/ { print $NF }'
 }
 
@@ -89,7 +95,7 @@ echo_once() {
     shift
     counted="$OUT/echo_counted_${1##*/}"
     if [ ! -f "$counted" ] || [ "$1" -nt "$counted" ]; then
-        requests=$(serve_slow valgrind --tool=callgrind --callgrind-out-file=/dev/null "$@")
+        requests=$(serve_slow env GLIBC_TUNABLES=$COUNTED_GLIBC valgrind --tool=callgrind --callgrind-out-file=/dev/null "$@")
         ins=$(awk '/Collected :/ { print $NF }' "$OUT/slow")
         requests_traced=$(serve_slow strace -f -c -o "$OUT/strace" "$@")
         calls=$(awk '/ total$/ { print $(NF - 2) }' "$OUT/strace")
