@@ -77,16 +77,18 @@ pub extern ring_bell: function (done: List(Event), host: Host(done), ev: Ref(Bel
     -> (host: Host(append(_, done)), ring) = "lus_ring_bell";
 
 // What a loop that runs several tasks on one thread uses to park a task on a
-// bell, in place of `wait_bell`, which would put the thread to sleep. Each is
-// one compare and exchange of C, and none waits. `take_ring` takes a ring
-// that is there. `arm_bell`, before the loop sleeps in its poller, writes the
-// loop's doorbell in `waiter` and marks the word as slept on, so that a ring
-// rings the doorbell; where a ring is there it takes it instead. `disarm_bell`,
-// once the loop is awake, takes back the mark, or the ring that came. A
-// doorbell is `1` and its descriptor, so `waiter` is never `0` for a loop.
+// bell, in place of `wait_bell`, which would put the thread to sleep. None
+// waits. `take_ring` takes a ring that is there, with the fact that the bell
+// rang. The three others leave a ring where it is, for `take_ring`, and say
+// whether one is there, 1 or 0: `bell_rang` looks; `arm_bell`, before the
+// loop sleeps in its poller, writes the loop's doorbell in `waiter` and marks
+// the word as slept on, so that a ring rings the doorbell; `disarm_bell`,
+// once the loop is awake, takes the mark back. A doorbell is `1` and its
+// descriptor, so `waiter` is never `0` for a loop.
 pub extern take_ring: function (ev: Ref(Bell), listen: Listen(ev)) -> (listen, rung: Maybe(Rung(ev))) = "lus_take_ring";
-pub extern arm_bell: function (ev: Ref(Bell), listen: Listen(ev), door: u64) -> (listen, rung: Maybe(Rung(ev))) = "lus_arm_bell";
-pub extern disarm_bell: function (ev: Ref(Bell), listen: Listen(ev)) -> (listen, rung: Maybe(Rung(ev))) = "lus_disarm_bell";
+pub extern bell_rang: function (ev: Ref(Bell), listen: Listen(ev)) -> (listen, rang: u64) = "lus_bell_rang";
+pub extern arm_bell: function (ev: Ref(Bell), listen: Listen(ev), door: u64) -> (listen, rang: u64) = "lus_arm_bell";
+pub extern disarm_bell: function (ev: Ref(Bell), listen: Listen(ev)) -> (listen, rang: u64) = "lus_disarm_bell";
 
 // ---- Requests --------------------------------------------------------------
 

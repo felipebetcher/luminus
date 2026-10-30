@@ -56,6 +56,8 @@ void lus_wait_bell(struct bell *ev) {
     if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 0, memory_order_acquire, memory_order_acquire)) {
         return;
     }
+    /* A thread sleeps on the futex: a ring wakes it, not a loop's doorbell. */
+    ev->waiter = 0;
     seen = 0;
     if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 2, memory_order_acquire, memory_order_acquire)) {
         while (atomic_load_explicit(&ev->state, memory_order_acquire) == 2) {
@@ -90,34 +92,36 @@ void lus_ring_bell(struct bell *ev) {
     }
 }
 
-/* The answers of the three functions below are a `Maybe` of the language:
-   0 for `.Yes`, a ring was taken, and 1 for `.No`. */
-enum { TOOK = 0, NONE = 1 };
-
+/* `lus_take_ring` answers a `Maybe` of the language: 0 for `.Yes`, a ring
+   was taken, and 1 for `.No`. The three others answer 1 where a ring is
+   there, which they leave, and 0 where none is. */
 uint64_t lus_take_ring(struct bell *ev) {
     uint32_t seen = 1;
     if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 0, memory_order_acquire, memory_order_relaxed)) {
-        return TOOK;
+        return 0;
     }
-    return NONE;
+    return 1;
+}
+
+uint64_t lus_bell_rang(struct bell *ev) {
+    return atomic_load_explicit(&ev->state, memory_order_relaxed) == 1;
 }
 
 uint64_t lus_arm_bell(struct bell *ev, uint64_t door) {
     ev->waiter = door;
     uint32_t seen = 0;
-    if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 2, memory_order_acq_rel, memory_order_acquire)) {
-        return NONE;
+    if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 2, memory_order_acq_rel, memory_order_relaxed)) {
+        return 0;
     }
-    /* A ring is there: it is taken, and the loop does not sleep on it. */
-    atomic_store_explicit(&ev->state, 0, memory_order_relaxed);
-    return TOOK;
+    return 1;
 }
 
 uint64_t lus_disarm_bell(struct bell *ev) {
     uint32_t seen = 2;
-    if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 0, memory_order_acquire, memory_order_acquire)) {
-        return NONE;
+    if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 0, memory_order_relaxed, memory_order_relaxed)) {
+        ev->waiter = 0;
+        return 0;
     }
-    atomic_store_explicit(&ev->state, 0, memory_order_relaxed);
-    return TOOK;
+    ev->waiter = 0;
+    return seen == 1;
 }

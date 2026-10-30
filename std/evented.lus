@@ -30,7 +30,7 @@ atomic = std.atomic;
 driver = std.driver;
 (Descriptor, Waits, Open, May, Stopped, Instant, never, Interest, descriptor_number) = std.system;
 system = std.system;
-(Poller, Polls) = std.poller;
+(Poller, Polls, Doorbell, Rings, Clears) = std.poller;
 poller = std.poller;
 
 // ---- The loop --------------------------------------------------------------
@@ -141,6 +141,13 @@ Parked = type (want: Request) {
     ),
     Sleeping(bound: driver.Bound, same: Eq(want, .Request(op = .Sleep, bound))),
     Yielding(bound: driver.Bound, same: Eq(want, .Request(op = .Yield, bound))),
+    Notifying(
+        ev: Ref(driver.Bell),
+        given: 0 driver.Listen(ev),
+        bound: driver.Bound,
+        listen: driver.Listen(ev),
+        same: Eq(want, .Request(op = .Notify(ev, listen = given), bound)),
+    ),
     Joining(
         Done: function (m: Name, w: View) -> 0 Type,
         head: 0 Ref(Header),
@@ -346,9 +353,16 @@ try_now = function (
             .Go = halted else { .Halt { (tried = .Answered(reply = .Ready(result = .Error(reason = .Cancelled))), bound) } };
             (tried = .Waiting(parked = .Readying(file, interest, bound, waits = waits, given = given, free = free, same = .Refl)), bound)
         }
-        .Notify(ev) {
-            (listen = heard, rung = rang) = driver.wait_bell(ev);
-            (tried = .Answered(reply = .Notify(result = .Ok(value = rang), listen = heard)), bound)
+        // A wait on a bell takes a ring that is there, and otherwise parks
+        // the task: the loop looks at its bell at each pass, and wakes it
+        // where it rang (lang.md 4.11).
+        .Notify(ev, listen = given) {
+            .Go = halted else { .Halt { (tried = .Answered(reply = .Notify(result = .Error(reason = .Cancelled), listen = given)), bound) } };
+            (rung = took, listen = heard) = driver.take_ring(ev, listen = given);
+            match took {
+                .Yes(proof = rang) { (tried = .Answered(reply = .Notify(result = .Ok(value = rang), listen = heard)), bound) }
+                .No { (tried = .Waiting(parked = .Notifying(ev, bound, given = given, listen = heard, same = .Refl)), bound) }
+            }
         }
         .Sleep {
             .Go = halted else { .Halt { (tried = .Answered(reply = .Sleep(result = .Error(reason = .Cancelled))), bound) } };
@@ -464,6 +478,14 @@ retry = function (
             .Refl = same;
             (tried = .Answered(reply = .Yield(result = .Ok(value = .Unit))))
         }
+        .Notifying(ev, bound, given = given, listen = held, same = same) {
+            .Refl = same;
+            (rung = took, listen = heard) = driver.take_ring(ev, listen = held);
+            match took {
+                .Yes(proof = rang) { (tried = .Answered(reply = .Notify(result = .Ok(value = rang), listen = heard))) }
+                .No { (tried = .Waiting(parked = .Notifying(ev, bound, given = given, listen = heard, same = .Refl))) }
+            }
+        }
         .Joining(place, key, bound, Done = Done, head = head, here = here, given = given, held = held, same = same) {
             .Refl = same;
             (result = found, held = back) = join_once(place, expected = mine, mine, other = 0, here = here, held = held, was_open = two_up(mine, low));
@@ -548,6 +570,10 @@ give_up = function (
                 .TimedOut { (tried = .Answered(reply = .Yield(result = .Ok(value = .Unit)))) }
                 _ { (tried = .Answered(reply = .Yield(result = .Error(reason = why)))) }
             }
+        }
+        .Notifying(ev, bound, given = given, listen = held, same = same) {
+            .Refl = same;
+            (tried = .Answered(reply = .Notify(result = .Error(reason = why), listen = held)))
         }
         .Joining(place, key, bound, Done = Done, head = head, here = here, given = given, held = held, same = same) {
             .Refl = same;
@@ -848,24 +874,41 @@ free_tables = function (tables: Tables, heap: Heap) -> (heap) {
 // nothing but its counts. What the tasks wait on is in their requests, which
 // the loop holds while it waits.
 
-pub Polling = type { pub Polling(poller: Poller, polls: Polls(poller), tables: Tables) };
+// The loop: its poller, its tables, and its doorbell, which a bell that a
+// parked task waits on rings where the loop sleeps in the poller.
+pub Polling = type {
+    pub Polling(poller: Poller, polls: Polls(poller), tables: Tables, door: Doorbell, rings: Rings(door), clears: Clears(door)),
+};
+
+// The key of the doorbell's registration, past every descriptor's, so that
+// the wait that reports it wakes no task.
+door_key: u64 = 4294967296;
 
 open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
     -> (root, may, heap, host: Host(append(_, done)), made: Option(Polling)) {
     .Ok(value = (poller = made, polls = right)) = poller.open_poller().result else { .Error { (made = .None) } };
-    .Some(value = tables) = make_tables(heap = heap).made else {
-        .None {
-            poller.close_poller(poller = made, polls = right);
+    (result = belled, polls = kept) = poller.open_doorbell(poller = made, key = door_key, part = 1, polls = right);
+    .Ok(value = (bell, rings = rings, clears = clears)) = belled else {
+        .Error {
+            poller.close_poller(poller = made, polls = kept);
             (made = .None)
         }
     };
-    (made = .Some(value = .Polling(poller = made, tables, polls = right)))
+    .Some(value = tables) = make_tables(heap = heap).made else {
+        .None {
+            poller.close_doorbell(bell, rings = rings, clears = clears);
+            poller.close_poller(poller = made, polls = kept);
+            (made = .None)
+        }
+    };
+    (made = .Some(value = .Polling(poller = made, tables, door = bell, polls = kept, rings = rings, clears = clears)))
 };
 
 close = function (inst: Name, thread: ThreadId, rt: Polling, heap: Heap, done: List(Event), host: Host(done))
     -> (heap, host: Host(append(_, done))) {
-    .Polling(poller = held, tables, polls = right) = rt;
+    .Polling(poller = held, tables, door = bell, polls = right, rings = rings, clears = clears) = rt;
     free_tables(tables, heap = heap);
+    poller.close_doorbell(bell, rings = rings, clears = clears);
     poller.close_poller(poller = held, polls = right);
 };
 
@@ -1020,6 +1063,7 @@ Run = type (thread: ThreadId) {
         soonest: Instant,
         grouped: u64,
         polled: u64,
+        belled: u64,
     ),
 };
 
@@ -1041,7 +1085,8 @@ Places = type (thread: ThreadId) {
 // that waits to read it and the one that waits to write it, as `who` says, 0
 // for none. `soonest` is no later than every seat's deadline, so a turn looks
 // at the deadlines only once the clock reaches it, `grouped` counts the marks
-// with `on_group`, and `polled` those with `on_poller`.
+// with `on_group`, `polled` those with `on_poller`, and `belled` those with
+// `on_bell`.
 Tasks = type (thread: ThreadId, places: Places(thread)) {
     Tasks(
         t: Ref(Run(thread)),
@@ -1073,6 +1118,9 @@ on_poller: u64 = 64;
 // Not a mark: what `arm_parked` gives for a yield, which is answered at once
 // and runs after every task queued before it.
 yielded: u64 = 128;
+// A seat whose request waits on a bell: the loop looks at the bell at each
+// pass (`look_out`).
+on_bell: u64 = 256;
 
 // Who waits on a descriptor or on a task's end: 1 for the root, `i + 2` for
 // the seat `i`. A join writes `who + 1` in the end word it waits on, which is
@@ -1201,7 +1249,13 @@ unqueue = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(pla
         .No { 1 }
     };
     (diff = still) = sub_wrap(a = polled, b = off);
-    mut t.front = after % seat_room; mut t.count = count - 1; mut t.grouped = left; mut t.polled = still;
+    belled = t.belled;
+    unbelled: u64 = match mark & on_bell == 0 {
+        .Yes { 0 }
+        .No { 1 }
+    };
+    (diff = bells) = sub_wrap(a = belled, b = unbelled);
+    mut t.front = after % seat_room; mut t.count = count - 1; mut t.grouped = left; mut t.polled = still; mut t.belled = bells;
     (tasks = .Tasks(t, ring = r2, marks = m2, untils = untils, spare = spare, watch = watch, seated = sd, slept = sl), next = i, mark)
 };
 
@@ -1665,6 +1719,9 @@ arm_parked = function (
             (tasks, tried = .Answered(reply = .Yield(result = .Ok(value = .Unit))), until = never, group = yielded)
         }
         .Grouping(group, bound, same = same) { (tasks, tried = .Waiting(parked = .Grouping(group, bound, same = same)), until = bound.until, group = on_group) }
+        .Notifying(ev, bound, given = given, listen = held, same = same) {
+            (tasks, tried = .Waiting(parked = .Notifying(ev, bound, given = given, listen = held, same = same)), until = bound.until, group = on_bell)
+        }
         _ { (tasks, tried = .Waiting(parked), until = never, group = 0) }
     }
 };
@@ -1692,7 +1749,13 @@ mark_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
         .Yes { 0 }
         .No { 1 }
     };
-    mut t.grouped = add_wrap(a = grouped, b = added).sum; mut t.polled = add_wrap(a = polled, b = armed).sum;
+    // And one that takes `on_bell`, one more that waits on a bell.
+    belled = t.belled;
+    rung: u64 = match { mark | bits } & on_bell == mark & on_bell {
+        .Yes { 0 }
+        .No { 1 }
+    };
+    mut t.grouped = add_wrap(a = grouped, b = added).sum; mut t.polled = add_wrap(a = polled, b = armed).sum; mut t.belled = add_wrap(a = belled, b = rung).sum;
     (tasks = .Tasks(t, ring = ring, marks = m2, untils = untils, spare = spare, watch = watch, seated = sd, slept = sl))
 };
 
@@ -1932,7 +1995,7 @@ resume = function (
         .Waiting(parked = kept) {
             // A group's wait looks again at the next end, and a wait on the
             // poller is still one.
-            group = mark & const { on_group | on_poller };
+            group = mark & const { on_group | on_poller | on_bell };
             .Ok(value = (tasks = asleep)) = put_seat(tasks, i, seat = .Asleep) else { .Error(reason) { .Error(reason) } };
             .Ok(value = (tasks = placed)) = put_sleeper(
                 tasks = asleep,
@@ -2213,6 +2276,81 @@ queued_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
     (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd, slept = sl), queued = count, pending = waits)
 };
 
+// How many seats wait on a bell.
+bells_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), belled: u64) {
+    .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd, slept = sl) = tasks;
+    belled = t.belled;
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd, slept = sl), belled)
+};
+
+// What `how` does to the bell of a request that waits on one, leaving a ring
+// where it is: 0 looks, 1 arms it with `door` before the loop sleeps, 2
+// takes the arm back once the loop is awake (driver.lus). `rang` is 1 where
+// a ring is there; a request that waits on no bell gives 0.
+touch_bell = function (want: 0 Request, parked: Parked(want), how: u64, door: u64) -> (parked: Parked(want), rang: u64) {
+    match parked {
+        .Notifying(ev, bound, given = given, listen = held, same = same) {
+            (rang, listen = back) = match how == 0 {
+                .Yes { driver.bell_rang(ev, listen = held) }
+                .No {
+                    match how == 1 {
+                        .Yes { driver.arm_bell(ev, door, listen = held) }
+                        .No { driver.disarm_bell(ev, listen = held) }
+                    }
+                }
+            };
+            (parked = .Notifying(ev, bound, given = given, listen = back, same = same), rang)
+        }
+        other { (parked = other, rang = 0) }
+    }
+};
+
+// The same, on what a seat that sleeps keeps.
+touch_sleeper = function (thread: ThreadId, sleeper: Sleeper(thread), how: u64, door: u64) -> (sleeper: Sleeper(thread), rang: u64) {
+    .Sleeper(cell, step, head, waiting, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) = sleeper;
+    (parked = kept, rang) = touch_bell(parked = waiting, how, door, want = want);
+    (
+        sleeper = .Sleeper(cell, step, head, waiting = kept, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
+        rang,
+    )
+};
+
+// Does `how` to the bell of every seat that waits on one, and queues each
+// whose bell rang, whose step takes the ring. `rang` is 1 where one did. It
+// asks nothing where no seat waits on a bell.
+touch_bells = function (
+    done: List(Event),
+    host: Host(done),
+    thread: ThreadId,
+    places: 0 Places(thread),
+    tasks: Tasks(places),
+    how: u64,
+    door: u64,
+) -> Result((host: Host(append(_, done)), tasks: Tasks(places), rang: u64), Exited) {
+    (tasks = counted, belled) = bells_of(tasks);
+    .No = belled == 0 else { .Yes { .Ok(value = (tasks = counted, rang = 0)) } };
+    (tasks = sized, fresh) = used(tasks = counted);
+    loop (i: u64 = 0, tasks: Tasks(places) = sized, rang: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = i < fresh else { .No { .Ok(value = (tasks, rang)) } };
+        (tasks = looked, mark) = mark_of(tasks, i);
+        match mark & on_bell == 0 {
+            .Yes { self(i = i + 1, tasks = looked, rang) }
+            .No {
+                .Ok(value = (tasks = taken, sleeper = slept)) = take_sleeper(tasks = looked, i) else { .Error(reason) { .Error(reason) } };
+                (sleeper = back, rang = this) = touch_sleeper(sleeper = slept, how, door);
+                .Ok(value = (tasks = put)) = put_sleeper(tasks = taken, i, sleeper = back) else { .Error(reason) { .Error(reason) } };
+                match this == 0 {
+                    .Yes { self(i = i + 1, tasks = put, rang) }
+                    .No {
+                        (tasks = woke) = queue(tasks = put, i, bits = 0);
+                        self(i = i + 1, tasks = woke, rang = 1)
+                    }
+                }
+            }
+        }
+    }
+};
+
 // The end of a pass over the ring: the loop waits on the poller where no
 // seat is queued and the root cannot run (`idle`), until the nearest
 // deadline; it looks at the poller without waiting where a request of a
@@ -2240,6 +2378,7 @@ look_out = function (
     idle: u64,
     waits: u64,
     now: Instant,
+    door: u64,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -2254,16 +2393,36 @@ look_out = function (
     ),
     Exited,
 ) {
-    (tasks = counted, queued, pending) = queued_of(tasks);
+    // A bell rung since the last pass wakes the seat that waits on it, with
+    // no system call (lang.md 4.11).
+    .Ok(value = (tasks = swept)) = touch_bells(tasks, how = 0, door) else { .Error(reason) { .Error(reason) } };
+    (tasks = counted, queued, pending) = queued_of(tasks = swept);
     blocks: u64 = match queued == 0 {
         .Yes { idle }
         .No { 0 }
     };
     match blocks == 1 {
-        .Yes { turn(held, tasks = counted, events, size, root_until, full = full) }
+        .Yes {
+            // The bells are armed for the time the loop sleeps, so that a
+            // ring from another thread rings the doorbell; one that rang
+            // already wakes its seat, and the loop does not sleep.
+            .Ok(value = (tasks = armed, rang = early)) = touch_bells(tasks = counted, how = 1, door) else { .Error(reason) { .Error(reason) } };
+            stops: Instant = match early == 0 {
+                .Yes { root_until }
+                .No { 0 }
+            };
+            .Ok(value = (tasks = turned, root_bits, now = later, still = kept)) = turn(held, tasks = armed, events, size, root_until = stops, full = full) else {
+                .Error(reason) { .Error(reason) }
+            };
+            .Ok(value = (tasks = awake)) = touch_bells(tasks = turned, how = 2, door) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (tasks = awake, root_bits, now = later, still = kept))
+        }
         .No {
             .No = pending | waits == 0 else { .Yes { .Ok(value = (tasks = counted, root_bits = 0, now, still = full)) } };
-            turn(held, tasks = counted, events, size, root_until = 0, full = full)
+            .Ok(value = (tasks = looked, root_bits, now = later, still = kept)) = turn(held, tasks = counted, events, size, root_until = 0, full = full) else {
+                .Error(reason) { .Error(reason) }
+            };
+            .Ok(value = (tasks = looked, root_bits, now = later, still = kept))
         }
     }
 };
@@ -2391,6 +2550,7 @@ drain = function (
     full: Filled(cells),
     slots: usize,
     whole: Eq(nat(slots), k),
+    door: u64,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -2430,7 +2590,7 @@ drain = function (
             .Yes {
                 (tasks = counted, live) = live_tasks(tasks);
                 .No = live == 0 else { .Yes { .Ok(value = (tasks = counted, still = full)) } };
-                .Ok(value = (tasks = looked, now = later, still = kept)) = look_out(held, tasks = counted, events, size = slots, root_until = never, idle = 1, waits = 0, now, full = full) else {
+                .Ok(value = (tasks = looked, now = later, still = kept)) = look_out(held, tasks = counted, events, size = slots, root_until = never, idle = 1, waits = 0, now, door, full = full) else {
                     .Error(reason) { .Error(reason) }
                 };
                 (tasks = next_pass, queued) = queued_of(tasks = looked);
@@ -2469,6 +2629,7 @@ run_loop = function (
     full: Filled(cells),
     slots: usize,
     whole: Eq(nat(slots), k),
+    door: u64,
     done: List(Event),
     host: Host(done),
 ) -> Result(
@@ -2513,7 +2674,7 @@ run_loop = function (
                 };
                 .Wait(want) = next else {
                     .Done {
-                        .Ok(value = (tasks = drained, still = kept)) = drain(held, tasks, now, events, slots, full = full) else {
+                        .Ok(value = (tasks = drained, still = kept)) = drain(held, tasks, now, events, slots, door, full = full) else {
                             .Error(reason) { .Error(reason) }
                         };
                         .Ok(value = (tasks = drained, still = kept, own = left))
@@ -2560,7 +2721,7 @@ run_loop = function (
                     .Yes {
                         match looked == 0 {
                             .Yes {
-                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, still = kept)) = look_out(held, tasks, events, size = slots, root_until = never, idle = 0, waits = 0, now, full = full) else {
+                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, still = kept)) = look_out(held, tasks, events, size = slots, root_until = never, idle = 0, waits = 0, now, door, full = full) else {
                                     .Error(reason) { .Error(reason) }
                                 };
                                 self(rooted = .Queued(got), tasks = looked_out, now = later, root_until, root_bits = root_bits | by_turn, root_group, pass, looked = 1, full = kept)
@@ -2599,8 +2760,20 @@ run_loop = function (
                         woken: u64 = due | root_bits & in_ring;
                         match looked == 0 {
                             .Yes {
-                                idle: u64 = match woken == 0 {
+                                // A bell the root waits on that rang wakes
+                                // it. Before a look that may sleep, its bell
+                                // is armed too, and the mark taken back after.
+                                (parked = looked_at, rang = root_rang) = touch_bell(parked = waiting, how = 0, door, want = want);
+                                quiet: u64 = match woken | root_rang == 0 {
                                     .Yes { 1 }
+                                    .No { 0 }
+                                };
+                                (parked = armed_root, rang = early) = match quiet == 1 {
+                                    .Yes { touch_bell(parked = looked_at, how = 1, door, want = want) }
+                                    .No { (parked = looked_at, rang = 0) }
+                                };
+                                idle: u64 = match early == 0 {
+                                    .Yes { quiet }
                                     .No { 0 }
                                 };
                                 waits: u64 = match root_group & on_poller == 0 {
@@ -2612,10 +2785,18 @@ run_loop = function (
                                     }
                                     .No { 1 }
                                 };
-                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, still = kept)) = look_out(held, tasks, events, size = slots, root_until, idle, waits, now, full = full) else {
+                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, still = kept)) = look_out(held, tasks, events, size = slots, root_until, idle, waits, now, door, full = full) else {
                                     .Error(reason) { .Error(reason) }
                                 };
-                                self(rooted = .Sleeping(waiting, want = want, same = told), tasks = looked_out, now = later, root_until, root_bits = root_bits | by_turn, root_group, pass, looked = 1, full = kept)
+                                (parked = disarmed, rang = late) = match quiet == 1 {
+                                    .Yes { touch_bell(parked = armed_root, how = 2, door, want = want) }
+                                    .No { (parked = armed_root, rang = 0) }
+                                };
+                                rung: u64 = match root_rang | early | late == 0 {
+                                    .Yes { 0 }
+                                    .No { in_ring }
+                                };
+                                self(rooted = .Sleeping(waiting = disarmed, want = want, same = told), tasks = looked_out, now = later, root_until, root_bits = root_bits | by_turn | rung, root_group, pass, looked = 1, full = kept)
                             }
                             .No {
                                 (tasks = counted, queued) = queued_of(tasks);
@@ -2700,7 +2881,10 @@ block_on = function (
     host: Host(done),
 ) -> Result((rt: Polling, root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
     .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
-    .Polling(poller = held, tables = kept, polls = right) = rt;
+    .Polling(poller = held, tables = kept, door = bell, polls = right, rings = rings, clears = clears) = rt;
+    // A ring of a bell armed before the loop sleeps rings the doorbell: its
+    // descriptor and 1, so never 0 (driver.lus).
+    door_word = poller.door_word(bell);
     .Tables(ring = r, marks = m, untils = u, spare = p, watch = w, events, cells = caught_cells, caught = caught, full = caught_full, owned = owned) = kept;
     .Made(at = ring_at, table = ring_table) = r;
     .Made(at = marks_at, table = marks_table) = m;
@@ -2731,6 +2915,7 @@ block_on = function (
         soonest = never,
         grouped = 0,
         polled = 0,
+        belled = 0,
     );
     places: Places(thread) = .Places(seats, sleepers, words);
     tasks: Tasks(places) = .Tasks(
@@ -2750,6 +2935,7 @@ block_on = function (
         tasks,
         events,
         slots = room,
+        door = door_word,
         F = F,
         args = args,
         state = first,
@@ -2771,7 +2957,7 @@ block_on = function (
     memory.gather(at = room_for, access = whole_words);
     tables: Tables = .Tables(ring = r2, marks = m2, untils = u2, spare = p2, watch = w2, events, full = kept_full, owned = owned);
     .Ok(value = (
-        rt = .Polling(poller = held, tables, polls = back),
+        rt = .Polling(poller = held, tables, door = bell, polls = back, rings = rings, clears = clears),
         ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
     ))
 };

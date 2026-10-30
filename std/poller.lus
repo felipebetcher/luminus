@@ -720,6 +720,14 @@ pub open_doorbell = function (
     }
 };
 
+// The word through which a bell's ring rings the doorbell from C (driver.lus):
+// its descriptor and 1, the kqueue's on macOS and the eventfd's on Linux, so
+// it is never 0.
+pub door_word = function (bell: Doorbell) -> u64 {
+    (to = number) = convert_wrap(x = bell.number, sign = .Unsigned, width = .W64);
+    add_wrap(a = number, b = 1).sum
+};
+
 // Rings the doorbell, from any thread.
 pub ring_doorbell = function (done: List(effects.Event), host: Host(done), bell: Doorbell, part: memory.Part, rings: Rings(bell, part))
     -> (host: Host(append(_, done)), rings, result: Result(Unit, Error)) {

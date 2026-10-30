@@ -11068,9 +11068,15 @@ modified where it is there, and the call made again when it is ready. The
 language gives a driver no hook at `close_descriptor`, and an `Open`
 carries no identity of the open file, so a number reused after a close
 would otherwise be taken as registered: the cost is one `epoll_ctl` per
-park on Linux, and none for a call that does not block. A bell's ring
-reaches the loop through its doorbell, an eventfd on Linux and a user event
-of kqueue. A turn of the loop is one wait of the poller, whose timeout is
+park on Linux, and none for a call that does not block. A `.Notify` takes a
+ring that is there, and otherwise parks the task with the mark `on_bell`:
+at each pass the loop looks at the bell of every such task and queues the
+ones that rang, whose step takes the ring, so a ring from a task of the same
+loop costs no system call. Before the loop sleeps in the poller it arms
+those bells with its doorbell, an eventfd on Linux and a user event of
+kqueue, which a ring from another thread rings, and it takes the arms back
+once it is awake (Bells, above). A program on `evented` links the C of the
+bell, as one on `inline` does. A turn of the loop is one wait of the poller, whose timeout is
 the nearest deadline, then a run of each task made ready. `.Spawn` puts
 the child in a free seat; a `.Join` of a task that has not ended parks the
 joiner, whose key it writes in the end word, keeping the stop bit. A
@@ -11106,7 +11112,9 @@ completion comes or the nearest deadline only where no task can run and no
 completion is there; a turn with nothing to hand over and nothing to wait
 for makes no call. The kernel posts a completion, and writes the buffer of
 a read, only inside that call. A `.Notify` waits on the bell with the
-thread's `Blocking`, as on `evented`.
+thread's `Blocking`, as on `inline`: on `ring` a task that waits on a bell
+another task of the loop rings waits for ever, until `ring` parks it as
+`evented` does.
 
 **The trace of a task.** A task has a `Host` of its own (section 4.2):
 `prepare` forks it from the spawner's, and `block_on` from its caller's;
