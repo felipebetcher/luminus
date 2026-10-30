@@ -10992,8 +10992,8 @@ of kqueue. The loop steps the tasks on its ring a pass at a time, each that
 was queued when the pass began, then the root where it can run. At the end
 of a pass it waits on the poller, until the nearest deadline, only where no
 task is queued and the root cannot run; it looks at the poller without
-waiting where a request waits on it or on a deadline; and it makes no call
-otherwise. A `.Yield` is answered at once, and its task goes to the back of
+waiting where a request waits on it or on a deadline and 61 tasks were
+stepped since its last look; and it makes no call otherwise. A `.Yield` is answered at once, and its task goes to the back of
 the ring, after every task queued before it. `.Spawn` puts
 the child in a free seat; a `.Join` of a task that has not ended parks the
 joiner, whose key it writes in the end word, keeping the stop bit. A
