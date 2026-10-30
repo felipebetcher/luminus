@@ -1291,3 +1291,15 @@ buffer's access, gives LUS4023 at the `await`: "`_.access`, a
 `memory.Access(args#.buffer, _'1._.after)`, does not leave this branch".
 `.ReadStopped(...) = reply else { .Read(...) { ... } };` then the tuple,
 checks.
+
+## 32. The end of an `alloca`'s scope does not gather `[.Uninit; n]`
+
+Open. `as_cell` on an `alloca` of one cell asks the element, and the checker
+spreads the whole access `.Uninit` into `[.Uninit; 1]` to answer it (lang.md
+4.6). After the cell is emptied and `as_array` gives the array back, its
+content is `[.Uninit]`, and the end of the block, which asks `.Uninit`
+(4.6, "The stack"), is LUS4006: the checker does not gather there. An
+explicit `memory.gather(at = kids)` after `as_array` checks
+(`a_child_runs_in_a_cell_of_its_parents_frame`). 2.10 reads `.Uninit` as
+`[.Uninit; n]` where that is asked; the end of a cell should be answered by
+the same moves, so the reverse is the checker's to write.
