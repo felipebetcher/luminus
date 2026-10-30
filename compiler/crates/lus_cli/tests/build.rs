@@ -7,7 +7,10 @@
 //! from the repository root, and the program is built from where it is.
 //! A program runs in the directory of this test it is built in, so a file it
 //! makes by a relative path is made there.
-//! What it prints and the status it ends with are its `NAME.expected`. What
+//! What it prints and the status it ends with are its `NAME.expected`. A
+//! program that runs on one machine only, as one over io_uring, has
+//! `NAME.TARGET.expected` instead, with `TARGET` the name `--target` takes:
+//! the other machine builds it and does not run it. What
 //! `lus dump rir` prints of it is its `NAME.rir`. A case with a `NAME.c`
 //! beside it declares symbols that file defines, and the command links the
 //! file with the program. A case of more than one file is given its own
@@ -175,9 +178,52 @@ fn transcript(result: &RunResult) -> String {
     text
 }
 
+/// The names `--target` takes, as a `NAME.TARGET.expected` is named.
+const TARGETS: [(Target, &str); 2] = [
+    (Target::Arm64Apple, "arm64-apple"),
+    (Target::X8664Linux, "x86_64-linux"),
+];
+
+/// What a program prints on this machine: its `NAME.expected`, or its
+/// `NAME.TARGET.expected` for this machine's target, or `None` where it has
+/// that file for another target only, and so runs only there.
+fn expected_here(name: &str) -> Option<String> {
+    let read = |path: PathBuf| {
+        fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    };
+    let every = cases_dir().join(format!("{name}.expected"));
+    if every.is_file() {
+        return Some(read(every));
+    }
+    let host = Target::host().unwrap_or_else(|| panic!("this machine is no target"));
+    let mut elsewhere = false;
+    for (target, target_name) in TARGETS {
+        let only = cases_dir().join(format!("{name}.{target_name}.expected"));
+        if only.is_file() {
+            if target == host {
+                return Some(read(only));
+            }
+            elsewhere = true;
+        }
+    }
+    assert!(elsewhere, "{name}.expected: no such file");
+    None
+}
+
 /// Builds one program with the command, with or without the facts, runs it,
 /// and says what went wrong, if anything.
 fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, String> {
+    let out = build_one(dir, name, attributes)?;
+    let variant = if attributes { "facts" } else { "no-facts" };
+    let ran = run_in(&out, Some(dir), LIMIT)
+        .map_err(|error| format!("{name} ({variant}) did not run: {error}"))?;
+    Ok(transcript(&ran))
+}
+
+/// Builds one program with the command, with or without the facts, and gives
+/// where it is.
+fn build_one(dir: &Path, name: &str, attributes: bool) -> Result<PathBuf, String> {
     let variant = if attributes { "facts" } else { "no-facts" };
     let out = dir.join(format!("{name}-{variant}"));
     let out_arg = out.to_string_lossy().into_owned();
@@ -212,22 +258,25 @@ fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, Str
             "{name} ({variant}) did not build, status {status}:\n{err}"
         ));
     }
-    let ran = run_in(&out, Some(dir), LIMIT)
-        .map_err(|error| format!("{name} ({variant}) did not run: {error}"))?;
-    Ok(transcript(&ran))
+    Ok(out)
 }
 
 /// One program is built with and without facts and prints what its
-/// expected file holds.
+/// expected file holds. One that runs on another machine only is built.
 fn builds_and_runs_as_expected_with_and_without_facts(name: String) {
     require_clang();
     let dir = scratch(&format!("programs/{name}"));
     let mut failures: Vec<String> = Vec::new();
-    let expected = fs::read_to_string(cases_dir().join(format!("{name}.expected")))
-        .unwrap_or_else(|error| panic!("{name}.expected: {error}"));
+    let expected = expected_here(&name);
     for attributes in [true, false] {
+        let Some(expected) = &expected else {
+            if let Err(said) = build_one(&dir, &name, attributes) {
+                failures.push(said);
+            }
+            continue;
+        };
         match build_and_run(&dir, &name, attributes) {
-            Ok(got) if got == expected => {}
+            Ok(got) if &got == expected => {}
             Ok(got) => failures.push(format!(
                 "{name} (attributes: {attributes}) printed\n{got}and not\n{expected}"
             )),

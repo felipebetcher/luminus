@@ -1,0 +1,149 @@
+// A group of one seat on `ring`. A first root places a task in the free
+// seat and spawns it there; it ends before the task, which the loop then
+// steps to its end. A second root takes each answer of `next`, releases its
+// seat, and closes the group once no seat is live (lang.md 4.11).
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Alloc, Heap) = std.memory;
+(ThreadId, Mask) = std.invariant;
+(TaskCell, GroupCell, Group) = std.driver;
+(join_next) = std.group;
+(ring) = std.ring;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+// The member: it yields once, so it is a task that waits, and gives back
+// what it was given.
+echo = async function (x: u64) -> u64 {
+    .Yield(result = yielded) = driver.yield_now().await;
+    x
+};
+
+// Places the member and spawns it; where no seat is free, the future comes
+// back, and the program gives the value itself.
+spawn_one = async function (gc: Ref(GroupCell(echo, 1)), opened: Group(gc, driver.empty_seats(1, A = echo.Args)))
+    -> (seat: Result(u64, driver.Future(echo, (x = 21))), group: Group(gc, driver.spawned_into(driver.empty_seats(1, A = echo.Args), seat, F = echo, args = (x = 21)))) {
+    (placed = got) = driver.place(at = gc, fut = echo(x = 21), F = echo, n = 1, group = opened);
+    .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+        .Error(reason = (fut = back, group = full)) { (seat = .Error(reason = back), group = full) }
+    };
+    .Spawn(key, held = promised) = driver.member_spawn(
+        cell = seat,
+        run,
+        step,
+        F = echo,
+        head = gc.head.ref,
+        ids = ids,
+        part = memory.part_half(kept),
+        sid = sid,
+        first = first,
+        begun = begun,
+        seen = seen,
+        n = nm,
+        stake = sealed,
+        words = words,
+        ender = ender,
+        waiter = waiter,
+    ).await;
+    (group = again) = driver.placed(F = echo, head = gc.head.ref, s, n = 1, at = gc, is = .Refl, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+    puts(text = "the task is in its seat");
+    (seat = .Ok(value = s), group = again)
+};
+
+// A group whose members the loop does not name.
+Held = tracked type (gc: Ref(GroupCell(echo, 1))) {
+    Held(seated: List(Option(echo.Args)), group: Group(gc, seated)),
+};
+
+// Takes each answer and releases its seat until no seat is live, then closes
+// the group and frees its cell. It waits only at the top of a turn, before
+// it takes the group, and gives the sum of the results.
+drain = async function (
+    gc: Ref(GroupCell(echo, 1)),
+    owned: Alloc(gc),
+    first: List(Option(echo.Args)),
+    started: Group(gc, first),
+) -> u64 {
+    loop (
+        wait: u64 = 0,
+        total: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held(gc) = .Held(seated = first, group = started),
+        cell_alloc: Alloc(gc),
+        host: Host(append(ran, done)),
+    ) unbounded {
+        // A turn after `next` found none ended waits for one; any other turn
+        // asks with a deadline of 0, which waits for nothing.
+        until: u64 = match wait == 0 {
+            .Yes { 0 }
+            .No { system.never }
+        };
+        .Held(seated = seated, group = group) = held;
+        (group = looked) = join_next(gc, bound = .Bound(until, shielded = .Yes), group = group).await;
+        (next = answer) = driver.next(at = gc, F = echo, n = 1, group = looked);
+        match answer {
+            .Answered(s = seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = echo.Output(got_args), access = finished);
+                puts(text = "the task ended");
+                (group = released) = driver.release(at = gc, s = seat, cell = done_cell, F = echo, n = 1, args = got_args, joining = joining, result = emptied);
+                self(wait = 0, total = value, held = .Held(seated = driver.reseat(seated, nat(seat), .None), group = released))
+            }
+            .NotYet(group = waiting) { self(wait = 1, total, held = .Held(seated = seated, group = waiting)) }
+            // A member that ran on a thread of its own is joined, and its
+            // seat answered at the next turn. On `ring` none does.
+            .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                .Join(held = back) = driver.join(task, bound = driver.forever).await;
+                (group = again) = driver.rejoined(F = echo, n = 1, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = back);
+                self(wait = 0, total, held = .Held(seated = seated, group = again))
+            }
+            .Drained(group = empty_group, empty = empty) {
+                puts(text = "no seat is live");
+                driver.close_group(at = gc, F = echo, n = 1, group = empty_group, empty = empty);
+                open_heap();
+                memory.free(at = gc, alloc = cell_alloc);
+                close_heap();
+                total
+            }
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(echo, 1)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    (group = opened) = driver.open_group(at = gc, count = 1, F = echo, n = 1);
+    .Some(value = (at = first_root)) = memory.alloc(T = TaskCell(spawn_one, (gc, opened = opened))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = between)) = driver.block_on(fut = spawn_one(gc, opened = opened), at = first_root, rt = here, D = ring) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (seat = s, group = spawned)) = memory.move_out(at = first_root.result.ref);
+    memory.free(at = first_root);
+    // A fresh group has a free seat; where it had none, the future is
+    // taken apart and nothing ran.
+    .Ok(value = placed) = s else {
+        .Error(reason = back) {
+            .Future = back;
+            .Error(reason = exit(status = 1))
+        }
+    };
+    .Some(value = (at = second_root)) = memory.alloc(T = TaskCell(drain, (gc, owned = owned, first = driver.reseat(driver.empty_seats(1, A = echo.Args), nat(placed), .Some(value = (x = 21))), started = spawned))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = drain(gc, owned = owned, first = driver.reseat(driver.empty_seats(1, A = echo.Args), nat(placed), .Some(value = (x = 21))), started = spawned), at = second_root, rt = between, D = ring) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match second_root.result == 21 {
+        .Yes { puts(text = "the group gave 21"); }
+        .No { puts(text = "the group gave another value"); }
+    };
+    memory.free(at = second_root);
+    driver.close(rt = again, D = ring);
+    close_heap();
+    .Ok(value = { })
+};
