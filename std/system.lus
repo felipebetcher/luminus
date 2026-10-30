@@ -177,6 +177,11 @@ pub last_os_error = function (done: List(Event), host: Host(done)) -> (host: Hos
 
 pub Descriptor = type { Descriptor(number: i32) };
 
+// The number of a descriptor, to name it to a call of the system that
+// another file declares (poller.lus). It gives no right to the descriptor:
+// that is its Open.
+pub descriptor_number = function (file: Descriptor) -> i32 { file.number };
+
 // How a read or a write of a descriptor waits. `.Never`: it waits on no other
 // party, as a regular file, whose read takes the time the disk takes and ends.
 // `.Blocking`: it waits until a peer acts, the other end of a socket, a pipe
@@ -1180,6 +1185,71 @@ pub connect_tcp = function (done: List(Event), host: Host(done), may: Blocking, 
             (error) = fail_closing(file);
             (result = .Error(reason = error))
         }
+    }
+};
+
+// How a connect of a non-blocking socket stands where the call returns: the
+// peer answered, or the system goes on with it, and the socket is writable
+// once it ends (connect(2), EINPROGRESS).
+pub Connecting = * type { pub Connected, pub InProgress };
+
+// Starts a connection of the non-blocking `file` to `to`. Where it is
+// `.InProgress`, a wait until the socket is writable, then `pending_error`,
+// says how it ended: what a `.Connect` request of driver.lus does.
+pub begin_connect = function (done: List(Event), host: Host(done), file: Descriptor, open: Open(file, .NonBlocking), to: Endpoint)
+    -> (host: Host(append(_, done)), open, result: Result(Connecting, Error)) {
+    address: InternetAddress = address_of(endpoint = to);
+    (status) = connect(descriptor = file.number, address = address.ref, length = address_size);
+    .No = status == 0 else { .Yes { (result = .Ok(value = .Connected)) } };
+    (error) = last_os_error();
+    match error {
+        .InProgress { (result = .Ok(value = .InProgress)) }
+        _ { (result = .Error(reason = error)) }
+    }
+};
+
+// `getsockopt` writes the value of the option, and its length.
+extern getsockopt: function (
+    done: List(Event),
+    host: Host(done),
+    descriptor: i32,
+    level: i32,
+    option: i32,
+    value: Ref(i32),
+    before: 0 i32,
+    value_access: Access(value, before),
+    length: Ref(u32),
+    length_before: 0 u32,
+    length_access: Access(length, length_before),
+) -> (
+    host: Host(append(_, done)),
+    after: 0 i32,
+    value_access: Access(value, after),
+    length_after: 0 u32,
+    length_access: Access(length, length_after),
+    status: i32,
+);
+
+// `SO_ERROR`.
+error_option: i32 = const match target { .Arm64Apple { 4103 } .X86_64Linux { 4 } };
+
+// The error a socket holds and has not reported, SO_ERROR, which the read
+// clears: where a connect that was `.InProgress` ended, `.Ok` is a connection
+// made and `.Error` the reason it failed.
+pub pending_error = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits))
+    -> (host: Host(append(_, done)), open, result: Result(Unit, Error)) {
+    value: i32 = 0;
+    length: u32 = 4;
+    (status) = getsockopt(descriptor = file.number, level = socket_level, option = error_option, value = value.ref, length = length.ref);
+    .Yes = status == 0 else {
+        .No {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+    };
+    match value == 0 {
+        .Yes { (result = .Ok(value = .Unit)) }
+        .No { (result = .Error(reason = error_of(number = value))) }
     }
 };
 

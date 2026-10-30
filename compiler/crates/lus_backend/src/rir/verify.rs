@@ -34,7 +34,7 @@
 //! | `atomicload` | a `ptr`; an order of a read: `relaxed`, `acquire`, `seqcst` or `seqcell` |
 //! | `atomicstore` | a `ptr` and an `i64`; an order of a write: `relaxed`, `release`, `seqcst` or `seqcell` |
 //! | `atomicexchange` | a `ptr` and two `i64`; any order when the value is the one expected, an order of a read when it is not; the same variant as `compare` |
-//! | `atomicadd`, `atomicsub` | a `ptr` and an `i64`; any order |
+//! | `atomicadd`, `atomicsub`, `atomicor`, `atomicand` | a `ptr` and an `i64`; any order |
 //! | `fence` | any order of C11 but `relaxed`: not `relaxed` or `seqcell` |
 //! | `byteof` | an `i8` |
 //! | `numberof`, `freeze` | a `byte` |
@@ -1930,7 +1930,7 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             }
             check_decision(body, *dec, site, errors);
         }
-        Op::AtomicAdd { at: cell, by, .. } | Op::AtomicSub { at: cell, by, .. } => {
+        Op::AtomicRmw { at: cell, by, .. } => {
             body.read(*cell, address, site, errors);
             body.read(*by, int, site, errors);
         }

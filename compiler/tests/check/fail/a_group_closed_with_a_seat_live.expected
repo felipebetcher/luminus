@@ -1,0 +1,10 @@
+error[LUS2002]: cannot infer: cannot infer `empty`; write `empty = ...`
+  --> compiler/tests/check/fail/a_group_closed_with_a_seat_live/main.lus:19:5
+   |
+19 |     driver.close_group(at, F = F, n = 1, group = group)   //~ ERROR LUS2002
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: driver.AllFree(Cons(Some(value = args), Nil))
+   = unknown: ?23
+   = binder: empty
+   = write: empty = ...
+1 error

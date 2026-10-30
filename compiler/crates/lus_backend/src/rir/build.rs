@@ -1036,8 +1036,7 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
         Op::Store { .. }
         | Op::AtomicLoad { .. }
         | Op::AtomicStore { .. }
-        | Op::AtomicAdd { .. }
-        | Op::AtomicSub { .. }
+        | Op::AtomicRmw { .. }
         | Op::Fence { .. }
         | Op::Address { .. }
         | Op::Offset { .. }

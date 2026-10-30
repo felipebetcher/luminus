@@ -82,8 +82,9 @@ read again against its extern and the file is written again with
 | `machine.lus` | 32 | 3 | | 29 | 29 | | |
 | `floats.lus` | 18 | 2 | | 16 | 16 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| `system.lus` | 25 | | | 25 | | | 25 |
-| all | 250 | 48 | 1 | 201 | 176 | | 25 |
+| `system.lus` | 26 | | | 26 | | | 26 |
+| `poller.lus` | 9 | | | 9 | | | 9 |
+| all | 260 | 48 | 1 | 211 | 176 | | 35 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -640,7 +641,8 @@ send; `fstat`, `clock_gettime`, `accept` and `getsockname` take an empty
 cell and, where they succeed, have stored a whole value of its type there,
 every byte of it, and load nothing else, and where they fail they may
 store nothing; `nanosleep` and `poll` store some value of the type of the
-cell they are given and load nothing else; `accept4` does what `accept`
+cell they are given and load nothing else; `getsockopt` writes the option's
+value and its length; `accept4` does what `accept`
 does; `clock_nanosleep` is given `TIMER_ABSTIME` and a null rest, so it
 loads the time it is given and stores nothing; `open`, `getenv`, `connect`, `bind` and `setsockopt` load
 the string or the record they are given; `getenv` gives a string that is
@@ -657,7 +659,7 @@ cell.
 | `system.open`, `getenv`, `connect`, `bind`, `setsockopt` | call to C | | | none |
 | `system.read`, `recv` | call to C | | | none |
 | `system.write`, `send` | call to C | | | none |
-| `fstat`, `clock_gettime`, `nanosleep`, `clock_nanosleep`, `accept`, `accept4`, `getsockname`, `poll` | call to C | | | none |
+| `fstat`, `clock_gettime`, `nanosleep`, `clock_nanosleep`, `accept`, `accept4`, `getsockname`, `getsockopt`, `poll` | call to C | | | none |
 
 ### `driver.lus`
 
@@ -675,6 +677,25 @@ while a waiter loads `count`, which is why both are in C.
 |---|---|---|---|---|
 | `wait_bell` | call to C | | | none |
 | `ring_bell` | call to C | | | none |
+
+### `poller.lus`
+
+The readiness queue of the system, each a call to C. None has its lemma
+yet, for the reason of `system.lus`: the model has no descriptor and no
+poller. What each owes is what its extern says it does to memory:
+`epoll_ctl` loads the event it is given; `kevent` loads the changes it is
+given and stores some events into the first cells of the array it is given
+and none past them, so an array that was full stays full (`still`), since
+every field of an event is a number; `epoll_wait` does the same with no
+changes; `eventfd_read` stores some value into its cell; `epoll_create1`,
+`kqueue`, `close`, `eventfd` and `eventfd_write` touch no cell.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `epoll_create1`, `kqueue`, `poller.close`, `eventfd`, `eventfd_write` | call to C | | | none |
+| `epoll_ctl` | call to C | | | none |
+| `kevent`, `epoll_wait` | call to C | | | none |
+| `eventfd_read` | call to C | | | none |
 
 ### `machine.lus`, `prelude.lus`
 

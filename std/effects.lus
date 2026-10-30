@@ -77,6 +77,30 @@ pub extern fork_host: tracked function (done: List(Event), host: Host(done))
 pub extern join_host: tracked function (done: List(Event), did: List(Event), host: Host(done), child: Host(did))
     -> (host: Host(.Cons(.Joined(did), done)));
 
+// ---- A Host set aside ------------------------------------------------------
+// A driver runs a task on the task's own Host, and does its own effects, the
+// start and the join of a thread, on a Host of its own, so a task's trace is
+// the same on every driver (lang.md 4.11). Two Hosts in one scope both answer
+// a request for a Host (LUS4020), so the driver's waits in an Aside: its
+// constructor is this file's, so its Host is found nowhere else (lang.md 4.6),
+// and comes out only by `take_back`. `ran` is what was done since `done`, so
+// the Host goes back with every effect done on it. None of the three is code.
+
+pub Aside = tracked type (done: List(Event)) { Aside(ran: List(Event), host: Host(append(ran, done))) };
+
+pub set_aside = tracked function (done: List(Event), host: Host(done)) -> (aside: Aside(done)) {
+    (aside = .Aside(ran = .Nil, host = host))
+};
+
+pub take_back = tracked function (done: List(Event), aside: Aside(done)) -> (host: Host(append(_, done))) {
+    .Aside(host = back) = aside;
+    (host = back)
+};
+
+pub put_back = tracked function (done: List(Event), ran: List(Event), host: Host(append(ran, done))) -> (aside: Aside(done)) {
+    (aside = .Aside(ran = ran, host = host))
+};
+
 // Memory is a token opened from the Host. There is one allocator behind every
 // Heap, so opening two is harmless, and neither function is code: both only
 // move tokens. `open_heap();` puts a Heap in scope, with no name. close_heap

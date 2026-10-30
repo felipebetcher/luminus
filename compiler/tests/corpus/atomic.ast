@@ -4032,7 +4032,9 @@
   (mark 0
     (type_def
       (ctor_decl (pub) Add)
-      (ctor_decl (pub) Sub))))
+      (ctor_decl (pub) Sub)
+      (ctor_decl (pub) Or)
+      (ctor_decl (pub) And))))
 (def (pub) rmw_value
   (function
     (binder op
@@ -4067,6 +4069,34 @@
                 (tail
                   (call
                     (name sub)
+                    (arg
+                      (name value))
+                    (arg
+                      (name by))))))
+            (branch
+              (ctor Or)
+              (block
+                (tail
+                  (call
+                    (name bitwise)
+                    (arg
+                      (ctor Or))
+                    (arg
+                      (number 64))
+                    (arg
+                      (name value))
+                    (arg
+                      (name by))))))
+            (branch
+              (ctor And)
+              (block
+                (tail
+                  (call
+                    (name bitwise)
+                    (arg
+                      (ctor And))
+                    (arg
+                      (number 64))
                     (arg
                       (name value))
                     (arg
@@ -4117,7 +4147,17 @@
                     (arg
                       (name by))
                     (arg
-                      (name value))))))))))))
+                      (name value))))))
+            (branch
+              (ctor Or)
+              (block
+                (tail
+                  (name Unit))))
+            (branch
+              (ctor And)
+              (block
+                (tail
+                  (name Unit))))))))))
 (extern (pub) rmw
   (type
     (function

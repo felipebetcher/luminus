@@ -1,0 +1,136 @@
+// Spawned tasks on `workers`, each on a thread of its own (lang.md 4.11).
+// The parent spawns a task that counts and a task that waits on a bell, then
+// rings the bell itself: the spawn of the second was answered while it
+// waited, so the two run at once. A driver that runs a child to its end
+// inside its spawn would wait in that spawn for ever. The parent joins both
+// and reads what each left in its cell.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref) = std.memory;
+(TaskCell, Bell, Listen, make_bell, end_bell, ring_bell) = std.driver;
+(workers) = std.workers;
+memory = std.memory;
+driver = std.driver;
+
+counts = async function (to: u64) -> u64 {
+    .Yield = driver.yield_now().await;
+    loop (i: u64 = 0, sum: u64 = 0) {
+        .Yes = i < to else { .No { sum } };
+        (sum = more) = add_wrap(a = sum, b = i + 1);
+        self(i = i + 1, sum = more)
+    }
+};
+
+listens = async function (ev: Ref(Bell), listen: Listen(ev)) -> (heard: u64, listen: Listen(ev)) {
+    .Notify(result = rang, listen = back) = driver.notify(ev, bound = driver.no_bound, listen = listen).await;
+    match rang {
+        .Ok { (heard = 1, listen = back) }
+        .Error { (heard = 0, listen = back) }
+    }
+};
+
+parent = async function () -> u64 {
+    (heap = mine) = open_heap();
+    (made = bell_made, state = after_bell) = memory.alloc(T = Bell, state = mine);
+    .Some(value = (at = ev, access = bell_cell, alloc = bell_owned)) = bell_made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    mut ev.deref = .Bell(state = 0, pad = 0, waiter = 0);
+    (listen = ear, ring = bell) = make_bell(ev);
+    (made = counter_made, state = after_counter) = memory.alloc(T = TaskCell(counts, (to = 4)), state = after_bell);
+    .Some(value = (at = counter, access = counter_cell, alloc = counter_owned)) = counter_made else {
+        .None {
+            end_bell(ev, listen = ear, ring = bell);
+            memory.free(at = ev);
+            close_heap();
+            0
+        }
+    };
+    (made = listener_made, state = after_listener) = memory.alloc(T = TaskCell(listens, (ev, listen = ear)), state = after_counter);
+    .Some(value = (at = listener, access = listener_cell, alloc = listener_owned)) = listener_made else {
+        .None {
+            end_bell(ev, listen = ear, ring = bell);
+            memory.free(at = counter);
+            memory.free(at = ev);
+            close_heap();
+            0
+        }
+    };
+
+    (run = counter_run, step = counter_step, sid = counter_sid, first = counter_first, begun = counter_begun, seen = counter_seen, n = counter_n, stake = counter_stake, fact = counter_fact, words = counter_words, ender = counter_ender, waiter = counter_waiter) =
+        driver.prepare(fut = counts(to = 4), at = counter, F = counts, args = (to = 4), cell = counter_cell);
+    .Spawn(key = counter_key, held = counter_promised) = driver.spawn(
+        at = counter,
+        run = counter_run,
+        step = counter_step,
+        sid = counter_sid,
+        first = counter_first,
+        begun = counter_begun,
+        seen = counter_seen,
+        n = counter_n,
+        stake = counter_stake,
+        words = counter_words,
+        ender = counter_ender,
+        waiter = counter_waiter,
+    ).await;
+    (task = counting) = driver.spawned(at = counter, key = counter_key, held = counter_promised);
+
+    (run = listener_run, step = listener_step, sid = listener_sid, first = listener_first, begun = listener_begun, seen = listener_seen, n = listener_n, stake = listener_stake, fact = listener_fact, words = listener_words, ender = listener_ender, waiter = listener_waiter) =
+        driver.prepare(fut = listens(ev, listen = ear), at = listener, F = listens, args = (ev, listen = ear), cell = listener_cell);
+    .Spawn(key = listener_key, held = listener_promised) = driver.spawn(
+        at = listener,
+        run = listener_run,
+        step = listener_step,
+        sid = listener_sid,
+        first = listener_first,
+        begun = listener_begun,
+        seen = listener_seen,
+        n = listener_n,
+        stake = listener_stake,
+        words = listener_words,
+        ender = listener_ender,
+        waiter = listener_waiter,
+    ).await;
+    (task = listening) = driver.spawned(at = listener, key = listener_key, held = listener_promised);
+    puts(text = "the parent rings the bell its child waits on");
+    (ring = rung) = ring_bell(ev, ring = bell);
+
+    .Join(result = heard, held = listener_back) = driver.join(task = listening, bound = driver.forever).await;
+    driver.ended(at = listener, held = listener_back, joined = driver.surely(heard));
+    (got = (heard = one, listen = ear_back)) = memory.move_out(at = listener.result.ref);
+    (state = after_first_free) = memory.free(at = listener, state = after_listener);
+    end_bell(ev, listen = ear_back, ring = rung);
+    (state = after_bell_free) = memory.free(at = ev, state = after_first_free);
+
+    .Join(result = counted, held = counter_back) = driver.join(task = counting, bound = driver.forever).await;
+    driver.ended(at = counter, held = counter_back, joined = driver.surely(counted));
+    (got = sum) = memory.move_out(at = counter.result.ref);
+    memory.free(at = counter, state = after_bell_free);
+    close_heap();
+    match one == 1 {
+        .Yes { sum }
+        .No { 0 }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = workers).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = workers) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 10 {
+        .Yes { puts(text = "the child heard the bell, and the other counted to 10"); }
+        .No { puts(text = "a task gave another result"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

@@ -827,26 +827,31 @@ pub extern compare_exchange: function (
 );
 
 // ---- The update in place ---------------------------------------------------
-// An update in place is one instruction with an operation: an add or a
-// subtract. The operation is a key, as the order is: it is closed at every
-// call, and it chooses the instruction.
-pub Rmw = 0 type { pub Add, pub Sub };
+// An update in place is one instruction with an operation: an add, a
+// subtract, an or or an and of the bits. The operation is a key, as the order
+// is: it is closed at every call, and it chooses the instruction.
+pub Rmw = 0 type { pub Add, pub Sub, pub Or, pub And };
 
 // What the cell holds after the update, from what it held and `by`.
 pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
     match op {
         .Add { add(value, by) }
         .Sub { sub(value, by) }
+        .Or { bitwise(.Or, 64, value, by) }
+        .And { bitwise(.And, 64, value, by) }
     }
 };
 
 // What the update owes: an add that the sum fits, as `+` owes, and a subtract
-// that the state is at least `by`, as `-` owes (lang.md 2.12). The operation
-// is closed at every call, so the premise is one of its two branches there.
+// that the state is at least `by`, as `-` owes (lang.md 2.12). An or and an
+// and of 64 bits always fit, and owe nothing. The operation is closed at
+// every call, so the premise is one of its branches there.
 pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> 0 Type {
     match op {
         .Add { Lt(add(value, by), pow2(64)) }
         .Sub { Le(by, value) }
+        .Or { Unit }
+        .And { Unit }
     }
 };
 
@@ -1053,10 +1058,9 @@ pub extern seq_compare_exchange: function (
     mask,
 );
 
-// An update in place, an add or a subtract by `op`. It gives the value that
-// was there, which is the state, and the cell holds `rmw_value` of the state
-// and `by`. `fits` is what `rmw` owes. There is no rule and no Turn, so nothing
-// is asked of one.
+// An update in place by `op`. It gives the value that was there, which is the
+// state, and the cell holds `rmw_value` of the state and `by`. `fits` is what
+// `rmw` owes. There is no rule and no Turn, so nothing is asked of one.
 pub extern seq_rmw: function (
     at: Ref(u64),
     by: u64,

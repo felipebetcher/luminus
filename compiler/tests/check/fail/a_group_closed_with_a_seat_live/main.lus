@@ -1,0 +1,22 @@
+// A group is closed while a seat holds a member. `close_group` asks that
+// every seat is free, `AllFree(members)`, and the seat that holds `args` is
+// not, so the checker finds no proof of it: a group never ends with a member
+// it did not join (lang.md 4.11).
+
+(Ref, Access) = std.memory;
+(ThreadId, Mask) = std.invariant;
+(GroupCell, Group, Machine) = std.driver;
+driver = std.driver;
+
+close_live = function (
+    F: const Machine,
+    at: Ref(GroupCell(F, 1)),
+    args: 0 F.Args,
+    group: Group(at, .Cons(.Some(value = args), .Nil)),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (root: Mask(thread, .Top), cell: Access(at, .Uninit)) {
+    driver.close_group(at, F = F, n = 1, group = group)   //~ ERROR LUS2002
+};
+
+main = function () -> u8 { 0 };

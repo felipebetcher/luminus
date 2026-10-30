@@ -639,6 +639,23 @@ fn modules_of(root: &str) -> BTreeSet<String> {
         .collect()
 }
 
+fn a_program_on_workers_is_its_text_on_inline_but_for_the_driver_s_name() {
+    // A body names no driver, so a program goes from one to another by the
+    // driver's name alone, and prints the same (`lang.md` 4.11). The two
+    // programs are built and run as every other one is.
+    let read = |name: &str| {
+        fs::read_to_string(cases_dir().join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
+    };
+    let inline = read("the_same_program_on_inline/main.lus");
+    let workers = read("the_same_program_on_workers/main.lus");
+    assert_ne!(inline, workers);
+    assert_eq!(workers.replace("workers", "inline"), inline);
+    assert_eq!(
+        read("the_same_program_on_inline.expected"),
+        read("the_same_program_on_workers.expected"),
+    );
+}
+
 fn the_two_roots_name_no_module_twice_and_no_module_main() {
     // A module is found in the first root that has it, so a name in both
     // would make the examples root answer for nothing, and a `main` there
@@ -1064,6 +1081,10 @@ fn main() {
         support::plain(
             "a_held_array_runs_in_the_interpreter_as_it_runs_built",
             a_held_array_runs_in_the_interpreter_as_it_runs_built,
+        ),
+        support::plain(
+            "a_program_on_workers_is_its_text_on_inline_but_for_the_driver_s_name",
+            a_program_on_workers_is_its_text_on_inline_but_for_the_driver_s_name,
         ),
         support::plain(
             "the_two_roots_name_no_module_twice_and_no_module_main",

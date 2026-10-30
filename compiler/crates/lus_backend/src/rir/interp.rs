@@ -1701,18 +1701,11 @@ impl<'a> Machine<'a> {
                 let values = vec![Value::I64(found), decision(*dec, found == expected)];
                 return self.results(base, inst, values);
             }
-            Op::AtomicAdd { at, by, .. } => {
+            Op::AtomicRmw { op, at, by, .. } => {
                 let address = self.address(base, *at)?;
                 let found = self.memory.read_word(address)?;
-                let sum = found.wrapping_add(self.word(base, *by)?);
-                self.memory.write_word(address, sum)?;
-                Value::I64(found)
-            }
-            Op::AtomicSub { at, by, .. } => {
-                let address = self.address(base, *at)?;
-                let found = self.memory.read_word(address)?;
-                let difference = found.wrapping_sub(self.word(base, *by)?);
-                self.memory.write_word(address, difference)?;
+                let updated = op.apply(found, self.word(base, *by)?);
+                self.memory.write_word(address, updated)?;
                 Value::I64(found)
             }
             Op::Fence { .. } => return self.results(base, inst, Vec::new()),

@@ -1,0 +1,79 @@
+// An or and an and of the bits of a sequential cell, each one instruction in
+// place: what a mask of ended tasks is set and cleared by, one bit at a time,
+// while others set theirs (lang.md 4.10). Each gives the value that was
+// there, and its type what the cell holds after it, so the checker follows
+// the bits: 5, then 7, then 3.
+//
+// The program exits with what the last load gives, which it proves is 3.
+
+(Event, Host, puts, exit, Exited) = std.effects;
+(Ref, Part) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Bound, Mask) = std.invariant;
+(SeqCell, Seen) = std.atomic;
+atomic = std.atomic;
+
+// Bit 1 is set where bits 0 and 2 are, and bit 2 is cleared: the or gives 5
+// back and leaves 7, the and with every bit but bit 2 gives 7 back and
+// leaves 3.
+settle = function (
+    at: Ref(u64),
+    id: Name,
+    value: 0 u64,
+    five: Eq(value, 5),
+    part: Part,
+    thread: ThreadId,
+    bound: Bound,
+    cell: SeqCell(at, id, value),
+    seen: Seen(at, id, part),
+    mask: Mask(thread, bound),
+    done: List(Event),
+    host: Host(done),
+) -> (host: Host(append(_, done)), got: u64, three: Eq(nat(got), 3), last: 0 u64, cell: SeqCell(at, id, last), seen, mask) {
+    .Refl = five;
+    (saw = seen_0) = atomic.in_none();
+    (old = before, new = set, updated = set_to, seen = lent_1, saw = here_1) = atomic.seq_rmw(
+        at,
+        by = 2,
+        op = .Or,
+        saw = seen_0,
+    );
+    atomic.at_elim(saw = here_1, kept = lent_1);
+    match before == 5 {
+        .Yes { puts(text = "the or found 5"); }
+        .No { puts(text = "the or found another value"); }
+    };
+
+    (saw = seen_1) = atomic.in_none();
+    (old = middle, new = cleared, updated = cleared_to, seen = lent_2, saw = here_2) = atomic.seq_rmw(
+        at,
+        by = 18446744073709551611,
+        op = .And,
+        saw = seen_1,
+    );
+    atomic.at_elim(saw = here_2, kept = lent_2);
+    match middle == 7 {
+        .Yes { puts(text = "the and found 7"); }
+        .No { puts(text = "the and found another value"); }
+    };
+
+    (saw = seen_2) = atomic.in_none();
+    (got = loaded, seen = lent_3, saw = here_3) = atomic.seq_load(at, saw = seen_2);
+    atomic.at_elim(saw = here_3, kept = lent_3);
+    // The or of two closed numbers computes, so `set_to` is that the cell
+    // holds 7; the and of 7 then computes too.
+    seven: Eq(nat(set), 7) = set_to;
+    three: Eq(nat(cleared), 3) = trans(
+        cleared_to,
+        cong(function (bits) { atomic.rmw_value(.And, bits, 18446744073709551611) }, seven),
+    );
+    (got = loaded, last = cleared)
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    flags: u64 = 5;
+    atomic.seq_share(at = flags.ref);
+    (got) = settle(at = flags.ref);
+    atomic.seq_unshare(at = flags.ref);
+    exit(status = got)
+};

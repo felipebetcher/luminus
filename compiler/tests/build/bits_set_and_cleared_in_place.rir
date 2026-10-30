@@ -1,0 +1,53 @@
+variant Dec { Yes; No; }
+symbol exit(int)
+symbol puts(const ptr) -> int
+string s0 = "the or found 5"
+string s1 = "the or found another value"
+string s2 = "the and found 7"
+string s3 = "the and found another value"
+
+function main_dmain() -> () {
+b0():
+    v0 = const 5
+    v1 = slot i64
+    store v1, v0
+    v2 = call main_dsettle(v1)
+    callsymbol exit(v2)
+    unreachable
+}
+
+function main_dsettle(v0: ptr nonnull) -> (i64) total {
+b0(v0: ptr):
+    v1 = const 2
+    v2 = atomicor seqcell v0, v1
+    v3 = const 5
+    v4 = compare eq i64 v2, v3 : Dec
+    switch v4 { Yes => b1, No => b2 }
+b1():
+    v5 = string s0
+    v6 = callsymbol puts(v5)
+    jump b3()
+b2():
+    v7 = string s1
+    v8 = callsymbol puts(v7)
+    jump b3()
+b3():
+    v9 = const 18446744073709551611
+    v10 = atomicand seqcell v0, v9
+    v11 = const 7
+    v12 = compare eq i64 v10, v11 : Dec
+    switch v12 { Yes => b4, No => b5 }
+b4():
+    v13 = string s2
+    v14 = callsymbol puts(v13)
+    jump b6()
+b5():
+    v15 = string s3
+    v16 = callsymbol puts(v15)
+    jump b6()
+b6():
+    v17 = atomicload seqcell v0
+    return v17
+}
+
+main = main_dmain

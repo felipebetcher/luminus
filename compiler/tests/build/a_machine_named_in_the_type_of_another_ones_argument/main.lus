@@ -1,0 +1,35 @@
+// The arguments of `outer` hold the cell of another machine, `echo`, so the
+// type of its arguments names `echo`, whose step is an action. A type is an
+// erased position, where a mention runs nothing (lang.md 1.3, rule 6): the
+// state of `outer` at its arguments is a term, and stands in the types of the
+// cell `block_on` gives back.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref) = std.memory;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+echo = async function (x: u64) -> u64 { x };
+
+outer = async function (other: Ref(TaskCell(echo, (x = 1)))) -> u64 { 2 };
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = child)) = memory.alloc(T = TaskCell(echo, (x = 1))).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(outer, (other = child))).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Ok(value = (rt = again)) = driver.block_on(fut = outer(other = child), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 2 {
+        .Yes { puts(text = "the task ended with 2"); }
+        .No { puts(text = "the task gave another result"); }
+    };
+    memory.free(at = root);
+    memory.free(at = child);
+    driver.close(rt = again, D = inline);
+    close_heap();
+    .Ok(value = { })
+};

@@ -140,7 +140,7 @@
 //!                                                     the order when the value is
 //!                                                     the one expected, then when
 //!                                                     it is not
-//!            | ("atomicadd" | "atomicsub") order VALUE "," VALUE
+//!            | ("atomicadd" | "atomicsub" | "atomicor" | "atomicand") order VALUE "," VALUE
 //!            | "fence" order
 //!            | "byteof" VALUE                         an `i8` as a `byte`
 //!            | "numberof" VALUE                       a `byte` as an `i8`
@@ -235,8 +235,8 @@ use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
     Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, Declared, DeclaredId,
     End, Export, FloatCompare, FloatTest, FuncId, Function, FunctionFacts, Inst, IntOp, Lay,
-    LayoutId, LeavesError, Op, Order, ParamFacts, Program, SignOp, StringId, StructDef, Symbol,
-    SymbolId, Ty, UnaryOp, ValueId, VariantDef, VariantId, WideOp,
+    LayoutId, LeavesError, Op, Order, ParamFacts, Program, Rmw, SignOp, StringId, StructDef,
+    Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantDef, VariantId, WideOp,
 };
 
 /// What is wrong with one line of a text program, and where.
@@ -1009,7 +1009,7 @@ enum RawOp {
         dec: Named,
     },
     AtomicArith {
-        sub: bool,
+        op: Rmw,
         at: Tagged,
         by: Tagged,
         order: Order,
@@ -2152,8 +2152,10 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
                 dec: line.named()?,
             })
         }
-        "atomicadd" => read_atomic_arith(line, false),
-        "atomicsub" => read_atomic_arith(line, true),
+        "atomicadd" => read_atomic_arith(line, Rmw::Add),
+        "atomicsub" => read_atomic_arith(line, Rmw::Sub),
+        "atomicor" => read_atomic_arith(line, Rmw::Or),
+        "atomicand" => read_atomic_arith(line, Rmw::And),
         "fence" => Ok(RawOp::Fence(read_order(line)?)),
         "byteof" => Ok(RawOp::ByteOf(line.tagged('v', "a value")?)),
         "numberof" => Ok(RawOp::NumberOf(line.tagged('v', "a value")?)),
@@ -2267,13 +2269,14 @@ fn read_order(line: &mut Line) -> Result<Order, TextError> {
     Order::of_text(&word).ok_or_else(|| error(pos, format!("`{word}` is no memory order")))
 }
 
-/// `atomicadd` and `atomicsub`: an order, the cell and the operand.
-fn read_atomic_arith(line: &mut Line, sub: bool) -> Result<RawOp, TextError> {
+/// `atomicadd`, `atomicsub`, `atomicor` and `atomicand`: an order, the cell
+/// and the operand.
+fn read_atomic_arith(line: &mut Line, op: Rmw) -> Result<RawOp, TextError> {
     let order = read_order(line)?;
     let at = line.tagged('v', "a value")?;
     line.punct(",")?;
     Ok(RawOp::AtomicArith {
-        sub,
+        op,
         at,
         by: line.tagged('v', "a value")?,
         order,
@@ -3456,22 +3459,12 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             failure: *failure,
             dec: find(&body.names.variants, dec, "variant", errors)?,
         },
-        RawOp::AtomicArith { sub, at, by, order } => {
-            let at = body.value(*at, errors)?;
-            let by = body.value(*by, errors)?;
-            match sub {
-                true => Op::AtomicSub {
-                    at,
-                    by,
-                    order: *order,
-                },
-                false => Op::AtomicAdd {
-                    at,
-                    by,
-                    order: *order,
-                },
-            }
-        }
+        RawOp::AtomicArith { op, at, by, order } => Op::AtomicRmw {
+            op: *op,
+            at: body.value(*at, errors)?,
+            by: body.value(*by, errors)?,
+            order: *order,
+        },
         RawOp::Fence(order) => Op::Fence { order: *order },
         RawOp::ByteOf(number) => Op::ByteOf {
             number: body.value(*number, errors)?,

@@ -1,0 +1,104 @@
+// A task reads into the whole of a buffer it borrows at each turn of a loop.
+// The buffer's content is an erased state of the loop and its fullness a
+// token state: the read takes the access and the token at one content and
+// gives them back at the content it wrote (lang.md 2.5, 4.11). The step
+// writes the loop again where it resumes, with nothing to start those states
+// from, so the turn after the stop hands them on to the next turn.
+// The peer wrote eight bytes before the task ran, so each read finds four.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access) = std.memory;
+(TaskCell, Request, Bound) = std.driver;
+(inline) = std.inline;
+(Descriptor, Open) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+// Reads into the buffer until `turns` reads came: how many bytes came in the
+// last one, or 0 where a read failed. The socket's Open and the buffer back,
+// full, at what the last read wrote.
+pulls = async function (
+    file: Descriptor,
+    size: usize,
+    buffer: Ref(Array(u8, nat(size))),
+    items: List(u8),
+    long: Eq(length(items), nat(size)),
+    bound: Bound,
+    open: Open(file, .NonBlocking),
+    access: Access(buffer, items),
+) -> (last: usize, after: 0 Array(u8, nat(size)), full: Filled(after), open: Open(file, .NonBlocking), access: Access(buffer, after)) {
+    first: 0 Array(u8, nat(size)) = contents(items);
+    loop (
+        turns: u64 = 2,
+        last: usize = 0,
+        content: 0 Array(u8, nat(size)) = first,
+        full: Filled(content),
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+        usable: Open(file, .NonBlocking),
+        whole: Access(buffer, content),
+    ) unbounded {
+        .Yes = 0 < turns else { .No { (last, after = content, full = full, open = usable, access = whole) } };
+        next = turns - 1;
+        asked: Request = .Request(
+            op = .Read(file, buffer, size, waits = .NonBlocking, open = usable, free = .Unit, n = nat(size), before = content, access = whole, whole = .Refl, full = full),
+            bound,
+        );
+        reply = asked.await;
+        .Read(result = came, open = back, after = now, access = given, still = still) = reply else {
+            .ReadStopped(open = back, after = left_at, access = given, still = left_full) {
+                (last = 0, after = left_at, full = left_full, open = back, access = given)
+            }
+        };
+        match came {
+            .Ok(value = .Came(count)) { self(turns = next, last = count, content = now, full = still, usable = back, whole = given) }
+            .Error { self(turns = next, last = 0, content = now, full = still, usable = back, whole = given) }
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = .Opened(file = l, open = lo)) =
+        system.listen_tcp(at = .Endpoint(address = system.loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = at) = system.local_endpoint(socket = l).result else { .Error { .Error(reason = exit(status = 1)) } };
+    .Ok(value = .Opened(file = s, open = so)) = system.connect_tcp(to = at).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    sent: Array(u8, 8) = [104, 105, 33, 10, 121, 111, 33, 10];
+    (result = wrote) = system.write_bytes(file = s, buffer = sent.ref, count = 8, open = so, within = .LeRefl);
+    .Ok(value = .Wrote(written = w)) = wrote else { .Error { .Error(reason = exit(status = 1)) } };
+    .Yes = w == 8 else { .No { .Error(reason = exit(status = 1)) } };
+    .Ok(value = .Accepted(file = c, open = co)) =
+        system.accept_connection(listener = l, waits = .NonBlocking, may = .Unit, mode = .NonBlocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    room: Array(u8, 4) = [0, 0, 0, 0];
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(pulls, (file = c, size = 4, buffer = room.ref, bound = driver.no_bound, open = co))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    fut = pulls(file = c, size = 4, buffer = room.ref, bound = driver.no_bound, open = co);
+    .Ok(value = (rt = again)) = driver.block_on(fut, at = cell, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (last = k, open = done_with)) = memory.move_out(at = cell.result.ref);
+    memory.free(at = cell);
+    driver.close(rt = again);
+    match k == 4 {
+        .Yes { puts(text = "the second read filled the buffer"); }
+        .No { puts(text = "the second read gave another count"); }
+    };
+    match room[0] == 121 {
+        .Yes { puts(text = "the buffer holds the second line"); }
+        .No { puts(text = "the buffer holds something else"); }
+    };
+    system.close_descriptor(file = c, open = done_with);
+    system.close_descriptor(file = s);
+    system.close_descriptor(file = l);
+    close_heap();
+    .Ok(value = { })
+};
