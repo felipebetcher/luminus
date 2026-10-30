@@ -5923,10 +5923,11 @@ impl Lowering<'_, '_, '_, '_> {
         // what a request names, and their equation to `fa#k`, so the result
         // the child gives where the parent resumes is at the values the
         // parent passed (`lang.md` 4.11). An argument that names a cell of
-        // the frame, or a value with no name, cannot be in a state, which
-        // names no frame; the child's arguments are then the slot's alone.
-        // So is a name the lowering made for itself, with a `#`, which the
-        // step does not bind.
+        // the frame cannot be in a state, which names no frame, and one that
+        // names a value with no name the step can read, as a proof the
+        // checker decided over the whole scope does, cannot either; the
+        // child's arguments are then the slot's alone. A name the lowering
+        // made for itself, with a `#`, is no name the step binds.
         let args = match (child, seen.args) {
             (Some(_), Some((args, level))) => {
                 let named = |at: &u32| {
@@ -5945,21 +5946,33 @@ impl Lowering<'_, '_, '_, '_> {
                 };
                 let mut through = BTreeMap::new();
                 let mut reached = true;
-                for at in free_levels(self.ctx.cx(), args, level)? {
-                    if named(&at) {
-                        through.insert(at, at);
-                        continue;
-                    }
-                    // A value the checker bound for itself and the program
-                    // named, `first = reply#0`, is read by the program's
-                    // name.
-                    match self.alias_of(&seen, at).filter(|alias| named(alias)) {
-                        Some(alias) => {
-                            through.insert(at, alias);
+                let mut todo = vec![(args, level)];
+                let mut read = BTreeSet::new();
+                'names: while let Some((term, depth)) = todo.pop() {
+                    for at in free_levels(self.ctx.cx(), term, depth)? {
+                        if named(&at) {
+                            through.insert(at, at);
+                            continue;
                         }
-                        None => {
-                            reached = false;
-                            break;
+                        // A value the checker bound for itself and the
+                        // program named, `first = reply#0`, is read by the
+                        // program's name.
+                        if let Some(alias) = self.alias_of(&seen, at).filter(|alias| named(alias)) {
+                            through.insert(at, alias);
+                            continue;
+                        }
+                        // One it bound with no name, as a cast does, is read
+                        // through its value, as every part reads it.
+                        match seen.locals.get(&at).and_then(|local| local.value) {
+                            Some(value) if !seen.cells.contains(&at) && !in_frame(&at) => {
+                                if read.insert(at) {
+                                    todo.push((value, at));
+                                }
+                            }
+                            _ => {
+                                reached = false;
+                                break 'names;
+                            }
                         }
                     }
                 }
