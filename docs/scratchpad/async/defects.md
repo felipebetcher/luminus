@@ -2090,11 +2090,16 @@ channel needs a type of its own over an invariant, a library question.
   The LUS9003 is fixed (`f494bb7f`), with
   `elab/fail/a_definition_after_one_that_failed_before_its_keys_were_checked`:
   a definition that failed before its keys were checked left them, with
-  unknowns that were gone, to the next one. The LUS2002 is the rule of
-  lang.md 2.13, a tuple takes its type from where it is used, and stays:
-  inferring a tuple's type from its entries is a change of that rule,
-  left for a decision; it would type `(served, left)` and not an exit whose
-  fields name each other, `(after = now, access = a)`.
+  unknowns that were gone, to the next one. The LUS2002 is fixed
+  (`d4c13a06`), with `build/a_loop_whose_exits_make_its_type` and
+  `elab/fail/a_tuple_whose_fields_give_no_type`: a tuple with no type to
+  take makes its own from its fields, a later field's type naming a local
+  one earlier field holds bare depending on that field (lang.md 2.13).
+  Left: the exit the checker reads first gives the loop's type, and the
+  checker reads a binding's `else` after the code that follows it; an exit
+  whose fields are typed by what its branch defines, `Array(u8, reply.n)`
+  in the echo handler, then does not meet the others (LUS2001), and the
+  echo handlers keep their declared type.
 - A loop in `main` whose turn calls `block_on` cannot leave by
   `.Error(reason = exit(...))`: a constructor of `Result` with nothing
   to give its type (LUS2025), and `match reason { }` on the `Exited` is
