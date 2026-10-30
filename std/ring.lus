@@ -37,6 +37,8 @@ driver = std.driver;
 system = std.system;
 (Ring, Mapped, Queue) = std.uring;
 uring = std.uring;
+(Doorbell, Rings, Clears) = std.poller;
+poller = std.poller;
 
 // ---- A request that waits --------------------------------------------------
 // What the loop keeps of a request it could not answer at once: what the
@@ -801,6 +803,7 @@ pub Tables = type {
         untils: Made(256),
         spare: Made(256),
         flights: Made(256),
+        count: Made(1),
     ),
 };
 
@@ -836,11 +839,22 @@ make_tables = function (heap: Heap) -> (heap, made: Option(Tables)) {
             (made = .None)
         }
     };
-    (made = .Some(value = .Tables(visits = r, marks = m, untils = u, spare = p, flights = l)))
+    .Some(value = c) = make_table(count = 1, value = 0, n = 1, whole = .Refl).made else {
+        .None {
+            free_table(made = r);
+            free_table(made = m);
+            free_table(made = u);
+            free_table(made = p);
+            free_table(made = l);
+            (made = .None)
+        }
+    };
+    (made = .Some(value = .Tables(visits = r, marks = m, untils = u, spare = p, flights = l, count = c)))
 };
 
 free_tables = function (tables: Tables, heap: Heap) -> (heap) {
-    .Tables(visits = r, marks = m, untils = u, spare = p, flights = l) = tables;
+    .Tables(visits = r, marks = m, untils = u, spare = p, flights = l, count = c) = tables;
+    free_table(made = c);
     free_table(made = r);
     free_table(made = m);
     free_table(made = u);
@@ -849,28 +863,39 @@ free_tables = function (tables: Tables, heap: Heap) -> (heap) {
 };
 
 // ---- The loop --------------------------------------------------------------
-// The ring, what the loop counts of its queues, and the right to it, and the
-// tables of the loop, made once by `open` and kept from one `block_on` to
-// the next, so that a run sets up nothing but its counts. What the tasks
-// wait on is in their requests, which the loop holds while the kernel works.
+// The ring, what the loop counts of its queues, and the right to it, the
+// tables of the loop, with the word the read of the doorbell fills, and the
+// doorbell, made once by `open` and kept from one `block_on` to the next, so
+// that a run sets up nothing but its counts. What the tasks wait on is in their
+// requests, which the loop holds while the kernel works.
 
-pub Ringing = type { pub Ringing(ring: Ring, counts: Queue, tables: Tables, mapped: Mapped(ring)) };
+pub Ringing = type {
+    pub Ringing(ring: Ring, counts: Queue, tables: Tables, door: Doorbell, mapped: Mapped(ring), rings: Rings(door), clears: Clears(door)),
+};
 
 open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
     -> (root, may, heap, host: Host(append(_, done)), made: Option(Ringing)) {
     .Some(value = (ring = made, queue = counted, mapped = right)) = uring.open_ring().made else { .None { (made = .None) } };
-    .Some(value = tables) = make_tables(heap = heap).made else {
-        .None {
+    .Ok(value = (bell, rings = rings, clears = clears)) = poller.open_lone_doorbell().result else {
+        .Error {
             uring.close_ring(ring = made, mapped = right);
             (made = .None)
         }
     };
-    (made = .Some(value = .Ringing(ring = made, counts = counted, tables, mapped = right)))
+    .Some(value = tables) = make_tables(heap = heap).made else {
+        .None {
+            poller.close_doorbell(bell, rings = rings, clears = clears);
+            uring.close_ring(ring = made, mapped = right);
+            (made = .None)
+        }
+    };
+    (made = .Some(value = .Ringing(ring = made, counts = counted, tables, door = bell, mapped = right, rings = rings, clears = clears)))
 };
 
 close = function (inst: Name, thread: ThreadId, rt: Ringing, heap: Heap, done: List(Event), host: Host(done))
     -> (heap, host: Host(append(_, done))) {
-    .Ringing(ring = held, counts = counted, tables, mapped = right) = rt;
+    .Ringing(ring = held, counts = counted, tables, door = bell, mapped = right, rings = rings, clears = clears) = rt;
+    poller.close_doorbell(bell, rings = rings, clears = clears);
     free_tables(tables, heap = heap);
     uring.close_ring(ring = held, mapped = right);
 };
@@ -1078,14 +1103,14 @@ yielded: u64 = 64;
 on_bell: u64 = 128;
 // One seat waiting on a bell, as the high half of `grouped` counts it.
 bell_one: u64 = 4294967296;
-// How long the loop sleeps at most while a task waits on a bell, so that a
-// ring from another thread is seen: one millisecond.
-bell_tick: system.Duration = 1000000;
 
 // Who asks, who is the key of an entry of the ring, and who waits on a
 // task's end: 1 for the root, `i + 2` for the seat `i`. A join writes `who + 1` in the end word it waits on, which is
 // 2 and more (driver.lus, the end word).
 root_who: u64 = 1;
+// The key of the read of the loop's doorbell, which the kernel holds for
+// the whole run (`door_read`).
+door_key: u64 = 0;
 
 // Puts `seat` at `i` and gives what was there. Past the seats in use it
 // gives `seat` back: no task sits there.
@@ -2196,19 +2221,125 @@ dispatch = function (
     thread: ThreadId,
     places: 0 Places(thread),
     tasks: Tasks(places),
-) -> (counts: Queue, mapped: Mapped(ring), tasks: Tasks(places), root_bits: u64, root_got: u64) {
-    loop (counts: Queue = counts, tasks: Tasks(places) = tasks, bits: u64 = 0, got_root: u64 = 0, mapped: Mapped(ring)) unbounded {
+) -> (counts: Queue, mapped: Mapped(ring), tasks: Tasks(places), root_bits: u64, root_got: u64, door: u64) {
+    loop (counts: Queue = counts, tasks: Tasks(places) = tasks, bits: u64 = 0, got_root: u64 = 0, door: u64 = 0, mapped: Mapped(ring)) unbounded {
         (queue = taken, got) = uring.reap(ring, queue = counts);
-        .Some(value = .Completion(key, result)) = got else { .None { (counts = taken, tasks, root_bits = bits, root_got = got_root) } };
-        .Yes = key & cancel_key == 0 else { .No { self(counts = taken, tasks, bits, got_root) } };
-        .No = key == root_who else { .Yes { self(counts = taken, tasks, bits = bits | to_visit, got_root = landed_flight(flight = 0, result)) } };
-        .No = key < 2 else { .Yes { self(counts = taken, tasks, bits, got_root) } };
+        .Some(value = .Completion(key, result)) = got else { .None { (counts = taken, tasks, root_bits = bits, root_got = got_root, door) } };
+        .Yes = key & cancel_key == 0 else { .No { self(counts = taken, tasks, bits, got_root, door) } };
+        .No = key == root_who else { .Yes { self(counts = taken, tasks, bits = bits | to_visit, got_root = landed_flight(flight = 0, result), door) } };
+        .No = key == door_key else {
+            .Yes {
+                came: u64 = match result < 0 {
+                    .Yes { 2 }
+                    .No { 1 }
+                };
+                self(counts = taken, tasks, bits, got_root, door = came)
+            }
+        };
+        .No = key < 2 else { .Yes { self(counts = taken, tasks, bits, got_root, door) } };
         i = key - 2;
         (tasks = looked, flight) = flight_of(tasks, i);
         (tasks = landed) = set_flight(tasks = looked, i, flight = landed_flight(flight, result));
         (tasks = queued) = queue(tasks = landed, i, bits = 0);
-        self(counts = taken, tasks = queued, bits, got_root)
+        self(counts = taken, tasks = queued, bits, got_root, door)
     }
+};
+
+// The read of the doorbell whose word is `door`, into the word at
+// `count_at`. The kernel holds it while the loop runs, and its completion
+// wakes a wait in the kernel: a bell rung from another thread, armed with
+// `door` before the loop sleeps, rings the doorbell (driver.lus). The count
+// it fills is not read.
+door_read = function (door: u64, count_at: u64) -> uring.Entry {
+    (to = number) = convert_wrap(x = sub_wrap(a = door, b = 1).diff, sign = .Signed, width = .W32);
+    uring.read_entry(descriptor = number, buffer = count_at, size = 8, key = door_key)
+};
+
+// Writes the read of the doorbell where `came` is 1: at the start of a run,
+// and again after the last one came; 2 is a read that failed, which ends the
+// program.
+reread = function (
+    done: List(Event),
+    host: Host(done),
+    may: Blocking,
+    ring: Ring,
+    counts: Queue,
+    mapped: Mapped(ring),
+    came: u64,
+    door: u64,
+    count_at: u64,
+) -> Result((host: Host(append(_, done)), may: Blocking, counts: Queue, mapped: Mapped(ring)), Exited) {
+    .No = came == 0 else { .Yes { .Ok(value = (counts)) } };
+    .Yes = came == 1 else {
+        .No {
+            puts(text = "ring: the read of its doorbell failed");
+            .Error(reason = exit(status = 70))
+        }
+    };
+    (queue = put, result = sent) = uring.submit(ring, queue = counts, entry = door_read(door, count_at));
+    .Ok = sent else {
+        .Error {
+            puts(text = "ring: the read of its doorbell failed");
+            .Error(reason = exit(status = 70))
+        }
+    };
+    .Ok(value = (counts = put))
+};
+
+// Takes every completion off the queue, and gives 1 where one was the read
+// of the doorbell. At the end of a run no other is there.
+reap_door = function (ring: Ring, mapped: Mapped(ring), queue: Queue) -> (queue: Queue, door: u64, mapped: Mapped(ring)) {
+    loop (queue: Queue = queue, door: u64 = 0, mapped: Mapped(ring)) unbounded {
+        (queue = taken, got) = uring.reap(ring, queue);
+        .Some(value = .Completion(key, result)) = got else { .None { (queue = taken, door) } };
+        match key == door_key {
+            .Yes { self(queue = taken, door = 1) }
+            .No { self(queue = taken, door) }
+        }
+    }
+};
+
+// Waits in the kernel until the read of the doorbell comes.
+door_came = function (done: List(Event), host: Host(done), may: Blocking, ring: Ring, counts: Queue, mapped: Mapped(ring))
+    -> Result((host: Host(append(_, done)), may: Blocking, counts: Queue, mapped: Mapped(ring)), Exited) {
+    loop (counts: Queue = counts, ran: List(Event) = .Nil, host: Host(append(ran, done)), may: Blocking, mapped: Mapped(ring)) unbounded {
+        (queue = entered, result = called) = uring.enter(ring, queue = counts, wait = 1, until = never);
+        .Ok = called else {
+            .Error {
+                puts(text = "ring: io_uring_enter failed");
+                .Error(reason = exit(status = 70))
+            }
+        };
+        (queue = reaped, door) = reap_door(ring, queue = entered);
+        match door == 0 {
+            .Yes { self(counts = reaped) }
+            .No { .Ok(value = (counts = reaped)) }
+        }
+    }
+};
+
+// Ends the read of the doorbell at the end of a run: the loop rings the
+// doorbell itself and waits for the read's completion, so that between two
+// runs the kernel holds nothing of the loop's, and the word it fills may go.
+quiet_door = function (
+    done: List(Event),
+    host: Host(done),
+    may: Blocking,
+    ring: Ring,
+    counts: Queue,
+    mapped: Mapped(ring),
+    bell: Doorbell,
+    rings: Rings(bell),
+) -> Result((host: Host(append(_, done)), may: Blocking, counts: Queue, mapped: Mapped(ring), rings: Rings(bell)), Exited) {
+    (result = rang, rings = back) = poller.ring_doorbell(bell, rings = rings);
+    .Ok = rang else {
+        .Error {
+            puts(text = "ring: its doorbell failed");
+            .Error(reason = exit(status = 70))
+        }
+    };
+    .Ok(value = (counts = quiet)) = door_came(ring, counts) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = (counts = quiet, rings = back))
 };
 
 // One call of `io_uring_enter` where it is needed: with `wait` at 0, only
@@ -2240,8 +2371,9 @@ enter_when = function (
 
 // One turn: the entries written go to the kernel, and where no completion is
 // there yet and the nearest deadline is ahead, the thread waits until one
-// comes or the deadline; then every completion is taken off the queue, and
-// the seats whose deadline came are queued. It gives the clock after, and
+// comes or the deadline; then every completion is taken off the queue, the
+// read of the doorbell is written again where it came, and the seats whose
+// deadline came are queued. It gives the clock after, and
 // the root's bits and what came for it: its flight's bit `completed`, with
 // the result above, or 0 where nothing came. A wait blocks the thread, so it
 // asks its Blocking. Where it does not wait, it makes a call only where
@@ -2258,6 +2390,8 @@ turn = function (
     tasks: Tasks(places),
     root_until: Instant,
     look: u64,
+    door: u64,
+    count_at: u64,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -2295,7 +2429,8 @@ turn = function (
             .Error(reason = exit(status = 70))
         }
     };
-    (counts = reaped, tasks = woke, root_bits, root_got) = dispatch(ring, counts = entered, tasks = looked);
+    (counts = reaped, tasks = woke, root_bits, root_got, door = came) = dispatch(ring, counts = entered, tasks = looked);
+    .Ok(value = (counts = reread_counts)) = reread(ring, counts = reaped, came, door, count_at) else { .Error(reason) { .Error(reason) } };
     .Ok(value = now) = system.now(clock = .Monotonic).result else {
         .Error {
             puts(text = "ring: the monotonic clock failed");
@@ -2303,7 +2438,7 @@ turn = function (
         }
     };
     (tasks = due) = expire(tasks = woke, now);
-    .Ok(value = (counts = reaped, tasks = due, root_bits, root_got, now))
+    .Ok(value = (counts = reread_counts, tasks = due, root_bits, root_got, now))
 };
 
 // How many seats are queued; whether the kernel holds a request of a seat
@@ -2331,64 +2466,72 @@ bells_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(pl
     (tasks = .Tasks(t, visits = visits, marks = marks, untils = untils, spare = spare, flights = flights, seated = sd, slept = sl), belled)
 };
 
-// Whether a request waits on a bell, `bell`, and whether that bell rang,
-// `rang`, which it leaves for `take_ring` (driver.lus).
-bell_of = function (want: 0 Request, parked: Parked(want)) -> (parked: Parked(want), bell: u64, rang: u64) {
+// What `how` does to the bell of a request that waits on one, leaving a ring
+// where it is for `take_ring`: 0 looks, 1 arms it with `door` before the
+// loop sleeps, 2 takes the arm back once the loop is awake (driver.lus).
+// `rang` is 1 where a ring is there; a request that waits on no bell gives
+// 0.
+touch_bell = function (want: 0 Request, parked: Parked(want), how: u64, door: u64) -> (parked: Parked(want), rang: u64) {
     match parked {
         .Notifying(ev, bound, given = given, listen = held, same = same) {
-            (rang, listen = back) = driver.bell_rang(ev, listen = held);
-            (parked = .Notifying(ev, bound, given = given, listen = back, same = same), bell = 1, rang)
+            (rang, listen = back) = match how == 0 {
+                .Yes { driver.bell_rang(ev, listen = held) }
+                .No {
+                    match how == 1 {
+                        .Yes { driver.arm_bell(ev, door, listen = held) }
+                        .No { driver.disarm_bell(ev, listen = held) }
+                    }
+                }
+            };
+            (parked = .Notifying(ev, bound, given = given, listen = back, same = same), rang)
         }
-        other { (parked = other, bell = 0, rang = 0) }
+        other { (parked = other, rang = 0) }
     }
 };
 
 // The same, on what a seat that sleeps keeps.
-bell_of_sleeper = function (thread: ThreadId, sleeper: Sleeper(thread)) -> (sleeper: Sleeper(thread), rang: u64) {
+touch_sleeper = function (thread: ThreadId, sleeper: Sleeper(thread), how: u64, door: u64) -> (sleeper: Sleeper(thread), rang: u64) {
     .Sleeper(cell, step, head, waiting, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) = sleeper;
-    (parked = kept, rang) = bell_of(parked = waiting, want = want);
+    (parked = kept, rang) = touch_bell(parked = waiting, how, door, want = want);
     (
         sleeper = .Sleeper(cell, step, head, waiting = kept, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
         rang,
     )
 };
 
-// Queues every seat that waits on a bell that rang, whose step takes the
-// ring. It asks nothing where no seat waits on a bell.
-ring_bells = function (done: List(Event), host: Host(done), thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places))
-    -> Result((host: Host(append(_, done)), tasks: Tasks(places)), Exited) {
+// Does `how` to the bell of every seat that waits on one, and queues each
+// whose bell rang, whose step takes the ring. `rang` is 1 where one did. It
+// asks nothing where no seat waits on a bell.
+touch_bells = function (
+    done: List(Event),
+    host: Host(done),
+    thread: ThreadId,
+    places: 0 Places(thread),
+    tasks: Tasks(places),
+    how: u64,
+    door: u64,
+) -> Result((host: Host(append(_, done)), tasks: Tasks(places), rang: u64), Exited) {
     (tasks = counted, belled) = bells_of(tasks);
-    .No = belled == 0 else { .Yes { .Ok(value = (tasks = counted)) } };
+    .No = belled == 0 else { .Yes { .Ok(value = (tasks = counted, rang = 0)) } };
     (tasks = sized, fresh) = used(tasks = counted);
-    loop (i: u64 = 0, tasks: Tasks(places) = sized, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
-        .Yes = i < fresh else { .No { .Ok(value = (tasks)) } };
+    loop (i: u64 = 0, tasks: Tasks(places) = sized, rang: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = i < fresh else { .No { .Ok(value = (tasks, rang)) } };
         (tasks = looked, mark) = mark_of(tasks, i);
         match mark & on_bell == 0 {
-            .Yes { self(i = i + 1, tasks = looked) }
+            .Yes { self(i = i + 1, tasks = looked, rang) }
             .No {
                 .Ok(value = (tasks = taken, sleeper = slept)) = take_sleeper(tasks = looked, i) else { .Error(reason) { .Error(reason) } };
-                (sleeper = back, rang) = bell_of_sleeper(sleeper = slept);
+                (sleeper = back, rang = this) = touch_sleeper(sleeper = slept, how, door);
                 .Ok(value = (tasks = put)) = put_sleeper(tasks = taken, i, sleeper = back) else { .Error(reason) { .Error(reason) } };
-                match rang == 0 {
-                    .Yes { self(i = i + 1, tasks = put) }
+                match this == 0 {
+                    .Yes { self(i = i + 1, tasks = put, rang) }
                     .No {
                         (tasks = woke) = queue(tasks = put, i, bits = 0);
-                        self(i = i + 1, tasks = woke)
+                        self(i = i + 1, tasks = woke, rang = 1)
                     }
                 }
             }
         }
-    }
-};
-
-// The deadline of a wait while a task waits on a bell: no later than a tick
-// from now, so that a ring from another thread is seen within it.
-ticked = function (until: Instant, bells: u64, now: Instant) -> Instant {
-    .No = bells == 0 else { .Yes { until } };
-    tick = system.after(now, duration = bell_tick);
-    match tick < until {
-        .Yes { tick }
-        .No { until }
     }
 };
 
@@ -2418,6 +2561,8 @@ look_out = function (
     waits: u64,
     root_held: u64,
     now: Instant,
+    door: u64,
+    count_at: u64,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -2433,24 +2578,33 @@ look_out = function (
 ) {
     // A bell rung since the last pass wakes the seat that waits on it, with
     // no system call (lang.md 4.11).
-    .Ok(value = (tasks = swept)) = ring_bells(tasks) else { .Error(reason) { .Error(reason) } };
-    (tasks = belled_tasks, belled) = bells_of(tasks = swept);
-    (tasks = counted, queued, pending, held) = queued_of(tasks = belled_tasks);
+    .Ok(value = (tasks = swept)) = touch_bells(tasks, how = 0, door) else { .Error(reason) { .Error(reason) } };
+    (tasks = counted, queued, pending, held) = queued_of(tasks = swept);
     blocks: u64 = match queued == 0 {
         .Yes { idle }
         .No { 0 }
     };
     match blocks == 1 {
         .Yes {
+            // The bells are armed for the time the loop sleeps, so that a
+            // ring from another thread rings the doorbell, whose read the
+            // kernel holds; one that rang already wakes its seat, and the
+            // loop does not sleep.
+            .Ok(value = (tasks = armed, rang = early)) = touch_bells(tasks = counted, how = 1, door) else { .Error(reason) { .Error(reason) } };
+            stops: Instant = match early == 0 {
+                .Yes { root_until }
+                .No { 0 }
+            };
             .Ok(value = (counts = turned, tasks = looked, root_bits, root_got, now = later)) =
-                turn(ring, counts, tasks = counted, root_until = ticked(until = root_until, bells = belled, now), look = 0) else {
+                turn(ring, counts, tasks = armed, root_until = stops, look = 0, door, count_at) else {
                 .Error(reason) { .Error(reason) }
             };
-            .Ok(value = (counts = turned, tasks = looked, root_bits, root_got, now = later))
+            .Ok(value = (tasks = awake)) = touch_bells(tasks = looked, how = 2, door) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (counts = turned, tasks = awake, root_bits, root_got, now = later))
         }
         .No {
             .No = pending | waits == 0 else { .Yes { .Ok(value = (counts, tasks = counted, root_bits = 0, root_got = 0, now)) } };
-            .Ok(value = (counts = turned, tasks = looked, root_bits, root_got, now = later)) = turn(ring, counts, tasks = counted, root_until = 0, look = held | root_held) else {
+            .Ok(value = (counts = turned, tasks = looked, root_bits, root_got, now = later)) = turn(ring, counts, tasks = counted, root_until = 0, look = held | root_held, door, count_at) else {
                 .Error(reason) { .Error(reason) }
             };
             .Ok(value = (counts = turned, tasks = looked, root_bits, root_got, now = later))
@@ -2575,6 +2729,8 @@ drain = function (
     root: Mask(thread, .Top),
     tasks: Tasks(places),
     now: Instant,
+    door: u64,
+    count_at: u64,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -2610,7 +2766,7 @@ drain = function (
             .Yes {
                 (tasks = counted, live) = live_tasks(tasks);
                 .No = live == 0 else { .Yes { .Ok(value = (counts, tasks = counted)) } };
-                .Ok(value = (counts = later, tasks = looked, now = after)) = look_out(ring, counts, tasks = counted, root_until = never, idle = 1, waits = 0, root_held = 0, now) else {
+                .Ok(value = (counts = later, tasks = looked, now = after)) = look_out(ring, counts, tasks = counted, root_until = never, idle = 1, waits = 0, root_held = 0, now, door, count_at) else {
                     .Error(reason) { .Error(reason) }
                 };
                 (tasks = next_pass, queued) = queued_of(tasks = looked);
@@ -2665,6 +2821,8 @@ run_loop = function (
     counts: Queue,
     mapped: Mapped(ring),
     tasks: Tasks(places),
+    door: u64,
+    count_at: u64,
     done: List(Event),
     host: Host(done),
 ) -> Result(
@@ -2706,7 +2864,7 @@ run_loop = function (
                 };
                 .Wait(want) = next else {
                     .Done {
-                        .Ok(value = (counts = drained_counts, tasks = drained)) = drain(ring, counts, tasks, now) else {
+                        .Ok(value = (counts = drained_counts, tasks = drained)) = drain(ring, counts, tasks, now, door, count_at) else {
                             .Error(reason) { .Error(reason) }
                         };
                         .Ok(value = (counts = drained_counts, tasks = drained, own = left))
@@ -2753,7 +2911,7 @@ run_loop = function (
                     .Yes {
                         match looked == 0 {
                             .Yes {
-                                .Ok(value = (counts = looked_counts, tasks = looked_out, root_bits = by_turn, now = later)) = look_out(ring, counts, tasks, root_until = never, idle = 0, waits = 0, root_held = 0, now) else {
+                                .Ok(value = (counts = looked_counts, tasks = looked_out, root_bits = by_turn, now = later)) = look_out(ring, counts, tasks, root_until = never, idle = 0, waits = 0, root_held = 0, now, door, count_at) else {
                                     .Error(reason) { .Error(reason) }
                                 };
                                 self(rooted = .Queued(got), tasks = looked_out, counts = looked_counts, now = later, root_until, root_bits = root_bits | by_turn, root_group, root_flight, pass, looked = 1)
@@ -2797,30 +2955,42 @@ run_loop = function (
                         match looked == 0 {
                             .Yes {
                                 // A bell the root waits on that rang wakes
-                                // it; while it waits on one, the loop sleeps
-                                // a tick at most.
-                                (parked = looked_at, bell = root_bell, rang = root_rang) = bell_of(parked = waiting, want = want);
-                                idle: u64 = match woken | root_rang == 0 {
+                                // it. Before a look that may sleep, its bell
+                                // is armed too, and the mark taken back after.
+                                (parked = looked_at, rang = root_rang) = touch_bell(parked = waiting, how = 0, door, want = want);
+                                quiet: u64 = match woken | root_rang == 0 {
                                     .Yes { 1 }
                                     .No { 0 }
                                 };
-                                rung: u64 = match root_rang == 0 {
-                                    .Yes { 0 }
-                                    .No { to_visit }
+                                (parked = armed_root, rang = early) = match quiet == 1 {
+                                    .Yes { touch_bell(parked = looked_at, how = 1, door, want = want) }
+                                    .No { (parked = looked_at, rang = 0) }
+                                };
+                                idle: u64 = match early == 0 {
+                                    .Yes { quiet }
+                                    .No { 0 }
                                 };
                                 held = held_of(flight = root_flight);
                                 waits: u64 = match root_until == never {
                                     .Yes { held }
                                     .No { 1 }
                                 };
-                                .Ok(value = (counts = looked_counts, tasks = looked_out, root_bits = by_turn, root_got = got, now = later)) = look_out(ring, counts, tasks, root_until = ticked(until = root_until, bells = root_bell, now), idle, waits, root_held = held, now) else {
+                                .Ok(value = (counts = looked_counts, tasks = looked_out, root_bits = by_turn, root_got = got, now = later)) = look_out(ring, counts, tasks, root_until, idle, waits, root_held = held, now, door, count_at) else {
                                     .Error(reason) { .Error(reason) }
+                                };
+                                (parked = disarmed, rang = late) = match quiet == 1 {
+                                    .Yes { touch_bell(parked = armed_root, how = 2, door, want = want) }
+                                    .No { (parked = armed_root, rang = 0) }
+                                };
+                                rung: u64 = match root_rang | early | late == 0 {
+                                    .Yes { 0 }
+                                    .No { to_visit }
                                 };
                                 landed: u64 = match got & completed == 0 {
                                     .Yes { root_flight }
                                     .No { landed_flight(flight = root_flight, result = result_of(flight = got)) }
                                 };
-                                self(rooted = .Sleeping(waiting = looked_at, want = want, same = told), tasks = looked_out, counts = looked_counts, now = later, root_until, root_bits = root_bits | by_turn | rung, root_group, root_flight = landed, pass, looked = 1)
+                                self(rooted = .Sleeping(waiting = disarmed, want = want, same = told), tasks = looked_out, counts = looked_counts, now = later, root_until, root_bits = root_bits | by_turn | rung, root_group, root_flight = landed, pass, looked = 1)
                             }
                             .No {
                                 (tasks = counted, queued) = queued_of(tasks);
@@ -2925,9 +3095,15 @@ block_on = function (
     done: List(Event),
     host: Host(done),
 ) -> Result((rt: Ringing, root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
+    .Ringing(ring = held, counts = counted, tables = kept, door = bell, mapped = right, rings = rings, clears = clears) = rt;
+    // The kernel holds a read of the doorbell for the whole run (`door_read`).
+    door = poller.door_word(bell);
+    count_at = address(at = kept.count.at);
+    .Ok(value = (counts = with_door, host = submitted, mapped = door_mapped)) = reread(ring = held, counts = counted, came = 1, door, count_at, host = host, mapped = right) else {
+        .Error(reason) { .Error(reason) }
+    };
     .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
-    .Ringing(ring = held, counts = counted, tables = kept, mapped = right) = rt;
-    .Tables(visits = r, marks = m, untils = u, spare = p, flights = l) = kept;
+    .Tables(visits = r, marks = m, untils = u, spare = p, flights = l, count = c) = kept;
     .Made(at = visits_at, table = visits_table) = r;
     .Made(at = marks_at, table = marks_table) = m;
     .Made(at = untils_at, table = untils_table) = u;
@@ -2973,28 +3149,33 @@ block_on = function (
         at = at.frame.ref,
         out = at.result.ref,
         ring = held,
-        counts = counted,
+        counts = with_door,
         tasks,
+        door,
+        count_at,
         F = F,
         args = args,
         state = first,
         own = tokens,
         fresh = none,
-        mapped = right,
+        mapped = door_mapped,
         host = child,
     ) else {
         .Error(reason) { .Error(reason) }
     };
+    .Ok(value = (counts = quiet_counts, host = quieted, mapped = quiet_mapped, rings = back_rings)) = quiet_door(ring = held, counts = left_counts, bell, host = submitted, mapped = back, rings = rings) else {
+        .Error(reason) { .Error(reason) }
+    };
     (fresh = used, visits = r2, marks = m2, untils = u2, spare = p2, flights = l2, seated = seated, slept = slept, words = emptied) = finish_run(tasks = left);
-    .Ok(value = (host = emptied_seats, access = cleared)) = empty_seats(at = seats, fresh = used, seated = seated, host = host) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = (host = emptied_seats, access = cleared)) = empty_seats(at = seats, fresh = used, seated = seated, host = quieted) else { .Error(reason) { .Error(reason) } };
     memory.gather(at = seats, access = cleared);
     .Ok(value = (access = woken)) = empty_sleepers(at = sleepers, fresh = used, seated = slept, host = emptied_seats) else { .Error(reason) { .Error(reason) } };
     memory.gather(at = sleepers, access = woken);
     (access = whole_words) = memory.as_array(at = room_for, access = emptied);
     memory.gather(at = room_for, access = whole_words);
-    tables: Tables = .Tables(visits = r2, marks = m2, untils = u2, spare = p2, flights = l2);
+    tables: Tables = .Tables(visits = r2, marks = m2, untils = u2, spare = p2, flights = l2, count = c);
     .Ok(value = (
-        rt = .Ringing(ring = held, counts = left_counts, tables, mapped = back),
+        rt = .Ringing(ring = held, counts = quiet_counts, tables, door = bell, mapped = quiet_mapped, rings = back_rings, clears = clears),
         ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
     ))
 };

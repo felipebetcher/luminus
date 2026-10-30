@@ -11133,11 +11133,16 @@ nearest deadline only where no task is queued and the root cannot run; it
 looks without waiting where an entry is to be handed over, a request is in
 the kernel or a request has a deadline, and otherwise makes no call. The kernel posts a completion, and writes the buffer of
 a read, only inside that call. A `.Notify` parks the task as on `evented`,
-and the loop looks at the parked bells at each pass. `ring` has no poller to
-arm a doorbell in: while a task waits on a bell, the loop waits in the
-kernel a millisecond at most, `bell_tick`, so a ring from another thread is
-seen within that tick, and one from a task of the same loop at the next
-pass. A program on `ring` links the C of the bell.
+and the loop looks at the parked bells at each pass. The doorbell of `ring`
+is an `eventfd` that no poller watches, `open_lone_doorbell` of
+`poller.lus`, made by `open`: the kernel holds a read of it, of key `0`,
+for the whole of a run, written at its start and again each time it comes,
+and its completion ends a wait in the kernel. Before the loop sleeps it
+arms the parked bells with that doorbell as `evented` does, so a ring from
+another thread wakes it at once, and one from a task of the same loop is
+seen at the next pass with no call. At the end of a run the loop rings the
+doorbell itself and waits for the read, so between two runs the kernel
+holds nothing of the loop's. A program on `ring` links the C of the bell.
 
 **The trace of a task.** A task has a `Host` of its own (section 4.2):
 `prepare` forks it from the spawner's, and `block_on` from its caller's;
@@ -11755,7 +11760,7 @@ the compiler's.
 | `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
 | `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |
 | `evented.lus` | the driver `evented`, which runs the tasks of one thread over epoll or kqueue, through `poller.lus` (section 4.11) |
-| `poller.lus` | epoll and kqueue over their C functions, chosen by `match target`: `Poller`, `Polls`, `open_poller`, `close_poller`, `Interest`, `.Readable`, `.Writable` or `.Both`, `Event`, `blank`, `add`, `modify`, `remove`, `wait`, `Caught`, `Happened` with its bits `readable`, `writable`, `hung_up`, `failed` and `happened`; the doorbell that wakes a loop, an eventfd or a user event of kqueue, `Doorbell`, `Rings`, `Clears`, `open_doorbell`, `ring_doorbell`, `clear_doorbell`, `close_doorbell` (section 4.11) |
+| `poller.lus` | epoll and kqueue over their C functions, chosen by `match target`: `Poller`, `Polls`, `open_poller`, `close_poller`, `Interest`, `.Readable`, `.Writable` or `.Both`, `Event`, `blank`, `add`, `modify`, `remove`, `wait`, `Caught`, `Happened` with its bits `readable`, `writable`, `hung_up`, `failed` and `happened`; the doorbell that wakes a loop, an eventfd or a user event of kqueue, `Doorbell`, `Rings`, `Clears`, `open_doorbell`, `open_lone_doorbell`, `door_word`, `ring_doorbell`, `clear_doorbell`, `close_doorbell` (section 4.11) |
 | `ring.lus` | the driver `ring`, which runs the tasks of one thread over io_uring, through `uring.lus`, Linux only (section 4.11) |
 | `uring.lus` | io_uring through `syscall` and `mmap`, Linux only, chosen by `match target`: `Ring`, `Mapped`, `Queue`, `pending`, `room`, `open_ring`, `close_ring`; `Entry`, `read_entry`, `write_entry`, `poll_entry` with `poll_in` and `poll_out`, `cancel_entry`, `submit`; `enter`; `Completion`, `reap`, `posted`, `error_of_result`; `landed`, what the kernel stored into the buffer of a read (section 4.11) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |

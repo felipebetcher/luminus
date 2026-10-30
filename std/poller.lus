@@ -773,6 +773,33 @@ pub open_doorbell = function (
     }
 };
 
+// `EFD_CLOEXEC`: a read of a doorbell that did not ring waits for a ring.
+blocking_eventfd_flags: i32 = 524288;
+
+// Makes a doorbell that no poller watches, for a loop that waits on it
+// another way: on Linux an `eventfd` whose read waits for a ring, which
+// `ring` keeps a read of in its io_uring (ring.lus). macOS has no io_uring,
+// and gives `.InvalidArgument`.
+pub open_lone_doorbell = function (done: List(effects.Event), host: Host(done))
+    -> (host: Host(append(_, done)), result: Result((bell: Doorbell, rings: Rings(bell), clears: Clears(bell)), Error)) {
+    match target {
+        .Arm64Apple { (result = .Error(reason = .InvalidArgument)) }
+        .X86_64Linux {
+            (descriptor) = eventfd(initial = 0, flags = blocking_eventfd_flags);
+            match descriptor < 0 {
+                .Yes {
+                    (error) = last_os_error();
+                    (result = .Error(reason = error))
+                }
+                .No {
+                    bell: Doorbell = .Doorbell(number = descriptor);
+                    (result = .Ok(value = (bell, rings = .Rings, clears = .Clears)))
+                }
+            }
+        }
+    }
+};
+
 // The word through which a bell's ring rings the doorbell from C (driver.lus):
 // its descriptor and 1, the kqueue's on macOS and the eventfd's on Linux, so
 // it is never 0.
