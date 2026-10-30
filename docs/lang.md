@@ -10958,10 +10958,12 @@ the two sides, each a token used once, and the `Listen` of each bell:
 pub Channel = type (T: 1 Type, n: Nat) { pub Channel(lock: u64, rx: Bell, tx: Bell, queue: Queue(T, n)) };
 ```
 
-- `n` is the capacity, which the caller chooses; `make` takes it at run time
-  as `cap` with `Eq(nat(cap), n)`, `Lt(0, n)`, and `Lt(add(n, n),
-  pow2(64))`, so the sum of the head and the length, where the next cell is
-  computed, does not overflow. The cell is the lock, two
+- `n` is the capacity, which the caller chooses. It is a key wherever a
+  function's code reaches the cell, `n: const Nat`, since the cell's layout
+  reads it (section 2.15); `make` takes it at run time too, as `cap` with
+  `Eq(nat(cap), n)`, `Lt(0, n)`, and `Lt(add(n, n), pow2(64))`, so the sum
+  of the head and the length, where the next cell is computed, does not
+  overflow. The cell is the lock, two
   bells of 16 bytes, the head, the length and the capacity, three bytes of
   flags, and `n` cells of `T`: nothing is allocated per message, and a
   message is written once and moved out once.
@@ -10996,7 +10998,9 @@ channel closed and empty, so `end` finds the stage drained and the length
 class `1` left in the channel cannot be. `abandon` ends a channel whose two
 sides one holder has, where the task that was to take one could not be
 made: with both halves of the mutex it holds every ticket, cancels it with
-no lock, and lets what is left go, for a `T` of class `*`.
+no lock, and lets what is left go, for a `T` of class `*`. `reclaim` does the
+same from `Closed` and a `Receiver` that stopped before it found the channel
+empty.
 
 A message is of a type that is objective and holds no mask, whose depth is
 below the level of the mutex: `make` asks `Objective(T)`, `NoMask(T)` and
