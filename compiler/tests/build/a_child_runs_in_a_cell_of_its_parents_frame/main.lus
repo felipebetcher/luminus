@@ -23,17 +23,18 @@ parent = async function (n: u64) -> u64 {
     (kids, cells) = memory.alloca(count = 1, T = TaskCell(twice, (n)));
     memory.as_cell(at = kids);
     (cell = kid, same = placed) = memory.index(at = kids, i = 0);
-    (run, v = v, saw = seen, n = name, stake = whole, fact = sealed) =
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = name, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
         driver.prepare(fut = twice(n), at = kid, F = twice, args = (n));
-    .Spawn(task = spawned) = driver.spawn(at = kid, run, v = v, saw = seen, n = name, stake = whole).await;
-    (task) = driver.spawned(at = kid, task = spawned);
+    .Spawn(key, held = promised) =
+        driver.spawn(at = kid, run, step, sid = sid, first = first, begun = begun, seen = seen, n = name, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = kid, key, held = promised);
     puts(text = "the parent spawned the child into its frame");
-    .Join(result = joined, task = back) = driver.join(bound = driver.no_bound, task = task).await;
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
     match joined {
         .Ok { puts(text = "the parent joined the child"); }
         .Error { puts(text = "the join gave up"); }
     };
-    driver.ended(at = kid, task = back);
+    driver.ended(at = kid, held = back, joined = driver.surely(joined));
     (got) = memory.move_out(at = kid.result.ref);
     memory.as_array(at = kids);
     got
