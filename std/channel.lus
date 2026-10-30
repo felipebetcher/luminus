@@ -1,0 +1,1204 @@
+// channel.lus
+// A channel: a bounded ring of messages under a mutex, from one sender to one
+// receiver, each with a bell to wait on.
+// prelude.lus and machine.lus are in scope.
+//
+// The program allocates a Channel(T, n) as any cell and makes it with
+// `make`, which gives a Sender and a Receiver, and the Listen of each bell:
+// `space`, which the sender waits on when the ring is full, and `items`, which
+// the receiver waits on when it is empty. Each side is a token, used once, so
+// a task holds it in its arguments and gives it back at its end.
+//
+//   match channel.try_send(at, names, sender, item, objective = _).result {
+//       .Sent { ... }
+//       .Full(item) { .Notify = driver.notify(ev = at.tx.ref, listen = space, bound).await; ... again }
+//       .Busy(item) { ... again }
+//   }
+//
+// The ring is `n` cells, with the head and the length of the queue in it. A
+// send writes the cell after the last and a receive moves the head's out, so
+// no message is ever copied twice and none is allocated. The mutex is a flag
+// of one word: `try_lock` and `unlock` around each, which on one thread is one
+// compare and exchange and one store. A step never waits on the mutex: where
+// the other side holds it, on another thread, the call gives `.Busy` and
+// changes nothing.
+//
+// A side that cannot go on says so under the mutex, in `rx_waits` or
+// `tx_waits`, and the other side rings its bell once it can: after the next
+// send, or the next receive. So a side that does not wait makes no ring, and a
+// bell rung before its wait is taken by that wait (lang.md 4.11).
+//
+// What the proofs say (lang.md 4.11):
+// - every cell of the ring that holds a message is read once and moved out,
+//   and a send writes only an empty cell: `Holds`, kept in the mutex with the
+//   queue, says which cells hold one, through the arithmetic of the head and
+//   the length;
+// - no message is lost: `end` gives the cell back only where the queue is
+//   empty, which the receiver learns when it finds the channel closed and
+//   empty, the only way to the token `end` takes;
+// - nothing is sent after the close: `close` takes the Sender, and a send is
+//   on a Sender.
+//
+// A message is of a type that is objective and holds no mask, as what a mutex
+// guards is (lang.md 3.8, 4.8): a number, an address, a record of them.
+ghost = std.ghost;
+memory = std.memory;
+mutex = std.mutex;
+atomic = std.atomic;
+driver = std.driver;
+(Name) = std.ghost;
+(Ref, Access) = std.memory;
+invariant = std.invariant;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+(Seen) = std.atomic;
+(Event, Host) = std.effects;
+(Bell, Listen, Ring, make_bell, end_bell, ring_bell) = std.driver;
+
+// ---- The ring ----------------------------------------------------------------
+
+// Whether the cell `i` of a ring of `n` cells is among the `len` from `head`,
+// which go past the last cell to the first.
+pub Inside = 0 type (head: Nat, len: Nat, n: Nat, i: Nat) {
+    Straight(from: Le(head, i), to: Lt(i, add(head, len))),
+    Wrapped(to: Lt(i, sub(add(head, len), n))),
+};
+
+// Whether the cell `i` is not: before `head` and past the part that wraps, or
+// after the last.
+pub Outside = 0 type (head: Nat, len: Nat, n: Nat, i: Nat) {
+    Before(below: Lt(i, head), past: Le(sub(add(head, len), n), i)),
+    After(within: Lt(i, n), past: Le(add(head, len), i)),
+};
+
+// The queue: the ring of `n` cells, the cell of the oldest message and how
+// many there are, whether the sender closed it, and whether each side waits
+// for a ring of its bell. `small` keeps the sum of the head and the length
+// below 2^64, where the next cell is computed. Its constructor is private.
+pub Queue = type (T: 1 Type, n: Nat) {
+    Queue(
+        cap: u64,
+        head: u64,
+        len: u64,
+        closed: u8,
+        rx_waits: u8,
+        tx_waits: u8,
+        slots: Array(T, n),
+        size: Eq(nat(cap), n),
+        start: Lt(nat(head), n),
+        most: Le(nat(len), n),
+        small: Lt(add(n, n), pow2(64)),
+    ),
+};
+
+// A content that holds a value. `Full` says that too, and that the value is
+// filled, which a read owes and takes from `Solid` where it reads.
+pub Held = 0 type (T: Type, content: Content(T)) {
+    Held(value: T): Self(.Init(value)),
+};
+
+// A message in each cell of the queue.
+pub FullAt = function (T: 1 Type, n: Nat, head: Nat, len: Nat, slots: Array(T, n)) -> 0 Type {
+    function (i: Nat, inside: Inside(head, len, n, i), lt: Lt(i, n)) -> Held(content_at(slots, i))
+};
+
+// Nothing in the others.
+pub EmptyAt = function (T: 1 Type, n: Nat, head: Nat, len: Nat, slots: Array(T, n)) -> 0 Type {
+    function (i: Nat, outside: Outside(head, len, n, i)) -> Eq(content_at(slots, i), .Uninit)
+};
+
+// What the cells of the ring hold: a message in each cell of the queue, and
+// nothing in the others.
+pub Holds = 0 type (T: 1 Type, n: Nat, head: Nat, len: Nat, slots: Array(T, n)) {
+    Holds(
+        full: FullAt(head, len, slots),
+        empty: EmptyAt(head, len, slots),
+    ),
+};
+
+// Where the next message goes: right after the last, or past the end of the
+// ring at its start.
+pub Tail = 0 type (head: Nat, len: Nat, n: Nat, t: Nat) {
+    Here(at: Eq(t, add(head, len)), within: Lt(t, n)),
+    Past(at: Eq(t, sub(add(head, len), n)), over: Le(n, add(head, len))),
+};
+
+pushed_full = function (
+    T: 1 Type,
+    n: Nat,
+    head: Nat,
+    len: Nat,
+    slots: Array(T, n),
+    t: Nat,
+    item: T,
+    room: Lt(len, n),
+    tail: Tail(head, len, n, t),
+    holds: Holds(head, len, slots),
+    len1: Nat,
+    grew: Eq(len1, add(len, 1)),
+    i: Nat,
+    inside: Inside(head, len1, n, i),
+    lt: Lt(i, n),
+) -> Held(content_at(update(slots, t, item), i)) {
+    match eq_nat(a = t, b = i) {
+        .Yes(proof = same) {
+            .Refl = same;
+            at_end = content_at_update_same(slots, t, _, value = item);
+            cast(value = .Held(value = item), Family = function (x) { Held(x) }, eq = sym(at_end))
+        }
+        .No(refutation = other) {
+            before: Inside(head, len, n, i) = match tail {
+                .Here(at, within) {
+                    match inside {
+                        .Straight(from, to) { .Straight(from, _) }
+                        .Wrapped(to) { absurd(T = Inside(head, len, n, i)) }
+                    }
+                }
+                .Past(at, over) {
+                    match inside {
+                        .Straight(from, to) { .Straight(from, _) }
+                        .Wrapped(to) { .Wrapped(_) }
+                    }
+                }
+            };
+            kept = content_at_update_other(slots, t, i, item, other);
+            cast(value = holds.full(before, lt), Family = function (x) { Held(x) }, eq = sym(kept))
+        }
+    }
+};
+
+pushed_empty = function (
+    T: 1 Type,
+    n: Nat,
+    head: Nat,
+    len: Nat,
+    slots: Array(T, n),
+    t: Nat,
+    item: T,
+    room: Lt(len, n),
+    tail: Tail(head, len, n, t),
+    holds: Holds(head, len, slots),
+    len1: Nat,
+    grew: Eq(len1, add(len, 1)),
+    i: Nat,
+    outside: Outside(head, len1, n, i),
+) -> Eq(content_at(update(slots, t, item), i), .Uninit) {
+    other: Not(Eq(t, i)) = match tail {
+        .Here(at, within) {
+            match outside {
+                .Before(below, past) { function (same) { absurd(T = Empty) } }
+                .After(within, past) { function (same) { absurd(T = Empty) } }
+            }
+        }
+        .Past(at, over) {
+            match outside {
+                .Before(below, past) { function (same) { absurd(T = Empty) } }
+                .After(within, past) { function (same) { absurd(T = Empty) } }
+            }
+        }
+    };
+    before: Outside(head, len, n, i) = match outside {
+        .Before(below, past) { .Before(below, _) }
+        .After(within, past) { .After(within, _) }
+    };
+    kept = content_at_update_other(slots, t, i, item, other);
+    trans(kept, holds.empty(before))
+};
+
+pushed_fulls = function (
+    T: 1 Type,
+    n: Nat,
+    head: Nat,
+    len: Nat,
+    slots: Array(T, n),
+    t: Nat,
+    item: T,
+    room: Lt(len, n),
+    tail: Tail(head, len, n, t),
+    holds: Holds(head, len, slots),
+    len1: Nat,
+    grew: Eq(len1, add(len, 1)),
+    objective: Objective(T),
+) -> FullAt(head, len1, update(slots, t, item)) {
+    function (inside, lt) { pushed_full(item, room, tail, holds, grew, inside, lt) }
+};
+
+pushed_empties = function (
+    T: 1 Type,
+    n: Nat,
+    head: Nat,
+    len: Nat,
+    slots: Array(T, n),
+    t: Nat,
+    item: T,
+    room: Lt(len, n),
+    tail: Tail(head, len, n, t),
+    holds: Holds(head, len, slots),
+    len1: Nat,
+    grew: Eq(len1, add(len, 1)),
+    objective: Objective(T),
+) -> EmptyAt(head, len1, update(slots, t, item)) {
+    function (outside) { pushed_empty(item, room, tail, holds, grew, outside) }
+};
+
+// The facts of a ring after a write of `item` at its tail.
+pushed = function (
+    T: 1 Type,
+    n: Nat,
+    head: Nat,
+    len: Nat,
+    slots: Array(T, n),
+    t: Nat,
+    item: T,
+    room: Lt(len, n),
+    tail: Tail(head, len, n, t),
+    holds: Holds(head, len, slots),
+    len1: Nat,
+    grew: Eq(len1, add(len, 1)),
+    objective: Objective(T),
+) -> Holds(head, len1, update(slots, t, item)) {
+    .Holds(pushed_fulls(item, room, tail, holds, grew, objective), pushed_empties(item, room, tail, holds, grew, objective))
+};
+
+// Where the head goes after a read: to the next cell, or round to the first.
+pub Next = 0 type (head: Nat, n: Nat, head1: Nat) {
+    Ahead(at: Eq(head1, add(head, 1)), within: Lt(head1, n)),
+    Round(at: Eq(head1, 0), last: Eq(add(head, 1), n)),
+};
+
+// A content that holds a value is full where every value of its type is.
+full_of = function (T: Type, content: Content(T), held: Held(content), solid: Solid(T)) -> Full(content) {
+    match held {
+        .Held(value = v) { .Full(solid(v)) }
+    }
+};
+
+// The facts of a ring after the read of the message at its head, cell by
+// cell: the cell read is empty, and every other one holds what it held.
+popped_full = function (
+    T: 1 Type,
+    n: Nat,
+    head: Nat,
+    len: Nat,
+    slots: Array(T, n),
+    start: Lt(head, n),
+    most: Le(len, n),
+    some: Lt(0, len),
+    holds: Holds(head, len, slots),
+    head1: Nat,
+    next: Next(head, n, head1),
+    len1: Nat,
+    shrank: Eq(len1, sub(len, 1)),
+    i: Nat,
+    inside: Inside(head1, len1, n, i),
+    lt: Lt(i, n),
+) -> Held(content_at(update(slots, head, .Uninit), i)) {
+    before: Inside(head, len, n, i) = match next {
+        .Ahead(at, within) {
+            match inside {
+                .Straight(from, to) { .Straight(_, _) }
+                .Wrapped(to) { .Wrapped(_) }
+            }
+        }
+        .Round(at, last) {
+            match inside {
+                .Straight(from, to) { .Wrapped(_) }
+                .Wrapped(to) { absurd(T = Inside(head, len, n, i)) }
+            }
+        }
+    };
+    other: Not(Eq(head, i)) = match next {
+        .Ahead(at, within) {
+            match inside {
+                .Straight(from, to) { function (same) { absurd(T = Empty) } }
+                .Wrapped(to) { function (same) { absurd(T = Empty) } }
+            }
+        }
+        .Round(at, last) {
+            match inside {
+                .Straight(from, to) { function (same) { absurd(T = Empty) } }
+                .Wrapped(to) { function (same) { absurd(T = Empty) } }
+            }
+        }
+    };
+    kept = content_at_update_other(slots, head, i, .Uninit, other);
+    cast(value = holds.full(before, lt), Family = function (x) { Held(x) }, eq = sym(kept))
+};
+
+popped_empty = function (
+    T: 1 Type,
+    n: Nat,
+    head: Nat,
+    len: Nat,
+    slots: Array(T, n),
+    start: Lt(head, n),
+    most: Le(len, n),
+    some: Lt(0, len),
+    holds: Holds(head, len, slots),
+    head1: Nat,
+    next: Next(head, n, head1),
+    len1: Nat,
+    shrank: Eq(len1, sub(len, 1)),
+    i: Nat,
+    outside: Outside(head1, len1, n, i),
+) -> Eq(content_at(update(slots, head, .Uninit), i), .Uninit) {
+    match eq_nat(a = head, b = i) {
+        .Yes(proof = same) {
+            .Refl = same;
+            content_at_update_same(slots, head, _, value = .Uninit)
+        }
+        .No(refutation = other) {
+            before: Outside(head, len, n, i) = match next {
+                .Ahead(at, within) {
+                    match outside {
+                        .Before(below, past) { .Before(_, _) }
+                        .After(within, past) { .After(within, _) }
+                    }
+                }
+                .Round(at, last) {
+                    match outside {
+                        .Before(below, past) { absurd(T = Outside(head, len, n, i)) }
+                        .After(within, past) { .Before(_, _) }
+                    }
+                }
+            };
+            kept = content_at_update_other(slots, head, i, .Uninit, other);
+            trans(kept, holds.empty(before))
+        }
+    }
+};
+
+popped_fulls = function (
+    T: 1 Type,
+    n: Nat,
+    head: Nat,
+    len: Nat,
+    slots: Array(T, n),
+    start: Lt(head, n),
+    most: Le(len, n),
+    some: Lt(0, len),
+    holds: Holds(head, len, slots),
+    head1: Nat,
+    next: Next(head, n, head1),
+    len1: Nat,
+    shrank: Eq(len1, sub(len, 1)),
+    objective: Objective(T),
+) -> FullAt(head1, len1, update(slots, head, .Uninit)) {
+    function (inside, lt) { popped_full(start, most, some, holds, next, shrank, inside, lt) }
+};
+
+popped_empties = function (
+    T: 1 Type,
+    n: Nat,
+    head: Nat,
+    len: Nat,
+    slots: Array(T, n),
+    start: Lt(head, n),
+    most: Le(len, n),
+    some: Lt(0, len),
+    holds: Holds(head, len, slots),
+    head1: Nat,
+    next: Next(head, n, head1),
+    len1: Nat,
+    shrank: Eq(len1, sub(len, 1)),
+    objective: Objective(T),
+) -> EmptyAt(head1, len1, update(slots, head, .Uninit)) {
+    function (outside) { popped_empty(start, most, some, holds, next, shrank, outside) }
+};
+
+popped = function (
+    T: 1 Type,
+    n: Nat,
+    head: Nat,
+    len: Nat,
+    slots: Array(T, n),
+    start: Lt(head, n),
+    most: Le(len, n),
+    some: Lt(0, len),
+    holds: Holds(head, len, slots),
+    head1: Nat,
+    next: Next(head, n, head1),
+    len1: Nat,
+    shrank: Eq(len1, sub(len, 1)),
+    objective: Objective(T),
+) -> Holds(head1, len1, update(slots, head, .Uninit)) {
+    .Holds(popped_fulls(start, most, some, holds, next, shrank, objective), popped_empties(start, most, some, holds, next, shrank, objective))
+};
+
+pop = function (
+    T: 1 Type,
+    n: Nat,
+    q: Ref(Queue(T, n)),
+    held: 0 Queue(T, n),
+    access: Access(q, held),
+    holds: Holds(nat(held.head), nat(held.len), held.slots),
+    some: Lt(0, nat(held.len)),
+    objective: Objective(T),
+    solid: Solid(T),
+) -> (
+    got: T,
+    after: 0 Queue(T, n),
+    access: Access(q, after),
+    holds: Holds(nat(after.head), nat(after.len), after.slots),
+    kept: Eq(after.closed, held.closed),
+    shrank: Eq(nat(after.len), sub(nat(held.len), 1)),
+) {
+    head = q.head;
+    len = q.len;
+    cap = q.cap;
+    full = full_of(holds.full(.Straight(_, _), _, i = nat(head)), solid);
+    (got) = memory.move_out_at(at = q.slots.ref, i = head, full = full);
+    len1 = len - 1;
+    head1 = head + 1;
+    match head1 < cap {
+        .Yes {
+            mut q.head = head1;
+            mut q.len = len1;
+            (got, holds = popped(_, _, some, holds, .Ahead(_, _), _, objective, head = nat(head), len = nat(len), slots = held.slots, head1 = nat(head1), len1 = nat(len1)), kept = .Refl)
+        }
+        .No {
+            mut q.head = 0;
+            mut q.len = len1;
+            (got, holds = popped(_, _, some, holds, .Round(_, _), _, objective, head = nat(head), len = nat(len), slots = held.slots, head1 = 0, len1 = nat(len1)), kept = .Refl)
+        }
+    }
+};
+
+push = function (
+    T: 1 Type,
+    n: Nat,
+    q: Ref(Queue(T, n)),
+    held: 0 Queue(T, n),
+    access: Access(q, held),
+    holds: Holds(nat(held.head), nat(held.len), held.slots),
+    item: T,
+    room: Lt(nat(held.len), n),
+    objective: Objective(T),
+) -> (after: 0 Queue(T, n), access: Access(q, after), holds: Holds(nat(after.head), nat(after.len), after.slots), kept: Eq(after.closed, held.closed)) {
+    head = q.head;
+    len = q.len;
+    cap = q.cap;
+    sum = head + len;
+    len1 = len + 1;
+    match sum < cap {
+        .Yes {
+            empty = holds.empty(.After(_, _), i = nat(sum));
+            mut q.slots[sum] = item;
+            mut q.len = len1;
+            (holds = pushed(item, room, .Here(_, _), holds, _, objective, head = nat(head), len = nat(len), slots = held.slots, t = nat(sum), len1 = nat(len1)), kept = .Refl)
+        }
+        .No {
+            tail = sum - cap;
+            empty = holds.empty(.Before(_, _), i = nat(tail));
+            mut q.slots[tail] = item;
+            mut q.len = len1;
+            (holds = pushed(item, room, .Past(_, _), holds, _, objective, head = nat(head), len = nat(len), slots = held.slots, t = nat(tail), len1 = nat(len1)), kept = .Refl)
+        }
+    }
+};
+
+// ---- The cell ----------------------------------------------------------------
+
+pub Channel = type (T: 1 Type, n: Nat) {
+    pub Channel(lock: u64, rx: Bell, tx: Bell, queue: Queue(T, n)),
+};
+
+// The two marks: `rmark` stays in the mutex until the receiver drains the
+// channel, and `alive` stays with the receiver until then.
+pub Marks = 0 type { Marks(rmark: Name, alive: Name) };
+
+pub Stage = tracked type (marks: Marks, closed: u8, len: u64) {
+    Open(open: Eq(closed, 0), mark: mutex.Tickets(marks.rmark, 1, 1)),
+    Shut(shut: Eq(closed, 1), mark: mutex.Tickets(marks.rmark, 1, 1)),
+    Drained(shut: Eq(closed, 1), none: Eq(nat(len), 0), alive: mutex.Tickets(marks.alive, 1, 1)),
+};
+
+// What the mutex protects: the queue, what its cells hold, and its stage.
+pub Guarded = function (T: 1 Type, n: Nat, q: Ref(Queue(T, n)), marks: Marks) -> tracked Type {
+    (
+        held: 0 Queue(T, n),
+        access: Access(q, held),
+        holds: Holds(nat(held.head), nat(held.len), held.slots),
+        stage: Stage(marks, held.closed, held.len),
+    )
+};
+
+// The names a channel's tokens are known by.
+pub Names = 0 type { Names(id: Name, name: Name, book: Name, marks: Marks) };
+
+// The fact of the mutex of a channel.
+pub Shared = function (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) -> 0 Type {
+    Invariant(names.name, mutex.Inside(Guarded(at.queue.ref, names.marks), at.lock.ref, names.id, names.book, 2), .Atomic, 1)
+};
+
+// The right to send: a half of what opens the mutex, its ticket, and the
+// right to ring the receiver's bell.
+pub Sender = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
+    Sender(
+        shared: Shared(at, names),
+        stake: Stake(names.name, 1/2),
+        seen: Seen(at.lock.ref, names.id, 1/2),
+        ticket: mutex.Tickets(names.book, 2, 1),
+        ring: Ring(at.rx.ref),
+    ),
+};
+
+// The right to receive, the same on the other side, and the mark that says
+// the receiver has not drained the channel.
+pub Receiver = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
+    Receiver(
+        shared: Shared(at, names),
+        stake: Stake(names.name, 1/2),
+        seen: Seen(at.lock.ref, names.id, 1/2),
+        ticket: mutex.Tickets(names.book, 2, 1),
+        ring: Ring(at.tx.ref),
+        alive: mutex.Tickets(names.marks.alive, 1, 1),
+        shell: memory.Shell(at, .Uninit),
+    ),
+};
+
+// A queue with no message: no cell is of it, and every cell is empty.
+empty_holds = function (T: 1 Type, n: Nat) -> Holds(0, 0, [.Uninit; n], T = T) {
+    .Holds(
+        function (inside, lt, i = j) {
+            match inside {
+                .Straight(from, to) { absurd(T = Held(content_at([.Uninit; n], j), T = T)) }
+                .Wrapped(to) { absurd(T = Held(content_at([.Uninit; n], j), T = T)) }
+            }
+        },
+        function (outside, i = j) {
+            within: Lt(j, n) = match outside {
+                .Before(below, past) { absurd(T = Lt(j, n)) }
+                .After(within, past) { within }
+            };
+            content_at_replicate(n, j, within, T = T, value = .Uninit)
+        },
+    )
+};
+
+pub make = function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Channel(T, n)),
+    access: Access(at, .Uninit),
+    cap: u64,
+    size: Eq(nat(cap), n),
+    some: Lt(0, n),
+    small: Lt(add(n, n), pow2(64)),
+    objective: Objective(T),
+    shallow: Lt(depth(T), 1),
+    plain: NoMask(T),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+) -> (
+    names: Names,
+    sender: Sender(at, names),
+    space: Listen(at.tx.ref),
+    receiver: Receiver(at, names),
+    items: Listen(at.rx.ref),
+    mask,
+) {
+    mut at.lock = 0;
+    mut at.rx = .Bell(state = 0, pad = 0, waiter = 0);
+    mut at.tx = .Bell(state = 0, pad = 0, waiter = 0);
+    mut at.queue.cap = cap;
+    mut at.queue.head = 0;
+    mut at.queue.len = 0;
+    mut at.queue.closed = 0;
+    mut at.queue.rx_waits = 0;
+    mut at.queue.tx_waits = 0;
+    memory.spread(at = at.queue.slots.ref);
+    (name = rmark, token = mark) = ghost.start(law = mutex.issued(1), state = 1);
+    (name = alive, token = living) = ghost.start(law = mutex.issued(1), state = 1);
+    holds = empty_holds(n, T = T);
+    (id = id, name = name, book = book, shared = shared, stake = whole, seen = all_seen, all = tickets) = mutex.make(
+        flag = at.lock.ref,
+        P = Guarded(at.queue.ref, .Marks(rmark, alive)),
+        level = 1,
+        above = above,
+        tickets = 2,
+        inner = (holds = holds, stage = .Open(mark = mark)),
+    );
+    (listen = items, ring = rx_ring) = make_bell(ev = at.rx.ref);
+    (listen = space, ring = tx_ring) = make_bell(ev = at.tx.ref);
+    (left = s_stake, right = r_stake) = invariant.split_stake(p = 1/2, q = 1/2, stake = whole);
+    (left = s_seen, right = r_seen) = atomic.split_seen(at = at.lock.ref, p = 1/2, q = 1/2, seen = all_seen);
+    (left = s_ticket, right = r_ticket) = ghost.cut(algebra = ghost.algebra(mutex.issued(2)), a = 1, b = 1, own = tickets);
+    (
+        names = .Names(id, name, book, .Marks(rmark, alive)),
+        sender = .Sender(shared = shared, stake = s_stake, seen = s_seen, ticket = s_ticket, ring = rx_ring),
+        space = space,
+        receiver = .Receiver(shared = shared, stake = r_stake, seen = r_seen, ticket = r_ticket, ring = tx_ring, alive = living),
+        items = items,
+    )
+};
+
+// ---- send ------------------------------------------------------------------
+
+// What a send did: the message went in, or it comes back because the ring is
+// full, because the other side holds the mutex for a moment, or because the
+// channel is closed, which no sender sees: a sender is never closed.
+pub Sent = type (T: 1 Type) {
+    pub Sent,
+    pub Full(item: T),
+    pub Busy(item: T),
+    pub Closed(item: T),
+};
+
+// A stage of a channel that is not closed is open, whatever the length.
+open_stage = tracked function (marks: Marks, closed: u8, len: u64, len1: u64, open: Eq(closed, 0), stage: Stage(marks, closed, len))
+    -> (stage: Stage(marks, closed, len1)) {
+    match stage {
+        .Open(mark = mark) { (stage = .Open(open = open, mark = mark)) }
+        .Shut(shut = shut, mark = mark) {
+            ghost.forget(own = mark);
+            match absurd(T = Empty) { }
+        }
+        .Drained(shut = shut, alive = alive) {
+            ghost.forget(own = alive);
+            match absurd(T = Empty) { }
+        }
+    }
+};
+
+// The right to end the channel from the sender's side, once it closed it.
+pub Closed = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
+    Closed(
+        shared: Shared(at, names),
+        stake: Stake(names.name, 1/2),
+        seen: Seen(at.lock.ref, names.id, 1/2),
+        ticket: mutex.Tickets(names.book, 2, 1),
+        ring: Ring(at.rx.ref),
+    ),
+};
+
+// The right to end it from the receiver's side, once it found it closed and
+// empty: the mark the mutex held until then.
+pub Drained = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
+    Drained(
+        shared: Shared(at, names),
+        stake: Stake(names.name, 1/2),
+        seen: Seen(at.lock.ref, names.id, 1/2),
+        ticket: mutex.Tickets(names.book, 2, 1),
+        ring: Ring(at.tx.ref),
+        mark: mutex.Tickets(names.marks.rmark, 1, 1),
+        shell: memory.Shell(at, .Uninit),
+    ),
+};
+
+pub try_send = function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    sender: Sender(at, names),
+    item: T,
+    objective: Objective(T),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+    done: List(Event),
+    host: Host(done),
+) -> (result: Sent(T), sender, mask, host: Host(append(_, done))) {
+    .Sender(shared = shared, ring = ring) = sender;
+    (ok, got = taken) = mutex.try_lock(
+        flag = at.lock.ref,
+        P = Guarded(at.queue.ref, names.marks),
+        tickets = 2,
+        level = 1,
+        shared = shared,
+        above = above,
+    );
+    .Yes = ok else {
+        .No {
+            (ticket = back) = taken;
+            (result = .Busy(item), sender = .Sender(shared = shared, ring = ring))
+        }
+    };
+    (inner = (held = q, holds = facts, stage = stage), guard = guard) = taken;
+    queue = at.queue.ref;
+    closed = queue.closed;
+    len = queue.len;
+    cap = queue.cap;
+    match closed == 0 {
+        .No {
+            mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = facts, stage = stage));
+            (result = .Closed(item), sender = .Sender(shared = shared, ring = ring))
+        }
+        .Yes(proof = open) {
+            match len < cap {
+                .No {
+                    mut queue.tx_waits = 1;
+                    mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = facts, stage = stage));
+                    (result = .Full(item), sender = .Sender(shared = shared, ring = ring))
+                }
+                .Yes {
+                    (after = pq, holds = pushed_facts, kept = same) = push(q = queue, item, holds = facts, objective = objective);
+                    (stage = staged) = open_stage(closed = q.closed, len = q.len, len1 = pq.len, open = open, stage = stage);
+                    next = cast(value = staged, Family = function (c) { Stage(names.marks, c, pq.len) }, eq = sym(same));
+                    waits = queue.rx_waits;
+                    match waits == 0 {
+                        .Yes {
+                            mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = pushed_facts, stage = next));
+                            (result = .Sent, sender = .Sender(shared = shared, ring = ring))
+                        }
+                        .No {
+                            mut queue.rx_waits = 0;
+                            mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = pushed_facts, stage = next));
+                            (ring = rung) = ring_bell(ev = at.rx.ref, ring = ring);
+                            (result = .Sent, sender = .Sender(shared = shared, ring = rung))
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// ---- receive ---------------------------------------------------------------
+
+// What a receive did: a message came, the ring was empty, the other side held
+// the mutex for a moment, or the channel is closed and empty, which ends the
+// receiver.
+pub Received = type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
+    pub Got(value: T, receiver: Receiver(at, names)),
+    pub Empty(receiver: Receiver(at, names)),
+    pub Busy(receiver: Receiver(at, names)),
+    pub Ended(drained: Drained(at, names)),
+};
+
+// A stage of a queue that holds a message is not drained, whatever the length
+// after.
+kept_stage = tracked function (marks: Marks, closed: u8, len: u64, len1: u64, some: Not(Eq(nat(len), 0)), stage: Stage(marks, closed, len))
+    -> (stage: Stage(marks, closed, len1)) {
+    match stage {
+        .Open(open = open, mark = mark) { (stage = .Open(open = open, mark = mark)) }
+        .Shut(shut = shut, mark = mark) { (stage = .Shut(shut = shut, mark = mark)) }
+        .Drained(none = none, alive = alive) {
+            ghost.forget(own = alive);
+            match absurd(T = Empty) { }
+        }
+    }
+};
+
+// A queue that is closed and empty, seen by the receiver, which holds the
+// mark that it has not drained it: the stage is shut, and becomes drained.
+drain_stage = tracked function (
+    marks: Marks,
+    closed: u8,
+    len: u64,
+    shut: Not(Eq(closed, 0)),
+    zero: Eq(nat(len), 0),
+    alive: mutex.Tickets(marks.alive, 1, 1),
+    stage: Stage(marks, closed, len),
+) -> (stage: Stage(marks, closed, len), mark: mutex.Tickets(marks.rmark, 1, 1)) {
+    match stage {
+        .Open(open = open, mark = mark) {
+            ghost.forget(own = mark);
+            ghost.forget(own = alive);
+            match absurd(T = Empty) { }
+        }
+        .Shut(shut = closed_one, mark = mark) { (stage = .Drained(shut = closed_one, none = zero, alive = alive), mark = mark) }
+        .Drained(alive = other) {
+            (own = both) = ghost.join(left = alive, right = other);
+            (fact = fits) = ghost.valid(own = both);
+            .Admits(rest, holds) = fits;
+            match absurd(T = Empty) { }
+        }
+    }
+};
+
+pub try_recv = function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    receiver: Receiver(at, names),
+    objective: Objective(T),
+    solid: Solid(T),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+    done: List(Event),
+    host: Host(done),
+) -> (result: Received(at, names), mask, host: Host(append(_, done))) {
+    .Receiver(shared = shared, ring = ring, alive = alive, shell = shell) = receiver;
+    (ok, got = taken) = mutex.try_lock(
+        flag = at.lock.ref,
+        P = Guarded(at.queue.ref, names.marks),
+        tickets = 2,
+        level = 1,
+        shared = shared,
+        above = above,
+    );
+    .Yes = ok else {
+        .No {
+            (ticket = back) = taken;
+            (result = .Busy(receiver = .Receiver(shared = shared, ring = ring, alive = alive, shell = shell)))
+        }
+    };
+    (inner = (held = q, holds = facts, stage = stage), guard = guard) = taken;
+    queue = at.queue.ref;
+    len = queue.len;
+    match len == 0 {
+        .No(refutation = some) {
+            (got = value, after = pq, holds = popped_facts, kept = same) = pop(q = queue, holds = facts, objective = objective, solid = solid);
+            (stage = staged) = kept_stage(closed = q.closed, len = q.len, len1 = pq.len, stage = stage);
+            next = cast(value = staged, Family = function (c) { Stage(names.marks, c, pq.len) }, eq = sym(same));
+            waits = queue.tx_waits;
+            match waits == 0 {
+                .Yes {
+                    mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = popped_facts, stage = next));
+                    (result = .Got(value, receiver = .Receiver(shared = shared, ring = ring, alive = alive, shell = shell)))
+                }
+                .No {
+                    mut queue.tx_waits = 0;
+                    mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = popped_facts, stage = next));
+                    (ring = rung) = ring_bell(ev = at.tx.ref, ring = ring);
+                    (result = .Got(value, receiver = .Receiver(shared = shared, ring = rung, alive = alive, shell = shell)))
+                }
+            }
+        }
+        .Yes(proof = zero) {
+            closed = queue.closed;
+            match closed == 0 {
+                .Yes {
+                    mut queue.rx_waits = 1;
+                    mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = facts, stage = stage));
+                    (result = .Empty(receiver = .Receiver(shared = shared, ring = ring, alive = alive, shell = shell)))
+                }
+                .No(refutation = shut) {
+                    (stage = drained, mark = mark) = drain_stage(closed = q.closed, len = q.len, shut = shut, alive = alive, stage = stage);
+                    mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = facts, stage = drained));
+                    (result = .Ended(drained = .Drained(shared = shared, ring = ring, mark = mark, shell = shell)))
+                }
+            }
+        }
+    }
+};
+
+// ---- close -----------------------------------------------------------------
+
+// What a close did: it closed the channel, or the other side held the mutex
+// for a moment.
+pub Shutting = type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names) {
+    pub Done(closed: Closed(at, names)),
+    pub Busy(sender: Sender(at, names)),
+};
+
+// A channel that is closed is shut, or drained already.
+shut_stage = tracked function (marks: Marks, closed: u8, len: u64, stage: Stage(marks, closed, len))
+    -> (stage: Stage(marks, 1, len)) {
+    match stage {
+        .Open(mark = mark) { (stage = .Shut(shut = .Refl, mark = mark)) }
+        .Shut(mark = mark) { (stage = .Shut(shut = .Refl, mark = mark)) }
+        .Drained(none = none, alive = alive) { (stage = .Drained(shut = .Refl, none = none, alive = alive)) }
+    }
+};
+
+pub close = function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    sender: Sender(at, names),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+    done: List(Event),
+    host: Host(done),
+) -> (result: Shutting(at, names), mask, host: Host(append(_, done))) {
+    .Sender(shared = shared, ring = ring) = sender;
+    (ok, got = taken) = mutex.try_lock(
+        flag = at.lock.ref,
+        P = Guarded(at.queue.ref, names.marks),
+        tickets = 2,
+        level = 1,
+        shared = shared,
+        above = above,
+    );
+    .Yes = ok else {
+        .No {
+            (ticket = back) = taken;
+            (result = .Busy(sender = .Sender(shared = shared, ring = ring)))
+        }
+    };
+    (inner = (held = q, holds = facts, stage = stage), guard = guard) = taken;
+    queue = at.queue.ref;
+    (stage = shut) = shut_stage(closed = q.closed, len = q.len, stage = stage);
+    mut queue.closed = 1;
+    waits = queue.rx_waits;
+    match waits == 0 {
+        .Yes {
+            mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = facts, stage = shut));
+            (result = .Done(closed = .Closed(shared = shared, ring = ring)))
+        }
+        .No {
+            mut queue.rx_waits = 0;
+            mutex.unlock(flag = at.lock.ref, shared = shared, above = above, guard = guard, inner = (holds = facts, stage = shut));
+            (ring = rung) = ring_bell(ev = at.rx.ref, ring = ring);
+            (result = .Done(closed = .Closed(shared = shared, ring = rung)))
+        }
+    }
+};
+
+// ---- end -------------------------------------------------------------------
+
+// Which side of `b` a number is on.
+Side = 0 type (a: Nat, b: Nat) {
+    Under(lt: Lt(a, b)),
+    Over(le: Le(b, a)),
+};
+
+side = function (a: Nat, b: Nat) -> Side(a, b) {
+    match b {
+        .Zero { .Over(_) }
+        .Succ(b1) {
+            match a {
+                .Zero { .Under(_) }
+                .Succ(a1) {
+                    match self(a = a1, b = b1) {
+                        .Under(lt) { .Under(_) }
+                        .Over(le) { .Over(_) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// A list of contents that is empty at each index is that many empty cells.
+all_uninit = function (
+    T: 1 Type,
+    c: List(Content(T)),
+    every: function (i: Nat, lt: Lt(i, length(c))) -> Eq(content_at(c, i), .Uninit),
+    objective: Objective(T),
+) -> Eq(c, [.Uninit; length(c)]) {
+    match c {
+        .Nil { .Refl }
+        .Cons(first, rest) {
+            head_empty: Eq(first, .Uninit) = every(0, _);
+            .Refl = head_empty;
+            tail_empty = self(function (i, lt) { every(.Succ(i), _) }, objective, c = rest);
+            cong(function (l) { List.Cons(Content.Uninit, l) }, tail_empty)
+        }
+    }
+};
+
+// The stage the receiver's mark finds is drained: the mutex holds that mark
+// in every other stage, and there is one.
+drained_stage = tracked function (marks: Marks, closed: u8, len: u64, mark: mutex.Tickets(marks.rmark, 1, 1), stage: Stage(marks, closed, len))
+    -> (none: Eq(nat(len), 0)) {
+    match stage {
+        .Open(mark = other) {
+            (own = both) = ghost.join(left = mark, right = other);
+            (fact = fits) = ghost.valid(own = both);
+            .Admits(rest, holds) = fits;
+            match absurd(T = Empty) { }
+        }
+        .Shut(mark = other) {
+            (own = both) = ghost.join(left = mark, right = other);
+            (fact = fits) = ghost.valid(own = both);
+            .Admits(rest, holds) = fits;
+            match absurd(T = Empty) { }
+        }
+        .Drained(none = none, alive = alive) {
+            ghost.forget(own = mark);
+            ghost.forget(own = alive);
+            (none)
+        }
+    }
+};
+
+// A queue with no message has every cell empty.
+emptied = function (
+    T: 1 Type,
+    n: Nat,
+    head: Nat,
+    slots: Array(T, n),
+    start: Lt(head, n),
+    holds: Holds(head, 0, slots),
+    objective: Objective(T),
+) -> Eq(slots, replicate(n, Content.Uninit), T = List(Content(T))) {
+    long = array_len(slots);
+    every = function (i: Nat, lt: Lt(i, length(slots))) -> Eq(content_at(slots, i), .Uninit) {
+        match side(a = i, b = head) {
+            .Under(below) { holds.empty(.Before(below, _)) }
+            .Over(le) { holds.empty(.After(_, _)) }
+        }
+    };
+    whole = all_uninit(every, objective, c = slots);
+    sized: Eq(replicate(length(slots), Content.Uninit), replicate(n, Content.Uninit)) =
+        cong(function (k: Nat) -> List(Content(T)) { replicate(k, Content.Uninit) }, long);
+    trans(whole, sized)
+};
+
+// An array whose cells are all empty is an empty cell.
+gather_empty = tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), empty: Eq(cells, replicate(n, Content.Uninit), T = List(Content(T))), access: Access(at, cells))
+    -> (access: Access(at, .Uninit)) {
+    .Refl = empty;
+    memory.gather(at, access = access);
+};
+
+pub end = function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    closed: Closed(at, names),
+    drained: Drained(at, names),
+    space: Listen(at.tx.ref),
+    items: Listen(at.rx.ref),
+    objective: Objective(T),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+) -> (access: Access(at, .Uninit), mask) {
+    .Closed(shared = shared, stake = s_stake, seen = s_seen, ticket = s_ticket, ring = rx_ring) = closed;
+    .Drained(stake = r_stake, seen = r_seen, ticket = r_ticket, ring = tx_ring, mark = mark, shell = shell) = drained;
+    (stake = whole) = invariant.join_stake(left = s_stake, right = r_stake);
+    (seen = all_seen) = atomic.join_seen(at = at.lock.ref, left = s_seen, right = r_seen);
+    (own = tickets) = ghost.join(left = s_ticket, right = r_ticket);
+    (inner = (held = q, holds = facts, stage = stage)) = mutex.cancel(
+        flag = at.lock.ref,
+        P = Guarded(at.queue.ref, names.marks),
+        tickets = 2,
+        level = 1,
+        shared = shared,
+        above = above,
+        stake = whole,
+        seen = all_seen,
+        all = tickets,
+    );
+    (none = none) = drained_stage(closed = q.closed, len = q.len, mark = mark, stage = stage);
+    (state = rx_state) = end_bell(ev = at.rx.ref, listen = items, ring = rx_ring);
+    (state = tx_state) = end_bell(ev = at.tx.ref, listen = space, ring = tx_ring);
+    none_held = cast(value = facts, Family = function (l) { Holds(nat(q.head), l, q.slots) }, eq = none);
+    empty = emptied(q.start, none_held, objective);
+    // Every cell of the ring is empty: the slots are `n` empty cells, and
+    // every other field holds a number, which needs nothing to end.
+    gather_empty(at = at.queue.slots.ref, empty = empty);
+    memory.forget(at = at.queue.cap.ref);
+    memory.forget(at = at.queue.head.ref);
+    memory.forget(at = at.queue.len.ref);
+    memory.forget(at = at.queue.closed.ref);
+    memory.forget(at = at.queue.rx_waits.ref);
+    memory.forget(at = at.queue.tx_waits.ref);
+    memory.forget(at = at.rx.ref);
+    memory.forget(at = at.tx.ref);
+    memory.forget(at = at.lock.ref);
+};
+
+// The stage of a channel whose receiver has not drained it holds the mark
+// that it has not, and gives it.
+alive_stage = tracked function (
+    marks: Marks,
+    closed: u8,
+    len: u64,
+    alive: mutex.Tickets(marks.alive, 1, 1),
+    stage: Stage(marks, closed, len),
+) -> (mark: mutex.Tickets(marks.rmark, 1, 1)) {
+    match stage {
+        .Open(mark = mark) {
+            ghost.forget(own = alive);
+            (mark)
+        }
+        .Shut(mark = mark) {
+            ghost.forget(own = alive);
+            (mark)
+        }
+        .Drained(alive = other) {
+            (own = both) = ghost.join(left = alive, right = other);
+            (fact = fits) = ghost.valid(own = both);
+            .Admits(rest, holds) = fits;
+            match absurd(T = Empty) { }
+        }
+    }
+};
+
+// Receives every message of the queue and lets it go, which a type of class
+// `*` allows: one read for each, and no lock, since the caller holds what the
+// mutex protected.
+drop_all = function (
+    T: * Type,
+    n: Nat,
+    q: Ref(Queue(T, n)),
+    held: 0 Queue(T, n),
+    access: Access(q, held),
+    holds: Holds(nat(held.head), nat(held.len), held.slots),
+    len: u64,
+    counted: Eq(nat(len), nat(held.len)),
+    objective: Objective(T),
+    solid: Solid(T),
+) -> (after: 0 Queue(T, n), access: Access(q, after), holds: Holds(nat(after.head), nat(after.len), after.slots), none: Eq(nat(after.len), 0)) {
+    loop (left: u64 = len, now: 0 Queue(T, n) = held, cell: Access(q, now) = access, facts: Holds(nat(now.head), nat(now.len), now.slots) = holds, count: Eq(nat(left), nat(now.len)) = counted) {
+        match left == 0 {
+            .Yes { (after = now, holds = facts) }
+            .No {
+                (got = value, after = popped, holds = fewer, shrank = shrank) = pop(q, holds = facts, objective = objective, solid = solid);
+                self(left = left - 1, now = popped, facts = fewer)
+            }
+        }
+    }
+};
+
+// Ends a channel whose two sides the caller holds, as where the task that
+// was to take one of them could not be made. The two halves of what opens
+// the mutex and both tickets are whole: no one holds the mutex, and it is
+// cancelled with no lock. What is left in the queue goes, and the cell comes
+// back empty.
+pub abandon = function (
+    T: * Type,
+    n: Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    sender: Sender(at, names),
+    space: Listen(at.tx.ref),
+    receiver: Receiver(at, names),
+    items: Listen(at.rx.ref),
+    objective: Objective(T),
+    solid: Solid(T),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+) -> (access: Access(at, .Uninit), mask) {
+    .Sender(shared = shared, stake = s_stake, seen = s_seen, ticket = s_ticket, ring = rx_ring) = sender;
+    .Receiver(stake = r_stake, seen = r_seen, ticket = r_ticket, ring = tx_ring, alive = alive, shell = shell) = receiver;
+    (stake = whole) = invariant.join_stake(left = s_stake, right = r_stake);
+    (seen = all_seen) = atomic.join_seen(at = at.lock.ref, left = s_seen, right = r_seen);
+    (own = tickets) = ghost.join(left = s_ticket, right = r_ticket);
+    (inner = (held = q, holds = facts, stage = stage)) = mutex.cancel(
+        flag = at.lock.ref,
+        P = Guarded(at.queue.ref, names.marks),
+        tickets = 2,
+        level = 1,
+        shared = shared,
+        above = above,
+        stake = whole,
+        seen = all_seen,
+        all = tickets,
+    );
+    (mark = mark) = alive_stage(closed = q.closed, len = q.len, alive = alive, stage = stage);
+    ghost.forget(own = mark);
+    (after = dropped, holds = left_facts, none = none) = drop_all(q = at.queue.ref, len = at.queue.len, holds = facts, objective = objective, solid = solid);
+    (state = rx_state) = end_bell(ev = at.rx.ref, listen = items, ring = rx_ring);
+    (state = tx_state) = end_bell(ev = at.tx.ref, listen = space, ring = tx_ring);
+    none_held = cast(value = left_facts, Family = function (l) { Holds(nat(dropped.head), l, dropped.slots) }, eq = none);
+    empty = emptied(dropped.start, none_held, objective);
+    gather_empty(at = at.queue.slots.ref, empty = empty);
+    memory.forget(at = at.queue.cap.ref);
+    memory.forget(at = at.queue.head.ref);
+    memory.forget(at = at.queue.len.ref);
+    memory.forget(at = at.queue.closed.ref);
+    memory.forget(at = at.queue.rx_waits.ref);
+    memory.forget(at = at.queue.tx_waits.ref);
+    memory.forget(at = at.rx.ref);
+    memory.forget(at = at.tx.ref);
+    memory.forget(at = at.lock.ref);
+};

@@ -10909,15 +10909,75 @@ pub Rung = 0 type (ev: Ref(Bell)) { Rung };
 `make_bell` and `end_bell` make the two tokens and end them. `ring_bell`
 rings it. A thread waits on it with `wait_bell`, which asks `Blocking`
 (section 4.2), and a task with `.Notify`. `Rung(ev)` says that the bell
-rang; only a wait gives it, and its constructor is private. `state` is
-`0` before the ring, `1` after, and `2` while a waiter sleeps, in 32 bits, then 4 bytes of padding and the
-waiter word. A ring swaps
-it to `1`, and makes a system call only where it was `2`: where `waiter` is
-`0` a thread sleeps on the word, and the ring is a futex wake; where it is
-not, it is the address of the header of a task parked in a loop, and the
-ring pushes it on the loop's inbox with one compare and exchange, and wakes
-the loop only where the inbox was empty. A bell rings once. `wait_bell`
-and `ring_bell` are externs, written in C.
+rang; only a wait gives it, and its constructor is private. A bell is rung
+any number of times, and a wait takes one ring: `state` is `0` with no ring
+to take, `1` with one, and `2` while a waiter sleeps, in 32 bits, then 4
+bytes of padding and the waiter word. A ring swaps it to `1`, and makes a
+system call only where it was `2`: where `waiter` is `0` a thread sleeps on
+the word, and the ring is a futex wake; where it is not, it is the address
+of the header of a task parked in a loop, and the ring pushes it on the
+loop's inbox with one compare and exchange, and wakes the loop only where
+the inbox was empty. A wait takes a ring that is there by a compare and
+exchange of `1` for `0`, and otherwise sleeps until a ring, which it takes:
+two rings with no wait between them are one. So a side that waits on a
+condition looks at it after it is woken, as a channel does (below).
+`wait_bell` and `ring_bell` are externs, written in C.
+
+**Channels.** A channel of `channel.lus` carries messages of a type `T`
+from one sender to one receiver, across tasks, threads and drivers. It is a
+ring of `n` cells under a mutex (section 4.10), and a bell for each side.
+The program allocates it as any cell, `Channel(T, n)`, and `make` gives
+the two sides, each a token used once, and the `Listen` of each bell:
+
+```
+pub Channel = type (T: 1 Type, n: Nat) { pub Channel(lock: u64, rx: Bell, tx: Bell, queue: Queue(T, n)) };
+```
+
+- `n` is the capacity, which the caller chooses; `make` takes it at run time
+  as `cap` with `Eq(nat(cap), n)`, `Lt(0, n)`, and `Lt(add(n, n),
+  pow2(64))`, so the sum of the head and the length, where the next cell is
+  computed, does not overflow. The cell is the lock, two
+  bells of 16 bytes, the head, the length and the capacity, three bytes of
+  flags, and `n` cells of `T`: nothing is allocated per message, and a
+  message is written once and moved out once.
+- `try_send(at, item, sender)` gives `.Sent`, or the item back: `.Full`,
+  where the ring is, `.Busy`, where the other side holds the mutex on
+  another thread, or `.Closed`, which no sender meets. `try_recv(at,
+  receiver)` gives `.Got` with the message, `.Empty`, `.Busy`, or `.Ended`
+  where the channel is closed and empty, which ends the receiver. Each is a
+  plain function: a `try_lock` of the mutex, which waits on nothing, so a
+  step calls it, then the queue, then `unlock`. On one thread no side holds
+  the mutex while the other runs, so `.Busy` is met only across threads.
+- A side that cannot go on sets a flag under the mutex, `rx_waits` or
+  `tx_waits`, and awaits its bell, `.Notify`: the receiver on `at.rx`, the
+  sender on `at.tx`. The other side rings that bell after its next receive
+  or send, and only where the flag is set, so a channel whose sides do not
+  wait makes no ring. A ring before the wait is taken by the wait (above),
+  so no wake is lost, and a side that is woken tries again.
+- `close(at, sender)` takes the sender and gives `Closed`, the right to end
+  the channel from its side: no message is sent after the close. `end` takes
+  `Closed`, `Drained`, which only `.Ended` gives, and the two `Listen`, and
+  gives the cell back `.Uninit`.
+
+What the proofs say: the mutex guards the queue with `Holds`, a fact for
+each cell of the ring, by the arithmetic of the head and the length: a cell
+among the `len` from `head`, which go past the last cell to the first, is
+full, and every other cell is empty. A send writes only an empty cell, and
+a receive moves out only a full one. A stage beside the queue says whether
+it is open, shut, or drained, with two marks of ghost state (section 4.9):
+the receiver's `Drained` holds the mark the mutex held until it found the
+channel closed and empty, so `end` finds the stage drained and the length
+`0`, and gives every cell back empty: no message is lost, and a message of
+class `1` left in the channel cannot be. `abandon` ends a channel whose two
+sides one holder has, where the task that was to take one could not be
+made: with both halves of the mutex it holds every ticket, cancels it with
+no lock, and lets what is left go, for a `T` of class `*`.
+
+A message is of a type that is objective and holds no mask, whose depth is
+below the level of the mutex: `make` asks `Objective(T)`, `NoMask(T)` and
+`Lt(depth(T), 1)`, which the checker decides where `T` is known (sections
+3.6, 3.8, 4.8). A number, an address, a record of them is one; an `Access`
+is not.
 
 **`inline`.** `inline` of `inline.lus` performs every request at once, on
 the thread that asks, with the blocking call of `system.lus` and the

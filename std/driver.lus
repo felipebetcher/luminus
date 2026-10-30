@@ -30,12 +30,12 @@ bytes = std.bytes;
 system = std.system;
 
 // ---- Bells -----------------------------------------------------------------
-// A bell is a word that one side waits on and another rings once. It is a
-// program's primitive, for what one task signals to another on any thread or
-// driver: the end of a task is the driver's, and rings no bell (lang.md 4.11).
-// `state` is 0 before the ring, 1 after it, and 2 while a waiter sleeps on it;
-// `waiter` is where a loop that does not sleep on the word leaves the header
-// of the task that waits.
+// A bell is a word that one side waits on and another rings, any number of
+// times. It is a program's primitive, for what one task signals to another on
+// any thread or driver: the end of a task is the driver's, and rings no bell
+// (lang.md 4.11). `state` is 0 with no ring to take, 1 with one, and 2 while
+// a waiter sleeps on it; `waiter` is where a loop that does not sleep on the
+// word leaves the header of the task that waits.
 
 pub Bell = type { pub Bell(state: u32, pad: u32, waiter: u64) };
 
@@ -61,10 +61,11 @@ pub end_bell = tracked function (ev: Ref(Bell), listen: Listen(ev), ring: Ring(e
     (access = word)
 };
 
-// The protocol is in C, behind two functions the program links: a wait swaps
-// 0 for 2 and sleeps on the futex while the word is 2, and returns once it is
-// 1; a ring swaps in 1 and makes a system call only where the word was 2, so a
-// ring with nobody asleep costs one atomic instruction. Both read and write
+// The protocol is in C, behind two functions the program links: a wait takes
+// a ring that is there, 1 for 0, or swaps 0 for 2, sleeps on the futex while
+// the word is 2, and takes the ring that woke it; a ring swaps in 1 and makes
+// a system call only where the word was 2, so a ring with nobody asleep costs
+// one atomic instruction, and two rings with no wait between them are one. Both read and write
 // the word while the other side may, which only C does. A wait waits on
 // whoever holds the Ring, who may never ring, so it asks `may` (lang.md 4.2).
 pub extern wait_bell: function (done: List(Event), host: Host(done), may: Blocking, ev: Ref(Bell), listen: Listen(ev))

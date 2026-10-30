@@ -1,9 +1,11 @@
 /* The two C functions behind the bells of `std/driver.lus`, which the
    program links. A Bell is `state`, a 32-bit word, four bytes of padding,
-   then `waiter`. `state` is 0 before the ring, 1 after it, and 2 while a
-   waiter sleeps on the futex of the word. A wait swaps 0 for 2 and sleeps
-   while the word is 2; a ring swaps in 1 and wakes only where the word was
-   2, so a ring with nobody asleep makes no system call. A ring that finds a
+   then `waiter`. `state` is 0 with no ring to take, 1 with one, and 2 while
+   a waiter sleeps on the futex of the word. A wait takes a ring that is
+   there by swapping 1 for 0; otherwise it swaps 0 for 2, sleeps while the
+   word is 2, and takes the ring that woke it. A ring swaps in 1 and wakes
+   only where the word was 2, so a ring with nobody asleep makes no system
+   call, and two rings with no wait between them are one. A ring that finds a
    `waiter` that is not 0 leaves the wake to the loop that wrote it there. */
 #include <stdatomic.h>
 #include <stdint.h>
@@ -43,14 +45,18 @@ static void wake_all(_Atomic uint32_t *word) {
 }
 
 void lus_wait_bell(struct bell *ev) {
-    uint32_t seen = 0;
-    if (!atomic_compare_exchange_strong_explicit(&ev->state, &seen, 2, memory_order_acquire, memory_order_acquire)
-        && seen == 1) {
+    uint32_t seen = 1;
+    if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 0, memory_order_acquire, memory_order_acquire)) {
         return;
     }
-    while (atomic_load_explicit(&ev->state, memory_order_acquire) == 2) {
-        sleep_while_two(&ev->state);
+    seen = 0;
+    if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 2, memory_order_acquire, memory_order_acquire)) {
+        while (atomic_load_explicit(&ev->state, memory_order_acquire) == 2) {
+            sleep_while_two(&ev->state);
+        }
     }
+    /* A ring came: the word is 1, and only a wait takes it back to 0. */
+    atomic_store_explicit(&ev->state, 0, memory_order_relaxed);
 }
 
 void lus_ring_bell(struct bell *ev) {
