@@ -247,6 +247,9 @@ struct SeenLocal {
     zero: bool,
     /// Whether its type is of class `tracked`: a token, held erased or not.
     token: bool,
+    /// Where a local with no name comes from, as an error lists it: "the
+    /// `proof` that `.Yes = i < n` leaves out at line 12" (`lang.md` 3.1).
+    origin: Option<String>,
 }
 
 /// How a local is held.
@@ -675,6 +678,10 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
         let class = crate::roles::class_here(ctx, &local.ty)?;
         let zero = class == lus_core::class::Class4::Zero;
         let token = class == lus_core::class::Class4::Tracked;
+        let origin = match (local.sym, local.anonymous) {
+            (None, Some(anonymous)) => Some(crate::hypotheses::origin_text(ctx, anonymous)),
+            _ => None,
+        };
         kept.insert(
             level.0,
             SeenLocal {
@@ -684,6 +691,7 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
                 held,
                 zero,
                 token,
+                origin,
             },
         );
     }
@@ -5949,6 +5957,17 @@ impl Lowering<'_, '_, '_, '_> {
                 .filter(|sym| visible(&seen, level, *sym))
                 .is_none()
             {
+                // A proof the checker found for the request reads the facts
+                // in scope, one a pattern left out among them.
+                if let Some(origin) = &local.origin {
+                    return Err(cannot_keep(
+                        self.ctx,
+                        node,
+                        format!("this request names {origin}, which has no name"),
+                        "the state keeps a copy of each value the request names, by the name that reaches it where the step resumes",
+                        "name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out: the checker finds it from that name".to_string(),
+                    ));
+                }
                 return Err(not_kept(
                     self.ctx,
                     node,
