@@ -10440,7 +10440,7 @@ mailbox where a driver that steps the task writes the reply to its request
 ```
 pub Frame = type (S: Type, C: Type) { pub Frame(state: S, slots: C) };
 pub NoSlots = * type { pub NoSlots };
-pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64, start: u64) };
+pub Header = type { pub Header(link: u64, run: u64, waiter: u64) };
 pub TaskCell = type (F: Machine, args: 0 F.Args) {
     pub TaskCell(header: Header, mail: Letter, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
 };
@@ -10449,15 +10449,16 @@ pub TaskCell = type (F: Machine, args: 0 F.Args) {
 `NoSlots` is the slots of a task that awaits no child.
 
 The program allocates a `TaskCell` empty, as `memory.alloc` gives it, and
-never reads its header. The header is the same 40 bytes on every driver, so
+never reads its header. The header is the same 24 bytes on every driver, so
 a body that spawns lays out the cell of its child without naming a driver.
 A driver lays a type of its own over a word, as a union of section 2.10:
 `link`, the next cell in a list the driver keeps, or the handle of the
-task's thread; `run`, the code address that resumes the task; `flags`, the
-driver's own; `waiter`, the end word: whether the task ended, whether it
-is stopped, and who waits for its end, a task that joins it or a group
-(below). A driver that has no use for a word leaves it. `start` is no
-driver's: `prepare` makes it atomic and writes it once, and the task's
+task's thread; `run`, the code address that resumes the task, or what the
+spawner leaves there for the task's end, as a group leaves its head;
+`waiter`, the end word: whether the task ended, whether it is stopped, and
+who waits for its end, a task that joins it or a group (below). A driver
+that has no use for a word leaves it. Before the driver has it, `link` is
+the spawn's: `prepare` makes it atomic and writes it once, and the task's
 tokens wait under the view of that write (below).
 
 The cell is indexed by the arguments, not by a state: the result's type is
@@ -10725,24 +10726,23 @@ bytes, and a function that runs it:
   forks the child's `Host` from the spawner's, which gets `.Spawned`, and
   puts the cell's tokens, `Started(at)`, in an `.Atomic` invariant at a new name, at the
   level `level_of(F, args)`. They are under the stamp of the first write of
-  the header's `start` word, which `prepare` makes atomic (section 4.10).
+  the header's `link` word, which `prepare` makes atomic (section 4.10).
   The request carries the word's `Cell` and its whole `Seen`, tokens, and no
   fact of the thread: a request is a value that a lambda may name, and a
   lambda captures no `In` (section 2.5). The driver that performs it takes
   the `In` of that write from the whole `Seen` (`whole_seen`), ends the
-  atomic word, and keeps its access with the header's other words until the
-  join. It gives the name's `Stake` and `run`, a function of
-  the cell's bytes that takes the tokens out, runs the task to its end with
-  the `Blocking` of the thread that calls it, and puts the ended cell in a
-  new invariant. Its premises, that no `Mask` is in the state, the result
+  atomic word, and lays its own value over it until the join. It gives the
+  name's `Stake` and `run`, a function of the cell's bytes that takes the
+  tokens out, runs the task to its end with the `Blocking` of the thread
+  that calls it, and puts the ended cell in a new invariant. Its premises, that no `Mask` is in the state, the result
   or the slots, and the depth of what the invariant holds, are decided
   where `F` is known.
 - `driver.spawn(at, run, ...).await` hands the prepared task to the driver,
   which runs it where it runs tasks, never inside the spawner's step. The
   reply comes while the child may still run, and gives a `Child(Done,
   head)`, the promise of the task's end: the header's address, a word its
-  driver keeps there, `key`, and `Promised`, the tokens of the header's
-  `link` and `flags` words and the waiting side of the end word.
+  driver keeps there, `key`, and `Promised`, the token of the header's
+  `link` word and the waiting side of the end word.
 - `driver.join(task, bound).await` waits for the task to end. It gives
   `Joined(head, id, lane)`, the fact that the end word was met ended and no
   thread is left to join, or `GaveUp(bound)`, why it gave up, `.TimedOut`
