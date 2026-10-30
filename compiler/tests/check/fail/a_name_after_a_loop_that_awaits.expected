@@ -1,0 +1,16 @@
+error[LUS2044]: what lives across an `await` cannot be kept: the code after the loop at line 11 names `count`, which the loop binds
+  --> compiler/tests/check/fail/a_name_after_a_loop_that_awaits/main.lus:16:5
+   |
+16 |     count: u64 = 7;   //~ ERROR LUS2044
+   |     ^^^^^
+   = why: the step writes the code after a loop that holds an `await` at each exit of the loop, where the names the loop binds stand for the loop's values
+   = fix: give the `count` of the loop another name
+
+error[LUS2044]: what lives across an `await` cannot be kept: the code after the loop at line 21 names `n`, which the loop binds
+  --> compiler/tests/check/fail/a_name_after_a_loop_that_awaits/main.lus:26:5
+   |
+26 |     n   //~ ERROR LUS2044
+   |     ^
+   = why: the step writes the code after a loop that holds an `await` at each exit of the loop, where the names the loop binds stand for the loop's values
+   = fix: give the `n` of the loop another name
+2 errors

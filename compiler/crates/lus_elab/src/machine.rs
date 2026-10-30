@@ -2049,6 +2049,26 @@ fn build_plain<'s>(
     if let Some(at) = misplaced_await(src, body) {
         return Err(misplaced(ctx, at));
     }
+    // The step writes the code after a loop that holds an `await` at each
+    // exit of the loop, where the loop's names are bound.
+    if let Some((looped, name)) = loop_name_after(src, body) {
+        let text = ctx.session().interner.get(name.sym).to_string();
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::NOT_KEPT_ACROSS_AN_AWAIT,
+                ctx.loc_of_span(name.span),
+                format!("the code after the loop at line {} names `{text}`, which the loop binds", crate::hypotheses::line_of(ctx, ctx.loc_of_span(src.expr_span(looped)))),
+            )
+            .with_data(
+                "why",
+                Data::str("the step writes the code after a loop that holds an `await` at each exit of the loop, where the names the loop binds stand for the loop's values"),
+            )
+            .with_data(
+                "fix",
+                Data::str(format!("give the `{text}` of the loop another name")),
+            ),
+        ));
+    }
     let fallback = item_sym(ctx, function)
         .ok_or_else(|| never(ctx, function, "an async function with no name"))?;
     let futures = future_awaits(ctx, src, data.params, body);
@@ -4172,6 +4192,80 @@ fn misplaced_await(src: &Ast, block: ExprId) -> Option<ExprId> {
         Expr::Loop(data) if loop_starts_clear(src, data) => misplaced_in_loop(src, tail),
         _ => first_await(src, NodeId::Expr(tail)),
     }
+}
+
+/// A name that the code after a loop holding an `await` binds or reads,
+/// and that the loop binds too: a state, a name a pattern of its body binds,
+/// or a binder of a function in it (`lang.md` 2.5). The code after a loop is
+/// the rest of each block around it, up to the body, and the pattern of the
+/// binding the loop is the value of.
+fn loop_name_after(src: &Ast, body: ExprId) -> Option<(ExprId, Ident)> {
+    use lus_syntax::ast::NodeId;
+    let mut parents: BTreeMap<NodeId, NodeId> = BTreeMap::new();
+    let mut loops = Vec::new();
+    let mut todo = vec![NodeId::Expr(body)];
+    while let Some(node) = todo.pop() {
+        if let NodeId::Expr(id) = node
+            && matches!(src.expr(id), Expr::Loop(_))
+            && first_await(src, node).is_some()
+        {
+            loops.push(id);
+        }
+        for child in src.children(node) {
+            parents.insert(child, node);
+            todo.push(child);
+        }
+    }
+    for looped in loops {
+        let bound = bound_in(src, looped);
+        let mut after = Vec::new();
+        let mut node = NodeId::Expr(looped);
+        while let Some(parent) = parents.get(&node).copied() {
+            match parent {
+                NodeId::Expr(id) if matches!(src.expr(id), Expr::Block { .. }) => {
+                    let kids: Vec<NodeId> = src.children(parent).collect();
+                    if let Some(place) = kids.iter().position(|kid| *kid == node) {
+                        after.extend(kids.into_iter().skip(place + 1));
+                    }
+                }
+                NodeId::Stmt(id) => {
+                    if let Stmt::Let { pat, .. } = *src.stmt(id) {
+                        after.push(NodeId::Pat(pat));
+                    }
+                }
+                _ => {}
+            }
+            if parent == NodeId::Expr(body) {
+                break;
+            }
+            node = parent;
+        }
+        let mut first: Option<Ident> = None;
+        let mut todo = after;
+        while let Some(node) = todo.pop() {
+            let named = match node {
+                NodeId::Expr(id) => match *src.expr(id) {
+                    Expr::Name(name) => Some(name),
+                    _ => None,
+                },
+                NodeId::Pat(id) => match *src.pat(id) {
+                    Pat::Name(name) | Pat::As { name, .. } => Some(name),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(name) = named.filter(|name| bound.contains(&name.sym))
+                && first.is_none_or(|seen| name.span.start < seen.span.start)
+            {
+                first = Some(name);
+            }
+            todo.extend(src.children(node));
+        }
+        if let Some(name) = first {
+            return Some((looped, name));
+        }
+    }
+    None
 }
 
 /// The first `await` of a loop's body that stands where no state can.
