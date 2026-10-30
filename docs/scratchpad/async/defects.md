@@ -2199,3 +2199,67 @@ g = function (T: 1 Type, x: T, solid: Solid(T)) -> T { x };
 
 h = function (b: Boxed) -> Boxed { g(x = b) };
 ```
+
+## 60. A task cannot prove it runs on the thread of a `.Local` channel
+
+Open; the channel local to one thread waits on it. A step gets a new
+`thread#` binder at each resume, and a state keeps no thread (the binders
+`machine.rs` gives a step). So after an `await` a body cannot prove that it
+runs on the thread a `.Local(t)` invariant names, and a channel whose cells
+sit under one cannot be used across an `await`: the second `check` below is
+refused with LUS3002, "this hole has to prove `t0` equal to `thread#`"; the
+first passes. A spawned child has the same gap at its first step: nothing in
+`.Spawn` says it starts on the spawner's thread (rationale 4.11, "A spawn
+carries the whole `Seen`", rejected the `.Local` invariant of the spawner for
+that reason).
+
+What it needs, agreed for when the task contract is next changed:
+
+- each step is given `Eq(thread#, home)`, `home` the thread of the task's
+  first step. It is sound on every driver: a parked task is stepped again on
+  the thread that parked it, since its answer and its parked state sit in
+  `.Local(thread)` invariants;
+- a local end that may reach another thread is refused by the checker, not at
+  run time. A spawning body names no driver, so where it is known that a
+  child starts on the spawner's thread has to be found first: for instance
+  the driver's record says whether its tasks stay on the spawner's thread, as
+  a key that a body which hands a local end to a child takes. The options and
+  the choice go in rationale 4.11 before the code.
+
+```lus
+(Event, Host, Exited, exit, open_heap, close_heap) = std.effects;
+(ThreadId, Bound, Mask) = std.invariant;
+(TaskCell) = std.driver;
+(evented) = std.evented;
+memory = std.memory;
+driver = std.driver;
+
+here = function (thread: ThreadId, bound: Bound, mask: Mask(thread, bound)) -> (t: ThreadId, same: Eq(t, thread), mask) {
+    (t = thread, same = .Refl)
+};
+
+check = function (t: ThreadId, thread: ThreadId, bound: Bound, runs: Eq(t, thread), mask: Mask(thread, bound)) -> (mask) { };
+
+start = async function () -> u64 {
+    (t = t0) = here();
+    check(t = t0);
+    .Yield = driver.yield_now().await;
+    check(t = t0);
+    0
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(start, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = driver.block_on(fut = start(), at = cell, rt = here, D = evented) else {
+        .Error(reason) { .Error(reason) }
+    };
+    memory.free(at = cell);
+    driver.close(rt = after, D = evented);
+    close_heap();
+    .Ok(value = { })
+};
+```
