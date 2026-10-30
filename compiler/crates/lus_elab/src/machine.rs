@@ -4833,6 +4833,11 @@ impl Lowering<'_, '_, '_, '_> {
             }
         }
         let typed_by = typed_by.out;
+        // How the locals are reached outside the loop, where the type of
+        // `from#` stands: the states before it are variables there, of any
+        // turn, so a type of what the first turn alone takes names the
+        // fields the states start from (`lang.md` 2.14).
+        let outside = resumed.binders.clone();
         for state in &states {
             let given = is_given(self.tree, state.name.sym);
             if given || restarts.contains(&state.name.sym) {
@@ -4950,7 +4955,7 @@ impl Lowering<'_, '_, '_, '_> {
             if field.user.is_some_and(|user| taken.contains(&user)) {
                 continue;
             }
-            let reach = self.reach_by(resumed.stop, &resumed.binders);
+            let reach = self.reach_by(resumed.stop, &outside);
             let ty = self.core_of(field.ty, field.level, reach);
             let from = resumed
                 .binders
