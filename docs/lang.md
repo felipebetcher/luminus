@@ -2158,7 +2158,10 @@ LUS4001.
 cell, and nothing else, through the access at `p`. It asks that access as a
 read does, at any part, with the content `.Init(v)` (section 2.10); a
 content that no step brings to `.Init` is opened first (section 4.6). It
-takes nothing: the access stays in scope, and the address is copied.
+takes nothing: the access stays in scope, and the address is copied. The
+access is one that no statement before the `match` took on its path: one
+taken and given back is another token, and what the old one states of the
+cell is what the cell held then.
 
 The scrutinee of the `match` is `v`, the value the cell holds, and it is
 erased: rule 5 of 1.3 does not apply, since the tag is read from the cell.

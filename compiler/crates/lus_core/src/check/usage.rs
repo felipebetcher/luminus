@@ -481,6 +481,10 @@ struct Walk<'a> {
     locals: Locals,
     /// What has been counted, one for each level of `locals`.
     slots: Vec<Slot>,
+    /// What the scopes around a body the walk counts apart had counted of
+    /// their binders, outermost first: with `slots`, every use on the path
+    /// to where the walk stands.
+    apart: Vec<Vec<Tree>>,
     /// What the walk refuses, in the order it found it.
     errors: Vec<UsageError>,
     /// The nearest place the source wrote around where the walk stands. An
@@ -554,6 +558,7 @@ impl<'a> Walk<'a> {
             info,
             locals: Locals::new(),
             slots: Vec::new(),
+            apart: Vec::new(),
             errors: Vec::new(),
             standing: Origin::CHECKER,
             loops: Vec::new(),
@@ -1094,9 +1099,11 @@ impl<'a> Walk<'a> {
     fn computed(&mut self, written: TermId, rec: u32) -> Result<(), CoreError> {
         let here = self.slots.len();
         let saved = self.take_trees(here);
+        self.apart.push(saved);
         let outside = std::mem::replace(&mut self.checker, true);
         let counted = self.count(written, Class::One, rec);
         self.checker = outside;
+        let saved = self.apart.pop().ok_or(CoreError::BadId)?;
         self.put_trees(saved);
         counted.map(|_| ())
     }
@@ -2472,6 +2479,7 @@ impl<'a> Walk<'a> {
             self.no_choice(telescope, here, origin, rec)?;
         }
         let saved = self.take_trees(here);
+        self.apart.push(saved);
         // The result of the type, at the binders of the lambda.
         let result = match &expected {
             Some((closure, _))
@@ -2528,6 +2536,7 @@ impl<'a> Walk<'a> {
         self.tracked = outside;
         self.in_main = in_main;
         let delta = self.take_trees(here);
+        let saved = self.apart.pop().ok_or(CoreError::BadId)?;
         self.put_trees(saved);
         let (delta, captured) = self.captures(delta, origin, rec)?;
         self.merge(delta, scale, rec)?;
@@ -3440,6 +3449,7 @@ impl<'a> Walk<'a> {
         // program (`lang.md` 2.8, rule 6 of 1.3).
         self.cx.leave_program(self_level);
         let saved = self.take_trees(here);
+        self.apart.push(saved);
         if data.kind == FixKind::Loop {
             self.loops.push((here, Vec::new()));
         }
@@ -3467,6 +3477,7 @@ impl<'a> Walk<'a> {
         }
         self.shrink(here);
         let delta = self.take_trees(here);
+        let saved = self.apart.pop().ok_or(CoreError::BadId)?;
         self.put_trees(saved);
         let (delta, captured) = match data.kind {
             FixKind::Function => self.captures(delta, origin, rec)?,
@@ -3516,6 +3527,12 @@ impl<'a> Walk<'a> {
             Some(place) => {
                 self.erased_position(data.scrutinee, rec)?;
                 self.erased_position(place.access, rec)?;
+                // The access says what the cell holds only while it is the
+                // token the path has: one used before the `match` says what
+                // the cell held then (`lang.md` 2.6).
+                if !self.unused_on_path(place.access, rec)? {
+                    return Err(CoreError::Malformed);
+                }
                 match self.tracked {
                     true => self.erased_position(place.at, rec)?,
                     false => {
@@ -3542,6 +3559,26 @@ impl<'a> Walk<'a> {
             self.seen.matches.insert(id, taken);
         }
         self.branches((id, &data), (&path, class, tail), origin, scale, rec)
+    }
+
+    /// Whether a token, named by its path, was used nowhere on the path to
+    /// where the walk stands: in the body it counts, or in a scope around
+    /// a body it counts apart.
+    fn unused_on_path(&self, token: TermId, rec: u32) -> Result<bool, CoreError> {
+        let Some(path) = self.read_path(token, rec)? else {
+            return Ok(false);
+        };
+        let Base::Var(level) = path.base else {
+            return Ok(false);
+        };
+        let fields: Vec<u32> = path.fields.iter().map(|(number, _)| *number).collect();
+        let at = level.0 as usize;
+        let here = self.slots.get(at).map(|slot| &slot.tree);
+        let around = self.apart.iter().filter_map(|trees| trees.get(at));
+        Ok(here
+            .into_iter()
+            .chain(around)
+            .all(|tree| tree.total_at(&fields).is_none()))
     }
 
     /// The branches of a `match`, once its scrutinee is read.
@@ -3656,12 +3693,14 @@ impl<'a> Walk<'a> {
             // scrutinee (`lang.md` 2.6).
             let stands = self.origin_of(default);
             let saved = self.take_trees(width);
+            self.apart.push(saved);
             self.tail = tail;
             let flow = self.count(default, scale, rec)?;
             if flow == Flow::Neutral {
                 self.seen.stops.insert((id, count(written.len())));
             }
             let delta = self.take_trees(width);
+            let saved = self.apart.pop().ok_or(CoreError::BadId)?;
             self.put_trees(saved);
             let delta = excuse(delta, flow, rec)?;
             joined = Some(fold(joined, delta, stands, rec)?);
@@ -3699,6 +3738,7 @@ impl<'a> Walk<'a> {
         let width = self.slots.len();
         let names = self.branch_names(branch)?;
         let saved = self.take_trees(width);
+        self.apart.push(saved);
         let entered = enter_branch_at(self.cx, self.levels, &mut self.locals, *data, *branch, rec)?;
         // A field of a key is a field of a closed value, chosen in each copy
         // of the body (`lang.md` 2.15).
@@ -3782,6 +3822,7 @@ impl<'a> Walk<'a> {
         leave_branch(self.cx, &mut self.locals, entered);
         self.cx.leave_program(Lvl(count(width)));
         let delta = self.take_trees(width);
+        let saved = self.apart.pop().ok_or(CoreError::BadId)?;
         self.put_trees(saved);
         let delta = self.close_refined((data, branch), delta, flow, rec)?;
         Ok((delta, flow))

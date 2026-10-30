@@ -515,6 +515,19 @@ fn used(tree: &Tree) -> bool {
     first_use(tree).is_some()
 }
 
+/// True when the node that `path` names, or a node above it, is used: a
+/// use of a node is a use of every field under it.
+fn used_at(tree: &Tree, path: &[u32]) -> bool {
+    match (tree, path.split_first()) {
+        (Tree::Leaf(uses), _) => uses.most != Count::Zero,
+        (Tree::Node(_), None) => used(tree),
+        (Tree::Node(children), Some((&first, rest))) => children
+            .iter()
+            .find(|child| child.field == first)
+            .is_some_and(|child| used_at(&child.tree, rest)),
+    }
+}
+
 /// The uses of every variable in scope that a term reaches, by level.
 type Counts = BTreeMap<Lvl, Tree>;
 
@@ -576,6 +589,12 @@ impl Flow {
             returns: Some(counts),
             never: None,
         }
+    }
+
+    /// What the term uses on a path that gets past it, which is what is
+    /// spent where the term after it runs.
+    fn spent(&self) -> Counts {
+        self.returns.clone().unwrap_or_default()
     }
 
     /// A `match` with no branch: control never gets past it.
@@ -835,6 +854,11 @@ struct Walk<'k, 'a, S: Terms> {
     /// written there: what `main` holds at its `}`, where the `Mask` of the
     /// first thread may be left (`lang.md` 4.2).
     leaves_root: bool,
+    /// What the values bound before the term being counted used, on the
+    /// path to it, outermost first. A `match` on an address reads what its
+    /// access states, which holds only while no value before it took the
+    /// access (`lang.md` 2.6).
+    spent: Vec<Counts>,
 }
 
 /// What a value that has no use holds, where `main` may leave the `Mask`
@@ -861,6 +885,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             tracked: Vec::new(),
             held: Vec::new(),
             leaves_root: false,
+            spent: Vec::new(),
         }
     }
 
@@ -1288,11 +1313,6 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                     }
                     self.leaves_root = true;
                 }
-                let mut body = self.count_at_end(&inner, data.body, scale, stands)?;
-                // An owned binding that nothing uses is refused at the
-                // binding (`lang.md` 1.2).
-                self.check_binder(&inner, &mut body, lvl, Limit::of(class), at)?;
-                self.leaves_root = outer;
                 // A value built where a binder held `tracked` takes it is a
                 // value held `tracked`: its fields are held as 2.4 says, and
                 // one declared `*` is only mentioned (`lang.md` 2.4).
@@ -1305,7 +1325,28 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                     true => times(scale, Class::Tracked),
                     false => times(scale, runs),
                 };
-                let value = self.count(scope, data.value, value_scale)?;
+                // The value stands outside the binding, where `main` holds
+                // what it held before it.
+                let marked = std::mem::replace(&mut self.leaves_root, outer);
+                let value = self.count(scope, data.value, value_scale);
+                self.leaves_root = marked;
+                let value = match value {
+                    Ok(value) => value,
+                    Err(refusal) => {
+                        self.leaves_root = outer;
+                        return Err(refusal);
+                    }
+                };
+                // The body runs after the value: what the value used is
+                // spent where the body stands.
+                self.spent.push(value.spent());
+                let body = self.count_at_end(&inner, data.body, scale, stands);
+                self.spent.pop();
+                let mut body = body?;
+                // An owned binding that nothing uses is refused at the
+                // binding (`lang.md` 1.2).
+                self.check_binder(&inner, &mut body, lvl, Limit::of(class), at)?;
+                self.leaves_root = outer;
                 Ok(value.then(body))
             }
             Term::Tuple(ty, fields) => {
@@ -1712,6 +1753,20 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         // held at `0`.
         let (root, whole) = match data.place {
             Some(place) => {
+                // The access states what the cell holds only while it is the
+                // token the path has: one a value before the `match` took
+                // states what the cell held then (`lang.md` 2.6).
+                let access_at = self.origin(place.access);
+                let Root::Path(lvl, path) = self.root(scope, place.access, access_at)? else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                if self
+                    .spent
+                    .iter()
+                    .any(|counts| counts.get(&lvl).is_some_and(|tree| used_at(tree, &path)))
+                {
+                    return Err(self.refuse(access_at, Why::Marks));
+                }
                 before = self.count(scope, place.at, times(scale, Class::Many))?;
                 (None, Class::Zero)
             }
