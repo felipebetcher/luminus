@@ -2,7 +2,9 @@
 // joined with the deadline, not shielded. Where `next` then finds the member
 // not ended, the group stops it and joins it again, shielded and with no
 // deadline, so the join ends only with the member, which unwinds and ends
-// (lang.md 4.11). On `evented` the member ends before the deadline.
+// (lang.md 4.11). The deadline has passed before the first join, and the
+// member sleeps until a stop ends its sleep, so the member is stopped
+// however fast the machine runs.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Alloc) = std.memory;
@@ -14,15 +16,12 @@ memory = std.memory;
 driver = std.driver;
 system = std.system;
 
-// The member: it yields twice and gives 7. A stop ends its yield, and it
-// gives 0.
-slow = async function (turns: u32) -> u64 {
-    loop (left: u32 = turns, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
-        .Yes = 0 < left else { .No { 7 } };
-        .Yield(result = yielded) = driver.yield_now().await;
-        .Ok = yielded else { .Error { 0 } };
-        self(left = left - 1)
-    }
+// The member: it sleeps until `until` and gives 7. A stop ends its sleep,
+// and it gives 0.
+slow = async function (until: Instant) -> u64 {
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    .Ok = slept else { .Error { 0 } };
+    7
 };
 
 // A group whose members the loop does not name.
@@ -46,7 +45,7 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
         .Held(seated = seated, group = group) = held;
         match item < 1 {
             .Yes {
-                (placed = got) = driver.place(at = gc, fut = slow(turns = 2), F = slow, n = 1, group = group);
+                (placed = got) = driver.place(at = gc, fut = slow(until = system.never), F = slow, n = 1, group = group);
                 // A fresh group of one seat has it free.
                 .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
                     .Error(reason = (fut = back, group = full)) {
@@ -73,7 +72,7 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
                     waiter = waiter,
                 ).await;
                 (group = again) = driver.placed(F = slow, head = gc.head.ref, s, n = 1, at = gc, is = .Refl, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
-                self(item = 1, stopped, total, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (turns = 2))), group = again))
+                self(item = 1, stopped, total, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (until = system.never))), group = again))
             }
             .No {
                 // Before the stop, the join ends at the deadline, or with a
@@ -131,7 +130,7 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { .Error(reason = exit(status = 1)) } };
-    deadline = system.after(now, duration = 1000000);
+    deadline = system.after(now, duration = 0);
     .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(slow, 1)).made else {
         .None { .Error(reason = exit(status = 1)) }
@@ -143,8 +142,8 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = (rt = again)) = driver.block_on(fut = watch(gc, deadline, owned = owned, opened = opened), at = root, rt = here, D = evented) else {
         .Error(reason) { .Error(reason) }
     };
-    match root.result == 7 {
-        .Yes { puts(text = "the group gave 7"); }
+    match root.result == 0 {
+        .Yes { puts(text = "the group gave 0"); }
         .No { puts(text = "the group gave another value"); }
     };
     memory.free(at = root);
