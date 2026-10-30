@@ -2092,7 +2092,9 @@ calls a lemma whose type names `add(k, add(head, len1))`, gives LUS9002 at
 the function, where the same call outside the lambda checks; two lambdas
 that each check alone are LUS9002 together. `std/channel.lus` works around
 it: its facts say `Held`, not `Full`, the lambdas take `Objective(T)`, and
-each fact of `Holds` is built by a function of its own.
+each fact of `Holds` is built by a function of its own. Since the facts of
+the queue are lists, `std/channel.lus` has no such lambda left; the limit
+stands for any other.
 
 
 ## 54. An async function named `root` is a match on the step's Mask
@@ -2116,4 +2118,84 @@ root = async function () -> u64 {
 };
 
 main = function () -> u8 { 0 };
+```
+
+## 55. One more field in `ring`'s `Run` is past the checker's eight states
+
+Open. `ring.lus` with `door: u64` added after `flying` in `Run`, and
+`door = 0` where `block_on` writes the record, gives LUS9006 ("a goal or a
+request taken apart or built more than eight times: the facts of the tokens
+in scope are more than the checker states in front of one statement") at
+`swap_seat`, `swap_sleeper` and every function that takes `Tasks` apart.
+Nothing else changes: the record's facts, one per field, are what the
+checker counts. `evented`'s took one more field before it did. The doorbell
+of `ring` is a parameter of its loop for that reason, and its count of
+parked bells shares `grouped` with the groups.
+
+## 56. A loop variable of `Option(R)`, with a token in `R`, kept across an `await`
+
+Open. A loop that carries an `Option` of a record holding a token, matches
+it and keeps the payload across an `await`, gives LUS2020 on a name the
+compiler made: "write `f#2`: a bare name fills the binder of its name". The
+same record as the loop variable itself, or the `Option` matched outside a
+loop, checks. The test of a channel that hands cells over sends each cell
+from an async function of its own for this reason.
+
+```lus
+(Event, Host) = std.effects;
+(Ref, Access) = std.memory;
+driver = std.driver;
+
+Boxed = type { Boxed(at: Ref(u64), access: Access(at, .Init(5))) };
+
+hold = async function (item: Boxed) -> Option(Boxed) {
+    loop (pending: Option(Boxed) = .Some(value = item), ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
+        match pending {
+            .Some(value = got) {
+                .Yield = driver.yield_now().await;
+                self(pending = .Some(value = got))
+            }
+            .None { .None }
+        }
+    }
+};
+```
+
+## 57. An error in one function is an internal error in the next
+
+Open. In `bench/async/prodcons_workers.lus`, a `self` of `produce` that
+leaves out the loop's `spins` gives the LUS2020 it should, then LUS9003
+("an id that this store does not hold") at `receive`, the async function
+after it, which is correct. The second error is not the program's: the
+store of the first function's failed elaboration is read by the next. A
+lone program of two async functions with the same mistake does not show
+it, so it takes a function that names the module's types.
+
+## 58. The LUS9002 of a big loop, not reproduced
+
+Open, and not reproduced. While `ring` got its doorbell, one more variable
+of `run_loop` gave LUS9002 at the function. At `27fdc4f1`, one more `u64`
+variable threaded through every `self` of the `run_loop` of `ring` and of
+`evented` checks. Kept so that the next time it shows, its program is
+written here.
+
+
+## 59. `Solid(T)` at a type of class `1` is refused
+
+Fixed with the channel of any message: `Solid`'s binder is `0`. The hole of
+`Solid(T)` is a lambda over a value of `T`, and its binder took the class of
+`T`, so at a record that holds a token the proof bound the value once and
+used it nowhere: LUS4001, "`value` is used 0 times, and its binder says
+`1`", at the function that called. A call that passed the proof by hand was
+refused too, as a function used at run time. `try_recv` of a channel of
+cells and their `Access` met it.
+
+```lus
+(Ref, Access, Alloc) = std.memory;
+
+Boxed = type { Boxed(at: Ref(u64), alloc: Alloc(at)) };
+
+g = function (T: 1 Type, x: T, solid: Solid(T)) -> T { x };
+
+h = function (b: Boxed) -> Boxed { g(x = b) };
 ```

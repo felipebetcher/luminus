@@ -106,6 +106,8 @@ symbol accept(signed i32, ptr, ptr) -> i32
 symbol setsockopt(signed i32, signed i32, signed i32, ptr, i32) -> i32
 symbol fcntl(signed i32, signed i32, ...) -> i32
 symbol lus_wait_bell(ptr)
+symbol __ulock_wake(i32, ptr, i64) -> i32
+symbol __ulock_wait(i32, ptr, i64, i32) -> i32
 symbol nanosleep(ptr, ptr) -> i32
 symbol poll(ptr, i32, signed i32) -> i32
 string s0 = "the group gave 21"
@@ -634,271 +636,294 @@ b0(v0: ptr, v1: ptr, v2: i32, v3: ptr, v4: ptr, v5: i64, v6: i64):
     v13 = const 0
     v14 = const 0
     v15 = const 0
-    jump b1(v9, v3, v10, v11, v12, v13, v14, v15)
-b1(v16: Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v17: ptr, v18: i64, v19: i64, v20: i64, v21: i64, v22: i64, v23: i64):
-    switch v16 { Running => b2, Queued => b3, Sleeping => b4 }
-b2(v24: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    v27 = call std_ddriver_dstep__machine_d33(v0, v1, v24)
-    switch v27 { Done => b5, Wait => b6 }
-b3(v25: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    v66 = const 0
-    v67 = compare eq i64 v22, v66 : Dec
-    switch v67 { Yes => b15, No => b16 }
-b4(v26: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
-    v100 = const 0
-    v101 = compare eq i64 v22, v100 : Dec
-    switch v101 { Yes => b21, No => b22 }
+    v16 = const 0
+    jump b1(v9, v3, v10, v11, v12, v13, v14, v15, v16)
+b1(v17: Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v18: ptr, v19: i64, v20: i64, v21: i64, v22: i64, v23: i64, v24: i64, v25: i64):
+    switch v17 { Running => b2, Queued => b3, Sleeping => b4 }
+b2(v26: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v29 = call std_ddriver_dstep__machine_d33(v0, v1, v26)
+    switch v29 { Done => b5, Wait => b6 }
+b3(v27: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v69 = const 0
+    v70 = compare eq i64 v23, v69 : Dec
+    switch v70 { Yes => b15, No => b16 }
+b4(v28: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
+    v110 = const 0
+    v111 = compare eq i64 v23, v110 : Dec
+    switch v111 { Yes => b24, No => b25 }
 b5():
-    v31 = call std_devented_ddrain(v2, v17, v18, v4, v5, v6)
-    return v31
-b6(v28: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v29: i64, v30: Shielded):
-    v32 = const 1
-    v33 = make Stop.Go()
-    v34, v35, v36, v37, v38, v39 = call std_devented_dbegin(v2, v17, v28, v29, v30, v32, v33)
-    switch v35 { Answered => b7, Waiting => b8 }
-b7(v40: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    v42 = const 128
-    v43 = int and i64 v39, v42
-    v44 = const 0
-    v45 = compare eq i64 v43, v44 : Dec
-    switch v45 { Yes => b9, No => b10 }
-b8(v41: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
-    v64 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v41)
-    v65 = const 0
-    jump b14(v64, v34, v18, v38, v65, v39, v22, v23)
-b9():
-    v46 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v40)
-    v47 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v46)
-    jump b14(v47, v34, v18, v19, v20, v21, v22, v23)
-b10():
-    v48, v49, v50 = call std_devented_dqueued__of(v34)
-    v51 = const 0
-    v52 = compare eq i64 v22, v51 : Dec
-    switch v52 { Yes => b11, No => b12 }
-b11():
-    jump b13(v49)
-b12():
-    jump b13(v22)
-b13(v53: i64):
-    v54 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v40)
-    v55 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v54)
-    jump b14(v55, v48, v18, v19, v20, v21, v53, v23)
-b14(v56: Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v57: ptr, v58: i64, v59: i64, v60: i64, v61: i64, v62: i64, v63: i64):
-    jump b1(v56, v57, v58, v59, v60, v61, v62, v63)
-b15():
+    v33 = call std_devented_ddrain(v2, v18, v19, v4, v5, v6)
+    return v33
+b6(v30: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v31: i64, v32: Shielded):
+    v34 = const 1
+    v35 = make Stop.Go()
+    v36, v37, v38, v39, v40, v41 = call std_devented_dbegin(v2, v18, v30, v31, v32, v34, v35)
+    switch v37 { Answered => b7, Waiting => b8 }
+b7(v42: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v44 = const 128
+    v45 = int and i64 v41, v44
+    v46 = const 0
+    v47 = compare eq i64 v45, v46 : Dec
+    switch v47 { Yes => b9, No => b10 }
+b8(v43: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
+    v67 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v43)
     v68 = const 0
-    v69 = compare eq i64 v23, v68 : Dec
-    switch v69 { Yes => b17, No => b18 }
-b16():
-    v84, v85, v86 = call std_devented_dunqueue(v17)
-    v87 = const 256
-    v88 = compare ult i64 v85, v87 : Dec
-    switch v88 { Yes => b19, No => b20 }
-b17():
-    v70 = const 18446744073709551615
+    jump b14(v67, v36, v19, v40, v68, v41, v23, v24, v25)
+b9():
+    v48 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v42)
+    v49 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v48)
+    jump b14(v49, v36, v19, v20, v21, v22, v23, v24, v25)
+b10():
+    v50, v51, v52 = call std_devented_dqueued__of(v36)
+    v53 = const 0
+    v54 = compare eq i64 v23, v53 : Dec
+    switch v54 { Yes => b11, No => b12 }
+b11():
+    jump b13(v51)
+b12():
+    jump b13(v23)
+b13(v55: i64):
+    v56 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v42)
+    v57 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v56)
+    jump b14(v57, v50, v19, v20, v21, v22, v55, v24, v25)
+b14(v58: Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v59: ptr, v60: i64, v61: i64, v62: i64, v63: i64, v64: i64, v65: i64, v66: i64):
+    jump b1(v58, v59, v60, v61, v62, v63, v64, v65, v66)
+b15():
     v71 = const 0
-    v72 = const 0
-    v73, v74, v75 = call std_devented_dlook__out(v2, v17, v4, v5, v70, v71, v72, v18, v6)
-    v76 = int or i64 v20, v74
-    v77 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v25)
-    v78 = const 1
-    jump b14(v77, v73, v75, v19, v76, v21, v22, v78)
+    v72 = compare eq i64 v24, v71 : Dec
+    switch v72 { Yes => b17, No => b18 }
+b16():
+    v92, v93, v94 = call std_devented_dunqueue(v18)
+    v95 = const 256
+    v96 = compare ult i64 v93, v95 : Dec
+    switch v96 { Yes => b22, No => b23 }
+b17():
+    v73 = const 18446744073709551615
+    v74 = const 0
+    v75 = const 0
+    v76, v77, v78, v79 = call std_devented_dlook__out(v2, v18, v4, v5, v73, v74, v75, v25, v19, v6)
+    v80 = const 1
+    v81 = compare eq i64 v79, v80 : Dec
+    switch v81 { Yes => b19, No => b20 }
 b18():
-    v79, v80, v81 = call std_devented_dqueued__of(v17)
-    v82 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v25)
-    v83 = const 0
-    jump b14(v82, v79, v18, v19, v20, v21, v80, v83)
+    v87, v88, v89 = call std_devented_dqueued__of(v18)
+    v90 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v27)
+    v91 = const 0
+    jump b14(v90, v87, v19, v20, v21, v22, v88, v91, v25)
 b19():
-    v89, v90, v91 = call std_devented_dvisit(v2, v84, v85, v86, v18)
-    v92, v93 = call std_devented_dends__wake(v89, v90, v91, v21)
-    v94 = int or i64 v20, v93
-    v95 = const 1
-    v96 = int subnuw i64 v22, v95
-    v97 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v25)
-    jump b14(v97, v92, v18, v19, v94, v21, v96, v23)
+    v82 = const 0
+    jump b21(v82)
 b20():
-    v98 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v25)
-    v99 = const 0
-    jump b14(v98, v84, v18, v19, v20, v21, v99, v23)
-b21():
-    v102 = compare ult i64 v19, v18 : Dec
-    switch v102 { Yes => b23, No => b24 }
+    jump b21(v25)
+b21(v83: i64):
+    v84 = int or i64 v21, v77
+    v85 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v27)
+    v86 = const 1
+    jump b14(v85, v76, v78, v20, v84, v22, v23, v86, v83)
 b22():
-    v206, v207, v208 = call std_devented_dunqueue(v17)
-    v209 = const 256
-    v210 = compare ult i64 v207, v209 : Dec
-    switch v210 { Yes => b58, No => b59 }
-b23():
+    v97, v98, v99 = call std_devented_dvisit(v2, v92, v93, v94, v19)
+    v100, v101 = call std_devented_dends__wake(v97, v98, v99, v22)
+    v102 = int or i64 v21, v101
     v103 = const 1
-    jump b25(v103)
-b24():
-    v105 = compare eq i64 v19, v18 : Dec
-    switch v105 { Yes => b26, No => b27 }
-b25(v104: i64):
-    v108 = const 16
-    v109 = int and i64 v20, v108
-    v110 = int or i64 v104, v109
-    v111 = const 0
-    v112 = compare eq i64 v23, v111 : Dec
-    switch v112 { Yes => b28, No => b29 }
-b26():
+    v104 = int subnuw i64 v23, v103
+    v105 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v27)
     v106 = const 1
-    jump b25(v106)
+    v107 = int add i64 v25, v106
+    jump b14(v105, v100, v19, v20, v102, v22, v104, v24, v107)
+b23():
+    v108 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v27)
+    v109 = const 0
+    jump b14(v108, v92, v19, v20, v21, v22, v109, v24, v25)
+b24():
+    v112 = compare ult i64 v20, v19 : Dec
+    switch v112 { Yes => b26, No => b27 }
+b25():
+    v221, v222, v223 = call std_devented_dunqueue(v18)
+    v224 = const 256
+    v225 = compare ult i64 v222, v224 : Dec
+    switch v225 { Yes => b64, No => b65 }
+b26():
+    v113 = const 1
+    jump b28(v113)
 b27():
-    v107 = const 0
-    jump b25(v107)
-b28():
-    v113 = const 0
-    v114 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    store v114, v26
-    v115 = call std_devented_dtouch__bell(v114, v113, v6)
-    v116 = load v114 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    v117 = int or i64 v110, v115
-    v118 = const 0
-    v119 = compare eq i64 v117, v118 : Dec
-    switch v119 { Yes => b30, No => b31 }
+    v115 = compare eq i64 v20, v19 : Dec
+    switch v115 { Yes => b29, No => b30 }
+b28(v114: i64):
+    v118 = const 16
+    v119 = int and i64 v21, v118
+    v120 = int or i64 v114, v119
+    v121 = const 0
+    v122 = compare eq i64 v24, v121 : Dec
+    switch v122 { Yes => b31, No => b32 }
 b29():
-    v169, v170, v171 = call std_devented_dqueued__of(v17)
-    v172 = const 0
-    v173 = compare eq i64 v110, v172 : Dec
-    switch v173 { Yes => b50, No => b51 }
+    v116 = const 1
+    jump b28(v116)
 b30():
-    v120 = const 1
-    jump b32(v120)
+    v117 = const 0
+    jump b28(v117)
 b31():
-    v122 = const 0
-    jump b32(v122)
-b32(v121: i64):
-    v123 = const 1
-    v124 = compare eq i64 v121, v123 : Dec
-    switch v124 { Yes => b33, No => b34 }
+    v123 = const 0
+    v124 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    store v124, v28
+    v125 = call std_devented_dtouch__bell(v124, v123, v6)
+    v126 = load v124 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    v127 = int or i64 v120, v125
+    v128 = const 0
+    v129 = compare eq i64 v127, v128 : Dec
+    switch v129 { Yes => b33, No => b34 }
+b32():
+    v184, v185, v186 = call std_devented_dqueued__of(v18)
+    v187 = const 0
+    v188 = compare eq i64 v120, v187 : Dec
+    switch v188 { Yes => b56, No => b57 }
 b33():
-    v125 = const 1
-    v126 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    store v126, v116
-    v127 = call std_devented_dtouch__bell(v126, v125, v6)
-    v128 = load v126 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    jump b35(v128, v127)
+    v130 = const 1
+    jump b35(v130)
 b34():
-    v131 = const 0
-    jump b35(v116, v131)
-b35(v129: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v130: i64):
     v132 = const 0
-    v133 = compare eq i64 v130, v132 : Dec
-    switch v133 { Yes => b36, No => b37 }
+    jump b35(v132)
+b35(v131: i64):
+    v133 = const 1
+    v134 = compare eq i64 v131, v133 : Dec
+    switch v134 { Yes => b36, No => b37 }
 b36():
-    jump b38(v121)
+    v135 = const 1
+    v136 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    store v136, v126
+    v137 = call std_devented_dtouch__bell(v136, v135, v6)
+    v138 = load v136 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    jump b38(v138, v137)
 b37():
-    v135 = const 0
-    jump b38(v135)
-b38(v134: i64):
-    v136 = const 64
-    v137 = int and i64 v21, v136
-    v138 = const 0
-    v139 = compare eq i64 v137, v138 : Dec
-    switch v139 { Yes => b39, No => b40 }
-b39():
-    v140 = const 18446744073709551615
-    v141 = compare eq i64 v19, v140 : Dec
-    switch v141 { Yes => b41, No => b42 }
-b40():
-    v145 = const 1
-    jump b43(v145)
-b41():
+    v141 = const 0
+    jump b38(v126, v141)
+b38(v139: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v140: i64):
     v142 = const 0
-    jump b43(v142)
+    v143 = compare eq i64 v140, v142 : Dec
+    switch v143 { Yes => b39, No => b40 }
+b39():
+    jump b41(v131)
+b40():
+    v145 = const 0
+    jump b41(v145)
+b41(v144: i64):
+    v146 = const 64
+    v147 = int and i64 v22, v146
+    v148 = const 0
+    v149 = compare eq i64 v147, v148 : Dec
+    switch v149 { Yes => b42, No => b43 }
 b42():
-    v144 = const 1
-    jump b43(v144)
-b43(v143: i64):
-    v146, v147, v148 = call std_devented_dlook__out(v2, v17, v4, v5, v19, v134, v143, v18, v6)
-    v149 = const 1
-    v150 = compare eq i64 v121, v149 : Dec
-    switch v150 { Yes => b44, No => b45 }
+    v150 = const 18446744073709551615
+    v151 = compare eq i64 v20, v150 : Dec
+    switch v151 { Yes => b44, No => b45 }
+b43():
+    v155 = const 1
+    jump b46(v155)
 b44():
-    v151 = const 2
-    v152 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    store v152, v129
-    v153 = call std_devented_dtouch__bell(v152, v151, v6)
-    v154 = load v152 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    jump b46(v154, v153)
+    v152 = const 0
+    jump b46(v152)
 b45():
-    v157 = const 0
-    jump b46(v129, v157)
-b46(v155: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v156: i64):
-    v158 = int or i64 v115, v130
-    v159 = int or i64 v158, v156
-    v160 = const 0
-    v161 = compare eq i64 v159, v160 : Dec
+    v154 = const 1
+    jump b46(v154)
+b46(v153: i64):
+    v156, v157, v158, v159 = call std_devented_dlook__out(v2, v18, v4, v5, v20, v144, v153, v25, v19, v6)
+    v160 = const 1
+    v161 = compare eq i64 v131, v160 : Dec
     switch v161 { Yes => b47, No => b48 }
 b47():
-    v162 = const 0
-    jump b49(v162)
+    v162 = const 2
+    v163 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    store v163, v139
+    v164 = call std_devented_dtouch__bell(v163, v162, v6)
+    v165 = load v163 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    jump b49(v165, v164)
 b48():
-    v164 = const 16
-    jump b49(v164)
-b49(v163: i64):
-    v165 = int or i64 v20, v147
-    v166 = int or i64 v165, v163
-    v167 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v155)
-    v168 = const 1
-    jump b14(v167, v146, v148, v19, v166, v21, v22, v168)
+    v168 = const 0
+    jump b49(v139, v168)
+b49(v166: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v167: i64):
+    v169 = int or i64 v125, v140
+    v170 = int or i64 v169, v167
+    v171 = const 0
+    v172 = compare eq i64 v170, v171 : Dec
+    switch v172 { Yes => b50, No => b51 }
 b50():
-    v174 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v26)
-    v175 = const 0
-    jump b14(v174, v169, v18, v19, v20, v21, v170, v175)
+    v173 = const 0
+    jump b52(v173)
 b51():
-    v176 = const 15
-    v177 = int and i64 v20, v176
-    v178 = convert i64 to i32 v177
-    v179 = const 1
-    v180 = compare eq i64 v104, v179 : Dec
-    switch v180 { Yes => b52, No => b53 }
-b52():
-    v181 = make Stopped_Error_i32.TimedOut()
-    v182 = call std_devented_dgive__up(v26, v181, v7)
-    switch v182 { Answered => b54, Waiting => b55 }
+    v175 = const 16
+    jump b52(v175)
+b52(v174: i64):
+    v176 = const 1
+    v177 = compare eq i64 v159, v176 : Dec
+    switch v177 { Yes => b53, No => b54 }
 b53():
-    v194 = call std_devented_dretry(v26, v178, v18, v7)
-    switch v194 { Answered => b56, Waiting => b57 }
-b54(v183: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    v185 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v183)
-    v186 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v185)
-    v187 = const 18446744073709551615
-    v188 = const 0
-    v189 = const 0
+    v178 = const 0
+    jump b55(v178)
+b54():
+    jump b55(v25)
+b55(v179: i64):
+    v180 = int or i64 v21, v157
+    v181 = int or i64 v180, v174
+    v182 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v166)
+    v183 = const 1
+    jump b14(v182, v156, v158, v20, v181, v22, v23, v183, v179)
+b56():
+    v189 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v28)
     v190 = const 0
-    jump b14(v186, v169, v18, v187, v188, v189, v170, v190)
-b55(v184: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
-    v191 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v184)
-    v192 = const 0
-    v193 = const 0
-    jump b14(v191, v169, v18, v19, v192, v21, v170, v193)
-b56(v195: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    v197 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v195)
-    v198 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v197)
-    v199 = const 18446744073709551615
-    v200 = const 0
-    v201 = const 0
-    v202 = const 0
-    jump b14(v198, v169, v18, v199, v200, v201, v170, v202)
-b57(v196: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
-    v203 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v196)
+    jump b14(v189, v184, v19, v20, v21, v22, v185, v190, v25)
+b57():
+    v191 = const 15
+    v192 = int and i64 v21, v191
+    v193 = convert i64 to i32 v192
+    v194 = const 1
+    v195 = compare eq i64 v114, v194 : Dec
+    switch v195 { Yes => b58, No => b59 }
+b58():
+    v196 = make Stopped_Error_i32.TimedOut()
+    v197 = call std_devented_dgive__up(v28, v196, v7)
+    switch v197 { Answered => b60, Waiting => b61 }
+b59():
+    v209 = call std_devented_dretry(v28, v193, v19, v7)
+    switch v209 { Answered => b62, Waiting => b63 }
+b60(v198: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v200 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v198)
+    v201 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v200)
+    v202 = const 18446744073709551615
+    v203 = const 0
     v204 = const 0
     v205 = const 0
-    jump b14(v203, v169, v18, v19, v204, v21, v170, v205)
-b58():
-    v211, v212, v213 = call std_devented_dvisit(v2, v206, v207, v208, v18)
-    v214, v215 = call std_devented_dends__wake(v211, v212, v213, v21)
-    v216 = int or i64 v20, v215
-    v217 = const 1
-    v218 = int subnuw i64 v22, v217
-    v219 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v26)
-    jump b14(v219, v214, v18, v19, v216, v21, v218, v23)
-b59():
-    v220 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v26)
-    v221 = const 0
-    jump b14(v220, v206, v18, v19, v20, v21, v221, v23)
+    jump b14(v201, v184, v19, v202, v203, v204, v185, v205, v25)
+b61(v199: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
+    v206 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v199)
+    v207 = const 0
+    v208 = const 0
+    jump b14(v206, v184, v19, v20, v207, v22, v185, v208, v25)
+b62(v210: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v212 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v210)
+    v213 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v212)
+    v214 = const 18446744073709551615
+    v215 = const 0
+    v216 = const 0
+    v217 = const 0
+    jump b14(v213, v184, v19, v214, v215, v216, v185, v217, v25)
+b63(v211: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
+    v218 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v211)
+    v219 = const 0
+    v220 = const 0
+    jump b14(v218, v184, v19, v20, v219, v22, v185, v220, v25)
+b64():
+    v226, v227, v228 = call std_devented_dvisit(v2, v221, v222, v223, v19)
+    v229, v230 = call std_devented_dends__wake(v226, v227, v228, v22)
+    v231 = int or i64 v21, v230
+    v232 = const 1
+    v233 = int subnuw i64 v23, v232
+    v234 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v28)
+    v235 = const 1
+    v236 = int add i64 v25, v235
+    jump b14(v234, v229, v19, v20, v231, v22, v233, v24, v236)
+b65():
+    v237 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v28)
+    v238 = const 0
+    jump b14(v237, v221, v19, v20, v21, v22, v238, v24, v25)
 }
 
 function std_devented_dfinish__run(v0: ptr nonnull) -> (i64, ptr, ptr, ptr, ptr, ptr) total {
@@ -993,271 +1018,294 @@ b0(v0: ptr, v1: ptr, v2: i32, v3: ptr, v4: ptr, v5: i64, v6: i64):
     v13 = const 0
     v14 = const 0
     v15 = const 0
-    jump b1(v9, v3, v10, v11, v12, v13, v14, v15)
-b1(v16: Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v17: ptr, v18: i64, v19: i64, v20: i64, v21: i64, v22: i64, v23: i64):
-    switch v16 { Running => b2, Queued => b3, Sleeping => b4 }
-b2(v24: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    v27 = call std_ddriver_dstep__machine_d44(v0, v1, v24)
-    switch v27 { Done => b5, Wait => b6 }
-b3(v25: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    v66 = const 0
-    v67 = compare eq i64 v22, v66 : Dec
-    switch v67 { Yes => b15, No => b16 }
-b4(v26: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
-    v100 = const 0
-    v101 = compare eq i64 v22, v100 : Dec
-    switch v101 { Yes => b21, No => b22 }
+    v16 = const 0
+    jump b1(v9, v3, v10, v11, v12, v13, v14, v15, v16)
+b1(v17: Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v18: ptr, v19: i64, v20: i64, v21: i64, v22: i64, v23: i64, v24: i64, v25: i64):
+    switch v17 { Running => b2, Queued => b3, Sleeping => b4 }
+b2(v26: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v29 = call std_ddriver_dstep__machine_d44(v0, v1, v26)
+    switch v29 { Done => b5, Wait => b6 }
+b3(v27: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v69 = const 0
+    v70 = compare eq i64 v23, v69 : Dec
+    switch v70 { Yes => b15, No => b16 }
+b4(v28: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
+    v110 = const 0
+    v111 = compare eq i64 v23, v110 : Dec
+    switch v111 { Yes => b24, No => b25 }
 b5():
-    v31 = call std_devented_ddrain(v2, v17, v18, v4, v5, v6)
-    return v31
-b6(v28: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v29: i64, v30: Shielded):
-    v32 = const 1
-    v33 = make Stop.Go()
-    v34, v35, v36, v37, v38, v39 = call std_devented_dbegin(v2, v17, v28, v29, v30, v32, v33)
-    switch v35 { Answered => b7, Waiting => b8 }
-b7(v40: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    v42 = const 128
-    v43 = int and i64 v39, v42
-    v44 = const 0
-    v45 = compare eq i64 v43, v44 : Dec
-    switch v45 { Yes => b9, No => b10 }
-b8(v41: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
-    v64 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v41)
-    v65 = const 0
-    jump b14(v64, v34, v18, v38, v65, v39, v22, v23)
-b9():
-    v46 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v40)
-    v47 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v46)
-    jump b14(v47, v34, v18, v19, v20, v21, v22, v23)
-b10():
-    v48, v49, v50 = call std_devented_dqueued__of(v34)
-    v51 = const 0
-    v52 = compare eq i64 v22, v51 : Dec
-    switch v52 { Yes => b11, No => b12 }
-b11():
-    jump b13(v49)
-b12():
-    jump b13(v22)
-b13(v53: i64):
-    v54 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v40)
-    v55 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v54)
-    jump b14(v55, v48, v18, v19, v20, v21, v53, v23)
-b14(v56: Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v57: ptr, v58: i64, v59: i64, v60: i64, v61: i64, v62: i64, v63: i64):
-    jump b1(v56, v57, v58, v59, v60, v61, v62, v63)
-b15():
+    v33 = call std_devented_ddrain(v2, v18, v19, v4, v5, v6)
+    return v33
+b6(v30: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v31: i64, v32: Shielded):
+    v34 = const 1
+    v35 = make Stop.Go()
+    v36, v37, v38, v39, v40, v41 = call std_devented_dbegin(v2, v18, v30, v31, v32, v34, v35)
+    switch v37 { Answered => b7, Waiting => b8 }
+b7(v42: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v44 = const 128
+    v45 = int and i64 v41, v44
+    v46 = const 0
+    v47 = compare eq i64 v45, v46 : Dec
+    switch v47 { Yes => b9, No => b10 }
+b8(v43: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
+    v67 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v43)
     v68 = const 0
-    v69 = compare eq i64 v23, v68 : Dec
-    switch v69 { Yes => b17, No => b18 }
-b16():
-    v84, v85, v86 = call std_devented_dunqueue(v17)
-    v87 = const 256
-    v88 = compare ult i64 v85, v87 : Dec
-    switch v88 { Yes => b19, No => b20 }
-b17():
-    v70 = const 18446744073709551615
+    jump b14(v67, v36, v19, v40, v68, v41, v23, v24, v25)
+b9():
+    v48 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v42)
+    v49 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v48)
+    jump b14(v49, v36, v19, v20, v21, v22, v23, v24, v25)
+b10():
+    v50, v51, v52 = call std_devented_dqueued__of(v36)
+    v53 = const 0
+    v54 = compare eq i64 v23, v53 : Dec
+    switch v54 { Yes => b11, No => b12 }
+b11():
+    jump b13(v51)
+b12():
+    jump b13(v23)
+b13(v55: i64):
+    v56 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v42)
+    v57 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v56)
+    jump b14(v57, v50, v19, v20, v21, v22, v55, v24, v25)
+b14(v58: Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v59: ptr, v60: i64, v61: i64, v62: i64, v63: i64, v64: i64, v65: i64, v66: i64):
+    jump b1(v58, v59, v60, v61, v62, v63, v64, v65, v66)
+b15():
     v71 = const 0
-    v72 = const 0
-    v73, v74, v75 = call std_devented_dlook__out(v2, v17, v4, v5, v70, v71, v72, v18, v6)
-    v76 = int or i64 v20, v74
-    v77 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v25)
-    v78 = const 1
-    jump b14(v77, v73, v75, v19, v76, v21, v22, v78)
+    v72 = compare eq i64 v24, v71 : Dec
+    switch v72 { Yes => b17, No => b18 }
+b16():
+    v92, v93, v94 = call std_devented_dunqueue(v18)
+    v95 = const 256
+    v96 = compare ult i64 v93, v95 : Dec
+    switch v96 { Yes => b22, No => b23 }
+b17():
+    v73 = const 18446744073709551615
+    v74 = const 0
+    v75 = const 0
+    v76, v77, v78, v79 = call std_devented_dlook__out(v2, v18, v4, v5, v73, v74, v75, v25, v19, v6)
+    v80 = const 1
+    v81 = compare eq i64 v79, v80 : Dec
+    switch v81 { Yes => b19, No => b20 }
 b18():
-    v79, v80, v81 = call std_devented_dqueued__of(v17)
-    v82 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v25)
-    v83 = const 0
-    jump b14(v82, v79, v18, v19, v20, v21, v80, v83)
+    v87, v88, v89 = call std_devented_dqueued__of(v18)
+    v90 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v27)
+    v91 = const 0
+    jump b14(v90, v87, v19, v20, v21, v22, v88, v91, v25)
 b19():
-    v89, v90, v91 = call std_devented_dvisit(v2, v84, v85, v86, v18)
-    v92, v93 = call std_devented_dends__wake(v89, v90, v91, v21)
-    v94 = int or i64 v20, v93
-    v95 = const 1
-    v96 = int subnuw i64 v22, v95
-    v97 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v25)
-    jump b14(v97, v92, v18, v19, v94, v21, v96, v23)
+    v82 = const 0
+    jump b21(v82)
 b20():
-    v98 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v25)
-    v99 = const 0
-    jump b14(v98, v84, v18, v19, v20, v21, v99, v23)
-b21():
-    v102 = compare ult i64 v19, v18 : Dec
-    switch v102 { Yes => b23, No => b24 }
+    jump b21(v25)
+b21(v83: i64):
+    v84 = int or i64 v21, v77
+    v85 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v27)
+    v86 = const 1
+    jump b14(v85, v76, v78, v20, v84, v22, v23, v86, v83)
 b22():
-    v206, v207, v208 = call std_devented_dunqueue(v17)
-    v209 = const 256
-    v210 = compare ult i64 v207, v209 : Dec
-    switch v210 { Yes => b58, No => b59 }
-b23():
+    v97, v98, v99 = call std_devented_dvisit(v2, v92, v93, v94, v19)
+    v100, v101 = call std_devented_dends__wake(v97, v98, v99, v22)
+    v102 = int or i64 v21, v101
     v103 = const 1
-    jump b25(v103)
-b24():
-    v105 = compare eq i64 v19, v18 : Dec
-    switch v105 { Yes => b26, No => b27 }
-b25(v104: i64):
-    v108 = const 16
-    v109 = int and i64 v20, v108
-    v110 = int or i64 v104, v109
-    v111 = const 0
-    v112 = compare eq i64 v23, v111 : Dec
-    switch v112 { Yes => b28, No => b29 }
-b26():
+    v104 = int subnuw i64 v23, v103
+    v105 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v27)
     v106 = const 1
-    jump b25(v106)
+    v107 = int add i64 v25, v106
+    jump b14(v105, v100, v19, v20, v102, v22, v104, v24, v107)
+b23():
+    v108 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Queued(v27)
+    v109 = const 0
+    jump b14(v108, v92, v19, v20, v21, v22, v109, v24, v25)
+b24():
+    v112 = compare ult i64 v20, v19 : Dec
+    switch v112 { Yes => b26, No => b27 }
+b25():
+    v221, v222, v223 = call std_devented_dunqueue(v18)
+    v224 = const 256
+    v225 = compare ult i64 v222, v224 : Dec
+    switch v225 { Yes => b64, No => b65 }
+b26():
+    v113 = const 1
+    jump b28(v113)
 b27():
-    v107 = const 0
-    jump b25(v107)
-b28():
-    v113 = const 0
-    v114 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    store v114, v26
-    v115 = call std_devented_dtouch__bell(v114, v113, v6)
-    v116 = load v114 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    v117 = int or i64 v110, v115
-    v118 = const 0
-    v119 = compare eq i64 v117, v118 : Dec
-    switch v119 { Yes => b30, No => b31 }
+    v115 = compare eq i64 v20, v19 : Dec
+    switch v115 { Yes => b29, No => b30 }
+b28(v114: i64):
+    v118 = const 16
+    v119 = int and i64 v21, v118
+    v120 = int or i64 v114, v119
+    v121 = const 0
+    v122 = compare eq i64 v24, v121 : Dec
+    switch v122 { Yes => b31, No => b32 }
 b29():
-    v169, v170, v171 = call std_devented_dqueued__of(v17)
-    v172 = const 0
-    v173 = compare eq i64 v110, v172 : Dec
-    switch v173 { Yes => b50, No => b51 }
+    v116 = const 1
+    jump b28(v116)
 b30():
-    v120 = const 1
-    jump b32(v120)
+    v117 = const 0
+    jump b28(v117)
 b31():
-    v122 = const 0
-    jump b32(v122)
-b32(v121: i64):
-    v123 = const 1
-    v124 = compare eq i64 v121, v123 : Dec
-    switch v124 { Yes => b33, No => b34 }
+    v123 = const 0
+    v124 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    store v124, v28
+    v125 = call std_devented_dtouch__bell(v124, v123, v6)
+    v126 = load v124 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    v127 = int or i64 v120, v125
+    v128 = const 0
+    v129 = compare eq i64 v127, v128 : Dec
+    switch v129 { Yes => b33, No => b34 }
+b32():
+    v184, v185, v186 = call std_devented_dqueued__of(v18)
+    v187 = const 0
+    v188 = compare eq i64 v120, v187 : Dec
+    switch v188 { Yes => b56, No => b57 }
 b33():
-    v125 = const 1
-    v126 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    store v126, v116
-    v127 = call std_devented_dtouch__bell(v126, v125, v6)
-    v128 = load v126 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    jump b35(v128, v127)
+    v130 = const 1
+    jump b35(v130)
 b34():
-    v131 = const 0
-    jump b35(v116, v131)
-b35(v129: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v130: i64):
     v132 = const 0
-    v133 = compare eq i64 v130, v132 : Dec
-    switch v133 { Yes => b36, No => b37 }
+    jump b35(v132)
+b35(v131: i64):
+    v133 = const 1
+    v134 = compare eq i64 v131, v133 : Dec
+    switch v134 { Yes => b36, No => b37 }
 b36():
-    jump b38(v121)
+    v135 = const 1
+    v136 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    store v136, v126
+    v137 = call std_devented_dtouch__bell(v136, v135, v6)
+    v138 = load v136 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    jump b38(v138, v137)
 b37():
-    v135 = const 0
-    jump b38(v135)
-b38(v134: i64):
-    v136 = const 64
-    v137 = int and i64 v21, v136
-    v138 = const 0
-    v139 = compare eq i64 v137, v138 : Dec
-    switch v139 { Yes => b39, No => b40 }
-b39():
-    v140 = const 18446744073709551615
-    v141 = compare eq i64 v19, v140 : Dec
-    switch v141 { Yes => b41, No => b42 }
-b40():
-    v145 = const 1
-    jump b43(v145)
-b41():
+    v141 = const 0
+    jump b38(v126, v141)
+b38(v139: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v140: i64):
     v142 = const 0
-    jump b43(v142)
+    v143 = compare eq i64 v140, v142 : Dec
+    switch v143 { Yes => b39, No => b40 }
+b39():
+    jump b41(v131)
+b40():
+    v145 = const 0
+    jump b41(v145)
+b41(v144: i64):
+    v146 = const 64
+    v147 = int and i64 v22, v146
+    v148 = const 0
+    v149 = compare eq i64 v147, v148 : Dec
+    switch v149 { Yes => b42, No => b43 }
 b42():
-    v144 = const 1
-    jump b43(v144)
-b43(v143: i64):
-    v146, v147, v148 = call std_devented_dlook__out(v2, v17, v4, v5, v19, v134, v143, v18, v6)
-    v149 = const 1
-    v150 = compare eq i64 v121, v149 : Dec
-    switch v150 { Yes => b44, No => b45 }
+    v150 = const 18446744073709551615
+    v151 = compare eq i64 v20, v150 : Dec
+    switch v151 { Yes => b44, No => b45 }
+b43():
+    v155 = const 1
+    jump b46(v155)
 b44():
-    v151 = const 2
-    v152 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    store v152, v129
-    v153 = call std_devented_dtouch__bell(v152, v151, v6)
-    v154 = load v152 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
-    jump b46(v154, v153)
+    v152 = const 0
+    jump b46(v152)
 b45():
-    v157 = const 0
-    jump b46(v129, v157)
-b46(v155: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v156: i64):
-    v158 = int or i64 v115, v130
-    v159 = int or i64 v158, v156
-    v160 = const 0
-    v161 = compare eq i64 v159, v160 : Dec
+    v154 = const 1
+    jump b46(v154)
+b46(v153: i64):
+    v156, v157, v158, v159 = call std_devented_dlook__out(v2, v18, v4, v5, v20, v144, v153, v25, v19, v6)
+    v160 = const 1
+    v161 = compare eq i64 v131, v160 : Dec
     switch v161 { Yes => b47, No => b48 }
 b47():
-    v162 = const 0
-    jump b49(v162)
+    v162 = const 2
+    v163 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    store v163, v139
+    v164 = call std_devented_dtouch__bell(v163, v162, v6)
+    v165 = load v163 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded
+    jump b49(v165, v164)
 b48():
-    v164 = const 16
-    jump b49(v164)
-b49(v163: i64):
-    v165 = int or i64 v20, v147
-    v166 = int or i64 v165, v163
-    v167 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v155)
-    v168 = const 1
-    jump b14(v167, v146, v148, v19, v166, v21, v22, v168)
+    v168 = const 0
+    jump b49(v139, v168)
+b49(v166: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, v167: i64):
+    v169 = int or i64 v125, v140
+    v170 = int or i64 v169, v167
+    v171 = const 0
+    v172 = compare eq i64 v170, v171 : Dec
+    switch v172 { Yes => b50, No => b51 }
 b50():
-    v174 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v26)
-    v175 = const 0
-    jump b14(v174, v169, v18, v19, v20, v21, v170, v175)
+    v173 = const 0
+    jump b52(v173)
 b51():
-    v176 = const 15
-    v177 = int and i64 v20, v176
-    v178 = convert i64 to i32 v177
-    v179 = const 1
-    v180 = compare eq i64 v104, v179 : Dec
-    switch v180 { Yes => b52, No => b53 }
-b52():
-    v181 = make Stopped_Error_i32.TimedOut()
-    v182 = call std_devented_dgive__up(v26, v181, v7)
-    switch v182 { Answered => b54, Waiting => b55 }
+    v175 = const 16
+    jump b52(v175)
+b52(v174: i64):
+    v176 = const 1
+    v177 = compare eq i64 v159, v176 : Dec
+    switch v177 { Yes => b53, No => b54 }
 b53():
-    v194 = call std_devented_dretry(v26, v178, v18, v7)
-    switch v194 { Answered => b56, Waiting => b57 }
-b54(v183: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    v185 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v183)
-    v186 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v185)
-    v187 = const 18446744073709551615
-    v188 = const 0
-    v189 = const 0
+    v178 = const 0
+    jump b55(v178)
+b54():
+    jump b55(v25)
+b55(v179: i64):
+    v180 = int or i64 v21, v157
+    v181 = int or i64 v180, v174
+    v182 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v166)
+    v183 = const 1
+    jump b14(v182, v156, v158, v20, v181, v22, v23, v183, v179)
+b56():
+    v189 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v28)
     v190 = const 0
-    jump b14(v186, v169, v18, v187, v188, v189, v170, v190)
-b55(v184: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
-    v191 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v184)
-    v192 = const 0
-    v193 = const 0
-    jump b14(v191, v169, v18, v19, v192, v21, v170, v193)
-b56(v195: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    v197 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v195)
-    v198 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v197)
-    v199 = const 18446744073709551615
-    v200 = const 0
-    v201 = const 0
-    v202 = const 0
-    jump b14(v198, v169, v18, v199, v200, v201, v170, v202)
-b57(v196: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
-    v203 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v196)
+    jump b14(v189, v184, v19, v20, v21, v22, v185, v190, v25)
+b57():
+    v191 = const 15
+    v192 = int and i64 v21, v191
+    v193 = convert i64 to i32 v192
+    v194 = const 1
+    v195 = compare eq i64 v114, v194 : Dec
+    switch v195 { Yes => b58, No => b59 }
+b58():
+    v196 = make Stopped_Error_i32.TimedOut()
+    v197 = call std_devented_dgive__up(v28, v196, v7)
+    switch v197 { Answered => b60, Waiting => b61 }
+b59():
+    v209 = call std_devented_dretry(v28, v193, v19, v7)
+    switch v209 { Answered => b62, Waiting => b63 }
+b60(v198: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v200 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v198)
+    v201 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v200)
+    v202 = const 18446744073709551615
+    v203 = const 0
     v204 = const 0
     v205 = const 0
-    jump b14(v203, v169, v18, v19, v204, v21, v170, v205)
-b58():
-    v211, v212, v213 = call std_devented_dvisit(v2, v206, v207, v208, v18)
-    v214, v215 = call std_devented_dends__wake(v211, v212, v213, v21)
-    v216 = int or i64 v20, v215
-    v217 = const 1
-    v218 = int subnuw i64 v22, v217
-    v219 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v26)
-    jump b14(v219, v214, v18, v19, v216, v21, v218, v23)
-b59():
-    v220 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v26)
-    v221 = const 0
-    jump b14(v220, v206, v18, v19, v20, v21, v221, v23)
+    jump b14(v201, v184, v19, v202, v203, v204, v185, v205, v25)
+b61(v199: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
+    v206 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v199)
+    v207 = const 0
+    v208 = const 0
+    jump b14(v206, v184, v19, v20, v207, v22, v185, v208, v25)
+b62(v210: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    v212 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v210)
+    v213 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Running(v212)
+    v214 = const 18446744073709551615
+    v215 = const 0
+    v216 = const 0
+    v217 = const 0
+    jump b14(v213, v184, v19, v214, v215, v216, v185, v217, v25)
+b63(v211: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded):
+    v218 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v211)
+    v219 = const 0
+    v220 = const 0
+    jump b14(v218, v184, v19, v20, v219, v22, v185, v220, v25)
+b64():
+    v226, v227, v228 = call std_devented_dvisit(v2, v221, v222, v223, v19)
+    v229, v230 = call std_devented_dends__wake(v226, v227, v228, v22)
+    v231 = int or i64 v21, v230
+    v232 = const 1
+    v233 = int subnuw i64 v23, v232
+    v234 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v28)
+    v235 = const 1
+    v236 = int add i64 v25, v235
+    jump b14(v234, v229, v19, v20, v231, v22, v233, v24, v236)
+b65():
+    v237 = make Rooted_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded.Sleeping(v28)
+    v238 = const 0
+    jump b14(v237, v221, v19, v20, v21, v22, v238, v24, v25)
 }
 
 function std_devented_dfree__tables(v0: ptr nonnull, v1: ptr nonnull, v2: ptr nonnull, v3: ptr nonnull, v4: ptr nonnull, v5: ptr nonnull) -> () total {
@@ -1388,42 +1436,54 @@ b0(v0: ptr, v1: ptr, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Resul
 function std_devented_ddrain(v0: i32, v1: ptr nonnull, v2: i64, v3: ptr nonnull, v4: i64, v5: i64) -> (ptr nonnull) {
 b0(v0: i32, v1: ptr, v2: i64, v3: ptr, v4: i64, v5: i64):
     v6 = const 0
-    jump b1(v1, v2, v6)
-b1(v7: ptr, v8: i64, v9: i64):
-    v10 = const 0
-    v11 = compare eq i64 v9, v10 : Dec
-    switch v11 { Yes => b2, No => b3 }
+    v7 = const 0
+    jump b1(v1, v2, v6, v7)
+b1(v8: ptr, v9: i64, v10: i64, v11: i64):
+    v12 = const 0
+    v13 = compare eq i64 v10, v12 : Dec
+    switch v13 { Yes => b2, No => b3 }
 b2():
-    v12, v13 = call std_devented_dlive__tasks(v7)
-    v14 = const 0
-    v15 = compare eq i64 v13, v14 : Dec
-    switch v15 { Yes => b4, No => b5 }
+    v14, v15 = call std_devented_dlive__tasks(v8)
+    v16 = const 0
+    v17 = compare eq i64 v15, v16 : Dec
+    switch v17 { Yes => b4, No => b5 }
 b3():
-    v25, v26, v27 = call std_devented_dunqueue(v7)
-    v28 = const 256
-    v29 = compare ult i64 v26, v28 : Dec
-    switch v29 { Yes => b6, No => b7 }
+    v32, v33, v34 = call std_devented_dunqueue(v8)
+    v35 = const 256
+    v36 = compare ult i64 v33, v35 : Dec
+    switch v36 { Yes => b9, No => b10 }
 b4():
-    return v12
+    return v14
 b5():
-    v16 = const 18446744073709551615
-    v17 = const 1
-    v18 = const 0
-    v19, v20, v21 = call std_devented_dlook__out(v0, v12, v3, v4, v16, v17, v18, v8, v5)
-    v22, v23, v24 = call std_devented_dqueued__of(v19)
-    jump b8(v22, v21, v23)
+    v18 = const 18446744073709551615
+    v19 = const 1
+    v20 = const 0
+    v21, v22, v23, v24 = call std_devented_dlook__out(v0, v14, v3, v4, v18, v19, v20, v11, v9, v5)
+    v25, v26, v27 = call std_devented_dqueued__of(v21)
+    v28 = const 1
+    v29 = compare eq i64 v24, v28 : Dec
+    switch v29 { Yes => b6, No => b7 }
 b6():
-    v30, v31, v32 = call std_devented_dvisit(v0, v25, v26, v27, v8)
-    v33 = const 0
-    v34, v35 = call std_devented_dends__wake(v30, v31, v32, v33)
-    v36 = const 1
-    v37 = int subnuw i64 v9, v36
-    jump b8(v34, v8, v37)
+    v30 = const 0
+    jump b8(v30)
 b7():
-    v41 = const 0
-    jump b8(v25, v8, v41)
-b8(v38: ptr, v39: i64, v40: i64):
-    jump b1(v38, v39, v40)
+    jump b8(v11)
+b8(v31: i64):
+    jump b11(v25, v23, v26, v31)
+b9():
+    v37, v38, v39 = call std_devented_dvisit(v0, v32, v33, v34, v9)
+    v40 = const 0
+    v41, v42 = call std_devented_dends__wake(v37, v38, v39, v40)
+    v43 = const 1
+    v44 = int subnuw i64 v10, v43
+    v45 = const 1
+    v46 = int add i64 v11, v45
+    jump b11(v41, v9, v44, v46)
+b10():
+    v51 = const 0
+    jump b11(v32, v9, v51, v11)
+b11(v47: ptr, v48: i64, v49: i64, v50: i64):
+    jump b1(v47, v48, v49, v50)
 }
 
 function std_devented_dbegin(v0: i32, v1: ptr nonnull, v2: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v3: i64, v4: Shielded, v5: i64, v6: Stop) -> (ptr, Tried_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded, i64, Shielded, i64, i64) {
@@ -1530,51 +1590,63 @@ b5(v22: i64):
     return v0, v4, v22
 }
 
-function std_devented_dlook__out(v0: i32, v1: ptr nonnull, v2: ptr nonnull, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64, v8: i64) -> (ptr, i64, i64) {
-b0(v0: i32, v1: ptr, v2: ptr, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64, v8: i64):
-    v9 = const 0
-    v10, v11 = call std_devented_dtouch__bells(v1, v9, v8)
-    v12, v13, v14 = call std_devented_dqueued__of(v10)
-    v15 = const 0
-    v16 = compare eq i64 v13, v15 : Dec
-    switch v16 { Yes => b1, No => b2 }
+function std_devented_dlook__out(v0: i32, v1: ptr nonnull, v2: ptr nonnull, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64, v8: i64, v9: i64) -> (ptr, i64, i64, i64) {
+b0(v0: i32, v1: ptr, v2: ptr, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64, v8: i64, v9: i64):
+    v10 = const 0
+    v11, v12 = call std_devented_dtouch__bells(v1, v10, v9)
+    v13, v14, v15 = call std_devented_dqueued__of(v11)
+    v16 = const 0
+    v17 = compare eq i64 v14, v16 : Dec
+    switch v17 { Yes => b1, No => b2 }
 b1():
     jump b3(v5)
 b2():
-    v18 = const 0
-    jump b3(v18)
-b3(v17: i64):
-    v19 = const 1
-    v20 = compare eq i64 v17, v19 : Dec
-    switch v20 { Yes => b4, No => b5 }
+    v19 = const 0
+    jump b3(v19)
+b3(v18: i64):
+    v20 = const 1
+    v21 = compare eq i64 v18, v20 : Dec
+    switch v21 { Yes => b4, No => b5 }
 b4():
-    v21 = const 1
-    v22, v23 = call std_devented_dtouch__bells(v12, v21, v8)
-    v24 = const 0
-    v25 = compare eq i64 v23, v24 : Dec
-    switch v25 { Yes => b6, No => b7 }
+    v22 = const 1
+    v23, v24 = call std_devented_dtouch__bells(v13, v22, v9)
+    v25 = const 0
+    v26 = compare eq i64 v24, v25 : Dec
+    switch v26 { Yes => b6, No => b7 }
 b5():
-    v34 = int or i64 v14, v6
-    v35 = const 0
-    v36 = compare eq i64 v34, v35 : Dec
-    switch v36 { Yes => b9, No => b10 }
+    v36 = const 61
+    v37 = compare ult i64 v7, v36 : Dec
+    switch v37 { Yes => b9, No => b10 }
 b6():
     jump b8(v4)
 b7():
-    v27 = const 0
-    jump b8(v27)
-b8(v26: i64):
-    v28, v29, v30 = call std_devented_dturn(v0, v22, v2, v3, v26)
-    v31 = const 2
-    v32, v33 = call std_devented_dtouch__bells(v28, v31, v8)
-    return v32, v29, v30
+    v28 = const 0
+    jump b8(v28)
+b8(v27: i64):
+    v29, v30, v31 = call std_devented_dturn(v0, v23, v2, v3, v27)
+    v32 = const 2
+    v33, v34 = call std_devented_dtouch__bells(v29, v32, v9)
+    v35 = const 1
+    return v33, v30, v31, v35
 b9():
-    v37 = const 0
-    return v12, v37, v7
-b10():
     v38 = const 0
-    v39, v40, v41 = call std_devented_dturn(v0, v12, v2, v3, v38)
-    return v39, v40, v41
+    jump b11(v38)
+b10():
+    v40 = int or i64 v15, v6
+    jump b11(v40)
+b11(v39: i64):
+    v41 = const 0
+    v42 = compare eq i64 v39, v41 : Dec
+    switch v42 { Yes => b12, No => b13 }
+b12():
+    v43 = const 0
+    v44 = const 0
+    return v13, v43, v8, v44
+b13():
+    v45 = const 0
+    v46, v47, v48 = call std_devented_dturn(v0, v13, v2, v3, v45)
+    v49 = const 1
+    return v46, v47, v48, v49
 }
 
 function std_devented_dunqueue(v0: ptr nonnull) -> (ptr, i64, i64) total {
@@ -5205,63 +5277,79 @@ b8():
     v41 = const 2
     v42 = const 0
     v43 = call std_ddriver_dmeet_d150(v40, v41, v42)
-    v44 = code main_decho_x23_start
-    v45 = code main_decho_x23_step
-    v46 = call std_ddriver_dunjoined(v44, v45, v0, v30)
-    return v46
+    v44 = fieldaddr v32, TaskCell, 0
+    v45 = fieldaddr v44, Header, 0
+    v46 = call std_dbytes_dbytes__of_d109(v45)
+    v47 = call std_dbytes_dvalue__at_d108(v46)
+    v48 = load v47 : Option_ptr
+    switch v48 { None => b11, Some => b12 }
 b9():
-    v47 = fieldaddr v32, TaskCell, 0
-    v48 = fieldaddr v47, Header, 0
-    v49 = call std_dbytes_dbytes__of_d109(v48)
-    v50 = call std_dbytes_dvalue__at_d108(v49)
-    v51 = load v50 : Option_ptr
-    switch v51 { None => b11, Some => b12 }
+    v58 = fieldaddr v32, TaskCell, 0
+    v59 = fieldaddr v58, Header, 0
+    v60 = call std_dbytes_dbytes__of_d109(v59)
+    v61 = call std_dbytes_dvalue__at_d108(v60)
+    v62 = load v61 : Option_ptr
+    switch v62 { None => b13, Some => b14 }
 b10(v38: i64):
-    v86 = code main_decho_x23_start
-    v87 = code main_decho_x23_step
-    v88 = call std_ddriver_dunjoined(v86, v87, v0, v30)
-    return v88
+    v97 = code main_decho_x23_start
+    v98 = code main_decho_x23_step
+    v99 = call std_ddriver_dunjoined(v97, v98, v0, v30)
+    return v99
 b11():
-    v53 = make Option_ptr.None()
-    store v50, v53
-    v54 = fieldaddr v32, TaskCell, 0
-    call std_ddriver_dunlaid(v54)
+    v50 = make Option_ptr.None()
+    store v47, v50
+    v51 = code main_decho_x23_start
+    v52 = code main_decho_x23_step
+    v53 = call std_ddriver_dunjoined(v51, v52, v0, v30)
+    return v53
+b12(v49: ptr):
+    v54 = make Option_ptr.Some(v49)
+    store v47, v54
     v55 = fieldaddr v32, TaskCell, 0
-    v56 = fieldaddr v55, Header, 2
-    v57 = fieldaddr v32, TaskCell, 0
-    v58 = fieldaddr v57, Header, 2
-    v59 = fieldaddr v32, TaskCell, 0
-    v60 = call std_ddriver_drun__slot(v59)
-    v61 = fieldaddr v59, Header, 1
-    v62 = call std_dbytes_dbytes__of_d109(v61)
-    v63 = fieldaddr v59, Header, 1
-    v64 = fieldaddr v59, Header, 1
-    v65 = fieldaddr v59, Header, 1
-    v66 = fieldaddr v59, Header, 1
-    v67 = call std_ddriver_dseat__bit(v30)
-    v68 = unary not i64 v67
-    v69 = fieldaddr v0, GroupCell, 0
-    v70 = fieldaddr v69, GroupHead, 1
-    v71 = atomicand seqcell v70, v68
-    v72 = const 1
-    v73 = int addnuw i64 v30, v72
-    v74 = convert i64 to i32 v73
-    v75 = fieldaddr v0, GroupCell, 0
-    v76 = fieldaddr v75, GroupHead, 3
-    store v76, v74
-    v77 = fieldaddr v0, GroupCell, 0
-    v78 = fieldaddr v77, GroupHead, 1
-    v79 = fieldaddr v0, GroupCell, 0
-    v80 = fieldaddr v79, GroupHead, 0
-    v81 = make Next_i64_ptr_i64_ptr_ptr_i64.Answered(v30, v32)
-    return v81
-b12(v52: ptr):
-    v82 = make Option_ptr.Some(v52)
-    store v50, v82
-    v83 = fieldaddr v32, TaskCell, 0
-    v84 = const 0
-    v85 = make Next_i64_ptr_i64_ptr_ptr_i64.Threaded(v30, v32, v83, v84)
-    return v85
+    v56 = const 0
+    v57 = make Next_i64_ptr_i64_ptr_ptr_i64.Threaded(v30, v32, v55, v56)
+    return v57
+b13():
+    v64 = make Option_ptr.None()
+    store v61, v64
+    v65 = fieldaddr v32, TaskCell, 0
+    call std_ddriver_dunlaid(v65)
+    v66 = fieldaddr v32, TaskCell, 0
+    v67 = fieldaddr v66, Header, 2
+    v68 = fieldaddr v32, TaskCell, 0
+    v69 = fieldaddr v68, Header, 2
+    v70 = fieldaddr v32, TaskCell, 0
+    v71 = call std_ddriver_drun__slot(v70)
+    v72 = fieldaddr v70, Header, 1
+    v73 = call std_dbytes_dbytes__of_d109(v72)
+    v74 = fieldaddr v70, Header, 1
+    v75 = fieldaddr v70, Header, 1
+    v76 = fieldaddr v70, Header, 1
+    v77 = fieldaddr v70, Header, 1
+    v78 = call std_ddriver_dseat__bit(v30)
+    v79 = unary not i64 v78
+    v80 = fieldaddr v0, GroupCell, 0
+    v81 = fieldaddr v80, GroupHead, 1
+    v82 = atomicand seqcell v81, v79
+    v83 = const 1
+    v84 = int addnuw i64 v30, v83
+    v85 = convert i64 to i32 v84
+    v86 = fieldaddr v0, GroupCell, 0
+    v87 = fieldaddr v86, GroupHead, 3
+    store v87, v85
+    v88 = fieldaddr v0, GroupCell, 0
+    v89 = fieldaddr v88, GroupHead, 1
+    v90 = fieldaddr v0, GroupCell, 0
+    v91 = fieldaddr v90, GroupHead, 0
+    v92 = make Next_i64_ptr_i64_ptr_ptr_i64.Answered(v30, v32)
+    return v92
+b14(v63: ptr):
+    v93 = make Option_ptr.Some(v63)
+    store v61, v93
+    v94 = fieldaddr v32, TaskCell, 0
+    v95 = const 0
+    v96 = make Next_i64_ptr_i64_ptr_ptr_i64.Threaded(v30, v32, v94, v95)
+    return v96
 }
 
 function std_ddriver_drelease_d118(v0: ptr nonnull, v1: i64, v2: ptr nonnull) -> () total {
@@ -5761,37 +5849,59 @@ b0(v0: ptr, v1: ptr, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Resul
 b1(v4: ptr, v5: i64, v6: Shielded):
     switch v2 { Start => b3, Replied => b4 }
 b2():
-    switch v2 { Start => b7, Replied => b8 }
+    switch v2 { Start => b11, Replied => b12 }
 b3():
     v8 = fieldaddr v4, GroupCell, 0
     v9 = code main_decho_x23_start
     v10 = code main_decho_x23_step
-    v11 = call std_ddriver_dended__mask(v9, v10, v8)
-    v12 = const 0
-    v13 = compare eq i64 v11, v12 : Dec
-    switch v13 { Yes => b5, No => b6 }
+    v11, v12 = call std_ddriver_dended__mask(v9, v10, v8)
+    v13 = const 0
+    v14 = compare eq i64 v11, v13 : Dec
+    switch v14 { Yes => b5, No => b6 }
 b4(v7: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
     unreachable
 b5():
-    v14 = fieldaddr v4, GroupCell, 0
-    v15, v16, v17 = call std_ddriver_dwait__next(v14, v5, v6)
-    v18 = make join__next_x23_Frame_ptr_i64_Shielded.Await1()
-    store v0, v18
-    v19 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v15, v16, v17)
-    return v19
+    v15 = const 0
+    v16 = compare eq i64 v12, v15 : Dec
+    switch v16 { Yes => b7, No => b8 }
 b6():
-    v20 = make Result_Stopped_Error_i32.Ok()
-    store v1, v20
-    v21 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v21
+    v33 = make Result_Stopped_Error_i32.Ok()
+    store v1, v33
+    v34 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v34
 b7():
+    v17 = make Result_Stopped_Error_i32.Ok()
+    store v1, v17
+    v18 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v18
+b8():
+    v19 = fieldaddr v4, GroupCell, 0
+    v20 = code main_decho_x23_start
+    v21 = code main_decho_x23_step
+    v22 = call std_ddriver_darmed__mask(v20, v21, v19)
+    v23 = const 0
+    v24 = compare eq i64 v22, v23 : Dec
+    switch v24 { Yes => b9, No => b10 }
+b9():
+    v25 = fieldaddr v4, GroupCell, 0
+    v26, v27, v28 = call std_ddriver_dwait__next(v25, v5, v6)
+    v29 = make join__next_x23_Frame_ptr_i64_Shielded.Await1()
+    store v0, v29
+    v30 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Wait(v26, v27, v28)
+    return v30
+b10():
+    v31 = make Result_Stopped_Error_i32.Ok()
+    store v1, v31
+    v32 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v32
+b11():
     unreachable
-b8(v22: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    switch v22 { JoinNext => b9 }
-b9(v23: Result_Stopped_Error_i32):
-    store v1, v23
-    v24 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v24
+b12(v35: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
+    switch v35 { JoinNext => b13 }
+b13(v36: Result_Stopped_Error_i32):
+    store v1, v36
+    v37 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v37
 }
 
 function std_ddriver_dmeet_d150(v0: ptr nonnull, v1: i64, v2: i64) -> (Met_i64) total {
@@ -5842,7 +5952,7 @@ function std_ddriver_drun__slot(v0: ptr nonnull) -> (ptr nonnull) total {
 b0(v0: ptr):
     v1 = fieldaddr v0, Header, 1
     v2 = call std_dbytes_dbytes__of_d109(v1)
-    v3 = call std_dbytes_dvalue__at_d164(v2)
+    v3 = call std_dbytes_dvalue__at_d165(v2)
     return v3
 }
 
@@ -5854,13 +5964,13 @@ b0(v0: i64, v1: ptr):
 
 function std_ddriver_dmake__member__run_d155() -> (code) {
 b0():
-    v0 = code std_ddriver_drun__member_d165
+    v0 = code std_ddriver_drun__member_d166
     return v0
 }
 
 function std_ddriver_dmake__member__step_d156() -> (code) total {
 b0():
-    v0 = code std_ddriver_dstep__member_d166
+    v0 = code std_ddriver_dstep__member_d167
     return v0
 }
 
@@ -5946,14 +6056,37 @@ b8(v18: i32):
     return v5, v28
 }
 
-function std_ddriver_dended__mask(v0: code, v1: code, v2: ptr nonnull) -> (i64) total {
+function std_ddriver_dended__mask(v0: code, v1: code, v2: ptr nonnull) -> (i64, i64) total {
 b0(v0: code, v1: code, v2: ptr):
     v3 = fieldaddr v2, GroupHead, 2
     v4 = load v3 : i64
     v5 = fieldaddr v2, GroupHead, 1
     v6 = atomicload seqcell v5
     v7 = int and i64 v6, v4
-    return v7
+    return v7, v4
+}
+
+function std_ddriver_darmed__mask(v0: code, v1: code, v2: ptr nonnull) -> (i64) total {
+b0(v0: code, v1: code, v2: ptr):
+    v3 = fieldaddr v2, GroupHead, 2
+    v4 = load v3 : i64
+    v5 = fieldaddr v2, GroupHead, 0
+    v6 = atomicload seqcell v5
+    v7 = const 1
+    v8 = compare eq i64 v6, v7 : Dec
+    switch v8 { Yes => b1, No => b2 }
+b1():
+    jump b3()
+b2():
+    v9 = fieldaddr v2, GroupHead, 0
+    v10 = const 1
+    atomicstore seqcell v9, v10
+    jump b3()
+b3():
+    v11 = fieldaddr v2, GroupHead, 1
+    v12 = atomicload seqcell v11
+    v13 = int and i64 v12, v4
+    return v13
 }
 
 function std_ddriver_dwait__next(v0: ptr nonnull, v1: i64, v2: Shielded) -> (Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, i64, Shielded) total {
@@ -5962,33 +6095,33 @@ b0(v0: ptr, v1: i64, v2: Shielded):
     return v3, v1, v2
 }
 
-function std_dbytes_dvalue__at_d164(v0: ptr nonnull) -> (ptr nonnull) total {
+function std_dbytes_dvalue__at_d165(v0: ptr nonnull) -> (ptr nonnull) total {
 b0(v0: ptr):
     return v0
 }
 
-function std_ddriver_drun__member_d165(v0: ptr nonnull, v1: Spawning, v2: ptr nonnull) -> () {
+function std_ddriver_drun__member_d166(v0: ptr nonnull, v1: Spawning, v2: ptr nonnull) -> () {
 b0(v0: ptr, v1: Spawning, v2: ptr):
     v3 = fieldaddr v0, TaskCell, 3
     v4 = fieldaddr v0, TaskCell, 2
     v5 = make Option_ptr.Some(v2)
-    call std_ddriver_ddrive_d171(v3, v4, v1, v5)
-    call std_ddriver_dmember__end_d172(v0)
+    call std_ddriver_ddrive_d172(v3, v4, v1, v5)
+    call std_ddriver_dmember__end_d173(v0, v1)
     return
 }
 
-function std_ddriver_dstep__member_d166(v0: ptr nonnull, v1: Woken) -> (Stepped_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_ptr) total {
+function std_ddriver_dstep__member_d167(v0: ptr nonnull, v1: Woken) -> (Stepped_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_ptr) {
 b0(v0: ptr, v1: Woken):
     switch v1 { First => b1, Again => b2 }
 b1():
     v2 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
-    v3 = call std_ddriver_dmember__stepped__from_d173(v0, v2)
+    v3 = call std_ddriver_dmember__stepped__from_d174(v0, v2)
     return v3
 b2():
     v4 = fieldaddr v0, TaskCell, 1
     v5 = load v4 : Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32
     v6 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Replied(v5)
-    v7 = call std_ddriver_dmember__stepped__from_d173(v0, v6)
+    v7 = call std_ddriver_dmember__stepped__from_d174(v0, v6)
     return v7
 }
 
@@ -6244,12 +6377,12 @@ b2():
     return v2
 }
 
-function std_ddriver_ddrive_d171(v0: ptr nonnull, v1: ptr nonnull, v2: Spawning, v3: Option_ptr) -> () {
+function std_ddriver_ddrive_d172(v0: ptr nonnull, v1: ptr nonnull, v2: Spawning, v3: Option_ptr) -> () {
 b0(v0: ptr, v1: ptr, v2: Spawning, v3: Option_ptr):
     v4 = make Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Start()
     jump b1(v4)
 b1(v5: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
-    v6 = call std_ddriver_dstep__machine_d175(v0, v1, v5)
+    v6 = call std_ddriver_dstep__machine_d176(v0, v1, v5)
     switch v6 { Done => b2, Wait => b3 }
 b2():
     return
@@ -6259,58 +6392,83 @@ b3(v7: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code
     jump b1(v11)
 }
 
-function std_ddriver_dmember__end_d172(v0: ptr nonnull) -> () total {
-b0(v0: ptr):
-    v1 = fieldaddr v0, TaskCell, 0
-    v2 = call std_ddriver_drun__slot(v1)
-    v3 = load v2 : ptr
-    v4 = const 96
-    v5 = const 32
-    v6 = address v0
-    v7 = address v3
-    v8 = int sub i64 v6, v7
-    v9 = int sub i64 v8, v5
-    v10 = checked div i64 v9, v4 : u64_checked
-    switch v10 { value => b1, overflow => b2 }
-b1(v11: i64):
-    v13 = make Result_i64.Ok(v11)
-    jump b3(v13)
-b2():
-    v14 = make Result_i64.Error()
+function std_ddriver_dmember__end_d173(v0: ptr nonnull, v1: Spawning) -> () {
+b0(v0: ptr, v1: Spawning):
+    v2 = fieldaddr v0, TaskCell, 0
+    v3 = call std_ddriver_drun__slot(v2)
+    v4 = load v3 : ptr
+    v5 = const 96
+    v6 = const 32
+    v7 = address v0
+    v8 = address v4
+    v9 = int sub i64 v7, v8
+    v10 = int sub i64 v9, v6
+    v11 = checked div i64 v10, v5 : u64_checked
+    switch v11 { value => b1, overflow => b2 }
+b1(v12: i64):
+    v14 = make Result_i64.Ok(v12)
     jump b3(v14)
-b3(v12: Result_i64):
-    switch v12 { Ok => b4, Error => b5 }
-b4(v15: i64):
-    jump b6(v15)
+b2():
+    v15 = make Result_i64.Error()
+    jump b3(v15)
+b3(v13: Result_i64):
+    switch v13 { Ok => b4, Error => b5 }
+b4(v16: i64):
+    jump b6(v16)
 b5():
-    v17 = const 0
-    jump b6(v17)
-b6(v16: i64):
-    v18 = const 64
-    v19 = int urem i64 v16, v18
-    v20 = const 1
-    v21 = int shl i64 v20, v19
-    v22 = fieldaddr v3, GroupHead, 1
-    v23 = atomicor seqcell v22, v21
-    v24 = fieldaddr v3, GroupHead, 0
-    v25 = atomicload seqcell v24
+    v18 = const 0
+    jump b6(v18)
+b6(v17: i64):
+    v19 = const 64
+    v20 = int urem i64 v17, v19
+    v21 = const 1
+    v22 = int shl i64 v21, v20
+    v23 = fieldaddr v4, GroupHead, 1
+    v24 = atomicor seqcell v23, v22
+    v25 = fieldaddr v4, GroupHead, 0
+    v26 = atomicload seqcell v25
+    switch v1 { Here => b7, Apart => b8 }
+b7():
+    jump b9()
+b8():
+    v27 = const 1
+    v28 = compare eq i64 v26, v27 : Dec
+    switch v28 { Yes => b10, No => b11 }
+b9():
     return
+b10():
+    v29 = fieldaddr v4, GroupHead, 0
+    v30 = const 1
+    v31 = const 0
+    v32, v33 = atomicexchange seqcell seqcell v29, v30, v31 : Dec
+    switch v33 { Yes => b12, No => b13 }
+b11():
+    jump b9()
+b12():
+    v34 = fieldaddr v4, GroupHead, 0
+    call std_ddriver_dwake__group(v34)
+    jump b14()
+b13():
+    jump b14()
+b14():
+    jump b9()
 }
 
-function std_ddriver_dmember__stepped__from_d173(v0: ptr nonnull, v1: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Stepped_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_ptr) total {
+function std_ddriver_dmember__stepped__from_d174(v0: ptr nonnull, v1: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Stepped_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_ptr) {
 b0(v0: ptr, v1: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
     v2 = fieldaddr v0, TaskCell, 3
     v3 = fieldaddr v0, TaskCell, 2
-    v4 = call std_ddriver_dstep__machine_d175(v2, v3, v1)
+    v4 = call std_ddriver_dstep__machine_d176(v2, v3, v1)
     switch v4 { Done => b1, Wait => b2 }
 b1():
-    call std_ddriver_dmember__end_d172(v0)
-    v8 = make Stepped_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_ptr.Ended()
-    return v8
+    v8 = make Spawning.Here()
+    call std_ddriver_dmember__end_d173(v0, v8)
+    v9 = make Stepped_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_ptr.Ended()
+    return v9
 b2(v5: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v6: i64, v7: Shielded):
-    v9 = fieldaddr v0, TaskCell, 1
-    v10 = make Stepped_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_ptr.Asked(v5, v6, v7, v9)
-    return v10
+    v10 = fieldaddr v0, TaskCell, 1
+    v11 = make Stepped_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_ptr.Asked(v5, v6, v7, v10)
+    return v11
 }
 
 function std_dpoller_dreceipt__status(v0: i64, v1: i16, v2: i16, v3: i32, v4: i64, v5: i64, v6: i16) -> (i32) total {
@@ -6319,7 +6477,7 @@ b0(v0: i64, v1: i16, v2: i16, v3: i32, v4: i64, v5: i64, v6: i16):
     return v7
 }
 
-function std_ddriver_dstep__machine_d175(v0: ptr nonnull, v1: ptr nonnull, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
+function std_ddriver_dstep__machine_d176(v0: ptr nonnull, v1: ptr nonnull, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded) total {
 b0(v0: ptr, v1: ptr, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32):
     v3 = call main_decho_x23_step(v0, v1, v2)
     return v3
@@ -6360,8 +6518,8 @@ b11(v25: ptr, v26: i64):
 b12(v27: ptr):
     switch v5 { Go => b118, Halt => b119 }
 b13(v28: ptr):
-    v170 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.CancelAll()
-    return v170
+    v162 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.CancelAll()
+    return v162
 b14():
     v29 = make Interest.Readable()
     v30 = call std_ddriver_dwait__ready(v6, v29, v1)
@@ -6460,7 +6618,7 @@ b52(v42: i32):
     jump b23()
 b53():
     v46 = call std_dsystem_dwrite__bytes(v9, v10, v11)
-    v47 = call std_ddriver_dfailed_d180(v46)
+    v47 = call std_ddriver_dfailed_d182(v46)
     v48 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Write(v47)
     return v48
 b54(v45: Stopped_Error_i32):
@@ -6550,7 +6708,7 @@ b89(v64: i32):
     jump b60()
 b90():
     v68 = call std_dsystem_daccept__connection_d73(v12)
-    v69 = call std_ddriver_dfailed_d181(v68)
+    v69 = call std_ddriver_dfailed_d183(v68)
     v70 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Accept(v69)
     return v70
 b91(v67: Stopped_Error_i32):
@@ -6652,7 +6810,7 @@ b112():
     return v134
 b113():
     v135 = code std_ddriver_dwork
-    v136 = call std_dthreads_dstart_d183(v19, v20, v22, v135)
+    v136 = call std_dthreads_dstart_d185(v19, v20, v22, v135)
     switch v136 { Started => b114, Done => b115 }
 b114(v137: ptr):
     v138 = make Option_ptr.Some(v137)
@@ -6666,7 +6824,7 @@ b115():
     v142 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Spawn(v141)
     return v142
 b116():
-    v143 = call std_ddriver_djoin__thread_d185(v23, v1)
+    v143 = call std_ddriver_djoin__thread_d187(v23, v1)
     v144 = slot Result_Stopped_Error_i32
     store v144, v143
     call std_ddriver_djoining(v1, v2, v144)
@@ -6685,30 +6843,28 @@ b117():
 b118():
     switch v3 { Here => b120, Apart => b121 }
 b119():
-    v167 = make Stopped_Error_i32.Cancelled()
-    v168 = make Result_Stopped_Error_i32.Error(v167)
-    v169 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.JoinNext(v168)
-    return v169
+    v159 = make Stopped_Error_i32.Cancelled()
+    v160 = make Result_Stopped_Error_i32.Error(v159)
+    v161 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.JoinNext(v160)
+    return v161
 b120():
     v154 = make Result_Stopped_Error_i32.Ok()
     v155 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.JoinNext(v154)
     return v155
 b121():
-    v156 = make Clock.Monotonic()
-    v157 = call std_dsystem_dnow(v156)
-    switch v157 { Ok => b122, Error => b123 }
-b122(v158: i64):
-    v160 = const 1000000
-    v161 = call std_dsystem_dafter(v158, v160)
-    jump b124(v161)
-b123(v159: Error_i32):
-    v163 = const 0
-    jump b124(v163)
-b124(v162: i64):
-    v164 = call std_dsystem_dsleep__until(v162)
-    v165 = make Result_Stopped_Error_i32.Ok()
-    v166 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.JoinNext(v165)
-    return v166
+    v156 = fieldaddr v27, GroupHead, 0
+    call std_ddriver_dsleep__on__group(v156, v1)
+    v157 = make Result_Stopped_Error_i32.Ok()
+    v158 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.JoinNext(v157)
+    return v158
+}
+
+function std_ddriver_dwake__group(v0: ptr nonnull) -> () {
+b0(v0: ptr):
+    v1 = const i32 1
+    v2 = const 0
+    v3 = callsymbol __ulock_wake(v1, v0, v2)
+    return
 }
 
 function std_dpoller_dreceipt__data(v0: i64, v1: i16, v2: i16, v3: i32, v4: i64, v5: i64, v6: i16) -> (i32) total {
@@ -6775,7 +6931,7 @@ b4():
     return v8
 }
 
-function std_ddriver_dfailed_d180(v0: Result_i64_Error_i32) -> (Result_i64_Stopped_Error_i32) total {
+function std_ddriver_dfailed_d182(v0: Result_i64_Error_i32) -> (Result_i64_Stopped_Error_i32) total {
 b0(v0: Result_i64_Error_i32):
     switch v0 { Ok => b1, Error => b2 }
 b1(v1: i64):
@@ -6787,7 +6943,7 @@ b2(v2: Error_i32):
     return v5
 }
 
-function std_ddriver_dfailed_d181(v0: Result_i32_i32_i16_Error_i32) -> (Result_i32_i32_i16_Stopped_Error_i32) total {
+function std_ddriver_dfailed_d183(v0: Result_i32_i32_i16_Error_i32) -> (Result_i32_i32_i16_Stopped_Error_i32) total {
 b0(v0: Result_i32_i32_i16_Error_i32):
     switch v0 { Ok => b1, Error => b2 }
 b1(v1: i32, v2: i32, v3: i16):
@@ -6824,7 +6980,7 @@ b6(v9: Error_i32, v10: i64):
     return v12
 }
 
-function std_dthreads_dstart_d183(v0: ptr nonnull, v1: code, v2: ptr nonnull, v3: code) -> (Running_ptr) {
+function std_dthreads_dstart_d185(v0: ptr nonnull, v1: code, v2: ptr nonnull, v3: code) -> (Running_ptr) {
 b0(v0: ptr, v1: code, v2: ptr, v3: code):
     v5 = sizeof thread
     v6 = callsymbol malloc(v5)
@@ -6861,7 +7017,7 @@ b6(v19: ptr):
     return v23
 b7(v20: ptr, v21: code, v22: ptr):
     callcode v3(v20, v21, v22) : (ptr, code, ptr) -> ()
-    call std_dprelude_dcast_d190()
+    call std_dprelude_dcast_d192()
     v24 = make Running_ptr.Done()
     return v24
 }
@@ -6876,10 +7032,10 @@ b0(v0: ptr, v1: code, v2: ptr):
     return
 }
 
-function std_ddriver_djoin__thread_d185(v0: ptr nonnull, v1: i64) -> (Result_Stopped_Error_i32) {
+function std_ddriver_djoin__thread_d187(v0: ptr nonnull, v1: i64) -> (Result_Stopped_Error_i32) {
 b0(v0: ptr, v1: i64):
     v2 = fieldaddr v0, Header, 2
-    v3 = call std_ddriver_dwaited_d191(v2, v1)
+    v3 = call std_ddriver_dwaited_d193(v2, v1)
     switch v3 { Ended => b1, Running => b2 }
 b1():
     v4 = fieldaddr v0, Header, 0
@@ -6889,7 +7045,7 @@ b1():
     call std_ddriver_djoin__worker(v7)
     v8 = make Option_ptr.None()
     store v6, v8
-    v9 = call std_ddriver_djoin__ended_d193(v0)
+    v9 = call std_ddriver_djoin__ended_d195(v0)
     return v9
 b2():
     v10 = make Stopped_Error_i32.TimedOut()
@@ -6908,24 +7064,59 @@ b0(v0: i64, v1: Shielded, v2: ptr):
     return
 }
 
-function std_dsystem_dafter(v0: i64, v1: i64) -> (i64) total {
-b0(v0: i64, v1: i64):
-    v2 = checked add i64 v0, v1 : u64_checked
-    switch v2 { value => b1, overflow => b2 }
-b1(v3: i64):
-    v5 = int addnuw i64 v0, v1
-    v6 = make Result_i64.Ok(v5)
-    jump b3(v6)
+function std_ddriver_dsleep__on__group(v0: ptr nonnull, v1: i64) -> () {
+b0(v0: ptr, v1: i64):
+    v2 = const 18446744073709551615
+    v3 = compare eq i64 v1, v2 : Dec
+    switch v3 { Yes => b1, No => b2 }
+b1():
+    v4 = const 1000000
+    jump b3(v4)
 b2():
-    v7 = make Result_i64.Error()
-    jump b3(v7)
-b3(v4: Result_i64):
-    switch v4 { Ok => b4, Error => b5 }
+    v6 = make Clock.Monotonic()
+    v7 = call std_dsystem_dnow(v6)
+    switch v7 { Ok => b4, Error => b5 }
+b3(v5: i64):
+    v17 = const 0
+    v18 = compare eq i64 v5, v17 : Dec
+    switch v18 { Yes => b10, No => b11 }
 b4(v8: i64):
-    return v8
-b5():
-    v9 = const 18446744073709551615
-    return v9
+    v10 = call std_dsystem_delapsed(v8, v1)
+    switch v10 { None => b6, Some => b7 }
+b5(v9: Error_i32):
+    v16 = const 0
+    jump b3(v16)
+b6():
+    v12 = const 0
+    jump b3(v12)
+b7(v11: i64):
+    v13 = const 1000000
+    v14 = compare ult i64 v11, v13 : Dec
+    switch v14 { Yes => b8, No => b9 }
+b8():
+    jump b3(v11)
+b9():
+    v15 = const 1000000
+    jump b3(v15)
+b10():
+    return
+b11():
+    v19 = const 1000
+    v20 = compare ult i64 v5, v19 : Dec
+    switch v20 { Yes => b12, No => b13 }
+b12():
+    v21 = const 1
+    jump b14(v21)
+b13():
+    v23 = const 1000
+    v24 = int udiv i64 v5, v23
+    jump b14(v24)
+b14(v22: i64):
+    v25 = convert i64 to i32 v22
+    v26 = const i32 1
+    v27 = const 1
+    v28 = callsymbol __ulock_wait(v26, v0, v27, v25)
+    return
 }
 
 function std_dsystem_dwait__until(v0: i32, v1: Interest, v2: i64) -> (Result_Readiness_Error_i32) {
@@ -7032,12 +7223,12 @@ b0(v0: ptr):
     return
 }
 
-function std_dprelude_dcast_d190() -> () total {
+function std_dprelude_dcast_d192() -> () total {
 b0():
     return
 }
 
-function std_ddriver_dwaited_d191(v0: ptr nonnull, v1: i64) -> (Probed) {
+function std_ddriver_dwaited_d193(v0: ptr nonnull, v1: i64) -> (Probed) {
 b0(v0: ptr, v1: i64):
     v2 = const 18446744073709551615
     v3 = compare eq i64 v1, v2 : Dec
@@ -7048,7 +7239,7 @@ b1():
 b2():
     jump b3()
 b3():
-    v5 = call std_ddriver_dprobe_d200(v0)
+    v5 = call std_ddriver_dprobe_d202(v0)
     switch v5 { Ended => b4, Running => b5 }
 b4():
     v6 = make Probed.Ended()
@@ -7092,7 +7283,7 @@ b2(v1: ptr):
     return
 }
 
-function std_ddriver_djoin__ended_d193(v0: ptr nonnull) -> (Result_Stopped_Error_i32) total {
+function std_ddriver_djoin__ended_d195(v0: ptr nonnull) -> (Result_Stopped_Error_i32) total {
 b0(v0: ptr):
     v1 = fieldaddr v0, Header, 0
     v2 = call std_dbytes_dbytes__of_d109(v1)
@@ -7278,7 +7469,7 @@ b0(v0: i64):
     return v3, v6
 }
 
-function std_ddriver_dprobe_d200(v0: ptr nonnull) -> (Probed) total {
+function std_ddriver_dprobe_d202(v0: ptr nonnull) -> (Probed) total {
 b0(v0: ptr):
     v1 = const 0
     v2 = const 2
@@ -7304,6 +7495,26 @@ b5():
 b6(v8: i64):
     v11 = make Probed.Running()
     return v11
+}
+
+function std_dsystem_dafter(v0: i64, v1: i64) -> (i64) total {
+b0(v0: i64, v1: i64):
+    v2 = checked add i64 v0, v1 : u64_checked
+    switch v2 { value => b1, overflow => b2 }
+b1(v3: i64):
+    v5 = int addnuw i64 v0, v1
+    v6 = make Result_i64.Ok(v5)
+    jump b3(v6)
+b2():
+    v7 = make Result_i64.Error()
+    jump b3(v7)
+b3(v4: Result_i64):
+    switch v4 { Ok => b4, Error => b5 }
+b4(v8: i64):
+    return v8
+b5():
+    v9 = const 18446744073709551615
+    return v9
 }
 
 main = main_dmain
