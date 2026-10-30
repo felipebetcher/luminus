@@ -5432,17 +5432,17 @@ function std_devented_darm(v0: i32, v1: i32) -> (Result_Error_i32) {
 b0(v0: i32, v1: i32):
     v2 = call std_devented_dkey__of(v1)
     v3 = make Interest_1.Both()
-    v4 = call std_dpoller_dadd(v0, v1, v2, v3)
+    v4 = call std_dpoller_dmodify(v0, v1, v2, v3)
     switch v4 { Ok => b1, Error => b2 }
 b1():
     v6 = make Result_Error_i32.Ok()
     return v6
 b2(v5: Error_i32):
-    switch v5 { NotPermitted => b5, NotFound => b6, Interrupted => b7, InputOutput => b8, BadDescriptor => b9, WouldBlock => b10, OutOfMemory => b11, PermissionDenied => b12, AlreadyExists => b3, NotADirectory => b13, IsADirectory => b14, InvalidArgument => b15, TooManyFilesInSystem => b16, TooManyOpenFiles => b17, NoSpaceLeft => b18, ReadOnlyFileSystem => b19, BrokenPipe => b20, NameTooLong => b21, SymbolicLinkLoop => b22, InProgress => b23, AddressInUse => b24, AddressNotAvailable => b25, NetworkUnreachable => b26, ConnectionAborted => b27, ConnectionReset => b28, NotConnected => b29, TimedOut => b30, ConnectionRefused => b31, HostUnreachable => b32, Other => b33 }
+    switch v5 { NotPermitted => b5, NotFound => b3, Interrupted => b6, InputOutput => b7, BadDescriptor => b8, WouldBlock => b9, OutOfMemory => b10, PermissionDenied => b11, AlreadyExists => b12, NotADirectory => b13, IsADirectory => b14, InvalidArgument => b15, TooManyFilesInSystem => b16, TooManyOpenFiles => b17, NoSpaceLeft => b18, ReadOnlyFileSystem => b19, BrokenPipe => b20, NameTooLong => b21, SymbolicLinkLoop => b22, InProgress => b23, AddressInUse => b24, AddressNotAvailable => b25, NetworkUnreachable => b26, ConnectionAborted => b27, ConnectionReset => b28, NotConnected => b29, TimedOut => b30, ConnectionRefused => b31, HostUnreachable => b32, Other => b33 }
 b3():
     v8 = call std_devented_dkey__of(v1)
     v9 = make Interest_1.Both()
-    v10 = call std_dpoller_dmodify(v0, v1, v8, v9)
+    v10 = call std_dpoller_dadd(v0, v1, v8, v9)
     return v10
 b4():
     v11 = make Result_Error_i32.Error(v5)
@@ -5864,7 +5864,7 @@ b0():
     return v0
 }
 
-function std_dpoller_dadd(v0: i32, v1: i32, v2: i64, v3: Interest_1) -> (Result_Error_i32) {
+function std_dpoller_dmodify(v0: i32, v1: i32, v2: i64, v3: Interest_1) -> (Result_Error_i32) {
 b0(v0: i32, v1: i32, v2: i64, v3: Interest_1):
     v4 = const i16 33
     v5 = call std_dpoller_dkevent__changes(v0, v1, v2, v3, v4)
@@ -5872,7 +5872,7 @@ b0(v0: i32, v1: i32, v2: i64, v3: Interest_1):
     return v6
 }
 
-function std_dpoller_dmodify(v0: i32, v1: i32, v2: i64, v3: Interest_1) -> (Result_Error_i32) {
+function std_dpoller_dadd(v0: i32, v1: i32, v2: i64, v3: Interest_1) -> (Result_Error_i32) {
 b0(v0: i32, v1: i32, v2: i64, v3: Interest_1):
     v4 = const i16 33
     v5 = call std_dpoller_dkevent__changes(v0, v1, v2, v3, v4)
