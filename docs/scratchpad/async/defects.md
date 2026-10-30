@@ -2008,7 +2008,7 @@ keeps what a request names by its name. With the proof named,
 names the fact and the pattern that left it out, with that fix, so
 LUS2020's "leave it out" holds. `fits: Le(...) = _;` is no fix: the
 binding reads through to the same fact. Left: the checker naming the
-fact itself (lang.md 2.5 says why it does not yet).
+fact itself (rationale.md 2.5 says why it does not yet).
 
 Was open. A `.Write` request whose `within`, that the count is at most the
 buffer, is left for the checker to find from `count < 33`: LUS2044, "this
