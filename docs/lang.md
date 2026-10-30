@@ -10543,10 +10543,12 @@ the arguments the state keeps to them: where the parent resumes after a
 stop of the child, the child's result is at the values the parent passed,
 and a token it gives back is at the parent's own. A binding with no name
 is read through its value, and a name a pattern binds in the body of a
-loop around the `.await` as any other. Arguments that name a cell of the
-frame, a state of a loop around the `.await`, which the loop written again
-where the step resumes binds anew, or a value that no name and no binding
-reaches, have no such equation: the result is at the slot's arguments. A frame is laid out by
+loop around the `.await` as any other. So is a state of such a loop: the
+loop written again where the step resumes starts it from what the state
+keeps, and its first turn is the one the stop resumes, so the state is the
+value the turn passed. Arguments that name a cell of the frame, or a value
+that no name and no binding reaches, have no such equation: the result is
+at the slot's arguments. A frame is laid out by
 `Slots`, which no driver reads and no program names, so the slots of
 different machines may share one area, whose size is that of the deepest
 path, with no change to any driver.

@@ -2663,19 +2663,6 @@ const WRITTEN: &str = "written#";
 /// turn is the resumed one.
 const FROM: &str = "from#";
 
-/// The names of a loop's own states.
-fn states_of(src: &Ast, looped: ExprId) -> BTreeSet<Symbol> {
-    let mut out = BTreeSet::new();
-    if let Expr::Loop(id) = *src.expr(looped)
-        && let Some(data) = src.loop_data(id)
-    {
-        for state in src.loop_states(data.states) {
-            out.insert(state.name.sym);
-        }
-    }
-    out
-}
-
 /// The names a loop binds: in its patterns, its states and the states of
 /// the loops in it, and the parameters of its functions.
 fn bound_in(src: &Ast, looped: ExprId) -> BTreeSet<Symbol> {
@@ -2751,6 +2738,11 @@ struct Lowering<'g, 'a, 'c, 's> {
     /// The `await` whose child is being stepped, and the name its arguments
     /// are read by there: `a#k` where it starts, `ra#k` where it resumes.
     child_args: Option<(usize, String)>,
+    /// The `await` whose turn a loop written where its stop resumes runs
+    /// first, and the name each field of its state is bound to there: a
+    /// child that waits again writes an erased field by that name, since a
+    /// state of the loop that the turn gave the child is not in scope.
+    rewait: Option<(usize, BTreeMap<u32, Symbol>)>,
     /// The slot of each `await` on a future, by its number: the number of
     /// the first `await` on the same callee, whose slot every `await` on it
     /// shares (`lang.md` 4.11).
@@ -3045,6 +3037,7 @@ fn build_parts<'s>(
         names: None,
         got: None,
         child_args: None,
+        rewait: None,
         slots,
         by_args,
         frame_cells,
@@ -4467,7 +4460,13 @@ impl Lowering<'_, '_, '_, '_> {
                     });
                 }
                 How::Erased | How::Fact | How::Frame(_) | How::Linked => {
-                    let value = self.tree.name_of(user);
+                    let bound = match &self.rewait {
+                        Some((resumed, binders)) if *resumed == at && field.how == How::Erased => {
+                            binders.get(&field.level).copied()
+                        }
+                        _ => None,
+                    };
+                    let value = self.tree.name_of(bound.unwrap_or(user));
                     erased.push(Arg {
                         name: field_name,
                         value,
@@ -5137,7 +5136,9 @@ impl Lowering<'_, '_, '_, '_> {
                     ..resumed.cont.clone()
                 };
                 let was = self.got.replace(resumed.got);
+                let rewait = self.rewait.replace((at, resumed.binders.clone()));
                 let made = self.resumed_turn(at, resumed.stop, &cont, &mut first);
+                self.rewait = rewait;
                 self.got = was;
                 made?
             }
@@ -5984,25 +5985,17 @@ impl Lowering<'_, '_, '_, '_> {
             self.frame_of(&seen, *level).is_some()
                 || frame_addresses.iter().any(|(at, _, _)| at == level)
         };
-        // A state of a loop around the `await` is read by its field where
-        // the step resumes, not by its name: the loop is written again
-        // there. A name a pattern in its body binds is kept as any other.
-        let in_loops: BTreeSet<Symbol> = cont
-            .rest
-            .iter()
-            .filter_map(|frame| frame.looped)
-            .flat_map(|(looped, _)| states_of(self.tree.src, looped))
-            .collect();
         // The child's arguments: the state keeps erased what they name, as
         // what a request names, and their equation to `fa#k`, so the result
         // the child gives where the parent resumes is at the values the
-        // parent passed (`lang.md` 4.11). An argument that names a cell of
-        // the frame cannot be in a state, which names no frame, and one that
-        // names a value with no name the step can read, as a proof the
-        // checker decided over the whole scope does, or a state of a loop
-        // around the `await`, cannot either; the child's arguments are then
-        // the slot's alone. A name the lowering made for itself, with a `#`,
-        // is no name the step binds.
+        // parent passed (`lang.md` 4.11). A state of a loop around the
+        // `await` is kept as any other: the loop written again where the
+        // step resumes starts it from its field. An argument that names a
+        // cell of the frame cannot be in a state, which names no frame, and
+        // one that names a value with no name the step can read, as a proof
+        // the checker decided over the whole scope does, cannot either; the
+        // child's arguments are then the slot's alone. A name the lowering
+        // made for itself, with a `#`, is no name the step binds.
         let args = match (child, seen.args) {
             (Some(_), Some((args, level))) => {
                 let named = |at: &u32| {
@@ -6014,7 +6007,6 @@ impl Lowering<'_, '_, '_, '_> {
                                 && !in_frame(at)
                                 && local.sym.is_some_and(|sym| {
                                     visible(&seen, *at, sym)
-                                        && !in_loops.contains(&sym)
                                         && !self.tree.interner.get(sym).contains('#')
                                 })
                         })
