@@ -455,7 +455,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
    is never built, as `Result((host: Host(_)), Exited)`, has nothing to tell
    apart: its value is that one, and the `match` is its branch (section 5).
    Any other `match` on a value in the program is a jump on its tag and a
-   use of it, whatever its constructors (section 2.6).
+   use of it, whatever its constructors (section 2.6). A `match` on an
+   address reads the tag in the cell: its scrutinee, the value the cell
+   holds, is erased, and is taken apart whatever its constructors (section
+   2.6).
 6. **An action is not a term.** A function type **takes or gives a value
    used once** when the function runs or is tracked and a binder or the
    result is declared of a type known to be used once (rule 2). A binder
@@ -2147,6 +2150,42 @@ path is the last expression of a block, of a branch and of a branch after
 a value used once like any other: `exit(status = 1);` drops it, which is
 LUS4001.
 
+**A `match` on an address.** A `match` whose scrutinee is an address,
+`match p { ... }` with `p: Ref(T)`, takes apart the value in the cell at
+`p` where it lies, as C switches on `p->tag` and Rust matches a `&mut`.
+`T` is a `type` whose constructors refine no index: a variant, or a record
+(section 2.10). Any other `T` is LUS2013. The `match` reads the tag of the
+cell, and nothing else, through the access at `p`. It asks that access as a
+read does, at any part, with the content `.Init(v)` (section 2.10); a
+content that no step brings to `.Init` is opened first (section 4.6). It
+takes nothing: the access stays in scope, and the address is copied.
+
+The scrutinee of the `match` is `v`, the value the cell holds, and it is
+erased: rule 5 of 1.3 does not apply, since the tag is read from the cell.
+Each branch refines `v` as any `match` refines its scrutinee, with the
+hypothesis `Eq(v, .C(fields))`, so in the branch `.C` the access states
+`.Init(.C(fields))`. A `v` that is a constructor already states it. A `v`
+that is neither a name, a path nor a constructor, a call that computes no
+further, is LUS2013: no branch could refine it, so no branch would know
+which constructor the cell holds. The fields a pattern binds are the fields of `v`, held at `0`: what the
+cell of each field holds. A field in the program is a cell, and is reached
+in the branch by its path from the address, `p.f`, which reads and writes
+it in place (section 2.10). A catch-all branch names the value in the
+cell, held at `0`, as a field is.
+
+```
+match seat {                          // seat: Ref(Seat), with its access in scope
+    .Woke {                           // the access states .Woke(..)
+        mut seat.ticks = seat.ticks + 1;  // one load and one store, at the offset of `ticks`
+    }
+    .Free { }
+}
+```
+
+The `match` is one load of the tag and a jump, and no value moves (section
+5). Where `T` has no tag, a record or a type of one constructor that is
+built, it is no instruction, as a `match` on a value of that type is.
+
 **Tokens.** The branches of a `match` leave the same tokens. A token leaves
 a branch in one of two ways: as a token of the scope outside the branch, one
 whose type names only what is in scope where the `match` starts, or in the
@@ -3223,8 +3262,55 @@ given back the mend finds them and checks the three fields against each other.
 A read of the whole takes a record out of its cell, and a write of the whole
 puts one in: `.Vec(len, cap, buf) = vector.deref;` moves the `Vec` out, puts
 its tokens in scope and leaves the cell `.Uninit`, and `mut vector.deref =
-.Vec(len, cap, buf);` finds them back. A variant has a tag and is read and
-written whole.
+.Vec(len, cap, buf);` finds them back.
+
+**A variant in a cell.** A value of a `type` of several constructors, none
+of which refines an index, is a **variant**. In a cell it is its tag and
+the fields of one constructor, at the offsets of section 5: the cell of the
+field `f` of `.C` is `&p->u.c.f` in C. Where the access to the cell states
+its constructor, `.Init(.C(fields))`, the cell is the record of `.C`:
+
+- `p.f` is the cell of the field `f` of `.C`, and `p.f.ref` its address, a
+  `Ref` of the type of that field. The constructor is the one the access in
+  scope at `p` states where the path is written: in the branch `.C` of a
+  `match` on `p` (section 2.6), or after a write of `.C(...)` whole. A path
+  to a field of a variant whose access states no constructor is LUS2011:
+  "`p` holds a `Seat`, of several constructors: `match p` to reach a field".
+- The address of a field of `.C` is an address of its own, `p.f.ref`, which
+  names that field of that constructor whatever the cell holds. Two fields
+  of two constructors may lie at one offset, and no law relates their
+  addresses: only an access cut at `.C` is at the fields of `.C`.
+- The access is cut and mended as the access to a record is (above), with
+  the fields of `.C`. The shell keeps the tag, and the erased fields of
+  `.C`: the mend gives back `.C` and no other constructor. Below part 1 it
+  gives back the content of the shell. At part 1 it gives `.C` of what the
+  cells hold, or `.Uninit` where every field in the program is `.Uninit`, as
+  a record is mended to `.Uninit`: the tokens of the content came out at
+  the cut, and are the program's. A mend to another constructor is LUS3002:
+  "the cell is mended at the constructor its shell keeps".
+- A token in the content is a candidate where the access states the
+  constructor, and comes out at the cut, as a token of a record does
+  (section 4.6).
+- The tag is read by a `match` on the address, and written by a write of
+  the whole cell, `mut p.deref = .D(...);`, which stores the tag and the
+  fields of `.D`. It asks the whole access with a content `.Uninit` or of
+  class `*`, as every write does: the mend of the fields of `.C`, emptied
+  or of class `*` and forgotten. So a field of `.C` that is moved out and
+  not put back, or whose access went to a callee, keeps the tag from being
+  written: LUS4006 or LUS4018. Nothing writes the tag alone: a cell whose
+  tag says `.D` and whose fields hold nothing is no content.
+
+```
+// seat: Ref(Seat), with Access(seat, old) in scope
+match seat {
+    .Woke {
+        mut seat.ticks = seat.ticks + 1;  // the field of .Woke, in place: the access is mended to .Woke at the end of the branch
+    }
+    .Free {
+        mut seat.deref = .Woke(ticks = 0);  // a .Free has no field: the cell is written whole
+    }
+}
+```
 
 **Arrays.** `Array(T, n)` is a type: `n` values of `T` at consecutive
 addresses, `n: Nat`. It is a former of the prelude that the checker and the
@@ -8006,7 +8092,11 @@ needs it, and nothing is written:
   access for each field in the program, at the same part, and the shell of
   the record (section 2.10). A request at the address of a field cuts the
   access to the record, and a request at the address of the record mends it
-  from its shell and its fields.
+  from its shell and its fields. An access to a variant whose content
+  states a visible constructor is cut the same way, into the fields of that
+  constructor, and mended to it (section 2.10). A request that asks such an
+  access `.Uninit` cuts it, forgets the fields of class `*`, and mends it
+  to `.Uninit` where every field in the program is then empty.
 - **By range and by cell.** An access to an array is cut at an index into
   the accesses to two ranges, and the access to one cell of it is taken as
   an access to a cell (section 2.10). The address of a range is
@@ -8090,7 +8180,8 @@ a cut below 1 of a content that holds a token with no part.
 constructor of that content is visible (section 2.9). A content, or a
 `tracked` value, is opened for a request when a field of its one constructor
 has the type former that is asked, read off the declaration of the
-constructor. The arguments are compared after it is open. A request that
+constructor. The content of a variant is opened the same way, by the
+constructor it states (section 2.10). The arguments are compared after it is open. A request that
 such a token answers cuts the access to the cell by field. At the cut every
 `tracked` field of the content comes out: as itself when the access is
 whole, and at its part scaled by the part of the access when it is not
@@ -11415,7 +11506,13 @@ definition and every tracked function. After that:
   start after a tag. A difference is a fault of the compiler (LUS9003), and
   nothing is built: a proof would speak of another layout than the one that
   runs;
-- `match` is a jump on the tag. A `match` on a key compiles to the branch
+- `match` is a jump on the tag. A `match` on an address loads the tag from
+  the cell, the word at offset 0, or the one word of a type of that shape,
+  and jumps (section 2.6); its fields are not read. The address of the
+  field of a constructor in a cell, `p.f.ref` in the branch of that
+  constructor, is the address of the cell plus the offset where the records
+  of the constructors start and the offset of the field in the record of
+  its constructor (section 2.10). A `match` on a key compiles to the branch
   taken, since the key is closed in the instance. A `match` that rule 5 of
   1.3 allows on a value that is not in the program compiles to its branch,
   and one with no branch is unreachable code;
@@ -12235,9 +12332,9 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2008 | wrong number of arguments | The explicit parameters, by name, and how many arguments came. The same for the parameters of a lambda, the fields of a tuple value, the arguments of a `type` with parameters, and the fields a pattern takes by position. |
 | LUS2009 | no binder of that name | The name, and the binders of what is called: "`name` is not a binder of `f`". In a pattern, the fields of the constructor or of the tuple: "`name` is not a field of `.Some`". A name that the binders of a lambda or the entries of a pattern give twice is the same error. |
 | LUS2010 | a value that is not a function is called | Its type. |
-| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `pub` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.deref` before a field or an index is "write `p.x`: the step goes through the address", and `.deref` on what is no `Ref` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. |
+| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `pub` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.deref` before a field or an index is "write `p.x`: the step goes through the address", and `.deref` on what is no `Ref` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). |
 | LUS2012 | a block has no value, and one is expected here | The block, the `;` or the binding it ends with, and the type that is expected. The fix is to drop the `;` of the last expression, or to add an expression. Where a tuple type of class `tracked` is expected a block with no value is accepted: no field of it is named, and its fields are found (section 2.7). |
-| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern`, or what it is when it is not a declared type: a function type, `Type`. |
+| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
 | LUS2016 | an operator cannot be used here | The reason: an erased position with no statement of its own to put the operator in front of, such as a type or an erased argument. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
