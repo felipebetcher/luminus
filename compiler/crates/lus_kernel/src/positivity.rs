@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::signature::Signature;
 use lus_core::term::{Binder, Term};
 
@@ -749,11 +750,26 @@ impl<S: Terms> Walker<'_, '_, S> {
             Term::Pi(binders, _, _) => store.telescope(binders).ok_or(malformed)?,
             _ => &[],
         };
+        // The `Give` of a `Trade` and the type a judgment speaks of are read as
+        // no value of the type (`lang.md` 2.4).
+        let builtins = self.kernel.signature.builtins();
+        let contrary = [
+            Known::TradeTrade,
+            Known::PreludeSplits,
+            Known::PreludeObjective,
+            Known::PreludeCapturable,
+            Known::PreludeNoMask,
+        ]
+        .into_iter()
+        .any(|known| builtins.global(known) == Some(id));
         for (at, arg) in args.into_iter().enumerate() {
             let of_type = binders
                 .get(at)
                 .is_some_and(|binder| matches!(store.term(binder.ty), Some(Term::Sort(..))));
-            let fine = if of_type {
+            let positive = !(contrary && at == 0);
+            let fine = if of_type && !positive {
+                !self.occurs(&arg)?
+            } else if of_type {
                 self.positive(arg)?
             } else {
                 let outer = std::mem::replace(&mut self.skip_params, true);

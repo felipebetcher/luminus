@@ -611,6 +611,22 @@ error[LUS7001]: the kernel refuses a definition the checker accepted: the table 
 
 The tuple `driver.prepare` gives holds `fact`, the erased fact of the invariant of the task's tokens. A parent that spawns two tasks and binds every field of each tuple but `fact` is refused at the first spawn with LUS2002, "the checker cannot work out `?131`", of type `Invariant(first_n, At(Started(first), first_v), Atomic, level_of(one, (1)))`. Binding it, `fact = first_fact`, checks; the fixtures bind it. A fact left with no name is not used once, so the program owes nothing for it, and the message names no binder to write.
 
+## 11. A type that holds itself on the `Give` of a `Trade` is accepted
+
+Fixed. Positivity took every declared former to be positive in each argument of type `Type`. A `Trade` reads its `Give` as the left side of a wand, so a type that held itself there was a recursion through the left of a wand: no reading of it is a fixpoint the model reaches, and the checker accepted it. `Splits`, `Objective`, `Capturable` and `NoMask` read a property of their type, which does not grow with its reading, and were taken to be positive too. lang.md 2.4 now names those arguments, and `Self` there is LUS5004 in `lus_core` and in `lus_kernel`; every other argument of type `Type` of a declared former of the library stays positive. The case is `check/fail/self_in_the_give_of_a_trade`.
+
+```lus
+(Trade) = std.trade;
+
+Bad = type { Bad(t: Trade(Self, Unit)) };
+```
+
+```
+error[LUS5004]: a type mentions itself where it is not strictly positive
+  = rule: in an argument of `f` that it does not read as a value of the type
+  = function: Trade
+```
+
 ## Left on the driver
 
 - `inline` performs `Notify` with no deadline: `wait_bell` waits until the bell rings, whatever the request's bound.

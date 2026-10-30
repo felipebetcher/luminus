@@ -33,6 +33,7 @@ use crate::eval::{
 use crate::ids::{
     CtorId, FixId, GlobalId, IdHash, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId,
 };
+use crate::library::Known;
 use crate::term::{Binder, Term};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
@@ -114,6 +115,12 @@ const IN_A_PARAMETER: &str = "in parameter `p` of `D`, which `D` does not use po
 /// Rule 6: the occurrence is in an argument of a declared former whose binder
 /// is not a `Type`.
 const NOT_A_TYPE: &str = "in an argument of `f`, which is not a `Type`";
+
+/// Rule 6: the occurrence is in an argument of type `Type` that a declared
+/// former of the library reads as no value of the type: the `Give` of a
+/// `Trade`, or the type a judgment speaks of.
+const NOT_READ_POSITIVELY: &str =
+    "in an argument of `f` that it does not read as a value of the type";
 
 /// Rule 2: the occurrence is in a parameter of a type of the group. Nothing is
 /// known of a type that is still being defined, so no occurrence may stand in
@@ -524,12 +531,16 @@ impl Run<'_> {
             return refused;
         }
         let binders = open_telescope(self.cx, &closure, args, at.depth)?;
-        for (binder, arg) in binders.iter().zip(args.iter()) {
+        for (place, (binder, arg)) in binders.iter().zip(args.iter()).enumerate() {
             let is_type = matches!(
                 force_at(self.cx, binder.ty.clone(), at.depth)?,
                 Value::Sort(..)
             );
-            if is_type {
+            if is_type && !self.reads_positively(id, place) {
+                if let Some(hit) = self.occurs(arg.clone(), at)? {
+                    return Ok(Some(Reason::new(hit, NOT_READ_POSITIVELY).by_function(id)));
+                }
+            } else if is_type {
                 if let Some(reason) = self.positive(arg.clone(), at)? {
                     return Ok(Some(reason));
                 }
@@ -538,6 +549,21 @@ impl Run<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// Whether a declared former reads its argument at `place` as values of
+    /// the type, which every one does but the `Give` of a `Trade`, the left
+    /// side of a wand, and the type a judgment speaks of (`lang.md` 2.4).
+    fn reads_positively(&self, id: GlobalId, place: usize) -> bool {
+        let builtins = self.cx.signature().builtins();
+        let is = |known: Known| builtins.global(known) == Some(id);
+        let first = place == 0;
+        let contrary = is(Known::TradeTrade)
+            || is(Known::PreludeSplits)
+            || is(Known::PreludeObjective)
+            || is(Known::PreludeCapturable)
+            || is(Known::PreludeNoMask);
+        !(first && contrary)
     }
 
     /// Rule 6 for `[T; n]`: the element is checked, and nothing may occur in
