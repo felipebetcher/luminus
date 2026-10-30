@@ -1246,6 +1246,10 @@ pub RunOf = function (size: Nat, cell: Ref(Array(u8, size)), n: Name, v: View, D
 // looks from, and the number of seats (`GroupCell`, below).
 pub GroupHead = type { pub GroupHead(waiter: u64, ended: u64, live: u64, start: u32, count: u32) };
 
+// What `room` gives: a seat is free, so a spawn asked next does not wait;
+// or every seat holds a task.
+pub Space = * type { pub Free, pub Full };
+
 // One operation, with the tokens it needs.
 pub Op = type {
     pub Read(
@@ -1308,6 +1312,9 @@ pub Op = type {
     // seats, `seats` the address of seat 0 and `stride` the size of a seat,
     // so a driver finds each member's header by its address, its key.
     pub CancelAll(group: Ref(GroupHead)),
+    // Whether a seat is free for a spawn: a loop that steps its tasks keeps
+    // a bounded count of them, and a spawn on a full loop waits.
+    pub Room,
 };
 
 // What a task waits on: one operation, with its bound.
@@ -1457,6 +1464,7 @@ pub Reply = type (want: Request) {
     pub JoinNext(group: 0 Ref(GroupHead), bound: 0 Bound, result: Result(Unit, Stopped))
         : Self(.Request(op = .JoinNext(group), bound)),
     pub CancelAll(group: 0 Ref(GroupHead), bound: 0 Bound): Self(.Request(op = .CancelAll(group), bound)),
+    pub Room(bound: 0 Bound, space: Space): Self(.Request(op = .Room, bound)),
 };
 
 // A request a function builds is the function's result, a new value that
@@ -1466,6 +1474,14 @@ pub Reply = type (want: Request) {
 pub sleep_until = function (until: Instant)
     -> (want: Request, same: Eq(want, .Request(op = .Sleep, bound = .Bound(until, shielded = .No)))) {
     (want = .Request(op = .Sleep, bound = .Bound(until, shielded = .No)), same = .Refl)
+};
+
+// Whether the loop has a seat free for a spawn: `.Free` where a spawn the task
+// asks next finds one at once, `.Full` where it would wait for a task of the
+// loop to end (lang.md 4.11). A program that must not wait asks it before it
+// prepares the task, and keeps its future where the loop is full.
+pub room = function () -> (want: Request, same: Eq(want, .Request(op = .Room, bound = no_bound))) {
+    (want = .Request(op = .Room, bound = no_bound), same = .Refl)
 };
 
 pub yield_now = function () -> (want: Request, same: Eq(want, .Request(op = .Yield, bound = no_bound))) {
@@ -2529,6 +2545,9 @@ pub perform = function (
             }
         }
         .CancelAll { .Ok(value = (reply = .CancelAll, stopper = looked)) }
+        // A spawn here runs the child inside it, or on a thread of its own:
+        // it never waits for a seat.
+        .Room { .Ok(value = (reply = .Room(space = .Free), stopper = looked)) }
     }
 };
 
@@ -6513,7 +6532,7 @@ pub Driver = * type {
     pub Driver(
         Loop: function (inst: Name, home: ThreadId) -> Type,
         Send: function (S: Type) -> 0 Type,
-        open: function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
+        open: function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, tasks: u64, done: List(Event), host: Host(done))
             -> (root, may, heap, host: Host(append(_, done)), made: Option(Loop(inst, thread))),
         close: function (inst: Name, thread: ThreadId, rt: Loop(inst, thread), heap: Heap, done: List(Event), host: Host(done))
             -> (heap, host: Host(append(_, done))),
@@ -6557,19 +6576,28 @@ names: Algebra(Unit) = .Algebra(
     function (a, b) { .Refl },
 );
 
-// Opens a loop of `D` on this thread, at a new name.
+// How many tasks a loop runs at once where the program names no count: the
+// address space a loop of `evented` or `ring` takes for its seats is about
+// 180 bytes a task, 180 MB here, of which the system maps a page only once a
+// task is placed in it (lang.md 4.11).
+pub default_tasks: u64 = 1048576;
+
+// Opens a loop of `D` on this thread, at a new name, for at most `tasks`
+// tasks at once: a loop that steps its tasks keeps that many seats, and a
+// spawn on a full loop waits for a task to end (lang.md 4.11).
 pub open = function (
     D: const Driver,
     thread: ThreadId,
     root: Mask(thread, .Top),
     may: Blocking,
     heap: Heap,
+    tasks: const u64 = default_tasks,
     done: List(Event),
     host: Host(done),
 ) -> (root, may, heap, host: Host(append(_, done)), made: Option((inst: Name, rt: Loop(D, inst, thread)))) {
     (name = inst, own = held) = ghost.make(algebra = names, value = .Unit);
     ghost.forget(own = held);
-    .Some(value = state) = D.open(inst = inst).made else { .None { (made = .None) } };
+    .Some(value = state) = D.open(tasks, inst = inst).made else { .None { (made = .None) } };
     (made = .Some(value = (rt = .Loop(inner = state), inst = inst)))
 };
 

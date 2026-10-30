@@ -10595,7 +10595,8 @@ An `Op` is one of these, each with the tokens it needs:
 - `.Spawn`, `.Join`, `.JoinNext`, `.Cancel`, `.CancelAll`: the start, the
   join and the stop of a task or of a group (below). A `.Spawn` is never
   stopped: the child exists once the driver has it, and a stopped spawner
-  stops and joins it as any other.
+  stops and joins it as any other;
+- `.Room`: whether a `.Spawn` asked next would wait for a seat (below).
 
 The reply to a request is `Reply(want)`, one family indexed by the request,
 so it has one layout at every index (section 5): the tokens the operation
@@ -10674,8 +10675,9 @@ formers it chooses (section 4.7):
   `1`, which never leaves that thread;
 - `Send`, the fact it asks of the state of each task it runs (below);
 - `open`, which takes the thread's `Mask` at `.Top`, its `Blocking`, the
-  `Heap` and the `Host`, gives them back and gives a `Loop`, or `.None`
-  where it cannot make one;
+  `Heap`, the `Host` and `tasks`, the most tasks the loop runs at once
+  (below), gives them back and gives a `Loop`, or `.None` where it cannot
+  make one;
 - `close`, which takes the `Loop` back, with the `Host`: a loop may hold a
   descriptor of the system, the poller of `evented`, and closing it is a
   call;
@@ -10759,6 +10761,31 @@ bytes, and a function that runs it:
 - `driver.cancel(task).await` stops the task (above) and gives the promise
   back. A timeout of a task is a join with a deadline, then `cancel`, then a
   join at `forever`, which gives back what the child held.
+
+**Seats.** `driver.open` takes `tasks`, a key, the most spawned tasks the
+loop runs at once; where the program gives none it is `driver.default_tasks`,
+1048576. A driver that keeps a seat for each live task, `evented` and
+`ring`, makes the tables of its seats at `open`, one allocation each for
+`tasks` seats, and writes a seat's cells only once a task first takes it: the
+system maps a page of a table once a task is placed in it, so the memory a
+loop holds follows the most tasks it ran at once, and not `tasks`. A seat
+takes 176 bytes of these tables on `evented` and 184 on `ring`, so the
+default reserves about 180 MB of address space for each loop. No request
+allocates, and no loop allocates after `open`. Where the system commits
+memory at the allocation, with no overcommit, the whole of `tasks` is
+committed at `open`, and the program gives the count it needs.
+
+A `.Spawn` on a loop whose every seat holds a task waits: the spawner is
+parked until a task of the loop ends, and then takes its seat. The request
+carries a task already prepared, so the driver cannot give the future back
+instead. A loop whose every task waits on the spawner never wakes it, as a
+full channel whose reader waits on the writer never wakes the writer, and
+the program hangs. `driver.room().await` answers `.Free`, a `.Spawn` asked
+next takes a seat at once, or `.Full`, it would wait: a program that must
+not wait asks it before it prepares the task, and keeps its future where the
+loop is full. On `evented` and `ring` the task answered `.Free` runs next,
+so no other task of the loop takes the seat first. `inline` and `workers`
+have no seats, and answer `.Free`.
 
 **Stepping a spawned task.** `prepare` also makes `step`, which `.Spawn`
 carries beside `run`: one step of the task, for a driver that returns to its
@@ -11070,15 +11097,16 @@ word there. A member that ran on a thread of its own is joined with
 spawned while it runs on one thread, over epoll or kqueue, chosen by `match
 target`, edge-triggered, through `poller.lus`. Its `Loop` holds the
 poller's descriptor, the doorbell of the bells, and the tables of the
-loop, made once by `open`: the ring of seats to visit, the mark, deadline
-and spare entry of each seat, and its registrations, indexed by
-descriptor, 4096. Its seats, one for each live task, 256, are an array on
-the stack of `block_on`, written in order and never wiped: the cells below
+loop, made once by `open`: the seats, and its registrations, indexed by
+descriptor, 4096. The seats are three arrays of `tasks` cells (Seats,
+above), written in order from the first and never wiped: the cells below
 the count of seats used hold seats and the rest are empty, so a run sets up
-nothing it does not use and no request allocates. A seat holds what steps a
-task, its cell, its `run` and its header; what a task whose request waits
-keeps, the request with the answer it will read, is at the same index of a
-second such array. The loop's counts are in one cell, and its functions
+nothing it does not use, and empties at its end only the cells it used. A
+seat holds what steps a task, its cell, its `run` and its header; what a
+task whose request waits keeps, the request with the answer it will read,
+is at the same index of a second array; the third holds the seat's link on
+the ring of seats to visit, its mark, its deadline and an entry of the
+stack of freed seats. The loop's counts are in one cell, and its functions
 take that cell's address. A spawned task
 sits in a seat and is stepped through its cell and its `run`; the key of a
 spawn is its seat, and `.Cancel` checks the header's address in the seat

@@ -21,7 +21,7 @@ driver = std.driver;
 
 pub Idle = * type { pub Idle };
 
-open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
+open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, tasks: u64, done: List(Event), host: Host(done))
     -> (root, may, heap, host: Host(append(_, done)), made: Option(Idle)) {
     (made = .Some(value = .Idle))
 };
