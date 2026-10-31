@@ -1,0 +1,7 @@
+error[LUS2028]: a closed computation without `const`: `sub_wrap(a = 0, b = 1)` depends on nothing: write `const sub_wrap(a = 0, b = 1)` for the checker to compute it, or give it an input
+  --> compiler/tests/elab/fail/a_fact_kept_before_its_width_is_known/main.lus:18:22
+   |
+18 |     (diff = every) = sub_wrap(a = 0, b = 1);    //~ ERROR LUS2028
+   |                      ^^^^^^^^^^^^^^^^^^^^^^
+   = term: sub_wrap(a = 0, b = 1)
+1 error

@@ -475,13 +475,19 @@ impl ScopeRead {
             // reads what that level holds here, which a later hole may hold
             // another local at: it is not kept (`lang.md` 4.2). The facts
             // stand under the binders of the hole, of which `places` are at
-            // or below the local.
+            // or below the local. Nor is a read that names an unknown, which
+            // a later solution makes another read.
             let past = |ctx: &mut Ctx, (facts, _): &(Vec<(String, Value, Value)>, Vec<String>)| {
                 let values: Vec<Value> = facts
                     .iter()
                     .flat_map(|(_, value, ty)| [value.clone(), ty.clone()])
                     .collect();
-                crate::facts::levels_of(ctx, &values).map_or(true, |levels| {
+                let open = values.iter().any(|value| {
+                    ctx.quote(value).map_or(true, |term| {
+                        lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
+                    })
+                });
+                open || crate::facts::levels_of(ctx, &values).map_or(true, |levels| {
                     levels.iter().any(|level| level.0 as usize >= places)
                 })
             };
@@ -1042,7 +1048,12 @@ fn moved(
     let through = ctx.cx().def_reads() != reads;
     let term = written_under(ctx, site, &moved_value)?;
     let ty = written_under(ctx, site, &moved_ty)?;
-    let kept = match through || ctx.cx().work_left() == 0 {
+    // An unknown the fact names may be solved after this hole, and a read
+    // then computes what its solution makes of the fact, where what was kept
+    // would still name the call the unknown stood in: it is not kept.
+    let open = lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
+        || lus_core::zonk::has_unsolved_meta(ctx.cx(), ty).is_some();
+    let kept = match through || open || ctx.cx().work_left() == 0 {
         true => None,
         false => crate::tokens::keep_fact(ctx, at, local, defs, places, (moved_value, moved_ty)),
     };
