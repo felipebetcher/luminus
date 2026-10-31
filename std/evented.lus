@@ -1103,6 +1103,12 @@ no_seat: u64 = 18446744073709551615;
 // The words of the watch table: two for each of 4096 descriptors.
 watch_words: usize = 8192;
 
+// The descriptors the watch table holds, two words each. A descriptor
+// numbered past them is refused where a task would wait on it: the request
+// is answered with `TooManyOpenFiles`, and no task waits on a descriptor
+// the loop would never wake.
+watched: u64 = 4096;
+
 // An array of words of the loop, full: plain values that a turn reads and
 // writes by index, each index checked against `size`.
 Token = tracked type (n: Nat, at: Ref(Array(u64, n))) {
@@ -2376,6 +2382,7 @@ watch_on = function (
     who: u64,
     side: u64,
 ) -> (host: Host(append(_, done)), polls, tasks: Tasks(places, f), open, result: Result(Unit, system.Error)) {
+    .Yes = key_of(file) < watched else { .No { (tasks, result = .Error(reason = .TooManyOpenFiles)) } };
     (result = armed) = arm(held, file, waits = waits);
     .Ok = armed else { .Error(reason) { (tasks, result = .Error(reason)) } };
     (tasks = set) = set_watcher(tasks, key = key_of(file), who, side);

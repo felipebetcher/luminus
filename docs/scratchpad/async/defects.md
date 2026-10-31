@@ -2719,9 +2719,13 @@ stops seven more programs, each at a record that holds a `Result` or a
 `an_echo_server_in_two_seats_on_evented` and `_on_ring`. Their `.rir`
 snapshots are not blessed.
 
-## 77. Open: `evented` never wakes a descriptor numbered 4,096 or more
+## 77. Fixed: `evented` never woke a descriptor numbered 4,096 or more
 
-Not fixed. The watch table of `evented` is 8,192 words, two for each
+Fixed: `watch_on` refuses a descriptor past the table with
+`TooManyOpenFiles`, so the request fails where it would wait, and the
+10,000-connection run of `parked` ends, its reads past 4,095 refused. The
+table is not sized at `open` (a bound there changes the driver contract).
+What it was: The watch table of `evented` is 8,192 words, two for each
 descriptor (`watch_words`), and `set_at` writes nothing past its end. A
 task that waits on a descriptor numbered 4,096 or more is never woken: a
 server with 10,000 connections hangs once its descriptors pass 4,095

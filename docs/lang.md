@@ -11772,7 +11772,9 @@ spawned while it runs on one thread, over epoll or kqueue, chosen by `match
 target`, edge-triggered, through `poller.lus`. Its `Loop` holds the
 poller's descriptor, the doorbell of the bells, and the tables of the
 loop, made once by `open`: the seats, and its registrations, indexed by
-descriptor, 4096. The seats are five arrays of `tasks` cells (Seats,
+descriptor, 4096. A task that would wait on a descriptor numbered 4096 or
+more is answered at once with `TooManyOpenFiles` (`.Failed`), and does not
+wait: the loop never parks a task it could not wake. The seats are five arrays of `tasks` cells (Seats,
 above), written in order from the first and never wiped: the cells below
 the count of seats used hold seats and the rest are empty, so a run sets up
 nothing it does not use, and empties at its end only the cells it used. A
