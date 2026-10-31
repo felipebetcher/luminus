@@ -77,16 +77,16 @@ read again against its extern and the file is written again with
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 2 | | | 2 | 2 | | |
-| `effects.lus` | 6 | 2 | | 4 | 4 | | |
+| `effects.lus` | 7 | 3 | | 4 | 4 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
-| `machine.lus` | 32 | 3 | | 29 | 29 | | |
+| `machine.lus` | 45 | 3 | | 42 | 42 | | |
 | `floats.lus` | 18 | 2 | | 16 | 16 | | |
-| `prelude.lus` | 10 | 8 | | 2 | 2 | | |
+| `prelude.lus` | 11 | 9 | | 2 | 2 | | |
 | `system.lus` | 26 | | | 26 | | | 26 |
 | `driver.lus` | 10 | | | 10 | | | 10 |
 | `poller.lus` | 10 | | | 10 | | | 10 |
 | `uring.lus` | 6 | | | 6 | | | 6 |
-| all | 290 | 50 | 1 | 239 | 187 | | 52 |
+| all | 310 | 53 | 1 | 256 | 204 | | 52 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -760,7 +760,7 @@ kernel made inside `enter_ring`: it is the statement of `read` of
 ### `machine.lus`, `prelude.lus`
 
 Names of `machine.lus`: `Integer` (`integer`), `nat` (`nat_of`), `int`
-(`int_of`). The six facts and the twenty-five instructions have a lemma in
+(`int_of`). The four facts and the thirty-eight instructions have a lemma in
 `widths.v`, each read against its extern and the same: the section "The
 integers of every width" lists them, and says how the functions of the
 prelude that a statement names are read.
