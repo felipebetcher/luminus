@@ -1,0 +1,8 @@
+error[LUS2002]: cannot infer: the checker cannot work out `?33`
+  --> compiler/tests/elab/fail/a_mend_that_leaves_a_fact_of_the_record_open/main.lus:14:53
+   |
+14 |     -> (after: 0 Q(T, n), access: Access(q, after)) {    //~ ERROR LUS2002
+   |                                                     ^^^^^^^^^^^^^^^^^^^^^^
+   = type: Eq(content_at(held.slots, i), Uninit)
+   = unknown: ?33
+1 error

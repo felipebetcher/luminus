@@ -2068,7 +2068,13 @@ channel needs a type of its own over an invariant, a library question.
 
 ## 52. The mend of a record whose fact field is a function of a content is an internal error
 
-Open. A record with a field `late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit)`, written at `len`, gives LUS9003 ("an id that this store does not hold") at the function, not a refusal: the mend cannot build the field as a hole, and should say so. `std/channel.lus` keeps such facts outside its record, in `Holds`.
+Fixed, with `a_mend_that_leaves_a_fact_of_the_record_open`. The mend built
+the record at the new `len` and left `late` an unknown: a proposition
+whose type holds no unknown is answered by a hypothesis in scope (2.3), and
+the one in scope speaks of the old `len`. The content went to the core with
+the unknown in it, and the core types no unknown: LUS9003. The mend now
+reports the open unknown where it is checked, LUS2002. The message names the
+unknown and its type, not the field. Was open. A record with a field `late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit)`, written at `len`, gives LUS9003 ("an id that this store does not hold") at the function, not a refusal: the mend cannot build the field as a hole, and should say so. `std/channel.lus` keeps such facts outside its record, in `Holds`.
 
 ```lus
 (Ref, Access) = std.memory;
