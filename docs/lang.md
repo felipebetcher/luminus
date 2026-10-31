@@ -2001,6 +2001,23 @@ T, token: P)`.
   The child's `.Wait` is the parent's, with the same mail and access, and
   the parent's state keeps what the child waits on, erased, with its
   equation to the child's family in what the parent holds of the slot.
+- **An operation the code does not show.** Where neither the equation nor
+  the constructor of the request shows its operation, as where a key picks
+  it, the stop takes the request apart where it runs, `split_request`, and
+  switches on the operation: each branch writes the mail of its kind and
+  hands up the `.Wait` of that kind. So the record of slots holds a mail of
+  every kind, and the state of that stop keeps the kind in the program, and
+  the request by its kind erased, `Kinded`, with the equation to the
+  request. Where the step resumes the stop, it switches on that kind and
+  reads the reply out of the mail of that kind at the request it awaited,
+  through the same address, `reply_ref`. The reply is a value of the
+  program, so at each instance of the machine the kind of the request is
+  known (section 5): an `await` whose reply has no layout there is
+  LUS6002. The stop costs a jump on the operation where it writes the mail,
+  a jump on the kind where it resumes, a byte of the state, and the mails
+  of the kinds the body awaits no other way, 576 bytes for all fourteen on
+  `x86_64-linux`. An `await` whose operation the code shows costs none of
+  it.
 - **A loop.** The code after the loop is written at each exit of it, where
   the names the loop binds stand for the loop's values. So that code names
   nothing the loop binds, a state, a name a pattern of its body binds or a
@@ -12114,7 +12131,7 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`; the kind of each operation, `OpKind`, and its operation, reply and mail, `OpOf`, `ReplyOf`, `MailOf`, `Asking`, `ask`; a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `armed_mask`, `sleeper`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`; the kind of each operation, `OpKind`, and its operation, reply and mail, `OpOf`, `ReplyOf`, `MailOf`, `Asking`, `ask`; a request by its kind where the code does not show it, `Kinded`, `kinded`, `ReplyKinded`, `split_request`, `reply_ref`, `reply_cast`, `reply_access`, `reply_emptied`; a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `armed_mask`, `sleeper`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
 | `group.lus` | `join_next`, the wait of a group for the end of a member, which looks at the group first (section 4.11) |
 | `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
 | `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |
