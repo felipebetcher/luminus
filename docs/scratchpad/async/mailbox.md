@@ -223,3 +223,22 @@ so it waits. What is built needs none:
 - begin/try_now/retry/give_up/perform/arm_parked match on `kind`, and in each
   branch the cell is its operation's mail.
 - A parked seat keeps `kind` and `box`.
+
+## Open: a stop where a token is live
+
+A stop where a token is live across the `await` keeps its mail in the
+slots, and so does a stop in a loop of a function with an erased
+parameter (lang.md 2.5). The cut that lends the mail gives each token out
+by a name of its own, through `SlotAccess`, and the mend at the reply
+builds the frame of those names, which the facts the state keeps do not
+name. Lifting it needs the token's identity to survive the round trip
+through the driver: an equation of each token to its field carried in
+`SlotAccess`, or a mend that gives a token back as the shell names it and
+is sound for a type of several values.
+
+It is left for now: the gain is nil today. `bench/async/parked_*` (4,000
+and 10,000 tasks parked on a read, benchmarks.md) costs 144.3 bytes a task
+before and after, since each task keeps the `Alloc` of its buffer across
+its one read, and a task of one stop pays the same bytes for its mail in
+the slots or in its stop. The mail in the stop saves only where stops of
+two kinds overlap with no token live across them.
