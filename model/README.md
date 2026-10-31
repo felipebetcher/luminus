@@ -15,7 +15,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `wide.v` | A load and a store of an integer and of an address over several cells of one byte, as programs over loads and stores of one byte. |
 | `layout.v` | A byte, `Layout`, and the definitions of `prelude.lus`, `bytes.lus` and `memory.lus` over it: the size, `Rep`, `Filled`, the bytes of a value, `Bounded`, `whole`, `Reads`, `Valid` and `laid_apart`, over `nat`, line against line. |
 | `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
-| `variants.v` | The reading of a type of several constructors: with a tag, with none, and in one word. |
+| `variants.v` | The reading of a type of several constructors: of the tag shape, with no tag, and of the niche shape. |
 | `recursive.v` | A type that mentions itself through a token: the access to an empty cell reads only the layout of its type, and a reading made from itself is the union of its approximations. Needs a build. |
 | `access.v` | The tracked moves and the tracked facts of an access. |
 | `instructions.v` | The reads and the writes, and the addresses inside an array. |
@@ -1119,8 +1119,8 @@ value, with no byte for padding.
 | `Ref(T)` | 8 | 8 | the pieces 0 to 7 of the address |
 | `Array(T, n)` | `n * size(T)` | that of `T` | those of each element; none for an empty cell |
 | a record, a tuple | each field at the next offset its alignment divides, then rounded up to the alignment | the largest of the fields, 1 with none | those of the fields; none in the padding |
-| a type with a tag | the offset of the fields plus the largest constructor, rounded up | the largest of 8 and the fields' | the number of the constructor in 8 bytes, then its fields; none elsewhere |
-| the one-word shape | 8 | 8 | the pieces of the address, or eight zeros |
+| a type with a tag | the offset of the fields plus the largest constructor, rounded up | the largest of the tag's and the fields' | the number of the constructor in the `w` bytes of the tag, then its fields; none elsewhere |
+| the niche shape | that of `held`, rounded up to the largest alignment of the constructors | the largest of the constructors' | the fields of `held`, or the number of another constructor in `width` bytes at `at`; none elsewhere |
 | `Unaligned(T)` | that of `T` | 1 | those of `T` |
 
 A field held at `0` or `tracked` and a field of no size have no bytes.
@@ -1186,7 +1186,7 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   each adds to a number. `with_address(at, a)` gave a `Ref` at any `a`
   that is not zero, so at `2^64 - 8`, and the field at offset 8 of a
   record there has the number `2^64`, which is zero in 64 bits. That
-  `Ref` is null. `.Some` of it is the word of `.None` (the one-word
+  `Ref` is null. `.Some` of it is the word of `.None` (the niche
   shape), so a `match` runs the branch the checker refuted. The library
   now says of every `Ref(T)` that its number plus `size(T)` is below
   `2^64`. `with_address` asks it of the number it is given, `fits:
@@ -1324,7 +1324,7 @@ byte where the byte has one. The loops `freeze_bytes` and `copy_bytes`
 are in `std/bytes.v`.
 
 Step 5 is done, with step 7, which takes from a cell the word it could still hold. A type has `ty_align` and `ty_bytes`; an integer,
-`Byte`, a `Ref` and the one-word shape are runs of bytes, read and
+`Byte`, a `Ref` and `Option(Ref(T))` are runs of bytes, read and
 written by `load_int`, `load_ref` and `store_word`; a record lays out its
 fields with padding, and its shell owns the padding. `access` carries
 the three facts of its address (`placed_at`), and `placed` gives them at
@@ -1543,7 +1543,7 @@ ty_erased  : bool                           the type has no bits: held at 0 or t
 or `Piece l k`. The layout of section 5 of `lang.md` is computed in
 `types.v` from sizes and alignments: `struct_offsets`, `struct_size` and
 `struct_align` for a record or a tuple, `tag_offset`, `tag_size` and
-`tag_align` for a type with a tag.
+`tag_align` for a type with a tag of `w` bytes.
 
 `ty_rep v q ws` says that `ws` are the words of `v` in the program, and
 holds the part `q` of every token `v` holds. An erased field is in the value
@@ -1580,11 +1580,11 @@ A type has these laws, and every lemma below holds of every `type`:
 | `Integer(sign, width)` | `integer signed k`, `k` bytes at the alignment `k`: the `k` low bytes of the number, lowest first, as `Num`. `u8`, `u64` and `i64` are three of them. `read_integer` is `load_int` over them and `write_integer` is `store_word` (`instructions.v`). |
 | `Byte` | `byte_ty`: one byte, `Num n` with `n` below 256 or `Piece l k` with `k` below 8 |
 | `Ref(T)` | `ref T`: the eight pieces of a location, at the alignment 8, whose number has the bound of `T` (`fits_at`): above zero, and a cell of `T` there ends below `2^64`. `read_ref` is `load_ref` and `write_ref` is `store_word`. |
-| `Option(Ref(T))`, the one-word shape | `option_ref T`: the pieces of the address, or eight zero bytes for `.None`. `read_option_ref` and `write_option_ref`. |
+| `Option(Ref(T))`, of the niche shape | `option_ref T`: the pieces of the address, or eight zero bytes for `.None`. `read_option_ref` and `write_option_ref`. |
 | `Unaligned(T)` | `unaligned T`: `T` at the alignment 1, the same values and bytes |
-| a type of several constructors with a tag | `tagged R Rs`, over the records of its constructors, `R` the first (`variants.v`): the number of the constructor in eight bytes, then its record at `tagged_start`, then padding. Its layout is the `.Tagged` the checker computes (`tagged_records_layout`). Where a constructor is not fixed, every cell keeps one level more, which holds the value. |
+| a type of several constructors with a tag | `tagged R Rs w`, over the records of its constructors, `R` the first (`variants.v`): the number of the constructor in the `w` bytes of the tag, then its record at `tagged_start`, then padding. `w` is an alignment and holds the number of the last constructor. Its layout is the `.Tagged` the checker computes (`tagged_records_layout`). Where a constructor is not fixed, every cell keeps one level more, which holds the value. |
 | a type of several constructors with no tag | `untagged R Rs j`: the record of the constructor `j`, the one the indices leave at the instance, at offset 0, then padding. Its empty content marks the padding `2`, so that a constructor of no size is not read as empty. |
-| a type in one word | `one_word E F ne nf`: eight zero bytes for the empty constructor `E`, the record of the full one `F` otherwise. The layout `.OneWord(empty, full, none, held)` carries `E` as `none`, so `whole` sees its fields of no bits. A value carries what the shape asks of its record: `E` has no cell and is filled, and `F` defines a byte that is no zero, a piece of its address. |
+| a type of several constructors of the niche shape | `niche R Rs held at width low`: the record of the constructor `held` at offset 0, then padding; the `j`-th other constructor is the number `low + j` in the `width` bytes at `at`, every other byte free. `niche_ok` decides what the shape asks of the records: every other one takes no byte, the number lies in the record of `held`, `width` bytes tell the others apart, and the empty content of `held` marks no cell as a value does. A value of `held` carries `niche_free`: its bytes leave out every number taken (`leaves_out`). A tag of `n` constructors leaves out every number from `n` below `2^(8w)` (`tagged_leaves_out`), and an address leaves out 0 (`ref_leaves_out`). The layout `.Niche` carries every record, so `whole` sees the fields of no bits of the others. |
 | an atomic cell | `u64`: eight cells of the machine, at the alignment 8. An atomic instruction of 8 bytes reads and writes the eight as one step (`atomics/cell.v`). |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
 | `Part` | `Qp`, the positive rationals: `part_top(p) / part_bottom(p)`, a bijection (`part_q`). `part_sum` is `+`, `part_half` is `/ 2`, `part_of` is `*` (`std/parts.v`, above). |
@@ -1676,7 +1676,7 @@ definition that names a type takes its layout and its view in place of
 | `integer signed k` | `Scalar'(Number(signed), k, k)` | `integer_bytes`: the `k` low bytes of the pattern, which are `num_bytes z k` | no |
 | `byte_ty` | `Scalar'(Byte, 1, 1)` | `[b]` | no |
 | `ref T` | `Scalar'(Address, 8, 8)` | `address_rep`: the number of `l`, `size_of(ty_layout T)`, which is `ty_size T`, and `pieces l` | no |
-| `option_ref T` | the one-word shape, `OneWord(0, 1, Record'(Field(0, Scalar'(Address, 8, 8), End'), 8, 8))` | `None`, or the record of `.Some` | no |
+| `option_ref T` | the niche shape, `Niche(Choice(Record'(End', 0, 1), Last(Record'(Field(0, Scalar'(Address, 8, 8), End'), 8, 8))), 1, 0, 8, 0, 8, 8)` | the record of `.None`, or that of `.Some` | no |
 | `unaligned T` | `Unaligned(ty_layout T)` | that of `T` | that of `T` |
 | `array T n` | `Array(ty_layout T, n)` | `rep_cells` of the cells | that of `T` |
 | `record Ts` | `Record'(fields_layout 0 Ts, size, alignment)` | each field with bits, through its layout | no |
@@ -1854,9 +1854,9 @@ use.
 | the cut of a variant with no tag, at its constructor | `untagged_cut_mend`, left to right | `variant_cells.v` | |
 | the mend of a variant with no tag, to the content of its shell | `untagged_cut_mend`, right to left | `variant_cells.v` | |
 | the mend of a variant with no tag at part 1 | `untagged_mend_whole`, `untagged_uninit_mend_whole` | `variant_cells.v` | |
-| the cut of a variant in one word, at the constructor with an address | `one_word_cut_mend`, left to right | `variant_cells.v` | |
-| the mend of a variant in one word, to the content of its shell | `one_word_cut_mend`, right to left | `variant_cells.v` | |
-| the mend of a variant in one word at part 1 | `one_word_mend_whole`, `one_word_uninit_mend_whole` | `variant_cells.v` | |
+| the cut of a variant of the niche shape, at the constructor with bytes | `niche_cut_mend`, left to right | `variant_cells.v` | |
+| the mend of a variant of the niche shape, to the content of its shell | `niche_cut_mend`, right to left | `variant_cells.v` | |
+| the mend of a variant of the niche shape at part 1 | `niche_mend_whole`, `niche_uninit_mend_whole` | `variant_cells.v` | |
 | a token inside a content | `token_out`, `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
 | a piece of an array | `piece`, `piece_same`, `cell_piece` | `access.v` | |
 
@@ -2374,9 +2374,9 @@ with a tag whose value is plain bytes), `Unaligned`, an array, a record
 over the codes of its fields, a type of several constructors in each of
 its three shapes, an erased value, and a field of no bits that holds a
 token with a part or with none. A code is syntax, and cannot carry a fact
-of what it means, so the reading decides the two that the shapes ask: that
-the number of the constructors fits the 64 bits of the tag, and that the
-full record of the one-word shape has eight bytes. A code that fails one
+of what it means, so the reading decides what the shapes ask: that the
+number of the constructors fits the `w` bytes of the tag, and `niche_ok`
+of the niche shape. A code that fails one
 is read as the type with no tag over the same values; no type of the
 language is such a code. `B` is the type of its values, and
 holds no logic: `tinterp` reads the code as the `type` it names, and `tval`

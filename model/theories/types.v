@@ -291,18 +291,19 @@ Proof.
   intros Hfs. apply round_up_spec, is_align_pos, struct_align_is_align, Hfs.
 Qed.
 
-(** A type with a tag: the tag is one word at offset 0, and each
+(** A type of the tag shape: the tag is [w] bytes at offset 0, and each
     constructor is a struct of its own, at one offset: the first after the
-    tag that the largest alignment among them divides. *)
+    tag that the largest alignment among them divides ([lang.md] 5). The
+    bytes between the tag and that offset are padding. *)
 Definition tag_fields_align (cs : list (list (nat * nat))) : nat :=
   foldr Nat.max 1%nat (struct_align <$> cs).
-Definition tag_offset (cs : list (list (nat * nat))) : nat :=
-  round_up 8 (tag_fields_align cs).
-Definition tag_align (cs : list (list (nat * nat))) : nat :=
-  8 `max` tag_fields_align cs.
-Definition tag_size (cs : list (list (nat * nat))) : nat :=
-  round_up (tag_offset cs + foldr Nat.max 0%nat (struct_size <$> cs))
-    (tag_align cs).
+Definition tag_offset (w : nat) (cs : list (list (nat * nat))) : nat :=
+  round_up w (tag_fields_align cs).
+Definition tag_align (w : nat) (cs : list (list (nat * nat))) : nat :=
+  w `max` tag_fields_align cs.
+Definition tag_size (w : nat) (cs : list (list (nat * nat))) : nat :=
+  round_up (tag_offset w cs + foldr Nat.max 0%nat (struct_size <$> cs))
+    (tag_align w cs).
 
 Lemma tag_fields_align_is_align cs :
   Forall (Forall (λ f, is_align f.2)) cs → is_align (tag_fields_align cs).
@@ -311,22 +312,22 @@ Proof.
   apply is_align_max; [|done]. by apply struct_align_is_align.
 Qed.
 
-Lemma tag_align_is_align cs :
-  Forall (Forall (λ f, is_align f.2)) cs → is_align (tag_align cs).
+Lemma tag_align_is_align w cs :
+  is_align w → Forall (Forall (λ f, is_align f.2)) cs → is_align (tag_align w cs).
 Proof.
-  intros. apply is_align_max; [apply is_align_8|].
+  intros. apply is_align_max; [done|].
   by apply tag_fields_align_is_align.
 Qed.
 
-Lemma tag_size_divide cs :
-  Forall (Forall (λ f, is_align f.2)) cs → (tag_align cs | tag_size cs)%nat.
+Lemma tag_size_divide w cs :
+  is_align w → Forall (Forall (λ f, is_align f.2)) cs → (tag_align w cs | tag_size w cs)%nat.
 Proof.
-  intros. apply round_up_spec, is_align_pos, tag_align_is_align. done.
+  intros. apply round_up_spec, is_align_pos, tag_align_is_align; done.
 Qed.
 
 (** The offset of the constructors is aligned for each of their fields. *)
-Lemma tag_offset_divide cs :
-  Forall (Forall (λ f, is_align f.2)) cs → (tag_fields_align cs | tag_offset cs)%nat.
+Lemma tag_offset_divide w cs :
+  Forall (Forall (λ f, is_align f.2)) cs → (tag_fields_align cs | tag_offset w cs)%nat.
 Proof.
   intros. apply round_up_spec, is_align_pos, tag_fields_align_is_align. done.
 Qed.
@@ -1242,17 +1243,19 @@ Section types.
     - by case_decide.
   Qed.
 
-  (** The layout of [Option(Ref(T))] is the one-word shape ([lang.md] 3.3,
-      section 5): [.None] holds no leaf and [.Some] one address, so the
-      record of [.Some], one field of one word at offset 0, is held in the
-      word, and [.None] is zero. *)
+  (** The layout of [Option(Ref(T))] is the niche shape ([lang.md] 3.3,
+      section 5): [.None] takes no byte, and [.Some] holds one address,
+      which is never 0. So the record of [.Some], one field of one word at
+      offset 0, is held in the word, and [.None] is the number 0 there,
+      the one value taken just below the lowest valid one, 1. *)
   Definition option_ref_layout : Layout :=
-    OneWord 0 1 (Record' End' 0 1) (Record' (Field 0 (Scalar' Address 8 8) End') 8 8).
+    Niche (Choice (Record' End' 0 1) (Last (Record' (Field 0 (Scalar' Address 8 8) End') 8 8)))
+      1 0 8 0 8 8.
 
   Definition option_ref_view (T : type) (o : option loc) : Rep option_ref_layout :=
     match o with
-    | None => None
-    | Some l => Some (address_rep (ty_layout T) l, ())
+    | None => inl ()
+    | Some l => inr (address_rep (ty_layout T) l, ())
     end.
 
   Lemma option_ref_run T :
@@ -1264,11 +1267,12 @@ Section types.
     - intros [l|] Hl; simpl; [|done]. split; [by apply fits_at_bounded|done].
     - by intros [l|] _.
     - by intros [l|] _ _.
-    - intros [l|] bs at' _ Hr; cbn [Reads OnOption option_ref_view fst snd] in Hr.
+    - intros [l|] bs at' _ Hr; rewrite /option_ref_layout in Hr;
+        cbn [Reads option_ref_view fst snd choice equal is_held Pick OnSide] in Hr.
       + destruct Hr as [Hr _]. cbn [Reads fst scalar_word] in Hr.
         rewrite Nat.add_0_r contents_fmap in Hr.
         by apply bytes_read_take in Hr.
-      + by apply bytes_read_take in Hr.
+      + rewrite Nat.add_0_r in Hr. by apply bytes_read_take in Hr.
   Qed.
 
   Definition option_ref (T : type) : type :=

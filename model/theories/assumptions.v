@@ -86,9 +86,9 @@ Print Assumptions variant_uninit_mend_whole.
 Print Assumptions untagged_cut_mend.
 Print Assumptions untagged_mend_whole.
 Print Assumptions untagged_uninit_mend_whole.
-Print Assumptions one_word_cut_mend.
-Print Assumptions one_word_mend_whole.
-Print Assumptions one_word_uninit_mend_whole.
+Print Assumptions niche_cut_mend.
+Print Assumptions niche_mend_whole.
+Print Assumptions niche_uninit_mend_whole.
 Print Assumptions shell_split.
 Print Assumptions shell_agree.
 Print Assumptions token_out.
@@ -346,15 +346,18 @@ Print Assumptions widths.pattern_from_numbers.
 Print Assumptions widths.integer_bytes_num_bytes.
 Print Assumptions widths.from_numbers_decode.
 
-(** The types of several constructors, with a tag, with none and in one
-    word, the layout of a type with a tag as the checker computes it, and
-    their codes in the content of an invariant. *)
+(** The types of several constructors, of the tag shape, with no tag and
+    of the niche shape, the layout of a type with a tag as the checker
+    computes it, the numbers a tag and an address leave out, and their
+    codes in the content of an invariant. *)
 From luminus Require variants.
 Print Assumptions variants.tagged.
 Print Assumptions variants.untagged.
 Print Assumptions variants.tagged_records_layout.
-Print Assumptions variants.one_word.
+Print Assumptions variants.niche.
+Print Assumptions variants.tagged_leaves_out.
+Print Assumptions variants.ref_leaves_out.
 From luminus.invariants Require tokens.
 Print Assumptions tokens.tinterp_tagged.
 Print Assumptions tokens.tinterp_untagged.
-Print Assumptions tokens.tinterp_one_word.
+Print Assumptions tokens.tinterp_niche.
