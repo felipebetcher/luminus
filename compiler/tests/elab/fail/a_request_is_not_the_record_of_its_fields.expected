@@ -1,0 +1,8 @@
+error[LUS3002]: an equality hole fails: `access` asks the cell to hold `Asked(want = Request(op = want.op, bound = want.bound))`, and `access` says it holds `Asked(want)`
+  --> compiler/tests/elab/fail/a_request_is_not_the_record_of_its_fields/main.lus:14:5
+   |
+14 |     takes(box, op = want.op, bound = want.bound)    //~ ERROR LUS3002
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = left: Asked(want)
+   = right: Asked(want = Request(op = want.op, bound = want.bound))
+1 error
