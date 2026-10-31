@@ -47,6 +47,7 @@ atomics/sequential.v seqcell_rmw c9db35ba30267565
 atomics/sequential.v seqcell_store 1be3ac5763773451
 atomics/sequential.v seqcell_unmake 5be3ba2e4b2ce3d4
 atomics/views.v acquires_join d9059e21e3a0c706
+atomics/views.v acquires_none 4c3b73328ebae84d
 atomics/views.v at_elim 0f79b095ab625ec8
 atomics/views.v at_intro f97cab16ff055a25
 atomics/views.v at_mono 5c084141fd5a758c
@@ -127,6 +128,7 @@ numbers.v with_address_address 67c74e43ec7b86af
 numbers.v with_address_spec f490e04051bb29dd
 numbers.v with_address_with_address 478a05251b98c6d9
 std/atomic.v acquires_join_thread ed517ff87464b25b
+std/atomic.v acquires_none_thread 20c2c2c6bea0dc2a
 std/atomic.v compare_exchange_thread 6c1a369caec476f8
 std/atomic.v fence_acquire_release_thread a344b0878a3b290e
 std/atomic.v fence_acquire_thread 7f430b4b7f6caff5

@@ -108,6 +108,8 @@ pending_pair = function (P: tracked Type, Q: tracked Type, thread: ThreadId, lef
 pending_unpair : tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId, pending: Pending((left: P, right: Q), thread)) -> (left: Pending(P, thread), right: Pending(Q, thread))
 roles pending_unpair(P implicit, Q implicit, thread implicit, pending found)
 pending_unpair = function (P: tracked Type, Q: tracked Type, thread: ThreadId, pending: Pending((left: P, right: Q), thread)) { match pending as _ return (left: Pending(P, thread), right: Pending(Q, thread)) { (seen, will, paired) with (_: 0 Eq(Pending((left: P, right: Q), thread), pending, (seen, will, paired))) => { at_unpair(P = P, Q = Q, v = seen, kept = paired): tracked (left: At(P, seen), right: At(Q, seen)) = at_unpair(P, Q, seen, paired); match at_unpair(P = P, Q = Q, v = seen, kept = paired) as _'1 return (left: Pending(P, thread), right: Pending(Q, thread)) { (left_kept, right_kept) with (_'1: 0 Eq((left: At(P, seen), right: At(Q, seen)), at_unpair(P = P, Q = Q, v = seen, kept = paired), (left_kept, right_kept))) => ((seen, will, left_kept), (seen, will, right_kept)), }; }, }; }
+extern acquires_none : tracked function (thread: ThreadId) -> (will: Acquires(none, thread))
+roles acquires_none(thread implicit)
 extern released_none : tracked function (thread: ThreadId) -> (did: Releases(none, thread))
 roles released_none(thread implicit)
 extern releases_in : tracked function (v: View, thread: ThreadId, bound: Bound, did: Releases(v, thread), mask: Mask(thread, bound)) -> (saw: In(v), mask'1: Mask(thread, bound))

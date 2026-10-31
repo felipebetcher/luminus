@@ -1849,6 +1849,23 @@
                     (name will))
                   (arg kept
                     (name right_kept)))))))))))
+(extern (pub) acquires_none
+  (type
+    (mark tracked
+      (function
+        (binder thread
+          (type
+            (name ThreadId)))
+        (result
+          (tuple_type
+            (binder will
+              (type
+                (call
+                  (name Acquires)
+                  (arg
+                    (name none))
+                  (arg
+                    (name thread)))))))))))
 (extern (pub) released_none
   (type
     (mark tracked
