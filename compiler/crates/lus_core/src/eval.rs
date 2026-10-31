@@ -768,6 +768,35 @@ impl Cx {
         made
     }
 
+    /// Writes every value out, never as a name, from here until the call of
+    /// [`Cx::names_back_on`] it is paired with, for a read made through
+    /// more than this context, as [`Cx::without_names`] is for one made
+    /// through it alone.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    ///
+    /// # Invariants
+    ///
+    /// Each call is paired with one call of [`Cx::names_back_on`].
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::hypotheses::fields_again_are`.
+    pub fn names_off(&self) {
+        self.names_off.set(self.names_off.get().saturating_add(1));
+    }
+
+    /// Ends what one call of [`Cx::names_off`] began.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn names_back_on(&self) {
+        self.names_off.set(self.names_off.get().saturating_sub(1));
+    }
+
     /// Whether a variable is a name.
     pub fn is_name(&self, level: Lvl) -> bool {
         self.name_of(level).is_some()
