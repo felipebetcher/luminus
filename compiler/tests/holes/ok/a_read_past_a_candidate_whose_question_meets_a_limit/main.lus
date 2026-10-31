@@ -1,0 +1,18 @@
+// The read of `q` asks the access at `q`. The question of `pa`, at `p`,
+// reads the hypotheses, and `deep` holds a fact four fields deep, past what
+// a path is read: a limit, which says nothing of `p` and `q`. `qa` is at
+// `q`, and answers whatever is known of `pa` (lang.md 4.6).
+
+(Ref, Access) = std.memory;
+
+Deep = type { Deep(k: u64, same: Eq(k, 3)) };
+Three = type { Three(d: Deep) };
+Two = type { Two(c: Three) };
+One = type { One(b: Two) };
+
+get = function (p: Ref(u64), q: Ref(u64), deep: 0 One, pa: Access(p, .Init(1)), qa: Access(q, .Init(2)))
+    -> (n: u64, pa: Access(p, .Init(1)), qa: Access(q, .Init(2))) {
+    n = q.deref;
+    two: Eq(n, 2) = _;
+    (n)
+};

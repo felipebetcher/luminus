@@ -8013,6 +8013,11 @@ them:
 - Where no candidate is proved the same, one whose address is neither proved
   the same nor proved apart stops the search with the counterexample of 3.1,
   "I do not know that `p` is `q`: `p = 16`, `q = 24`" (LUS4008).
+- A question about a candidate that a limit of 3.1 or 3.2 keeps from being
+  decided leaves that candidate neither proved nor apart: a limit says
+  nothing of the two addresses (section 8). Another candidate proved the
+  same still answers, and only where none does is the limit the error
+  (LUS9002).
 - Where every candidate is proved apart, there is no access (LUS4018).
 
 A request that fixes the content, as `access: Access(at, .Uninit)` of `free`
