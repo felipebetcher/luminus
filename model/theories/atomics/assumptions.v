@@ -212,6 +212,18 @@ Print Assumptions seqcell_range.
 Print Assumptions dekker_side_spec.
 Print Assumptions dekker_safe.
 
+(** A rising cell: one writer, values that rise, and views in their order. *)
+Print Assumptions rising_le.
+Print Assumptions rising_insert.
+Print Assumptions rcell_make.
+Print Assumptions rcell_unmake.
+Print Assumptions rcell_whole_seen.
+Print Assumptions rcell_turn_last.
+Print Assumptions rcell_below.
+Print Assumptions rcell_risen.
+Print Assumptions rcell_load.
+Print Assumptions rcell_store.
+
 (** Threads: [join] frees its block, and a handle is joined once. *)
 Print Assumptions spawn_spec.
 Print Assumptions join_spec.

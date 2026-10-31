@@ -28,6 +28,14 @@ atomics/cell.v cell_turn_last 2d78761dbbdb21ad
 atomics/cell.v cell_unmake d1cca9244668e139
 atomics/cell.v cell_whole_seen 52dde9150dfb46ae
 atomics/cell.v cell_wrote 44c7b9618939bca7
+atomics/cell.v rcell_below 61f19ce9fa2665b0
+atomics/cell.v rcell_load 8b7f40b8a0030ec3
+atomics/cell.v rcell_make e10ed0771e0ac790
+atomics/cell.v rcell_risen 41fb4efe141ab334
+atomics/cell.v rcell_store ee50d351820b7613
+atomics/cell.v rcell_turn_last d30ca089f2e95488
+atomics/cell.v rcell_unmake 5d34d56bd80289e0
+atomics/cell.v rcell_whole_seen b4fb14ef296f91ab
 atomics/prophecy.v new_spec 374a3e1d0e203c64
 atomics/prophecy.v prophecy_end a09392790f0788be
 atomics/prophecy.v resolve_spec 2c910a603940fd46
@@ -126,6 +134,8 @@ std/atomic.v load_thread 30f0a00cb13cd1cb
 std/atomic.v released_none_thread 3ff2bb70798e80d7
 std/atomic.v releases_in_thread ea42734895ad9225
 std/atomic.v releases_join_thread d75b6fb914c98c77
+std/atomic.v rise_load_thread b0a0bb34d0eb4682
+std/atomic.v rise_store_thread d0070cd7ba176332
 std/atomic.v rmw_thread 4633f6a507baf7ac
 std/atomic.v seq_compare_exchange_thread c7dbc514df9e9232
 std/atomic.v seq_load_thread bf66b48c486d11d9

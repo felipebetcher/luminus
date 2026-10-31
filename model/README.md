@@ -70,7 +70,7 @@ read again against its extern and the file is written again with
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
 | `memory.lus` | 56 | 7 | 1 | 48 | 48 | | |
-| `atomic.lus` | 42 | 9 | | 33 | 33 | | |
+| `atomic.lus` | 51 | 10 | | 41 | 41 | | |
 | `invariant.lus` | 15 | 7 | | 8 | 8 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
@@ -85,7 +85,7 @@ read again against its extern and the file is written again with
 | `system.lus` | 26 | | | 26 | | | 26 |
 | `poller.lus` | 9 | | | 9 | | | 9 |
 | `uring.lus` | 6 | | | 6 | | | 6 |
-| all | 266 | 48 | 1 | 217 | 176 | | 41 |
+| all | 275 | 49 | 1 | 225 | 184 | | 41 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -286,7 +286,8 @@ are written.
 Names: `In` (`⌜canonical v⌝ ∗ ⊒V`), `Acquires`, `Releases`, `At`
 (`@{V} P`), `Cell` (`acell`), `Seen` (`aseen`),
 `Turn` (`turn`), `Wrote` (`wrote`), `SeqCell` (`seqcell`, which is
-objective: `seqcell_objective`). `Cell`, `Wrote` and `Turn` read the
+objective: `seqcell_objective`), `RiseCell` (`rcell`, which is objective:
+`rcell_objective`). `Cell`, `Wrote` and `Turn` read the
 `Write` they name as `cell_data`, `wrote_data` and `turn_data` of
 `atomics/view_data.v`. `View`, `none`, `join`, `ViewLe`, `Write`
 and `view` are data and functions of the library (above). `swapped` is a
@@ -330,6 +331,14 @@ one.
 | `seq_store` | instruction | `seq_store_thread`, over `seqcell_store` | `std/atomic.v` | same |
 | `seq_compare_exchange` | instruction | `seq_compare_exchange_thread`, over `seqcell_cas` | `std/atomic.v` | same |
 | `seq_rmw` | instruction | `seq_rmw_thread`, over `seqcell_rmw` | `std/atomic.v` | same |
+| `rise_share` | move | `rcell_make` | `atomics/cell.v` | same |
+| `rise_unshare` | move | `rcell_unmake` | `atomics/cell.v` | same |
+| `rise_whole_seen` | move | `rcell_whole_seen` | `atomics/cell.v` | same |
+| `rise_turn_last` | move | `rcell_turn_last` | `atomics/cell.v` | same |
+| `rise_below` | move | `rcell_below` | `atomics/cell.v` | same |
+| `risen` | move | `rcell_risen` | `atomics/cell.v` | same |
+| `rise_load` | instruction | `rise_load_thread`, over `rcell_load` | `std/atomic.v` | same |
+| `rise_store` | instruction | `rise_store_thread`, over `rcell_store` | `std/atomic.v` | same |
 
 `fence` is one lemma for each order. At `.Acquire`, `.Release` and
 `.Sequential` it is one instruction of the machine. At `.Relaxed` it is no
@@ -348,6 +357,16 @@ a `SeqCell` names no order: it is the instruction of the machine at
 `SeqCst`. `seq_compare_exchange` gives the state of the cell and leaves
 the cell at `swapped z e d`. `fits` of `seq_rmw` says, as for `rmw`, that
 the result is whole.
+
+A `RiseCell` is `rcell` of `atomics/cell.v`: the history of an `acell`
+whose rule makes every value `Held`, with one more fact of it, `rising`:
+a later write wrote a greater value at a view at least as high. The holder
+of the `Turn` is the one writer, and its only write is `rcell_store`, at
+`AcqRel` (the `.Release` of the library), of a value above the state, by a
+thread that has seen the last write, so every write keeps the history
+rising (`rising_insert`). `risen` is `rising_le` over two writes the cell
+has, and `rise_below` and the `below` of `rise_load` are `rising_last`.
+`rise_unshare` takes the `Turn` and does not use it.
 
 ### `invariant.lus`
 
