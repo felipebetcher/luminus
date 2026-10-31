@@ -3810,7 +3810,7 @@ run_loop = function (
     out: Ref(F.Output(args)),
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
-    fresh: Eq(F.Awaiting(args, at.slots.ref, state), .None),
+    fresh: Eq(F.Awaiting(args, at, state), .None),
     thread: ThreadId,
     places: 0 Places(thread),
     f: 0 u64,
@@ -3841,7 +3841,7 @@ run_loop = function (
     loop (
         current: 0 F.State(args) = state,
         own: Own(F, args, at, out, current) = own,
-        rooted: Rooted(F.Awaiting(args, at.slots.ref, current)) = .Running(got = .Start(none = fresh)),
+        rooted: Rooted(F.Awaiting(args, at, current)) = .Running(got = .Start(none = fresh)),
         g: 0 u64 = f,
         tasks: Tasks(places, g) = tasks,
         counts: Queue = counts,
@@ -3871,7 +3871,7 @@ run_loop = function (
                         .Ok(value = (counts = drained_counts, tasks = drained, own = left))
                     }
                 };
-                (access = a, filled = fl, result = r, slots = s, asks = told) = left;
+                (filled = fl, result = r, slots = s, asks = told) = left;
                 match kind {
                     // The root's yield is answered where it lies in its mail,
                     // as `settle` answers one; any other request is begun
@@ -3887,7 +3887,7 @@ run_loop = function (
                             .Yes { queued }
                             .No { pass }
                         };
-                        self(rooted = .Queued(got = .Replied(want = .Asking(kind, op, bound, box), same = told, access = replied)), tasks = counted, counts, now, root_until, root_bits, root_group, root_flight = 0, pass = started, looked, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                        self(rooted = .Queued(got = .Replied(want = .Asking(kind, op, bound, box), same = told, access = replied)), tasks = counted, counts, now, root_until, root_bits, root_group, root_flight = 0, pass = started, looked, current = after, own = (filled = fl, result = r, slots = s))
                     }
                     _ {
                         .Ok(value = (counts = begun_counts, tasks = begun, tried, until, group, flight)) = begin(ring, counts, tasks, kind, box, who = root_who, stop = .Go, asked = op, bound = bound, access = asked) else {
@@ -3897,7 +3897,7 @@ run_loop = function (
                             .Answered(reply = reply, access = replied) {
                                 match group & yielded == 0 {
                                     .Yes {
-                                        self(rooted = .Running(got = .Replied(want = .Asking(kind, op, bound, box), reply = reply, same = told, access = replied)), tasks = begun, counts = begun_counts, now, root_until, root_bits, root_group, root_flight = 0, pass, looked, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                                        self(rooted = .Running(got = .Replied(want = .Asking(kind, op, bound, box), reply = reply, same = told, access = replied)), tasks = begun, counts = begun_counts, now, root_until, root_bits, root_group, root_flight = 0, pass, looked, current = after, own = (filled = fl, result = r, slots = s))
                                     }
                                     .No {
                                         (tasks = counted, queued) = queued_of(tasks = begun);
@@ -3905,12 +3905,12 @@ run_loop = function (
                                             .Yes { queued }
                                             .No { pass }
                                         };
-                                        self(rooted = .Queued(got = .Replied(want = .Asking(kind, op, bound, box), reply = reply, same = told, access = replied)), tasks = counted, counts = begun_counts, now, root_until, root_bits, root_group, root_flight = 0, pass = started, looked, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                                        self(rooted = .Queued(got = .Replied(want = .Asking(kind, op, bound, box), reply = reply, same = told, access = replied)), tasks = counted, counts = begun_counts, now, root_until, root_bits, root_group, root_flight = 0, pass = started, looked, current = after, own = (filled = fl, result = r, slots = s))
                                     }
                                 }
                             }
                             .Waiting(now = lying, laid = laid, access = lies) {
-                                self(rooted = .Sleeping(kind, box, asked = op, now = lying, bound = bound, laid = laid, same = told, access = lies), tasks = begun, counts = begun_counts, now, root_until = until, root_bits = 0, root_group = group, root_flight = flight, pass, looked, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                                self(rooted = .Sleeping(kind, box, asked = op, now = lying, bound = bound, laid = laid, same = told, access = lies), tasks = begun, counts = begun_counts, now, root_until = until, root_bits = 0, root_group = group, root_flight = flight, pass, looked, current = after, own = (filled = fl, result = r, slots = s))
                             }
                         }
                     }

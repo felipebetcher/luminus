@@ -1105,17 +1105,19 @@ pub unlaid = function (head: Ref(Header), link: Access(bytes.value_at(raw = byte
 pub Spawning = * type { pub Here, pub Apart };
 
 // ---- The mail of a stop -----------------------------------------------------
-// A stop that awaits a request writes it into a cell of its frame, the mail
-// of the request's kind, sized by that operation alone: a yield's mail holds
-// a bound and a tag, a read's the descriptor and the buffer. The driver reads
-// the request where it lies, takes out what the operation needs, and writes
-// the reply over it; the step reads the reply there (lang.md 4.11). A driver
-// that returns to its loop between two steps hands the reply back through an
-// invariant at the index of the request, which the step made. A spawn hands
-// over a task, which has mails of its own, so the spawn's operation, its
-// mail, the answer and what a step hands up are one cycle (lang.md 2.4). In
-// the cycle each kind has a constructor of its own: a field typed by a
-// `match` on a kind that is not known is refused there.
+// A stop that awaits a request writes it into the mail of the request's kind,
+// a field of the stop's own constructor of the state, sized by that operation
+// alone: a yield's mail holds a bound and a tag, a read's the descriptor and
+// the buffer (lang.md 2.5). The driver reads the request where it lies, takes
+// out what the operation needs, and writes the reply over it; the step reads
+// the reply there (lang.md 4.11). A driver that returns to its loop between
+// two steps hands the reply back through an invariant at the index of the
+// request, which the step made. A spawn hands over a task, which has a mail
+// of its own, so the spawn's operation, its mail, the answer and what a step
+// hands up are one cycle (lang.md 2.4). In the cycle each kind has a
+// constructor of its own: the tag is the kind, so a wait is two words, its
+// tag and the address of the mail, where a field typed by a `match` on the
+// kind would need the kind beside it.
 
 // The head of a group's cell: whether the program may sleep on the group,
 // the seat the next answer looks from, the number of seats, the number of
@@ -2144,6 +2146,326 @@ pub ask = function (want: Request, box: Ref(MailOf(kind_of(want))), empty: Acces
     }
 };
 
+// The operation of a request as the record of the kind `K` it is of.
+pub op_at = 0 function (K: OpKind, want: 0 Request, is: Eq(kind_of(want), K)) -> OpOf(K) {
+    .Refl = is;
+    op_of(want)
+};
+
+// The mail of a stop at the request it asks, as a value at the kind `K`
+// the request is of, which the stop knows: a stop whose mail lies in its own
+// constructor of the state writes the state whole, with this in the field of
+// the mail (lang.md 2.5). `K` is a key, so each instance builds the mail of
+// one kind, and its layout is known there (lang.md 5).
+pub asked = function (K: const OpKind, want: Request, is: Eq(kind_of(want), K))
+    -> (mail: MailOf(K), same: Eq(AskedOf(K, op_at(want, is, K = K), want.bound), .Init(mail))) {
+    .Request(op, bound) = want;
+    const match K {
+        .Read {
+            match op {
+                .Read(file, buffer, size, waits = waits, open = open, free = free, n = n, before = before, access = access, whole = whole, full = full) {
+                    .Refl = is;
+                    (mail = .Asked(op = .Read(file, buffer, size, waits = waits, open = open, free = free, n = n, before = before, access = access, whole = whole, full = full), bound), same = .Refl)
+                }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .Write {
+            match op {
+                .Read { match is { } }
+                .Write(file, buffer, count, waits = waits, open = open, free = free, n = n, cells = cells, access = access, within = within, full = full) {
+                    .Refl = is;
+                    (mail = .Asked(op = .Write(file, buffer, count, waits = waits, open = open, free = free, n = n, cells = cells, access = access, within = within, full = full), bound), same = .Refl)
+                }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .Accept {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept(file, open = open) {
+                    .Refl = is;
+                    (mail = .Asked(op = .Accept(file, open = open), bound), same = .Refl)
+                }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .Connect {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect(file, to, open = open) {
+                    .Refl = is;
+                    (mail = .Asked(op = .Connect(file, to, open = open), bound), same = .Refl)
+                }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .Ready {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready(file, interest, waits = waits, open = open, free = free) {
+                    .Refl = is;
+                    (mail = .Asked(op = .Ready(file, interest, waits = waits, open = open, free = free), bound), same = .Refl)
+                }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .Notify {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify(ev, listen = listen) {
+                    .Refl = is;
+                    (mail = .Asked(op = .Notify(ev, listen = listen), bound), same = .Refl)
+                }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .Sleep {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep {
+                    .Refl = is;
+                    (mail = .Asked(op = .Sleep, bound), same = .Refl)
+                }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .Yield {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield {
+                    .Refl = is;
+                    (mail = .Asked(op = .Yield, bound), same = .Refl)
+                }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .Spawn {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = stake, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter) {
+                    .Refl = is;
+                    (mail = .Asked(op = .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = stake, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter), bound), same = .Refl)
+                }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .Join {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join(place, key, Done = Done, head = head, here = here, held = held) {
+                    .Refl = is;
+                    (mail = .Asked(op = .Join(place, key, Done = Done, head = head, here = here, held = held), bound), same = .Refl)
+                }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .Cancel {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel(place, key, Done = Done, head = head, here = here, held = held) {
+                    .Refl = is;
+                    (mail = .Asked(op = .Cancel(place, key, Done = Done, head = head, here = here, held = held), bound), same = .Refl)
+                }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .JoinNext {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext(group) {
+                    .Refl = is;
+                    (mail = .Asked(op = .JoinNext(group), bound), same = .Refl)
+                }
+                .CancelAll { match is { } }
+                .Room { match is { } }
+            }
+        }
+        .CancelAll {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll(group) {
+                    .Refl = is;
+                    (mail = .Asked(op = .CancelAll(group), bound), same = .Refl)
+                }
+                .Room { match is { } }
+            }
+        }
+        .Room {
+            match op {
+                .Read { match is { } }
+                .Write { match is { } }
+                .Accept { match is { } }
+                .Connect { match is { } }
+                .Ready { match is { } }
+                .Notify { match is { } }
+                .Sleep { match is { } }
+                .Yield { match is { } }
+                .Spawn { match is { } }
+                .Join { match is { } }
+                .Cancel { match is { } }
+                .JoinNext { match is { } }
+                .CancelAll { match is { } }
+                .Room {
+                    .Refl = is;
+                    (mail = .Asked(op = .Room, bound), same = .Refl)
+                }
+            }
+        }
+    }
+};
+
+// The access to a cell as it is. A stop asks the access to the frame of its
+// state through it after it writes the state whole, so that the frame
+// states its constructor and a field of it has an address (lang.md 2.10).
+pub stated = tracked function (T: Type, at: Ref(T), content: Content(T), access: Access(at, content))
+    -> (access: Access(at, content)) {
+    (access)
+};
+
 
 // A request a function builds is the function's result, a new value that
 // only its type speaks of (lang.md 1.3, rule 6): each of these gives the
@@ -2236,26 +2558,28 @@ pub Frame = type (S: Type, C: Type) { pub Frame(state: S, slots: C) };
 // The slots of a task that awaits no child: none.
 pub NoSlots = * type { pub NoSlots };
 
-// What a task owns between two steps, by the families of its machine: the
-// access to its state, that the state is full, the empty result, and what it
-// holds of its slots there (lang.md 4.11). The families are binders over the
-// arguments, so nothing here captures them.
+// What a task owns between two steps, by the families of its machine: that
+// the state is full, the empty result, and what it holds of its frame there,
+// the cell of the state among it. A machine may hold that cell cut: the
+// constructor of its state keeps the mail of the request it waits on, which
+// the driver holds, and the step reads the tag through the shell (lang.md
+// 2.10, 4.11). The families are binders over the arguments, so nothing here
+// captures them.
 pub OwnOf = function (
     Args: Type,
     State: function (args: 0 Args) -> Type,
     Output: function (args: 0 Args) -> Type,
     Slots: function (args: 0 Args) -> Type,
-    SlotAccess: function (args: 0 Args, at: Ref(Slots(args)), state: 0 State(args)) -> tracked Type,
+    SlotAccess: function (args: 0 Args, at: Ref(Frame(State(args), Slots(args))), state: 0 State(args)) -> tracked Type,
     args: 0 Args,
     at: Ref(Frame(State(args), Slots(args))),
     out: Ref(Output(args)),
     state: 0 State(args),
 ) -> tracked Type {
     (
-        access: Access(at.state.ref, .Init(state)),
         filled: Filled(state),
         result: Access(out, .Uninit),
-        slots: SlotAccess(args, at.slots.ref, state),
+        slots: SlotAccess(args, at, state),
     )
 };
 
@@ -2267,8 +2591,8 @@ pub AfterOf = function (
     State: function (args: 0 Args) -> Type,
     Output: function (args: 0 Args) -> Type,
     Slots: function (args: 0 Args) -> Type,
-    Awaiting: function (args: 0 Args, at: Ref(Slots(args)), state: 0 State(args)) -> Option(Asking),
-    SlotAccess: function (args: 0 Args, at: Ref(Slots(args)), state: 0 State(args)) -> tracked Type,
+    Awaiting: function (args: 0 Args, at: Ref(Frame(State(args), Slots(args))), state: 0 State(args)) -> Option(Asking),
+    SlotAccess: function (args: 0 Args, at: Ref(Frame(State(args), Slots(args))), state: 0 State(args)) -> tracked Type,
     args: 0 Args,
     at: Ref(Frame(State(args), Slots(args))),
     out: Ref(Output(args)),
@@ -2278,11 +2602,10 @@ pub AfterOf = function (
     match next {
         .Wait(kind, box, op = op, bound = bound) {
             (
-                access: Access(at.state.ref, .Init(after)),
                 filled: Filled(after),
                 result: Access(out, .Uninit),
-                slots: SlotAccess(args, at.slots.ref, after),
-                asks: Eq(Awaiting(args, at.slots.ref, after), .Some(value = .Asking(kind, op, bound, box))),
+                slots: SlotAccess(args, at, after),
+                asks: Eq(Awaiting(args, at, after), .Some(value = .Asking(kind, op, bound, box))),
             )
         }
         .Done {
@@ -2301,11 +2624,12 @@ pub AfterOf = function (
 // (lang.md 2.5): its parameters as a tuple, what a future holds; the type of
 // its result at those arguments; its states over them; what it waits on in
 // each state; the record of the slots of the children it awaits, one for each
-// callee, and what it holds of them in each state; the function that builds
-// its first state from the arguments where the task starts, with the
-// equation that it waits on nothing yet; and its step. A state is a value
-// the frame owns, which may be used once: the step takes it out and writes
-// the next one back. Every family takes the arguments erased, as a binder,
+// callee, and what it holds of its frame in each state, the cell of its state,
+// whole or cut but for the mail of the stop, and its slots; the function that
+// writes its first state from the arguments where the task starts, with the
+// equation that it waits on nothing yet; and its step. A state is a value the
+// frame owns, which may be used once: the step takes it out of its cell and
+// writes the next one back. Every family takes the arguments erased, as a binder,
 // so a step captures nothing. A `Machine` is a key or nothing, as an
 // `Allocator` is.
 //
@@ -2319,17 +2643,22 @@ pub Machine = * type {
         Output: function (args: 0 Args) -> Type,
         State: function (args: 0 Args) -> Type,
         Slots: function (args: 0 Args) -> Type,
-        Awaiting: function (args: 0 Args, at: Ref(Slots(args)), state: 0 State(args)) -> Option(Asking),
-        SlotAccess: function (args: 0 Args, at: Ref(Slots(args)), state: 0 State(args)) -> tracked Type,
-        start: function (args: Args, at: Ref(Slots(args)), empty: Access(at, .Uninit))
-            -> (state: State(args), filled: Filled(state), fresh: Eq(Awaiting(args, at, state), .None), slots: SlotAccess(args, at, state)),
+        Awaiting: function (args: 0 Args, at: Ref(Frame(State(args), Slots(args))), state: 0 State(args)) -> Option(Asking),
+        SlotAccess: function (args: 0 Args, at: Ref(Frame(State(args), Slots(args))), state: 0 State(args)) -> tracked Type,
+        start: function (args: Args, at: Ref(Frame(State(args), Slots(args))), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
+            -> (
+                state: 0 State(args),
+                filled: Filled(state),
+                fresh: Eq(Awaiting(args, at, state), .None),
+                slots: SlotAccess(args, at, state),
+            ),
         step: function (
             args: 0 Args,
             at: Ref(Frame(State(args), Slots(args))),
             out: Ref(Output(args)),
             state: 0 State(args),
             own: OwnOf(State, Output, Slots, SlotAccess, args, at, out, state),
-            got: Wake(Awaiting(args, at.slots.ref, state)),
+            got: Wake(Awaiting(args, at, state)),
             thread: ThreadId,
             done: List(Event),
             host: Host(done),
@@ -2367,22 +2696,44 @@ pub After = function (
 // The first state of a machine at those arguments, where a parent starts it
 // as a child: the machine is a key, so its start is known where the program
 // is built (lang.md 2.15).
-pub start_machine = function (F: const Machine, args: F.Args, at: Ref(F.Slots(args)), empty: Access(at, .Uninit))
-    -> (state: F.State(args), filled: Filled(state), fresh: Eq(F.Awaiting(args, at, state), .None), slots: F.SlotAccess(args, at, state)) {
-    F.start(args, at, empty = empty)
+pub start_machine = function (
+    F: const Machine,
+    args: F.Args,
+    at: Ref(Frame(F.State(args), F.Slots(args))),
+    cell: Access(at.state.ref, .Uninit),
+    empty: Access(at.slots.ref, .Uninit),
+) -> (
+    state: 0 F.State(args),
+    filled: Filled(state),
+    fresh: Eq(F.Awaiting(args, at, state), .None),
+    slots: F.SlotAccess(args, at, state),
+) {
+    F.start(args, at, cell = cell, empty = empty)
 };
 
 // The first state at the arguments a future holds, typed at the arguments
 // the future names.
-pub start_at = function (F: const Machine, args: 0 F.Args, values: F.Args, at: Ref(F.Slots(args)), same: Eq(values, args), empty: Access(at, .Uninit))
-    -> (state: F.State(args), filled: Filled(state), fresh: Eq(F.Awaiting(args, at, state), .None), slots: F.SlotAccess(args, at, state)) {
+pub start_at = function (
+    F: const Machine,
+    args: 0 F.Args,
+    values: F.Args,
+    at: Ref(Frame(F.State(args), F.Slots(args))),
+    same: Eq(values, args),
+    cell: Access(at.state.ref, .Uninit),
+    empty: Access(at.slots.ref, .Uninit),
+) -> (
+    state: 0 F.State(args),
+    filled: Filled(state),
+    fresh: Eq(F.Awaiting(args, at, state), .None),
+    slots: F.SlotAccess(args, at, state),
+) {
     .Refl = same;
-    F.start(args = values, at, empty = empty)
+    F.start(args = values, at, cell = cell, empty = empty)
 };
 
 // One step of a machine, as a driver calls it or as a parent steps a child in
 // its slot, with what woke the parent, which is what woke the child (lang.md
-// 2.5). The child's state and its mails stay in its frame.
+// 2.5). The child's state and its mail stay in its frame.
 pub step_machine = function (
     F: const Machine,
     args: 0 F.Args,
@@ -2390,7 +2741,7 @@ pub step_machine = function (
     out: Ref(F.Output(args)),
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
-    got: Wake(F.Awaiting(args, at.slots.ref, state)),
+    got: Wake(F.Awaiting(args, at, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -2437,8 +2788,8 @@ pub Future = 1 type (F: Machine, first: 0 F.Args) {
 
 // The cell a program allocates to spawn a task, or to run one with
 // `block_on`. Its layout names no driver: a body that spawns prepares the
-// child's cell, and names none (lang.md 4.11). The requests of the task lie
-// in its frame, each in the mail of its kind.
+// child's cell, and names none (lang.md 4.11). The request of the task lies
+// in its frame, in the mail of the stop it waits at.
 pub TaskCell = type (F: Machine, args: 0 F.Args) {
     pub TaskCell(header: Header, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
 };
@@ -2459,7 +2810,7 @@ pub Fresh = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args))
         frame: Shell(at.frame.ref, .Uninit),
         state: 0 F.State(args),
         own: Own(F, args, at.frame.ref, at.result.ref, state),
-        fresh: Eq(F.Awaiting(args, at.frame.slots.ref, state), .None),
+        fresh: Eq(F.Awaiting(args, at.frame.ref, state), .None),
         host: Host(.Nil),
     ),
 };
@@ -2496,7 +2847,7 @@ pub Started = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args
         frame: Shell(at.frame.ref, .Uninit),
         state: 0 F.State(args),
         own: Own(F, args, at.frame.ref, at.result.ref, state),
-        fresh: Eq(F.Awaiting(args, at.frame.slots.ref, state), .None),
+        fresh: Eq(F.Awaiting(args, at.frame.ref, state), .None),
         host: Host(.Nil),
     ),
 };
@@ -2534,7 +2885,7 @@ pub Asleep = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)
         state: 0 F.State(args),
         own: Own(F, args, at.frame.ref, at.result.ref, state),
         want: 0 Asking,
-        asks: Eq(F.Awaiting(args, at.frame.slots.ref, state), .Some(value = want)),
+        asks: Eq(F.Awaiting(args, at.frame.ref, state), .Some(value = want)),
         fill: Name,
         answer: Invariant(s, Answer(waiting(want), wake, fill), .Local(thread), answer_level),
         half: Stake(s, 1/2),
@@ -3702,7 +4053,7 @@ pub drive = function (
     out: Ref(F.Output(args)),
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
-    fresh: Eq(F.Awaiting(args, at.slots.ref, state), .None),
+    fresh: Eq(F.Awaiting(args, at, state), .None),
     spawning: Spawning,
     spent: List(Event),
     aside: Aside(spent),
@@ -3727,7 +4078,7 @@ pub drive = function (
     loop (
         current: 0 F.State(args) = state,
         own: Own(F, args, at, out, current) = own,
-        got: Wake(F.Awaiting(args, at.slots.ref, current)) = .Start(none = fresh),
+        got: Wake(F.Awaiting(args, at, current)) = .Start(none = fresh),
         aside: Aside(spent) = aside,
         stopper: Stopper(stop) = stopper,
         ran: List(Event) = .Nil,
@@ -3741,7 +4092,7 @@ pub drive = function (
         match next {
             .Done { .Ok(value = (aside = aside, stopper = stopper, own = left)) }
             .Wait(kind, box, op = op, bound = bound, access = asked) {
-                (access = a, filled = f, result = r, slots = k, asks = told) = left;
+                (filled = f, result = r, slots = k, asks = told) = left;
                 .Ok(value = (aside = back, stopper = looked, access = replied)) =
                     perform_in(kind, box, spawning, stop, thread = thread, aside = aside, stopper = stopper, op = op, bound = bound, access = asked) else {
                     .Error(reason) { .Error(reason) }
@@ -3749,7 +4100,7 @@ pub drive = function (
                 self(
                     got = .Replied(want = .Asking(kind, op, bound, box), same = told, access = replied),
                     current = after,
-                    own = (access = a, filled = f, result = r, slots = k),
+                    own = (filled = f, result = r, slots = k),
                     aside = back,
                     stopper = looked,
                 )
@@ -3818,7 +4169,7 @@ run_task = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
     spawning: Spawning,
     spent: List(Event),
@@ -3881,7 +4232,7 @@ pub make_run = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
 ) -> RunOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, v, done_of(at, capturable)) {
     function (word, how, stop, same = here, thread = t, root = mask, may = may, saw = s, stake = whole, spent = before, aside = lent, ender = ends) {
@@ -4209,13 +4560,13 @@ stepped_from = function (
     frame: Shell(cell.frame.ref, .Uninit),
     state: 0 F.State(args),
     own: Own(F, args, cell.frame.ref, cell.result.ref, state),
-    woke: Wake(F.Awaiting(args, cell.frame.slots.ref, state)),
+    woke: Wake(F.Awaiting(args, cell.frame.ref, state)),
     did: List(Event),
     host: Host(did),
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
     asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
 ) -> Result((root: Mask(thread, .Top), stepped: Stepped(done_of(at, capturable), parked_of(at, capturable), thread)), Exited) {
@@ -4244,7 +4595,7 @@ stepped_from = function (
             .Ok(value = (stepped = .Ended(wake = 0, task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
         }
         .Wait(kind, box, op = op, bound = bound, access = asked) {
-            (access = a, filled = f, result = r, slots = k, asks = told) = left;
+            (filled = f, result = r, slots = k, asks = told) = left;
             (name = wake, token = waking) = ghost.start(law = mutex.issued(1), state = 1);
             (name = fill, token = filling) = ghost.start(law = mutex.issued(1), state = 1);
             (name = s, handle = answer, left = whole) = invariant.create(
@@ -4262,7 +4613,7 @@ stepped_from = function (
                 s = s,
                 wake = wake,
                 is = is,
-                held = .Asleep(state = later, own = (access = a, filled = f, result = r, slots = k), want = .Asking(kind, op, bound, box), asks = told, fill = fill, answer = answer, host = ran),
+                held = .Asleep(state = later, own = (filled = f, result = r, slots = k), want = .Asking(kind, op, bound, box), asks = told, fill = fill, answer = answer, host = ran),
             );
             (name = m, handle = parked, left = again) = invariant.create(
                 P = function (name) { Asleep(at, s, wake, thread) },
@@ -4306,7 +4657,7 @@ step_task = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
     asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
     woken: Woken(n, v, parked_of(at, capturable), thread),
@@ -4376,7 +4727,7 @@ pub make_step = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
     asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
 ) -> StepOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, v, done_of(at, capturable), parked_of(at, capturable)) {
@@ -4398,7 +4749,7 @@ seal = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
     deep: Lt(depth(Started(at)), level_of(F, args)),
     thread: ThreadId,
@@ -4433,7 +4784,7 @@ pub prepare = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
     deep: Lt(depth(Started(at)), level_of(F, args)),
     asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
@@ -4458,8 +4809,7 @@ pub prepare = function (
     waiter: Waiter(done_of(at, capturable), at.header.waiter.ref),
 ) {
     .Future(args = values, same = e) = fut;
-    (state = initial, filled = full, fresh = none, slots = held) = start_at(values, at = at.frame.slots.ref, F = F, args = args, same = e);
-    mut at.frame.state = initial;
+    (state = initial, filled = full, fresh = none, slots = held) = start_at(values, at = at.frame.ref, F = F, args = args, same = e);
     mut at.header.waiter = 0;
     mut at.header.link = 0;
     (aligned = word_aligned) = memory.placed(at = at.header.run.ref);
@@ -6148,7 +6498,7 @@ pub MemberStarted = tracked type (F: Machine, cap: Nat, args: 0 F.Args, cell: Re
         frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
         state: 0 F.State(args),
         own: Own(F, args, cell.frame.ref, cell.result.ref, state),
-        fresh: Eq(F.Awaiting(args, cell.frame.slots.ref, state), .None),
+        fresh: Eq(F.Awaiting(args, cell.frame.ref, state), .None),
         host: Host(.Nil),
         words: WordsFact(front, ids),
         right: Right(front, ids, part),
@@ -6210,7 +6560,7 @@ pub MemberAsleep = tracked type (
         state: 0 F.State(args),
         own: Own(F, args, cell.frame.ref, cell.result.ref, state),
         want: 0 Asking,
-        asks: Eq(F.Awaiting(args, cell.frame.slots.ref, state), .Some(value = want)),
+        asks: Eq(F.Awaiting(args, cell.frame.ref, state), .Some(value = want)),
         fill: Name,
         answer: Invariant(s, Answer(waiting(want), wake, fill), .Local(thread), answer_level),
         half: Stake(s, 1/2),
@@ -7623,7 +7973,7 @@ run_member = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     spawning: Spawning,
     spent: List(Event),
     aside: Aside(spent),
@@ -7721,7 +8071,7 @@ make_member_run = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
 ) -> RunOf(memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))), n, v, member_done(args, cell, front, ids, part, capturable, F = F)) {
     function (word, how, stop, same = here, thread = t, root = mask, may = may, saw = s, stake = whole, spent = before, aside = lent, ender = ends) {
         run_member(word, spawning = how, stop, cell = cell, front = front, ids = ids, part = part, capturable = capturable, fact = fact, same = here, may = may, saw = s, stake = whole, aside = lent, ender = ends)
@@ -7786,7 +8136,7 @@ member_stepped_from = function (
     frame: Shell(seat.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
     state: 0 F.State(args),
     own: Own(F, args, seat.frame.ref, seat.result.ref, state),
-    woke: Wake(F.Awaiting(args, seat.frame.slots.ref, state)),
+    woke: Wake(F.Awaiting(args, seat.frame.ref, state)),
     did: List(Event),
     host: Host(did),
     words: WordsFact(front, ids),
@@ -7794,7 +8144,7 @@ member_stepped_from = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)), level_of(F, args)),
 ) -> Result((
     root: Mask(thread, .Top),
@@ -7837,7 +8187,7 @@ member_stepped_from = function (
             .Ok(value = (stepped = .Ended(wake, task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
         }
         .Wait(kind, box, op = op, bound = bound, access = asked) {
-            (access = a, filled = f, result = r, slots = k, asks = told) = left;
+            (filled = f, result = r, slots = k, asks = told) = left;
             (name = wake, token = waking) = ghost.start(law = mutex.issued(1), state = 1);
             (name = fill, token = filling) = ghost.start(law = mutex.issued(1), state = 1);
             (name = s, handle = answer, left = whole) = invariant.create(
@@ -7861,7 +8211,7 @@ member_stepped_from = function (
                     run = run,
                     frame = frame,
                     state = later,
-                    own = (access = a, filled = f, result = r, slots = k),
+                    own = (filled = f, result = r, slots = k),
                     want = .Asking(kind, op, bound, box),
                     asks = told,
                     fill = fill,
@@ -7913,7 +8263,7 @@ step_member = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)), level_of(F, args)),
     woken: Woken(n, v, member_parked(args, cell, front, ids, part, capturable, F = F), thread),
 ) -> Result((
@@ -8011,7 +8361,7 @@ make_member_step = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(MemberAsleep(args, cell, front, ids, part, s, wake, t, F = F)), level_of(F, args)),
 ) -> StepOf(
     memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
@@ -8052,7 +8402,7 @@ member_prepare = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
     deep: function (cell: Ref(TaskCell(F = F)), front: Ref(GroupFront(cap)), ids: GroupIds, part: Part)
         -> Lt(depth(MemberStarted(args, cell, front, ids, part, F = F)), level_of(F, args)),
@@ -8085,8 +8435,7 @@ member_prepare = function (
 ) {
     .Future(args = values, same = e) = fut;
     seat_full(F, at = cell, args = args);
-    (state = initial, filled = full, fresh = none, slots = held) = start_at(values, at = cell.frame.slots.ref, F = F, args = args, same = e);
-    mut cell.frame.state = initial;
+    (state = initial, filled = full, fresh = none, slots = held) = start_at(values, at = cell.frame.ref, F = F, args = args, same = e);
     mut cell.header.waiter = 0;
     mut cell.header.link = 0;
     // The run word becomes a cell of the front's address.
@@ -8322,7 +8671,7 @@ pub place = function (
     plain: NoMask(F.State(args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
-    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    holds: function (at: Ref(Frame(F.State(args), F.Slots(args))), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
     deep: function (cell: Ref(TaskCell(F = F)), front: Ref(GroupFront(n)), ids: GroupIds, part: Part)
         -> Lt(depth(MemberStarted(args, cell, front, ids, part, F = F)), level_of(F, args)),
@@ -9652,8 +10001,7 @@ pub block_on = function (
 ) {
     .Loop(inner = state) = rt;
     .Future(args = values, same = e) = fut;
-    (state = first, filled = full, fresh = none, slots = held) = start_at(values, at = at.frame.slots.ref, F = F, args = args, same = e);
-    mut at.frame.state = first;
+    (state = first, filled = full, fresh = none, slots = held) = start_at(values, at = at.frame.ref, F = F, args = args, same = e);
     (host = mine, child = theirs) = fork_host();
     .Ok(value = (rt = again, host = after, ended = .Ended(value = got, did = did, host = ran))) = D.block_on(
         at,
