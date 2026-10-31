@@ -619,11 +619,12 @@ fn undo(ctx: &mut Ctx, checkpoint: crate::ctx::Checkpoint, made: &Move) {
 
 /// The content a mend was asked for is read where the statement had solved
 /// the unknowns it names, and the statement is undone before the mend. A
-/// content that is an unknown once undone, or `.Init` of one, holds a value
-/// the call wrote and writes again after the move: it says nothing of the
-/// fields, so the mend is asked no content and the first one is tried
-/// (`lang.md` 2.10). `.Uninit` still says which mend is meant, and the call
-/// fixes the type it leaves open.
+/// content that is an unknown once undone, or `.Init` of a value that holds
+/// one, as `.Init(.Asked(op = ?, bound))`, holds what the call wrote and
+/// writes again after the move: it is no content that is known, so the mend
+/// is asked none and the first one is tried (`lang.md` 2.10). `.Uninit`
+/// still says which mend is meant, and the call fixes the type it leaves
+/// open.
 fn forget_undone(ctx: &mut Ctx, made: &mut Move) -> Elab<()> {
     let Kind::Mend(Mended::Access { asked, .. }) = &mut made.kind else {
         return Ok(());
@@ -639,7 +640,11 @@ fn forget_undone(ctx: &mut Ctx, made: &mut Move) -> Elab<()> {
     let unknown = match ctx.force(&content) {
         Ok(Value::Flex(..)) => true,
         Ok(Value::Ctor(id, args)) if Some(id) == init => match args.last() {
-            Some(value) => matches!(ctx.force(value), Ok(Value::Flex(..))),
+            Some(value) => match ctx.quote(value) {
+                Ok(term) => lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some(),
+                Err(ElabError::Core(CoreError::BadId)) => true,
+                Err(error) => return Err(error),
+            },
             None => false,
         },
         Ok(_) => false,

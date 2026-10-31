@@ -3209,7 +3209,9 @@ checker does both, where a field or the whole is asked (section 4.6):
   checked in one go. The record may be invalid in between, and the error, if
   any, is where the whole is asked.
 - Where the content that is asked is known, it says which of the two mends is
-  tried. Where it is not, the first is tried first.
+  tried. Where it is not, the first is tried first. A content asked as
+  `.Init(v)` with an unknown anywhere in `v` is not known: the statement
+  fixes the unknown only where it runs, after the mend.
 - So below part 1 mending gives back the content of the shell and no other:
   the erased fields of a shared record are not chosen again.
 - An access whose content is `.Uninit` is cut into accesses whose contents are
