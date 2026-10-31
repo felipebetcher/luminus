@@ -2408,6 +2408,21 @@ pub mend_update_after = function (
     }
 };
 
+// The pieces of a cut around one cell whose cell is two equal contents are
+// equal. The checker mends with it, and writes no function over the pieces:
+// one would capture the list, whose contents may hold facts of one thread
+// (lang.md 2.5, 3.8).
+pub mend_same = function (T: Type, front: List(Content(T)), a: Content(T), b: Content(T), tail: List(Content(T)), same: Eq(a, b))
+    -> Eq(append(front, .Cons(a, tail)), append(front, .Cons(b, tail))) {
+    match same { .Refl { .Refl } }
+};
+
+// The same list written at one index, of two equal lists, is the same.
+pub updated_alike = function (T: Type, a: List(Content(T)), b: List(Content(T)), i: Nat, value: Content(T), same: Eq(a, b))
+    -> Eq(update(a, i, value), update(b, i, value)) {
+    match same { .Refl { .Refl } }
+};
+
 // A cell written with what it holds leaves the list as it was: the content of
 // an array whose cell was taken and came back unchanged.
 pub update_same = function (T: Type, c: List(Content(T)), i: Nat)
