@@ -598,6 +598,36 @@ The benchmarks, instructions per operation, base → after:
   but pingpong on `workers` (+2%, a run on threads).
 - The base benchmarks link today's `bell.c`, which changed since `bf74acd0f`.
 
+### Tasks parked on a read (`parked`)
+
+`bench/async/parked_evented.lus` and `parked_ring.lus` with
+`parked_client.c`: the server accepts every connection into a seat of one
+group, and the task of each reads once into a 32-byte buffer of its own;
+the client opens every connection before it sends a byte, so every task
+waits on its read at once. 4,000 connections on `evented` (its watch table
+holds 4,096 descriptors, defects.md 77) and on `ring`, 10,000 on `ring`.
+Base: `bf74acd0f` with its own compiler and std; after: `37625f1cf`
+merged with the fix of the sum layout. One run each.
+
+| run | peak RSS KB, base → after | heap bytes, base → after |
+|---|--:|--:|
+| `evented`, 4,000 | 2,288 → 2,288 | 84,533,856 → 84,533,808 |
+| `ring`, 4,000 | 2,196 → 2,324 | 92,856,168 → 92,856,120 |
+| `ring`, 10,000 | 3,732 → 3,732 | 93,721,696 → 93,721,648 |
+
+- Each task costs 144.3 bytes of heap, base and after: (93,721,648 −
+  92,856,120) / 6,000, its seat in the group and its buffer. The rest of
+  the heap is the loop's tables, made for 1,048,576 tasks at `open` and
+  never touched, so peak RSS stays near 2 MB.
+- The 48 bytes less are the root task's frame. A task of `parked` is
+  unchanged: it keeps the `Alloc` of its buffer across the read, a token
+  live at the stop, so its mail stays in the slots; and with one stop a
+  mail in the slots or in the stop is the same bytes. The mail in the stop
+  saves where stops of two kinds overlap, and only where no token is live
+  across them.
+- The `ring` row at 4,000 moved by 128 KB in one run; the others match to
+  the page.
+
 ## Producer-consumer and two long-lived tasks over a channel (Linux)
 
 Measured with `run.sh prodcons pingpong`, RUNS=3, on the cloud machine

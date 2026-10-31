@@ -2718,3 +2718,30 @@ stops seven more programs, each at a record that holds a `Result` or a
 `an_echo_server_and_client_on_the_inline_driver`,
 `an_echo_server_in_two_seats_on_evented` and `_on_ring`. Their `.rir`
 snapshots are not blessed.
+
+## 77. Open: `evented` never wakes a descriptor numbered 4,096 or more
+
+Not fixed. The watch table of `evented` is 8,192 words, two for each
+descriptor (`watch_words`), and `set_at` writes nothing past its end. A
+task that waits on a descriptor numbered 4,096 or more is never woken: a
+server with 10,000 connections hangs once its descriptors pass 4,095
+(`bench/async/parked_evented.lus` at 10,000 connections). `ring` has no
+such table and serves 10,000. A table sized at `open`, or a refusal where
+the number is past it, would fix it.
+
+## 78. Open: a mend answers a token of the record by its type alone
+
+Not fixed. lang.md 2.10 gives back the content of the shell where each
+field holds what it has there, and a `tracked` field is answered by a
+token of the type the shell gives it, not by the token the shell names.
+Core and kernel check a token piece of a mend by its type. A tracked type
+may have two values of one type that hold different things:
+`driver.Answer(.Read(..), w, f)` is `.Pending`, which holds a `Tickets(w)`,
+or `.Read`, which holds the access to the mail and a `Tickets(f)`. A
+program could cut a cell that holds `.Read`, take its access out by a
+`match`, build a `.Pending` of the same type, mend, and take the access
+out again. std leans on the rule as it stands: the mends of `Join` and
+`JoinNext` in `evented` and `ring` give a token of the type (`back`) for
+the one the shell names (`now.held`), and `vec`, `arc` and both drivers
+mend after a call gave the token back. A check of the value in core and
+kernel, where the type has more than one value, refuses 14 places of std.
