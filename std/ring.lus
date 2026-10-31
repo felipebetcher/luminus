@@ -2681,14 +2681,74 @@ touch_bell = function (want: 0 Request, parked: Parked(want), how: u64, door: u6
     }
 };
 
-// The same, on what a seat that sleeps keeps.
-touch_sleeper = function (thread: ThreadId, sleeper: Sleeper(thread), how: u64, door: u64) -> (sleeper: Sleeper(thread), rang: u64) {
-    .Sleeper(cell, step, head, waiting, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) = sleeper;
-    (parked = kept, rang) = touch_bell(parked = waiting, how, door, want = want);
-    (
-        sleeper = .Sleeper(cell, step, head, waiting = kept, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
-        rang,
-    )
+// The same, where the request lies: a `match` on its address reads its
+// tag, and the bell is looked at through the fields of `.Notifying` in
+// their cells (lang.md 2.6, 2.10).
+touch_bell_at = function (want: 0 Request, at: Ref(Parked(want)), old: 0 Parked(want), access: Access(at, old), how: u64, door: u64)
+    -> (rang: u64, access) {
+    match at {
+        .Notifying {
+            ev = at.ev;
+            (rang) = match how == 0 {
+                .Yes { driver.bell_rang(ev) }
+                .No {
+                    match how == 1 {
+                        .Yes { driver.arm_bell(ev, door) }
+                        .No { driver.disarm_bell(ev) }
+                    }
+                }
+            };
+            (rang)
+        }
+        _ { (rang = 0) }
+    }
+};
+
+// The same, on what the seat of a sleeper keeps, in its cell.
+touch_slot = function (thread: ThreadId, at: Ref(Option(Sleeper(thread))), old: 0 Option(Sleeper(thread)), access: Access(at, old), how: u64, door: u64)
+    -> (rang: u64, access) {
+    match at {
+        .Some {
+            (rang) = touch_bell_at(at = at.value.waiting.ref, how, door);
+            (rang)
+        }
+        .None { (rang = 0) }
+    }
+};
+
+// The same, on the sleeper of the seat `i`, which stays in its array: only
+// the request it waits on is touched (lang.md 2.6).
+touch_sleeper_at = function (
+    thread: ThreadId,
+    n: Nat,
+    at: Ref(Array(Option(Sleeper(thread)), n)),
+    fresh: u64,
+    seated: Seated(at, fresh),
+    i: u64,
+    below: Lt(nat(i), nat(fresh)),
+    how: u64,
+    door: u64,
+) -> (rang: u64, seated: Seated(at, fresh)) {
+    .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned) = seated;
+    in_front: Lt(nat(i), length(cells)) = _;
+    rest = replicate(sub(n, nat(fresh)), Content.Uninit, T = Content(Option(Sleeper(thread))));
+    at_front = content_at_append_left(cells, rest, nat(i), in_front);
+    here_full = cast(value = filled_at(cells, nat(i), filled, in_front), Family = function (c: Content(Option(Sleeper(thread)))) -> 0 Type { Full(c) }, eq = sym(at_front));
+    (rang) = touch_slot(at = at[i].ref, how, door);
+    (rang, seated = .Seated(used = cells, long = long, room = room, full = filled, alloc = owned))
+};
+
+// The same, on the sleeper of the seat `i` of the loop: `rang` is 0 where
+// `i` is past the seats in use.
+touch_sleeper = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64, how: u64, door: u64)
+    -> (tasks: Tasks(places), rang: u64) {
+    .Tasks(t, run = run, links = links, marks = marks, untils = untils, spare = spare, flights = flights, seated = sd, slept = sl) = tasks;
+    fresh = t.fresh;
+    .Yes(proof = below) = i < fresh else {
+        .No { (tasks = .Tasks(t, links = links, marks = marks, untils = untils, spare = spare, flights = flights, seated = sd, slept = sl), rang = 0) }
+    };
+    (rang, seated = after) = touch_sleeper_at(at = t.sleepers, fresh, i, how, door, seated = sl, below = below);
+    (tasks = .Tasks(t, links = links, marks = marks, untils = untils, spare = spare, flights = flights, seated = sd, slept = after), rang)
 };
 
 // Does `how` to the bell of every seat that waits on one, and queues each
@@ -2712,9 +2772,7 @@ touch_bells = function (
         match mark & on_bell == 0 {
             .Yes { self(i = i + 1, tasks = looked, rang) }
             .No {
-                .Ok(value = (tasks = taken, sleeper = slept)) = take_sleeper(tasks = looked, i) else { .Error(reason) { .Error(reason) } };
-                (sleeper = back, rang = this) = touch_sleeper(sleeper = slept, how, door);
-                .Ok(value = (tasks = put)) = put_sleeper(tasks = taken, i, sleeper = back) else { .Error(reason) { .Error(reason) } };
+                (tasks = put, rang = this) = touch_sleeper(tasks = looked, i, how, door);
                 match this == 0 {
                     .Yes { self(i = i + 1, tasks = put, rang) }
                     .No {
