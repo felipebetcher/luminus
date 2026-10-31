@@ -1682,6 +1682,11 @@ fn mend(
         Some(target) => ctx.quote(target)?,
         None => ctx.quote(&at)?,
     };
+    // The mend is checked in one go, here (`lang.md` 2.10): an erased field
+    // still open is a binder that nothing answered (2.3).
+    if let Some(unknown) = lus_core::zonk::has_unsolved_meta(ctx.cx(), head) {
+        return Err(ElabError::Unsolved(unknown));
+    }
     let range = ctx.cx_mut().store_mut().add_terms(&parts);
     let form = Form::Mend(head, range);
     let Ok(made_ty) = form_judged(ctx, form)? else {
