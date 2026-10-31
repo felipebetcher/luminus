@@ -91,9 +91,12 @@ pub fn scalar_types(program: &Program, ty: Ty) -> Result<Vec<&'static str>, Emit
 }
 
 /// Whether each LLVM scalar of a value of one runtime type is always defined,
-/// in the order of [`scalar_types`]. A slot of a variant that some constructor
-/// leaves alone is not: a value of that constructor holds `poison` there, as
-/// its bytes in memory are padding (`lang.md` 5).
+/// in the order of [`scalar_types`]. A slot of a variant is when every
+/// constructor puts a scalar there that is itself always defined: a slot that
+/// some constructor leaves alone holds `poison`, as its bytes in memory are
+/// padding (`lang.md` 5), and so does a slot that holds a slot of a variant
+/// held in a field, where that variant is of a constructor that leaves it
+/// alone. The depth is that of the variants held, which [`slots_of`] bounds.
 pub fn scalars_defined(program: &Program, ty: Ty) -> Result<Vec<bool>, EmitError> {
     let Ty::Variant(id) = ty else {
         return Ok(vec![true]);
@@ -102,16 +105,30 @@ pub fn scalars_defined(program: &Program, ty: Ty) -> Result<Vec<bool>, EmitError
     if slots.niche().is_some() {
         return Ok(vec![true]);
     }
-    let ctors = variant_def(program, id)?.ctors.len();
-    let mut out = Vec::with_capacity(slots.slots().len() + 1);
-    out.push(true);
-    for slot in 0..slots.slots().len() {
-        out.push((0..ctors).all(|ctor| {
-            slots
-                .scalar_in(u32::try_from(ctor).unwrap_or(u32::MAX), slot)
-                .is_some()
-        }));
+    let def = variant_def(program, id)?;
+    let mut always = vec![true; slots.slots().len()];
+    for (number, ctor) in def.ctors.iter().enumerate() {
+        let places = slots
+            .ctor(u32::try_from(number).unwrap_or(u32::MAX))
+            .ok_or_else(|| EmitError::Broken(format!("`{}` has no constructor {number}", def.name)))?;
+        let mut taken = vec![false; always.len()];
+        for (field, place) in ctor.fields.iter().zip(places) {
+            for (slot, defined) in place.iter().zip(scalars_defined(program, *field)?) {
+                if let Some(seen) = taken.get_mut(*slot) {
+                    *seen = true;
+                }
+                if !defined && let Some(holds) = always.get_mut(*slot) {
+                    *holds = false;
+                }
+            }
+        }
+        for (holds, seen) in always.iter_mut().zip(taken) {
+            *holds &= seen;
+        }
     }
+    let mut out = Vec::with_capacity(always.len() + 1);
+    out.push(true);
+    out.extend(always);
     Ok(out)
 }
 
@@ -477,6 +494,23 @@ mod tests {
         assert_eq!(
             scalars_defined(&program, Ty::Variant(VariantId::new(3))),
             Ok(vec![true, true])
+        );
+        // Both constructors put the `OptionI64` in the same slots, but its
+        // number is `poison` where it is `none`.
+        program.variants.push(VariantDef {
+            name: "EitherOption".to_string(),
+            ctors: ["left", "right"]
+                .map(|name| CtorDef {
+                    name: name.to_string(),
+                    fields: vec![Ty::Variant(VariantId::new(2))],
+                    memory: None,
+                })
+                .to_vec(),
+            untagged: false,
+        });
+        assert_eq!(
+            scalars_defined(&program, Ty::Variant(VariantId::new(4))),
+            Ok(vec![true, true, false])
         );
     }
 
