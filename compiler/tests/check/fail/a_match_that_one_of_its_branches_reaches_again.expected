@@ -1,0 +1,9 @@
+error[LUS5004]: a type mentions itself where it is not strictly positive
+  --> compiler/tests/check/fail/a_match_that_one_of_its_branches_reaches_again/main.lus:16:24
+   |
+16 |     Bad(n: Nat, below: Below(n)),   //~ ERROR LUS5004
+   |                        ^^^^^^^^
+   = field: below
+   = occurrence: Bad
+   = rule: under a `match` that is stuck and that one of its own branches reaches again
+1 error

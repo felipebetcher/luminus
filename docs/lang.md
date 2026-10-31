@@ -1638,6 +1638,38 @@ token or a fact follows the same rules as any declared former: in
 `Invariant(n, (k: 0 function (x: Self) -> u64), .Atomic, 1)` the content is
 of type `tracked Type`, and `Self` stands to the left of an arrow in it.
 
+**Under a `match` that does not reduce.** A `match` stuck on its scrutinee
+stands for one of its branches, and the fields and parameters before it say
+which. `Self` may stand in its branches when all of these hold:
+
+- No type of the definition or of its cycle occurs in the scrutinee, nor in
+  the type of a local it reads, nor in the type or the body of a global it
+  reads. No constructor of such a type stands in it, and it is no `match` on
+  an address. So which branch it is never depends on what is being defined.
+- None occurs in the type of the `match`, nor in the hypotheses of its
+  branches.
+- Each branch, and the catch-all, is strictly positive by the rules of this
+  section, a `match` in it by this one. A `match` that one of its own
+  branches reaches again, through a definition that calls itself, is
+  refused.
+
+```lus
+(Ref) = std.memory;
+
+Kind = * type { Number, Nested };
+Node: Type;
+MailOf = function (k: Kind) -> Type { match k { .Number { u64 } .Nested { Node } } };
+Node = type { Node(kind: Kind, box: Ref(MailOf(kind))) };
+```
+
+`MailOf(kind)` opens to a `match` on the field `kind`, and `Node` stands in a
+branch where a field may stand, so `Node` is accepted. A branch
+`function (x: Node) -> u64` is refused, and so is a `match` on a field of type
+`Node`: a value being defined would choose the branch. Any other term that
+does not reduce and holds an occurrence is refused, since nothing says where
+the occurrence stands: a variable applied, `F(Self(F))` with `F` a parameter,
+and an opaque definition applied.
+
 ### 2.5 Functions
 
 - `function (binders) -> T { body }` is a function with a declared type.

@@ -1,0 +1,10 @@
+// The `match` in the type of `below` is stuck on the field `before`. The
+// scrutinee names no type, but its type `Option(Self)` holds `Bad`, so a
+// value of the type being defined would choose the branch. lang.md 2.4
+// refuses a `match` stuck on a name whose type holds the type. The marker
+// is on the field.
+
+Bad = type {
+    Stop,
+    Bad(before: Option(Self), below: match before { .None { u64 } .Some(value) { Self } }),   //~ ERROR LUS5004
+};
