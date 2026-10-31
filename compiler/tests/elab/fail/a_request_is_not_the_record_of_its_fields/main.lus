@@ -3,8 +3,11 @@
 // binding, `.Request(op, bound) = want;`, is what says it.
 
 (Ref, Access) = std.memory;
-(Request, Mail, Op) = std.driver;
+(Request, Op) = std.driver;
 driver = std.driver;
+
+// A cell that holds a request.
+Mail = type { Asked(want: Request) };
 
 takes = function (box: Ref(Mail), op: 0 Op, bound: 0 driver.Bound, access: Access(box, .Init(.Asked(want = .Request(op, bound))))) -> (access) {
     (access)

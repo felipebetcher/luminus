@@ -1,15 +1,15 @@
 // A spawned task stepped by hand, as a driver that returns to its loop
 // between two steps does. The first wake takes the task's tokens out with
 // the `In` that the whole Seen of the header's link word gives. Each step
-// writes its request into the task's mail and hands up the access to it,
-// with an answer at that request; the request is taken out and performed,
-// its reply written over it with `answer`, and the task woken again, until
-// it ends and its end is handed to `finish` (lang.md 4.11).
+// writes its request into the mail of a sleep in its frame and hands up the
+// access to it, with an answer at that request; the request is taken out and
+// performed, its reply written over it with `answer`, and the task woken
+// again, until it ends and its end is handed to `finish` (lang.md 4.11).
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Heap) = std.memory;
+(Ref, Access, Shell, Heap) = std.memory;
 (ThreadId, Mask) = std.invariant;
-(Machine, Request, Reply, Mail, Step, Wake, Frame, NoSlots, AfterOf, TaskCell, Future) = std.driver;
+(Machine, Asking, SleepMail, Step, Wake, Frame, AfterOf, TaskCell, Future) = std.driver;
 (fork_host, join_host, set_aside, take_back) = std.effects;
 atomic = std.atomic;
 (inline) = std.inline;
@@ -28,35 +28,47 @@ Nap = type {
     Twice(asked: Instant),
 };
 
-nap_until = 0 function (until: Instant) -> Request { .Request(op = .Sleep, bound = .Bound(until, shielded = .No)) };
+// The slots of the task: the mail of a sleep, where each of its requests
+// lies.
+Naps = type { Naps(mail: SleepMail) };
 
-naps_awaiting = 0 function (args: 0 Times, state: 0 Nap) -> Option(Request) {
+nap_until = function (until: Instant, at: Ref(Naps)) -> Asking { .Asking(.Sleep, .Sleep, .Bound(until, shielded = .No), at.mail.ref) };
+
+naps_awaiting = function (args: 0 Times, at: Ref(Naps), state: 0 Nap) -> Option(Asking) {
     match state {
         .Fresh { .None }
-        .Once(asked) { .Some(value = nap_until(asked)) }
-        .Twice(asked) { .Some(value = nap_until(asked)) }
+        .Once(asked) { .Some(value = nap_until(asked, at)) }
+        .Twice(asked) { .Some(value = nap_until(asked, at)) }
     }
 };
 
 naps_output = function (args: 0 Times) -> Type { u64 };
 naps_state = function (args: 0 Times) -> Type { Nap };
-naps_slots = function (args: 0 Times) -> Type { NoSlots };
-naps_access = function (args: 0 Times, at: Ref(NoSlots), state: 0 Nap) -> tracked Type { Access(at, .Uninit) };
+naps_slots = function (args: 0 Times) -> Type { Naps };
 
-naps_start = function (args: Times, at: Ref(NoSlots), empty: Access(at, .Uninit))
-    -> (state: Nap, filled: Filled(state), fresh: Eq(naps_awaiting(args, state), .None), slots: Access(at, .Uninit)) {
+// What the task holds of its slots: all of them before it asks; the shell
+// while the mail holds its request, which is the driver's.
+naps_access = function (args: 0 Times, at: Ref(Naps), state: 0 Nap) -> tracked Type {
+    match state {
+        .Fresh { Access(at, .Uninit) }
+        .Once { (record: Shell(at, .Uninit)) }
+        .Twice { (record: Shell(at, .Uninit)) }
+    }
+};
+
+naps_start = function (args: Times, at: Ref(Naps), empty: Access(at, .Uninit))
+    -> (state: Nap, filled: Filled(state), fresh: Eq(naps_awaiting(args, at, state), .None), slots: naps_access(args, at, state)) {
     .Times(first, second) = args;
     (state = .Fresh(first, second), fresh = .Refl, slots = empty)
 };
 
 naps_step = function (
     args: 0 Times,
-    at: Ref(Frame(Nap, NoSlots)),
+    at: Ref(Frame(Nap, Naps)),
     out: Ref(u64),
-    mail: Ref(Mail),
     state: 0 Nap,
-    own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: Access(at.slots.ref, .Uninit)),
-    got: Wake(mail, naps_awaiting(args, state)),
+    own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: naps_access(args, at.slots.ref, state)),
+    got: Wake(naps_awaiting(args, at.slots.ref, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -64,9 +76,9 @@ naps_step = function (
 ) -> Result(
     (
         host: Host(append(_, done)),
-        next: Step(mail),
+        next: Step,
         after: 0 Nap,
-        own: AfterOf(naps_state, naps_output, naps_awaiting, naps_slots, naps_access, args, at, out, next, after),
+        own: AfterOf(naps_state, naps_output, naps_slots, naps_awaiting, naps_access, args, at, out, next, after),
         root: Mask(thread, .Top),
     ),
     Exited,
@@ -76,30 +88,30 @@ naps_step = function (
     match phase {
         .Fresh(first, second) {
             .Refl = read;
-            .Start(empty = empty) = got else { .Replied(same = same) { match same { } } };
+            .Start = got else { .Replied(same = same) { match same { } } };
             mut at.state = .Once(asked = first, second);
-            (access = asking) = memory.write(at = mail, value = .Asked(want = .Request(op = .Sleep, bound = .Bound(until = first, shielded = .No))), access = empty);
-            .Ok(value = (next = .Wait(access = asking), after = .Once(asked = first, second)))
+            (access = asking) = memory.write(at = at.slots.mail.ref, value = .Asked(op = .Sleep, bound = .Bound(until = first, shielded = .No)));
+            .Ok(value = (next = .Wait(kind = .Sleep, box = at.slots.mail.ref, access = asking), after = .Once(asked = first, second)))
         }
         .Once(asked, second) {
             .Refl = read;
             .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
             .Refl = told;
-            (got = answer) = memory.move_out(at = mail.reply.ref);
+            (got = answer) = memory.move_out(at = at.slots.mail.reply.ref);
             .Sleep(result = slept) = answer;
             match slept {
                 .Ok { puts(text = "slept once"); }
                 .Error { puts(text = "the first sleep failed"); }
             };
             mut at.state = .Twice(asked = second);
-            (access = asking) = memory.write(at = mail, value = .Asked(want = .Request(op = .Sleep, bound = .Bound(until = second, shielded = .No))));
-            .Ok(value = (next = .Wait(access = asking), after = .Twice(asked = second)))
+            (access = asking) = memory.write(at = at.slots.mail.ref, value = .Asked(op = .Sleep, bound = .Bound(until = second, shielded = .No)));
+            .Ok(value = (next = .Wait(kind = .Sleep, box = at.slots.mail.ref, access = asking), after = .Twice(asked = second)))
         }
         .Twice(asked) {
             .Refl = read;
             .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
             .Refl = told;
-            (got = answer) = memory.move_out(at = mail.reply.ref);
+            (got = answer) = memory.move_out(at = at.slots.mail.reply.ref);
             .Sleep(result = slept) = answer;
             match slept {
                 .Ok { puts(text = "slept twice"); }
@@ -112,7 +124,7 @@ naps_step = function (
     }
 };
 
-naps: Machine = .Machine(start = naps_start, step = naps_step, Args = Times, Output = naps_output, State = naps_state, Awaiting = naps_awaiting, Slots = naps_slots, SlotAccess = naps_access);
+naps: Machine = .Machine(start = naps_start, step = naps_step, Args = Times, Output = naps_output, State = naps_state, Slots = naps_slots, Awaiting = naps_awaiting, SlotAccess = naps_access);
 
 // ---- Stepping it by hand ----------------------------------------------------
 
@@ -143,38 +155,40 @@ by_hand = function (
     .Ok(value = (stepped = one)) = step(at = word, woken = .First(saw = saw, stake = whole), same = .Refl, thread = thread) else {
         .Error(reason) { .Error(reason) }
     };
-    .Asked(box, want = want, access = asked, s = s, wake = wake, fill = fill, answer = a1, half = h1, ticket = t1, m = m, parked = p1, stake = k1) = one else {
-        .Ended { .Error(reason = exit(status = 1)) }
+    .WaitSleep(box, op = op, bound = bound, access = asked, parking = .Parking(s = s, wake = wake, fill = fill, answer = a1, half = h1, ticket = t1, m = m, parked = p1, stake = k1)) = one else {
+        _ { .Error(reason = exit(status = 1)) }
     };
-    (request, same = was, empty = e1) = driver.take_request(box, want = want, access = asked);
+    (taken, within, same = was, also = held, empty = e1) = driver.take_request(box, kind = .Sleep, op = op, bound = bound, access = asked);
     .Refl = was;
+    .Refl = held;
     .Ok(value = (reply = r1, aside = back1, stopper = still1, host = performed)) =
-        driver.perform(want = request, spawning = .Here, stop = .None, thread = thread, aside = mine, stopper = .Unstopped, host = driving) else {
+        driver.perform_sleep(op = taken, bound = within, spawning = .Here, stop = .None, thread = thread, aside = mine, stopper = .Unstopped, host = driving) else {
         .Error(reason) { .Error(reason) }
     };
     .Unstopped = still1;
-    (half = g1, waking = w1) = driver.answer(box, reply = r1, want = want, s = s, wake = wake, fill = fill, fact = a1, half = h1, ticket = t1, empty = e1);
+    (half = g1, waking = w1) = driver.answer(box, reply = r1, kind = .Sleep, op = op, bound = bound, s = s, wake = wake, fill = fill, fact = a1, half = h1, ticket = t1, empty = e1);
     // The second wake: the task asks its second sleep.
     .Ok(value = (stepped = two)) = step(at = word, woken = .Again(s = s, wake = wake, half = g1, ticket = w1, m = m, parked = p1, stake = k1), same = .Refl, thread = thread) else {
         .Error(reason) { .Error(reason) }
     };
-    .Asked(box = box2, want = want2, access = asked2, s = s2, wake = wake2, fill = fill2, answer = a2, half = h2, ticket = t2, m = m2, parked = p2, stake = k2) = two else {
-        .Ended { .Error(reason = exit(status = 1)) }
+    .WaitSleep(box = box2, op = op2, bound = bound2, access = asked2, parking = .Parking(s = s2, wake = wake2, fill = fill2, answer = a2, half = h2, ticket = t2, m = m2, parked = p2, stake = k2)) = two else {
+        _ { .Error(reason = exit(status = 1)) }
     };
-    (request = request2, same = was2, empty = e2) = driver.take_request(box = box2, want = want2, access = asked2);
+    (taken = taken2, within = within2, same = was2, also = held2, empty = e2) = driver.take_request(box = box2, kind = .Sleep, op = op2, bound = bound2, access = asked2);
     .Refl = was2;
+    .Refl = held2;
     .Ok(value = (reply = r2, aside = back2, stopper = still2, host = performed2)) =
-        driver.perform(want = request2, spawning = .Here, stop = .None, thread = thread, aside = back1, stopper = .Unstopped, host = performed) else {
+        driver.perform_sleep(op = taken2, bound = within2, spawning = .Here, stop = .None, thread = thread, aside = back1, stopper = .Unstopped, host = performed) else {
         .Error(reason) { .Error(reason) }
     };
     .Unstopped = still2;
-    (half = g2, waking = w2) = driver.answer(box = box2, reply = r2, want = want2, s = s2, wake = wake2, fill = fill2, fact = a2, half = h2, ticket = t2, empty = e2);
+    (half = g2, waking = w2) = driver.answer(box = box2, reply = r2, kind = .Sleep, op = op2, bound = bound2, s = s2, wake = wake2, fill = fill2, fact = a2, half = h2, ticket = t2, empty = e2);
     // The third wake: the task ends.
     .Ok(value = (stepped = three)) = step(at = word, woken = .Again(s = s2, wake = wake2, half = g2, ticket = w2, m = m2, parked = p2, stake = k2), same = .Refl, thread = thread) else {
         .Error(reason) { .Error(reason) }
     };
     .Ended(task = ended_task) = three else {
-        .Asked { .Error(reason = exit(status = 1)) }
+        _ { .Error(reason = exit(status = 1)) }
     };
     (host = spared) = take_back(aside = back2);
     (host = again) = join_host(host = performed2, child = spared);

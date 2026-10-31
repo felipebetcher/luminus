@@ -4,7 +4,10 @@
 // (lang.md 2.10).
 
 (Ref, Access) = std.memory;
-(Request, Mail) = std.driver;
+(Request) = std.driver;
+
+// A cell that holds a request, or what is left once it is answered.
+Mail = type { Asked(want: Request), Replied(want: 0 Request) };
 
 file_of = function (box: Ref(Mail), want: 0 Request, access: Access(box, .Init(.Asked(want)))) -> (access) {
     match box.want.op.ref {

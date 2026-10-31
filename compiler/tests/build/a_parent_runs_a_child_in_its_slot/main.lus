@@ -4,12 +4,15 @@
 // at the arguments the child starts with; while the child waits, the parent
 // holds what the cut of the slot leaves at the child's state, and waits on
 // what the child waits on; when the child ends, its result is the parent's,
-// and the slot is emptied and taken back at the some-type.
+// and the slot is emptied and taken back at the some-type. The request lies
+// in the child's mail, in its frame, in the parent's slot: the parent keeps
+// what the child waits on, and what it holds of the slot says that it is
+// what the child's family says of the child's slot.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Shell) = std.memory;
 (ThreadId, Mask) = std.invariant;
-(Machine, Request, Mail, Step, Wake, Frame, Slot, AfterOf, TaskCell) = std.driver;
+(Machine, Asking, Step, Wake, Frame, Slot, AfterOf, TaskCell) = std.driver;
 (inline) = std.inline;
 (Instant, Duration, never) = std.system;
 memory = std.memory;
@@ -49,14 +52,14 @@ PArgs = * type { PArgs };
 Kids0 = type { Kids0(c0: Slot(F = naps)) };
 
 // Before the child starts, or while it runs at the state `s`, which its slot
-// holds.
-PState = * type { PStart, PAwait(s: 0 naps.State(.Args)) };
+// holds, and waits on `w`.
+PState = * type { PStart, PAwait(s: 0 naps.State(.Args), w: Asking) };
 
 // What the parent waits on: what naps waits on in the state it is in.
-parent_awaiting = 0 function (args: 0 PArgs, state: 0 PState) -> Option(Request) {
+parent_awaiting = function (args: 0 PArgs, at: Ref(Kids0), state: 0 PState) -> Option(Asking) {
     match state {
         .PStart { .None }
-        .PAwait(s = s) { naps.Awaiting(.Args, s) }
+        .PAwait(w = w) { .Some(value = w) }
     }
 };
 
@@ -65,11 +68,12 @@ parent_state = function (args: 0 PArgs) -> Type { PState };
 parent_slots = function (args: 0 PArgs) -> Type { Kids0 };
 
 // What the parent holds of its slots: the empty record at the start; while
-// naps runs, what the cut of the slot leaves at naps' state.
+// naps runs, what the cut of the slot leaves at naps' state, and that naps
+// waits on what the state keeps.
 parent_access = function (args: 0 PArgs, at: Ref(Kids0), state: 0 PState) -> tracked Type {
     match state {
         .PStart { Access(at, .Uninit) }
-        .PAwait(s = s) {
+        .PAwait(s = s, w = w) {
             (
                 record: Shell(at, .Uninit),
                 slot: Shell(at.c0.ref, .Uninit, T = Slot(naps, .Args)),
@@ -77,13 +81,14 @@ parent_access = function (args: 0 PArgs, at: Ref(Kids0), state: 0 PState) -> tra
                 state: Access(at.c0.frame.state.ref, .Init(s), T = naps.State(.Args)),
                 result: Access(at.c0.result.ref, .Uninit, T = naps.Output(.Args)),
                 kids: naps.SlotAccess(.Args, at.c0.frame.slots.ref, s),
+                asks: Eq(naps.Awaiting(.Args, at.c0.frame.slots.ref, s), .Some(value = w)),
             )
         }
     }
 };
 
 parent_start = function (args: PArgs, at: Ref(Kids0), empty: Access(at, .Uninit))
-    -> (state: PState, filled: Filled(state), fresh: Eq(parent_awaiting(args, state), .None), slots: parent_access(args, at, state)) {
+    -> (state: PState, filled: Filled(state), fresh: Eq(parent_awaiting(args, at, state), .None), slots: parent_access(args, at, state)) {
     (state = .PStart, fresh = .Refl, slots = empty)
 };
 
@@ -91,10 +96,9 @@ parent_step = function (
     args: 0 PArgs,
     at: Ref(Frame(PState, Kids0)),
     out: Ref(u64),
-    mail: Ref(Mail),
     state: 0 PState,
     own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: parent_access(args, at.slots.ref, state)),
-    got: Wake(mail, parent_awaiting(args, state)),
+    got: Wake(parent_awaiting(args, at.slots.ref, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -102,9 +106,9 @@ parent_step = function (
 ) -> Result(
     (
         host: Host(append(_, done)),
-        next: Step(mail),
+        next: Step,
         after: 0 PState,
-        own: AfterOf(parent_state, parent_output, parent_awaiting, parent_slots, parent_access, args, at, out, next, after),
+        own: AfterOf(parent_state, parent_output, parent_slots, parent_awaiting, parent_access, args, at, out, next, after),
         root: Mask(thread, .Top),
     ),
     Exited,
@@ -114,15 +118,14 @@ parent_step = function (
     match phase {
         .PStart {
             .Refl = read;
-            .Start(empty = empty) = got else { .Replied(same = same) { match same { } } };
+            .Start = got else { .Replied(same = same) { match same { } } };
             child: Ref(Slot(naps, .Args)) = at.slots.c0.ref;
             (state = first, filled = whole, fresh = none, slots = held) = driver.start_machine(args = .Args, at = child.frame.slots.ref, F = naps);
             mut child.frame.state = first;
             .Ok(value = (next, after = a, own = left)) = driver.step_machine(
                 at = child.frame.ref,
                 out = child.result.ref,
-                mail,
-                got = .Start(none = none, empty = empty),
+                got = .Start(none = none),
                 F = naps,
                 args = .Args,
                 state = first,
@@ -131,28 +134,28 @@ parent_step = function (
                 .Error(reason) { .Error(reason) }
             };
             match next {
-                .Wait(want = want, access = asking) {
-                    mut at.state = .PAwait(s = a);
-                    .Ok(value = (next = .Wait(want = want, access = asking), after = .PAwait(s = a)))
+                .Wait(kind = k, box = b, op = o, bound = d, access = asking) {
+                    mut at.state = .PAwait(s = a, w = .Asking(k, o, d, b));
+                    .Ok(value = (next = .Wait(kind = k, box = b, op = o, bound = d, access = asking), after = .PAwait(s = a, w = .Asking(k, o, d, b))))
                 }
-                .Done(empty = back) {
+                .Done {
                     (got = r) = memory.move_out(at = child.result.ref);
                     driver.emptied(at = at.slots.ref);
                     memory.move_out(at = at.state.ref);
                     mut out.deref = r;
-                    .Ok(value = (next = .Done(empty = back), after = phase))
+                    .Ok(value = (next = .Done, after = phase))
                 }
             }
         }
-        .PAwait(s = s) {
+        .PAwait(s = s, w = w) {
             .Refl = read;
             child: Ref(Slot(naps, .Args)) = at.slots.c0.ref;
-            (record = r_shell, slot = s_shell, frame = f_shell, state = c_state, result = c_result, kids = c_kids) = kids;
+            (record = r_shell, slot = s_shell, frame = f_shell, state = c_state, result = c_result, kids = c_kids, asks = c_asks) = kids;
+            (got = woke) = driver.woken_as(got, same = c_asks);
             .Ok(value = (next, after = a, own = left)) = driver.step_machine(
                 at = child.frame.ref,
                 out = child.result.ref,
-                mail,
-                got,
+                got = woke,
                 F = naps,
                 args = .Args,
                 state = s,
@@ -161,16 +164,16 @@ parent_step = function (
                 .Error(reason) { .Error(reason) }
             };
             match next {
-                .Wait(want = want, access = asking) {
-                    mut at.state = .PAwait(s = a);
-                    .Ok(value = (next = .Wait(want = want, access = asking), after = .PAwait(s = a)))
+                .Wait(kind = k, box = b, op = o, bound = d, access = asking) {
+                    mut at.state = .PAwait(s = a, w = .Asking(k, o, d, b));
+                    .Ok(value = (next = .Wait(kind = k, box = b, op = o, bound = d, access = asking), after = .PAwait(s = a, w = .Asking(k, o, d, b))))
                 }
-                .Done(empty = back) {
+                .Done {
                     (got = r) = memory.move_out(at = child.result.ref);
                     driver.emptied(at = at.slots.ref);
                     memory.move_out(at = at.state.ref);
                     mut out.deref = r;
-                    .Ok(value = (next = .Done(empty = back), after = phase))
+                    .Ok(value = (next = .Done, after = phase))
                 }
             }
         }
@@ -183,8 +186,8 @@ parent: Machine = .Machine(
     Args = PArgs,
     Output = parent_output,
     State = parent_state,
-    Awaiting = parent_awaiting,
     Slots = parent_slots,
+    Awaiting = parent_awaiting,
     SlotAccess = parent_access,
 );
 
