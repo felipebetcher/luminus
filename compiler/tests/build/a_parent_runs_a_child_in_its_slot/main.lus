@@ -9,7 +9,7 @@
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Shell) = std.memory;
 (ThreadId, Mask) = std.invariant;
-(Machine, Request, Step, Wake, Frame, Slot, AfterOf, TaskCell) = std.driver;
+(Machine, Request, Mail, Step, Wake, Frame, Slot, AfterOf, TaskCell) = std.driver;
 (inline) = std.inline;
 (Instant, Duration, never) = std.system;
 memory = std.memory;
@@ -91,9 +91,10 @@ parent_step = function (
     args: 0 PArgs,
     at: Ref(Frame(PState, Kids0)),
     out: Ref(u64),
+    mail: Ref(Mail),
     state: 0 PState,
     own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: parent_access(args, at.slots.ref, state)),
-    got: Wake(parent_awaiting(args, state)),
+    got: Wake(mail, parent_awaiting(args, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -101,7 +102,7 @@ parent_step = function (
 ) -> Result(
     (
         host: Host(append(_, done)),
-        next: Step,
+        next: Step(mail),
         after: 0 PState,
         own: AfterOf(parent_state, parent_output, parent_awaiting, parent_slots, parent_access, args, at, out, next, after),
         root: Mask(thread, .Top),
@@ -113,14 +114,15 @@ parent_step = function (
     match phase {
         .PStart {
             .Refl = read;
-            .Start = got else { .Replied(same = same) { match same { } } };
+            .Start(empty = empty) = got else { .Replied(same = same) { match same { } } };
             child: Ref(Slot(naps, .Args)) = at.slots.c0.ref;
             (state = first, filled = whole, fresh = none, slots = held) = driver.start_machine(args = .Args, at = child.frame.slots.ref, F = naps);
             mut child.frame.state = first;
             .Ok(value = (next, after = a, own = left)) = driver.step_machine(
                 at = child.frame.ref,
                 out = child.result.ref,
-                got = .Start(none = none),
+                mail,
+                got = .Start(none = none, empty = empty),
                 F = naps,
                 args = .Args,
                 state = first,
@@ -129,16 +131,16 @@ parent_step = function (
                 .Error(reason) { .Error(reason) }
             };
             match next {
-                .Wait(want) {
+                .Wait(want = want, access = asking) {
                     mut at.state = .PAwait(s = a);
-                    .Ok(value = (next = .Wait(want), after = .PAwait(s = a)))
+                    .Ok(value = (next = .Wait(want = want, access = asking), after = .PAwait(s = a)))
                 }
-                .Done {
+                .Done(empty = back) {
                     (got = r) = memory.move_out(at = child.result.ref);
                     driver.emptied(at = at.slots.ref);
                     memory.move_out(at = at.state.ref);
                     mut out.deref = r;
-                    .Ok(value = (next = .Done, after = phase))
+                    .Ok(value = (next = .Done(empty = back), after = phase))
                 }
             }
         }
@@ -149,6 +151,7 @@ parent_step = function (
             .Ok(value = (next, after = a, own = left)) = driver.step_machine(
                 at = child.frame.ref,
                 out = child.result.ref,
+                mail,
                 got,
                 F = naps,
                 args = .Args,
@@ -158,16 +161,16 @@ parent_step = function (
                 .Error(reason) { .Error(reason) }
             };
             match next {
-                .Wait(want) {
+                .Wait(want = want, access = asking) {
                     mut at.state = .PAwait(s = a);
-                    .Ok(value = (next = .Wait(want), after = .PAwait(s = a)))
+                    .Ok(value = (next = .Wait(want = want, access = asking), after = .PAwait(s = a)))
                 }
-                .Done {
+                .Done(empty = back) {
                     (got = r) = memory.move_out(at = child.result.ref);
                     driver.emptied(at = at.slots.ref);
                     memory.move_out(at = at.state.ref);
                     mut out.deref = r;
-                    .Ok(value = (next = .Done, after = phase))
+                    .Ok(value = (next = .Done(empty = back), after = phase))
                 }
             }
         }

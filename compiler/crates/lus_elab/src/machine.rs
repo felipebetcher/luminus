@@ -37,11 +37,13 @@
 //!   equation that it waits on nothing yet.
 //! - `name#step` is the body cut at each `await`, of the type of the field
 //!   `step` of `std.driver.Machine`: from the state in the frame it runs to
-//!   the next `await`, writes the state and hands the request up, or to the
-//!   end and writes the result. At an `await` on a future the child is
-//!   started in its slot and stepped there by `std.driver.step_machine`, its
-//!   state never copied into the task's: the task waits on what the child
-//!   waits on, and goes on with the child's result where the child ends.
+//!   the next `await`, writes the state, writes the request into the task's
+//!   mail and hands up the access to it, or runs to the end and writes the
+//!   result. Where it resumes a stop it moves the reply out of the mail. At
+//!   an `await` on a future the child is started in its slot and stepped
+//!   there by `std.driver.step_machine` with the task's mail, its state
+//!   never copied into the task's: the task waits on what the child waits
+//!   on, and goes on with the child's result where the child ends.
 //!   The statements after a `match` that holds an `await` are written again
 //!   in each branch, and after each exit of a binding, so that each `await`
 //!   ends its block.
@@ -302,6 +304,17 @@ const THREAD: &str = "thread#";
 const ROOT: &str = "root#";
 /// The state a step is at, erased: a body never names it.
 const STATE: &str = "state#";
+/// The address of the task's mail, where a stop writes its request and the
+/// driver its reply, and the access to it where it is empty: before the
+/// first stop, after the reply is moved out, and at each turn of a loop
+/// (`lang.md` 4.11).
+const MAIL: &str = "mail#";
+const POST: &str = "post#";
+/// The access to the mail at the request a stop asks, and the empty one a
+/// child gives back: a token is found by its type, so each has a name of
+/// its own where `post#` may be in scope already.
+const ASKING: &str = "asking#";
+const EMPTY: &str = "empty#";
 
 /// The names of what the driver gives a step and takes back at each exit:
 /// none of them is kept in a state (`lang.md` 4.2, 4.8). `done` is the
@@ -3783,8 +3796,11 @@ impl Lowering<'_, '_, '_, '_> {
         let pat = self.start_pattern(params);
         let mut out = Vec::new();
         self.opened(&mut out);
-        // `.Start = got# else { .Replied(same = same#) { match same# { } } };`
-        let start = self.tree.pat_ctor("Start", &[]);
+        // `.Start(empty = post#) = got# else { .Replied(same = same#) { match same# { } } };`:
+        // the mail is empty until the first stop writes a request there.
+        let empty_sym = self.tree.sym("empty");
+        let post = self.tree.pat_named(POST);
+        let start = self.tree.pat_ctor("Start", &[(empty_sym, post)]);
         let same = self.tree.pat_named("same#");
         let same_sym = self.tree.sym("same");
         let replied = self.tree.pat_ctor("Replied", &[(same_sym, same)]);
@@ -4088,6 +4104,7 @@ impl Lowering<'_, '_, '_, '_> {
         let at = self.tree.name("out#");
         let slot = self.tree.expr(Expr::Deref(at));
         out.push(self.tree.write(slot, value));
+        // `.Done`: the empty mail is found, as the cell and the slots are.
         let done = self.tree.ctor("Done");
         let whole = self.tree.name("whole#");
         Ok(self.ok_step(done, whole))
@@ -4583,12 +4600,41 @@ impl Lowering<'_, '_, '_, '_> {
             .request_value(at, request, out)
             .map_err(|Misplaced(at)| misplaced(self.ctx, at))?;
         let after = self.write_state(at, &stop, out)?;
-        let arg = self.tree.arg(Some("want"), value);
-        let wait = self.tree.ctor("Wait");
-        let next = self.tree.call(wait, &[arg]);
+        let next = self.ask(value, out);
         let tail = self.ok_step(next, after);
         self.tree.span = span;
         Ok(tail)
+    }
+
+    /// The request written into the empty mail, and the wait handed up with
+    /// the access to it, which names the request (`lang.md` 4.11):
+    ///
+    /// ```text
+    /// (access = asking#) = std.memory.write(at = mail#, value = .Asked(want = <request>));
+    /// .Wait(access = asking#)
+    /// ```
+    ///
+    /// The empty access is found: a child awaited in place gives it back
+    /// under a name of its own.
+    fn ask(&mut self, request: ExprId, out: &mut Vec<StmtId>) -> ExprId {
+        let write = self.tree.path(&["std", "memory", "write"]);
+        let mail = self.tree.name(MAIL);
+        let asked = self.tree.ctor("Asked");
+        let arg = self.tree.arg(Some("want"), request);
+        let value = self.tree.call(asked, &[arg]);
+        let list = [
+            self.tree.arg(Some("at"), mail),
+            self.tree.arg(Some("value"), value),
+        ];
+        let call = self.tree.call(write, &list);
+        let access_sym = self.tree.sym("access");
+        let asking = self.tree.pat_named(ASKING);
+        let pat = self.tree.pat_tuple(&[(Some(access_sym), asking)]);
+        out.push(self.tree.let_stmt(pat, None, call, None));
+        let asking = self.tree.name(ASKING);
+        let arg = self.tree.arg(Some("access"), asking);
+        let wait = self.tree.ctor("Wait");
+        self.tree.call(wait, &[arg])
     }
 
     /// The state a stop leaves, written to the cell, and the same state
@@ -4821,9 +4867,10 @@ impl Lowering<'_, '_, '_, '_> {
     /// result, beside what the step holds of its frame.
     ///
     /// ```text
-    /// function (args#: 0 name#Args, at#: Ref(...), out#: Ref(...), whole#: 0 name#State(args#),
-    ///     f#0: T0, ..., r#k: std.driver.Reply(want), thread, done, host, root,
-    ///     cell#: Access(at#.state.ref, .Uninit), slot#: Access(out#, .Uninit), kids#: ...)
+    /// function (args#: 0 name#Args, at#: Ref(...), out#: Ref(...), mail#: Ref(Mail),
+    ///     whole#: 0 name#State(args#), f#0: T0, ..., r#k: std.driver.Reply(want),
+    ///     thread, done, host, root, cell#: Access(at#.state.ref, .Uninit),
+    ///     slot#: Access(out#, .Uninit), post#: Access(mail#, .Uninit), kids#: ...)
     ///     -> <the result of the step> { x = f#0; ...; <the code after the await> }
     /// ```
     fn after_def(&mut self, at: usize) -> Elab<ExprId> {
@@ -5002,6 +5049,8 @@ impl Lowering<'_, '_, '_, '_> {
         let arg = self.tree.arg(None, output);
         let out_ty = self.tree.call(reference, &[arg]);
         binders.push(self.tree.binder("out#", out_ty));
+        let mail_ty = self.mail_type();
+        binders.push(self.tree.binder(MAIL, mail_ty));
         let state = self.state_at(names);
         let state = self.tree.marked(Mark::Zero, state);
         binders.push(self.tree.binder("whole#", state));
@@ -5103,12 +5152,15 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// The binders of what the step holds of its frame where a part after
     /// an `await` or of a loop runs: the cell of the state and the result,
-    /// empty, and the slots, each of a child empty, with each cell of the
-    /// frame at what the stop keeps of it (`lang.md` 4.11).
+    /// empty, the mail, empty, and the slots, each of a child empty, with
+    /// each cell of the frame at what the stop keeps of it (`lang.md` 4.11).
+    /// The mail is empty in every part: the step takes the reply out of it
+    /// before it calls the part, so a part's binders name no request.
     ///
     /// ```text
     /// cell#: std.memory.Access(at#.state.ref, .Uninit),
     /// slot#: std.memory.Access(out#, .Uninit),
+    /// post#: std.memory.Access(mail#, .Uninit),
     /// kids#: std.memory.Access(at#.slots.ref, .Uninit),
     /// ```
     fn token_binders(&mut self, stop: &Stop) -> Elab<Vec<Binder>> {
@@ -5127,6 +5179,8 @@ impl Lowering<'_, '_, '_, '_> {
         let out = self.tree.name("out#");
         let ty = access(self.tree, out);
         binders.push(self.tree.binder("slot#", ty));
+        let ty = self.post_type();
+        binders.push(self.tree.binder(POST, ty));
         if !self.frame_cells.is_empty() {
             // The tokens of the record of slots as the state of the stop
             // holds them, each child's slot empty, read through `at#` bound
@@ -5452,7 +5506,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// parameter the stop keeps (`lang.md` 2.3).
     fn call_part(&mut self, part: Symbol, runs: Vec<Arg>, erased: Vec<Arg>, stop: &Stop) -> ExprId {
         let mut list = Vec::new();
-        for name in ["at#", "out#"] {
+        for name in ["at#", "out#", MAIL] {
             let value = self.tree.name(name);
             list.push(self.tree.arg(None, value));
         }
@@ -5589,15 +5643,19 @@ impl Lowering<'_, '_, '_, '_> {
         let tail = match stop.child {
             Some(machine) => self.step_child(at, machine, false, &cont, &mut out)?,
             None => {
-                // `.Replied(reply = reply#k, same = asked#) = got# else { .Start(none = none#) { match none# { } } };`
+                // `.Replied(want = wanted#, same = asked#, access = post#) = got# else {
+                // .Start(none = none#) { match none# { } } };`
                 let reply_name = format!("reply#{at}");
-                let reply = self.tree.pat_named(&reply_name);
+                let wanted = self.tree.pat_named("wanted#");
                 let asked = self.tree.pat_named("asked#");
-                let reply_sym = self.tree.sym("reply");
+                let post = self.tree.pat_named(POST);
+                let want_sym = self.tree.sym("want");
                 let same_sym = self.tree.sym("same");
-                let replied = self
-                    .tree
-                    .pat_ctor("Replied", &[(reply_sym, reply), (same_sym, asked)]);
+                let access_sym = self.tree.sym("access");
+                let replied = self.tree.pat_ctor(
+                    "Replied",
+                    &[(want_sym, wanted), (same_sym, asked), (access_sym, post)],
+                );
                 let none = self.tree.pat_named("none#");
                 let none_sym = self.tree.sym("none");
                 let start = self.tree.pat_ctor("Start", &[(none_sym, none)]);
@@ -5609,6 +5667,30 @@ impl Lowering<'_, '_, '_, '_> {
                 let got = self.tree.name("got#");
                 out.push(self.tree.let_stmt(replied, None, got, Some(exits)));
                 out.push(self.refl("asked#"));
+                // `(got = reply#k) = std.memory.move_out(at = mail#.reply.ref,
+                // T = std.driver.Reply(wanted#));`: the reply is taken out of
+                // the mail where it lies, at the request the access states,
+                // and the mail is left empty for the part after, which takes
+                // it so at every stop (`lang.md` 2.10, 4.11).
+                let move_out = self.tree.path(&["std", "memory", "move_out"]);
+                let mail = self.tree.name(MAIL);
+                let field = self.tree.field(mail, "reply");
+                let address = self.tree.expr(Expr::AddressOf(field));
+                let reply_ty = {
+                    let head = self.tree.path(&["std", "driver", "Reply"]);
+                    let wanted = self.tree.name("wanted#");
+                    let arg = self.tree.arg(None, wanted);
+                    self.tree.call(head, &[arg])
+                };
+                let list = [
+                    self.tree.arg(Some("at"), address),
+                    self.tree.arg(Some("T"), reply_ty),
+                ];
+                let call = self.tree.call(move_out, &list);
+                let got_sym = self.tree.sym("got");
+                let reply = self.tree.pat_named(&reply_name);
+                let pat = self.tree.pat_tuple(&[(Some(got_sym), reply)]);
+                out.push(self.tree.let_stmt(pat, None, call, None));
                 let reply = self.tree.name(&reply_name);
                 self.call_after(at, &stop, reply, &mut out)?
             }
@@ -5715,7 +5797,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// ```text
     /// is#: Eq(whole#, state) = init_same(read#);
     /// kids#: name#Kids(args# = args#, at = at#.slots.ref, state = whole#) = kids0#;
-    /// got#: Wake(name#Asks(args# = args#, state = whole#)) = cast(value = got0#, Family = ..., eq = sym(is#));
+    /// got#: Wake(mail#, name#Asks(args# = args#, state = whole#)) = cast(value = got0#, Family = ..., eq = sym(is#));
     /// ```
     fn opened(&mut self, out: &mut Vec<StmtId>) {
         let Some(names) = self.names.filter(|_| !self.futures.is_empty()) else {
@@ -5739,17 +5821,11 @@ impl Lowering<'_, '_, '_, '_> {
         let pat = self.tree.pat_named("kids#");
         out.push(self.tree.let_stmt(pat, Some(ty), kids, None));
         // What woke it.
-        let woke = |this: &mut Self, state: &str| -> ExprId {
-            let asked = this.asks_of(&names, state);
-            let wake = this.tree.path(&["std", "driver", "Wake"]);
-            let arg = this.tree.arg(None, asked);
-            this.tree.call(wake, &[arg])
-        };
-        let ty = woke(self, "whole#");
+        let ty = self.wake_type(&names, "whole#");
         let family = {
             let state_ty = self.state_at(&names);
             let x = self.tree.binder("x", state_ty);
-            let body = woke(self, "x");
+            let body = self.wake_type(&names, "x");
             let body = self.tree.block(&[], Some(body));
             let sort = self.tree.expr(Expr::Type);
             self.tree.function(&[x], Some(sort), Some(body))
@@ -5874,6 +5950,9 @@ impl Lowering<'_, '_, '_, '_> {
             let step = self.tree.path(&["std", "driver", "step_machine"]);
             let frame = part(self, &["frame"]);
             let result = part(self, &["result"]);
+            // The child is woken with the parent's mail: empty where it
+            // starts, the access found, and at the reply where it resumes
+            // (`lang.md` 2.5).
             let got = match starts {
                 true => {
                     let fresh = self.tree.name(&format!("fe#{at}"));
@@ -5883,6 +5962,7 @@ impl Lowering<'_, '_, '_, '_> {
                 }
                 false => self.tree.name("got#"),
             };
+            let mail = self.tree.name(MAIL);
             let f = self.core_of(machine.0, machine.1, reach.clone());
             let args_value = self.tree.name(&args);
             let state = match starts {
@@ -5892,6 +5972,7 @@ impl Lowering<'_, '_, '_, '_> {
             let list = [
                 self.tree.arg(Some("at"), frame),
                 self.tree.arg(Some("out"), result),
+                self.tree.arg(Some("mail"), mail),
                 self.tree.arg(Some("got"), got),
                 self.tree.arg(Some("F"), f),
                 self.tree.arg(Some("args"), args_value),
@@ -5925,7 +6006,8 @@ impl Lowering<'_, '_, '_, '_> {
             body: gone,
         }]);
         out.push(self.tree.let_stmt(ok, None, step, Some(exits)));
-        // The child waits: the task waits on the same request.
+        // The child waits: the task waits on the same request, which lies
+        // in the mail they share, with the same access.
         let wait = {
             let mut inner = Vec::new();
             let slot_sym = self.tree.sym("result");
@@ -5938,13 +6020,21 @@ impl Lowering<'_, '_, '_, '_> {
             };
             let after = self.write_state(at, &stop, &mut inner)?;
             let want = self.tree.name(&format!("want#{at}"));
-            let arg = self.tree.arg(Some("want"), want);
+            let asking = self.tree.name(ASKING);
+            let list = [
+                self.tree.arg(Some("want"), want),
+                self.tree.arg(Some("access"), asking),
+            ];
             let wait = self.tree.ctor("Wait");
-            let next = self.tree.call(wait, &[arg]);
+            let next = self.tree.call(wait, &list);
             let tail = self.ok_step(next, after);
             let want_sym = self.tree.sym("want");
             let want = self.tree.pat_named(&format!("want#{at}"));
-            let pat = self.tree.pat_ctor("Wait", &[(want_sym, want)]);
+            let access_sym = self.tree.sym("access");
+            let asking = self.tree.pat_named(ASKING);
+            let pat = self
+                .tree
+                .pat_ctor("Wait", &[(want_sym, want), (access_sym, asking)]);
             (pat, self.tree.block(&inner, Some(tail)))
         };
         // The child ends: its result is the value of the `await`.
@@ -5989,7 +6079,10 @@ impl Lowering<'_, '_, '_, '_> {
                     self.call_after(at, &stop, value, &mut inner)?
                 }
             };
-            let pat = self.tree.pat_ctor("Done", &[]);
+            // The child gives the mail back empty.
+            let empty_sym = self.tree.sym("empty");
+            let empty = self.tree.pat_named(EMPTY);
+            let pat = self.tree.pat_ctor("Done", &[(empty_sym, empty)]);
             (pat, self.tree.block(&inner, Some(tail)))
         };
         let next = self.tree.name(&format!("n#{at}"));
@@ -6132,8 +6225,8 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// The tokens a stop or the end of the body takes in a loop the step
     /// writes, as states of it: the cell of the state, the slot of the result,
-    /// what the step holds of the slots of its children and the mask of the
-    /// thread. A write through an address in the body of a loop makes the
+    /// the empty mail, what the step holds of the slots of its children and
+    /// the mask of the thread. A write through an address in the body of a loop makes the
     /// access a state (`lang.md` 2.14). Each holds at every turn what it held
     /// at the entry: only an exit takes it, and every exit of such a loop ends
     /// in the step's result. The outermost loop finds each by search, since
@@ -6147,6 +6240,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// ```text
     /// cell#: std.memory.Access(at#.state.ref, .Uninit),
     /// slot#: std.memory.Access(out#, .Uninit),
+    /// post#: std.memory.Access(mail#, .Uninit),
     /// kids#: std.memory.Access(at#.slots.ref, .Uninit),
     /// mask#: std.invariant.Mask(thread#, .Top),
     /// ```
@@ -6177,6 +6271,13 @@ impl Lowering<'_, '_, '_, '_> {
         };
         states.push(LoopState {
             name: self.tree.ident("slot#"),
+            ty: Some(ty),
+            start: None,
+        });
+        // No request is out where a turn starts: a stop leaves the loop.
+        let ty = self.post_type();
+        states.push(LoopState {
+            name: self.tree.ident(POST),
             ty: Some(ty),
             start: None,
         });
@@ -8601,9 +8702,10 @@ impl Lowering<'_, '_, '_, '_> {
     ///
     /// ```text
     /// function (args#: 0 name#Args, at#: Ref(Frame(name#State(args#), name#Children(args#))),
-    ///     out#: Ref(name#Output(args#)), state: 0 name#State(args#),
-    ///     own: OwnOf(..., args#, at#, out#, state), got#: Wake(name#Asks(args#, state)),
-    ///     thread, done, host, root) -> Result((host, next, after, own: AfterOf(...), root), Exited)
+    ///     out#: Ref(name#Output(args#)), mail#: Ref(Mail), state: 0 name#State(args#),
+    ///     own: OwnOf(..., args#, at#, out#, state), got#: Wake(mail#, name#Asks(args#, state)),
+    ///     thread, done, host, root)
+    ///     -> Result((host, next: Step(mail#), after, own: AfterOf(...), root), Exited)
     /// ```
     fn step_def(&mut self, names: &PartNames, branches: Vec<(PatId, ExprId)>) -> Elab<ExprId> {
         let args = self.args_binder(names, true);
@@ -8635,12 +8737,8 @@ impl Lowering<'_, '_, '_, '_> {
             }
             self.tree.call(head, &list)
         };
-        let got_ty = {
-            let asked = self.asks_of(names, STATE);
-            let wake = self.tree.path(&["std", "driver", "Wake"]);
-            let arg = self.tree.arg(None, asked);
-            self.tree.call(wake, &[arg])
-        };
+        let mail_ty = self.mail_type();
+        let got_ty = self.wake_type(names, STATE);
         // A machine with slots reads what woke it and what it holds of its
         // slots at the state read (see `Lowering::opened`).
         let children = !self.futures.is_empty();
@@ -8672,6 +8770,7 @@ impl Lowering<'_, '_, '_, '_> {
             args,
             self.tree.binder("at#", at_ty),
             self.tree.binder("out#", out_ty),
+            self.tree.binder(MAIL, mail_ty),
             self.tree.binder(STATE, state),
             self.tree.binder("own#", own_ty),
             self.tree.binder(got, got_ty),
@@ -8758,7 +8857,12 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.call(append, &list)
         };
         let host = host_at(self, appended);
-        let next = self.tree.path(&["std", "driver", "Step"]);
+        let next = {
+            let step = self.tree.path(&["std", "driver", "Step"]);
+            let mail = self.tree.name(MAIL);
+            let arg = self.tree.arg(None, mail);
+            self.tree.call(step, &[arg])
+        };
         let after = self.state_at(names);
         let after = self.tree.marked(Mark::Zero, after);
         let own = {
@@ -8793,6 +8897,33 @@ impl Lowering<'_, '_, '_, '_> {
         let exited = self.tree.path(&["std", "effects", "Exited"]);
         let list = [self.tree.arg(None, tuple), self.tree.arg(None, exited)];
         self.tree.call(head, &list)
+    }
+
+    /// `std.memory.Ref(std.driver.Mail)`: the address of the task's mail.
+    fn mail_type(&mut self) -> ExprId {
+        let mail = self.tree.path(&["std", "driver", "Mail"]);
+        let head = self.tree.path(&["std", "memory", "Ref"]);
+        let arg = self.tree.arg(None, mail);
+        self.tree.call(head, &[arg])
+    }
+
+    /// `std.memory.Access(mail#, .Uninit)`: the mail, empty.
+    fn post_type(&mut self) -> ExprId {
+        let mail = self.tree.name(MAIL);
+        let uninit = self.tree.ctor("Uninit");
+        let head = self.tree.path(&["std", "memory", "Access"]);
+        let list = [self.tree.arg(None, mail), self.tree.arg(None, uninit)];
+        self.tree.call(head, &list)
+    }
+
+    /// `std.driver.Wake(mail#, name#Asks(state, args# = args#))`: what wakes
+    /// the task in the state of that name.
+    fn wake_type(&mut self, names: &PartNames, state: &str) -> ExprId {
+        let asked = self.asks_of(names, state);
+        let wake = self.tree.path(&["std", "driver", "Wake"]);
+        let mail = self.tree.name(MAIL);
+        let list = [self.tree.arg(None, mail), self.tree.arg(None, asked)];
+        self.tree.call(wake, &list)
     }
 
     /// `Ref(Frame(name#State(args#), name#Children(args#)))`: the address
@@ -9394,7 +9525,7 @@ impl Lowering<'_, '_, '_, '_> {
             false => "got0#",
         };
         let mut list = Vec::new();
-        for (binder, value) in [("at#", "at"), ("out#", "out"), (got, "got")] {
+        for (binder, value) in [("at#", "at"), ("out#", "out"), (MAIL, "mail"), (got, "got")] {
             let value = self.tree.name(value);
             list.push(self.tree.arg(Some(binder), value));
         }
@@ -9404,11 +9535,11 @@ impl Lowering<'_, '_, '_, '_> {
         }
         // The keys come first of the entries a call may leave out, before
         // `args#`.
-        list.splice(3..3, self.key_entries());
+        list.splice(4..4, self.key_entries());
         let head = self.tree.name_of(names.step);
         let call = self.tree.call(head, &list);
         let named = ["args", "state", "own", "thread", "done", "host", "root"];
-        self.keyed_lambda(&["at", "out", "got"], &named, call)
+        self.keyed_lambda(&["at", "out", "mail", "got"], &named, call)
     }
 
     /// `function (params, name = name, ...) { body }`: the binders a call

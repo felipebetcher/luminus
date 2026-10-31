@@ -7,7 +7,7 @@
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access) = std.memory;
 (ThreadId, Mask) = std.invariant;
-(Machine, Request, Step, Wake, Frame, NoSlots, AfterOf, TaskCell) = std.driver;
+(Machine, Request, Mail, Step, Wake, Frame, NoSlots, AfterOf, TaskCell) = std.driver;
 (inline) = std.inline;
 memory = std.memory;
 driver = std.driver;
@@ -31,9 +31,10 @@ echo_step = function (
     args: 0 u64,
     at: Ref(Frame(u64, NoSlots)),
     out: Ref(u64),
+    mail: Ref(Mail),
     state: 0 u64,
     own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: Access(at.slots.ref, .Uninit)),
-    got: Wake(echo_awaiting(args, state)),
+    got: Wake(mail, echo_awaiting(args, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -41,7 +42,7 @@ echo_step = function (
 ) -> Result(
     (
         host: Host(append(_, done)),
-        next: Step,
+        next: Step(mail),
         after: 0 u64,
         own: AfterOf(echo_state, echo_output, echo_awaiting, echo_slots, echo_access, args, at, out, next, after),
         root: Mask(thread, .Top),
@@ -49,10 +50,10 @@ echo_step = function (
     Exited,
 ) {
     (access = cell, filled = full, result = slot, slots = kids) = own;
-    .Start = got else { .Replied(same = same) { match same { } } };
+    .Start(empty = empty) = got else { .Replied(same = same) { match same { } } };
     (got = value) = memory.move_out(at = at.state.ref);
     mut out.deref = value;
-    .Ok(value = (next = .Done, after = state))
+    .Ok(value = (next = .Done(empty = empty), after = state))
 };
 
 echo: Machine = .Machine(start = echo_start, step = echo_step, Args = u64, Output = echo_output, State = echo_state, Awaiting = echo_awaiting, Slots = echo_slots, SlotAccess = echo_access);
