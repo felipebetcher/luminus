@@ -1218,6 +1218,13 @@ asked_room: u64 = 512;
 // A seat whose request waits on a bell: the loop looks at the bell at each
 // pass (`look_out`).
 on_bell: u64 = 256;
+// The low half of a word of two counts.
+low_half = function (word: u64) -> u64 {
+    (to = low) = convert_wrap(x = word, sign = .Unsigned, width = .W32);
+    (to = wide) = convert_wrap(x = low, sign = .Unsigned, width = .W64);
+    wide
+};
+
 // One seat waiting on a bell, as the high half of `waited` counts it.
 bell_one: u64 = 4294967296;
 
@@ -2349,7 +2356,7 @@ queued_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
     .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd, slept = sl) = tasks;
     count = t.count;
     soonest = t.soonest;
-    polled = t.waited & 4294967295;
+    polled = low_half(word = t.waited);
     waits: u64 = match polled == 0 {
         .Yes {
             match soonest == never {

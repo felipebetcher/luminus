@@ -11166,7 +11166,8 @@ while it runs on one thread over io_uring, Linux only, through
 library. Its `open` gives `.None` on macOS and on a kernel before 6.1. Its
 `Loop` holds the ring, the counts of its two queues and the right to its
 regions. Its seats, their tables and its deadlines are those of `evented`,
-with no registration. A read and a write are each an entry of the ring, and
+with no registration, and one more word of each seat, in a table of its
+own: its flight, what the kernel holds of the seat's request. A read and a write are each an entry of the ring, and
 a `.Ready` a poll of the descriptor; the key of an entry is who asks, `1`
 for the root and the seat and `2` for a spawned task. An accept and a
 connect make their call first, as on `evented`, and where it would block
