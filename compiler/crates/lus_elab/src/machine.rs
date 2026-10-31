@@ -5667,25 +5667,16 @@ impl Lowering<'_, '_, '_, '_> {
                 let got = self.tree.name("got#");
                 out.push(self.tree.let_stmt(replied, None, got, Some(exits)));
                 out.push(self.refl("asked#"));
-                // `(got = reply#k) = std.memory.move_out(at = mail#.reply.ref,
-                // T = std.driver.Reply(wanted#));`: the reply is taken out of
-                // the mail where it lies, at the request the access states,
-                // and the mail is left empty for the part after, which takes
-                // it so at every stop (`lang.md` 2.10, 4.11).
+                // `(got = reply#k) = std.memory.move_out(at = mail#.reply.ref);`:
+                // the reply is taken out of the mail where it lies, at the
+                // request the access states, and the mail is left empty for
+                // the part after, which takes it so at every stop (`lang.md`
+                // 2.10, 4.11).
                 let move_out = self.tree.path(&["std", "memory", "move_out"]);
                 let mail = self.tree.name(MAIL);
                 let field = self.tree.field(mail, "reply");
                 let address = self.tree.expr(Expr::AddressOf(field));
-                let reply_ty = {
-                    let head = self.tree.path(&["std", "driver", "Reply"]);
-                    let wanted = self.tree.name("wanted#");
-                    let arg = self.tree.arg(None, wanted);
-                    self.tree.call(head, &[arg])
-                };
-                let list = [
-                    self.tree.arg(Some("at"), address),
-                    self.tree.arg(Some("T"), reply_ty),
-                ];
+                let list = [self.tree.arg(Some("at"), address)];
                 let call = self.tree.call(move_out, &list);
                 let got_sym = self.tree.sym("got");
                 let reply = self.tree.pat_named(&reply_name);

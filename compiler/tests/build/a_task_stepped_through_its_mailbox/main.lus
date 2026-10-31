@@ -85,7 +85,7 @@ naps_step = function (
             .Refl = read;
             .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
             .Refl = told;
-            (got = answer) = memory.move_out(at = mail.reply.ref, T = Reply(wanted));
+            (got = answer) = memory.move_out(at = mail.reply.ref);
             .Sleep(result = slept) = answer;
             match slept {
                 .Ok { puts(text = "slept once"); }
@@ -99,7 +99,7 @@ naps_step = function (
             .Refl = read;
             .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
             .Refl = told;
-            (got = answer) = memory.move_out(at = mail.reply.ref, T = Reply(wanted));
+            (got = answer) = memory.move_out(at = mail.reply.ref);
             .Sleep(result = slept) = answer;
             match slept {
                 .Ok { puts(text = "slept twice"); }
