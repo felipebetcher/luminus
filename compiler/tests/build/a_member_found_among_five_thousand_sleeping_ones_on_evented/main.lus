@@ -1,0 +1,163 @@
+// One member ended among thousands that sleep, many times: a group of 5,000
+// seats, 79 words of each mask and two levels of marks above `ended`. The
+// root places 4,999 members that sleep until stopped, then 100 times places
+// one that yields once and ends, and waits for it alone, so each look finds
+// one word with a bit among 79 by the marks, and the word of the last seat
+// is its start (lang.md 4.11). Then it stops the sleepers and joins them.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Alloc) = std.memory;
+(TaskCell, GroupCell, Group) = std.driver;
+(join_next) = std.group;
+(never) = std.system;
+(evented) = std.evented;
+memory = std.memory;
+driver = std.driver;
+
+sleepers: u64 = 4999;
+rounds: u64 = 100;
+
+// A member: it yields once and gives 1 where `which` is 0, and sleeps until
+// it is stopped and gives 0 where it is not.
+nap = async function (which: u64) -> u64 {
+    match which == 0 {
+        .Yes {
+            .Yield(result = yielded) = driver.yield_now().await;
+            1
+        }
+        .No {
+            .Sleep(result = slept) = driver.sleep_until(until = never).await;
+            0
+        }
+    }
+};
+
+// A group whose members the loop does not name.
+Held = tracked type (gc: Ref(GroupCell(nap, 5000))) {
+    Held(seated: List(Option(nap.Args)), group: Group(gc, seated)),
+};
+
+// Places the sleepers, then each round's member and joins it, then stops
+// the sleepers and joins them until no seat is live; gives the rounds'
+// sum.
+rounds_of = async function (gc: Ref(GroupCell(nap, 5000)), owned: Alloc(gc), opened: Group(gc, driver.empty_seats(5000, A = nap.Args))) -> u64 {
+    loop (
+        item: u64 = 0,
+        round: u64 = 0,
+        pending: u64 = 0,
+        stopped: u64 = 0,
+        sum: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held(gc) = .Held(seated = driver.empty_seats(5000, A = nap.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        // 0 places a member, 1 joins, 2 stops the sleepers.
+        what: u64 = match item < sleepers {
+            .Yes { 0 }
+            .No {
+                match add_wrap(a = pending, b = stopped).sum == 0 {
+                    .Yes {
+                        match round < rounds {
+                            .Yes { 0 }
+                            .No { 2 }
+                        }
+                    }
+                    .No { 1 }
+                }
+            }
+        };
+        which: u64 = match item < sleepers {
+            .Yes { 1 }
+            .No { 0 }
+        };
+        match what == 0 {
+            .Yes {
+                (placed = got) = driver.place(at = gc, fut = nap(which), F = nap, n = 5000, group = group);
+                .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+                    .Error(reason = (fut = back, group = full)) {
+                        .Future = back;
+                        self(item, round, pending, stopped = 1, sum, held = .Held(seated = seated, group = full))
+                    }
+                };
+                .Spawn(key, held = promised) = driver.member_spawn(
+                    cell = seat,
+                    run,
+                    step,
+                    F = nap,
+                    front = gc.front.ref,
+                    ids = ids,
+                    part = memory.part_half(kept),
+                    sid = sid,
+                    first = first,
+                    begun = begun,
+                    seen = seen,
+                    n = nm,
+                    stake = sealed,
+                    words = words,
+                    ender = ender,
+                    waiter = waiter,
+                ).await;
+                (group = again) = driver.placed(at = gc, s, F = nap, n = 5000, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                self(item = add_wrap(a = item, b = which).sum, round, pending = sub_wrap(a = 1, b = which).diff, stopped, sum, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (which))), group = again))
+            }
+            .No {
+                match what == 2 {
+                    .Yes {
+                        (group = halted) = driver.stop_all(at = gc, F = nap, n = 5000, group = group);
+                        .CancelAll = driver.cancel_all(head = gc.front.head.ref).await;
+                        self(item, round, pending, stopped = 1, sum, held = .Held(seated = seated, group = halted))
+                    }
+                    .No {
+                        (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
+                        (next = answer) = driver.next(at = gc, F = nap, n = 5000, group = looked);
+                        match answer {
+                            .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                                (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = nap.Output(got_args), access = finished);
+                                (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = nap, n = 5000, args = got_args, joining = joining, result = emptied);
+                                self(item, round = add_wrap(a = round, b = pending).sum, pending = 0, stopped, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                            }
+                            .NotYet(group = waiting) { self(item, round, pending, stopped, sum, held = .Held(seated = seated, group = waiting)) }
+                            .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                                .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                                (group = again) = driver.rejoined(F = nap, n = 5000, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                                self(item, round, pending, stopped, sum, held = .Held(seated = seated, group = again))
+                            }
+                            .Drained(group = empty_group, empty = empty) {
+                                driver.close_group(at = gc, F = nap, n = 5000, group = empty_group, empty = empty);
+                                open_heap();
+                                memory.free(at = gc, alloc = cell_alloc);
+                                close_heap();
+                                sum
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(nap, 5000)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    (group = opened) = driver.open_group(at = gc, count = 5000, F = nap, n = 5000);
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(rounds_of, (gc, owned = owned, opened = opened))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = rounds_of(gc, owned = owned, opened = opened), at = root, rt = here, D = evented) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == rounds {
+        .Yes { puts(text = "every round was answered"); }
+        .No { puts(text = "a round was lost"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again, D = evented);
+    close_heap();
+    .Ok(value = { })
+};

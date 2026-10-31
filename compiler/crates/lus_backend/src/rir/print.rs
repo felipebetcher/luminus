@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{
-    Block, CArg, CType, Datum, End, Function, Inst, Lay, LayoutId, Op, Program, SymbolId, Ty,
-    ValueId, VariantId,
+    Block, CArg, CType, Datum, End, Function, Inlining, Inst, Lay, LayoutId, Op, Program, SymbolId,
+    Ty, ValueId, VariantId,
 };
 
 /// The longest line a constant is written on whole. One that is longer is
@@ -358,6 +358,14 @@ fn print_function(program: &Program, function: &Function, out: &mut String) {
     let _ = write!(out, "({}) -> ({})", params.join(", "), results.join(", "));
     if function.facts.total {
         out.push_str(" total");
+    }
+    match function.facts.inline {
+        Inlining::Default => {}
+        Inlining::Always => out.push_str(" inline"),
+        Inlining::Never => out.push_str(" noinline"),
+    }
+    if function.facts.cold {
+        out.push_str(" cold");
     }
     if let Some(cycle) = function.cycle {
         let _ = write!(out, " cycle {cycle}");

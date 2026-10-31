@@ -112,6 +112,7 @@ pub(crate) fn by_name(known: Known) -> Option<bool> {
         | Known::MemoryAlloc
         | Known::AtomicCell
         | Known::AtomicSeqCell
+        | Known::AtomicRiseCell
         | Known::AtomicWrote
         | Known::ProphecyProphecy
         | Known::ThreadsThread => Some(true),

@@ -12,7 +12,8 @@ use lus_backend::rir::parse::{MOST_ARRAY_DEPTH, parse_program};
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
-    CArg, CType, Compare, CtorDef, Datum, End, FunctionFacts, IntOp, Lay, Op, ParamFacts, Ty, Wrap,
+    CArg, CType, Compare, CtorDef, Datum, End, FunctionFacts, Inlining, IntOp, Lay, Op, ParamFacts,
+    Ty, Wrap,
 };
 
 /// Every instruction and every end of a block, in one program.
@@ -355,6 +356,23 @@ fn every_op_gives_the_instructions_the_text_names() {
 }
 
 #[test]
+fn what_the_attributes_of_a_definition_ask_comes_back() {
+    let text = "function hot() -> () total inline {\nb0():\n    return\n}\n\n\
+                function rare() -> () noinline cold cycle 1 {\nb0():\n    return\n}\n";
+    let program = parse_program(text).expect("the program reads");
+    let facts: Vec<(Inlining, bool)> = program
+        .functions
+        .iter()
+        .map(|function| (function.facts.inline, function.facts.cold))
+        .collect();
+    assert_eq!(
+        facts,
+        vec![(Inlining::Always, false), (Inlining::Never, true)]
+    );
+    assert_eq!(print_program(&program), text);
+}
+
+#[test]
 fn the_facts_of_a_function_and_of_a_parameter_come_back() {
     let program = parse_program(FACTS).expect("the program reads");
     let function = program.functions.first().expect("there is a function");
@@ -505,6 +523,7 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
             ParamFacts::default(),
         ],
         nonnull_result: false,
+        ..FunctionFacts::default()
     })
     .expect("one entry for each parameter");
     body.set_cycle(0);

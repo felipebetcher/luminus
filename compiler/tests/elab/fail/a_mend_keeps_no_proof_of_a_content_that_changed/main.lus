@@ -1,0 +1,22 @@
+// The buffer is lent and comes back at a content of its own, so the mend of
+// `op` builds `.Rd` at that content (lang.md 2.10). The shell's `full` proves
+// `Filled(asked.before)`, which is not the type the field has at the new
+// content, so the shell does not keep it, and no hypothesis proves it there.
+
+(Ref, Access) = std.memory;
+
+Rd = type {
+    Rd(n: Nat, buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), access: Access(buffer, before), full: Filled(before)),
+};
+
+lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), access: Access(buffer, before))
+    -> (after: 0 Array(u8, n), access: Access(buffer, after)) {
+    (after = before)
+};
+
+read_in = function (op: Ref(Rd), asked: 0 Rd, access: Access(op, .Init(asked)))
+    -> (done: u8, after: 0 Rd, access: Access(op, .Init(after))) {
+    buffer = op.buffer;
+    (after = later) = lend(buffer);
+    (done = 0)    //~ ERROR LUS2002
+};

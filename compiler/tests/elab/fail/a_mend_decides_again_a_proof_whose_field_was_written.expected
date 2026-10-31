@@ -1,0 +1,10 @@
+error[LUS3001]: an arithmetic hole fails: the field `whole` of `op` does not hold where the record is asked whole: this hole has to prove `Eq(7, asked.n)`, and these numbers break it
+  --> compiler/tests/elab/fail/a_mend_decides_again_a_proof_whose_field_was_written/main.lus:13:5
+   |
+13 |     (done = 0)    //~ ERROR LUS3001
+   |     ^^^^^^^^^^
+   = goal: Eq(7, asked.n)
+   = hypotheses: asked.whole, the `whole` that `mut op.size = 7;` leaves out at line 12
+   = counterexample: nat(asked.size) = 0, asked.n = 0
+   = field: whole
+1 error

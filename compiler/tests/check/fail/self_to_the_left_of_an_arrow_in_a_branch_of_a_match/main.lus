@@ -1,0 +1,10 @@
+// The type of `below` is a `match` stuck on the field `kind`, so it stands
+// for one of its branches, and each branch is held to the rules of
+// positivity (lang.md 2.4). The branch `.Deep` puts `Bad` to the left of an
+// arrow, which no branch may. The marker is on the field.
+
+Kind = * type { Leaf, Deep };
+
+Bad = type {
+    Bad(kind: Kind, below: match kind { .Leaf { u64 } .Deep { function (x: Self) -> u64 } }),   //~ ERROR LUS5004
+};

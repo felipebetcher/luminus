@@ -1,0 +1,10 @@
+error[LUS5004]: a type mentions itself where it is not strictly positive
+  --> compiler/tests/check/fail/self_in_an_index_in_a_branch_of_a_match/main.lus:13:28
+   |
+13 |     Bad(kind: Kind, below: match kind { .Leaf { u64 } .Deep { Holds(Self) } }),   //~ ERROR LUS5004
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = field: below
+   = occurrence: Bad
+   = rule: in an index of `D`
+   = former: Holds
+1 error

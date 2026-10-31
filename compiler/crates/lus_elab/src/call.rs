@@ -1572,7 +1572,7 @@ fn pairs_before_requests(
 /// type is of class `0` and is stated of values, and nothing else in the
 /// signature mentions it, so the call has one type whatever proof it is
 /// given.
-fn is_proposition(
+pub(crate) fn is_proposition(
     ctx: &mut Ctx,
     binders: &Binders,
     list: &[Binder],

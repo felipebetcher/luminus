@@ -2117,9 +2117,9 @@ fn constructed(
             };
             debug_assert_eq!(decl.type_con, type_con);
             let waiting = ctx.requests_len();
-            let given = apply_binders(ctx, &binders, entries, origin, (&what, None))?;
+            let mut given = apply_binders(ctx, &binders, entries, origin, (&what, None))?;
             crate::tokens::settle_statement(ctx, waiting)?;
-            kept_by_the_shell(ctx, &given, kept, origin)?;
+            kept_by_the_shell(ctx, &binders, &mut given, kept, origin)?;
             decided_now(ctx, &given, origin, place)?;
             let mut whole: Vec<Value> = args.to_vec();
             whole.extend(given.values.iter().cloned());
@@ -2190,13 +2190,18 @@ fn constructed(
     }
 }
 
-/// An erased field of the record a mend builds that nothing fixed is the
-/// one the shell keeps, where its type there is the type the field has
-/// now (`lang.md` 2.10): the shell keeps the erased fields, and a field of
-/// the program that changed leaves the others as they were.
+/// The erased fields of the record a mend builds that the shell keeps
+/// (`lang.md` 2.10): each one whose type, at the content of the shell, is
+/// the type it has now. One still open takes the shell's value. A
+/// proposition of the record (2.3), which nothing else in the record
+/// mentions, takes the shell's proof even where the record decided one
+/// already: any proof of the type stands where another did, and the shell's
+/// is the one the program named. A field that holds data keeps what fixed
+/// it.
 fn kept_by_the_shell(
     ctx: &mut Ctx,
-    given: &crate::call::Given,
+    binders: &Binders,
+    given: &mut crate::call::Given,
     kept: Option<&Value>,
     origin: Origin,
 ) -> Elab<()> {
@@ -2210,19 +2215,14 @@ fn kept_by_the_shell(
     let Some(first) = held.len().checked_sub(given.binders.len()) else {
         return Ok(());
     };
-    for (at, ((binder, value), ty)) in given
-        .binders
-        .iter()
-        .zip(&given.values)
-        .zip(&given.types)
-        .enumerate()
-    {
-        let term = ctx.quote(value)?;
-        if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_none() {
+    let list = given.binders.clone();
+    for (at, binder) in list.iter().enumerate() {
+        let (Some(value), Some(ty)) = (given.values.get(at).cloned(), given.types.get(at).cloned())
+        else {
             continue;
-        }
+        };
         if binder.written != Written::Ghost
-            && !matches!(crate::roles::class_here(ctx, ty), Ok(Class4::Zero))
+            && !matches!(crate::roles::class_here(ctx, &ty), Ok(Class4::Zero))
         {
             continue;
         }
@@ -2232,8 +2232,22 @@ fn kept_by_the_shell(
         let before = held.get(..first.saturating_add(at)).unwrap_or_default();
         let env = lus_core::value::Env::empty().extend(before.iter().cloned());
         let was_ty = ctx.eval_in(&env, binder.ty)?;
-        if crate::call::converts_as_is(ctx, &was_ty, ty)? {
-            ctx.unify(origin, value, &was)?;
+        if !crate::call::converts_as_is(ctx, &was_ty, &ty)? {
+            continue;
+        }
+        let term = ctx.quote(&value)?;
+        if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some() {
+            ctx.unify(origin, &value, &was)?;
+            continue;
+        }
+        if crate::call::is_proposition(ctx, binders, &list, at, &ty)?
+            && !crate::call::converts_as_is(ctx, &value, &was)?
+        {
+            let shell = ctx.quote(&was)?;
+            if let (Some(slot), Some(term)) = (given.values.get_mut(at), given.terms.get_mut(at)) {
+                *slot = was;
+                *term = shell;
+            }
         }
     }
     Ok(())

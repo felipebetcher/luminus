@@ -1805,3 +1805,67 @@ get = function (
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }
+
+// ---- a type under a stuck `match` -------------------------------------------
+
+/// A spawn's request holds a task, whose mail is typed by the kind of its
+/// request: `MailOf(kind)` opens to a `match` stuck on the field `kind`, and
+/// one branch names the spawn's mail, which holds the spawn's request again.
+/// So the request, its mail and the task are one cycle, and the type stands
+/// in a branch where a field may: the checker and the kernel accept it
+/// (`lang.md` 2.4).
+#[test]
+fn a_cycle_through_the_mail_of_a_kind_is_positive() {
+    let text = "\
+(Ref, Access) = std.memory;
+OpKind = * type { Read, Spawn };
+SpawnOp: Type;
+ReadOp = type { Read(count: u64) };
+ReadMail = type { Asked(op: ReadOp), Replied(count: u64) };
+SpawnMail = type { Asked(op: SpawnOp), Replied(seat: u64) };
+MailOf = function (kind: OpKind) -> Type {
+    match kind {
+        .Read { ReadMail }
+        .Spawn { SpawnMail }
+    }
+};
+Stepped = type {
+    Ended(value: u64),
+    Wait(kind: OpKind, box: Ref(MailOf(kind)), access: Access(box, .Uninit)),
+};
+SpawnOp = type { Spawn(first: Stepped) };
+";
+    let (status, out, _) = check_on_the_library("cycle_through_the_mail_of_a_kind", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+/// A field typed by a `match` on the field before it holds the type itself
+/// in one branch. A call on that field types once a `match` on `kind` has
+/// refined its type to `Tree`, and it is a piece of the parameter as any
+/// field a pattern binds (`lang.md` 2.4, 2.6 and 2.8).
+#[test]
+fn a_type_in_a_branch_of_a_field_typed_by_a_match_is_positive_and_recursed_on() {
+    let text = "\
+Kind = * type { Leaf, Deep };
+Tree = type {
+    Tip,
+    Fork(kind: Kind, below: match kind { .Leaf { u64 } .Deep { Self } }),
+};
+depth = function (tree: Tree) -> Nat {
+    match tree {
+        .Tip { .Zero }
+        .Fork(kind, below) {
+            match kind {
+                .Leaf { .Succ(.Zero) }
+                .Deep { .Succ(self(below)) }
+            }
+        }
+    }
+};
+";
+    let (status, out, _) =
+        check_on_the_library("type_in_a_branch_of_a_field_typed_by_a_match", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}

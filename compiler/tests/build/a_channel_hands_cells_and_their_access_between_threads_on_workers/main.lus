@@ -33,14 +33,6 @@ new_box = function (i: u64, heap: Heap) -> (made: Option(Boxed), heap: Heap) {
     }
 };
 
-// Frees a cell that was not sent.
-let_go = function (item: Boxed, heap: Heap) -> (heap: Heap) {
-    .Boxed(at = cell, alloc = owned) = item;
-    memory.move_out(at = cell);
-    (state = freed) = memory.free(at = cell, state = heap, alloc = owned);
-    (heap = freed)
-};
-
 // Sends the cell `first`, which holds `from`, and one holding each number
 // after it below `count`, each allocated once the one before went. It gives
 // how many it sent: fewer where a cell cannot be allocated.
@@ -80,28 +72,6 @@ send_all = async function (at: Ref(Ring), names: Names, sender: Sender(at, names
                     }
                 }
             }
-            .Busy(item) {
-                .Yield = driver.yield_now().await;
-                self(i, item, spins, sender = kept)
-            }
-            .Closed(item) {
-                (heap = freed) = let_go(item, heap = heap);
-                (sent = i, sender = kept, space = space, heap = freed)
-            }
-        }
-    }
-};
-
-// Closes the channel, trying again while the receiver holds the mutex. It
-// gives how many times it tried.
-close_all = async function (at: Ref(Ring), names: Names, sender: Sender(at, names)) -> (tries: u64, closed: Closed(at, names)) {
-    loop (tries: u64 = 1, sender: Sender(at, names) = sender, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
-        match channel.close(at, sender = sender).result {
-            .Done(closed = shut) { (tries, closed = shut) }
-            .Busy(sender = back) {
-                .Yield = driver.yield_now().await;
-                self(tries = add_wrap(a = tries, b = 1).sum, sender = back)
-            }
         }
     }
 };
@@ -115,13 +85,13 @@ produce = async function (at: Ref(Ring), names: Names, sender: Sender(at, names)
     match boxed {
         .None {
             close_heap(heap = after);
-            (tries, closed = shut) = close_all(at, names = names, sender = sender).await;
+            (closed = shut) = channel.close(at, sender = sender);
             (sent = 0, closed = shut, space = space)
         }
         .Some(value = first) {
             (sent = total, sender = kept, space = heard, heap = left) = send_all(at, from = 0, first, names = names, sender = sender, space = space, heap = after).await;
             close_heap(heap = left);
-            (tries, closed = shut) = close_all(at, names = names, sender = kept).await;
+            (closed = shut) = channel.close(at, sender = kept);
             (sent = total, closed = shut, space = heard)
         }
     }
@@ -169,10 +139,6 @@ receive = async function (at: Ref(Ring), names: Names, receiver: Receiver(at, na
                     }
                 }
             }
-            .Busy(receiver = kept) {
-                .Yield = driver.yield_now().await;
-                self(sum, spins, receiver = kept, heap = heap)
-            }
             .Ended(drained = all) {
                 close_heap(heap = heap);
                 (sum, drained = all, items = items)
@@ -201,7 +167,7 @@ start = async function () -> u64 {
     close_heap();
     match cell_made {
         .None {
-            (tries, closed = shut) = close_all(at = ch, names = names, sender = sender).await;
+            (closed = shut) = channel.close(at = ch, sender = sender);
             (sum = none, drained = drained, items = items_back) = receive(at = ch, names = names, receiver = receiver, items = items).await;
             channel.end(at = ch, closed = shut, drained = drained, space = space, items = items_back);
             open_heap();

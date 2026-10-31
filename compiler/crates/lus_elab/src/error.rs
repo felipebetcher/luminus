@@ -226,6 +226,9 @@ impl Ctx<'_> {
                     .to_string(),
             );
         }
+        for note in &mismatch.notes {
+            diagnostic = diagnostic.with_note(loc, note.clone());
+        }
         diagnostic
     }
 

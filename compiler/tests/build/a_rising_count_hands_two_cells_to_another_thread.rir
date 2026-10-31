@@ -1,0 +1,129 @@
+variant niche Running_ptr { Started(ptr); Done; }
+variant Result_ptr_ptr_ptr_ptr { Ok(ptr); Error(tuple_1); }
+variant ptr_test { equal; differ; }
+variant Dec { Yes; No; }
+layout tuple = struct { ptr, ptr, ptr }
+layout tuple_1 = struct { tuple }
+layout thread = struct { i64, code, tuple }
+symbol exit(int)
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 0
+    v1 = slot i64
+    store v1, v0
+    v2 = const 0
+    v3 = slot i64
+    store v3, v2
+    v4 = const 0
+    v5 = slot i64
+    store v5, v4
+    v6 = code main_dcount
+    v7 = call std_dthreads_dstart_d1(v1, v3, v5, v6)
+    call main_dwait(v1, v3, v5)
+    call std_dthreads_dfinish_d4(v7)
+    v8 = load v3 : i64
+    v9 = load v5 : i64
+    v10 = int addnuw i64 v8, v9
+    callsymbol exit(v10)
+    unreachable
+}
+
+function std_dthreads_dstart_d1(v0: ptr nonnull, v1: ptr nonnull, v2: ptr nonnull, v3: code) -> (Running_ptr) {
+b0(v0: ptr, v1: ptr, v2: ptr, v3: code):
+    v5 = sizeof thread
+    v6 = callsymbol malloc(v5)
+    v7 = null
+    v8 = equal v6, v7 : ptr_test
+    switch v8 { equal => b4, differ => b1 }
+b1():
+    v9 = fieldaddr v6, thread, 1
+    store v9, v3
+    v10 = fieldaddr v6, thread, 2
+    v11 = fieldaddr v10, tuple, 0
+    store v11, v0
+    v12 = fieldaddr v10, tuple, 1
+    store v12, v1
+    v13 = fieldaddr v10, tuple, 2
+    store v13, v2
+    v14 = threadcreate v6, thread_entry, v6
+    v15 = const 0
+    v16 = compare eq i64 v14, v15 : ptr_test
+    switch v16 { equal => b3, differ => b2 }
+b2():
+    callsymbol free(v6)
+    jump b4()
+b3():
+    v17 = make Result_ptr_ptr_ptr_ptr.Ok(v6)
+    jump b5(v17)
+b4():
+    v18 = make Result_ptr_ptr_ptr_ptr.Error(v0, v1, v2)
+    jump b5(v18)
+b5(v4: Result_ptr_ptr_ptr_ptr):
+    switch v4 { Ok => b6, Error => b7 }
+b6(v19: ptr):
+    v23 = make Running_ptr.Started(v19)
+    return v23
+b7(v20: ptr, v21: ptr, v22: ptr):
+    callcode v3(v20, v21, v22) : (ptr, ptr, ptr) -> ()
+    v24 = make Running_ptr.Done()
+    return v24
+}
+
+function main_dcount(v0: ptr nonnull, v1: ptr nonnull, v2: ptr nonnull) -> () total {
+b0(v0: ptr, v1: ptr, v2: ptr):
+    v3 = const 7
+    store v1, v3
+    v4 = const 1
+    atomicstore release v0, v4
+    v5 = const 9
+    store v2, v5
+    v6 = const 2
+    atomicstore release v0, v6
+    return
+}
+
+function main_dwait(v0: ptr nonnull, v1: ptr nonnull, v2: ptr nonnull) -> () {
+b0(v0: ptr, v1: ptr, v2: ptr):
+    jump b1()
+b1():
+    v3 = atomicload acquire v0
+    v4 = const 2
+    v5 = compare ult i64 v3, v4 : Dec
+    switch v5 { Yes => b2, No => b3 }
+b2():
+    jump b1()
+b3():
+    return
+}
+
+function std_dthreads_dfinish_d4(v0: Running_ptr) -> () {
+b0(v0: Running_ptr):
+    switch v0 { Started => b1, Done => b2 }
+b1(v1: ptr):
+    v2 = load v1 : i64
+    threadjoin v2
+    callsymbol free(v1)
+    return
+b2():
+    return
+}
+
+function thread_entry(v0: ptr) -> () {
+b0(v0: ptr):
+    v1 = fieldaddr v0, thread, 1
+    v2 = load v1 : code
+    v3 = fieldaddr v0, thread, 2
+    v4 = fieldaddr v3, tuple, 0
+    v5 = load v4 : ptr
+    v6 = fieldaddr v3, tuple, 1
+    v7 = load v6 : ptr
+    v8 = fieldaddr v3, tuple, 2
+    v9 = load v8 : ptr
+    callcode v2(v5, v7, v9) : (ptr, ptr, ptr) -> ()
+    return
+}
+
+main = main_dmain

@@ -66,6 +66,11 @@ codes! {
     LABEL_NEVER_MENTIONED = 1012, "a label is never mentioned";
     /// Two roots of the command line with one name, or one directory named twice.
     ROOTS_CLASH = 1013, "a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder";
+    /// A name in a list of attributes that is no attribute.
+    UNKNOWN_ATTRIBUTE = 1014, "an unknown attribute";
+    /// An attribute before what it cannot apply to, with arguments, twice, or
+    /// beside its opposite.
+    ATTRIBUTE_DOES_NOT_FIT = 1015, "an attribute that does not fit where it stands";
     /// A term whose type is not the one its place asks for.
     TYPE_MISMATCH = 2001, "type mismatch";
     /// A term whose type the elaborator could not work out.

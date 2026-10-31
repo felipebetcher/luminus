@@ -584,8 +584,8 @@ each of its branches does.
 
 ```
 file    ::= stmt*
-stmt    ::= [pub] name = expr ;                       a definition (top level only)
-          | [pub] name : expr = expr ;                a definition with a type (top level only)
+stmt    ::= [attrs] [pub] name = expr ;               a definition (top level only)
+          | [attrs] [pub] name : expr = expr ;        a definition with a type (top level only)
           | [pub] name : expr ;                       a forward declaration (top level only)
           | [pub] extern name : expr [= string] ;     a declaration (top level only), with its C symbol
           | ( field, ... ) = expr ;                   names from a module (top level with pub; a block without)
@@ -594,6 +594,8 @@ stmt    ::= [pub] name = expr ;                       a definition (top level on
           | name : expr = expr ;                      a binding with a type (blocks only)
           | pattern = expr else { branch* } ;         a binding with exits (blocks only)
           | expr ;                                    a statement (blocks only)
+attrs   ::= # [ attr, ... ]                           how a definition is compiled (section 2.2)
+attr    ::= name [ ( expr, ... ) ]
 block   ::= { stmt* [ expr ] }                        the last expression has no ;
 expr    ::= prefix* operand | expr op expr
 prefix  ::= mark | const                              in this order, each at most once
@@ -634,6 +636,9 @@ bracket. `:` introduces a type, and `=` introduces a value or a pattern.
 
 The grammar leaves these to rules:
 
+- **`#`** is a token of its own, and `#[` opens a list of attributes. It
+  stands before a definition at the top level, and nowhere else. The list
+  names at least one attribute: `#[]` states nothing, and is LUS1015.
 - **A mark.** `tracked` is always a mark. `0`, `1` and `*` are marks only at
   the start of a type: where an operand starts, a number `0` or `1`, or `*`,
   is a mark when the next token is a name, `Type`, `type`, `function`,
@@ -795,6 +800,40 @@ declaration. Top-level names are unrestricted: any definition may mention
 them any number of times. `pub`, `extern` and a forward declaration are for
 the top level only; a pattern binding and an expression statement are for
 blocks only, but for a pattern on a module (section 2.9).
+
+**Attributes.** `#[name, ...]` before a definition at the top level says how
+it is compiled, or how the values of the type it defines are laid out, and
+nothing else. The checker reads nothing of an attribute of compilation: a
+program with those taken out is the same program, checked the same way. An
+attribute of layout fixes the layout of the type (section 5), and the
+checker reads that layout as it reads any other, so it may change which
+reads of memory are accepted, and nothing else: no type, no value and no
+proof. An attribute is a name, and may take arguments in parentheses. The
+attributes are:
+
+- `inline`: every call of the function is inlined;
+- `noinline`: no call of it is;
+- `cold`: it is called rarely, so its code is laid out away from the rest
+  and calls of it are taken to be unlikely;
+- `tagged(W)`, of layout, `W` one of `u8`, `u16`, `u32` and `u64`: the type
+  has the tag shape, with a tag of `W`, where the niche shape would apply
+  (section 5).
+
+`inline`, `noinline` and `cold` each stand before a definition whose value
+is a `function` with a body that runs: not `tracked` or `0`, and not
+`async`. A mark that leaves the function running, `1` or `*`, does not
+change that. None of them takes arguments, and `inline` and `noinline` do
+not stand together. `tagged` stands before the definition of a `type` that
+needs a tag (section 3.3) and is not declared `0` or `tracked`, and takes
+one argument, a `W` that holds the number of the last constructor. A name
+that is no attribute is LUS1014; an attribute before anything else, with
+arguments it does not take or without the one it takes, with a `W` that is
+no width or is too small, twice, beside its opposite, or an empty list, is
+LUS1015. The attributes of a function apply to the code of each instance of
+the definition (section 2.15), and not to the lambdas written inside it,
+which are functions of their own: a lambda is compiled as the optimizer
+decides. `tagged` applies to every instance of the type. Section 5 says
+what the backend writes for them.
 
 **Declarations.** `extern name: T;` declares a name with a type and no body.
 The type is what the checker assumes, so every `extern` is the trust
@@ -1638,6 +1677,38 @@ token or a fact follows the same rules as any declared former: in
 `Invariant(n, (k: 0 function (x: Self) -> u64), .Atomic, 1)` the content is
 of type `tracked Type`, and `Self` stands to the left of an arrow in it.
 
+**Under a `match` that does not reduce.** A `match` stuck on its scrutinee
+stands for one of its branches, and the fields and parameters before it say
+which. `Self` may stand in its branches when all of these hold:
+
+- No type of the definition or of its cycle occurs in the scrutinee, nor in
+  the type of a local it reads, nor in the type or the body of a global it
+  reads. No constructor of such a type stands in it, and it is no `match` on
+  an address. So which branch it is never depends on what is being defined.
+- None occurs in the type of the `match`, nor in the hypotheses of its
+  branches.
+- Each branch, and the catch-all, is strictly positive by the rules of this
+  section, a `match` in it by this one. A `match` that one of its own
+  branches reaches again, through a definition that calls itself, is
+  refused.
+
+```lus
+(Ref) = std.memory;
+
+Kind = * type { Number, Nested };
+Node: Type;
+MailOf = function (k: Kind) -> Type { match k { .Number { u64 } .Nested { Node } } };
+Node = type { Node(kind: Kind, box: Ref(MailOf(kind))) };
+```
+
+`MailOf(kind)` opens to a `match` on the field `kind`, and `Node` stands in a
+branch where a field may stand, so `Node` is accepted. A branch
+`function (x: Node) -> u64` is refused, and so is a `match` on a field of type
+`Node`: a value being defined would choose the branch. Any other term that
+does not reduce and holds an occurrence is refused, since nothing says where
+the occurrence stands: a variable applied, `F(Self(F))` with `F` a parameter,
+and an opaque definition applied.
+
 ### 2.5 Functions
 
 - `function (binders) -> T { body }` is a function with a declared type.
@@ -2191,7 +2262,9 @@ LUS4001.
 (section 2.10). Any other `T` is LUS2013. The `match` reads the tag of the
 cell, and nothing else, through the access at `p`. It asks that access as a
 read does, at any part, with the content `.Init(v)` (section 2.10); a
-content that no step brings to `.Init` is opened first (section 4.6). It
+content that no step brings to `.Init` is opened first (section 4.6). With
+no access at `p`, it reads the tag through the shell a cut of the access
+left, where 2.10 says the shell holds it. It
 takes nothing: the access stays in scope, and the address is copied. The
 access is one that no statement before the `match` took on its path: one
 taken and given back is another token, and what the old one states of the
@@ -3220,9 +3293,12 @@ checker does both, where a field or the whole is asked (section 4.6):
   field by field, by conversion and then by 3.2: a content that no constructor
   writes, a variable `held`, is given when its fields are those. Where none is
   asked, it is the constructor applied to the contents of the fields as they
-  are then, with its erased fields found or decided (section 2.3); an erased
-  field that nothing else fixes is the one the shell keeps, where its type
-  at the content of the shell is the type it has now. The mend is
+  are then, with its erased fields found or decided (section 2.3). The shell
+  keeps an erased field whose type at the content of the shell is the type
+  it has now. Such a field that nothing else fixes is the one of the shell,
+  and so is such a field that is a proposition of the constructor (section
+  2.3), before any proof of it is decided. Any other erased field, and one
+  whose type changed, is found or decided at the new content. The mend is
   checked in one go. The record may be invalid in between, and the error, if
   any, is where the whole is asked.
 - Where the content that is asked is known, it says which of the two mends is
@@ -3319,12 +3395,31 @@ its constructor, `.Init(.C(fields))`, the cell is the record of `.C`:
   is: a name, which the branch defines as `.C(fields)`, or any other value,
   a path as `want.op`, which the hypothesis of the branch equates with it,
   and the access is cast along that equation. A path
-  to a field of a variant whose access states no constructor is LUS2011:
-  "`p` holds a `Seat`, of several constructors: `match p` to reach a field".
+  to a field of a variant whose access states no constructor, outside a
+  branch that names one (below), is LUS2011: "`p` holds a `Seat`, of
+  several constructors: `match p` to reach a field".
 - The address of a field of `.C` is an address of its own, `p.f.ref`, which
   names that field of that constructor whatever the cell holds. Two fields
   of two constructors may lie at one offset, and no law relates their
   addresses: only an access cut at `.C` is at the fields of `.C`.
+- Where no token at `p` states a constructor, `p.f` is at the constructor
+  of the innermost branch around the path of a `match` on a value of the
+  type of the cell: in the branch `.C` of `match state`, `state` of that
+  type, `p.f.ref` is the address of `f` of `.C`, the one the branch `.C`
+  of `match p` gives. Nothing ties `state` to the cell: the address names
+  that field whatever the cell holds, and grants nothing. A read or a
+  write of `p.f` there asks the access to the cell of `f`, which only a
+  cut at `.C` gives (LUS4018 where none is in scope). So a type names a
+  field of a variant in a cell by the state it is at:
+
+  ```
+  Lent = function (at: Ref(S), state: 0 S) -> tracked Type {
+      match state {
+          .A(m) { Access(at.m.ref, .Init(m)) }   // S = type { A(m: u64, n: u64), B(k: u64) }
+          .B(k) { Access(at.k.ref, .Init(k)) }
+      }
+  };
+  ```
 - The access is cut and mended as the access to a record is (above), with
   the fields of `.C`. The shell keeps the tag, and the erased fields of
   `.C`: the mend gives back `.C` and no other constructor. Below part 1 it
@@ -3344,6 +3439,19 @@ its constructor, `.Init(.C(fields))`, the cell is the record of `.C`:
   not put back, or whose access went to a callee, keeps the tag from being
   written: LUS4006 or LUS4018. Nothing writes the tag alone: a cell whose
   tag says `.D` and whose fields hold nothing is no content.
+- The shell keeps the tag, so a `match` on the address reads it through
+  `Shell(p, .Init(v))`, at any part, where no access at `p` is in scope.
+  The shell is only mentioned, as the access is (section 2.6), and stands
+  for it: the branches refine `v`, and nothing is mended. This holds where
+  the layout of the type is known there (section 5) and is the tag shape,
+  whose tag is bytes of its own at offset 0 that no field covers, or keeps
+  no tag, so the `match` reads nothing. A type of the niche shape keeps its
+  tag in a field of `held`, and the cut gave that field out; a layout not
+  known may be that one. There, and where the content of the shell is not
+  `.Init(v)`, the `match` finds no access: LUS4018, which says why the
+  shell gives no tag, "the shell `shell` holds no byte of the tag: `Slot`
+  keeps its tag in a field; add `#[tagged(u8)]` to `Slot`", with the
+  smallest width that holds its constructors (section 2.2).
 
 ```
 // seat: Ref(Seat), with Access(seat, old) in scope
@@ -6993,7 +7101,11 @@ pub extern depth: function (P: Type) -> Nat;
   it was read to its end reaches nothing it did not reach there: its bounds
   come where it was first read. Parameters that name a binder inside the
   type, a field before it or a binder of a function type, name another
-  value at each place, and the `type` is read again there;
+  value at each place, and the `type` is read again there, but where it was
+  read to its end at parameters that differ only in which such binders they
+  name, the outermost first at both: there it reaches nothing more. A bound
+  of that first reading that names such a binder is never below a level
+  (below), and every other bound is the same at both places;
 - a `match` that does not reduce reaches what each of its branches reaches.
   Met again inside a branch, on all the same terms, it adds nothing, as
   `Self` does. Met again on a variable that one of its branches bound, a
@@ -9847,6 +9959,7 @@ pub extern In: function (v: View) -> 0 Type;
 pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern At: function (P: tracked Type, v: View) -> tracked Type;
+pub extern Sees: function (v: View) -> tracked Type;
 pub Pending = function (P: tracked Type, thread: ThreadId) -> tracked Type {
     (v: View, will: Acquires(v, thread), kept: At(P, v))
 };
@@ -9860,6 +9973,7 @@ pub Released = function (P: tracked Type, thread: ThreadId) -> tracked Type {
 | `In(v)` | a fact of the thread that holds it: it has seen `v` |
 | `ViewLe(a, b)` | a fact: every write of `a` is in `b` |
 | `At(P, v)` | a token: `P`, as a thread that has seen `v` holds it. It is objective, whatever `P` is |
+| `Sees(v)` | a token: its thread has seen `v`. It is not objective |
 | `Pending(P, thread)` | a tuple: `P` under the stamp of a view that the thread will have seen once it acquires |
 | `Released(P, thread)` | a tuple: `P` under the stamp of a view that the thread has released |
 | `Acquires(v, thread)` | a fact: the thread will have seen `v` once it acquires |
@@ -9880,6 +9994,9 @@ pub le_join_right = tracked function (a: View, b: View) -> (le: ViewLe(b, join(a
 pub extern in_none: tracked function () -> (saw: In(none));
 pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b)) -> (saw: In(a));
 pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
+pub extern sees_intro: tracked function (v: View, saw: In(v)) -> (sees: Sees(v));
+pub extern sees_elim: tracked function (v: View, sees: Sees(v)) -> (sees, saw: In(v));
+pub extern sees_forget: tracked function (v: View, sees: Sees(v));
 
 pub extern at_intro: tracked function (P: tracked Type, held: P) -> (v: View, saw: In(v), kept: At(P, v));
 pub extern at_elim: tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v)) -> (held: P);
@@ -9917,6 +10034,7 @@ pub pending_unpair = tracked function (P: tracked Type, Q: tracked Type, thread:
                                        pending: Pending((left: P, right: Q), thread))
     -> (left: Pending(P, thread), right: Pending(Q, thread)) { .. };
 
+pub extern acquires_none: tracked function (thread: ThreadId) -> (will: Acquires(none, thread));
 pub extern released_none: tracked function (thread: ThreadId) -> (did: Releases(none, thread));
 pub extern releases_in: tracked function (v: View, thread: ThreadId, bound: Bound,
                                           did: Releases(v, thread), mask: Mask(thread, bound))
@@ -9978,8 +10096,18 @@ pub released_unpair = tracked function (P: tracked Type, Q: tracked Type, thread
 - `released_objective` is proved from the others: what is objective goes
   under the stamp of `none` by `at_plain`, and `released_none` says that
   every thread has released `none`.
+- `acquires_none` says that every thread will have seen `none` once it
+  acquires. With `pending_at` and `at_plain` it makes a `Pending` of `Unit`,
+  which a `fence(.Sequential)` that acquires nothing takes.
 - `In`, `ViewLe`, `Acquires` and `Releases` are facts that no search reads
   (section 4.6): a call gives one by name, `saw = seen`.
+- `Sees(v)` is `In(v)` held as a token, for a value that crosses to
+  another task. `sees_intro` makes it of an `In`, `sees_elim` gives the `In`
+  and keeps it, and `sees_forget` lets it go. A token of the library of
+  class `tracked` is `Capturable` (section 3.8) and an `In` is not, so a
+  record that holds a `Sees` may be the argument of a task, and one that
+  holds an `In` may not. It is not objective: it crosses to another thread
+  only under a stamp, as an `Access` does.
 
 **The thread that runs.** Every instruction, and `releases_in`, takes the
 `Mask` of its thread at any bound, `mask: Mask(thread, bound)`, and gives it
@@ -10609,6 +10737,117 @@ and the whole `Seen` a thread cancels the invariant and holds the `SeqCell`:
 no other thread writes, and what it loads then is what the cell holds until
 it writes.
 
+**A rising cell.** A rising cell is an atomic cell with one writer, whose
+every write is a store at `.Release` of a value above the last. A load of
+it may read a write that is not the last, as a load of a `Cell` does; what
+a rising cell adds is that its writes are in the order of their values, and
+their views too. So a reader that read the value `got` has seen the view of
+every write of a value up to `got`, and takes out what each of them
+published.
+
+```
+pub extern RiseCell: function (at: Ref(u64), id: Name, value: u64, w: Write) -> tracked Type;
+
+pub extern rise_share: tracked function (
+    at: Ref(u64), value: 0 u64, P: tracked Type, access: Access(at, value), publish: P,
+) -> (id: Name, w: Write, cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1),
+      saw: In(view(w)), published: At(P, view(w)), wrote: Wrote(id, w, value), turn: Turn(at, id, w));
+
+pub extern rise_unshare: tracked function (at: Ref(u64), id: Name, value: 0 u64, w: Write,
+                                           cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1),
+                                           turn: Turn(at, id, w))
+    -> (access: Access(at, value));
+
+pub extern rise_whole_seen: tracked function (at: Ref(u64), id: Name, value: 0 u64, w: Write,
+                                              cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1))
+    -> (cell, seen, saw: In(view(w)));
+
+pub extern rise_turn_last: tracked function (
+    at: Ref(u64), id: Name, value: 0 u64, w: Write, r: Write, mine: 0 u64,
+    cell: RiseCell(at, id, value, w), turn: Turn(at, id, r), wrote: Wrote(id, r, mine),
+) -> (cell, turn, same: Eq(r, w), value: Eq(mine, value));
+
+pub extern rise_below: tracked function (
+    at: Ref(u64), id: Name, value: 0 u64, w: Write, r: Write, got: 0 u64,
+    cell: RiseCell(at, id, value, w), wrote: Wrote(id, r, got),
+) -> (cell, below: Le(nat(got), nat(value)));
+
+pub extern risen: tracked function (
+    at: Ref(u64), id: Name, value: 0 u64, w: Write, r1: Write, v1: 0 u64, r2: Write, v2: 0 u64,
+    cell: RiseCell(at, id, value, w), first: Wrote(id, r1, v1), second: Wrote(id, r2, v2),
+    le: Le(nat(v1), nat(v2)),
+) -> (cell, le: ViewLe(view(r1), view(r2)));
+
+pub extern rise_load: function (
+    at: Ref(u64), order: const Order,
+    id: Name, value: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View,
+    cell: RiseCell(at, id, value, w), seen: Seen(at, id, part), saw: In(before),
+    mask: Mask(thread, bound),
+) -> (got: u64, r: Write, now: View,
+      cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
+      wrote: Wrote(id, r, got), below: Le(nat(got), nat(value)),
+      read: Acquired(order, view(r), now, thread),
+      mask);
+
+pub extern rise_store: function (
+    at: Ref(u64), value: u64, order: const Order,
+    id: Name, old: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View,
+    cell: RiseCell(at, id, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
+    grows: Lt(nat(old), nat(value)), knows: ViewLe(view(w), before),
+    mask: Mask(thread, bound),
+) -> (next: Write, now: View,
+      cell: RiseCell(at, id, value, next), seen: At(Seen(at, id, part), now), saw: In(now),
+      turn: At(Turn(at, id, next), now),
+      wrote: Wrote(id, next, value), after: ViewLe(before, now),
+      carries: ViewLe(now, view(next)), behind: ViewLe(view(next), now),
+      mask);
+```
+
+- `RiseCell(at, id, value, w)` is a token: the cell at `at` is a rising
+  cell, and its last write, `w`, wrote `value`, the state. It is objective,
+  as a `Cell` is, and it is what the content of an invariant holds of a
+  rising cell that threads share. `Seen`, `Turn` and `Wrote` are those of an
+  atomic cell, over the name of the rising cell.
+- `rise_share` takes the whole access to a cell of a `u64` and makes it a
+  rising cell, as `share` does a `Cell`. It gives the `Turn` of the first
+  write: its holder is the one writer. `rise_unshare` takes the cell, the
+  whole `Seen` and the `Turn`, and gives the access back, with the state in
+  it, and `rise_whole_seen` gives the holder of the whole
+  `Seen` the `In` of the last write, as `whole_seen` does.
+- `rise_load` is a load at an order that reads, as `load` is: it gives the
+  value of some write `r`, `Wrote(id, r, got)`, and with `.Acquire` the
+  thread has seen `view(r)`. It gives `below` too: the value is at most the
+  state.
+- `rise_store` is the one write. It asks the `Turn` of the last write, a
+  value above the state, `grows`, and that the thread has seen the view of
+  the last write, `knows`. Its order releases: `.Release` or `.Sequential`
+  (LUS4026 for another), and its view is `now`, the view of the thread after
+  it. `.Sequential` gives what `.Release` gives, as for a `Cell`; it is the
+  store of the machine at that order, which a load at `.Sequential` after it
+  in the thread does not pass (section 5). It gives the `Turn` of the new
+  write, which is the last.
+- `rise_turn_last` says that a `Turn` is of the last write, and that the
+  value its holder wrote there is the state.
+- `risen` is the law of a rising cell: of two writes, the one of the lower
+  or equal value has the lower or equal view. Values never repeat, so two
+  writes of one value are one write.
+- `rise_below` says that a write of the cell wrote at most the state: the
+  state only rises, so a value read before is still at most it when the
+  invariant is opened again.
+
+No `compare_exchange`, `rmw` or `store` takes a `RiseCell`, so no other
+write is ever made, and the law holds of every write the cell has. A
+`RiseCell` is not made from a `Cell`, nor a `Cell` from a `RiseCell`.
+
+What a rising cell publishes goes into the content of its invariant under
+the stamp of the write that publishes it, with the `Wrote` of that write, and
+not under the stamp of the last write: a reader has seen the write it read,
+and maybe none after it. With `risen`, the `In` of the write it read
+reaches the stamp of every write of a value up to it. A ring of one sender
+and one receiver is two rising cells, the count of what was sent and the
+count of what was received, each written by its own side (`channel.lus`,
+section 4.11).
+
 A read whose order does not acquire never passes a later store: section 5
 says what the compiler puts after it.
 
@@ -11062,17 +11301,17 @@ an `Asking`, and the answer has one answered constructor for each kind:
 ```
 pub Answer = tracked type (stop: Waiting, w: Name, f: Name) {
     pub Pending(asked: 0 Waiting, wake: Name, fill: Name, ticket: Tickets(wake, 1, 1)): Self(asked, wake, fill),
-    pub Yield(
-        op: 0 YieldOp,
+    pub Read(
+        op: 0 ReadOp,
         bound: 0 Bound,
-        box: Ref(YieldMail),
-        reply: 0 YieldReply(op, bound),
+        box: Ref(ReadMail),
+        reply: 0 ReadReply(op, bound),
         access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
         wake: Name,
         fill: Name,
         ticket: Tickets(fill, 1, 1),
-    ): Self(.Yield(op, bound, box), wake, fill),
-    // ... one for each kind
+    ): Self(.Read(op, bound, box), wake, fill),
+    ...    // one for each kind, in the order of `Waiting`
 };
 ```
 
@@ -11165,26 +11404,59 @@ where a driver made one, `.None` where it made none, as a union of section
 their end on its thread or each on a thread of its own, since `run` is
 made where the task is prepared, which names no driver.
 
-**Groups.** A group of at most 64 tasks of one machine lives in a cell
-the program gives, `GroupCell(F, n)`: a head, then `n` seats, each a
-`TaskCell(F = F)` at any arguments. Its bytes are 32 and `n` times the
-size of the seat.
+**Groups.** A group of tasks of one machine lives in a cell the program
+gives, `GroupCell(F, n)`, at `n` seats, one at least: a front, then `n`
+seats, each a `TaskCell(F = F)` at any arguments. The front is the head and
+two masks, `live` and `ended`, each `group_words(n)` words, ⌈n/64⌉: seat `s`
+is bit `s mod 64` of word `s / 64`. `ended` is followed by its marks,
+`mark_levels` words: levels of a word for each 64 words of the level below,
+up to a level of one word, so one word where the masks have 64 words or
+fewer. Its bytes are 24, 16 for each word of the masks, 8 for each word of
+marks, and `n` times the size of the seat: a front of 48 bytes for 64
+seats or fewer, and of 252,024 for a million. The program allocates the
+cell once, at the `n` it gives, and nothing allocates after.
 
 ```
-pub GroupHead = type { pub GroupHead(waiter: u64, ended: u64, live: u64, start: u32, count: u32) };
+pub GroupHead = type { pub GroupHead(waiter: u64, start: u32, count: u32, held: u32, low: u32) };
+pub GroupFront = type (n: Nat) {
+    pub GroupFront(head: GroupHead, live: Array(u64, group_words(n)), ended: Array(u64, end_words(n))),
+};
+pub GroupCell = type (F: Machine, n: Nat) {
+    pub GroupCell(front: GroupFront(n), seats: Array(TaskCell(F = F), n)),
+};
 ```
 
 `live` has a bit for each seat that holds a member, and is the truth: a
 ghost list of the seats, `members`, says what each holds and keeps the
-accesses of the free ones, and agrees with it. `ended` is a hint: a member
-sets its bit at its end with one `fetch_or` (section 4.10), but the answer
-comes from the seat's own end word, so a wrong bit costs one look. `start`
-is the seat the next look begins from, so answers go round the seats, and a
-member that ended is answered within `n` answers. `count` is the number of
-seats in use at run time, at most `n`. `waiter` is `sleeper`, `1`, where
-the program may sleep on the group, and `0` where no one does. `Group(F,
-n, at, members)` is a token; `n` is a key wherever a group is named, since
-the cell's layout reads it.
+accesses of the free ones, and each word of `live` is the mask of its 64
+seats in that list. `ended` is a hint: a member sets its bit at its end
+with one `fetch_or` on its word (section 4.10), but the answer comes from
+the seat's own end word, so a wrong bit costs one look. Bit `b` of word `k`
+of the first level of marks is set where word `64 k + b` of `ended` may
+have a bit set, and each level marks the one below it the same way. Where
+the word it set a bit in was zero, the member sets that word's mark, and
+goes up while the word it marked was zero; it does so before it reads
+`waiter`. A look clears a mark whose word reads zero, reads the word again,
+and sets the mark back where it is no longer zero. The marks are a hint as
+`ended` is, and nothing is proved of them. `start` is the seat
+the next look begins from, so answers go round the seats, and a member that
+ended is answered within `n` answers. `count` is the number of seats in use
+at run time, at most `n`; `held` is the number of members where the masks
+have more than one word, and stays 0 where they have one; `low` is the
+first word of `live` that may have a free seat. `waiter` is `sleeper`, `1`,
+where the program may sleep on the group, and `0` where no one does.
+`Group(F, n, at, members)` is a token; `n` is a key wherever a group is
+named, since the cell's layout reads it.
+
+A look reads words: `place` the words of `live` from `low`; `next` and
+`join_next` the word of `ended` and of `live` at `start`, then the marks
+from there round the words to the next word with a bit set, then that word.
+A group of 64 seats or fewer has one word, and each look is one word; for
+more, a look reads a few words of marks a level, about three levels for a
+million seats, and one that finds nothing reads every level once, never
+every word. Where the start's word has nothing, `join_next` takes whether a
+seat is live from the word of `live` where there is one, and from `held`
+where there are more.
 
 A group lives in plain functions and request builders, and the program
 writes each `await`, but for the wait for an end, `join_next` of
@@ -11193,41 +11465,64 @@ function of the library that awaits a `Future(F, args)` cannot be one,
 since its state would hold the future, which has no layout at a generic
 `F`.
 
-- `open_group(at)` takes the empty cell and gives the `Group`.
+- `open_group(at, count)` takes the empty cell and `count`, which is `n`,
+  and gives the `Group`. It writes the front, both masks at zero, and none
+  of the seats.
   `close_group(group)` asks `AllFree(members)`, no seat holding a member,
   and gives the cell back empty: a group closed with a live seat is
   refused.
-- `place(fut, group)` takes the lowest free seat, from `live` with `not`,
-  `ctz` and a compare with `count`, and prepares the member there; it gives
-  `.Error` with the future back where every seat is live. The program
-  awaits `member_spawn(...)`, the `.Spawn` request, and `placed` puts the
-  promise in the seat. The program proves nothing of the seat.
+- `place(fut, group)` takes the lowest free seat, from the words of `live`
+  with `not`, `ctz` and a compare with `count`, and prepares the member
+  there. Where every seat is live it gives `.Error` with the future and the
+  group back, and waits for nothing: a seat is free again only once the
+  program that holds the group has answered its member with `next` and
+  given it back with `release`, so a wait in `place` would wait on itself.
+  Nothing is prepared before a seat is found, so `place` is its own
+  question of room, as `room` is a loop's: the program that finds the
+  group full joins a member, releases its seat and places again. The
+  program awaits `member_spawn(...)`, the `.Spawn` request, and `placed`
+  puts the promise in the seat. The program proves nothing of the seat.
 - The program awaits `join_next(at, group, bound)`, which gives the group
   back and names no seat. It looks first, as `next` does, at `ended & live`
-  (`ended_mask`): where a member ended that `next` has not answered, or no
-  seat is live, it ends at once and asks nothing. Otherwise it sets
+  over the words (`ended_mask`): where a member ended that `next` has not
+  answered, or no seat is live, it ends at once and asks nothing. Otherwise it sets
   `waiter` to `sleeper` and looks again (`armed_mask`), each at seq_cst,
   and where that look finds none either it awaits `wait_next(head,
   bound)`, the `.JoinNext` request, which waits until a member may have
-  ended. So no order of the calls misses a member that ended: the program
+  ended. The request lends the driver the group's right to `waiter`
+  (`lend_waiter`, a `WaiterLoan`) and its reply gives it back
+  (`unlend_waiter`): a driver that steps the members on its own thread
+  writes its own key there as it parks the wait (`park_waiter`), where the
+  word still holds `sleeper`, and a member that ends reads it and hands it
+  to the driver in its last step (`Stepped.Ended`), which wakes that task
+  and no other. So no order of the calls misses a member that ended: the program
   may wait before it looks, or after `next` said `.NotYet`. Then
-  `next(group)` looks, clears the bit it answers with one `fetch_and`, and
-  gives one of four: `.Answered`, with the seat, its cell, the access to its
+  `next(group)` looks, clears the bit it answers with one `fetch_and` on
+  its word, and gives one of four: `.Answered`, with the seat, its cell, the access to its
   result at `.Init(value)` and the `Host` at `.Joined(did)` in front;
-  `.NotYet`, no member ended; `.Drained`, no seat is live, with
-  `AllFree`; `.Threaded`, a member that ran on a thread of its own, or
+  `.NotYet`, no member ended; `.Drained`, no seat is live, which a read of
+  every word of `live` at zero says, with `AllFree`; `.Threaded`, a member that ran on a thread of its own, or
   that set its bit there and has not written its end word yet, which
   the program joins with `driver.join(task, forever)` and gives back with
   `rejoined`.
 - `release(group, seat)` takes the seat back at `.Uninit`, once the caller
-  has moved the result out, and frees the seat.
+  has moved the result out, and frees the seat: its bit of `live` clears,
+  and `low` is at the seat's word at most.
 - `stop_all(group)` sets the stop bit of the end word of every live seat,
-  through the side of the word the group holds. The program then awaits
+  word by word of `live`, through the side of the word the group holds. The program then awaits
   `cancel_all(head)`, the `.CancelAll` request, so a driver wakes what the
   members have parked.
 
-A member holds a half of the group's remaining right, the `Stake` and the
-`Seen` of `ended` and `waiter`, and gives it back through its end. A group
+The words that members write, `waiter` and each word of `ended`, are
+sequential cells in two invariants of the group. The words of `ended` are
+as many as the words, a list `.Sequential(cells)` cannot spell, so their
+invariant's kind is `.Atomic` (section 4.8). `waiter` is in one of its
+own, `WaiterWord(head, wid)`, one cell of a shape that names no size, so a
+driver generic in the group opens it at a wait. A member holds the address
+of the group's front in its run word, which names no machine, and a half
+of the group's remaining right, the `Stake` of each invariant and the
+`Seen` of `waiter` and of each word of `ended`, and gives it back through
+its end. A group
 keeps no driver's key for a seat: `.Threaded` joins with key `0`. A member's
 machine stands in the type of the group's cell. Its `start` and its `step`
 take tokens, so it stands there whether its step ends or not (section 2.8):
@@ -11278,74 +11573,112 @@ condition looks at it after it is woken, as a channel does (below).
 `wait_bell` and `ring_bell` are externs, written in C.
 
 **Channels.** A channel of `channel.lus` carries messages of a type `T`
-from one sender to one receiver, across tasks, threads and drivers. It is a
-ring of `n` cells under a mutex (section 4.10), and a bell for each side.
-The program allocates it as any cell, `Channel(T, n)`, and `make` gives
-the two sides, each a token used once, and the `Listen` of each bell:
+from one sender to one receiver, across tasks, threads and drivers. It is
+Lamport's ring of `n` cells with a count on each side, each a rising cell
+(section 4.10), and a bell for each side. The program allocates it as any
+cell, `Channel(T, n)`, and `make` gives the two sides, each a token used
+once, and the `Listen` of each bell:
 
 ```
-pub Channel = type (T: 1 Type, n: Nat) { pub Channel(lock: u64, rx: Bell, tx: Bell, queue: Queue(T, n)) };
+pub Channel = type (T: 1 Type, n: Nat) {
+    pub Channel(
+        sent: u64, shut: u64, rx_waits: u64, count: u64, tail: u64, last: u64, tx_cap: u64, tx_sleeps: u64,
+        tx_pad: Array(u64, 16),
+        got: u64, tx_waits: u64, taken: u64, head: u64, closing: u64, limit: u64, rx_cap: u64, rx_sleeps: u64,
+        rx_pad: Array(u64, 16),
+        rx: Bell, tx: Bell, slots: Array(T, n),
+    ),
+};
 ```
 
 - `n` is the capacity, which the caller chooses. It is a key wherever a
   function's code reaches the cell, `n: const Nat`, since the cell's layout
   reads it (section 2.15); `make` takes it at run time too, as `cap` with
-  `Eq(nat(cap), n)`, `Lt(0, n)`, and `Lt(add(n, n), pow2(64))`, so the sum
-  of the head and the length, where the next cell is computed, does not
-  overflow. The cell is the lock, two
-  bells of 16 bytes, the head, the length and the capacity, three bytes of
-  flags, and `n` cells of `T`: nothing is allocated per message, and a
-  message is written once and moved out once.
-- `try_send(at, item, waiting, sender)` gives `.Sent`, or the item back: `.Full`,
-  where the ring is, `.Busy`, where the other side holds the mutex on
-  another thread, or `.Closed`, which no sender meets. `try_recv(at,
-  waiting, receiver)` gives `.Got` with the message, `.Empty`, `.Busy`, or `.Ended`
-  where the channel is closed and empty, which ends the receiver. Each is a
-  plain function: a `try_lock` of the mutex, which waits on nothing, so a
-  step calls it, then the queue, then `unlock`. On one thread no side holds
-  the mutex while the other runs, so `.Busy` is met only across threads.
+  `Eq(nat(cap), n)` and `Lt(0, n)`. The first eight words are the
+  sender's: its count `sent`; `shut`, which it writes from `0` to `1` at
+  the close; the receiver's flag `rx_waits`, which the sender reads at
+  every message; its own copy of its count, its place in the ring, `last`,
+  the count it closed at, its copy of the capacity, and whether its own
+  flag is set. The next eight are the receiver's, the same way: `got`, the
+  sender's flag `tx_waits`, its copy of `got`, its place, `closing`, whether
+  it found the close, `limit`, its copy of `last`, its copy of the
+  capacity, and whether its own flag is set. 128 bytes that nothing uses keep the words of the two sides on
+  cache lines of their own. Then come two bells of 16 bytes and the `n`
+  cells: nothing is allocated per message, and a message is written once
+  and moved out once.
+- `try_send(at, item, waiting, sender)` gives `.Sent`, or the item back,
+  `.Full`, where the ring is. `try_recv(at, waiting, receiver)` gives `.Got`
+  with the message, `.Empty`, or `.Ended` where the channel is closed and
+  every message was received, which ends the receiver. Each is a plain
+  function that waits on nothing. A send loads `got` at `.Acquire`, writes
+  the cell after the last message with a plain store, and publishes it by
+  a store of `sent` at `.Release`; a receive loads `sent` at `.Acquire`,
+  moves the message out with a plain load, and frees its cell by a store
+  of `got` at `.Release`. Then each fences at `.Sequential` and loads the
+  other side's flag (below). On x86_64 and arm64 none of these but the
+  fence is a locked instruction or a barrier.
 - `waiting` says what a side does where it finds the ring full or empty:
   `.Spins(next)`, it tries again after a yield, with `next` its count of
   tries; `.Sleeps`, it waits on its bell. `waiting_after(spins)` gives
   `.Spins` while `spins` is below `spin_turns`, 32, then `.Sleeps`, and a
-  side counts from `0` again after a message. A side that sleeps sets a flag
-  under the mutex, `rx_waits` or `tx_waits`, in the same call, and awaits
-  its bell, `.Notify`: the receiver on `at.rx`, the sender on `at.tx`. The
-  other side rings that bell after its next receive or send, and only where
-  the flag is set, so a channel whose sides do not sleep makes no ring. A
-  ring before the wait is taken by the wait (above), so no wake is lost,
-  and a side that is woken tries again.
+  side counts from `0` again after a message. The flags are an
+  eventcount, and each has one writer, the side that sleeps on it. A side
+  that is to sleep sets its flag, `rx_waits` or `tx_waits`, from `0` to
+  `1` by a compare and exchange, fences at `.Sequential`, looks at the
+  ring again in the same call, and awaits its bell, `.Notify`: the
+  receiver on `at.rx`, the sender on `at.tx`. After each send, each
+  receive and the close, the other side fences at `.Sequential`, loads
+  that flag at `.Relaxed`, and rings the bell where it is set. Of two
+  fences at `.Sequential` one is first, so either the second look of the
+  side that sleeps finds the message or the other side finds the flag: no
+  wake is lost. A side clears its own flag by a store of `0` when it next
+  sends or receives. A ring before the wait is taken by the wait (above),
+  and a side that is woken tries again. A channel whose sides do not sleep
+  makes no ring, and a message costs each side a fence and a load of a
+  flag.
 - `close(at, sender)` takes the sender and gives `Closed`, the right to end
-  the channel from its side: no message is sent after the close. `end` takes
-  `Closed`, `Drained`, which only `.Ended` gives, and the two `Listen`, and
-  gives the cell back `.Uninit`.
+  the channel from its side: it writes its count in `last` and publishes
+  the close by a store of `1` in `shut` at `.Release`. No message is sent
+  after it. `end` takes `Closed`, `Drained`, which only `.Ended` gives, and
+  the two `Listen`, and gives the cell back `.Uninit`.
 
-What the proofs say: the mutex guards the queue with `Holds`, which says what
-the cells hold as lists, by the shape of the queue in the ring. `.Straight`:
-`head` empty cells, the `len` messages in order, and empty cells to the
-last. `.Wrapped`: the newer messages from the first cell, then empty cells,
-then the older ones from `head` to the last. A send writes the empty cell
-after the last message, and a receive moves the message at `head` out; each
-is a lemma over `append`, `replicate`, `contents` and `update`, and a push
-that reaches the last cell turns a straight queue into a wrapped one, and a
-pop that leaves it turns it back. A stage beside the queue says whether
-it is open, shut, or drained, with two marks of ghost state (section 4.9):
-the receiver's `Drained` holds the mark the mutex held until it found the
-channel closed and empty, so `end` finds the stage drained and the length
-`0`, and gives every cell back empty: no message is lost, and a message of
-class `1` left in the channel cannot be. `abandon` ends a channel whose two
-sides one holder has, where the task that was to take one could not be
-made: with both halves of the mutex it holds every ticket, cancels it with
-no lock, and lets what is left go, for a `T` of class `*`. `reclaim` does the
-same from `Closed` and a `Receiver` that stopped before it found the channel
-empty.
+What the proofs say: an `.Atomic` invariant holds the three rising cells,
+the two flags, and two chains of cells. A flag of `0` is `.Open` and any
+other value `.Held`, so the side that set its flag holds the `Turn` of its
+write, and its store of `0` gives the `Turn` back. The messages, from the receiver's
+count to the count sent, each in the cell of its slot, under the stamp of
+the write of `sent` that published it. The free cells, from the count sent
+to `n` past the receiver's count, each under the stamp of the write of
+`got` that freed it. A side that read the other's count has seen every
+write of a value up to it (`risen`, section 4.10), so it takes the cell of
+its next position out of its chain, writes or moves it with plain
+instructions, and adds it to the end of the other chain under the stamp
+of its own store. The slot of a position is `slot_of(n, p)`, a step that
+wraps to `0` at `n`, with no division. While a side holds a cell, tickets
+of ghost state say so (section 4.9), so the other side never takes it. The
+close publishes the count sent as two halves of the access to `last`: the
+receiver takes one once it read `shut`, and once its count reaches it,
+takes the other from the stage, and the two agree, so the counts are
+equal. A stage beside the cells says whether the channel is open, shut,
+seen or drained, with two marks: the receiver's `Drained` holds the mark
+the stage held until the drain, so `end` finds the counts equal, no
+message left and every cell free, and gives the array back empty: no
+message is lost, and a message of class `1` left in the channel cannot
+be. `abandon` ends a channel whose two sides one holder has, where the
+task that was to take one could not be made: with both halves of each part
+it cancels the invariant, lets the messages left go, for a `T` of class
+`*`, and gives the cell back. `reclaim` does the same from `Closed` and a
+`Receiver` that stopped before it found the channel drained. Each clears
+the flags that are set first, and so does `end`. A side keeps
+what its thread has seen of its own last write as a `Sees` (section 4.10),
+so a task may take it as an argument.
 
 A message is of a type that holds no mask, whose depth is below the level
-of the mutex: `make` asks `NoMask(T)` and `Lt(depth(T), 1)`, which the
+of the invariant: `make` asks `NoMask(T)` and `Lt(depth(T), 1)`, which the
 checker decides where `T` is known (sections 3.8, 4.8). A number, an
 address, a record of them is one, and so is an `Access` with its address: a
-receiver that took the message holds the access, under the view the mutex
-gave it, so a buffer goes from one task to another, on any thread, with no
+receiver that took the message holds the access, under the view of the
+sender's store of `sent`, which its load acquired, so a buffer goes from one task to another, on any thread, with no
 copy. A receive moves the message out whole, so `try_recv` asks
 `Solid(T)`, which the checker decides where `T` holds no array (section
 3.1).
@@ -11458,10 +11791,13 @@ A `.Yield` is answered at once, and its task goes to the back of the ring,
 after every task queued before it. `.Spawn` puts
 the child in a free seat; a `.Join` of a task that has not ended parks the
 joiner, whose key it writes in the end word, keeping the stop bit. A
-`.JoinNext` waits until any task of the loop ends, not only a member of
-that group, and is answered at once where no task is live; the program
-then looks with `next`. An end before it is seen by the look of
-`join_next`, since no task runs between the look and the wait. A stop reads the end word before each request; a
+`.JoinNext` writes its key in the group's `waiter` where that holds
+`sleeper`, and waits until a member of that group ends and hands the key
+back; it is answered at once where the word no longer holds `sleeper`, or
+where no task is live, and the program then looks with `next`. An end
+visits no other seat: only a spawn that waits for a seat is woken by any
+end. An end before the wait is seen by the look of `join_next`, since no
+task runs between the look and the wait. A stop reads the end word before each request; a
 request already parked is woken by `.Cancel`, which sets the bit and wakes
 the task at its key, or by `.CancelAll`, which wakes every stopped task
 parked, and ends `.Cancelled`.
@@ -11585,19 +11921,27 @@ definition and every tracked function. After that:
   the branch of a `match` that takes it;
 - a type that needs a tag (section 3.3) has one of two shapes: the niche
   shape where it applies, which is always the smaller, and the tag shape
-  everywhere else;
+  everywhere else, and wherever its definition says `#[tagged(W)]`
+  (section 2.2);
 - the tag shape has its tag at offset 0: the number of the constructor, its
   place in the declaration counted from 0, as an unsigned integer. The
   fields in the program of each constructor are laid out as a struct of
   their own. The tag is the smallest of 1, 2, 4 and 8 bytes that holds the
-  number of the last constructor, and every struct starts at the same
-  offset, `start`: the first after the tag that the largest alignment among
-  them divides. The bytes between the tag and `start` are padding. The
+  number of the last constructor, or `W` under `#[tagged(W)]`, and every
+  struct starts at the same offset, `start`: the first after the tag that
+  the largest alignment among them divides. The bytes between the tag and `start` are padding. The
   alignment of the type is the largest of the tag's and theirs, and its size
   is `start` plus the largest of their sizes, rounded up to the alignment. A
   type whose constructors have no field in the program is the tag alone.
   `Dec(P)` is one byte; a type of three constructors of one `u32` each is a
-  tag of one byte and the `u32` at 4, 8 bytes;
+  tag of one byte and the `u32` at 4, 8 bytes. The tag shape keeps the tag
+  in bytes no field covers, so a `match` on an address reads it through the
+  shell of a cut (section 2.10), where the niche shape keeps it in a field
+  the cut gave out: `#[tagged(W)]` is for a type whose tag is read that
+  way, as the `State` of an `async` function is by its step (section
+  4.11). `Slot = type { Empty, Full(at: Ref(u64)) }` is one word, `.Empty` the
+  zero; under `#[tagged(u8)]` it is a tag of one byte and the address at
+  8, 16 bytes;
 - the niche of a scalar is the values its type never holds, as a range of
   valid values `lo ..= hi` that may wrap: an address of a `Ref` or a
   `Thread` is never 0 (`1 ..= 2^64 - 1`), and the tag of the tag shape never
@@ -11608,7 +11952,8 @@ definition and every tracked function. After that:
   declaration as `Lt(nat(f), c)`, `Le(nat(f), c)`, `Lt(c, nat(f))` or
   `Le(c, nat(f))`, `c` a numeral, holds only the values those fields leave,
   `0 ..= c - 1`, `0 ..= c`, `c + 1 ..= 2^b - 1` or `c ..= 2^b - 1` of its `b`
-  bits, and those of several such fields at once. Nothing else is read: a
+  bits, and those of several such fields at once, and none where they
+  leave no value. Nothing else is read: a
   bound that is no numeral where the type is declared, as a parameter of
   the type, says nothing, since a layout is the same at every value of what
   is erased. The niche of a layout is the
@@ -12130,6 +12475,12 @@ an address that is a field of a parameter or a result.
 Each of these is only as true as the checker, and none changes what a
 program means. `lus build --no-attributes` drops them.
 
+The attributes a definition is written with (section 2.2) are written on
+the definition of each of its functions: `inline` as `alwaysinline`,
+`noinline` as `noinline`, `cold` as `cold`. They come from the source and
+not from a proof, so `--no-attributes` keeps them. `tagged(W)` is no
+attribute of LLVM: it is the layout of the type, above.
+
 ## 6. System library
 
 All of it is `extern` declarations plus definitions. The library is in
@@ -12176,7 +12527,7 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`; the kind of each operation, `OpKind`, and its operation, reply and mail, `OpOf`, `ReplyOf`, `MailOf`, `Asking`, `ask`; a request by its kind where the code does not show it, `Kinded`, `kinded`, `ReplyKinded`, `split_request`, `reply_ref`, `reply_cast`, `reply_access`, `reply_emptied`; a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `armed_mask`, `sleeper`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`; the kind of each operation, `OpKind`, and its operation, reply and mail, `OpOf`, `ReplyOf`, `MailOf`, `Asking`, `ask`; a request by its kind where the code does not show it, `Kinded`, `kinded`, `ReplyKinded`, `split_request`, `reply_ref`, `reply_cast`, `reply_access`, `reply_emptied`; a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupFront`, `GroupCell`, `group_words`, `mark_levels`, `end_words`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `armed_mask`, `sleeper`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
 | `group.lus` | `join_next`, the wait of a group for the end of a member, which looks at the group first (section 4.11) |
 | `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
 | `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |
@@ -12188,7 +12539,7 @@ the compiler's.
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
-| `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `Rmw`, `rmw_value`, `RmwFits`, `rmw`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_rmw` (section 4.10) |
+| `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Sees`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves, among them `sees_intro`, `sees_elim`, `sees_forget` and `acquires_none`; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `Rmw`, `rmw_value`, `RmwFits`, `rmw`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_rmw`; `RiseCell`, `rise_share`, `rise_unshare`, `rise_whole_seen`, `rise_turn_last`, `rise_below`, `risen`, `rise_load`, `rise_store` (section 4.10) |
 | `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `pick`, `Pick`, `is_held`, `niche_number`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_niche`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_niche`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; an array of a `Plain` type, `same_take`, `same_skip`, `same_move`, `cells_same`, `room_split`, `place_shift`, `part_fits`, `part_split`, `part_inside`, `split_at`, `past_both`, `same_niche`, `reads_same`, `rep_cells_len`, `room_head`, `room_tail`, `window_inside`, `as_long`, `numbers_cells`, `when_sized`, `when_sized_yes`, `whole_array`, `all_room`, `valid_cells` and `plain_array`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device`, which are definitions (sections 4.2 and 4.6) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with its allocator and its instance in its type, and `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the token of the allocator of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
@@ -12539,6 +12890,8 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1011 | a `pub` signature mentions a private name | The `pub` definition or constructor, and the private definition its type mentions: "`make` is `pub` and its type mentions `Secret`, which is not". |
 | LUS1012 | a label is never mentioned | The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
 | LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
+| LUS1014 | an unknown attribute | The name, and the attributes there are: `inline`, `noinline`, `cold`, `tagged` (section 2.2). |
+| LUS1015 | an attribute that does not fit where it stands | The attribute, and why: it stands before what is not a definition of a `function` that runs, it takes no arguments, it is written twice, `inline` stands beside `noinline`, or the list `#[]` is empty; `tagged` stands before what is not the definition of a `type` that needs a tag, has no argument, has one that is not `u8`, `u16`, `u32` or `u64`, or has a width that does not hold the number of the last constructor. |
 | LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
 | LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). A tuple whose fields give no type: "`one` and `two` hold the same value, which the type of `access` names", or "`bytes` holds an expression that a later field's type names", with the tuple type the fields would make, to declare (section 2.13). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. When no constructor of the type fits there at all, that the `match` takes no branch. |

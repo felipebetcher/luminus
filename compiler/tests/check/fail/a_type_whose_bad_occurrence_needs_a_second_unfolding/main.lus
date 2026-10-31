@@ -1,11 +1,12 @@
-// `neg(k, Self(k), Nat)` stands on `k`, which is a parameter, so it is stuck
-// and rule 7 of lang.md 2.4 refuses it: the checker cannot see where the type
-// stands. It really is negative. `neg(1, Bad(1), Nat)` computes to
-// `function (x: Bad(1)) -> Nat`, so `mk` below would put `Bad(1)` to the left
-// of an arrow inside `Bad(1)` itself, and that is what makes `Bad` a type no
-// value of which may be built. The branch that shows it is the second one, so
-// a walk that read the branches of `neg` only once would answer that nothing
-// occurs. The marker is on the field's type.
+// `neg(k, Self(k), Nat)` opens to a `match` stuck on `k`, a parameter. Its
+// branch `.Succ` calls `neg` again, which opens to the same `match`, so
+// lang.md 2.4 refuses it. It really is negative. `neg(1, Bad(1), Nat)`
+// computes to `function (x: Bad(1)) -> Nat`, so `mk` below would put `Bad(1)`
+// to the left of an arrow inside `Bad(1)` itself, and that is what makes
+// `Bad` a type no value of which may be built. The call again passes `T`
+// where `U` stood, so a walk that read the branches of `neg` only once, or
+// took the `match` met again as positive, would answer that `Bad` is
+// positive. The marker is on the field's type.
 
 neg = function (n: Nat, T: Type, U: Type) -> Type {
     match n {

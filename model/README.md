@@ -22,7 +22,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `heap.v` | The allocator, and the part of an `Alloc`. |
 | `frozen.v` | `Frozen`, with `freeze`, `thaw` and `below_frozen`. |
 | `builtin.v` | The cell of a local, the address of a field, the cut of a record by field with its shell, and its mend. |
-| `variant_cells.v` | The cut of the access to a variant in a cell at the constructor its content states, with its shell, and its mend. |
+| `variant_cells.v` | The cut of the access to a variant in a cell at the constructor its content states, with its shell, and its mend; the tag read through the shell. |
 | `adequacy.v` | Soundness: a program proved with the lemmas has no undefined behaviour. |
 | `memory_map.v` | The steps of the memory of ORC11 under a map on the words of its messages. |
 | `erasure.v` | Prophecies are erased: a safe program is safe with them taken out. `expose` and `from_exposed` are their own erasure. |
@@ -70,23 +70,24 @@ read again against its extern and the file is written again with
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 56 | 7 | 1 | 48 | 48 | | |
-| `atomic.lus` | 42 | 9 | | 33 | 33 | | |
+| `memory.lus` | 60 | 8 | 1 | 51 | 51 | | |
+| `atomic.lus` | 56 | 11 | | 45 | 45 | | |
 | `invariant.lus` | 15 | 7 | | 8 | 8 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 2 | | | 2 | 2 | | |
-| `effects.lus` | 6 | 2 | | 4 | 4 | | |
+| `effects.lus` | 7 | 3 | | 4 | 4 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
-| `machine.lus` | 32 | 3 | | 29 | 29 | | |
+| `machine.lus` | 45 | 3 | | 42 | 42 | | |
 | `floats.lus` | 18 | 2 | | 16 | 16 | | |
-| `prelude.lus` | 10 | 8 | | 2 | 2 | | |
+| `prelude.lus` | 11 | 9 | | 2 | 2 | | |
 | `system.lus` | 26 | | | 26 | | | 26 |
-| `poller.lus` | 9 | | | 9 | | | 9 |
+| `driver.lus` | 10 | | | 10 | | | 10 |
+| `poller.lus` | 10 | | | 10 | | | 10 |
 | `uring.lus` | 6 | | | 6 | | | 6 |
-| all | 266 | 48 | 1 | 217 | 176 | | 41 |
+| all | 310 | 53 | 1 | 256 | 204 | | 52 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -181,8 +182,9 @@ proved to agree:
   `view_le_encode_mono`, `canonical_le` (below a canonical view every view
   is canonical) and `write_of_inj`. Over the readings, each from its lemma
   of `views.v` or `cell.v`: `in_none_data`, `in_mono_data`,
-  `in_join_data`, `at_intro_data`, `at_elim_data`, `at_mono_data`,
-  `pending_at_data`, `released_none_data`, `released_at_data`,
+  `in_join_data`, `sees_intro_data`, `sees_elim_data`,
+  `sees_forget_data`, `at_intro_data`, `at_elim_data`, `at_mono_data`,
+  `pending_at_data`, `acquires_none_data`, `released_none_data`, `released_at_data`,
   `acquires_join_data`, `releases_join_data`, and `pending_data` and
   `released_data` for the tuples; `in_after`
   for `after: ViewLe(before, now)` of every instruction, `releases_after`
@@ -284,10 +286,12 @@ are written.
 
 ### `atomic.lus`
 
-Names: `In` (`⌜canonical v⌝ ∗ ⊒V`), `Acquires`, `Releases`, `At`
+Names: `In` (`⌜canonical v⌝ ∗ ⊒V`), `Sees` (the same, as a token,
+`TIn`, which is not objective), `Acquires`, `Releases`, `At`
 (`@{V} P`), `Cell` (`acell`), `Seen` (`aseen`),
 `Turn` (`turn`), `Wrote` (`wrote`), `SeqCell` (`seqcell`, which is
-objective: `seqcell_objective`). `Cell`, `Wrote` and `Turn` read the
+objective: `seqcell_objective`), `RiseCell` (`rcell`, which is objective:
+`rcell_objective`). `Cell`, `Wrote` and `Turn` read the
 `Write` they name as `cell_data`, `wrote_data` and `turn_data` of
 `atomics/view_data.v`. `View`, `none`, `join`, `ViewLe`, `Write`
 and `view` are data and functions of the library (above). `swapped` is a
@@ -307,11 +311,13 @@ one.
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `in_none`, `in_mono`, `in_join` | move | the same names | `atomics/views.v` | same |
+| `sees_intro`, `sees_elim`, `sees_forget` | move | the same names | `atomics/views.v` | same |
 | `at_intro`, `at_elim`, `at_mono` | move | the same names | `atomics/views.v` | same |
 | `at_pair`, `at_unpair` | move | `at_sep`, the two directions | `atomics/views.v` | same |
 | `at_plain`, `at_objective` | move | `at_objective`, the two directions | `atomics/views.v` | same |
 | `at_step` | move | `at_step_fn`, with the step a closure | `atomics/views.v` | same |
 | `acquires_join`, `releases_join` | move | `acquires_join_thread`, `releases_join_thread` | `std/atomic.v` | same |
+| `acquires_none` | move | `acquires_none_thread` | `std/atomic.v` | same |
 | `released_none` | move | `released_none_thread` | `std/atomic.v` | same |
 | `releases_in` | move | `releases_in_thread` | `std/atomic.v` | same |
 | `fence` | instruction | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` | same |
@@ -331,6 +337,14 @@ one.
 | `seq_store` | instruction | `seq_store_thread`, over `seqcell_store` | `std/atomic.v` | same |
 | `seq_compare_exchange` | instruction | `seq_compare_exchange_thread`, over `seqcell_cas` | `std/atomic.v` | same |
 | `seq_rmw` | instruction | `seq_rmw_thread`, over `seqcell_rmw` | `std/atomic.v` | same |
+| `rise_share` | move | `rcell_make` | `atomics/cell.v` | same |
+| `rise_unshare` | move | `rcell_unmake` | `atomics/cell.v` | same |
+| `rise_whole_seen` | move | `rcell_whole_seen` | `atomics/cell.v` | same |
+| `rise_turn_last` | move | `rcell_turn_last` | `atomics/cell.v` | same |
+| `rise_below` | move | `rcell_below` | `atomics/cell.v` | same |
+| `risen` | move | `rcell_risen` | `atomics/cell.v` | same |
+| `rise_load` | instruction | `rise_load_thread`, over `rcell_load` | `std/atomic.v` | same |
+| `rise_store` | instruction | `rise_store_thread`, over `rcell_store` | `std/atomic.v` | same |
 
 `fence` is one lemma for each order. At `.Acquire`, `.Release` and
 `.Sequential` it is one instruction of the machine. At `.Relaxed` it is no
@@ -349,6 +363,16 @@ a `SeqCell` names no order: it is the instruction of the machine at
 `SeqCst`. `seq_compare_exchange` gives the state of the cell and leaves
 the cell at `swapped z e d`. `fits` of `seq_rmw` says, as for `rmw`, that
 the result is whole.
+
+A `RiseCell` is `rcell` of `atomics/cell.v`: the history of an `acell`
+whose rule makes every value `Held`, with one more fact of it, `rising`:
+a later write wrote a greater value at a view at least as high. The holder
+of the `Turn` is the one writer, and its only write is `rcell_store`, at
+`AcqRel` (the `.Release` of the library), of a value above the state, by a
+thread that has seen the last write, so every write keeps the history
+rising (`rising_insert`). `risen` is `rising_le` over two writes the cell
+has, and `rise_below` and the `below` of `rise_load` are `rising_last`.
+`rise_unshare` takes the `Turn` and does not use it.
 
 ### `invariant.lus`
 
@@ -679,6 +703,18 @@ while a waiter loads `count`, which is why both are in C.
 |---|---|---|---|---|
 | `wait_bell` | call to C | | | none |
 | `ring_bell` | call to C | | | none |
+| `take_ring`, `bell_rang`, `arm_bell`, `disarm_bell` | call to C | | | none |
+| `futex_wait`, `futex_wake`, `ulock_wait`, `ulock_wake` | call to C | | | none |
+
+A loop of one thread parks a task on a bell with the four calls of the
+third row, none of which waits: each reads or swaps the word of the `Bell`
+and, for `arm_bell` and `disarm_bell`, its `waiter`, and touches no other
+cell. `take_ring` gives `Rung` only where it took a ring. The calls of the
+fourth row are the futex of Linux and the ulock of macOS, by which the
+driver's thread sleeps on a word of its own and wakes another: `futex_wait`
+loads the span it is given, and none of the four stores into a cell the
+program holds an access to. They have no lemma for the reason of
+`system.lus`.
 
 ### `poller.lus`
 
@@ -689,14 +725,14 @@ poller. What each owes is what its extern says it does to memory:
 given and stores some events into the first cells of the array it is given
 and none past them, so an array that was full stays full (`still`), since
 every field of an event is a number; `epoll_wait` does the same with no
-changes; `eventfd_read` stores some value into its cell; `epoll_create1`,
+changes, and `epoll_pwait2` too, after it loads the span it is given; `eventfd_read` stores some value into its cell; `epoll_create1`,
 `kqueue`, `close`, `eventfd` and `eventfd_write` touch no cell.
 
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `epoll_create1`, `kqueue`, `poller.close`, `eventfd`, `eventfd_write` | call to C | | | none |
 | `epoll_ctl` | call to C | | | none |
-| `kevent`, `epoll_wait` | call to C | | | none |
+| `kevent`, `epoll_wait`, `epoll_pwait2` | call to C | | | none |
 | `eventfd_read` | call to C | | | none |
 
 ### `uring.lus`
@@ -725,7 +761,7 @@ kernel made inside `enter_ring`: it is the statement of `read` of
 ### `machine.lus`, `prelude.lus`
 
 Names of `machine.lus`: `Integer` (`integer`), `nat` (`nat_of`), `int`
-(`int_of`). The six facts and the twenty-five instructions have a lemma in
+(`int_of`). The four facts and the thirty-eight instructions have a lemma in
 `widths.v`, each read against its extern and the same: the section "The
 integers of every width" lists them, and says how the functions of the
 prelude that a statement names are read.
@@ -1851,6 +1887,7 @@ use.
 | the cut of a variant in a cell, at its constructor | `variant_cut_mend`, left to right | `variant_cells.v` | |
 | the mend of a variant, to the content of its shell | `variant_cut_mend`, right to left | `variant_cells.v` | |
 | the mend of a variant at part 1 | `variant_mend_whole`, `variant_uninit_mend_whole` | `variant_cells.v` | |
+| a `match` on the address of a variant, through the shell of its cut | `shell_reads_tag`, with `variant_shell_tag` | `variant_cells.v` | |
 | the cut of a variant with no tag, at its constructor | `untagged_cut_mend`, left to right | `variant_cells.v` | |
 | the mend of a variant with no tag, to the content of its shell | `untagged_cut_mend`, right to left | `variant_cells.v` | |
 | the mend of a variant with no tag at part 1 | `untagged_mend_whole`, `untagged_uninit_mend_whole` | `variant_cells.v` | |
@@ -2712,7 +2749,7 @@ So holding the `Mask` of a thread is running as that thread:
 | a rule of the machine, for the holder of the `Mask` | `instr_mask`, `thread_wp_mask` | `std/invariant.v` |
 | `releases_in` | `released_view`, `running_released_view` | `std/invariant.v`, `invariants/thread.v` |
 | `fork`, with a `Mask` at `.Top` for the new thread | `thread_wp_fork` | `std/invariant.v` |
-| `Pending`, `Released`, `Acquires`, `Releases`, and their moves | `pending_tuple_thread`, `released_tuple_thread`, `acquires_join_thread`, `releases_join_thread`, `released_none_thread`, `released_objective_thread`, `releases_in_thread` | `std/atomic.v` |
+| `Pending`, `Released`, `Acquires`, `Releases`, and their moves | `pending_tuple_thread`, `released_tuple_thread`, `acquires_join_thread`, `releases_join_thread`, `acquires_none_thread`, `released_none_thread`, `released_objective_thread`, `releases_in_thread` | `std/atomic.v` |
 | `fence`, at each order | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` |
 | `load`, `store` | `load_thread`, `store_thread` | `std/atomic.v` |
 | `compare_exchange` | `compare_exchange_thread` | `std/atomic.v` |
@@ -2866,19 +2903,21 @@ readings, and two facts of a thread:
 
 `At(P, v)` is objective whatever `P` is. A fact of an invariant, a
 `Stake`, a `Permanent`, a token of ghost state, an `Alloc`, a `Cell` and a
-`Wrote` are objective. An `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn`
-and a `Mask` of one thread are not. `token_objective` and `objective`, in
+`Wrote` are objective. An `Access`, a `Frozen`, an `In`, a `Sees`, a `Seen`, a
+`Turn` and a `Mask` of one thread are not. `token_objective` and `objective`, in
 `invariants/tokens.v`, are that check on a code.
 
 | Extern | Lemma | File |
 |---|---|---|
 | `in_none`, `in_mono`, `in_join` | `in_none`, `in_mono`, `in_join` | `views.v` |
+| `sees_intro`, `sees_elim`, `sees_forget` | `sees_intro`, `sees_elim`, `sees_forget` | `views.v` |
 | `at_intro`, `at_elim`, `at_mono` | `at_intro`, `at_elim`, `at_mono` | `views.v` |
 | `at_pair`, `at_unpair` | `at_sep`, the two directions | `views.v` |
 | `at_plain`, `at_objective` | `at_objective`, the two directions | `views.v` |
 | `at_step` | `at_step_fn`, over `at_step_capture` and `at_step` | `views.v` |
 | `acquires_join`, `releases_join` | `acquires_join`, `releases_join`: the views of a thread form a lattice | `views.v` |
 | `released_objective`, `released_none` | `released_objective`, `released_none` | `views.v` |
+| `acquires_none` | `acquires_none` | `views.v` |
 | `releases_in` | `released_view`, which takes the `Mask`; `vlwp_rel_revert_view_at`, tied to a step | `std/invariant.v`, `invariants/weak.v` |
 | `fence(.Acquire)` | `fence_acquire` | `views.v` |
 | `fence(.Release)` | `fence_release` | `views.v` |

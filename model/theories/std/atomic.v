@@ -55,6 +55,9 @@ Section views.
     Releases V1 th -∗ Releases V2 th -∗ Releases (V1 ⊔ V2) th.
   Proof. apply releases_join. Qed.
 
+  Lemma acquires_none_thread th : ⊢ |==> Acquires ∅ th.
+  Proof. apply acquires_none. Qed.
+
   Lemma released_none_thread th : ⊢ |==> Releases ∅ th.
   Proof. apply released_none. Qed.
 
@@ -350,6 +353,60 @@ Section instructions.
     rewrite Z.mod_small; [|by apply Hfit].
     iApply ("HΦ" with "Hm [//] Hcell HV'' Hsh HV0").
   Qed.
+
+  (** ** A rising cell *)
+
+  (** The instructions of a [RiseCell]. [rise_share], [rise_unshare],
+      [rise_whole_seen], [rise_turn_last], [rise_below] and [risen] are
+      [rcell_make], [rcell_unmake], [rcell_whole_seen], [rcell_turn_last],
+      [rcell_below] and [rcell_risen] of [atomics/cell.v], and a
+      [RiseCell] is objective ([rcell_objective]). *)
+
+  (** [rise_load]: the value of some write, at most the state. *)
+  Lemma rise_load_thread th b l γ z t V q o V0 E Φ :
+    Relaxed ⊑ o → ↑histN ⊆ E →
+    Mask th b -∗ rcell l γ z t V -∗ aseen l γ q -∗ ⊒V0 -∗
+    (∀ (z' : Z) t' V' V'',
+      Mask th b -∗ rcell l γ z t V -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
+      ⌜V0 ⊑ V''⌝ -∗ wrote l γ t' z' V' -∗ ⌜(z' ≤ z)%Z⌝ -∗
+      Acquired o V' V'' th -∗ Φ #z') -∗
+    instr th E (LoadN 8 o #l) Φ.
+  Proof.
+    iIntros (??) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (rcell_load with "[$Hcell $Hsh $HV0]"); [done..|].
+    iIntros "!>" (z' t' V' V'') "(Hcell & HV'' & Hsh & HV0 & Hw & Hle & Hacq) Hm".
+    iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0 Hw Hle Hacq").
+  Qed.
+
+  (** [rise_store]: at [.Release] or [.Sequential], whose write is [AcqRel]
+      in the model, by the holder of the [Turn], who has seen the last
+      write, of a [u64] above the state. *)
+  Lemma rise_store_thread th b l γ z t V q (o : order) (z' : Z) V0 E Φ :
+    writes_at o = AcqRel →
+    ↑histN ⊆ E → (0 ≤ z' < 2 ^ 64)%Z → (z < z')%Z → V ⊑ V0 →
+    Mask th b -∗ rcell l γ z t V -∗ aseen l γ q -∗ turn l γ t -∗ ⊒V0 -∗
+    (∀ t' V'',
+      Mask th b -∗ rcell l γ z' t' V'' -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
+      @{V''} turn l γ t' -∗ wrote l γ t' z' V'' -∗ ⌜V0 ⊑ V''⌝ -∗ Φ #☠) -∗
+    instr th E (StoreN 8 (writes_at o) #l #z') Φ.
+  Proof.
+    intros ->. iIntros (????) "Hm Hcell Hsh Ht HV0 HΦ".
+    iApply (instr_mask with "Hm"); [done|].
+    iApply (rcell_store with "[$Hcell $Hsh $Ht $HV0]"); [done..|].
+    iIntros "!>" (t' V'') "(Hcell & HV'' & Hsh & Hturn & Hw & HV0) Hm".
+    iApply ("HΦ" with "Hm Hcell HV'' Hsh Hturn Hw HV0").
+  Qed.
+
+  (** [rise_load] at the order of the library. *)
+  Lemma rise_load_order th b l γ z t V q (o : order) V0 E Φ :
+    ↑histN ⊆ E →
+    Mask th b -∗ rcell l γ z t V -∗ aseen l γ q -∗ ⊒V0 -∗
+    (∀ (z' : Z) t' V' V'',
+      Mask th b -∗ rcell l γ z t V -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
+      ⌜V0 ⊑ V''⌝ -∗ wrote l γ t' z' V' -∗ ⌜(z' ≤ z)%Z⌝ -∗
+      Acquired (reads_at o) V' V'' th -∗ Φ #z') -∗
+    instr th E (LoadN 8 (reads_at o) #l) Φ.
+  Proof. intros. apply rise_load_thread; [apply reads_at_atomic|done]. Qed.
 
   (** ** An instruction where an invariant is open *)
 

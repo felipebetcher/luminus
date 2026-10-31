@@ -99,6 +99,8 @@ with token (A : Type) : Type :=
       (V : view)
   (** An atomic cell whose every access is at [SeqCst], with its value. *)
   | TSeqCell (l : loc) (γ : cell_name) (z : Z)
+  (** [RiseCell(at, id, value, w)]: a rising cell with its state. *)
+  | TRiseCell (l : loc) (γ : cell_name) (z : Z) (t : time) (V : view)
   (** [Seen(at, id, part)]. *)
   | TShare (l : loc) (γ : cell_name) (q : Qp)
   (** [Turn(at, id, w)]. *)
@@ -146,6 +148,7 @@ Global Arguments TSeen {_} _ _ _.
 Global Arguments TIn {_} _.
 Global Arguments TCell {_} _ _ _ _ _ _.
 Global Arguments TSeqCell {_} _ _ _.
+Global Arguments TRiseCell {_} _ _ _ _ _.
 Global Arguments TShare {_} _ _ _.
 Global Arguments TTurn {_} _ _ _.
 Global Arguments TWrote {_} _ _ _ _ _.
@@ -194,7 +197,8 @@ Definition ftoken_at {A} (t : ftoken A) (q : Qp) : ftoken A :=
 (** The tokens that do not depend on what a thread has seen. *)
 Definition token_objective {A} (a : token A) : Prop :=
   match a with
-  | TAlloc _ _ _ | TCell _ _ _ _ _ _ | TSeqCell _ _ _ | TWrote _ _ _ _ _
+  | TAlloc _ _ _ | TCell _ _ _ _ _ _ | TSeqCell _ _ _ | TRiseCell _ _ _ _ _
+  | TWrote _ _ _ _ _
   | TCount _ _
   | THandle _ _ | TOwn _ _ _ => True
   | _ => False
@@ -241,6 +245,8 @@ Section tokens.
   Proof. rewrite /acell /wbody. apply _. Qed.
   Global Instance seqcell_timeless l γ z : Timeless (seqcell l γ z).
   Proof. rewrite /seqcell /wbody. apply _. Qed.
+  Global Instance rcell_timeless l γ z t V : Timeless (rcell l γ z t V).
+  Proof. rewrite /rcell /wbody. apply _. Qed.
   Global Instance aseen_timeless l γ q : Timeless (aseen l γ q).
   Proof. rewrite /aseen. apply _. Qed.
   Global Instance turn_timeless l γ t : Timeless (turn l γ t).
@@ -321,6 +327,7 @@ Section tokens.
     | TIn V => fixed (⊒V)
     | TCell l γ rule z t V => fixed (acell l γ rule z t V)
     | TSeqCell l γ z => fixed (seqcell l γ z)
+    | TRiseCell l γ z t V => fixed (rcell l γ z t V)
     | TShare l γ _ => Partwise (aseen l γ)
     | TTurn l γ t => fixed (turn l γ t)
     | TWrote l γ t z V => fixed (wrote l γ t z V)

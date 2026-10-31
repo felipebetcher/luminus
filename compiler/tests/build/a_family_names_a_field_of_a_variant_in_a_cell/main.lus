@@ -1,0 +1,44 @@
+// A family over the state of a cell names a field of the constructor each
+// state is at, `at.m.ref` under the branch `.A` of `match state`, with no
+// access in scope: the address grants nothing. A holder of the shell takes
+// what the family lends beside it, here the access to `m`, which ties the
+// address to the cell: the caller hands its own field, cut at `.A`, and
+// gets it back for the mend (lang.md 2.10).
+
+(Event, Host, Exited, puts) = std.effects;
+(Ref, Access, Shell) = std.memory;
+
+S = type { A(m: u64, n: u64), B(k: u64) };
+
+// The first field of the constructor the cell holds.
+lent = function (at: Ref(S), state: 0 S) -> tracked Type {
+    match state {
+        .A(m) { Access(at.m.ref, .Init(m)) }
+        .B(k) { Access(at.k.ref, .Init(k)) }
+    }
+};
+
+// The number of the constructor, read through the shell, and `held` given
+// back untouched.
+kind = function (at: Ref(S), state: 0 S, shell: Shell(at, .Init(state)), held: lent(at, state))
+    -> (k: u64, shell, held) {
+    match at {
+        .A { (k = 1) }
+        .B { (k = 2) }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    cell: S = .A(m = 5, n = 6);
+    mut cell.n = 9;
+    (k) = kind(at = cell.ref);
+    match k == 1 {
+        .Yes { puts(text = "the shell read .A"); }
+        .No { puts(text = "the shell read another constructor"); }
+    };
+    match cell.m == 5 {
+        .Yes { puts(text = "the field came back to the cell"); }
+        .No { puts(text = "the field holds another number"); }
+    };
+    .Ok(value = { })
+};

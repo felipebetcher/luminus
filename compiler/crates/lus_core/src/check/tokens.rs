@@ -2080,11 +2080,14 @@ pub fn form_type(
 /// Whether the cell a `match` on an address reads its tag from fits its
 /// scrutinee (`lang.md` 2.6): the address is a `Ref` of the type of the
 /// scrutinee, and the access, of any part, is at that address and states
-/// `.Init` of the scrutinee. The access is only mentioned.
+/// `.Init` of the scrutinee. The token may also be the shell of a cut of
+/// that access, where [`shell_keeps_tag`] says the shell holds what the
+/// `match` reads (`lang.md` 2.10). The token is only mentioned.
 ///
 /// # Cost
 ///
-/// The types of the address and of the access, and three conversions.
+/// The types of the address and of the token, and three conversions. A
+/// shell adds one [`shell_keeps_tag`].
 ///
 /// # Mirrors
 ///
@@ -2117,8 +2120,21 @@ pub fn place_fits(
         return Ok(false);
     }
     let found = at.type_of(place.access)?;
-    let Ok(held) = token(at.cx, &found, names.access, at.rec) else {
-        return Ok(false);
+    let held = match token(at.cx, &found, names.access, at.rec) {
+        Ok(held) => held,
+        Err(_) => match token(at.cx, &found, names.shell, at.rec) {
+            Ok(held) => {
+                let depth = at.locals.depth();
+                let locals = &*at.locals;
+                let lookup = |level: Lvl| locals.ty(level).cloned();
+                let seen = class::Locals::Lookup(depth, &lookup);
+                if !shell_keeps_tag(at.cx, seen, &pointed)? {
+                    return Ok(false);
+                }
+                held
+            }
+            _ => return Ok(false),
+        },
     };
     let address = at.value(place.at)?;
     let value = at.value(scrutinee)?;
@@ -2126,6 +2142,35 @@ pub fn place_fits(
     Ok(at.same(&held.ty, &pointed)?
         && at.same(&held.at, &address)?
         && at.same(&held.content, &content)?)
+}
+
+/// Whether the shell of a cut of a cell of `ty` holds what a `match` on the
+/// address reads (`lang.md` 2.10): the layout of `ty` is known under
+/// `seen`, and keeps its tag as the word at offset 0, which no field
+/// covers, or has no tag, so that the `match` reads nothing. A type of one
+/// word keeps its tag in the address the cut gave out, and the shell holds
+/// no byte of it. A layout that is not known may be that one.
+///
+/// # Cost
+///
+/// One [`crate::layout::laid`] of `ty`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::shell_keeps_tag` checks this again (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`place_fits`], `lus_elab::memory::place_of_match`.
+pub fn shell_keeps_tag(cx: &Cx, seen: class::Locals<'_>, ty: &Value) -> Result<bool, CoreError> {
+    Ok(matches!(
+        crate::layout::laid(cx, seen, ty)?,
+        Some(
+            crate::layout::Laid::Tagged(..)
+                | crate::layout::Laid::Record(..)
+                | crate::layout::Laid::Untagged(..)
+        )
+    ))
 }
 
 /// One piece of the cut of an access to a record by field.

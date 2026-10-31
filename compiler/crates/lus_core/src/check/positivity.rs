@@ -6,6 +6,13 @@
 //! before it is read and `Not(Self)` is caught. The types of a cycle of forward
 //! declarations are one group and are checked together.
 //!
+//! A stuck `match` stands for one of its branches, and the type may stand in
+//! them when nothing being defined chooses the branch (rule 8): the walk then
+//! reads the scrutinee, the types of what it reads, the type of the `match`
+//! and the hypotheses of its branches for the group, and checks each branch.
+//! For the types of what the scrutinee reads it keeps the type of every
+//! variable in scope.
+//!
 //! A definition is opened once on a path and no more. `length(items)` opens to
 //! a `match` on `items` whose branch calls `length` again, so a walk that
 //! opened it every time would not end. The second time the definition is read
@@ -34,7 +41,7 @@ use crate::ids::{
     CtorId, FixId, GlobalId, IdHash, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId,
 };
 use crate::library::Known;
-use crate::term::{Binder, Term};
+use crate::term::{Binder, MatchData, Term};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// Checks every constructor of every type former of one group and fills
@@ -57,7 +64,9 @@ use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 /// call or stuck `match` is read once per walk, under one stack of opened
 /// definitions, but nothing is kept from one walk to the next. Every field type
 /// is evaluated again for each walk, and a definition it opens is unfolded
-/// with `force_at_with`.
+/// with `force_at_with`. A stuck `match` that holds an occurrence costs, under
+/// rule 8, one walk of the type of each variable in scope, and one walk of its
+/// scrutinee, its type and its hypotheses with a `Read` of their own.
 ///
 /// # Invariants
 ///
@@ -83,6 +92,8 @@ pub fn check(
     for &id in group {
         let opened = RefCell::new(Vec::new());
         let read = RefCell::new(Read::default());
+        let scope = RefCell::new(Vec::new());
+        let walking = RefCell::new(Vec::new());
         let run = Run {
             cx,
             info,
@@ -90,8 +101,12 @@ pub fn check(
             opened: &opened,
             read: &read,
             skip_params: false,
+            scope: &scope,
+            walking: &walking,
+            strict: None,
         };
         for field in fields_of(cx, id)? {
+            *scope.borrow_mut() = field.scope;
             if let Some(reason) = run.positive(field.ty, field.at)? {
                 errors.push(error_at(cx, &field.binder, reason)?);
             }
@@ -132,8 +147,24 @@ const IN_A_PARAMETER_OF_SELF: &str = "in a parameter of `D`, which is being defi
 const NOT_AN_ELEMENT: &str = "in the length of an array, which is not a `Type`";
 
 /// Rule 7: the occurrence stands under something the checker cannot look
-/// through, a stuck `match` or a variable applied included.
+/// through: a variable applied, an opaque definition, anything stuck but a
+/// `match`.
 const STUCK: &str = "under a term that is stuck, so the checker cannot see where it stands";
+
+/// Rule 8: the occurrence stands in a branch of a stuck `match`, and what is
+/// being defined may choose the branch: it occurs in the scrutinee, in the
+/// type of what the scrutinee reads, or the `match` is on an address.
+const IN_THE_SCRUTINEE: &str =
+    "under a `match` that is stuck on what is being defined, or on the type of what it reads";
+
+/// Rule 8: the occurrence stands in the type of a stuck `match`, or in a
+/// hypothesis of one of its branches.
+const IN_THE_MOTIVE: &str =
+    "in the type of a `match` that is stuck, or in a hypothesis of one of its branches";
+
+/// Rule 8: a branch of a stuck `match` reaches the same `match` again, through
+/// a definition that calls itself.
+const AGAIN: &str = "under a `match` that is stuck and that one of its own branches reaches again";
 
 // ---- what the walk looks for ------------------------------------------------
 
@@ -166,6 +197,24 @@ enum Hit {
     Type(TypeConId),
     /// The variable of the parameter.
     Param,
+    /// A global whose type or body holds what the run looks for, read where
+    /// nothing being defined may stand (rule 8).
+    Global(GlobalId),
+    /// Something whose type the walk cannot read, where nothing being
+    /// defined may stand (rule 8): a decided hole, a binding of a call that
+    /// is no term, a loop that never unfolds.
+    Hidden,
+}
+
+/// What the walk knows of a variable in scope, for rule 8.
+#[derive(Clone)]
+enum Bound {
+    /// A parameter, a field or a binder the walk opened, with its type.
+    Typed(Value),
+    /// A field or a hypothesis of a branch of a stuck `match` whose
+    /// scrutinee rule 8 accepted: its type is made of the type of the
+    /// scrutinee, which holds nothing being defined.
+    Clean,
 }
 
 /// The type former or the declared function that a rule names.
@@ -271,6 +320,20 @@ struct Run<'a> {
     /// an argument of a declared former whose binder is not a `Type`: typing
     /// fixes them from what the walk reads where it stands (rule 6).
     skip_params: bool,
+    /// What the walk knows of each variable in scope, by level: the
+    /// parameters and the fields before the field, then what the rules
+    /// opened on the path to where the walk stands. A level at or above the
+    /// one the walk stands at holds what a path walked before left there.
+    scope: &'a RefCell<Vec<Option<Bound>>>,
+    /// The stuck `match`es whose branches the walk stands in, so that one a
+    /// branch reaches again is refused rather than opened for ever (rule 8).
+    walking: &'a RefCell<Vec<MatchId>>,
+    /// Set while rule 8 reads a scrutinee, the type of a `match` or a
+    /// hypothesis: the variables whose type holds what the run looks for,
+    /// with what their type holds. A constructor of a type of the group, a
+    /// global whose type or body holds it, and a head whose type is not read
+    /// are found too.
+    strict: Option<&'a [(Lvl, Hit)]>,
 }
 
 /// A part of a value that copies share: a glued call, by what it calls and
@@ -385,7 +448,7 @@ impl Opened {
 
 impl Run<'_> {
     /// Whether a type is strictly positive in what the run looks for, and the
-    /// rule that refused it when it is not (rules 1 to 7, below).
+    /// rule that refused it when it is not (rules 1 to 8, below).
     fn positive(&self, value: Value, at: At) -> Result<Option<Reason>, CoreError> {
         let at = at.deeper()?;
         let value = self.head(value, at)?;
@@ -408,6 +471,12 @@ impl Run<'_> {
                 if self.look.is_param(*level) && spine.is_empty() =>
             {
                 Ok(None)
+            }
+            // Rule 8: a `match` stuck on its scrutinee.
+            Value::Rigid(head, spine)
+                if matches!(spine.as_slice().last(), Some(Elim::Match(..))) =>
+            {
+                self.in_match(head, spine, hit, at)
             }
             // Rule 6.
             Value::Rigid(Head::Global(id), spine) => self.in_declared(*id, spine, hit, at),
@@ -483,6 +552,7 @@ impl Run<'_> {
                 return Ok(Some(Reason::new(hit, LEFT_OF_ARROW)));
             }
         }
+        self.bind_typed(at, &binders);
         let result = close_body(self.cx, closure, &fresh, at.depth)?;
         self.positive(result, inner)
     }
@@ -491,12 +561,171 @@ impl Run<'_> {
     fn in_tuple(&self, closure: &Closure, at: At) -> Result<Option<Reason>, CoreError> {
         let (binders, _) = self.open(closure, at)?;
         let inner = at.under(count(binders.len()));
+        self.bind_typed(at, &binders);
         for binder in &binders {
             if let Some(reason) = self.positive(binder.ty.clone(), inner)? {
                 return Ok(Some(reason));
             }
         }
         Ok(None)
+    }
+
+    /// Rule 8: a `match` stuck on its scrutinee stands for one of its
+    /// branches, and what is being defined may stand in them when nothing
+    /// being defined chooses the branch: the scrutinee holds none of it, nor
+    /// does the type of what it reads, nor the type of the `match` or the
+    /// hypotheses of its branches. Then each branch is positive by the same
+    /// rules (`lang.md` 2.4).
+    fn in_match(
+        &self,
+        head: &Head,
+        spine: &Spine,
+        hit: Hit,
+        at: At,
+    ) -> Result<Option<Reason>, CoreError> {
+        let Some((Elim::Match(id, env), before)) = spine.as_slice().split_last() else {
+            return Err(CoreError::BadId);
+        };
+        let data = self.cx.store().match_data(*id).ok_or(CoreError::BadId)?;
+        // A `match` on an address reads its tag from memory, which no type
+        // of the scrutinee says.
+        if data.place.is_some() {
+            return Ok(Some(Reason::new(hit, IN_THE_SCRUTINEE)));
+        }
+        if let Some(former) = data.type_con
+            && self.look.has_type(former)
+        {
+            return Ok(Some(Reason::new(Hit::Type(former), IN_THE_SCRUTINEE)));
+        }
+        let tainted = self.tainted(at)?;
+        let opened = RefCell::new(Vec::new());
+        let read = RefCell::new(Read::default());
+        let strict = Run {
+            opened: &opened,
+            read: &read,
+            skip_params: false,
+            strict: Some(&tainted),
+            ..*self
+        };
+        // Each part is read for an occurrence first, so that what an error
+        // names is the type former wherever there is one.
+        let chosen = |run: &Run, value: Value| match run.occurs(value.clone(), at)? {
+            Some(hit) => Ok(Some(hit)),
+            None => strict.occurs(value, at),
+        };
+        let scrutinee = Value::Rigid(head.clone(), Spine::from(before.to_vec()));
+        if let Some(found) = chosen(self, scrutinee.clone())? {
+            return Ok(Some(under_match(found, IN_THE_SCRUTINEE)));
+        }
+        // The type of the `match` stands under one binder, the scrutinee.
+        let motive = eval_at(self.cx, &env.push(scrutinee), data.motive, at.depth)?;
+        if let Some(found) = chosen(self, motive)? {
+            return Ok(Some(under_match(found, IN_THE_MOTIVE)));
+        }
+        if self.walking.borrow().contains(id) {
+            return Ok(Some(Reason::new(hit, AGAIN)));
+        }
+        self.walking.borrow_mut().push(*id);
+        let found = self.in_branches(&data, env, &strict, at);
+        self.walking.borrow_mut().pop();
+        found
+    }
+
+    /// The branches of a stuck `match` that rule 8 opened: the hypotheses of
+    /// each hold nothing being defined, and its body is positive. A branch
+    /// body stands under the fields of its constructor and then its
+    /// hypotheses, each a fresh variable of its own, which rule 8 reads as
+    /// holding nothing being defined.
+    fn in_branches(
+        &self,
+        data: &MatchData,
+        env: &Env,
+        strict: &Run,
+        at: At,
+    ) -> Result<Option<Reason>, CoreError> {
+        let store = self.cx.store();
+        for branch in store.branches(data.branches).to_vec() {
+            let fields = match branch.ctor {
+                Some(ctor) => {
+                    let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+                    store.telescope_len(decl.fields)
+                }
+                // A tuple branch binds every field of the tuple, and the names
+                // its pattern wrote are what says how many there are.
+                None => count(store.names(branch.names).len()),
+            };
+            let mut inner = env.clone();
+            let mut level = at.level;
+            for _ in 0..fields {
+                inner = inner.push(Value::var(level));
+                self.bind(level, Bound::Clean);
+                level = Lvl(level.0.saturating_add(1));
+            }
+            // The hypotheses stand after the fields (`lang.md` 2.6).
+            let hypotheses = store
+                .telescope(branch.hypotheses)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            for hypothesis in hypotheses {
+                let ty = eval_at(self.cx, &inner, hypothesis.ty, at.depth)?;
+                let here = At { level, ..at };
+                if let Some(found) = strict.occurs(ty, here)? {
+                    return Ok(Some(under_match(found, IN_THE_MOTIVE)));
+                }
+                inner = inner.push(Value::var(level));
+                self.bind(level, Bound::Clean);
+                level = Lvl(level.0.saturating_add(1));
+            }
+            let body = eval_at(self.cx, &inner, branch.body, at.depth)?;
+            if let Some(reason) = self.positive(body, At { level, ..at })? {
+                return Ok(Some(reason));
+            }
+        }
+        // A catch-all stands under no binder: its name is the scrutinee.
+        if let Some(body) = data.default {
+            let body = eval_at(self.cx, env, body, at.depth)?;
+            return self.positive(body, at);
+        }
+        Ok(None)
+    }
+
+    /// The variables in scope whose type holds what the run looks for, with
+    /// what it holds there. A variable the walk knows nothing of is counted
+    /// among them, so that rule 8 refuses rather than guesses.
+    fn tainted(&self, at: At) -> Result<Vec<(Lvl, Hit)>, CoreError> {
+        let scope = self.scope.borrow().clone();
+        let mut tainted = Vec::new();
+        for level in 0..at.level.0 {
+            let found = match scope.get(level as usize).cloned().flatten() {
+                Some(Bound::Clean) => None,
+                Some(Bound::Typed(ty)) => self.occurs(ty, at)?,
+                None => Some(Hit::Hidden),
+            };
+            if let Some(hit) = found {
+                tainted.push((Lvl(level), hit));
+            }
+        }
+        Ok(tainted)
+    }
+
+    /// Says what the walk knows of the variable at `level`.
+    fn bind(&self, level: Lvl, bound: Bound) {
+        let mut scope = self.scope.borrow_mut();
+        let place = level.0 as usize;
+        if scope.len() <= place {
+            scope.resize(place.saturating_add(1), None);
+        }
+        if let Some(slot) = scope.get_mut(place) {
+            *slot = Some(bound);
+        }
+    }
+
+    /// Gives the binders a closure opened at `at`, in order, their types.
+    fn bind_typed(&self, at: At, binders: &[OpenBinder]) {
+        for (step, binder) in binders.iter().enumerate() {
+            let level = Lvl(at.level.0.saturating_add(count(step)));
+            self.bind(level, Bound::Typed(binder.ty.clone()));
+        }
     }
 
     /// Rule 6: a global with no body, applied. It is taken to be positive in
@@ -602,6 +831,14 @@ impl Run<'_> {
                 self.occurs_in_all(&args, at)
             }
             Value::Ctor(id, args) => {
+                // Where nothing being defined may stand, a value of a type of
+                // the group may not either (rule 8).
+                if self.strict.is_some() {
+                    let former = self.cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+                    if self.look.has_type(former.type_con) {
+                        return Ok(Some(Hit::Type(former.type_con)));
+                    }
+                }
                 let skip = if self.skip_params {
                     ctor_params(self.cx, id)?.min(args.len())
                 } else {
@@ -618,6 +855,9 @@ impl Run<'_> {
                 {
                     return Ok(Some(Hit::Param));
                 }
+                if let Some(hit) = self.strictly_at(&head)? {
+                    return Ok(Some(hit));
+                }
                 // A built-in form of memory holds its parts.
                 if let Head::Form(form) = &head
                     && let Some(hit) = self.occurs_in_all(&form.values(), at)?
@@ -626,13 +866,26 @@ impl Run<'_> {
                 }
                 self.occurs_in_spine(&spine, at)
             }
-            Value::Flex(_, spine) => self.occurs_in_spine(&spine, at),
+            Value::Flex(_, spine) => {
+                if self.strict.is_some() {
+                    return Ok(Some(Hit::Hidden));
+                }
+                self.occurs_in_spine(&spine, at)
+            }
             // A definition is opened, which is what `lang.md` 2.4 asks for: a
             // name that stands for a type former opens to it, and `Not(Self)`
             // is caught. One the walk already stands inside is read as its
             // head instead: the opening above walked its body, and all this
             // call changes is the arguments.
             Value::Unfold(head, spine, work) => {
+                // Where nothing being defined may stand, neither may a call of
+                // a definition whose type or body holds it (rule 8).
+                if let UnfoldHead::Global(id) = &head
+                    && self.strict.is_some()
+                    && self.may_hold(*id)?
+                {
+                    return Ok(Some(Hit::Global(*id)));
+                }
                 // What the call opens to is made of what its definition
                 // names and of what it is given: a definition that names
                 // nothing the run looks for, and is given nothing that
@@ -681,6 +934,25 @@ impl Run<'_> {
             }
             Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(None),
             Value::Array(parts) => self.occurs_in_all(&[parts.0.clone(), parts.1.clone()], at),
+        }
+    }
+
+    /// What the head of a stuck value holds where nothing being defined may
+    /// stand (rule 8): a variable whose type holds it, a global whose type
+    /// or body holds it, or a head whose type the walk does not read. Nothing
+    /// outside rule 8.
+    fn strictly_at(&self, head: &Head) -> Result<Option<Hit>, CoreError> {
+        let Some(tainted) = self.strict else {
+            return Ok(None);
+        };
+        match head {
+            Head::Var(level) => Ok(tainted
+                .iter()
+                .find(|(at, _)| at == level)
+                .map(|(_, hit)| *hit)),
+            Head::Global(id) => Ok(self.may_hold(*id)?.then_some(Hit::Global(*id))),
+            Head::Form(_) => Ok(None),
+            Head::Fix(..) | Head::Decided(_) | Head::Bound(..) => Ok(Some(Hit::Hidden)),
         }
     }
 
@@ -791,7 +1063,8 @@ impl Run<'_> {
     /// former only where a term names it, and a body names no variable
     /// outside it, so a global for which this is false holds an occurrence
     /// only in what it is given. An unknown the elaborator left is taken to
-    /// name anything.
+    /// name anything. Under rule 8 the type of each global is read too, and
+    /// the run has a `Read` of its own.
     fn may_hold(&self, id: GlobalId) -> Result<bool, CoreError> {
         let Looking::Types(_) = self.look else {
             return Ok(false);
@@ -816,17 +1089,21 @@ impl Run<'_> {
     }
 
     /// Whether the body of a global names a type former the run looks for,
-    /// or an unknown, and the globals it names, read once for the run.
+    /// or an unknown, and the globals it names, read once for the run. Under
+    /// rule 8 its type is read with its body.
     fn names_of(&self, id: GlobalId) -> Result<(bool, Vec<GlobalId>), CoreError> {
         if let Some(known) = self.read.borrow().names.get(&id) {
             return Ok(known.clone());
         }
         let store = self.cx.store();
-        let body = self.cx.signature().global(id).ok_or(CoreError::BadId)?.body;
+        let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
         let mut names_one = false;
         let mut named = Vec::new();
         let mut seen: HashSet<TermId, IdHash> = HashSet::default();
-        let mut todo: Vec<TermId> = body.into_iter().collect();
+        let mut todo: Vec<TermId> = decl.body.into_iter().collect();
+        if self.strict.is_some() {
+            todo.push(decl.ty);
+        }
         while let Some(at) = todo.pop() {
             if !seen.insert(at) {
                 continue;
@@ -924,11 +1201,13 @@ impl Run<'_> {
 // ---- the fields of a type former --------------------------------------------
 
 /// One field of one constructor: the binder it was declared with, its type as
-/// a value under fresh variables, and where it stands.
+/// a value under fresh variables, where it stands, and the type of each
+/// variable in scope there, by level.
 struct Field {
     binder: Binder,
     ty: Value,
     at: At,
+    scope: Vec<Option<Bound>>,
 }
 
 /// Every field of every constructor of a type former, in declaration order.
@@ -937,17 +1216,24 @@ struct Field {
 fn fields_of(cx: &Cx, id: TypeConId) -> Result<Vec<Field>, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let (params, ctors) = (decl.params, decl.ctors.clone());
-    let (_, env) = open_binders(cx, params, &Env::empty(), 0)?;
+    let (opened, env) = open_binders(cx, params, &Env::empty(), 0)?;
+    let outer: Vec<Option<Bound>> = opened
+        .into_iter()
+        .map(|(_, ty)| Some(Bound::Typed(ty)))
+        .collect();
     let mut fields = Vec::new();
     for ctor in ctors {
         let telescope = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
         let (open, _) = open_binders(cx, telescope, &env, 0)?;
+        let mut scope = outer.clone();
         for (place, (binder, ty)) in open.into_iter().enumerate() {
             fields.push(Field {
                 binder,
-                ty,
+                ty: ty.clone(),
                 at: At::field(env.len().saturating_add(count(place))),
+                scope: scope.clone(),
             });
+            scope.push(Some(Bound::Typed(ty)));
         }
     }
     Ok(fields)
@@ -1021,6 +1307,8 @@ fn fill_positive_params(
                 }
                 let opened = RefCell::new(Vec::new());
                 let read = RefCell::new(Read::default());
+                let scope = RefCell::new(Vec::new());
+                let walking = RefCell::new(Vec::new());
                 let run = Run {
                     cx,
                     info,
@@ -1028,6 +1316,9 @@ fn fill_positive_params(
                     opened: &opened,
                     read: &read,
                     skip_params: false,
+                    scope: &scope,
+                    walking: &walking,
+                    strict: None,
                 };
                 if !uses_positively(&run, id)? {
                     set_flag(info, id, place)?;
@@ -1045,6 +1336,7 @@ fn fill_positive_params(
 /// looks for.
 fn uses_positively(run: &Run, id: TypeConId) -> Result<bool, CoreError> {
     for field in fields_of(run.cx, id)? {
+        *run.scope.borrow_mut() = field.scope;
         if run.positive(field.ty, field.at)?.is_some() {
             return Ok(false);
         }
@@ -1102,6 +1394,15 @@ fn flags_of(info: &CheckInfo, id: TypeConId, arity: usize) -> Result<&[bool], Co
 
 // ---- the error --------------------------------------------------------------
 
+/// A refusal of rule 8, which names the global it found, when it found one.
+fn under_match(hit: Hit, rule: &'static str) -> Reason {
+    let reason = Reason::new(hit, rule);
+    match hit {
+        Hit::Global(id) => reason.by_function(id),
+        _ => reason,
+    }
+}
+
 /// LUS5004 where the type of the field stands: the field, what occurred in it,
 /// the rule that refused it, and what that rule names.
 fn error_at(cx: &Cx, binder: &Binder, reason: Reason) -> Result<CheckError, CoreError> {
@@ -1110,6 +1411,8 @@ fn error_at(cx: &Cx, binder: &Binder, reason: Reason) -> Result<CheckError, Core
         .with("field", Datum::Name(binder.name));
     // Only the table of positive parameters looks for a variable, and it
     // reports no error, so every occurrence an error shows is a type former.
+    // A global rule 8 found is named as the function, and a head whose type
+    // is not read is named by the rule alone.
     if let Hit::Type(id) = reason.hit {
         error = error.with("occurrence", Datum::TypeCon(id));
     }

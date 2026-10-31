@@ -2440,7 +2440,8 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
 /// `x` the branch defines as `.C(fields)` states it already. Any other, a
 /// path as `want.op`, is cast along what 3.2 reads of the hypothesis of the
 /// branch, `Eq(x, .C(fields))`: the two contents are equal, and the body has
-/// the access at `.Init(.C(fields))`.
+/// the access at `.Init(.C(fields))`. A shell the tag was read through is
+/// cast the same way.
 fn stated_in_branch(
     ctx: &mut Ctx,
     shape: &Shape<'_>,
@@ -2452,8 +2453,9 @@ fn stated_in_branch(
     };
     let origin = shape.subject.origin;
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(access), Some(init), Some(content_ty), Some(eq)) = (
+    let (Some(access), Some(shell), Some(init), Some(content_ty), Some(eq)) = (
         builtins.global(Known::MemoryAccess),
+        builtins.global(Known::MemoryShell),
         builtins.ctor(Known::PreludeContentCtorInit),
         builtins.type_con(Known::PreludeContent),
         builtins.type_con(Known::PreludeEq),
@@ -2462,7 +2464,11 @@ fn stated_in_branch(
     };
     let (path, _, ty) =
         crate::tokens::at_path(ctx, placed.token.root, &placed.token.steps, origin)?;
-    let Some(args) = crate::memory::arguments_of(ctx, &ty, access, 4)? else {
+    let args = match crate::memory::arguments_of(ctx, &ty, access, 4)? {
+        Some(args) => Some(args),
+        None => crate::memory::arguments_of(ctx, &ty, shell, 4)?,
+    };
+    let Some(args) = args else {
         return body(ctx);
     };
     let [cell, _, content, _] = args.as_slice() else {

@@ -433,6 +433,39 @@ mod tests {
     }
 
     #[test]
+    fn attributes_stand_first_in_their_statement_and_out_of_its_span() {
+        let mut interner = Interner::new();
+        let source = "#[inline, cold(1),] f = 1;";
+        let (ast, diags) = parse(FileId::new(0), source, &mut interner);
+        assert!(diags.is_empty(), "{diags:?}");
+        let [only] = ast.stmt_list(ast.top) else {
+            panic!("one statement");
+        };
+        let [inline, cold] = ast.attributes(*only) else {
+            panic!("two attributes, not {:?}", ast.attributes(*only));
+        };
+        assert_eq!(interner.get(inline.name.sym), "inline");
+        assert!(inline.args.is_empty());
+        assert_eq!(cold.span, Span::new(10, 17));
+        assert_eq!(ast.stmt_span(*only), Span::new(20, 26));
+        let tree = print_ast(&ast, source, &interner);
+        assert_eq!(
+            tree,
+            "(def f\n  (attr inline)\n  (attr cold\n    (number 1))\n  (number 1))\n"
+        );
+    }
+
+    #[test]
+    fn a_hash_anywhere_but_before_a_top_statement_is_a_syntax_error() {
+        assert_eq!(codes_of("f = #[inline] 1;"), vec![1]);
+        assert_eq!(codes_of("f = function () { #[inline] g = 1; };"), vec![1]);
+        assert_eq!(codes_of("#inline f = 1;"), vec![1]);
+        assert_eq!(codes_of("#[inline] #[cold] f = 1;"), vec![1]);
+        // The statement after a bad list is read again.
+        assert_eq!(codes_of("#[inline f = 1;\ng = 2;"), vec![1]);
+    }
+
+    #[test]
     fn one_of_joins_the_words_of_a_message() {
         assert_eq!(one_of(&["`;`"]), "`;`");
         assert_eq!(one_of(&["`;`", "`,`"]), "`;` or `,`");

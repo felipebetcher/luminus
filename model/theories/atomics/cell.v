@@ -110,6 +110,64 @@ Definition last_write (rule : Z → phase) (H : whist) (t : time) (z : Z)
 Definition seq_write (H : whist) (t : time) (z : Z) (V : view) : Prop :=
   H !! t = Some (z, V) ∧ ∀ t' x, H !! t' = Some x → (t' ≤ t)%positive.
 
+(** The rule of a rising cell: every value is [Held], so the holder of the
+    [Turn] is the one writer. *)
+Definition held : Z → phase := λ _, Held.
+
+(** The writes of a rising cell are in the order of their values, and of
+    their views: a later write wrote a greater value at a view at least as
+    high. *)
+Definition rising (H : whist) : Prop :=
+  ∀ s1 s2 z1 z2 V1 V2, H !! s1 = Some (z1, V1) → H !! s2 = Some (z2, V2) →
+    (s1 < s2)%positive → (z1 < z2)%Z ∧ V1 ⊑ V2.
+
+Lemma rising_singleton t x : rising {[t := x]}.
+Proof.
+  intros s1 s2 z1 z2 V1 V2 [<- _]%lookup_singleton_Some [<- _]%lookup_singleton_Some. lia.
+Qed.
+
+(** Of two writes of a rising cell, the one of the lower or equal value has
+    the lower or equal view: values never repeat. *)
+Lemma rising_le H s1 s2 z1 z2 V1 V2 :
+  rising H → H !! s1 = Some (z1, V1) → H !! s2 = Some (z2, V2) →
+  (z1 ≤ z2)%Z → V1 ⊑ V2.
+Proof.
+  intros R H1 H2 Hle.
+  destruct (Pos.lt_total s1 s2) as [Hlt|[->|Hgt]].
+  - by destruct (R _ _ _ _ _ _ H1 H2 Hlt).
+  - rewrite H1 in H2. by simplify_eq.
+  - destruct (R _ _ _ _ _ _ H2 H1 Hgt). lia.
+Qed.
+
+(** The last write of a rising cell wrote the greatest value and has the
+    highest view. *)
+Lemma rising_last H t z V s zs Vs :
+  rising H → last_write held H t z V → H !! s = Some (zs, Vs) →
+  (zs ≤ z)%Z ∧ Vs ⊑ V.
+Proof.
+  intros R [Ht Hall] Hs. destruct (Hall _ _ _ Hs) as [Hle _].
+  destruct (decide (s = t)) as [->|Hne].
+  - rewrite Ht in Hs. simplify_eq. done.
+  - destruct (R _ _ _ _ _ _ Hs Ht) as [??]; [lia|]. split; [lia|done].
+Qed.
+
+(** A write after the last, of a greater value at a view at least as high,
+    keeps the writes rising. *)
+Lemma rising_insert H t z V s' z' V' :
+  rising H → last_write held H t z V → H !! s' = None → (t < s')%positive →
+  (z < z')%Z → V ⊑ V' → rising (<[s' := (z', V')]> H).
+Proof.
+  intros R Hl Hnone Hlt Hz HV s1 s2 z1 z2 V1 V2 H1 H2 H12.
+  have Hmax := proj2 Hl.
+  apply lookup_insert_Some in H1 as [[<- [= <- <-]]|[Hne1 H1]];
+    apply lookup_insert_Some in H2 as [[<- [= <- <-]]|[Hne2 H2]].
+  - lia.
+  - destruct (Hmax _ _ _ H2) as [Hle _]. lia.
+  - destruct (rising_last _ _ _ _ _ _ _ R Hl H1) as [??].
+    split; [lia|]. by etrans.
+  - by apply R with s1 s2.
+Qed.
+
 Lemma view_join_mono (A B C : view) : A ⊑ B → A ⊔ C ⊑ B ⊔ C.
 Proof. solve_lat. Qed.
 Lemma view_join_le (A B C : view) : A ⊔ B ⊑ C → A ⊑ C ∧ B ⊑ C.
@@ -458,6 +516,15 @@ Section cell.
     ∃ H Vb Vs t V, wbody l γ H Vb Vs ∗ ⌜seq_write H t z V⌝ ∗
       (⌜H = {[t := (z, V)]}⌝ ∨ ∃ 𝓢 : view, ⎡sc_view 𝓢⎤ ∗ ⌜Some t ⊑ 𝓢 !!w l⌝).
 
+  (** [RiseCell(at, id, value, w)]: the rising cell at [l] holds [z], which
+      its last write, of stamp [t] and view [V], wrote. It is a [Cell] whose
+      every value is [Held], whose writes rise. It does not depend on what
+      a thread has seen. *)
+  Definition rcell l γ z t V : vProp :=
+    ∃ H Vb Vs, wbody l γ H Vb Vs ∗ ⌜last_write held H t z V ∧ rising H⌝ ∗
+      ⎡γ.(cell_hist) ↪●MAP H⎤ ∗ ⎡[∗ map] s ↦ x ∈ H, γ.(cell_hist) ↪◯MAP[s]□ x⎤ ∗
+      ⎡ghost_var γ.(cell_turn) (DfracOwn (1/2)) t⎤.
+
   Global Instance marks_persistent l : Persistent (marks l).
   Proof. rewrite /marks. apply _. Qed.
   Global Instance marks_objective l : Objective (marks l).
@@ -467,6 +534,8 @@ Section cell.
   Global Instance wbody_objective l γ H Vb Vs : Objective (wbody l γ H Vb Vs).
   Proof. apply _. Qed.
   Global Instance seqcell_objective l γ z : Objective (seqcell l γ z).
+  Proof. apply _. Qed.
+  Global Instance rcell_objective l γ z t V : Objective (rcell l γ z t V).
   Proof. apply _. Qed.
   Global Instance cell_objective l γ rule z t V :
     Objective (acell l γ rule z t V).
@@ -1881,6 +1950,152 @@ Section cell.
     iSplitR "Hs".
     - iExists cs. iFrame "Hcs Ha Hmk Hf". by iPureIntro.
     - iExists Vq. iFrame "HVq Hs". by iPureIntro.
+  Qed.
+
+  (** ** A rising cell *)
+
+  (** [rise_share]: the whole access to a cell of a [u64] makes it a rising
+      cell. The one who makes it holds the whole [Seen] and the [Turn]. *)
+  Lemma rcell_make l z (P : vProp) :
+    P -∗ access u64 l (Init z) 1 ==∗
+    ∃ γ t V, rcell l γ z t V ∗ aseen l γ 1 ∗ ⊒V ∗ @{V} P ∗
+      wrote l γ t z V ∗ turn l γ t.
+  Proof.
+    iIntros "HP Hl".
+    iMod (wbody_make with "HP Hl")
+      as (ds Vi H γs Vw) "(Hb & Hs & #HVw & HP & %LeVi & %t0 & #Hst & ->)".
+    iMod (ghost_map_alloc {[t0 := (z, Vw)]}) as (γh) "[Hm Hel]".
+    rewrite big_sepM_singleton. iMod (ghost_map_elem_persist with "Hel") as "#Hel".
+    iMod (ghost_var_alloc t0) as (γt) "[Ht Ht']".
+    set γ := CellName γh γs γt ds Vi.
+    iAssert (wbody l γ {[t0 := (z, Vw)]} Vw Vw) with "[Hb]" as "Hb"; [iExact "Hb"|].
+    iAssert (aseen l γ 1) with "[Hs]" as "Hs".
+    { iExists Vw. by iFrame "HVw Hs". }
+    assert (last_write held {[t0 := (z, Vw)]} t0 z Vw) as Hl.
+    { split; [by rewrite lookup_singleton_eq|].
+      intros t' z' V' [<- _]%lookup_singleton_Some. split; [done|]. done. }
+    iModIntro. iExists γ, t0, Vw. iFrame "Hs HVw HP Hel". iSplitR "Ht'".
+    - iExists _, Vw, Vw. iFrame "Hb Hm Ht". iSplit.
+      + iPureIntro. split; [done|apply rising_singleton].
+      + by rewrite big_sepM_singleton.
+    - by iFrame "Ht' Hst".
+  Qed.
+
+  (** The whole [Seen] has seen the last write of a rising cell. *)
+  Lemma rcell_whole_seen l γ z t V :
+    rcell l γ z t V -∗ aseen l γ 1 -∗ ⊒V.
+  Proof.
+    iIntros "(%H & %Vb & %Vs & Hb & %Hl & _) (%V1 & #HV1 & _ & Hs)".
+    iDestruct (wbody_whole_seen with "Hb HV1 Hs") as "(#HVb & Hb & _)".
+    iDestruct "Hb" as (cs) "(_ & %F & _)". destruct F as (_ & _ & _ & HVb & _).
+    iApply (monPred_in_mono with "HVb"). destruct Hl as [[Ht _] _].
+    by apply (HVb t (z, V)).
+  Qed.
+
+  (** [rise_unshare]: the cell, the whole [Seen] and the [Turn] give the
+      access back, with the value of the cell in it. The [Turn] is not
+      used: it is taken so that no write is left to make. *)
+  Lemma rcell_unmake l γ z t V E :
+    ↑histN ⊆ E →
+    ⎡hist_inv⎤ -∗ rcell l γ z t V -∗ aseen l γ 1 -∗ turn l γ t ={E}=∗
+    access u64 l (Init z) 1.
+  Proof.
+    iIntros (SUB) "#Hinv (%H & %Vb & %Vs & Hb & %Hl & _) (%V1 & #HV1 & _ & Hs) _".
+    destruct Hl as [[Ht Hall] _].
+    iApply (wbody_unmake with "Hinv Hb HV1 Hs"); [done|done|].
+    intros t' [z' V'] Ht'. by destruct (Hall _ _ _ Ht') as [? _].
+  Qed.
+
+  (** [rise_turn_last]: a [Turn] is of the last write, and what its holder
+      wrote there is the state. *)
+  Lemma rcell_turn_last l γ z t V t' z' V' :
+    rcell l γ z t V -∗ turn l γ t' -∗ wrote l γ t' z' V' -∗
+    ⌜t' = t ∧ z' = z ∧ V' = V⌝.
+  Proof.
+    iIntros "(%H & %Vb & %Vs & _ & %Hl & Hm & _ & Ht) [Ht' _] Hw".
+    iDestruct (ghost_var_agree with "Ht Ht'") as %<-.
+    iDestruct (ghost_map_lookup with "Hm Hw") as %Ht'.
+    destruct Hl as [[Ht _] _]. rewrite Ht in Ht'. by simplify_eq.
+  Qed.
+
+  (** [rise_below]: a write of a rising cell wrote at most its state. *)
+  Lemma rcell_below l γ z t V t' z' V' :
+    rcell l γ z t V -∗ wrote l γ t' z' V' -∗ ⌜(z' ≤ z)%Z⌝.
+  Proof.
+    iIntros "(%H & %Vb & %Vs & _ & %Hl & Hm & _) Hw".
+    iDestruct (ghost_map_lookup with "Hm Hw") as %Ht'.
+    destruct Hl as [Hl R]. iPureIntro. by destruct (rising_last _ _ _ _ _ _ _ R Hl Ht').
+  Qed.
+
+  (** [risen]: of two writes of a rising cell, the one of the lower or
+      equal value has the lower or equal view. *)
+  Lemma rcell_risen l γ z t V t1 z1 V1 t2 z2 V2 :
+    (z1 ≤ z2)%Z →
+    rcell l γ z t V -∗ wrote l γ t1 z1 V1 -∗ wrote l γ t2 z2 V2 -∗ ⌜V1 ⊑ V2⌝.
+  Proof.
+    iIntros (Hle) "(%H & %Vb & %Vs & _ & %Hl & Hm & _) Hw1 Hw2".
+    iDestruct (ghost_map_lookup with "Hm Hw1") as %H1.
+    iDestruct (ghost_map_lookup with "Hm Hw2") as %H2.
+    destruct Hl as [_ R]. iPureIntro. by eapply rising_le.
+  Qed.
+
+  (** [rise_load], at any order. It gives the value of some write of the
+      cell, which is at most the state. *)
+  Lemma rcell_load l γ z t V q o tid V0 E :
+    Relaxed ⊑ o → ↑histN ⊆ E →
+    {{{ rcell l γ z t V ∗ aseen l γ q ∗ ⊒V0 }}}
+      LoadN 8 o #l @ tid; E
+    {{{ (z' : Z) t' V' V'', RET #z';
+        rcell l γ z t V ∗ ⊒V'' ∗ @{V''} aseen l γ q ∗ ⌜V0 ⊑ V''⌝ ∗
+        wrote l γ t' z' V' ∗ ⌜(z' ≤ z)%Z⌝ ∗
+        (if decide (AcqRel ⊑ o) then ⌜V' ⊑ V''⌝ else ▽{tid} (⊒V')) }}}.
+  Proof.
+    iIntros (RLX SUB Φ) "((%H & %Vb & %Vs & Hb & %Hl & Hm & #Hel & Ht) & Hsh & #HV0) Post".
+    destruct Hl as [Hl R]. pose proof Hl as [Ht0 _].
+    iApply (wide_load false ∅ _ _ _ _ _ _ _ _ _ _ _ _ _ RLX ltac:(done) SUB Ht0
+              (last_write_max _ _ _ _ _ Hl) with "[$Hb $Hsh $HV0 //]").
+    iIntros "!>" (s zs Vr V'') "(Hb & #HV'' & Hsh & %F & Hacq)".
+    destruct F as (LeV0 & Hs & _).
+    iApply ("Post" $! zs s Vr V''). iFrame "HV'' Hsh Hacq".
+    iSplitL; [|iSplit; [done|iSplit]].
+    - iExists H, _, _. by iFrame "Hb Hm Hel Ht".
+    - iApply (elems_lookup with "Hel"). done.
+    - iPureIntro. by destruct (rising_last _ _ _ _ _ _ _ R Hl Hs).
+  Qed.
+
+  (** [rise_store]: a store at [AcqRel], by the holder of the [Turn], who
+      has seen the last write, of a value above the state. The new write
+      is the last, and its view is the view of the thread after it. *)
+  Lemma rcell_store l γ z t V q (z' : Z) tid V0 E :
+    ↑histN ⊆ E → (0 ≤ z' < 2 ^ 64)%Z → (z < z')%Z → V ⊑ V0 →
+    {{{ rcell l γ z t V ∗ aseen l γ q ∗ turn l γ t ∗ ⊒V0 }}}
+      StoreN 8 AcqRel #l #z' @ tid; E
+    {{{ t' V'', RET #☠;
+        rcell l γ z' t' V'' ∗ ⊒V'' ∗ @{V''} aseen l γ q ∗ @{V''} turn l γ t' ∗
+        wrote l γ t' z' V'' ∗ ⌜V0 ⊑ V''⌝ }}}.
+  Proof.
+    iIntros (SUB Hz' Hgrow HV Φ) "((%H & %Vb & %Vs & Hb & %Hl & Hm & #Hel & Ht) & Hsh & [Ht' #Hst] &
+      #HV0) Post".
+    destruct Hl as [Hl R]. pose proof Hl as [Ht0 _].
+    iApply wp_fupd.
+    iApply (wide_store false ∅ _ _ _ _ _ t z V _ AcqRel z' _ V0 ∅ _ ltac:(done) ltac:(done) SUB Hz'
+              Ht0 (last_write_max _ _ _ _ _ Hl) with "[$Hb $Hsh $HV0 $Hst //]").
+    iIntros "!>" (s' Vw V'') "(Hb & #HV'' & Hsh & #Hst' & %F & _)".
+    destruct F as (LeV0 & Hlt & Hnone & LeVw & Ho).
+    have {}Ho : V'' = Vw.
+    { revert Ho. case_decide as Hd; [done|]. intros _. by exfalso; apply Hd. }
+    subst V''.
+    iMod (ghost_var_update_halves s' with "Ht Ht'") as "[Ht Ht']".
+    iMod (ghost_map_insert_persist s' (z', Vw) Hnone with "Hm") as "[Hm #Hw]".
+    iDestruct (elems_insert with "Hel Hw") as "#Hel'".
+    have Hl' : last_write held (<[s' := (z', Vw)]> H) s' z' Vw.
+    { apply (last_write_insert _ _ _ _ _ _ _ _ Hl Hlt); [done|by right]. }
+    have R' : rising (<[s' := (z', Vw)]> H).
+    { apply (rising_insert _ _ _ _ _ _ _ R Hl Hnone Hlt Hgrow). etrans; [exact HV|exact LeV0]. }
+    iModIntro. iApply ("Post" $! s' Vw). iFrame "HV'' Hsh Hw".
+    iSplitR "Ht'"; [|iSplitL; [|done]].
+    - iExists _, _, _. by iFrame "Hb Hm Hel' Ht".
+    - rewrite view_at_sep view_at_embed. by iFrame "Ht' Hst'".
   Qed.
 End cell.
 

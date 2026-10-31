@@ -34,7 +34,7 @@ spawn_one = async function (gc: Ref(GroupCell(echo, 1)), opened: Group(gc, drive
         run,
         step,
         F = echo,
-        head = gc.head.ref,
+        front = gc.front.ref,
         ids = ids,
         part = memory.part_half(kept),
         sid = sid,
@@ -47,7 +47,7 @@ spawn_one = async function (gc: Ref(GroupCell(echo, 1)), opened: Group(gc, drive
         ender = ender,
         waiter = waiter,
     ).await;
-    (group = again) = driver.placed(F = echo, head = gc.head.ref, s, n = 1, at = gc, is = .Refl, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+    (group = again) = driver.placed(at = gc, s, F = echo, n = 1, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
     puts(text = "the task is in its seat");
     (seat = .Ok(value = s), group = again)
 };

@@ -1034,8 +1034,9 @@ impl CType {
     }
 }
 
-/// What a proof gave about a function and its parameters. Everything is off
-/// until a proof turns it on.
+/// What a proof gave about a function and its parameters, and what the
+/// attributes of its definition ask (`lang.md` 2.2). Everything is off until
+/// a proof or an attribute turns it on.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct FunctionFacts {
     /// The function returns on every input.
@@ -1044,6 +1045,24 @@ pub struct FunctionFacts {
     pub params: Vec<ParamFacts>,
     /// What it gives back is one address, and never the null address.
     pub nonnull_result: bool,
+    /// Whether its calls are inlined: `inline` or `noinline`. It comes from
+    /// the source and not from a proof.
+    pub inline: Inlining,
+    /// `cold`: it is called rarely. It comes from the source and not from a
+    /// proof.
+    pub cold: bool,
+}
+
+/// Whether the calls of a function are inlined.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Inlining {
+    /// The optimizer decides.
+    #[default]
+    Default,
+    /// Every call is inlined.
+    Always,
+    /// No call is.
+    Never,
 }
 
 /// What a proof gave about one parameter.

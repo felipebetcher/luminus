@@ -13,7 +13,7 @@ variant Result_Stopped_Error_i32 { Ok; Error(Stopped_Error_i32); }
 variant SleepMail_i64_Shielded_Result_Stopped_Error_i32 { Asked(Bound); Replied(Result_Stopped_Error_i32); }
 variant ptr_test { equal; differ; }
 variant Woken { First; Again; }
-variant Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr { Ended; WaitRead(ptr); WaitWrite(ptr); WaitAccept(ptr); WaitConnect(ptr); WaitReady(ptr); WaitNotify(ptr); WaitSleep(ptr); WaitYield(ptr); WaitSpawn(ptr); WaitJoin(ptr); WaitCancel(ptr); WaitJoinNext(ptr); WaitCancelAll(ptr); WaitRoom(ptr); }
+variant Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr { Ended(i64); WaitRead(ptr); WaitWrite(ptr); WaitAccept(ptr); WaitConnect(ptr); WaitReady(ptr); WaitNotify(ptr); WaitSleep(ptr); WaitYield(ptr); WaitSpawn(ptr); WaitJoin(ptr); WaitCancel(ptr); WaitJoinNext(ptr); WaitCancelAll(ptr); WaitRoom(ptr); }
 variant Spawning { Here; Apart; }
 variant Wake { Start; Replied; }
 variant OpKind { Read; Write; Accept; Connect; Ready; Notify; Sleep; Yield; Spawn; Join; Cancel; JoinNext; CancelAll; Room; }
@@ -65,7 +65,7 @@ layout SpawnOp = struct { ptr, code, code, ptr }
 layout JoinOp = struct { ptr, i64 }
 layout JoinReply = struct { i64, Result_Stopped_Error_i32 }
 layout CancelOp = struct { ptr, i64 }
-layout GroupHead = struct { i64, i64, i64, i32, i32 }
+layout GroupHead = struct { i64, i32, i32, i32, i32 }
 layout __ = struct { i8, i8, i16, i32, i64 }
 layout Job = struct { ptr, code, ptr }
 layout tuple = struct { Job }
@@ -203,137 +203,137 @@ b5(v9: ptr):
     v15 = fieldaddr v13, Header, 0
     v16 = fieldaddr v13, Header, 0
     v17 = make Woken.First()
-    v18 = callcode v12(v9, v17) : (ptr, Woken) -> (Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr)
+    v18 = callcode v12(v9, v17) : (ptr, Woken) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr)
     switch v18 { Ended => b8, WaitRead => b9, WaitWrite => b10, WaitAccept => b11, WaitConnect => b12, WaitReady => b13, WaitNotify => b14, WaitSleep => b6, WaitYield => b15, WaitSpawn => b16, WaitJoin => b17, WaitCancel => b18, WaitJoinNext => b19, WaitCancelAll => b20, WaitRoom => b21 }
 b6(v19: ptr):
-    v33, v34 = call std_ddriver_dtake__request_d8(v19)
-    v35 = make Spawning.Here()
-    v36 = make Option_ptr.None()
-    v37 = call std_ddriver_dperform_d9(v33, v34, v35, v36)
-    call std_ddriver_danswer_d10(v19, v37)
-    v38 = make Woken.Again()
-    v39 = callcode v12(v9, v38) : (ptr, Woken) -> (Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr)
-    switch v39 { Ended => b24, WaitRead => b25, WaitWrite => b26, WaitAccept => b27, WaitConnect => b28, WaitReady => b29, WaitNotify => b30, WaitSleep => b22, WaitYield => b31, WaitSpawn => b32, WaitJoin => b33, WaitCancel => b34, WaitJoinNext => b35, WaitCancelAll => b36, WaitRoom => b37 }
+    v34, v35 = call std_ddriver_dtake__request_d8(v19)
+    v36 = make Spawning.Here()
+    v37 = make Option_ptr.None()
+    v38 = call std_ddriver_dperform_d9(v34, v35, v36, v37)
+    call std_ddriver_danswer_d10(v19, v38)
+    v39 = make Woken.Again()
+    v40 = callcode v12(v9, v39) : (ptr, Woken) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr)
+    switch v40 { Ended => b24, WaitRead => b25, WaitWrite => b26, WaitAccept => b27, WaitConnect => b28, WaitReady => b29, WaitNotify => b30, WaitSleep => b22, WaitYield => b31, WaitSpawn => b32, WaitJoin => b33, WaitCancel => b34, WaitJoinNext => b35, WaitCancelAll => b36, WaitRoom => b37 }
 b7():
-    v84 = const 1
-    callsymbol exit(v84)
+    v87 = const 1
+    callsymbol exit(v87)
     unreachable
-b8():
+b8(v20: i64):
     jump b7()
-b9(v20: ptr):
+b9(v21: ptr):
     jump b7()
-b10(v21: ptr):
+b10(v22: ptr):
     jump b7()
-b11(v22: ptr):
+b11(v23: ptr):
     jump b7()
-b12(v23: ptr):
+b12(v24: ptr):
     jump b7()
-b13(v24: ptr):
+b13(v25: ptr):
     jump b7()
-b14(v25: ptr):
+b14(v26: ptr):
     jump b7()
-b15(v26: ptr):
+b15(v27: ptr):
     jump b7()
-b16(v27: ptr):
+b16(v28: ptr):
     jump b7()
-b17(v28: ptr):
+b17(v29: ptr):
     jump b7()
-b18(v29: ptr):
+b18(v30: ptr):
     jump b7()
-b19(v30: ptr):
+b19(v31: ptr):
     jump b7()
-b20(v31: ptr):
+b20(v32: ptr):
     jump b7()
-b21(v32: ptr):
+b21(v33: ptr):
     jump b7()
-b22(v40: ptr):
-    v54, v55 = call std_ddriver_dtake__request_d8(v40)
-    v56 = make Spawning.Here()
-    v57 = make Option_ptr.None()
-    v58 = call std_ddriver_dperform_d9(v54, v55, v56, v57)
-    call std_ddriver_danswer_d10(v40, v58)
-    v59 = make Woken.Again()
-    v60 = callcode v12(v9, v59) : (ptr, Woken) -> (Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr)
-    switch v60 { Ended => b38, WaitRead => b40, WaitWrite => b41, WaitAccept => b42, WaitConnect => b43, WaitReady => b44, WaitNotify => b45, WaitSleep => b46, WaitYield => b47, WaitSpawn => b48, WaitJoin => b49, WaitCancel => b50, WaitJoinNext => b51, WaitCancelAll => b52, WaitRoom => b53 }
+b22(v41: ptr):
+    v56, v57 = call std_ddriver_dtake__request_d8(v41)
+    v58 = make Spawning.Here()
+    v59 = make Option_ptr.None()
+    v60 = call std_ddriver_dperform_d9(v56, v57, v58, v59)
+    call std_ddriver_danswer_d10(v41, v60)
+    v61 = make Woken.Again()
+    v62 = callcode v12(v9, v61) : (ptr, Woken) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr)
+    switch v62 { Ended => b38, WaitRead => b40, WaitWrite => b41, WaitAccept => b42, WaitConnect => b43, WaitReady => b44, WaitNotify => b45, WaitSleep => b46, WaitYield => b47, WaitSpawn => b48, WaitJoin => b49, WaitCancel => b50, WaitJoinNext => b51, WaitCancelAll => b52, WaitRoom => b53 }
 b23():
-    v83 = const 1
-    callsymbol exit(v83)
+    v86 = const 1
+    callsymbol exit(v86)
     unreachable
-b24():
+b24(v42: i64):
     jump b23()
-b25(v41: ptr):
+b25(v43: ptr):
     jump b23()
-b26(v42: ptr):
+b26(v44: ptr):
     jump b23()
-b27(v43: ptr):
+b27(v45: ptr):
     jump b23()
-b28(v44: ptr):
+b28(v46: ptr):
     jump b23()
-b29(v45: ptr):
+b29(v47: ptr):
     jump b23()
-b30(v46: ptr):
+b30(v48: ptr):
     jump b23()
-b31(v47: ptr):
+b31(v49: ptr):
     jump b23()
-b32(v48: ptr):
+b32(v50: ptr):
     jump b23()
-b33(v49: ptr):
+b33(v51: ptr):
     jump b23()
-b34(v50: ptr):
+b34(v52: ptr):
     jump b23()
-b35(v51: ptr):
+b35(v53: ptr):
     jump b23()
-b36(v52: ptr):
+b36(v54: ptr):
     jump b23()
-b37(v53: ptr):
+b37(v55: ptr):
     jump b23()
-b38():
-    v75 = fieldaddr v13, Header, 2
-    v76 = call std_ddriver_dfinish_d11(v75)
+b38(v63: i64):
+    v78 = fieldaddr v13, Header, 2
+    v79 = call std_ddriver_dfinish_d11(v78)
     call std_ddriver_dno__thread(v13)
-    v77 = call std_ddriver_djoin__ended_d13(v13)
-    switch v77 { Ok => b54, Error => b55 }
+    v80 = call std_ddriver_djoin__ended_d13(v13)
+    switch v80 { Ok => b54, Error => b55 }
 b39():
-    v82 = const 1
-    callsymbol exit(v82)
+    v85 = const 1
+    callsymbol exit(v85)
     unreachable
-b40(v61: ptr):
+b40(v64: ptr):
     jump b39()
-b41(v62: ptr):
+b41(v65: ptr):
     jump b39()
-b42(v63: ptr):
+b42(v66: ptr):
     jump b39()
-b43(v64: ptr):
+b43(v67: ptr):
     jump b39()
-b44(v65: ptr):
+b44(v68: ptr):
     jump b39()
-b45(v66: ptr):
+b45(v69: ptr):
     jump b39()
-b46(v67: ptr):
+b46(v70: ptr):
     jump b39()
-b47(v68: ptr):
+b47(v71: ptr):
     jump b39()
-b48(v69: ptr):
+b48(v72: ptr):
     jump b39()
-b49(v70: ptr):
+b49(v73: ptr):
     jump b39()
-b50(v71: ptr):
+b50(v74: ptr):
     jump b39()
-b51(v72: ptr):
+b51(v75: ptr):
     jump b39()
-b52(v73: ptr):
+b52(v76: ptr):
     jump b39()
-b53(v74: ptr):
+b53(v77: ptr):
     jump b39()
 b54():
     call std_ddriver_dended_d14(v9)
-    v79 = fieldaddr v9, TaskCell, 1
-    v80 = load v79 : i64
+    v82 = fieldaddr v9, TaskCell, 1
+    v83 = load v82 : i64
     callsymbol free(v9)
-    return v80
-b55(v78: Stopped_Error_i32):
-    v81 = const 1
-    callsymbol exit(v81)
+    return v83
+b55(v81: Stopped_Error_i32):
+    v84 = const 1
+    callsymbol exit(v84)
     unreachable
 }
 
@@ -970,7 +970,7 @@ b0(v0: ptr, v1: Spawning, v2: ptr):
     return
 }
 
-function std_ddriver_dstep__task_d31(v0: ptr nonnull, v1: Woken) -> (Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) total {
+function std_ddriver_dstep__task_d31(v0: ptr nonnull, v1: Woken) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) total {
 b0(v0: ptr, v1: Woken):
     switch v1 { First => b1, Again => b2 }
 b1():
@@ -1074,18 +1074,19 @@ b3(v7: OpKind, v8: ptr):
     jump b1(v9)
 }
 
-function std_ddriver_dstepped__from_d36(v0: ptr nonnull, v1: Wake) -> (Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) total {
+function std_ddriver_dstepped__from_d36(v0: ptr nonnull, v1: Wake) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) total {
 b0(v0: ptr, v1: Wake):
     v2 = fieldaddr v0, TaskCell, 2
     v3 = fieldaddr v0, TaskCell, 1
     v4 = call std_ddriver_dstep__machine_d38(v2, v3, v1)
     switch v4 { Done => b1, Wait => b2 }
 b1():
-    v7 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.Ended()
-    return v7
-b2(v5: OpKind, v6: ptr):
-    v8 = call std_ddriver_dstepped__at_d40(v5, v6)
+    v7 = const 0
+    v8 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.Ended(v7)
     return v8
+b2(v5: OpKind, v6: ptr):
+    v9 = call std_ddriver_dstepped__at_d40(v5, v6)
+    return v9
 }
 
 function std_dsystem_dtime__of(v0: i64) -> (i64, i64) total {
@@ -1250,50 +1251,50 @@ b42(v108: Space):
     unreachable
 }
 
-function std_ddriver_dstepped__at_d40(v0: OpKind, v1: ptr nonnull) -> (Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) total {
+function std_ddriver_dstepped__at_d40(v0: OpKind, v1: ptr nonnull) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) total {
 b0(v0: OpKind, v1: ptr):
     switch v0 { Read => b1, Write => b2, Accept => b3, Connect => b4, Ready => b5, Notify => b6, Sleep => b7, Yield => b8, Spawn => b9, Join => b10, Cancel => b11, JoinNext => b12, CancelAll => b13, Room => b14 }
 b1():
-    v2 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitRead(v1)
+    v2 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitRead(v1)
     return v2
 b2():
-    v3 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitWrite(v1)
+    v3 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitWrite(v1)
     return v3
 b3():
-    v4 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitAccept(v1)
+    v4 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitAccept(v1)
     return v4
 b4():
-    v5 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitConnect(v1)
+    v5 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitConnect(v1)
     return v5
 b5():
-    v6 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitReady(v1)
+    v6 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitReady(v1)
     return v6
 b6():
-    v7 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitNotify(v1)
+    v7 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitNotify(v1)
     return v7
 b7():
-    v8 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitSleep(v1)
+    v8 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitSleep(v1)
     return v8
 b8():
-    v9 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitYield(v1)
+    v9 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitYield(v1)
     return v9
 b9():
-    v10 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitSpawn(v1)
+    v10 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitSpawn(v1)
     return v10
 b10():
-    v11 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitJoin(v1)
+    v11 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitJoin(v1)
     return v11
 b11():
-    v12 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitCancel(v1)
+    v12 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitCancel(v1)
     return v12
 b12():
-    v13 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitJoinNext(v1)
+    v13 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitJoinNext(v1)
     return v13
 b13():
-    v14 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitCancelAll(v1)
+    v14 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitCancelAll(v1)
     return v14
 b14():
-    v15 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitRoom(v1)
+    v15 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitRoom(v1)
     return v15
 }
 

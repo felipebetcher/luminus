@@ -1034,6 +1034,7 @@ fn the_facts_of_the_parameters_are_none_or_one_for_each() {
             total: false,
             params: vec![ParamFacts::default(), ParamFacts::default()],
             nonnull_result: false,
+            ..FunctionFacts::default()
         },
     });
     assert_eq!(
