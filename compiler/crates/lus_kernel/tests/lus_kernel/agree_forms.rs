@@ -405,6 +405,15 @@ fn a_mend_to_a_content_with_a_wrong_proof_is_refused_by_both() {
     both_refuse(forms::tagged(6), Why::Mismatch);
 }
 
+#[test]
+fn a_mend_keeps_the_proof_of_its_shell_only_where_the_type_is_the_same() {
+    // The shell holds `.Tagged(6, .Refl)` and `n` is written 5: the proof
+    // the shell holds is of `Eq(6, 6)`, and the field at the new `n` asks
+    // `Eq(5, 5)` (`lang.md` 2.10).
+    both_accept(forms::retagged(5));
+    both_refuse(forms::retagged(6), Why::Mismatch);
+}
+
 // ---- a hole over parts ----------------------------------------------------------------
 
 /// A goal over parts with the facts it is decided from, under names.
