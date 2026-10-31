@@ -2558,7 +2558,7 @@ any two proofs of a `Prop` are definitionally equal. Coq has the same for
   normalize. Luminus has no impredicative sort, but its elimination of
   propositions has to be checked against both.
 
-## 68. Open: LUS9003 on a match on an address after a change to locals
+## 68. Not reproduced: LUS9003 on a match on an address after a change to locals
 
 Not fixed. Found by the 2.10 work. A `match` on an address right after a
 statement that changed locals stops the checker: `x = cell.m; match
@@ -2566,7 +2566,7 @@ cell.ref {…}`, or `k: u64 = match at {…}`. Core `usage::unused_on_path`
 finds the token already used. The original compiler fails the same way,
 with an access as with a shell.
 
-## 69. Open: LUS7001 on a match through a shell at a known constructor
+## 69. Not reproduced: LUS7001 on a match through a shell at a known constructor
 
 Not fixed. A `match` through `Shell(p, .Init(.A(5, 6)))` is accepted by the
 checker and refused by the kernel when its branches hand back a mended
@@ -2574,6 +2574,12 @@ access. The motive names the scrutinee, and the branch that cannot happen,
 `.B`, gives an access at `.A(5, 6)`. Not checked: an access whose content
 is a constructor. `main` of build `a_family_names_a_field_of_a_variant_in_a_cell`
 is written around it.
+
+Neither reproduces on the checker of `62c840cf8`, and the programs that
+found them are gone. `k: u64 = match at {…}` on an address gives LUS4023
+(the access does not leave the branch); a shell at `.A(5, 6)` given
+`lent(at, .A(5, 6))` gives LUS4018 in the branch `.B`, and on a local cell
+known at `.A` the field of `.B` is LUS2011. None is LUS9003 or LUS7001.
 
 ## 70. Open: a stale snapshot
 
@@ -2687,9 +2693,16 @@ known; a former met again is another instance where that instance has a
 layout. `check/erased.txt` was also stale (`mend_same`, `updated_alike`),
 re-blessed in `c0e2c4804`.
 
-## 76. Open: the checker and the backend lay out a record with a `Result` apart
+## 76. Fixed: the checker and the backend lay out a record with a `Result` apart
 
-Not fixed. Found on `feat/sum-niches` at e12a0325f alone, before any other
+Fixed in `b62d3dd9b`, a rule change of lang.md 5. The bound was
+`Le(nat(filled), nat(size))`: the backend read it as declared, no numeral,
+and the kernel read the type the lowering quoted at `size = 16`. Read where
+a tuple type is written, two terms conversion makes one got two layouts,
+`Option(R(16))` 16 bytes and `Option(L)` 8, so `cong` proved `Eq(16, 8)`.
+Proofs now narrow the fields of a named `type` only. Test:
+`build/a_tuple_with_a_proof_is_laid_out_alike_at_every_term_of_its_type`.
+The eight snapshots below are blessed. Found on `feat/sum-niches` at e12a0325f alone, before any other
 change: `a_group_handler_takes_the_open_of_its_connection_on_evented` stops
 with LUS9003, "the checker and the backend give a type two layouts", at
 `(filled: usize, result: Result((line: usize, within: Le(nat(line),
