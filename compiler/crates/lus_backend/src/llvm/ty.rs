@@ -90,6 +90,42 @@ pub fn scalar_types(program: &Program, ty: Ty) -> Result<Vec<&'static str>, Emit
     }
 }
 
+/// Whether each LLVM scalar of a value of one runtime type is always defined,
+/// in the order of [`scalar_types`]. A slot of a variant that some constructor
+/// leaves alone is not: a value of that constructor holds `poison` there, as
+/// its bytes in memory are padding (`lang.md` 5).
+pub fn scalars_defined(program: &Program, ty: Ty) -> Result<Vec<bool>, EmitError> {
+    let Ty::Variant(id) = ty else {
+        return Ok(vec![true]);
+    };
+    let slots = slots_of(program, id)?;
+    if slots.niche().is_some() {
+        return Ok(vec![true]);
+    }
+    let ctors = variant_def(program, id)?.ctors.len();
+    let mut out = Vec::with_capacity(slots.slots().len() + 1);
+    out.push(true);
+    for slot in 0..slots.slots().len() {
+        out.push((0..ctors).all(|ctor| {
+            slots
+                .scalar_in(u32::try_from(ctor).unwrap_or(u32::MAX), slot)
+                .is_some()
+        }));
+    }
+    Ok(out)
+}
+
+/// True when every scalar of a whole list of results is always defined, so
+/// that the result may be said `noundef`.
+pub fn results_defined(program: &Program, results: &[Ty]) -> Result<bool, EmitError> {
+    for ty in results {
+        if scalars_defined(program, *ty)?.contains(&false) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The one LLVM type of a runtime type. A variant that holds a field is a list
 /// of scalars and has none, so asking for it is a mistake of the emitter and
 /// not of the program; it says so and does not panic.
@@ -410,6 +446,38 @@ mod tests {
             ty_text(&program, Ty::Variant(VariantId::new(2))),
             Err(EmitError::Broken(_))
         ));
+    }
+
+    #[test]
+    fn a_slot_a_constructor_leaves_alone_is_not_said_defined() {
+        let mut program = program();
+        assert_eq!(
+            scalars_defined(&program, Ty::Variant(VariantId::new(2))),
+            Ok(vec![true, false])
+        );
+        assert_eq!(
+            scalars_defined(&program, Ty::Variant(VariantId::new(1))),
+            Ok(vec![true])
+        );
+        assert_eq!(scalars_defined(&program, Ty::I64), Ok(vec![true]));
+        assert_eq!(results_defined(&program, &[Ty::I64, Ty::Variant(VariantId::new(1))]), Ok(true));
+        assert_eq!(results_defined(&program, &[Ty::Variant(VariantId::new(2))]), Ok(false));
+        // A slot that every constructor uses is always defined.
+        program.variants.push(VariantDef {
+            name: "EitherI64".to_string(),
+            ctors: ["left", "right"]
+                .map(|name| CtorDef {
+                    name: name.to_string(),
+                    fields: vec![Ty::I64],
+                    memory: None,
+                })
+                .to_vec(),
+            untagged: false,
+        });
+        assert_eq!(
+            scalars_defined(&program, Ty::Variant(VariantId::new(3))),
+            Ok(vec![true, true])
+        );
     }
 
     #[test]

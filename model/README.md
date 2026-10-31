@@ -1851,6 +1851,12 @@ use.
 | the cut of a variant in a cell, at its constructor | `variant_cut_mend`, left to right | `variant_cells.v` | |
 | the mend of a variant, to the content of its shell | `variant_cut_mend`, right to left | `variant_cells.v` | |
 | the mend of a variant at part 1 | `variant_mend_whole`, `variant_uninit_mend_whole` | `variant_cells.v` | |
+| the cut of a variant with no tag, at its constructor | `untagged_cut_mend`, left to right | `variant_cells.v` | |
+| the mend of a variant with no tag, to the content of its shell | `untagged_cut_mend`, right to left | `variant_cells.v` | |
+| the mend of a variant with no tag at part 1 | `untagged_mend_whole`, `untagged_uninit_mend_whole` | `variant_cells.v` | |
+| the cut of a variant in one word, at the constructor with an address | `one_word_cut_mend`, left to right | `variant_cells.v` | |
+| the mend of a variant in one word, to the content of its shell | `one_word_cut_mend`, right to left | `variant_cells.v` | |
+| the mend of a variant in one word at part 1 | `one_word_mend_whole`, `one_word_uninit_mend_whole` | `variant_cells.v` | |
 | a token inside a content | `token_out`, `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
 | a piece of an array | `piece`, `piece_same`, `cell_piece` | `access.v` | |
 

@@ -50,7 +50,7 @@ b0:
 }
 
 ; function show
-define internal fastcc void @f.show(i64 noundef %v0.0, i64 noundef %v0.1, ptr noundef %v0.2) nounwind {
+define internal fastcc void @f.show(i64 noundef %v0.0, i64 %v0.1, ptr %v0.2) nounwind {
 b0:
   switch i64 %v0.0, label %b0.missing [
     i64 0, label %b0.arm0
@@ -75,7 +75,7 @@ b2:
 }
 
 ; function show_shape
-define internal fastcc void @f.show_shape(i64 noundef %v0.0, i64 noundef %v0.1, ptr noundef %v0.2) nounwind {
+define internal fastcc void @f.show_shape(i64 noundef %v0.0, i64 %v0.1, ptr %v0.2) nounwind {
 b0:
   switch i64 %v0.0, label %b0.missing [
     i64 0, label %b1
@@ -125,7 +125,7 @@ b0.i8.ctor0:
   br label %b0.i8.join
 b0.i8.ctor1:
   %t.2 = getelementptr i8, ptr %v4, i64 8
-  store ptr null, ptr %t.2, align 8
+  store ptr poison, ptr %t.2, align 8
   br label %b0.i8.join
 b0.i8.join:
   %v7 = load i64, ptr %v2, align 8
@@ -144,16 +144,16 @@ b0.i11.ctor1:
   %t.6 = load ptr, ptr %t.7, align 8
   br label %b0.i11.join
 b0.i11.join:
-  %v8.1 = phi i64 [ %t.4, %b0.i11.ctor0 ], [ 0, %b0.i11.ctor1 ]
-  %v8.2 = phi ptr [ null, %b0.i11.ctor0 ], [ %t.6, %b0.i11.ctor1 ]
-  call fastcc void @f.show(i64 noundef %v8.0, i64 noundef %v8.1, ptr noundef %v8.2)
+  %v8.1 = phi i64 [ %t.4, %b0.i11.ctor0 ], [ poison, %b0.i11.ctor1 ]
+  %v8.2 = phi ptr [ poison, %b0.i11.ctor0 ], [ %t.6, %b0.i11.ctor1 ]
+  call fastcc void @f.show(i64 noundef %v8.0, i64 %v8.1, ptr %v8.2)
   store i64 1, ptr %v4, align 8
   switch i64 1, label %b0.i14.ctor0 [
     i64 1, label %b0.i14.ctor1
   ]
 b0.i14.ctor0:
   %t.8 = getelementptr i8, ptr %v4, i64 8
-  store i64 0, ptr %t.8, align 8
+  store i64 poison, ptr %t.8, align 8
   br label %b0.i14.join
 b0.i14.ctor1:
   %t.9 = getelementptr i8, ptr %v4, i64 8
@@ -174,9 +174,9 @@ b0.i15.ctor1:
   %t.13 = load ptr, ptr %t.14, align 8
   br label %b0.i15.join
 b0.i15.join:
-  %v10.1 = phi i64 [ %t.11, %b0.i15.ctor0 ], [ 0, %b0.i15.ctor1 ]
-  %v10.2 = phi ptr [ null, %b0.i15.ctor0 ], [ %t.13, %b0.i15.ctor1 ]
-  call fastcc void @f.show(i64 noundef %v10.0, i64 noundef %v10.1, ptr noundef %v10.2)
+  %v10.1 = phi i64 [ %t.11, %b0.i15.ctor0 ], [ poison, %b0.i15.ctor1 ]
+  %v10.2 = phi ptr [ poison, %b0.i15.ctor0 ], [ %t.13, %b0.i15.ctor1 ]
+  call fastcc void @f.show(i64 noundef %v10.0, i64 %v10.1, ptr %v10.2)
   call void @free(ptr noundef %v1)
   %v13 = mul nuw i64 3, 16
   %t.15 = call ptr @malloc(i64 noundef %v13)
@@ -192,7 +192,7 @@ b0.i26.ctor0:
   br label %b0.i26.join
 b0.i26.ctor1:
   %t.17 = getelementptr i8, ptr %v16, i64 8
-  store ptr null, ptr %t.17, align 8
+  store ptr poison, ptr %t.17, align 8
   br label %b0.i26.join
 b0.i26.join:
   %v20 = getelementptr inbounds [16 x i8], ptr %v14, i64 1
@@ -202,7 +202,7 @@ b0.i26.join:
   ]
 b0.i30.ctor0:
   %t.18 = getelementptr i8, ptr %v20, i64 8
-  store i64 0, ptr %t.18, align 8
+  store i64 poison, ptr %t.18, align 8
   br label %b0.i30.join
 b0.i30.ctor1:
   %t.19 = getelementptr i8, ptr %v20, i64 8
@@ -220,7 +220,7 @@ b0.i35.ctor0:
   br label %b0.i35.join
 b0.i35.ctor1:
   %t.21 = getelementptr i8, ptr %v23, i64 8
-  store ptr null, ptr %t.21, align 8
+  store ptr poison, ptr %t.21, align 8
   br label %b0.i35.join
 b0.i35.join:
   br label %b1
@@ -244,9 +244,9 @@ b2.i1.ctor1:
   %t.25 = load ptr, ptr %t.26, align 8
   br label %b2.i1.join
 b2.i1.join:
-  %v30.1 = phi i64 [ %t.23, %b2.i1.ctor0 ], [ 0, %b2.i1.ctor1 ]
-  %v30.2 = phi ptr [ null, %b2.i1.ctor0 ], [ %t.25, %b2.i1.ctor1 ]
-  call fastcc void @f.show(i64 noundef %v30.0, i64 noundef %v30.1, ptr noundef %v30.2)
+  %v30.1 = phi i64 [ %t.23, %b2.i1.ctor0 ], [ poison, %b2.i1.ctor1 ]
+  %v30.2 = phi ptr [ poison, %b2.i1.ctor0 ], [ %t.25, %b2.i1.ctor1 ]
+  call fastcc void @f.show(i64 noundef %v30.0, i64 %v30.1, ptr %v30.2)
   %v32 = add nuw i64 %v27, 1
   br label %b1
 b3:
@@ -257,15 +257,15 @@ b3:
   %v37 = getelementptr inbounds [24 x i8], ptr %v35, i64 0
   store i64 0, ptr %v37, align 8
   %t.28 = getelementptr i8, ptr %v37, i64 8
-  store i64 0, ptr %t.28, align 8
+  store i64 poison, ptr %t.28, align 8
   %t.29 = getelementptr i8, ptr %v37, i64 16
-  store ptr null, ptr %t.29, align 8
+  store ptr poison, ptr %t.29, align 8
   %v40 = getelementptr inbounds [24 x i8], ptr %v35, i64 1
   store i64 1, ptr %v40, align 8
   %t.30 = getelementptr i8, ptr %v40, i64 8
   store i64 8, ptr %t.30, align 8
   %t.31 = getelementptr i8, ptr %v40, i64 16
-  store ptr null, ptr %t.31, align 8
+  store ptr poison, ptr %t.31, align 8
   %v44 = getelementptr inbounds [24 x i8], ptr %v35, i64 2
   store i64 2, ptr %v44, align 8
   %t.32 = getelementptr i8, ptr %v44, i64 8
@@ -287,7 +287,7 @@ b5:
   %t.37 = getelementptr i8, ptr %v49, i64 16
   %t.38 = load ptr, ptr %t.37, align 8
   %v50.2 = freeze ptr %t.38
-  call fastcc void @f.show_shape(i64 noundef %v50.0, i64 noundef %v50.1, ptr noundef %v50.2)
+  call fastcc void @f.show_shape(i64 noundef %v50.0, i64 %v50.1, ptr %v50.2)
   %v52 = add nuw i64 %v47, 1
   br label %b4
 b6:

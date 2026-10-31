@@ -78,8 +78,14 @@ pub fn defined(kind: &str) -> &'static str {
     if kind.contains(BYTE) { "" } else { " noundef" }
 }
 
-/// What a slot holds where a constructor does not use it. It is never
-/// `poison`: every parameter and every result of the program is `noundef`.
+/// What a slot holds where a constructor does not use it: nothing. Its bytes
+/// in memory are padding, as those of a member of a C union that is not the
+/// one assigned (`lang.md` 5), so a store of it writes nothing, and a slot
+/// that holds it is never said `noundef` ([`crate::llvm::ty::scalars_defined`]).
+pub const UNUSED: &str = "poison";
+
+/// The zero of an LLVM type: null for an address, as the constructor of a
+/// niche that holds nothing is.
 pub fn zero_of(kind: &str) -> &'static str {
     match kind {
         BIT => "false",
@@ -354,7 +360,7 @@ fn scalars_of_field(ty: Ty, done: &BTreeMap<u32, Slots>) -> Result<Vec<&'static 
 }
 
 /// The operands a `make` comes out as: the tag, then the fields in their slots
-/// and a zero in every slot the constructor leaves alone. `fields` holds the
+/// and [`UNUSED`] in every slot the constructor leaves alone. `fields` holds the
 /// operands of each field, in order.
 pub fn make_operands(
     program: &Program,
@@ -407,10 +413,10 @@ pub fn make_operands(
     }
     let mut out = Vec::with_capacity(slots.slots().len() + 1);
     out.push(slots.tag_value(ctor));
-    for (index, kind) in slots.slots().iter().enumerate() {
+    for index in 0..slots.slots().len() {
         let text = match slots.scalar_in(ctor, index).and_then(|at| scalars.get(at)) {
             Some(found) => found.clone(),
-            None => zero_of(kind).to_string(),
+            None => UNUSED.to_string(),
         };
         out.push(text);
     }
@@ -788,17 +794,17 @@ mod tests {
     }
 
     #[test]
-    fn a_make_puts_its_fields_in_its_slots_and_a_zero_everywhere_else() {
+    fn a_make_puts_its_fields_in_its_slots_and_nothing_everywhere_else() {
         let program = program();
         let some = make_operands(&program, VariantId::new(1), 0, &[vec!["%v0".to_string()]]);
         assert_eq!(some, Ok(vec!["0".to_string(), "%v0".to_string()]));
         let none = make_operands(&program, VariantId::new(1), 1, &[]);
-        assert_eq!(none, Ok(vec!["1".to_string(), "0".to_string()]));
-        // The `ptr` slot of `Either` is null where `a` stands.
+        assert_eq!(none, Ok(vec!["1".to_string(), "poison".to_string()]));
+        // The `ptr` slot of `Either` holds nothing where `a` stands.
         let left = make_operands(&program, VariantId::new(2), 0, &[vec!["7".to_string()]]);
         assert_eq!(
             left,
-            Ok(vec!["0".to_string(), "7".to_string(), "null".to_string()])
+            Ok(vec!["0".to_string(), "7".to_string(), "poison".to_string()])
         );
         // Three constructors: the tag is the number, as it is for two.
         let two = make_operands(

@@ -97,7 +97,7 @@ b2:
 }
 
 ; function show_option
-define internal fastcc void @f.show_option(i64 noundef %v0.0, i64 noundef %v0.1) nounwind {
+define internal fastcc void @f.show_option(i64 noundef %v0.0, i64 %v0.1) nounwind {
 b0:
   switch i64 %v0.0, label %b0.missing [
     i64 0, label %b0.arm0
@@ -162,14 +162,14 @@ b0:
   %t.4 = getelementptr i8, ptr %v5, i64 8
   %t.5 = load i64, ptr %t.4, align 8
   %v8.1 = freeze i64 %t.5
-  call fastcc void @f.show_option(i64 noundef %v8.0, i64 noundef %v8.1)
+  call fastcc void @f.show_option(i64 noundef %v8.0, i64 %v8.1)
   call void @c_option_write(ptr noundef %v5, i64 noundef 1, i64 noundef 0)
   %t.6 = load i64, ptr %v5, align 8
   %v10.0 = freeze i64 %t.6
   %t.7 = getelementptr i8, ptr %v5, i64 8
   %t.8 = load i64, ptr %t.7, align 8
   %v10.1 = freeze i64 %t.8
-  call fastcc void @f.show_option(i64 noundef %v10.0, i64 noundef %v10.1)
+  call fastcc void @f.show_option(i64 noundef %v10.0, i64 %v10.1)
   store i64 0, ptr %v5, align 8
   %t.9 = getelementptr i8, ptr %v5, i64 8
   store i64 7, ptr %t.9, align 8
@@ -181,7 +181,7 @@ b0:
   call fastcc void @f.print_line(i64 noundef %v14)
   store i64 1, ptr %v5, align 8
   %t.12 = getelementptr i8, ptr %v5, i64 8
-  store i64 0, ptr %t.12, align 8
+  store i64 poison, ptr %t.12, align 8
   %t.13 = call i64 @c_option_tag(ptr noundef %v5)
   %v16 = freeze i64 %t.13
   call fastcc void @f.print_line(i64 noundef %v16)

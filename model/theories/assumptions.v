@@ -83,6 +83,12 @@ Print Assumptions record_uninit_mend_whole.
 Print Assumptions variant_cut_mend.
 Print Assumptions variant_mend_whole.
 Print Assumptions variant_uninit_mend_whole.
+Print Assumptions untagged_cut_mend.
+Print Assumptions untagged_mend_whole.
+Print Assumptions untagged_uninit_mend_whole.
+Print Assumptions one_word_cut_mend.
+Print Assumptions one_word_mend_whole.
+Print Assumptions one_word_uninit_mend_whole.
 Print Assumptions shell_split.
 Print Assumptions shell_agree.
 Print Assumptions token_out.
