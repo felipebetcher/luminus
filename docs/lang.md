@@ -10948,7 +10948,10 @@ never sleeps on the word: at each pass it takes a ring that is there,
 `2` with its doorbell, `arm_bell`, and take the mark back when it wakes,
 `disarm_bell`. So a ring from a task of the same loop costs no system call.
 A wait takes a ring that is there by a compare and
-exchange of `1` for `0`, and otherwise sleeps until a ring, which it takes:
+exchange of `1` for `0`; otherwise it loads the word up to 100 times, with
+the processor's spin hint between two loads, `pause` on x86 and `isb` on
+arm64, and takes a ring that comes in that time with no system call; and
+otherwise sleeps until a ring, which it takes:
 two rings with no wait between them are one. So a side that waits on a
 condition looks at it after it is woken, as a channel does (below).
 `wait_bell` and `ring_bell` are externs, written in C.

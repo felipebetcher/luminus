@@ -10,7 +10,10 @@
    where one is there, and before it sleeps in its poller it marks the word
    2 with its doorbell in `waiter`, so that a ring that finds 2 and a
    `waiter` rings the doorbell, and one that finds 2 and no `waiter` wakes
-   the futex. */
+   the futex. A thread that finds no ring spins first, as Rust's futex
+   mutex does: up to 100 loads of the word, with the processor's spin hint
+   between two, and takes a ring that comes in that time with no system
+   call on either side. */
 #include <stdatomic.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -35,6 +38,20 @@ extern int __ulock_wake(uint32_t operation, void *address, uint64_t wake_value);
 #include <unistd.h>
 #endif
 
+/* The hint that the thread spins: `pause` on x86, which lets the other
+   thread of the core run, and `isb` on arm64, which Rust's `spin_loop` uses
+   there since `yield` does nothing on most cores. */
+static void spin_hint(void) {
+#if defined(__aarch64__)
+    __builtin_arm_isb(15);
+#else
+    __builtin_ia32_pause();
+#endif
+}
+
+/* How many loads a thread spins on the word before it sleeps: Rust's. */
+#define SPINS 100
+
 static void sleep_while_two(_Atomic uint32_t *word) {
 #if defined(__APPLE__)
     __ulock_wait(COMPARE_AND_WAIT, (void *)word, 2, 0);
@@ -53,6 +70,15 @@ static void wake_all(_Atomic uint32_t *word) {
 
 void lus_wait_bell(struct bell *ev) {
     uint32_t seen = 1;
+    if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 0, memory_order_acquire, memory_order_acquire)) {
+        return;
+    }
+    /* A load spins where a compare and exchange would take the line of the
+       cache from the thread that rings. */
+    for (int spins = 0; spins < SPINS && atomic_load_explicit(&ev->state, memory_order_relaxed) == 0; spins++) {
+        spin_hint();
+    }
+    seen = 1;
     if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 0, memory_order_acquire, memory_order_acquire)) {
         return;
     }
