@@ -2083,11 +2083,12 @@ T, token: P)`.
   its mails in the record of slots instead, one for each kind its body
   awaits: its frame may have no layout where the step is checked, and a tag
   is read through a shell only where the layout is known (section 2.10).
-  So does a stop where a token is live across the `await`, and every stop
-  of a function with an erased parameter: the mend at the reply builds the
-  constructor of the tokens it is given, each the name the cut gave it, and
-  of the erased fields the shell keeps, which the facts the state keeps of
-  its fields and the equations of its parameters do not name.
+  So does a stop where a token is live across the `await`: the mend at the
+  reply builds the constructor of the tokens it is given, each the name the
+  cut gave it, which the facts the state keeps of its fields do not name.
+  So does a stop in a loop of a function with an erased parameter: the
+  loop's part takes the equations of the parameters to the arguments, which
+  the erased fields of the frame read at the reply do not meet.
   A mail in the record of slots is empty in every part, whatever its stop
   asked, and a loop's part takes it so at each turn, since a stop leaves
   the loop.
