@@ -2721,17 +2721,17 @@ snapshots are not blessed.
 
 ## 77. Fixed: `evented` never woke a descriptor numbered 4,096 or more
 
-Fixed: `watch_on` refuses a descriptor past the table with
-`TooManyOpenFiles`, so the request fails where it would wait, and the
-10,000-connection run of `parked` ends, its reads past 4,095 refused. The
-table is not sized at `open` (a bound there changes the driver contract).
-What it was: The watch table of `evented` is 8,192 words, two for each
-descriptor (`watch_words`), and `set_at` writes nothing past its end. A
-task that waits on a descriptor numbered 4,096 or more is never woken: a
-server with 10,000 connections hangs once its descriptors pass 4,095
-(`bench/async/parked_evented.lus` at 10,000 connections). `ring` has no
-such table and serves 10,000. A table sized at `open`, or a refusal where
-the number is past it, would fix it.
+Fixed: `evented` keeps no table of descriptors. A descriptor's
+registration has the key of the task that waits on it and that task's
+side, and the poller gives the key back with the event. A request takes
+the descriptor's `Open`, so one task waits on a descriptor at a time. The
+poller's externs pass the key already. The 10,000-connection run of `parked` on
+`evented` ends with every read (benchmarks.md, parked). The refusal with
+`TooManyOpenFiles` of the commit before is gone.
+What it was: The watch table of `evented` was 8,192 words, two for each
+descriptor (`watch_words`), and `set_at` wrote nothing past its end. A
+task that waited on a descriptor numbered 4,096 or more was never woken: a
+server with 10,000 connections hung once its descriptors passed 4,095.
 
 ## 78. Open: a mend answers a token of the record by its type alone
 
@@ -2749,3 +2749,17 @@ out again. std leans on the rule as it stands: the mends of `Join` and
 the one the shell names (`now.held`), and `vec`, `arc` and both drivers
 mend after a call gave the token back. A check of the value in core and
 kernel, where the type has more than one value, refuses 14 places of std.
+
+## 79. Open: a stale wake answers a connect or a readiness on `evented`
+
+Not fixed; it was there with the watch table too. A registration keeps the
+key of the last task that waited on the descriptor. Where that task now
+waits on a connect of another descriptor, a change of the first wakes it
+with `writable` in its bits, and the retry of `.Connect` reads
+`pending_error`, which is 0 for a socket still connecting: the connect is
+answered `.Ok` before it is made. A `.Ready` is answered the same way for
+the wrong descriptor. A read, a write and an accept are called again and
+wait again, so they are safe. A fix: a connect that wakes asks the socket
+whether it is connected (`getpeername`, as tokio's `connect` does) and
+waits again where it is not; a readiness counts as a hint, as mio says of
+its events.

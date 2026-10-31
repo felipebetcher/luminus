@@ -605,7 +605,7 @@ The benchmarks, instructions per operation, base → after:
 group, and the task of each reads once into a 32-byte buffer of its own;
 the client opens every connection before it sends a byte, so every task
 waits on its read at once. 4,000 connections on `evented` (its watch table
-holds 4,096 descriptors, defects.md 77) and on `ring`, 10,000 on `ring`.
+then held 4,096 descriptors, defects.md 77) and on `ring`, 10,000 on `ring`.
 Base: `bf74acd0f` with its own compiler and std; after: `37625f1cf`
 merged with the fix of the sum layout. One run each.
 
@@ -627,6 +627,14 @@ merged with the fix of the sum layout. One run each.
   across them.
 - The `ring` row at 4,000 moved by 128 KB in one run; the others match to
   the page.
+
+With no table of descriptors on `evented` (defects.md 77), one run of
+10,000 connections on Linux: peak RSS 3,568 KB, heap 85,333,800 bytes in
+10,009 allocations, every read with its bytes. The heap is the 4,000 run's
+less the 65,536 bytes of the watch table, and 144.25 bytes for each task
+more, as before. System calls under `strace`: 9,938 `epoll_ctl`, 4,968 of
+them the modification that fails on a new descriptor before its add, and
+80 `epoll_pwait2`.
 
 ## Producer-consumer and two long-lived tasks over a channel (Linux)
 

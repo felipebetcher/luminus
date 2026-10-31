@@ -11184,8 +11184,7 @@ yields.
 **No waker.** A request is the registration: the step hands it up, and the
 driver keeps the task by a key it gives the system, `data` of an epoll
 event, `udata` of a kqueue event, `user_data` of an io_uring entry: the
-address of the task's cell, or on `evented` the number of the descriptor,
-whose registration names the tasks parked on it, and on `ring` the task's
+address of the task's cell, or on `evented` and on `ring` the task's
 seat. When the answer comes, the driver loads the code address
 from the header and calls it with the reply. Only the driver wakes its
 tasks. The one wake whose sender does not know the waiter's driver is the
@@ -11771,10 +11770,7 @@ word there. A member that ran on a thread of its own is joined with
 spawned while it runs on one thread, over epoll or kqueue, chosen by `match
 target`, edge-triggered, through `poller.lus`. Its `Loop` holds the
 poller's descriptor, the doorbell of the bells, and the tables of the
-loop, made once by `open`: the seats, and its registrations, indexed by
-descriptor, 4096. A task that would wait on a descriptor numbered 4096 or
-more is answered at once with `TooManyOpenFiles` (`.Failed`), and does not
-wait: the loop never parks a task it could not wake. The seats are five arrays of `tasks` cells (Seats,
+loop, made once by `open`: the seats, and no table of descriptors. The seats are five arrays of `tasks` cells (Seats,
 above), written in order from the first and never wiped: the cells below
 the count of seats used hold seats and the rest are empty, so a run sets up
 nothing it does not use, and empties at its end only the cells it used. A
@@ -11798,12 +11794,18 @@ ends, the tasks still live are stepped to their ends before `block_on`
 returns: a member of a group the root did not join is collected from the
 group by a later root.
 
-The key of a registration is the descriptor's number, so one registration
-serves a reader and a writer at once. A read, a write or an accept is
-called at once; where it would block, the task is parked on the
-descriptor's registration, which is made again at each park, modified
-where it is there and added where it is not, and the call made again when
-it is ready. The
+The key of a registration is the task that waits on the descriptor, `1`
+for the root and the seat and `2` for a spawned task, and its interest is
+the side the task waits on: a request takes the descriptor's `Open`, so
+one task waits on a descriptor at a time. The poller gives the key back
+with the event, so the loop wakes the task with no table, and a descriptor
+of any number is served. A read, a write or an accept is called at once;
+where it would block, the descriptor is registered with the task's key
+and side, modified where it is there and added where it is not, and the
+call made again when it is ready. A registration keeps the key of the last
+task that waited on the descriptor, so a later change of it wakes that
+task: its request is called again, and waits again where it would block.
+The
 language gives a driver no hook at `close_descriptor`, and an `Open`
 carries no identity of the open file, so a number reused after a close
 would otherwise be taken as registered: the cost is one `epoll_ctl` per
