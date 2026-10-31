@@ -83,9 +83,10 @@ read again against its extern and the file is written again with
 | `floats.lus` | 18 | 2 | | 16 | 16 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
 | `system.lus` | 26 | | | 26 | | | 26 |
-| `poller.lus` | 9 | | | 9 | | | 9 |
+| `driver.lus` | 10 | | | 10 | | | 10 |
+| `poller.lus` | 10 | | | 10 | | | 10 |
 | `uring.lus` | 6 | | | 6 | | | 6 |
-| all | 279 | 50 | 1 | 228 | 187 | | 41 |
+| all | 290 | 50 | 1 | 239 | 187 | | 52 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -700,6 +701,18 @@ while a waiter loads `count`, which is why both are in C.
 |---|---|---|---|---|
 | `wait_bell` | call to C | | | none |
 | `ring_bell` | call to C | | | none |
+| `take_ring`, `bell_rang`, `arm_bell`, `disarm_bell` | call to C | | | none |
+| `futex_wait`, `futex_wake`, `ulock_wait`, `ulock_wake` | call to C | | | none |
+
+A loop of one thread parks a task on a bell with the four calls of the
+third row, none of which waits: each reads or swaps the word of the `Bell`
+and, for `arm_bell` and `disarm_bell`, its `waiter`, and touches no other
+cell. `take_ring` gives `Rung` only where it took a ring. The calls of the
+fourth row are the futex of Linux and the ulock of macOS, by which the
+driver's thread sleeps on a word of its own and wakes another: `futex_wait`
+loads the span it is given, and none of the four stores into a cell the
+program holds an access to. They have no lemma for the reason of
+`system.lus`.
 
 ### `poller.lus`
 
@@ -710,14 +723,14 @@ poller. What each owes is what its extern says it does to memory:
 given and stores some events into the first cells of the array it is given
 and none past them, so an array that was full stays full (`still`), since
 every field of an event is a number; `epoll_wait` does the same with no
-changes; `eventfd_read` stores some value into its cell; `epoll_create1`,
+changes, and `epoll_pwait2` too, after it loads the span it is given; `eventfd_read` stores some value into its cell; `epoll_create1`,
 `kqueue`, `close`, `eventfd` and `eventfd_write` touch no cell.
 
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `epoll_create1`, `kqueue`, `poller.close`, `eventfd`, `eventfd_write` | call to C | | | none |
 | `epoll_ctl` | call to C | | | none |
-| `kevent`, `epoll_wait` | call to C | | | none |
+| `kevent`, `epoll_wait`, `epoll_pwait2` | call to C | | | none |
 | `eventfd_read` | call to C | | | none |
 
 ### `uring.lus`
