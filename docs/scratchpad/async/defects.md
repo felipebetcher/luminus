@@ -2557,3 +2557,25 @@ any two proofs of a `Prop` are definitionally equal. Coq has the same for
   that proof-irrelevant equality with an impredicative sort fails to
   normalize. Luminus has no impredicative sort, but its elimination of
   propositions has to be checked against both.
+
+## 68. Open: LUS9003 on a match on an address after a change to locals
+
+Not fixed. Found by the 2.10 work. A `match` on an address right after a
+statement that changed locals stops the checker: `x = cell.m; match
+cell.ref {…}`, or `k: u64 = match at {…}`. Core `usage::unused_on_path`
+finds the token already used. The original compiler fails the same way,
+with an access as with a shell.
+
+## 69. Open: LUS7001 on a match through a shell at a known constructor
+
+Not fixed. A `match` through `Shell(p, .Init(.A(5, 6)))` is accepted by the
+checker and refused by the kernel when its branches hand back a mended
+access. The motive names the scrutinee, and the branch that cannot happen,
+`.B`, gives an access at `.A(5, 6)`. Not checked: an access whose content
+is a constructor. `main` of build `a_family_names_a_field_of_a_variant_in_a_cell`
+is written around it.
+
+## 70. Open: a stale snapshot
+
+`check/fail/a_view_of_a_cell_whose_content_is_gone` quotes lines 46 and 52;
+the file now gives 45 and 50.
