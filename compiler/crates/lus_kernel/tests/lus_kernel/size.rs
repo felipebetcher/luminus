@@ -12,10 +12,11 @@ use lus_core::term::{SortClass, Unfold};
 use lus_decide::omega::{Decision, decide};
 use lus_kernel::arith::problem_of;
 use lus_kernel::eval::eval;
-use lus_kernel::size::{Laid, Layout, closed_laid, laid, no_byte};
+use lus_kernel::size::{Laid, Layout, closed_laid, laid, niche, no_byte};
 use lus_kernel::typing::{Context, Local};
 use lus_kernel::value::Env;
 use lus_kernel::{Kernel, Refusal};
+use num_bigint::BigUint;
 
 /// Whether the closed type `ty` has no byte: its layout is of size 0
 /// (`lang.md` 3.3).
@@ -405,7 +406,13 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
         ("End", vec![]),
         (
             "Tagged",
-            vec![("ctors", me), ("start", nat), ("size", nat), ("align", nat)],
+            vec![
+                ("ctors", me),
+                ("tag", nat),
+                ("start", nat),
+                ("size", nat),
+                ("align", nat),
+            ],
         ),
         (
             "Untagged",
@@ -414,8 +421,16 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
         ("Choice", vec![("record", me), ("rest", me)]),
         ("Last", vec![("record", me)]),
         (
-            "OneWord",
-            vec![("empty", nat), ("full", nat), ("none", me), ("held", me)],
+            "Niche",
+            vec![
+                ("ctors", me),
+                ("held", nat),
+                ("at", nat),
+                ("width", nat),
+                ("low", nat),
+                ("size", nat),
+                ("align", nat),
+            ],
         ),
     ];
     let mut layouts = Vec::new();
@@ -446,8 +461,8 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
                 fx.b.app(function, &[argument])
             };
             match (number, sized) {
-                (0 | 3 | 7 | 8, true) => fx.var(1),
-                (0 | 3 | 7 | 8, false) => fx.var(0),
+                (0 | 3 | 7 | 8 | 11, true) => fx.var(1),
+                (0 | 3 | 7 | 8 | 11, false) => fx.var(0),
                 (1, true) => {
                     let count = fx.var(0);
                     let one = me_call(fx, 1);
@@ -458,10 +473,10 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
                 (2, false) => fx.lit(1),
                 (4 | 5 | 6 | 9 | 10, true) => fx.lit(0),
                 (4 | 5 | 6 | 9 | 10, false) => fx.lit(1),
-                _ => fx.lit(8),
+                _ => unreachable!("`Layout` has twelve constructors"),
             }
         };
-        let counts = [3, 2, 1, 3, 3, 1, 0, 4, 3, 2, 1, 3];
+        let counts = [3, 2, 1, 3, 3, 1, 0, 5, 3, 2, 1, 7];
         let branches: Vec<(CtorId, TermId)> = layouts
             .iter()
             .zip(counts)
@@ -824,19 +839,101 @@ fn a_type_with_no_value_or_not_in_the_program_has_no_byte() {
     assert_eq!(m.laid(line), None);
 }
 
+/// A `* type` of no parameter and no index whose constructors have the
+/// fields `ctors` lists, each a mark and a type: in the program whatever its
+/// fields are.
+fn shown_type(fx: &mut Fx, name: &str, ctors: &[&[(Mark, TermId)]]) -> TypeConId {
+    let ty = fx.b.declare_type_of(name, &[], &[], Some(Class::Many));
+    for (number, fields) in ctors.iter().enumerate() {
+        let binders: Vec<_> = fields
+            .iter()
+            .enumerate()
+            .map(|(at, &(mark, field))| fx.marked(mark, &format!("f{at}"), field))
+            .collect();
+        let _ = fx.b.declare_ctor(ty, &format!("c{number}"), &binders, &[]);
+    }
+    ty
+}
+
+/// A `* type` of `count` constructors, of which the one at `with` has the
+/// fields `fields`, each in the program, and the others none.
+fn many_ctors(m: &mut Machine, name: &str, count: usize, with: usize, fields: &[TermId]) -> TermId {
+    let fields: Vec<(Mark, TermId)> = fields.iter().map(|&ty| (Mark::Many, ty)).collect();
+    let ctors: Vec<&[(Mark, TermId)]> = (0..count)
+        .map(|at| {
+            if at == with {
+                fields.as_slice()
+            } else {
+                &[][..]
+            }
+        })
+        .collect();
+    let ty = shown_type(&mut m.fx, name, &ctors);
+    m.fx.b.type_con(ty)
+}
+
+/// The layout `layout(ty)` computes to, for a closed `ty`.
+fn closed(m: &Machine, ty: TermId) -> Laid {
+    m.closed_under(&[], ty)
+        .unwrap_or_else(|| panic!("the kernel lays out no closed type"))
+}
+
+/// The width of the tag of a layout of the tag shape, and where its records
+/// start.
+fn tag_of(laid: &Laid) -> (u32, u64) {
+    match laid {
+        Laid::Tagged { tag, start, .. } => (*tag, u64::try_from(start).unwrap_or(u64::MAX)),
+        other => panic!("not the tag shape: {other:?}"),
+    }
+}
+
+/// The constructor held by a layout of the niche shape, the offset and the
+/// width of its niche, and the lowest value taken.
+fn niche_of(laid: &Laid) -> (usize, u64, u32, u64) {
+    match laid {
+        Laid::Niche {
+            held,
+            at,
+            width,
+            low,
+            ..
+        } => (
+            *held,
+            u64::try_from(at).unwrap_or(u64::MAX),
+            *width,
+            u64::try_from(low).unwrap_or(u64::MAX),
+        ),
+        other => panic!("not the niche shape: {other:?}"),
+    }
+}
+
+/// The niche of the layout of a closed type: its offset, its width and its
+/// range of valid values.
+fn range_of(m: &Machine, ty: TermId) -> Option<(u64, u32, u64, u64)> {
+    let number = |n: &BigUint| u64::try_from(n).unwrap_or(u64::MAX);
+    niche(&closed(m, ty)).map(|found| {
+        (
+            number(&found.at),
+            found.width,
+            number(&found.lo),
+            number(&found.hi),
+        )
+    })
+}
+
 #[test]
 fn a_type_whose_constructors_have_no_field_in_the_program_is_the_tag_alone() {
-    // One word at offset 0 that holds the number of the constructor
-    // (`lang.md` section 5).
-    // A `* type` of no field: its tag runs. With no class written it is of
-    // class `0`, and has no byte.
+    // The tag alone, at its smallest width and of that alignment (`lang.md`
+    // section 5). A `* type` of no field: its tag runs. With no class
+    // written it is of class `0`, and has no byte.
     let mut m = Machine::new();
     let boolean = m.fx.b.type_con(m.fx.boolean);
-    assert_eq!(m.laid(boolean), Some((8, 8)));
+    assert_eq!(m.laid(boolean), Some((1, 1)));
+    assert_eq!(tag_of(&closed(&m, boolean)), (1, 1));
     let colour = plain_type(&mut m.fx, "Colour", &[&[], &[], &[]]);
     let colour = m.fx.b.type_con(colour);
     assert_eq!(m.laid(colour), Some((0, 1)));
-    // A field that is erased has no representation.
+    // A field that is erased has no representation: `Dec(P)` is one byte.
     let word = m.unsigned(3);
     let ty =
         m.fx.b
@@ -846,16 +943,38 @@ fn a_type_whose_constructors_have_no_field_in_the_program_is_the_tag_alone() {
         let _ = m.fx.b.declare_ctor(ty, name, &[field], &[]);
     }
     let decided = m.fx.b.type_con(ty);
-    assert_eq!(m.laid(decided), Some((8, 8)));
+    assert_eq!(m.laid(decided), Some((1, 1)));
+    // 256 constructors number up to 255, one byte; 257 need two.
+    let full = many_ctors(&mut m, "Full", 256, 0, &[]);
+    assert_eq!(m.laid(full), Some((1, 1)));
+    let over = many_ctors(&mut m, "Over", 257, 0, &[]);
+    assert_eq!(m.laid(over), Some((2, 2)));
+    assert_eq!(tag_of(&closed(&m, over)), (2, 2));
 }
 
 #[test]
-fn a_type_with_a_tag_is_the_tag_then_its_largest_constructor() {
+fn a_tag_is_its_smallest_width_and_the_records_start_after_it_at_their_alignment() {
+    // The tag is the smallest width that holds the number of the last
+    // constructor, and the records start at the first offset after it that
+    // their largest alignment divides; the bytes between are padding
+    // (`lang.md` section 5).
     let mut m = Machine::new();
-    let byte = m.unsigned(0);
-    let half = m.unsigned(2);
-    let word = m.unsigned(3);
-    // The fields start right after the tag where no alignment asks more.
+    let (byte, short, half, word) = (m.unsigned(0), m.unsigned(1), m.unsigned(2), m.unsigned(3));
+    // Three constructors of one `u32` each: a tag of one byte and the
+    // `u32` at 4, 8 bytes.
+    let ty = shown_type(
+        &mut m.fx,
+        "Thirds",
+        &[
+            &[(Mark::Many, half)],
+            &[(Mark::Many, half)],
+            &[(Mark::Many, half)],
+        ],
+    );
+    let thirds = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(thirds), Some((8, 4)));
+    assert_eq!(tag_of(&closed(&m, thirds)), (1, 4));
+    // Records of bytes start right after a tag of one byte.
     let ty = plain_type(
         &mut m.fx,
         "Small",
@@ -866,9 +985,15 @@ fn a_type_with_a_tag_is_the_tag_then_its_largest_constructor() {
         ],
     );
     let small = m.fx.b.type_con(ty);
-    assert_eq!(m.laid(small), Some((16, 8)));
+    assert_eq!(m.laid(small), Some((3, 1)));
+    assert_eq!(tag_of(&closed(&m, small)), (1, 1));
+    // A `u16` moves the records to 2, and the tag stays one byte.
+    let ty = plain_type(&mut m.fx, "Halfword", &[&[], &[(Mark::Many, short)]]);
+    let halfword = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(halfword), Some((4, 2)));
+    assert_eq!(tag_of(&closed(&m, halfword)), (1, 2));
     // Each constructor is a struct of its own: `(u8, u32)` takes 8 bytes and
-    // `(u64, u8)` takes 16, so the type takes 8 + 16.
+    // `(u64, u8)` takes 16, so the type takes 8 + 16, its tag one byte.
     let ty = plain_type(
         &mut m.fx,
         "Mixed",
@@ -879,36 +1004,138 @@ fn a_type_with_a_tag_is_the_tag_then_its_largest_constructor() {
     );
     let mixed = m.fx.b.type_con(ty);
     assert_eq!(m.laid(mixed), Some((24, 8)));
+    assert_eq!(tag_of(&closed(&m, mixed)), (1, 8));
+    // A tag of two bytes is the alignment of the type where the records
+    // ask less, and stays two bytes before a `u32`.
+    let wide = many_ctors(&mut m, "Wide", 257, 3, &[byte]);
+    assert_eq!(m.laid(wide), Some((4, 2)));
+    assert_eq!(tag_of(&closed(&m, wide)), (2, 2));
+    let wider = many_ctors(&mut m, "Wider", 257, 3, &[half]);
+    assert_eq!(m.laid(wider), Some((8, 4)));
+    assert_eq!(tag_of(&closed(&m, wider)), (2, 4));
     // A type with a tag in a record and in an array.
     let pair = m.record("Pair", &[byte, small]);
-    assert_eq!(m.laid(pair), Some((24, 8)));
+    assert_eq!(m.laid(pair), Some((4, 1)));
     let row = m.array(small, 3);
-    assert_eq!(m.laid(row), Some((48, 8)));
+    assert_eq!(m.laid(row), Some((9, 1)));
     // At alignment 1 it keeps its size.
     let packed = m.unaligned(mixed);
     assert_eq!(m.laid(packed), Some((24, 1)));
-    // A function that runs is a code address, one word.
+    // A function that runs is a code address, one word, which holds every
+    // value: a tag, then the word.
     let x = m.fx.many("x", byte);
     let function = m.fx.b.pi(&[x], byte);
     let ty = plain_type(&mut m.fx, "Calls", &[&[], &[(Mark::Many, function)]]);
     let calls = m.fx.b.type_con(ty);
     assert_eq!(m.laid(calls), Some((16, 8)));
+    assert_eq!(tag_of(&closed(&m, calls)), (1, 8));
+}
+
+/// `extern Thread: function (R: Type) -> * Type;`, in the table of section
+/// 5.
+fn thread(m: &mut Machine) -> GlobalId {
+    let sort = m.fx.sort();
+    let r = m.fx.erased("R", sort);
+    let many = m.fx.b.sort_of(SortClass::Many);
+    let ty = m.fx.b.pi(&[r], many);
+    let thread = m.fx.declare("Thread", ty, None, GlobalKind::Extern, true);
+    m.fx.b
+        .signature
+        .builtins_mut()
+        .set(Known::ThreadsThread, Found::Global(thread));
+    thread
 }
 
 #[test]
-fn two_constructors_one_empty_and_one_with_one_address_are_one_word() {
+fn the_niche_of_a_layout_is_the_values_one_of_its_scalars_never_holds() {
+    // `lang.md` section 5, rule by rule.
+    let mut m = Machine::new();
+    let (byte, half, word) = (m.unsigned(0), m.unsigned(2), m.unsigned(3));
+    let top = u64::MAX;
+    // An address of a `Ref` or of a `Thread` is never 0.
+    let at = m.reference(word);
+    assert_eq!(range_of(&m, at), Some((0, 8, 1, top)));
+    let thread = thread(&mut m);
+    let handle = m.fx.call(thread, &[word]);
+    assert_eq!(range_of(&m, handle), Some((0, 8, 1, top)));
+    // An integer, a byte and a code address hold every value.
+    let raw = m.byte();
+    let x = m.fx.many("x", byte);
+    let function = m.fx.b.pi(&[x], byte);
+    for ty in [byte, word, raw, function] {
+        assert_eq!(range_of(&m, ty), None);
+    }
+    // The tag of the tag shape holds no number past the last constructor.
+    let ty = shown_type(&mut m.fx, "Tri", &[&[], &[], &[]]);
+    let tri = m.fx.b.type_con(ty);
+    assert_eq!(range_of(&m, tri), Some((0, 1, 0, 2)));
+    let thirds = many_ctors(&mut m, "Thirds", 3, 1, &[half]);
+    assert_eq!(range_of(&m, thirds), Some((0, 1, 0, 2)));
+    // A record has the niche of its field that leaves the most values out:
+    // the tag of `Tri` leaves out 253, an address 1.
+    let both = m.record("Both", &[at, tri]);
+    assert_eq!(range_of(&m, both), Some((8, 1, 0, 2)));
+    // The first of those that leave as many.
+    let twice = m.record("Twice", &[word, at, at]);
+    assert_eq!(range_of(&m, twice), Some((8, 8, 1, top)));
+    let tris = m.record("Tris", &[tri, byte, tri]);
+    assert_eq!(range_of(&m, tris), Some((0, 1, 0, 2)));
+    // An `Unaligned` keeps the niche of what it holds.
+    let loose = m.unaligned(both);
+    assert_eq!(range_of(&m, loose), Some((8, 1, 0, 2)));
+    // An array has none, even of one element.
+    let one = m.array(at, 1);
+    assert_eq!(range_of(&m, one), None);
+    // A type that needs no tag has none.
+    let picked = pick(&mut m);
+    assert_eq!(range_of(&m, picked), None);
+    // The scalar of the niche shape holds the values it took: `Option` of
+    // `Tri` takes 255, and holds `255 ..= 2`.
+    let ty = shown_type(&mut m.fx, "Maybe", &[&[], &[(Mark::Many, tri)]]);
+    let maybe = m.fx.b.type_con(ty);
+    assert_eq!(range_of(&m, maybe), Some((0, 1, 255, 2)));
+    let found = niche(&closed(&m, maybe)).unwrap_or_else(|| panic!("a niche"));
+    assert_eq!(found.left_out(), BigUint::from(252u32));
+}
+
+/// `Pick = type (k: Nat) { A(x: Ref(u64)): Self(0), B(y: Ref(u64)): Self(1) }`
+/// at `k = 0`: the two result types never unify, so it needs no tag
+/// (`lang.md` 3.3).
+fn pick(m: &mut Machine) -> TermId {
+    let nat = m.fx.nat_ty();
+    let k = m.fx.erased("k", nat);
+    let pick = m.fx.b.declare_type_of("Pick", &[], &[k], Some(Class::Many));
+    for (name, index) in [("A", 0), ("B", 1)] {
+        let word = m.unsigned(3);
+        let at = m.reference(word);
+        let field = m.fx.many("x", at);
+        let index = m.fx.lit(index);
+        let _ = m.fx.b.declare_ctor(pick, name, &[field], &[index]);
+    }
+    let zero = m.fx.lit(0);
+    m.fx.type_app(pick, &[zero])
+}
+
+#[test]
+fn the_niche_shape_puts_the_constructors_with_no_byte_in_a_niche() {
+    // Every constructor but one takes no byte, and the niche of that one
+    // leaves out a value for each of the others: it is the record of that
+    // one alone, and the others are values its niche leaves out, the ones
+    // just below its lowest valid value (`lang.md` section 5).
     let mut m = Machine::new();
     let word = m.unsigned(3);
+    let half = m.unsigned(2);
     let at = m.reference(word);
     // A token of a type with a constructor: one of no constructor would make
     // the constructor that holds it one that is never built.
     let tok = plain_type(&mut m.fx, "Tok", &[&[]]);
     let token = m.fx.b.type_con(tok);
-    // In either order, and with fields that have no representation beside
-    // the address.
+    // In either order: `.None` is 0, below the addresses.
     let ty = plain_type(&mut m.fx, "Maybe", &[&[], &[(Mark::Many, at)]]);
     let maybe = m.fx.b.type_con(ty);
     assert_eq!(m.laid(maybe), Some((8, 8)));
+    assert_eq!(niche_of(&closed(&m, maybe)), (1, 0, 8, 0));
+    // With fields that have no representation beside the address.
     let ty = plain_type(
         &mut m.fx,
         "Owned",
@@ -919,23 +1146,64 @@ fn two_constructors_one_empty_and_one_with_one_address_are_one_word() {
     );
     let owned = m.fx.b.type_con(ty);
     assert_eq!(m.laid(owned), Some((8, 8)));
-    // The one leaf is read through a record.
-    let held = m.record("Held", &[at]);
+    assert_eq!(niche_of(&closed(&m, owned)), (0, 0, 8, 0));
+    // The niche is read through a record, at its offset there: 16 bytes,
+    // where the tag shape takes 24.
+    let held = m.record("Held", &[half, at]);
     let ty = plain_type(&mut m.fx, "Deep", &[&[], &[(Mark::Many, held)]]);
     let deep = m.fx.b.type_con(ty);
-    assert_eq!(m.laid(deep), Some((8, 8)));
-    // Every other type has a tag: a leaf that is no address, two leaves,
-    // an address in each constructor, three constructors.
-    let ty = plain_type(&mut m.fx, "Number", &[&[], &[(Mark::Many, word)]]);
-    let number = m.fx.b.type_con(ty);
-    assert_eq!(m.laid(number), Some((16, 8)));
+    assert_eq!(m.laid(deep), Some((16, 8)));
+    assert_eq!(niche_of(&closed(&m, deep)), (1, 8, 8, 0));
+    // Two addresses: the first, which leaves out as many as the second.
     let ty = plain_type(
         &mut m.fx,
         "Two",
         &[&[], &[(Mark::Many, at), (Mark::Many, at)]],
     );
     let two = m.fx.b.type_con(ty);
-    assert_eq!(m.laid(two), Some((24, 8)));
+    assert_eq!(m.laid(two), Some((16, 8)));
+    assert_eq!(niche_of(&closed(&m, two)), (1, 0, 8, 0));
+    // At alignment 1 the record keeps its niche: 8 bytes against 9.
+    let loose = m.unaligned(at);
+    let ty = plain_type(&mut m.fx, "Loose", &[&[(Mark::Many, loose)], &[]]);
+    let loose = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(loose), Some((8, 1)));
+    assert_eq!(niche_of(&closed(&m, loose)), (0, 0, 8, 0));
+    // The tag of a type in the record leaves out more: two constructors
+    // take 254 and 255 of the tag of `Tri`, the first the lower.
+    let ty = shown_type(&mut m.fx, "Tri", &[&[], &[], &[]]);
+    let tri = m.fx.b.type_con(ty);
+    let ty = plain_type(
+        &mut m.fx,
+        "Both",
+        &[&[], &[(Mark::Many, at), (Mark::Many, tri)], &[]],
+    );
+    let both = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(both), Some((16, 8)));
+    assert_eq!(niche_of(&closed(&m, both)), (1, 8, 1, 254));
+    // A constructor with no byte keeps its alignment: the type has it.
+    let empty = m.array(word, 0);
+    let ty = plain_type(
+        &mut m.fx,
+        "Aligned",
+        &[&[(Mark::Many, empty)], &[(Mark::Many, tri)]],
+    );
+    let aligned = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(aligned), Some((8, 8)));
+    assert_eq!(niche_of(&closed(&m, aligned)), (1, 0, 1, 255));
+}
+
+#[test]
+fn the_niche_shape_does_not_apply_where_it_leaves_too_few_values_or_two_take_bytes() {
+    let mut m = Machine::new();
+    let word = m.unsigned(3);
+    let at = m.reference(word);
+    // A leaf that holds every value.
+    let ty = plain_type(&mut m.fx, "Number", &[&[], &[(Mark::Many, word)]]);
+    let number = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(number), Some((16, 8)));
+    assert_eq!(tag_of(&closed(&m, number)), (1, 8));
+    // Two constructors with bytes.
     let ty = plain_type(
         &mut m.fx,
         "Either",
@@ -943,12 +1211,192 @@ fn two_constructors_one_empty_and_one_with_one_address_are_one_word() {
     );
     let either = m.fx.b.type_con(ty);
     assert_eq!(m.laid(either), Some((16, 8)));
+    assert_eq!(tag_of(&closed(&m, either)), (1, 8));
+    // Two others, where an address leaves one value out.
     let ty = plain_type(&mut m.fx, "Three", &[&[], &[(Mark::Many, at)], &[]]);
     let three = m.fx.b.type_con(ty);
     assert_eq!(m.laid(three), Some((16, 8)));
+    assert_eq!(tag_of(&closed(&m, three)), (1, 8));
+    // An `Option` of an `Option` of an address: the inner took the one
+    // value the address left out.
+    let ty = plain_type(&mut m.fx, "Maybe", &[&[], &[(Mark::Many, at)]]);
+    let maybe = m.fx.b.type_con(ty);
     let ty = plain_type(&mut m.fx, "Nested", &[&[], &[(Mark::Many, maybe)]]);
     let nested = m.fx.b.type_con(ty);
     assert_eq!(m.laid(nested), Some((16, 8)));
+    assert_eq!(tag_of(&closed(&m, nested)), (1, 8));
+    // An array of one address has no niche.
+    let one = m.array(at, 1);
+    let ty = plain_type(&mut m.fx, "Row", &[&[], &[(Mark::Many, one)]]);
+    let row = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(row), Some((16, 8)));
+    assert_eq!(tag_of(&closed(&m, row)), (1, 8));
+    // Nor has a type that needs no tag, though each of its records has.
+    let picked = pick(&mut m);
+    let ty = plain_type(&mut m.fx, "Picked", &[&[], &[(Mark::Many, picked)]]);
+    let picked = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(picked), Some((16, 8)));
+    assert_eq!(tag_of(&closed(&m, picked)), (1, 8));
+}
+
+#[test]
+fn a_sum_of_sums_takes_its_values_from_the_tag_of_the_innermost() {
+    // `lang.md` section 5: with `Error` of 20 constructors and
+    // `Other(number: i32)`, a tag of one byte and the `i32` at 4, `Stopped =
+    // Failed(error: Error) | Cancelled | TimedOut` puts `.Cancelled` and
+    // `.TimedOut` at 254 and 255 of the tag of `Error`, and `Result(Unit,
+    // Stopped)` puts `.Ok` at 253: each is 8 bytes.
+    let mut m = Machine::new();
+    let int = m.int(1, 2);
+    let error = many_ctors(&mut m, "Error", 21, 20, &[int]);
+    assert_eq!(m.laid(error), Some((8, 4)));
+    assert_eq!(tag_of(&closed(&m, error)), (1, 4));
+    let ty = plain_type(&mut m.fx, "Stopped", &[&[(Mark::Many, error)], &[], &[]]);
+    let stopped = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(stopped), Some((8, 4)));
+    assert_eq!(niche_of(&closed(&m, stopped)), (0, 0, 1, 254));
+    assert_eq!(range_of(&m, stopped), Some((0, 1, 254, 20)));
+    let unit = plain_type(&mut m.fx, "Unit", &[&[]]);
+    let unit = m.fx.b.type_con(unit);
+    let ty = plain_type(
+        &mut m.fx,
+        "Outcome",
+        &[&[(Mark::Many, unit)], &[(Mark::Many, stopped)]],
+    );
+    let outcome = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(outcome), Some((8, 4)));
+    assert_eq!(niche_of(&closed(&m, outcome)), (1, 0, 1, 253));
+    assert_eq!(range_of(&m, outcome), Some((0, 1, 253, 20)));
+}
+
+#[test]
+fn the_niche_shape_is_smaller_than_the_tag_shape_wherever_it_applies() {
+    // The smaller shape is taken, and the tag shape where the two are of one
+    // size (`lang.md` section 5). Where the niche shape applies the tag
+    // shape is never as small: its records start at a multiple of their
+    // alignment past 0, and the niche shape is the record held, rounded up
+    // to that alignment. So each type here, of a niche, takes the niche
+    // shape, and is smaller than its tag shape by at least its alignment.
+    let mut m = Machine::new();
+    let (byte, word) = (m.unsigned(0), m.unsigned(3));
+    let at = m.reference(word);
+    let ty = shown_type(&mut m.fx, "Tri", &[&[], &[], &[]]);
+    let tri = m.fx.b.type_con(ty);
+    let empty = m.array(word, 0);
+    for (name, held, others) in [
+        ("Bare", vec![tri], vec![]),
+        ("Padded", vec![tri, byte], vec![]),
+        ("Spread", vec![tri], vec![empty]),
+        ("Late", vec![byte, byte, tri], vec![empty]),
+        ("Address", vec![at, tri, byte], vec![]),
+    ] {
+        let held: Vec<(Mark, TermId)> = held.iter().map(|&ty| (Mark::Many, ty)).collect();
+        let others: Vec<(Mark, TermId)> = others.iter().map(|&ty| (Mark::Many, ty)).collect();
+        let ty = plain_type(&mut m.fx, name, &[&others, &held]);
+        let ty = m.fx.b.type_con(ty);
+        let laid = closed(&m, ty);
+        let Laid::Niche { ctors, .. } = &laid else {
+            panic!("{name} is not of the niche shape: {laid:?}");
+        };
+        let (size, align) = numbers(&laid);
+        let largest = ctors.iter().map(|record| numbers(record).0).max();
+        assert_eq!(
+            largest.map(|largest| largest.div_ceil(align) * align),
+            Some(size)
+        );
+        // The tag shape of the same records: a tag of 1 byte, the records at
+        // the first multiple of `align` after it.
+        let tagged = (align + size).div_ceil(align) * align;
+        assert!(size < tagged, "{name}");
+    }
+}
+
+#[test]
+fn layout_writes_the_tag_shape_and_the_niche_shape_with_their_numbers() {
+    // `layout(T)` is a value of `Layout` of the prelude (`lang.md` 2.10):
+    // `.Tagged(ctors, tag, start, size, align)` and `.Niche(ctors, held, at,
+    // width, low, size, align)`.
+    let mut m = Machine::new();
+    let half = m.unsigned(2);
+    let word = m.unsigned(3);
+    let known = *m.fx.b.signature.builtins();
+    let missing = "the fixture declares `Layout`";
+    let [
+        scalar,
+        _,
+        _,
+        record,
+        field,
+        _,
+        end,
+        tagged,
+        _,
+        choice,
+        last,
+        niched,
+    ] = known.ctors(Known::LAYOUTS).map(|ctor| ctor.expect(missing));
+    let kinds = known.ctors(Known::SCALARS).map(|ctor| ctor.expect(missing));
+    let no = known.ctor(Known::PreludeBoolCtorNo).expect(missing);
+    let layout = known.global(Known::PreludeLayoutOf).expect(missing);
+    let fx = &mut m.fx;
+    // `.Record(.Field(0, leaf, .End), size, align)`.
+    let one_field = |fx: &mut Fx, leaf: TermId, size: u64| {
+        let (zero, size) = (fx.lit(0), fx.lit(size));
+        let end = fx.ctor(end);
+        let chain = fx.ctor_app(field, &[zero, leaf, end]);
+        fx.ctor_app(record, &[chain, size, size])
+    };
+    let numbers =
+        |fx: &mut Fx, list: &[u64]| -> Vec<TermId> { list.iter().map(|&n| fx.lit(n)).collect() };
+    // Three constructors of one `u32`: `.Tagged(.., 1, 4, 8, 4)`.
+    let unsigned = fx.ctor(no);
+    let number = fx.ctor_app(kinds[0], &[unsigned]);
+    let four = numbers(fx, &[4, 4]);
+    let leaf = fx.ctor_app(scalar, &[number, four[0], four[1]]);
+    let each = one_field(fx, leaf, 4);
+    let tail = fx.ctor_app(last, &[each]);
+    let tail = fx.ctor_app(choice, &[each, tail]);
+    let chain = fx.ctor_app(choice, &[each, tail]);
+    let args = [vec![chain], numbers(fx, &[1, 4, 8, 4])].concat();
+    let expected = fx.ctor_app(tagged, &args);
+    let ty = shown_type(
+        fx,
+        "Thirds",
+        &[
+            &[(Mark::Many, half)],
+            &[(Mark::Many, half)],
+            &[(Mark::Many, half)],
+        ],
+    );
+    let thirds = fx.b.type_con(ty);
+    let computed = fx.call(layout, &[thirds]);
+    assert!(converts(&mut m, &[], computed, expected));
+    // A tag widened to where the records start is another layout.
+    let args = [vec![chain], numbers(&mut m.fx, &[4, 4, 8, 4])].concat();
+    let wrong = m.fx.ctor_app(tagged, &args);
+    assert!(!converts(&mut m, &[], computed, wrong));
+    // `Option(Ref(u64))`: `.Niche(.., 1, 0, 8, 0, 8, 8)`.
+    let fx = &mut m.fx;
+    let address = fx.ctor(kinds[2]);
+    let eight = numbers(fx, &[8, 8]);
+    let leaf = fx.ctor_app(scalar, &[address, eight[0], eight[1]]);
+    let some = one_field(fx, leaf, 8);
+    let end_chain = fx.ctor(end);
+    let none_numbers = numbers(fx, &[0, 1]);
+    let none = fx.ctor_app(record, &[end_chain, none_numbers[0], none_numbers[1]]);
+    let tail = fx.ctor_app(last, &[some]);
+    let chain = fx.ctor_app(choice, &[none, tail]);
+    let args = [vec![chain], numbers(fx, &[1, 0, 8, 0, 8, 8])].concat();
+    let expected = fx.ctor_app(niched, &args);
+    let at = m.reference(word);
+    let ty = plain_type(&mut m.fx, "Maybe", &[&[], &[(Mark::Many, at)]]);
+    let maybe = m.fx.b.type_con(ty);
+    let computed = m.fx.call(layout, &[maybe]);
+    assert!(converts(&mut m, &[], computed, expected));
+    // And `size` and `align` read the two numbers at its end.
+    let measured = m.fx.call(m.size, &[maybe]);
+    let eight = m.fx.lit(8);
+    assert!(converts(&mut m, &[], measured, eight));
 }
 
 #[test]
@@ -1292,7 +1740,8 @@ fn option(m: &mut Machine) -> TypeConId {
 #[test]
 fn an_option_of_an_address_is_one_word_whatever_it_points_to() {
     // Under `T: * Type`, `Option(Ref(T))`: the result types of `None` and
-    // `Some` are the same, and the field is an address whatever `T` is.
+    // `Some` are the same, and the field is an address whatever `T` is. It
+    // is of the niche shape, `.None` the zero (`lang.md` section 5).
     let mut m = Machine::new();
     let option = option(&mut m);
     let many = m.fx.b.sort_of(SortClass::Many);
@@ -1301,7 +1750,10 @@ fn an_option_of_an_address_is_one_word_whatever_it_points_to() {
     let at = m.reference(t);
     let maybe = m.fx.type_app(option, &[at]);
     let found = m.closed_under(&scope, maybe);
-    assert!(matches!(found, Some(Laid::OneWord { .. })), "{found:?}");
+    assert!(
+        matches!(found, Some(Laid::Niche { held: 1, .. })),
+        "{found:?}"
+    );
     assert_eq!(found.as_ref().map(numbers), Some((8, 8)));
     assert_eq!(m.laid_under(&scope, maybe), Some((8, 8)));
     // And `size(Option(Ref(T)))` is `8` in conversion.

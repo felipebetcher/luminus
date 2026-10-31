@@ -915,9 +915,8 @@ impl<'a> Walk<'a> {
     }
 
     /// Lays out one variant (`lang.md` 5): with no tag, the largest payload
-    /// at offset 0; with a tag, the smaller of the tag shape and the niche
-    /// shape, the tag shape where they are of one size or the niche shape
-    /// does not apply.
+    /// at offset 0; with a tag, the niche shape where it applies, which is
+    /// always the smaller, and the tag shape everywhere else.
     fn lay_out_variant(&mut self, index: usize) -> Result<(), LayoutError> {
         let id = variant_id(index);
         let def = self
@@ -946,10 +945,10 @@ impl<'a> Walk<'a> {
                 untagged: true,
             }
         } else {
-            let tagged = self.tag_shape(def, ctors.clone(), payload_size, payload_align)?;
+            // The niche shape is the smaller wherever it applies.
             match self.niche_shape(def, &ctors, payload_align)? {
-                Some(niche) if niche.size < tagged.size => niche,
-                _ => tagged,
+                Some(niche) => niche,
+                None => self.tag_shape(def, ctors, payload_size, payload_align)?,
             }
         };
         match self.variants.get_mut(index) {

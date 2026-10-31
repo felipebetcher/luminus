@@ -276,21 +276,142 @@ pub enum Laid {
     /// A record: each field in the order it is declared, at its offset with
     /// its layout, or `None` where it has no bytes.
     Record(Vec<Option<(BigUint, Laid)>>, Layout),
-    /// A tag word at offset 0, then each constructor as a record that starts
-    /// at the offset given.
-    Tagged(Vec<Laid>, BigUint, Layout),
+    /// The tag shape (`lang.md` section 5): the number of the constructor
+    /// in the `tag` bytes at offset 0, and the record of each constructor,
+    /// in the order they are declared, at `start`.
+    Tagged {
+        ctors: Vec<Laid>,
+        tag: u32,
+        start: BigUint,
+        numbers: Layout,
+    },
     /// Each constructor as a record at offset 0.
     Untagged(Vec<Laid>, Layout),
-    /// One word: the address that the record `held` of the constructor
-    /// `full` holds, and zero for the constructor `empty`, whose record
-    /// `none` takes no byte but may keep a field held at `0` or `tracked`
-    /// (`lang.md` 3.5).
-    OneWord {
-        empty: usize,
-        full: usize,
-        none: Box<Laid>,
-        held: Box<Laid>,
+    /// The niche shape (`lang.md` section 5): the record of each
+    /// constructor, in the order they are declared, at offset 0. The
+    /// constructor at `held` is its record. The `j`-th other is the number
+    /// `low + j` in the `width` bytes at `at`, and takes no byte else.
+    Niche {
+        ctors: Vec<Laid>,
+        held: usize,
+        at: BigUint,
+        width: u32,
+        low: BigUint,
+        numbers: Layout,
     },
+}
+
+/// The niche of a layout (`lang.md` section 5): the scalar of `width` bytes
+/// at offset `at`, and the range `lo ..= hi` of its valid values, which may
+/// wrap past `2^(8 width) - 1` to 0. Every other value is left out.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Niche {
+    /// The offset of the scalar in the layout.
+    pub at: BigUint,
+    /// The bytes of the scalar.
+    pub width: u32,
+    /// The lowest valid value, where the range starts.
+    pub lo: BigUint,
+    /// The highest valid value, where the range ends.
+    pub hi: BigUint,
+}
+
+impl Niche {
+    /// `2^(8 width)`, the count of the values of the scalar.
+    fn values(&self) -> BigUint {
+        BigUint::from(1u32) << (8 * self.width)
+    }
+
+    /// How many values it leaves out: those of the scalar less the valid
+    /// ones, counted from `lo` up to `hi`, past the top and from 0 where
+    /// the range wraps.
+    pub fn left_out(&self) -> BigUint {
+        let all = self.values();
+        let valid = (&self.hi + &all - &self.lo) % &all + 1u32;
+        all - valid
+    }
+
+    /// The first of `count` values just below `lo`, counting down and
+    /// wrapping: the values taken are it and the `count - 1` above it, and
+    /// the scalar then holds it up to `hi` (`lang.md` section 5).
+    fn low(&self, count: &BigUint) -> BigUint {
+        let all = self.values();
+        (&self.lo + &all - count % &all) % &all
+    }
+}
+
+/// The niche of the layout `laid` (`lang.md` section 5). An address of a
+/// `Ref` or of a `Thread` is never 0. The tag of the tag shape holds no
+/// number past the last constructor. The scalar of the niche shape holds the
+/// values it took and those it held. A record has the niche of its field
+/// that leaves the most values out, the first of those that leave as many,
+/// and an `Unaligned` that of what it holds. An integer, a byte, a code
+/// address, an array and a type that needs no tag have none.
+///
+/// # Cost
+///
+/// A walk down the fields of records, through `Unaligned` and into the
+/// record `held` of the niche shape, once each, with one comparison of
+/// numbers for each field that has a niche: linear in the fields of the
+/// records nested in it.
+///
+/// # Mirrors
+///
+/// `lus_core::layout::Laid::free`, the niche of a layout (`lang.md` section
+/// 5).
+///
+/// # Called by
+///
+/// [`niche_shape`], and itself.
+pub fn niche(laid: &Laid) -> Option<Niche> {
+    match laid {
+        Laid::Scalar(Scalar::Address | Scalar::Handle, numbers) => {
+            let width = u32::try_from(&numbers.size).ok()?;
+            let top = (BigUint::from(1u32) << (8 * width)) - 1u32;
+            Some(Niche {
+                at: BigUint::ZERO,
+                width,
+                lo: BigUint::from(1u32),
+                hi: top,
+            })
+        }
+        Laid::Scalar(..) | Laid::Array(..) | Laid::Untagged(..) => None,
+        Laid::Unaligned(inner) => niche(inner),
+        Laid::Record(fields, _) => {
+            let mut best: Option<Niche> = None;
+            for (offset, field) in fields.iter().flatten() {
+                let Some(mut found) = niche(field) else {
+                    continue;
+                };
+                found.at += offset;
+                if best
+                    .as_ref()
+                    .is_none_or(|best| found.left_out() > best.left_out())
+                {
+                    best = Some(found);
+                }
+            }
+            best
+        }
+        Laid::Tagged { ctors, tag, .. } => Some(Niche {
+            at: BigUint::ZERO,
+            width: *tag,
+            lo: BigUint::ZERO,
+            hi: BigUint::from(ctors.len().checked_sub(1)?),
+        }),
+        Laid::Niche {
+            ctors,
+            held,
+            at,
+            low,
+            ..
+        } => {
+            let mut found = niche(ctors.get(*held)?)?;
+            found.at = at.clone();
+            found.lo = low.clone();
+            Some(found)
+        }
+    }
 }
 
 impl Laid {
@@ -316,8 +437,9 @@ impl Laid {
         match self {
             Laid::Scalar(_, numbers)
             | Laid::Record(_, numbers)
-            | Laid::Tagged(_, _, numbers)
-            | Laid::Untagged(_, numbers) => numbers.clone(),
+            | Laid::Tagged { numbers, .. }
+            | Laid::Untagged(_, numbers)
+            | Laid::Niche { numbers, .. } => numbers.clone(),
             Laid::Array(element, count) => {
                 let one = element.numbers();
                 Layout {
@@ -329,7 +451,6 @@ impl Laid {
                 size: inner.numbers().size,
                 align: BigUint::from(1u32),
             },
-            Laid::OneWord { .. } => Layout::of(WORD, WORD),
         }
     }
 
@@ -587,7 +708,11 @@ pub(crate) fn rep_value<S: Terms>(
     };
     match &laid {
         Laid::Record(..) => Ok(record(Some(&laid))),
-        Laid::Tagged(records, ..) | Laid::Untagged(records, ..) => {
+        // The tag shape, the niche shape and a type that needs no tag are
+        // seen alike (`lang.md` 2.10).
+        Laid::Tagged { ctors: records, .. }
+        | Laid::Niche { ctors: records, .. }
+        | Laid::Untagged(records, ..) => {
             let Some(mut chosen) = record(records.get(at)) else {
                 return Ok(None);
             };
@@ -606,13 +731,6 @@ pub(crate) fn rep_value<S: Terms>(
                 chosen = rep.ctor(side, [types, vec![chosen]].concat());
             }
             Ok(Some(chosen))
-        }
-        Laid::OneWord { full, held, .. } => {
-            let of = rep.of(&writer.write(held));
-            if at != *full {
-                return Ok(Some(rep.ctor(rep.options[0], vec![of])));
-            }
-            Ok(record(Some(held)).map(|record| rep.ctor(rep.options[1], vec![of, record])))
         }
         _ => Ok(None),
     }
@@ -754,23 +872,18 @@ struct Reps {
     rep_type: GlobalId,
     cells: GlobalId,
     unit: CtorId,
-    options: [CtorId; 2],
     results: [CtorId; 2],
 }
 
 impl Reps {
     fn new<S: Terms>(kernel: &Kernel<'_, S>) -> Option<Reps> {
         let builtins = kernel.signature.builtins();
-        let ([none, some], [ok, error]) = (
-            builtins.ctors(Known::OPTIONS),
-            builtins.ctors(Known::RESULTS),
-        );
+        let [ok, error] = builtins.ctors(Known::RESULTS);
         Some(Reps {
             rep: builtins.global(Known::PreludeRep)?,
             rep_type: builtins.global(Known::PreludeRepOf)?,
             cells: builtins.global(Known::PreludeRepCells)?,
             unit: builtins.ctor(Known::PreludeUnitCtorUnit)?,
-            options: [none?, some?],
             results: [ok?, error?],
         })
     }
@@ -1190,18 +1303,6 @@ fn holds_nothing<S: Terms>(kernel: &mut Kernel<'_, S>, types: &[Value]) -> Resul
     Ok(false)
 }
 
-/// What a constructor holds in the program, as far as the one-word shape
-/// asks (`lang.md` section 5).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Held {
-    /// No field in the program that has a size.
-    Nothing,
-    /// One leaf, a `Ref`.
-    Address,
-    /// Anything else.
-    More,
-}
-
 /// What a type of several constructors asks of its parameters, where the
 /// answer is the same whatever the variables they name (`lang.md` 2.10).
 struct Decided {
@@ -1466,14 +1567,12 @@ fn arguments(spine: &[Elim]) -> Option<Vec<Value>> {
 
 /// The layout of a type of several constructors at the parameters `params`
 /// (`lang.md` 3.3, section 5), where [`decided`] says its tag and the
-/// constructors that are built whatever the variables. One whose
+/// constructors that are built whatever the variables. Where one constructor
+/// only is built, the type is that one alone, a record. One whose
 /// constructors' result types do not unify needs no tag: each constructor is
-/// a record at offset 0. Of the others, a type of two constructors, one with
-/// no leaf in the program and one whose one leaf is an address, of a `Ref`
-/// or of a `Thread`, is one word. Every other one has a tag: one word at
-/// offset 0, then the fields of each constructor as a record of its own,
-/// every one starting at the first offset after the tag that the largest
-/// alignment among them divides.
+/// a record at offset 0. Every other one takes the smaller of the tag shape
+/// ([`tag_shape`]) and the niche shape ([`niche_shape`]): the tag shape where
+/// the two are of one size, or where the niche shape does not apply.
 fn several<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1509,25 +1608,6 @@ fn several<S: Terms>(
     if let [only] = alone.as_slice() {
         return Ok(Some(only.clone()));
     }
-    if needs_tag {
-        let held: Vec<Held> = records.iter().map(Laid::held).collect();
-        let word = match held.as_slice() {
-            [Held::Nothing, Held::Address] => Some((0, 1)),
-            [Held::Address, Held::Nothing] => Some((1, 0)),
-            _ => None,
-        };
-        if let Some((empty, full)) = word {
-            let (Some(none), Some(held)) = (records.get(empty), records.get(full)) else {
-                return Ok(None);
-            };
-            return Ok(Some(Laid::OneWord {
-                empty,
-                full,
-                none: Box::new(none.clone()),
-                held: Box::new(held.clone()),
-            }));
-        }
-    }
     let mut among = BigUint::from(1u32);
     let mut largest = BigUint::ZERO;
     for record in &records {
@@ -1539,39 +1619,109 @@ fn several<S: Terms>(
         let size = rounded_up(&largest, &among);
         return Ok(Some(Laid::Untagged(records, Layout { size, align: among })));
     }
-    let word_size = BigUint::from(WORD);
-    let start = rounded_up(&word_size, &among);
-    let align = among.max(word_size);
-    let size = rounded_up(&(&start + largest), &align);
-    Ok(Some(Laid::Tagged(records, start, Layout { size, align })))
+    // No tag of 8 bytes holds the number of the last constructor: no
+    // declaration has that many.
+    let Some((tag, start, tagged)) = tag_shape(records.len(), &among, &largest) else {
+        return Ok(None);
+    };
+    if let Some((held, niche, low, numbers)) = niche_shape(&records, &among)
+        && numbers.size < tagged.size
+    {
+        return Ok(Some(Laid::Niche {
+            ctors: records,
+            held,
+            at: niche.at,
+            width: niche.width,
+            low,
+            numbers,
+        }));
+    }
+    Ok(Some(Laid::Tagged {
+        ctors: records,
+        tag,
+        start,
+        numbers: tagged,
+    }))
 }
 
-impl Laid {
-    /// What it holds in the program, as far as the one-word shape asks: its
-    /// leaves are the scalars it is made of, and a layout of no byte has
-    /// none.
-    fn held(&self) -> Held {
-        if self.numbers().size == BigUint::ZERO {
-            return Held::Nothing;
-        }
-        match self {
-            Laid::Scalar(Scalar::Address | Scalar::Handle, _) => Held::Address,
-            Laid::Array(element, count) if *count == BigUint::from(1u32) => element.held(),
-            Laid::Unaligned(inner) => inner.held(),
-            Laid::Record(fields, _) => {
-                let mut found = Held::Nothing;
-                for (_, laid) in fields.iter().flatten() {
-                    found = match (found, laid.held()) {
-                        (found, Held::Nothing) => found,
-                        (Held::Nothing, here) => here,
-                        _ => return Held::More,
-                    };
-                }
-                found
-            }
-            _ => Held::More,
-        }
+/// The widths a tag may have, in bytes, the smallest first.
+const TAG_WIDTHS: [u32; 4] = [1, 2, 4, 8];
+
+/// The tag shape of a type of `count` constructors whose records have the
+/// largest alignment `among` and the largest size `largest` (`lang.md`
+/// section 5): the width of its tag, the offset where every record starts,
+/// and its size and alignment. `None` where no tag of 8 bytes holds the
+/// number of the last constructor.
+///
+/// The tag is the smallest width that holds the number of the last
+/// constructor, and the records start at the first offset after it that
+/// `among` divides; the bytes between are padding. Where no record has a
+/// field in the program, each is of no byte at alignment 1: the records
+/// start right after the tag, and the type is the tag alone.
+///
+/// # Cost
+///
+/// A few operations on numbers: constant time.
+///
+/// # Called by
+///
+/// [`several`].
+fn tag_shape(count: usize, among: &BigUint, largest: &BigUint) -> Option<(u32, BigUint, Layout)> {
+    let last = BigUint::from(count.checked_sub(1)?);
+    let tag = TAG_WIDTHS
+        .into_iter()
+        .find(|&width| last < (BigUint::from(1u32) << (8 * width)))?;
+    let start = rounded_up(&BigUint::from(tag), among);
+    let align = among.clone().max(BigUint::from(tag));
+    let size = rounded_up(&(&start + largest), &align);
+    Some((tag, start, Layout { size, align }))
+}
+
+/// The niche shape of a type whose constructors have the records `records`,
+/// of the largest alignment `among`, where it applies (`lang.md` section 5):
+/// every record but one, `held`, takes no byte, and the niche of `held`
+/// leaves out at least as many values as there are other constructors. It
+/// gives the place of `held`, its niche, the lowest value taken, and the size
+/// and the alignment of the type: the size of `held` rounded up to `among`.
+/// `None` where it does not apply.
+///
+/// The values taken are the ones just below the lowest valid value of the
+/// niche, counting down and wrapping, and the `j`-th other constructor in the
+/// declaration is the lowest of them plus `j`.
+///
+/// # Cost
+///
+/// One [`Laid::numbers`] of each record and one [`niche`] of `held`:
+/// linear in the records and in the fields nested in `held`.
+///
+/// # Called by
+///
+/// [`several`].
+fn niche_shape(records: &[Laid], among: &BigUint) -> Option<(usize, Niche, BigUint, Layout)> {
+    let mut with_bytes = records
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| record.numbers().size != BigUint::ZERO);
+    let (held, record) = with_bytes.next()?;
+    if with_bytes.next().is_some() {
+        return None;
     }
+    let niche = niche(record)?;
+    let others = BigUint::from(records.len().checked_sub(1)?);
+    if niche.left_out() < others {
+        return None;
+    }
+    let low = niche.low(&others);
+    let size = rounded_up(&record.numbers().size, among);
+    Some((
+        held,
+        niche,
+        low,
+        Layout {
+            size,
+            align: among.clone(),
+        },
+    ))
 }
 
 /// `n` times the layout of `T`, with the alignment of `T`.
@@ -1755,31 +1905,44 @@ impl Writer {
                 let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
                 self.ctor(self.layouts[3], vec![chain, size, align])
             }
-            Laid::Tagged(ctors, start, numbers) => {
+            Laid::Tagged {
+                ctors,
+                tag,
+                start,
+                numbers,
+            } => {
                 let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
+                let tag = self.number(&BigUint::from(*tag));
                 self.ctor(
                     self.layouts[7],
-                    vec![self.choices(ctors), self.number(start), size, align],
+                    vec![self.choices(ctors), tag, self.number(start), size, align],
                 )
             }
             Laid::Untagged(ctors, numbers) => {
                 let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
                 self.ctor(self.layouts[8], vec![self.choices(ctors), size, align])
             }
-            Laid::OneWord {
-                empty,
-                full,
-                none,
+            Laid::Niche {
+                ctors,
                 held,
+                at,
+                width,
+                low,
+                numbers,
             } => {
-                let place = |n: usize| self.number(&BigUint::from(n));
+                let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
+                let held = self.number(&BigUint::from(*held));
+                let width = self.number(&BigUint::from(*width));
                 self.ctor(
                     self.layouts[11],
                     vec![
-                        place(*empty),
-                        place(*full),
-                        self.write(none),
-                        self.write(held),
+                        self.choices(ctors),
+                        held,
+                        self.number(at),
+                        width,
+                        self.number(low),
+                        size,
+                        align,
                     ],
                 )
             }

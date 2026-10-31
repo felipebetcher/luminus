@@ -1808,9 +1808,8 @@ pub fn built_alone(
 
 /// A type of several constructors whose fields are laid out as `records`
 /// (`lang.md` 3.3, section 5). One that needs no tag has each at offset 0.
-/// One that needs a tag takes the smaller of the tag shape and the niche
-/// shape, the tag shape where they are of one size or the niche shape does
-/// not apply.
+/// One that needs a tag takes the niche shape where it applies, which is
+/// always the smaller, and the tag shape everywhere else.
 ///
 /// # Mirrors
 ///
@@ -1831,11 +1830,10 @@ fn several(records: Vec<Laid>, tagged: bool) -> Laid {
         let size = round_up(&largest, &among);
         return Laid::Untagged(records, size, among);
     }
-    let niche = niche_shape(&records, &among);
-    let tagged = tag_shape(records, &among, &largest);
-    match niche {
-        Some(niche) if niche.size() < tagged.size() => niche,
-        _ => tagged,
+    // The niche shape is the smaller wherever it applies.
+    match niche_shape(&records, &among) {
+        Some(niche) => niche,
+        None => tag_shape(records, &among, &largest),
     }
 }
 

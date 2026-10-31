@@ -11583,9 +11583,9 @@ definition and every tracked function. After that:
   `Result(u64, Exited)` is one `u64`, and `Result((host: Host(_)), Exited)` has
   no byte. A value of another constructor is unreachable code, and so is
   the branch of a `match` that takes it;
-- a type that needs a tag (section 3.3) has one of two shapes, the tag
-  shape and the niche shape, and takes the smaller; the tag shape where the
-  two are of one size, or where the niche shape does not apply;
+- a type that needs a tag (section 3.3) has one of two shapes: the niche
+  shape where it applies, which is always the smaller, and the tag shape
+  everywhere else;
 - the tag shape has its tag at offset 0: the number of the constructor, its
   place in the declaration counted from 0, as an unsigned integer. The
   fields in the program of each constructor are laid out as a struct of
@@ -11623,9 +11623,10 @@ definition and every tracked function. After that:
   record at offset 0: its alignment is the largest among the records, and
   its size that of `held` rounded up to it. Each other
   constructor is a value its niche leaves out, written in the scalar of the
-  niche, and nothing else: the values taken are the ones just below `lo`,
-  counting down and wrapping, and the `j`-th other constructor in the
-  declaration, from 0, is `low + j`, where `low` is the lowest value taken.
+  niche, and nothing else: with `k` other constructors, the values taken are
+  the `k` just below `lo`, counting down and wrapping, and the `j`-th other
+  constructor in the declaration, from 0, is `low + j` below `2^(8 width)`,
+  where `low` is `lo - k` below `2^(8 width)`.
   Any value that is not taken is `held`. The scalar then holds `low ..= hi`,
   which is its niche for a type that holds this one. `Option(Ref(T))` and
   `Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at)))` are
