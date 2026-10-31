@@ -50,7 +50,7 @@ variant Result_Error_i32_i64 { Ok; Error(Woken); }
 variant Result_ptr_ptr_code_ptr { Ok(ptr); Error(tuple_1); }
 variant Probed { Ended; Running; }
 variant Met_i64 { Waiting; Over; Other(i64); }
-variant Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr { Ended; WaitRead(ptr); WaitWrite(ptr); WaitAccept(ptr); WaitConnect(ptr); WaitReady(ptr); WaitNotify(ptr); WaitSleep(ptr); WaitYield(ptr); WaitSpawn(ptr); WaitJoin(ptr); WaitCancel(ptr); WaitJoinNext(ptr); WaitCancelAll(ptr); WaitRoom(ptr); }
+variant Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr { Ended(i64); WaitRead(ptr); WaitWrite(ptr); WaitAccept(ptr); WaitConnect(ptr); WaitReady(ptr); WaitNotify(ptr); WaitSleep(ptr); WaitYield(ptr); WaitSpawn(ptr); WaitJoin(ptr); WaitCancel(ptr); WaitJoinNext(ptr); WaitCancelAll(ptr); WaitRoom(ptr); }
 variant Woken_1 { First; Again; }
 variant Result_i64 { Ok(i64); Error; }
 variant Waiting_i64 { Spins(i64); Sleeps; }
@@ -83,7 +83,7 @@ layout Channel = struct { i64, Bell, Bell, Queue }
 layout produce_x23_Children = struct { NotifyMail_ptr_i64_Shielded_Result_Stopped_Error_i32, YieldMail_i64_Shielded_Result_Stopped_Error_i32 }
 layout Frame_2 = struct { produce_x23_Frame_ptr_ptr_i64_i64_ptr_i64_i64_i64_ptr_i64_i64_ptr_i64_i64, produce_x23_Children }
 layout TaskCell_1 = struct { Header, i64, Frame_2 }
-layout GroupHead = struct { i64, i64, i64, i32, i32 }
+layout GroupHead = struct { i64, i32, i32, i32, i32 }
 layout __ = struct { i8, i8, i16, i32, i64 }
 layout Woken = struct { Error_i32, i64 }
 layout Job = struct { ptr, code, ptr }
@@ -2682,7 +2682,7 @@ b0(v0: ptr, v1: Spawning, v2: ptr):
     return
 }
 
-function std_ddriver_dstep__task_d100(v0: ptr nonnull, v1: Woken_1) -> (Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) {
+function std_ddriver_dstep__task_d100(v0: ptr nonnull, v1: Woken_1) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) {
 b0(v0: ptr, v1: Woken_1):
     switch v1 { First => b1, Again => b2 }
 b1():
@@ -3174,18 +3174,19 @@ b3(v7: OpKind, v8: ptr):
     jump b1(v9)
 }
 
-function std_ddriver_dstepped__from_d124(v0: ptr nonnull, v1: Wake) -> (Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) {
+function std_ddriver_dstepped__from_d124(v0: ptr nonnull, v1: Wake) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) {
 b0(v0: ptr, v1: Wake):
     v2 = fieldaddr v0, TaskCell_1, 2
     v3 = fieldaddr v0, TaskCell_1, 1
     v4 = call std_ddriver_dstep__machine_d129(v2, v3, v1)
     switch v4 { Done => b1, Wait => b2 }
 b1():
-    v7 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.Ended()
-    return v7
-b2(v5: OpKind, v6: ptr):
-    v8 = call std_ddriver_dstepped__at_d130(v5, v6)
+    v7 = const 0
+    v8 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.Ended(v7)
     return v8
+b2(v5: OpKind, v6: ptr):
+    v9 = call std_ddriver_dstepped__at_d130(v5, v6)
+    return v9
 }
 
 function std_dchannel_dtry__recv_d125(v0: ptr nonnull, v1: Waiting_i64) -> (Received_i64) {
@@ -3306,50 +3307,50 @@ b0(v0: ptr, v1: ptr, v2: Wake):
     return v3
 }
 
-function std_ddriver_dstepped__at_d130(v0: OpKind, v1: ptr nonnull) -> (Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) total {
+function std_ddriver_dstepped__at_d130(v0: OpKind, v1: ptr nonnull) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) total {
 b0(v0: OpKind, v1: ptr):
     switch v0 { Read => b1, Write => b2, Accept => b3, Connect => b4, Ready => b5, Notify => b6, Sleep => b7, Yield => b8, Spawn => b9, Join => b10, Cancel => b11, JoinNext => b12, CancelAll => b13, Room => b14 }
 b1():
-    v2 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitRead(v1)
+    v2 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitRead(v1)
     return v2
 b2():
-    v3 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitWrite(v1)
+    v3 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitWrite(v1)
     return v3
 b3():
-    v4 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitAccept(v1)
+    v4 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitAccept(v1)
     return v4
 b4():
-    v5 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitConnect(v1)
+    v5 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitConnect(v1)
     return v5
 b5():
-    v6 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitReady(v1)
+    v6 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitReady(v1)
     return v6
 b6():
-    v7 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitNotify(v1)
+    v7 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitNotify(v1)
     return v7
 b7():
-    v8 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitSleep(v1)
+    v8 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitSleep(v1)
     return v8
 b8():
-    v9 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitYield(v1)
+    v9 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitYield(v1)
     return v9
 b9():
-    v10 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitSpawn(v1)
+    v10 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitSpawn(v1)
     return v10
 b10():
-    v11 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitJoin(v1)
+    v11 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitJoin(v1)
     return v11
 b11():
-    v12 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitCancel(v1)
+    v12 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitCancel(v1)
     return v12
 b12():
-    v13 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitJoinNext(v1)
+    v13 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitJoinNext(v1)
     return v13
 b13():
-    v14 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitCancelAll(v1)
+    v14 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitCancelAll(v1)
     return v14
 b14():
-    v15 = make Stepped_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitRoom(v1)
+    v15 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.WaitRoom(v1)
     return v15
 }
 
