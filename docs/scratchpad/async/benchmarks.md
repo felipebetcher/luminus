@@ -575,3 +575,79 @@ Findings:
   ring only after a batch, is the fix; tokio's multi-thread runtime shows the
   same count.
 - `inline`'s peak is the ring of a million cells, 8 MB.
+
+## Groups of any size, and every task alive (Linux)
+
+Branch `feat/wide-groups`, on the cloud machine (x86_64 Linux, 4 cores). A
+group's masks are ⌈n/64⌉ words in its cell, the size `n` the program's.
+Instructions are callgrind's, user space, glibc on its vector loops, minus
+the empty program, once each (deterministic). Peak is the median of three
+runs of GNU time's maximum resident set. Allocations from
+`count_alloc.so`. An op is a task of `many` (1,000,000) or a node or leaf of
+`skynet` (1,100,000). C over uring is not measured: liburing is not on the
+machine. Rust is the release build of `bench/async/rust`.
+
+Every task alive:
+
+| variant | ins/op | peak KB | allocs/op | bytes/op |
+|---|--:|--:|--:|--:|
+| many_all lus_all_evented | 1,201 | 267,196 | 0 | 280.9 |
+| many_all lus_all_ring | 1,323 | 275,112 | 0 | 289.2 |
+| many_all c_all_machine | 429 | 48,340 | 1.000 | 32.0 |
+| many_all c_all_evented | 433 | 48,340 | 1.000 | 32.0 |
+| many_all rs_all_futures | 2,376 | 322,336 | 4.000 | 322.3 |
+| many_all rs_all_tokio_ct | 2,603 | 393,564 | 1.000 | 280.8 |
+| skynet lus_full_evented | 1,148 | 146,624 | 0.091 | 438.2 |
+| skynet lus_full_ring | 1,308 | 148,268 | 0.091 | 453.4 |
+| skynet c_full_machine | 418 | 70,868 | 1.010 | 56.6 |
+| skynet c_full_evented | 422 | 70,868 | 1.010 | 56.6 |
+| skynet rs_full_futures | 2,347 | 615,712 | 4.040 | 554.9 |
+| skynet rs_full_tokio_ct | 2,539 | 427,456 | 1.010 | 273.9 |
+
+- `many_all`: a million tasks in one group of a million seats. A task costs
+  what it costs with 64 alive (1,188 on `evented`): a look and a place
+  each read the word they reach first, and `low` and the rotating start
+  keep them there.
+- `skynet_full` in Luminus is skynet's own tree with every task alive: the
+  root places all 100,000 nodes in one group before it joins any, each node
+  its ten leaves, 1,100,001 tasks. C's and Rust's are a tree of fan-out 10
+  and depth 6 (1,111,111 tasks). A Luminus tree of that depth does not
+  check: a machine four levels of groups deep is "too deep for the checker"
+  (LUS9002), on the library before this change as after.
+- Bytes per op count the seat tables of the loop (2^20 seats, 2^21 for
+  `skynet_full`) and the group's cell spread over the operations; both are
+  one allocation, mapped as the seats are used.
+
+Peak memory against the tasks alive, a million tasks spawned and joined
+in a group of `n` seats, at most `n` alive (`many` on `evented`):
+
+| alive at once | peak KB | per live task over 64 alive |
+|--:|--:|--:|
+| 64 | 1,524 | |
+| 1,000 | 1,780 | 274 B |
+| 10,000 | 4,028 | 252 B |
+| 100,000 | 27,964 | 264 B |
+| 1,000,000 | 267,196 | 266 B |
+
+The pages follow the live count, not the seats reserved: the loop
+reserves 2^20 seats in every row. A live task is about 265 bytes, a seat of
+the loop's tables (176) and the rest its seat in the group, against
+47 for C (one `malloc` a task) and 280 to 390 for tokio.
+
+The cost at 64 seats or fewer (one word), before (the library at
+`perf/evented-in-place`) → after:
+
+| program | before | after |
+|---|--:|--:|
+| many, evented | 1,084 | 1,188 (+9.6%) |
+| many, ring | 1,233 | 1,313 (+6.5%) |
+| skynet, evented | 1,094 | 1,214 (+11.0%) |
+| skynet, ring | 1,269 | 1,389 (+9.5%) |
+
+Peak and allocations are unchanged. Before, `next` and the look of
+`join_next` were inlined into the program's loop; now they are calls of
+their own, about 70 instructions each per member answered: a look starts
+from the word of `start` and goes round the words, and an answer reads its
+word of `ended` through the index of the word. Taking the number of words
+from the cell's type, a constant (`words_of`), and not from `count` let
+the loops fold for one word and took 25 to 40 instructions off.
