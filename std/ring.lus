@@ -101,12 +101,6 @@ Tried = type (kind: OpKind, box: Ref(MailOf(kind)), asked: OpOf(kind), bound: dr
     Waiting(now: 0 OpOf(kind), laid: LaidOf(kind, asked, now), access: Access(box, AskedOf(kind, now, bound))),
 };
 
-// The access to a mail, named again at its content where a read of the
-// fields of its operation cut it, so that the request is found whole.
-held_mail = tracked function (T: Type, at: Ref(T), content: 0 Content(T), access: Access(at, content)) -> (access: Access(at, content)) {
-    (access)
-};
-
 // An operation of a kind with one value and no field is that value.
 sole_sleep = function (op: driver.SleepOp) -> Eq(op, .Sleep) {
     match op {
@@ -299,8 +293,7 @@ try_now = function (
                             (tried)
                         }
                     };
-                    (access = whole) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                    (tried = .Waiting(now = asked, laid = .Asked(op = asked), access = whole))
+                    (tried = .Waiting(now = asked, laid = .Asked(op = asked)))
                 }
             }
         }
@@ -318,8 +311,7 @@ try_now = function (
                             (tried)
                         }
                     };
-                    (access = whole) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                    (tried = .Waiting(now = asked, laid = .Refl, access = whole))
+                    (tried = .Waiting(now = asked, laid = .Refl))
                 }
             }
         }
@@ -353,8 +345,7 @@ try_now = function (
                             (tried)
                         }
                     };
-                    (access = whole) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                    (tried = .Waiting(now = asked, laid = .Refl, access = whole))
+                    (tried = .Waiting(now = asked, laid = .Refl))
                 }
             }
         }
@@ -392,8 +383,7 @@ try_now = function (
                             (tried)
                         }
                     };
-                    (access = whole) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                    (tried = .Waiting(now = asked, laid = .Refl, access = whole))
+                    (tried = .Waiting(now = asked, laid = .Refl))
                 }
             }
         }
@@ -410,8 +400,7 @@ try_now = function (
                             (tried)
                         }
                     };
-                    (access = whole) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                    (tried = .Waiting(now = asked, laid = .Refl, access = whole))
+                    (tried = .Waiting(now = asked, laid = .Refl))
                 }
             }
         }
@@ -440,8 +429,7 @@ try_now = function (
                             (tried)
                         }
                         .No {
-                            (access = whole) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                            (tried = .Waiting(now = asked, laid = .Refl, access = whole))
+                            (tried = .Waiting(now = asked, laid = .Refl))
                         }
                     }
                 }
@@ -458,8 +446,7 @@ try_now = function (
                     (tried)
                 }
             };
-            (access = whole) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-            (tried = .Waiting(now = asked, laid = .Refl, access = whole))
+            (tried = .Waiting(now = asked, laid = .Refl))
         }
         // A yield is answered before it gets here (`begin`, `settle`); one
         // that did would wait for the next pass of the loop.
@@ -474,8 +461,7 @@ try_now = function (
                     (tried)
                 }
             };
-            (access = whole) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-            (tried = .Waiting(now = asked, laid = .Refl, access = whole))
+            (tried = .Waiting(now = asked, laid = .Refl))
         }
         .Spawn { (tried = .Waiting(now = asked, laid = .Refl)) }
         .Join {
@@ -508,16 +494,14 @@ try_now = function (
                                             (tried)
                                         }
                                         .Error {
-                                            (access = whole) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                                            (tried = .Waiting(now = asked, laid = .Refl, access = whole))
+                                            (tried = .Waiting(now = asked, laid = .Refl))
                                         }
                                     }
                                 }
                             }
                         }
                         .None {
-                            (access = whole) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                            (tried = .Waiting(now = asked, laid = .Refl, access = whole))
+                            (tried = .Waiting(now = asked, laid = .Refl))
                         }
                     }
                 }
@@ -538,8 +522,7 @@ try_now = function (
                             (tried)
                         }
                     };
-                    (access = whole) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                    (tried = .Waiting(now = asked, laid = .Refl, access = whole))
+                    (tried = .Waiting(now = asked, laid = .Refl))
                 }
             }
         }
@@ -576,8 +559,7 @@ retry = function (
             .Refl = laid;
             match clock < box.bound.until {
                 .Yes {
-                    (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                    (tried = .Waiting(now = now, laid = laid, access = whole))
+                    (tried = .Waiting(now = now, laid = laid))
                 }
                 .No {
                     memory.forget(at = box.op.ref);
@@ -609,8 +591,7 @@ retry = function (
                             (tried)
                         }
                         .No {
-                            (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            (tried = .Waiting(now = now, laid = laid, access = whole))
+                            (tried = .Waiting(now = now, laid = laid))
                         }
                     }
                 }
@@ -626,8 +607,7 @@ retry = function (
                     (result = found, held = back) = join_once(place, expected = mine, mine, other = 0, here = here, was_open = two_up(mine, low));
                     match found {
                         .None {
-                            (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            (tried = .Waiting(now = now, laid = laid, access = whole))
+                            (tried = .Waiting(now = now, laid = laid))
                         }
                         .Some(value = joined) {
                             match joined {
@@ -648,8 +628,7 @@ retry = function (
                                             (tried)
                                         }
                                         .Error {
-                                            (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                                            (tried = .Waiting(now = now, laid = laid, access = whole))
+                                            (tried = .Waiting(now = now, laid = laid))
                                         }
                                     }
                                 }
@@ -802,8 +781,7 @@ give_up = function (
                     .Refl = laid;
                     .Ok(value = reason) = gave_up(shielded = limit.shielded, until = limit.until, why) else {
                         .Error {
-                            (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            (tried = .Waiting(now = now, laid = laid, access = whole))
+                            (tried = .Waiting(now = now, laid = laid))
                         }
                     };
                     place = box.op.place;
@@ -985,8 +963,7 @@ complete = function (
                             (tried)
                         }
                     };
-                    (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                    (tried = .Waiting(now = now, laid = laid, access = whole))
+                    (tried = .Waiting(now = now, laid = laid))
                 }
             }
         }
@@ -2171,32 +2148,28 @@ submit_parked = function (
             until = box.bound.until;
             entry = uring.read_entry(descriptor = descriptor_number(file = box.op.file), buffer = address(at = box.op.buffer), size = box.op.size, key = who);
             (queue = after, result = sent) = uring.submit(ring, queue = counts, entry);
-            (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-            (tried, flight) = sent_or_given_up(kind, box, sent, mine, asked = asked, now = now, bound = bound, laid = laid, access = whole, low = low);
+            (tried, flight) = sent_or_given_up(kind, box, sent, mine, asked = asked, now = now, bound = bound, laid = laid, low = low);
             (counts = after, tried, until, group = 0, flight)
         }
         .Write {
             until = box.bound.until;
             entry = uring.write_entry(descriptor = descriptor_number(file = box.op.file), buffer = address(at = box.op.buffer), count = box.op.count, key = who);
             (queue = after, result = sent) = uring.submit(ring, queue = counts, entry);
-            (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-            (tried, flight) = sent_or_given_up(kind, box, sent, mine, asked = asked, now = now, bound = bound, laid = laid, access = whole, low = low);
+            (tried, flight) = sent_or_given_up(kind, box, sent, mine, asked = asked, now = now, bound = bound, laid = laid, low = low);
             (counts = after, tried, until, group = 0, flight)
         }
         .Accept {
             until = box.bound.until;
             entry = uring.poll_entry(descriptor = descriptor_number(file = box.op.file), events = uring.poll_in, key = who);
             (queue = after, result = sent) = uring.submit(ring, queue = counts, entry);
-            (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-            (tried, flight) = sent_or_given_up(kind, box, sent, mine, asked = asked, now = now, bound = bound, laid = laid, access = whole, low = low);
+            (tried, flight) = sent_or_given_up(kind, box, sent, mine, asked = asked, now = now, bound = bound, laid = laid, low = low);
             (counts = after, tried, until, group = 0, flight)
         }
         .Connect {
             until = box.bound.until;
             entry = uring.poll_entry(descriptor = descriptor_number(file = box.op.file), events = uring.poll_out, key = who);
             (queue = after, result = sent) = uring.submit(ring, queue = counts, entry);
-            (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-            (tried, flight) = sent_or_given_up(kind, box, sent, mine, asked = asked, now = now, bound = bound, laid = laid, access = whole, low = low);
+            (tried, flight) = sent_or_given_up(kind, box, sent, mine, asked = asked, now = now, bound = bound, laid = laid, low = low);
             (counts = after, tried, until, group = 0, flight)
         }
         .Ready {
@@ -2208,8 +2181,7 @@ submit_parked = function (
             };
             entry = uring.poll_entry(descriptor = descriptor_number(file = box.op.file), events, key = who);
             (queue = after, result = sent) = uring.submit(ring, queue = counts, entry);
-            (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-            (tried, flight) = sent_or_given_up(kind, box, sent, mine, asked = asked, now = now, bound = bound, laid = laid, access = whole, low = low);
+            (tried, flight) = sent_or_given_up(kind, box, sent, mine, asked = asked, now = now, bound = bound, laid = laid, low = low);
             (counts = after, tried, until, group = 0, flight)
         }
         .Sleep { (counts, tried = .Waiting(laid = laid), until = box.bound.until, group = 0, flight = 0) }
@@ -2430,8 +2402,7 @@ perform = function (
                     // wait does, until a task of the loop ends (lang.md 4.11).
                     .Yes(proof = real) = j < no_seat else {
                         .No {
-                            (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            .Ok(value = (counts, tasks = took, tried = .Waiting(now = now, laid = laid, access = whole)))
+                            .Ok(value = (counts, tasks = took, tried = .Waiting(now = now, laid = laid)))
                         }
                     };
                     // A spawn is answered once: its fields go to the seat and
@@ -2548,8 +2519,7 @@ perform = function (
                             .Ok(value = (counts, tasks = counted, tried = answered))
                         }
                         .No {
-                            (access = whole) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            .Ok(value = (counts, tasks = counted, tried = .Waiting(now = now, laid = laid, access = whole)))
+                            .Ok(value = (counts, tasks = counted, tried = .Waiting(now = now, laid = laid)))
                         }
                     }
                 }

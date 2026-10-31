@@ -115,12 +115,6 @@ Tried = type (kind: OpKind, box: Ref(MailOf(kind)), asked: OpOf(kind), bound: dr
     Waiting(now: 0 OpOf(kind), laid: LaidOf(kind, asked, now), access: Access(box, AskedOf(kind, now, bound))),
 };
 
-// The access to a mail, named again at its content where a read of the
-// fields of its operation cut it, so that the request is found whole.
-held_mail = tracked function (T: Type, at: Ref(T), content: 0 Content(T), access: Access(at, content)) -> (access: Access(at, content)) {
-    (access)
-};
-
 // An operation of a kind with one value and no field is that value.
 sole_sleep = function (op: driver.SleepOp) -> Eq(op, .Sleep) {
     match op {
@@ -376,8 +370,7 @@ try_now = function (
                     // the call left in it.
                     again: driver.ReadOp = .Read(file, buffer, size, waits = waits, free = free, n = n, access = got, whole = sized, full = kept);
                     mut box.op = again;
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, again, bound));
-                    (tried = .Waiting(now = again, laid = .Read(file = file, waits = waits, free = free, n = n, buffer = buffer, size = size, whole = sized, full = filled, access = got, still = kept), access = lies))
+                    (tried = .Waiting(now = again, laid = .Read(file = file, waits = waits, free = free, n = n, buffer = buffer, size = size, whole = sized, full = filled, access = got, still = kept)))
                 }
             }
         }
@@ -417,8 +410,7 @@ try_now = function (
                             (tried = replied(box, reply = .Write(result = .Error(reason = .Failed(error = reason))), kind = .Write, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                         }
                     };
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
+                    (tried = .Waiting(now = asked, laid = .Refl))
                 }
             }
         }
@@ -448,8 +440,7 @@ try_now = function (
                             (tried = replied(box, reply = .Accept(result = .Error(reason = .Failed(error = reason))), kind = .Accept, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                         }
                     };
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
+                    (tried = .Waiting(now = asked, laid = .Refl))
                 }
             }
         }
@@ -483,8 +474,7 @@ try_now = function (
                             (tried = replied(box, reply = .Connect(result = .Ok(value = .Unit)), kind = .Connect, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                         }
                     };
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
+                    (tried = .Waiting(now = asked, laid = .Refl))
                 }
             }
         }
@@ -499,8 +489,7 @@ try_now = function (
                             (tried = replied(box, reply = .Ready(result = .Error(reason = .Cancelled)), kind = .Ready, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                         }
                     };
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
+                    (tried = .Waiting(now = asked, laid = .Refl))
                 }
             }
         }
@@ -526,8 +515,7 @@ try_now = function (
                             (tried = replied(box, reply = .Notify(result = .Ok(value = rang)), kind = .Notify, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                         }
                         .No {
-                            (access = lies) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                            (tried = .Waiting(now = asked, laid = .Refl, access = lies))
+                            (tried = .Waiting(now = asked, laid = .Refl))
                         }
                     }
                 }
@@ -584,16 +572,14 @@ try_now = function (
                                             (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                                         }
                                         .Error {
-                                            (access = lies) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                                            (tried = .Waiting(now = asked, laid = .Refl, access = lies))
+                                            (tried = .Waiting(now = asked, laid = .Refl))
                                         }
                                     }
                                 }
                             }
                         }
                         .None {
-                            (access = lies) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                            (tried = .Waiting(now = asked, laid = .Refl, access = lies))
+                            (tried = .Waiting(now = asked, laid = .Refl))
                         }
                     }
                 }
@@ -612,8 +598,7 @@ try_now = function (
                             (tried = replied(box, reply = .JoinNext(result = .Error(reason = .Cancelled)), kind = .JoinNext, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                         }
                     };
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, asked, bound));
-                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
+                    (tried = .Waiting(now = asked, laid = .Refl))
                 }
             }
         }
@@ -675,8 +660,7 @@ retry = function (
                     };
                     again: driver.ReadOp = .Read(file, buffer, size, waits = waits, free = free, n = n, access = got, whole = sized, full = kept);
                     mut box.op = again;
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, again, bound));
-                    (tried = .Waiting(now = again, laid = .Read(file = file, waits = waits, given = given, free = free, n = n, buffer = buffer, before = first, lent = earlier, size = size, whole = sized, full = first_full, access = got, still = kept), access = lies))
+                    (tried = .Waiting(now = again, laid = .Read(file = file, waits = waits, given = given, free = free, n = n, buffer = buffer, before = first, lent = earlier, size = size, whole = sized, full = first_full, access = got, still = kept)))
                 }
             }
         }
@@ -707,8 +691,7 @@ retry = function (
                             (tried = replied(box, reply = .Write(result = .Error(reason = .Failed(error = reason))), kind = .Write, asked = asked, now = now, bound = bound, laid = laid).tried)
                         }
                     };
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                    (tried = .Waiting(now = now, laid = laid, access = lies))
+                    (tried = .Waiting(now = now, laid = laid))
                 }
             }
         }
@@ -731,8 +714,7 @@ retry = function (
                             (tried = replied(box, reply = .Accept(result = .Error(reason = .Failed(error = reason))), kind = .Accept, asked = asked, now = now, bound = bound, laid = laid).tried)
                         }
                     };
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                    (tried = .Waiting(now = now, laid = laid, access = lies))
+                    (tried = .Waiting(now = now, laid = laid))
                 }
             }
         }
@@ -741,8 +723,7 @@ retry = function (
                 .Connect {
                     .No = bits & poller.writable == 0 else {
                         .Yes {
-                            (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                            (tried = .Waiting(now = now, laid = laid))
                         }
                     };
                     file = box.op.file;
@@ -768,8 +749,7 @@ retry = function (
                     wanted = mask_of(interest = box.op.interest);
                     match bits & wanted == 0 {
                         .Yes {
-                            (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                            (tried = .Waiting(now = now, laid = laid))
                         }
                         .No {
                             memory.forget(at = box.op.file.ref);
@@ -812,8 +792,7 @@ retry = function (
                             (tried = replied(box, reply = .Notify(result = .Ok(value = rang)), kind = .Notify, asked = asked, now = now, bound = bound, laid = laid).tried)
                         }
                         .No {
-                            (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                            (tried = .Waiting(now = now, laid = laid))
                         }
                     }
                 }
@@ -827,8 +806,7 @@ retry = function (
                     (result = found, held = back) = join_once(place, expected = mine, mine, other = 0, here = here, was_open = two_up(mine, low));
                     match found {
                         .None {
-                            (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                            (tried = .Waiting(now = now, laid = laid))
                         }
                         .Some(value = joined) {
                             match joined {
@@ -847,8 +825,7 @@ retry = function (
                                             (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, now = now, bound = bound, laid = laid).tried)
                                         }
                                         .Error {
-                                            (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                                            (tried = .Waiting(now = now, laid = laid))
                                         }
                                     }
                                 }
@@ -992,8 +969,7 @@ give_up = function (
                 .Join(Done = Done, head = head, here = here) {
                     .Ok(value = reason) = gave_up(shielded = bound.shielded, until = bound.until, why) else {
                         .Error {
-                            (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                            (tried = .Waiting(now = now, laid = laid))
                         }
                     };
                     place = box.op.place;
@@ -2428,13 +2404,11 @@ arm_parked = function (
                     (tasks = set, result = armed) = watch_on(held, tasks, file = box.op.file, who, side = read_side, waits = waits);
                     .Ok = armed else {
                         .Error(reason) {
-                            (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, access = lies, low = low);
+                            (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
                             (tasks = set, tried, until = never, group = 0)
                         }
                     };
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                    (tasks = set, tried = .Waiting(now = now, laid = laid, access = lies), until = bound.until, group = on_poller)
+                    (tasks = set, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_poller)
                 }
             }
         }
@@ -2444,13 +2418,11 @@ arm_parked = function (
                     (tasks = set, result = armed) = watch_on(held, tasks, file = box.op.file, who, side = write_side, waits = waits);
                     .Ok = armed else {
                         .Error(reason) {
-                            (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, access = lies, low = low);
+                            (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
                             (tasks = set, tried, until = never, group = 0)
                         }
                     };
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                    (tasks = set, tried = .Waiting(now = now, laid = laid, access = lies), until = bound.until, group = on_poller)
+                    (tasks = set, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_poller)
                 }
             }
         }
@@ -2458,25 +2430,21 @@ arm_parked = function (
             (tasks = set, result = armed) = watch_on(held, tasks, file = box.op.file, who, side = read_side, waits = .NonBlocking);
             .Ok = armed else {
                 .Error(reason) {
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                    (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, access = lies, low = low);
+                    (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
                     (tasks = set, tried, until = never, group = 0)
                 }
             };
-            (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-            (tasks = set, tried = .Waiting(now = now, laid = laid, access = lies), until = bound.until, group = on_poller)
+            (tasks = set, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_poller)
         }
         .Connect {
             (tasks = set, result = armed) = watch_on(held, tasks, file = box.op.file, who, side = write_side, waits = .NonBlocking);
             .Ok = armed else {
                 .Error(reason) {
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                    (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, access = lies, low = low);
+                    (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
                     (tasks = set, tried, until = never, group = 0)
                 }
             };
-            (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-            (tasks = set, tried = .Waiting(now = now, laid = laid, access = lies), until = bound.until, group = on_poller)
+            (tasks = set, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_poller)
         }
         .Ready {
             match box.op.ref {
@@ -2489,13 +2457,11 @@ arm_parked = function (
                     (tasks = set, result = armed) = watch_on(held, tasks, file = box.op.file, who, side, waits = waits);
                     .Ok = armed else {
                         .Error(reason) {
-                            (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                            (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, access = lies, low = low);
+                            (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
                             (tasks = set, tried, until = never, group = 0)
                         }
                     };
-                    (access = lies) = held_mail(at = box, content = AskedOf(kind, now, bound));
-                    (tasks = set, tried = .Waiting(now = now, laid = laid, access = lies), until = bound.until, group = on_poller)
+                    (tasks = set, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_poller)
                 }
             }
         }
