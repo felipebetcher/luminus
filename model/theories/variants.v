@@ -2287,4 +2287,180 @@ Section variants.
   Lemma ref_leaves_out T (l : loc) : leaves_out (ref T) 0 8 0 l.
   Proof. exists 0, (Piece l 0). split_and!; [lia|done|]. cbn. intros [=]. Qed.
 
+  (** ** Niches of a proof, and of a field *)
+
+  (** The bytes of a number are its bytes modulo [2^(8 w)]. *)
+  Lemma digits_mod_pow (m w : nat) : digits (m `mod` 256 ^ w) w = digits m w.
+  Proof.
+    rewrite !digits_byte_of. apply list_fmap_ext. intros i j Hj.
+    apply lookup_seq in Hj as [-> Hj]. f_equal.
+    rewrite Nat2Z.inj_mod Nat2Z.inj_pow. by apply byte_of_mod.
+  Qed.
+
+  (** Below [2^(8 w)], two numbers of one digits are one. *)
+  Lemma digits_inj (n m w : nat) :
+    (Z.of_nat n < 256 ^ Z.of_nat w)%Z → (Z.of_nat m < 256 ^ Z.of_nat w)%Z →
+    digits n w = digits m w → n = m.
+  Proof.
+    intros Hn Hm Heq%digits_mod. apply Nat2Z.inj.
+    rewrite !Z.mod_small in Heq; lia.
+  Qed.
+
+  (** The bytes of a number avoid those of any other number below
+      [2^(8 w)]. *)
+  Lemma digits_avoid (n m w : nat) :
+    n ≠ m → (Z.of_nat n < 256 ^ Z.of_nat w)%Z → (Z.of_nat m < 256 ^ Z.of_nat w)%Z →
+    bytes_avoid (Some <$> digits n w) 0 w m.
+  Proof.
+    intros Hne Hn Hm.
+    destruct (digits_differ n m w) as (i & b & Hi & Hb & Hd).
+    { intros Heq. by apply Hne, (digits_inj n m w). }
+    exists i, b. split_and!; [done| |done]. by rewrite list_lookup_fmap Hb.
+  Qed.
+
+  (** The numbers the niche shape takes below a bound [lo ..= hi] of a
+      scalar of [w] bytes: the [k] just below [lo], counting down and
+      wrapping, are [low + j] for [j] below [k], where [low + k] is [lo]
+      modulo [2^(8 w)] ([lang.md] 5). Where [k] values fit outside the
+      bound, each of them is outside it. *)
+  Lemma taken_outside (lo hi low k j M : Z) :
+    (0 ≤ lo ≤ hi)%Z → (hi < M)%Z → (k + (hi - lo + 1) ≤ M)%Z →
+    (0 ≤ low)%Z → ((low + k) `mod` M = lo)%Z → (0 ≤ j < k)%Z →
+    ((low + j) `mod` M < lo ∨ hi < (low + j) `mod` M)%Z.
+  Proof.
+    intros Hb HM Hk Hl Hlow Hj. assert (0 < M)%Z by lia.
+    assert ((low + j) `mod` M = (lo - (k - j)) `mod` M)%Z as ->.
+    { rewrite -Hlow Zminus_mod_idemp_l. f_equal. lia. }
+    destruct (decide (k - j ≤ lo)%Z).
+    - left. rewrite Z.mod_small; lia.
+    - right. rewrite -(Z.mod_unique (lo - (k - j)) M (-1) (lo - (k - j) + M)); lia.
+  Qed.
+
+  (** A field of an unsigned integer of [w] bytes whose value a proof
+      beside it holds in [lo ..= hi] ([lang.md] 5, the niche of a scalar)
+      leaves out every number below [2^(8 w)] outside the bound. *)
+  Lemma integer_leaves_out w Hk (z : Z) (m : nat) (lo hi : Z) :
+    (0 ≤ lo ≤ z)%Z → (z ≤ hi)%Z → (hi < 256 ^ Z.of_nat w)%Z →
+    (Z.of_nat m < 256 ^ Z.of_nat w)%Z → (Z.of_nat m < lo ∨ hi < Z.of_nat m)%Z →
+    leaves_out (integer false w Hk) 0 w m z.
+  Proof.
+    intros Hlo Hhi HM Hm Hout. rewrite /leaves_out /=.
+    assert (num_bytes z w = digits (Z.to_nat z) w) as ->.
+    { by rewrite digits_byte_of Z2Nat.id; [|lia]. }
+    apply digits_avoid; lia.
+  Qed.
+
+  (** So it leaves out each number the niche shape takes below the bound. *)
+  Lemma integer_leaves_out_taken w Hk (z : Z) (lo hi : Z) (low k j : nat) :
+    (0 ≤ lo ≤ z)%Z → (z ≤ hi)%Z → (hi < 256 ^ Z.of_nat w)%Z →
+    (Z.of_nat k + (hi - lo + 1) ≤ 256 ^ Z.of_nat w)%Z →
+    ((Z.of_nat low + Z.of_nat k) `mod` 256 ^ Z.of_nat w = lo)%Z → j < k →
+    leaves_out (integer false w Hk) 0 w (low + j) z.
+  Proof.
+    intros Hlo Hhi HM Hk' Hlow Hj. rewrite /leaves_out /bytes_avoid -digits_mod_pow.
+    apply (integer_leaves_out w Hk z _ lo hi); [lia..| |].
+    - rewrite Nat2Z.inj_mod Nat2Z.inj_pow. apply Z.mod_pos_bound. lia.
+    - rewrite Nat2Z.inj_mod Nat2Z.inj_pow Nat2Z.inj_add.
+      apply (taken_outside lo hi (Z.of_nat low) (Z.of_nat k)); lia.
+  Qed.
+
+  (** [NonZero]: a field that a proof holds above 0 leaves out 0, the one
+      number of [Option] over it. *)
+  Lemma integer_leaves_out_zero w Hk (z : Z) :
+    (0 < z < 256 ^ Z.of_nat w)%Z → leaves_out (integer false w Hk) 0 w 0 z.
+  Proof.
+    intros Hz. apply (integer_leaves_out w Hk z 0 1 (256 ^ Z.of_nat w - 1)); lia.
+  Qed.
+
+  Lemma lookup_app_plus {A} (l1 l2 : list A) (i : nat) : (l1 ++ l2) !! (length l1 + i) = l2 !! i.
+  Proof. rewrite lookup_app_r; [|lia]. f_equal. lia. Qed.
+
+  (** The field [k] of a record, of the value [vs], leaves out [n] at
+      [at'] in its own bytes. *)
+  Fixpoint field_leaves_out (Ts : list (type Σ)) (k at' width n : nat) :
+      fields Ts → Prop :=
+    match Ts with
+    | [] => λ _, False
+    | T :: Ts => λ vs,
+        match k with
+        | 0 => leaves_out T at' width n vs.1
+        | S k => field_leaves_out Ts k at' width n vs.2
+        end
+    end.
+
+  Lemma field_leaves_out_lt Ts k at' width n vs :
+    field_leaves_out Ts k at' width n vs → k < length Ts.
+  Proof.
+    revert k vs. induction Ts as [|T Ts IH]; intros [|k] vs; simpl; [done|done|lia|].
+    intros Hk. apply IH in Hk. lia.
+  Qed.
+
+  Lemma struct_offsets_ge o fs k : k < length fs → o ≤ nth k (struct_offsets o fs) 0.
+  Proof.
+    revert o k. induction fs as [|[s a] fs IH]; intros o [|k] Hk; simpl in *; [lia|lia|..].
+    - rewrite /round_up. lia.
+    - etrans; [|apply IH; lia]. rewrite /round_up. lia.
+  Qed.
+
+  Lemma fields_leaves_out A o Ts (vs : fields Ts) k at' width n :
+    fields_wf Ts vs → field_leaves_out Ts k at' width n vs →
+    bytes_avoid (fields_bytes A o Ts vs) (nth k (struct_offsets o (layout Ts)) 0 - o + at')
+      width n.
+  Proof.
+    revert o k vs. induction Ts as [|T Ts IH]; intros o [|k] vs Wvs Hk; [done|done|..].
+    - destruct Hk as (i & b & Hi & Hb & Hd). exists i, b. split_and!; [done| |done].
+      cbn [fields_bytes layout fmap list_fmap struct_offsets nth].
+      replace (round_up o (ty_align T) - o + at' + i)
+        with (length (replicate (pad o (ty_align T)) (@None byte)) + (at' + i))
+        by (rewrite length_replicate /round_up; lia).
+      rewrite lookup_app_plus. by apply lookup_app_l_Some.
+    - destruct Wvs as [W1 Ws]. have Hlt := field_leaves_out_lt _ _ _ _ _ _ Hk.
+      destruct (IH (next o T) k vs.2 Ws Hk) as (i & b & Hi & Hb & Hd).
+      exists i, b. split_and!; [done| |done].
+      cbn [fields_bytes layout fmap list_fmap struct_offsets nth].
+      change ((λ T, (ty_size T, ty_align T)) <$> Ts) with (layout Ts).
+      have Hlen : length (layout Ts) = length Ts by apply length_fmap. simpl in Hlt.
+      have Hge := struct_offsets_ge (next o T) (layout Ts) k ltac:(lia).
+      rewrite /next in Hge Hb |- *. rewrite app_assoc.
+      replace (nth k (struct_offsets (round_up o (ty_align T) + ty_size T) (layout Ts)) 0
+          - o + at' + i)
+        with (length (replicate (pad o (ty_align T)) (@None byte) ++ ty_bytes T vs.1) +
+          (nth k (struct_offsets (round_up o (ty_align T) + ty_size T) (layout Ts)) 0 -
+            (round_up o (ty_align T) + ty_size T) + at' + i)); last first.
+      { rewrite length_app length_replicate (ty_wf_bytes T _ W1) /round_up.
+        rewrite /round_up in Hge. lia. }
+      by rewrite lookup_app_plus.
+  Qed.
+
+  (** A record leaves out what one of its fields leaves out, at the offset
+      of the field ([lang.md] 5: the niche of a record is the niche of one
+      of its fields). *)
+  Lemma record_leaves_out Ts (vs : fields Ts) k at' width n :
+    fields_wf Ts vs → field_leaves_out Ts k at' width n vs →
+    leaves_out (record Ts) (nth k (record_offsets Ts) 0 + at') width n vs.
+  Proof.
+    intros W Hk. rewrite /leaves_out /=.
+    have := fields_leaves_out (record_align Ts) 0 Ts vs k at' width n W Hk.
+    by rewrite /record_offsets Nat.sub_0_r.
+  Qed.
+
+  (** The record of [.Some] of [Option(Ref(T))], whose first field is the
+      address, leaves out 0 at offset 0. *)
+  Lemma record_ref_leaves_out T Ts (vs : fields (ref T :: Ts)) :
+    fields_wf (ref T :: Ts) vs → leaves_out (record (ref T :: Ts)) 0 8 0 vs.
+  Proof.
+    intros W. apply (record_leaves_out (ref T :: Ts) vs 0 0 8 0 W), ref_leaves_out.
+  Qed.
+
+  (** A value of [held] whose record leaves out every number taken carries
+      what the niche shape asks of it. *)
+  Lemma niche_free_leaves_out R Rs held at' width low (v : ctors_car R Rs) :
+    (∀ T a, chosen R Rs v T a → ctors_index R Rs v = held →
+      ∀ j, j < length Rs → leaves_out T at' width (low + j) a) →
+    niche_free R Rs held at' width low v.
+  Proof.
+    intros H Hi j Hj. destruct (chosen_exists R Rs v) as (T & a & Hc).
+    rewrite (chosen_bytes _ _ _ _ _ Hc). by apply H.
+  Qed.
+
 End variants.

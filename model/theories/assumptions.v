@@ -348,8 +348,9 @@ Print Assumptions widths.from_numbers_decode.
 
 (** The types of several constructors, of the tag shape, with no tag and
     of the niche shape, the layout of a type with a tag as the checker
-    computes it, the numbers a tag and an address leave out, and their
-    codes in the content of an invariant. *)
+    computes it, the numbers a tag, an address, an integer under a proof
+    and a record leave out, and their codes in the content of an
+    invariant. *)
 From luminus Require variants.
 Print Assumptions variants.tagged.
 Print Assumptions variants.untagged.
@@ -357,6 +358,15 @@ Print Assumptions variants.tagged_records_layout.
 Print Assumptions variants.niche.
 Print Assumptions variants.tagged_leaves_out.
 Print Assumptions variants.ref_leaves_out.
+Print Assumptions variants.digits_inj.
+Print Assumptions variants.digits_avoid.
+Print Assumptions variants.taken_outside.
+Print Assumptions variants.integer_leaves_out.
+Print Assumptions variants.integer_leaves_out_taken.
+Print Assumptions variants.integer_leaves_out_zero.
+Print Assumptions variants.record_leaves_out.
+Print Assumptions variants.record_ref_leaves_out.
+Print Assumptions variants.niche_free_leaves_out.
 From luminus.invariants Require tokens.
 Print Assumptions tokens.tinterp_tagged.
 Print Assumptions tokens.tinterp_untagged.
