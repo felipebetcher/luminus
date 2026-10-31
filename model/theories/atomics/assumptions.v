@@ -71,6 +71,7 @@ Print Assumptions pending_sep.
 Print Assumptions released_at.
 Print Assumptions released_objective.
 Print Assumptions released_sep.
+Print Assumptions acquires_none.
 Print Assumptions released_none.
 Print Assumptions pending_eq.
 Print Assumptions released_eq.
@@ -106,6 +107,7 @@ Print Assumptions at_intro_data.
 Print Assumptions at_elim_data.
 Print Assumptions at_mono_data.
 Print Assumptions pending_at_data.
+Print Assumptions acquires_none_data.
 Print Assumptions released_none_data.
 Print Assumptions released_at_data.
 Print Assumptions pending_data.

@@ -223,6 +223,17 @@ Section views.
 
   (** Every thread has released the empty view: what a [.Relaxed] write
       takes when it publishes nothing. *)
+  (** Every thread will have seen the empty view once it acquires, as it
+      has released it: the fragment of its view at [∅] is the unit. *)
+  Lemma acquires_none tid : ⊢ |==> ▽{tid} (⊒(∅ : view) : vProp).
+  Proof.
+    rewrite acq_mod_eq /acq_mod_def.
+    iAssert (<obj> (⊒(∅ : view) : vProp))%I as "#H".
+    { iIntros "!>". iApply monPred_in_bot. }
+    iExists ∅. rewrite -view_at_objectively. iFrame "H".
+    rewrite -embed_bupd. by iApply own_unit.
+  Qed.
+
   Lemma released_none tid : ⊢ |==> △{tid} (⊒(∅ : view) : vProp).
   Proof.
     iMod (rel_True_intro tid) as "H". iModIntro. iApply (rel_mono with "H").

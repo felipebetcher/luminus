@@ -55,6 +55,9 @@ Section views.
     Releases V1 th -∗ Releases V2 th -∗ Releases (V1 ⊔ V2) th.
   Proof. apply releases_join. Qed.
 
+  Lemma acquires_none_thread th : ⊢ |==> Acquires ∅ th.
+  Proof. apply acquires_none. Qed.
+
   Lemma released_none_thread th : ⊢ |==> Releases ∅ th.
   Proof. apply released_none. Qed.
 

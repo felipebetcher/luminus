@@ -41,6 +41,7 @@ Print Assumptions pending_tuple_thread.
 Print Assumptions released_tuple_thread.
 Print Assumptions acquires_join_thread.
 Print Assumptions releases_join_thread.
+Print Assumptions acquires_none_thread.
 Print Assumptions released_none_thread.
 Print Assumptions released_objective_thread.
 Print Assumptions releases_in_thread.

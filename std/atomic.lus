@@ -367,6 +367,10 @@ pub pending_unpair = tracked function (
     (left = (v = seen, will = will, kept = left_kept), right = (v = seen, will = will, kept = right_kept))
 };
 
+// Every thread will have seen `none` once it acquires. A fence(.Sequential)
+// that acquires nothing takes a Pending of Unit at `none`.
+pub extern acquires_none: tracked function (thread: ThreadId) -> (will: Acquires(none, thread));
+
 // What is under a stamp is released where the thread has released the view.
 // What is objective is released with no fence. A view that the thread has
 // released, it has seen: releases_in is of the thread that runs, so it takes

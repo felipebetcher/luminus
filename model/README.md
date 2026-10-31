@@ -69,8 +69,8 @@ read again against its extern and the file is written again with
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 56 | 7 | 1 | 48 | 48 | | |
-| `atomic.lus` | 55 | 11 | | 44 | 44 | | |
+| `memory.lus` | 60 | 8 | 1 | 51 | 51 | | |
+| `atomic.lus` | 56 | 11 | | 45 | 45 | | |
 | `invariant.lus` | 15 | 7 | | 8 | 8 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
@@ -183,7 +183,7 @@ proved to agree:
   of `views.v` or `cell.v`: `in_none_data`, `in_mono_data`,
   `in_join_data`, `sees_intro_data`, `sees_elim_data`,
   `sees_forget_data`, `at_intro_data`, `at_elim_data`, `at_mono_data`,
-  `pending_at_data`, `released_none_data`, `released_at_data`,
+  `pending_at_data`, `acquires_none_data`, `released_none_data`, `released_at_data`,
   `acquires_join_data`, `releases_join_data`, and `pending_data` and
   `released_data` for the tuples; `in_after`
   for `after: ViewLe(before, now)` of every instruction, `releases_after`
@@ -316,6 +316,7 @@ one.
 | `at_plain`, `at_objective` | move | `at_objective`, the two directions | `atomics/views.v` | same |
 | `at_step` | move | `at_step_fn`, with the step a closure | `atomics/views.v` | same |
 | `acquires_join`, `releases_join` | move | `acquires_join_thread`, `releases_join_thread` | `std/atomic.v` | same |
+| `acquires_none` | move | `acquires_none_thread` | `std/atomic.v` | same |
 | `released_none` | move | `released_none_thread` | `std/atomic.v` | same |
 | `releases_in` | move | `releases_in_thread` | `std/atomic.v` | same |
 | `fence` | instruction | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` | same |
@@ -2737,7 +2738,7 @@ So holding the `Mask` of a thread is running as that thread:
 | a rule of the machine, for the holder of the `Mask` | `instr_mask`, `thread_wp_mask` | `std/invariant.v` |
 | `releases_in` | `released_view`, `running_released_view` | `std/invariant.v`, `invariants/thread.v` |
 | `fork`, with a `Mask` at `.Top` for the new thread | `thread_wp_fork` | `std/invariant.v` |
-| `Pending`, `Released`, `Acquires`, `Releases`, and their moves | `pending_tuple_thread`, `released_tuple_thread`, `acquires_join_thread`, `releases_join_thread`, `released_none_thread`, `released_objective_thread`, `releases_in_thread` | `std/atomic.v` |
+| `Pending`, `Released`, `Acquires`, `Releases`, and their moves | `pending_tuple_thread`, `released_tuple_thread`, `acquires_join_thread`, `releases_join_thread`, `acquires_none_thread`, `released_none_thread`, `released_objective_thread`, `releases_in_thread` | `std/atomic.v` |
 | `fence`, at each order | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` |
 | `load`, `store` | `load_thread`, `store_thread` | `std/atomic.v` |
 | `compare_exchange` | `compare_exchange_thread` | `std/atomic.v` |
@@ -2905,6 +2906,7 @@ readings, and two facts of a thread:
 | `at_step` | `at_step_fn`, over `at_step_capture` and `at_step` | `views.v` |
 | `acquires_join`, `releases_join` | `acquires_join`, `releases_join`: the views of a thread form a lattice | `views.v` |
 | `released_objective`, `released_none` | `released_objective`, `released_none` | `views.v` |
+| `acquires_none` | `acquires_none` | `views.v` |
 | `releases_in` | `released_view`, which takes the `Mask`; `vlwp_rel_revert_view_at`, tied to a step | `std/invariant.v`, `invariants/weak.v` |
 | `fence(.Acquire)` | `fence_acquire` | `views.v` |
 | `fence(.Release)` | `fence_release` | `views.v` |

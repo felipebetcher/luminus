@@ -672,6 +672,12 @@ Section reading.
   Lemma pending_at_data P tid v : acquires_data tid v -∗ at_data P v -∗ ▽{tid} P.
   Proof. iIntros "[_ H] HP". iApply (pending_at with "H HP"). Qed.
 
+  Lemma acquires_none_data tid : ⊢ |==> acquires_data tid atomic.none.
+  Proof.
+    rewrite /acquires_data decode_none. iMod (acquires_none tid) as "$".
+    iPureIntro. apply canonical_none.
+  Qed.
+
   Lemma released_none_data tid : ⊢ |==> releases_data tid atomic.none.
   Proof.
     rewrite /releases_data decode_none. iMod (released_none tid) as "$".
