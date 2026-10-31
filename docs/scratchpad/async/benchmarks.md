@@ -485,6 +485,21 @@ Instructions per operation on `evented`, before → after:
 - timers falls by 11%: its `epoll_pwait2` calls vary from run to run with the clock (11.2 k to 11.7 k for 100 k timers), and so does the work of a wake.
 - Peak RSS and allocations per operation are unchanged in every row.
 
+`ring`, the same change (five word tables, a seat's flight the fifth), one run each (valgrind's count does not vary):
+
+| program | before | after | peak KB before → after | system calls/op |
+|---|--:|--:|--:|--:|
+| many (a task) | 1,166 | 1,179 | 1,520 → 1,572 | 0 → 0 |
+| skynet (a node or leaf) | 878 | 901 | 1,516 → 1,568 | 0 → 0 |
+| yield_many (a yield) | 337 | 343 | 1,520 → 1,572 | 0 → 0 |
+| pingpong (a round) | 3,154 | 3,240 | 1,516 → 1,568 | 0.0002 → 0.0003 |
+| timers (a timer) | 3,044 | 3,033 | 1,516 → 1,544 | 0.121 → 0.127 |
+
+- +1 to +3% instructions, from the check `i < fresh` at each word of a seat table, as on `evented`.
+- Peak RSS +52 KB: the first page of each of the seven seat tables, touched by the first task, and the allocator's bookkeeping of seven large blocks. It does not grow with `tasks`.
+- Allocations per operation are unchanged; the bytes per operation are the one allocation of the tables (193 MB at the default, 184 B a seat) spread over the operations.
+- Lowering a mask of 2^32 - 1 (`grouped & 4294967295`) never ended once another mask's type was among the keys of the program (compiler defect, reported); both drivers take the low half by a conversion to 32 bits.
+
 ## Producer-consumer and two long-lived tasks over a channel (Linux)
 
 Measured with `run.sh prodcons pingpong`, RUNS=3, on the cloud machine
