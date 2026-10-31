@@ -2034,14 +2034,28 @@ impl<'a> Machine<'a> {
                         },
                     });
                 }
-                let tag = self
-                    .memory
-                    .read_word(address.wrapping_add(layout.tag_offset))?;
+                // The tag shape reads its tag at its width; the niche shape
+                // reads its niche, and a value no other constructor takes is
+                // the one held (`lang.md` 5).
+                let (tag, ctor) = match layout.held {
+                    Some(held) => {
+                        let value = self.read_number(address.wrapping_add(held.niche.at), held.niche.width)?;
+                        let count = u32::try_from(def.ctors.len()).unwrap_or(u32::MAX);
+                        let ctor = (0..count)
+                            .find(|ctor| held.taken(*ctor) == Some(u128::from(value)))
+                            .unwrap_or(held.ctor);
+                        (value, Some(ctor))
+                    }
+                    None => {
+                        let tag = self.read_number(address.wrapping_add(layout.tag_offset), layout.tag_size)?;
+                        (tag, u32::try_from(tag).ok())
+                    }
+                };
                 let bad = || InterpError::BadTag {
                     variant: def.name.clone(),
                     tag,
                 };
-                let ctor = u32::try_from(tag).map_err(|_| bad())?;
+                let ctor = ctor.ok_or_else(bad)?;
                 let (Some(fields), Some(payload)) = (def.ctor(ctor), layout.ctor(ctor)) else {
                     return Err(bad());
                 };
@@ -2064,6 +2078,16 @@ impl<'a> Machine<'a> {
                 })
             }
         }
+    }
+
+    /// The number of `bytes` bytes at an address, the lowest first.
+    fn read_number(&self, address: u64, bytes: u64) -> Result<u64, InterpError> {
+        let found = self.memory.read(address, bytes.min(8))?;
+        let mut word = [0u8; 8];
+        for (into, byte) in word.iter_mut().zip(found) {
+            *into = *byte;
+        }
+        Ok(u64::from_le_bytes(word))
     }
 
     /// Writes a value at an address, as the emitter lays it out. A variant
@@ -2103,9 +2127,22 @@ impl<'a> Machine<'a> {
                     .offsets
                     .clone();
                 self.memory.range(address, size, true)?;
-                if !layout.untagged {
-                    self.memory
-                        .write_word(address.wrapping_add(tag_offset), u64::from(*ctor))?;
+                match layout.held {
+                    // A constructor other than the one held is its value in
+                    // the niche, and no other byte.
+                    Some(held) => {
+                        if let Some(value) = held.taken(*ctor) {
+                            let bytes = u64::try_from(value).unwrap_or(u64::MAX).to_le_bytes();
+                            let width = usize::try_from(held.niche.width).unwrap_or(8).min(8);
+                            return self.memory.write(address.wrapping_add(held.niche.at), &bytes[..width]);
+                        }
+                    }
+                    None if !layout.untagged => {
+                        let bytes = u64::from(*ctor).to_le_bytes();
+                        let width = usize::try_from(layout.tag_size).unwrap_or(8).min(8);
+                        self.memory.write(address.wrapping_add(tag_offset), &bytes[..width])?;
+                    }
+                    None => {}
                 }
                 if offsets.len() != fields.len() {
                     return Err(broken("a variant value with the wrong number of fields"));

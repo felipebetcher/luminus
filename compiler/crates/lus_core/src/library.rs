@@ -508,7 +508,7 @@ table! {
     PreludeLayoutCtorUntagged: "prelude" "Untagged" Ctor(PreludeLayout);
     PreludeLayoutCtorChoice: "prelude" "Choice" Ctor(PreludeLayout);
     PreludeLayoutCtorLast: "prelude" "Last" Ctor(PreludeLayout);
-    PreludeLayoutCtorOneWord: "prelude" "OneWord" Ctor(PreludeLayout);
+    PreludeLayoutCtorNiche: "prelude" "Niche" Ctor(PreludeLayout);
     ///
     /// `Lex.LexFirst`: the first measure goes down.
     PreludeLexCtorFirst: "prelude" "LexFirst" Ctor(PreludeLex);
@@ -1305,7 +1305,7 @@ impl Known {
         Known::PreludeLayoutCtorUntagged,
         Known::PreludeLayoutCtorChoice,
         Known::PreludeLayoutCtorLast,
-        Known::PreludeLayoutCtorOneWord,
+        Known::PreludeLayoutCtorNiche,
     ];
 
     /// The constructors of `Scalar` of the prelude (`lang.md` 3.5).

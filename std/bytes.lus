@@ -142,7 +142,8 @@ pub cells_bytes = function (
 };
 
 // The place of the constructor that a value seen through a chain of
-// constructors is, from 0: the number its tag holds.
+// constructors is, from 0: the number its tag holds, and the place the niche
+// shape reads its number from.
 pub choice = function (layout: Layout, value: Rep(layout)) -> Nat {
     match layout {
         .Scalar(_, _, _) { 0 }
@@ -152,7 +153,7 @@ pub choice = function (layout: Layout, value: Rep(layout)) -> Nat {
         .Field(_, _, _) { 0 }
         .Erased(_) { 0 }
         .End { 0 }
-        .Tagged(_, _, _, _) { 0 }
+        .Tagged(_, _, _, _, _) { 0 }
         .Untagged(_, _, _) { 0 }
         .Choice(_, rest) {
             match value {
@@ -161,7 +162,70 @@ pub choice = function (layout: Layout, value: Rep(layout)) -> Nat {
             }
         }
         .Last(_) { 0 }
-        .OneWord(_, _, _, _) { 0 }
+        .Niche(_, _, _, _, _, _, _) { 0 }
+    }
+};
+
+// Whether `a` is at most `b`.
+pub at_most = function (a: Nat, b: Nat) -> Bool {
+    match a {
+        .Zero { .Yes }
+        .Succ(a1) {
+            match b {
+                .Zero { .No }
+                .Succ(b1) { self(a1, b1) }
+            }
+        }
+    }
+};
+
+// Whether two numbers are equal.
+pub equal = function (a: Nat, b: Nat) -> Bool {
+    match a {
+        .Zero {
+            match b {
+                .Zero { .Yes }
+                .Succ(_) { .No }
+            }
+        }
+        .Succ(a1) {
+            match b {
+                .Zero { .No }
+                .Succ(b1) { self(a1, b1) }
+            }
+        }
+    }
+};
+
+// `yes` where `b` is yes, and `no` where it is no.
+pub pick = 0 function (T: Type, b: Bool, yes: T, no: T) -> T {
+    match b {
+        .Yes { yes }
+        .No { no }
+    }
+};
+
+pub Pick = function (b: Bool, yes: 0 Type, no: 0 Type) -> 0 Type {
+    match b {
+        .Yes { yes }
+        .No { no }
+    }
+};
+
+// Whether a value seen through a chain of constructors is the constructor at
+// `held`: the one of the niche shape that has its record (lang.md 5).
+pub is_held = function (ctors: Layout, value: Rep(ctors), held: Nat) -> Bool {
+    equal(choice(ctors, value), held)
+};
+
+// The number of the niche shape for the constructor at `place`, which is not
+// `held`: `low + j`, where `j` is its place among the others (lang.md 5).
+// Its bytes are cut to the width of the niche, so it is taken below
+// `2^(8 width)`.
+pub niche_number = function (place: Nat, held: Nat, low: Nat) -> Nat {
+    match at_most(place, held) {
+        .Yes { add(low, place) }
+        .No { add(low, sub(place, 1)) }
     }
 };
 
@@ -169,7 +233,11 @@ pub choice = function (layout: Layout, value: Rep(layout)) -> Nat {
 // scalar, .Uninit where the layout leaves a byte free, each part as many as
 // its size. A link of a chain of fields gives the bytes from the offset `at`
 // of its record to the end of its last field, and a link of a chain of
-// constructors the bytes of the record of the one the value is.
+// constructors the bytes of the record of the one the value is. The tag
+// shape gives the number of the constructor in its first `tag` bytes, then
+// the record at `start`. The niche shape gives the record of the one held,
+// and for another its number in the `width` bytes at `niche`, .Uninit around
+// it (lang.md 5).
 pub serialize = function (layout: Layout, value: Rep(layout), at: Nat) -> List(Content(Byte)) {
     match layout {
         .Scalar(kind, size, _) { fit(size, contents(scalar_word(kind, value))) }
@@ -189,8 +257,8 @@ pub serialize = function (layout: Layout, value: Rep(layout), at: Nat) -> List(C
         }
         .Erased(rest) { self(rest, value, at) }
         .End { .Nil }
-        .Tagged(ctors, start, size, _) {
-            fit(size, append(fit(start, contents(digits(choice(ctors, value), 8))), self(ctors, value, 0)))
+        .Tagged(ctors, tag, start, size, _) {
+            fit(size, append(fit(start, contents(digits(choice(ctors, value), tag))), self(ctors, value, 0)))
         }
         .Untagged(ctors, size, _) { fit(size, self(ctors, value, 0)) }
         .Choice(record, rest) {
@@ -200,11 +268,18 @@ pub serialize = function (layout: Layout, value: Rep(layout), at: Nat) -> List(C
             }
         }
         .Last(record) { self(record, value, 0) }
-        .OneWord(_, _, _, held) {
-            match value {
-                .None { replicate(8, .Init(number(n = 0))) }
-                .Some(value = this) { fit(8, self(held, this, 0)) }
-            }
+        .Niche(ctors, held, niche, width, low, size, _) {
+            fit(
+                size,
+                pick(
+                    is_held(ctors, value, held),
+                    self(ctors, value, 0),
+                    append(
+                        replicate(niche, .Uninit),
+                        contents(digits(niche_number(choice(ctors, value), held, low), width)),
+                    ),
+                ),
+            )
         }
     }
 };
@@ -285,13 +360,13 @@ pub BoundedRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
         .Field(_, layout, rest) { (head: self(layout, value.head), tail: self(rest, value.tail)) }
         .Erased(rest) { self(rest, value) }
         .End { Unit }
-        .Tagged(ctors, _, _, _) { self(ctors, value) }
+        .Tagged(ctors, _, _, _, _) { self(ctors, value) }
         .Untagged(ctors, _, _) { self(ctors, value) }
         .Choice(record, rest) {
             OnSide(function (this) { self(record, this) }, function (other) { self(rest, other) }, value)
         }
         .Last(record) { self(record, value) }
-        .OneWord(_, _, _, held) { OnSome(function (this) { self(held, this) }, value) }
+        .Niche(ctors, _, _, _, _, _, _) { self(ctors, value) }
     }
 };
 
@@ -305,7 +380,8 @@ extern held_bounded: function (T: Type, value: T) -> Bounded(value);
 // Whether the bytes of a value of a layout give all of the value: no field
 // is held at 0 or tracked, no scalar is the address of code, no type of
 // several constructors goes without a tag, and no array of cells holds
-// cells of no size (lang.md 3.5).
+// cells of no size (lang.md 3.5). At the niche shape every record is asked,
+// held or not: a field no byte holds is lost either way.
 pub whole = function (layout: Layout) -> Bool {
     match layout {
         .Scalar(kind, _, _) {
@@ -332,20 +408,11 @@ pub whole = function (layout: Layout) -> Bool {
         .Field(_, layout, rest) { both(self(layout), self(rest)) }
         .Erased(_) { .No }
         .End { .Yes }
-        .Tagged(ctors, _, _, _) { self(ctors) }
+        .Tagged(ctors, _, _, _, _) { self(ctors) }
         .Untagged(_, _, _) { .No }
         .Choice(record, rest) { both(self(record), self(rest)) }
         .Last(record) { self(record) }
-        .OneWord(_, _, none, held) { both(self(none), self(held)) }
-    }
-};
-
-// `P` of the value of a `.Some`, or `none` of a `.None`.
-pub OnOption = function (A: Type, none: 0 Type, P: function (value: A) -> 0 Type, option: Option(A))
-    -> 0 Type {
-    match option {
-        .None { none }
-        .Some(value) { P(value) }
+        .Niche(ctors, _, _, _, _, _, _) { self(ctors) }
     }
 };
 
@@ -370,10 +437,11 @@ pub ReadCells = function (
 };
 
 // The bytes of a value seen through `layout` are those of `bytes` from `at`
-// on: at each scalar its bytes, at a type with a tag the number of its
-// constructor in the first word, and at the one-word shape eight zeros for
-// the constructor that holds no address. A byte the layout leaves free is
-// any.
+// on: at each scalar its bytes; at the tag shape the number of its
+// constructor in the first `tag` bytes, and its record at `start`; at the
+// niche shape the record of the one held, or for another its number in the
+// `width` bytes at `niche` (lang.md 3.5, 5). A byte the layout leaves free
+// is any.
 pub Reads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Nat)
     -> 0 Type {
     match layout {
@@ -391,9 +459,9 @@ pub Reads = function (layout: Layout, value: Rep(layout), bytes: List(Content(By
         }
         .Erased(rest) { self(rest, value, bytes, at) }
         .End { Unit }
-        .Tagged(ctors, start, _, _) {
+        .Tagged(ctors, tag, start, _, _) {
             (
-                tag: Eq(take(8, drop(at, bytes)), contents(digits(choice(ctors, value), 8))),
+                tag: Eq(take(tag, drop(at, bytes)), contents(digits(choice(ctors, value), tag))),
                 record: self(ctors, value, bytes, add(at, start)),
             )
         }
@@ -406,11 +474,14 @@ pub Reads = function (layout: Layout, value: Rep(layout), bytes: List(Content(By
             )
         }
         .Last(record) { self(record, value, bytes, at) }
-        .OneWord(_, _, _, held) {
-            OnOption(
-                Eq(take(8, drop(at, bytes)), replicate(8, .Init(number(n = 0)))),
-                function (this) { self(held, this, bytes, at) },
-                value,
+        .Niche(ctors, held, niche, width, low, _, _) {
+            Pick(
+                is_held(ctors, value, held),
+                self(ctors, value, bytes, at),
+                Eq(
+                    take(width, drop(add(at, niche), bytes)),
+                    contents(digits(niche_number(choice(ctors, value), held, low), width)),
+                ),
             )
         }
     }
@@ -463,19 +534,6 @@ pub extern from_to_bytes: function (T: Type, item: T, filled: Filled(item), vali
 // Valid asks (lang.md 3.5). laid_apart says what lying apart is, and it
 // computes on a closed layout and a value whose words compute.
 
-// Whether `a` is at most `b`.
-pub at_most = function (a: Nat, b: Nat) -> Bool {
-    match a {
-        .Zero { .Yes }
-        .Succ(a1) {
-            match b {
-                .Zero { .No }
-                .Succ(b1) { self(a1, b1) }
-            }
-        }
-    }
-};
-
 pub at_most_le = function (a: Nat, b: Nat, yes: Eq(at_most(a, b), .Yes)) -> Le(a, b) {
     match a {
         .Zero { le_zero() }
@@ -483,24 +541,6 @@ pub at_most_le = function (a: Nat, b: Nat, yes: Eq(at_most(a, b), .Yes)) -> Le(a
             match b {
                 .Zero { match yes { } }
                 .Succ(b1) { le_succ_both(self(yes, a = a1, b = b1)) }
-            }
-        }
-    }
-};
-
-// Whether two numbers are equal.
-pub equal = function (a: Nat, b: Nat) -> Bool {
-    match a {
-        .Zero {
-            match b {
-                .Zero { .Yes }
-                .Succ(_) { .No }
-            }
-        }
-        .Succ(a1) {
-            match b {
-                .Zero { .No }
-                .Succ(b1) { self(a1, b1) }
             }
         }
     }
@@ -555,11 +595,11 @@ pub sized = function (layout: Layout) -> Bool {
         .Field(_, _, _) { .No }
         .Erased(_) { .No }
         .End { .No }
-        .Tagged(_, _, _, _) { .Yes }
+        .Tagged(_, _, _, _, _) { .Yes }
         .Untagged(_, _, _) { .Yes }
         .Choice(_, _) { .No }
         .Last(_) { .No }
-        .OneWord(_, _, _, _) { .Yes }
+        .Niche(_, _, _, _, _, _, _) { .Yes }
     }
 };
 
@@ -568,10 +608,10 @@ pub sized = function (layout: Layout) -> Bool {
 // layout. A part with a size fits in its room. A scalar's word is as long as
 // its size. A field starts at or after the end of the field before it, and
 // ends at or before the end of its record. An array has `count` cells, of an
-// element with a size. A tag is a word before `start`, and the record of the
-// constructor the value is fits between `start` and the end. The one-word
-// shape holds its record in its word. Several constructors with no tag are
-// refused.
+// element with a size. A tag fits before `start`, and the record of the
+// constructor the value is fits between `start` and the end. At the niche
+// shape the niche fits in the size, and so does the record of the one held.
+// Several constructors with no tag are refused.
 pub apart_in = function (layout: Layout, value: Rep(layout), from: Nat, room: Nat) -> Bool {
     match layout {
         .Scalar(kind, size, _) {
@@ -621,13 +661,13 @@ pub apart_in = function (layout: Layout, value: Rep(layout), from: Nat, room: Na
         }
         .Erased(rest) { self(rest, value, from, room) }
         .End { .Yes }
-        .Tagged(ctors, start, size, _) {
+        .Tagged(ctors, tag, start, size, _) {
             both(
                 equal(from, 0),
                 both(
                     at_most(size, room),
                     both(
-                        at_most(8, start),
+                        at_most(tag, start),
                         both(at_most(start, size), self(ctors, value, 0, sub(size, start))),
                     ),
                 ),
@@ -644,15 +684,15 @@ pub apart_in = function (layout: Layout, value: Rep(layout), from: Nat, room: Na
             )
         }
         .Last(record) { both(equal(from, 0), self(record, value, 0, room)) }
-        .OneWord(_, _, _, held) {
+        .Niche(ctors, held, niche, width, _, size, _) {
             both(
                 equal(from, 0),
                 both(
-                    at_most(8, room),
-                    match value {
-                        .None { .Yes }
-                        .Some(value = this) { self(held, this, 0, 8) }
-                    },
+                    at_most(size, room),
+                    both(
+                        at_most(add(niche, width), size),
+                        pick(is_held(ctors, value, held), self(ctors, value, 0, size), .Yes),
+                    ),
                 ),
             )
         }
@@ -919,20 +959,27 @@ pub serialize_len = function (
         .Field(_, _, _) { match has { } }
         .Erased(_) { match has { } }
         .End { match has { } }
-        .Tagged(ctors, start, size, _) {
+        .Tagged(ctors, tag, start, size, _) {
             fit_len(
-                append(fit(start, contents(digits(choice(ctors, value), 8))), serialize(ctors, value, 0)),
+                append(fit(start, contents(digits(choice(ctors, value), tag))), serialize(ctors, value, 0)),
                 count = size,
             )
         }
         .Untagged(ctors, size, _) { fit_len(serialize(ctors, value, 0), count = size) }
         .Choice(_, _) { match has { } }
         .Last(_) { match has { } }
-        .OneWord(_, _, _, held) {
-            match value {
-                .None { .Refl }
-                .Some(value = this) { fit_len(serialize(held, this, 0), count = 8) }
-            }
+        .Niche(ctors, held, niche, width, low, size, _) {
+            fit_len(
+                pick(
+                    is_held(ctors, value, held),
+                    serialize(ctors, value, 0),
+                    append(
+                        replicate(niche, .Uninit),
+                        contents(digits(niche_number(choice(ctors, value), held, low), width)),
+                    ),
+                ),
+                count = size,
+            )
         }
     }
 };
@@ -1027,6 +1074,48 @@ pub reads_cells = function (
                     )
                 }
             }
+        }
+    }
+};
+
+// The read of a type of the niche shape, by whether the value is the
+// constructor held: `b`. The one held is read by `chain` from the window of
+// its record, `records`. Any other is the `width` bytes of its number,
+// `word`, at `niche`, past `niche` bytes .Uninit: serialize gives no other
+// byte of it (lang.md 5).
+pub reads_niche = function (
+    b: Bool,
+    bytes: List(Content(Byte)),
+    at: Nat,
+    niche: Nat,
+    width: Nat,
+    size: Nat,
+    records: List(Content(Byte)),
+    word: List(Content(Byte)),
+    apart: Bool,
+    Held: 0 Type,
+    long: Eq(length(word), width),
+    fits: Le(add(niche, width), size),
+    laid: Eq(pick(b, apart, .Yes), .Yes),
+    chain: function (laid: Eq(apart, .Yes), window: Eq(take(size, drop(at, bytes)), fit(size, records))) -> Held,
+    window: Eq(take(size, drop(at, bytes)), fit(size, pick(b, records, append(replicate(niche, .Uninit), word)))),
+) -> Pick(b, Held, Eq(take(width, drop(add(at, niche), bytes)), word)) {
+    match b {
+        .Yes { chain(laid, window) }
+        .No {
+            before: Le(niche, size) = _;
+            past = window_skip(
+                bytes,
+                at,
+                replicate(niche, .Uninit),
+                word,
+                before,
+                length_replicate(.Uninit, T = Content(Byte), count = niche),
+                window,
+            );
+            inside: Le(width, sub(size, niche)) = _;
+            got = window_take(drop(add(at, niche), bytes), word, inside, past);
+            trans(got, fit_exact(long))
         }
     }
 };
@@ -1145,29 +1234,29 @@ pub reads_in = function (
         }
         .Erased(rest) { self(rest, value, bytes, at, from, room, laid, window) }
         .End { .Unit }
-        .Tagged(ctors, start, size, _) {
+        .Tagged(ctors, tag, start, size, _) {
             p1 = both_yes(laid);
             .Refl = equal_eq(p1.left, a = from, b = 0);
             p2 = both_yes(p1.right);
             p3 = both_yes(p2.right);
             p4 = both_yes(p3.right);
-            word: Le(8, start) = at_most_le(p3.left, a = 8, b = start);
+            before: Le(tag, start) = at_most_le(p3.left, a = tag, b = start);
             inner: Le(start, size) = at_most_le(p4.left);
-            digits8 = contents(digits(choice(ctors, value), 8));
-            tag = fit(start, digits8);
+            word = contents(digits(choice(ctors, value), tag));
+            lead = fit(start, word);
             records = serialize(ctors, value, 0);
-            inside = window_in(drop(at, bytes), append(tag, records), at_most_le(p2.left), window);
-            tag_long: Eq(length(tag), start) = fit_len(digits8, count = start);
-            word_fits: Le(8, size) = _;
-            word_covered: Le(8, length(tag)) = _;
-            first: Eq(take(8, drop(at, bytes)), fit(8, tag)) =
-                window_head(drop(at, bytes), tag, records, word_fits, word_covered, inside);
-            digits_long: Eq(length(digits8), 8) = trans(
-                length_contents(digits(choice(ctors, value), 8)),
-                digits_len(choice(ctors, value), count = 8),
+            inside = window_in(drop(at, bytes), append(lead, records), at_most_le(p2.left), window);
+            lead_long: Eq(length(lead), start) = fit_len(word, count = start);
+            tag_fits: Le(tag, size) = _;
+            tag_covered: Le(tag, length(lead)) = _;
+            first: Eq(take(tag, drop(at, bytes)), fit(tag, lead)) =
+                window_head(drop(at, bytes), lead, records, tag_fits, tag_covered, inside);
+            word_long: Eq(length(word), tag) = trans(
+                length_contents(digits(choice(ctors, value), tag)),
+                digits_len(choice(ctors, value), count = tag),
             );
-            read_tag = trans(first, trans(fit_fit(digits8, word), fit_exact(digits_long)));
-            after = window_skip(bytes, at, tag, records, inner, tag_long, inside);
+            read_tag = trans(first, trans(fit_fit(word, before), fit_exact(word_long)));
+            after = window_skip(bytes, at, lead, records, inner, lead_long, inside);
             (read_tag, self(ctors, value, bytes, add(at, start), 0, sub(size, start), p4.right, after))
         }
         .Untagged(_, _, _) { match laid { } }
@@ -1184,20 +1273,33 @@ pub reads_in = function (
             .Refl = equal_eq(parts.left, a = from, b = 0);
             self(record, value, bytes, at, 0, room, parts.right, window)
         }
-        .OneWord(_, _, _, held) {
+        .Niche(ctors, held, niche, width, low, size, _) {
             p1 = both_yes(laid);
             .Refl = equal_eq(p1.left, a = from, b = 0);
             p2 = both_yes(p1.right);
-            word: Le(8, room) = at_most_le(p2.left, a = 8, b = room);
-            match value {
-                .None {
-                    window_take(drop(at, bytes), replicate(8, .Init(number(n = 0))), word, window)
-                }
-                .Some(value = this) {
-                    inside = window_in(drop(at, bytes), serialize(held, this, 0), word, window);
-                    self(held, this, bytes, at, 0, 8, p2.right, inside)
-                }
-            }
+            p3 = both_yes(p2.right);
+            taken = niche_number(choice(ctors, value), held, low);
+            word = contents(digits(taken, width));
+            records = serialize(ctors, value, 0);
+            chosen = pick(is_held(ctors, value, held), records, append(replicate(niche, .Uninit), word));
+            inside = window_in(drop(at, bytes), chosen, at_most_le(p2.left), window);
+            long: Eq(length(word), width) =
+                trans(length_contents(digits(taken, width)), digits_len(taken, count = width));
+            reads_niche(
+                is_held(ctors, value, held),
+                bytes,
+                at,
+                niche,
+                records,
+                word,
+                long,
+                at_most_le(p3.left),
+                p3.right,
+                function (fits, slice) { self(ctors, value, bytes, at, 0, size, fits, slice) },
+                inside,
+                apart = apart_in(ctors, value, 0, size),
+                Held = Reads(ctors, value, bytes, at),
+            )
         }
     }
 };
@@ -1223,9 +1325,10 @@ pub reads_serialize = function (
 };
 
 // The layout of a whole type lays every value of it apart: each field inside
-// its record and after the one before it, the tag before the fields, and each
-// word as long as its scalar. It is what the layout computes (lang.md 2.10),
-// said where the type or the value is not seen.
+// its record and after the one before it, the tag before the fields, the
+// niche inside the type, and each word as long as its scalar. It is what the
+// layout computes (lang.md 2.10, 5), said where the type or the value is not
+// seen.
 pub extern layout_apart: function (T: Type, value: T, whole: Eq(whole(layout(T)), .Yes))
     -> Eq(laid_apart(layout(T), rep(value)), .Yes);
 
@@ -1272,8 +1375,9 @@ pub PadCells = function (
 // `at`, `from` and `room` are those of Reads and apart_in. A part with a size
 // is blank from its end to the end of its room: what a constructor leaves of
 // the bytes of the largest one. A chain of fields is blank before each field
-// and after the last, a tag from its word to `start`, and an empty cell in
-// all its bytes.
+// and after the last, a tag from its end to `start`, and an empty cell in all
+// its bytes. At the niche shape a constructor that is not held is blank but
+// in its niche (lang.md 5).
 pub PadsIn = function (
     layout: Layout,
     value: Rep(layout),
@@ -1314,10 +1418,10 @@ pub PadsIn = function (
         }
         .Erased(rest) { self(rest, value, bytes, at, from, room) }
         .End { Blank(bytes, add(from, at), sub(room, from)) }
-        .Tagged(ctors, start, size, _) {
+        .Tagged(ctors, tag, start, size, _) {
             (
                 after: Blank(bytes, add(at, size), sub(room, size)),
-                gap: Blank(bytes, add(at, 8), sub(start, 8)),
+                gap: Blank(bytes, add(at, tag), sub(start, tag)),
                 record: self(ctors, value, bytes, add(at, start), 0, sub(size, start)),
             )
         }
@@ -1332,10 +1436,17 @@ pub PadsIn = function (
             )
         }
         .Last(record) { self(record, value, bytes, at, 0, room) }
-        .OneWord(_, _, _, held) {
+        .Niche(ctors, held, niche, width, _, size, _) {
             (
-                after: Blank(bytes, add(at, 8), sub(room, 8)),
-                held: OnOption(Unit, function (this) { self(held, this, bytes, at, 0, 8) }, value),
+                after: Blank(bytes, add(at, size), sub(room, size)),
+                inside: Pick(
+                    is_held(ctors, value, held),
+                    self(ctors, value, bytes, at, 0, size),
+                    (
+                        before: Blank(bytes, at, niche),
+                        past: Blank(bytes, add(add(at, niche), width), sub(size, add(niche, width))),
+                    ),
+                ),
             )
         }
     }
@@ -1531,6 +1642,56 @@ pub exact_cells = function (
     }
 };
 
+// The window of a type of the niche shape, by whether the value is the
+// constructor held: `b`. The one held is the window of its record, by
+// `chain`. Any other is its number `word` at `niche` and blank around it.
+pub exact_niche = function (
+    b: Bool,
+    bytes: List(Content(Byte)),
+    at: Nat,
+    niche: Nat,
+    width: Nat,
+    size: Nat,
+    records: List(Content(Byte)),
+    word: List(Content(Byte)),
+    apart: Bool,
+    Held: 0 Type,
+    Free: 0 Type,
+    long: Eq(length(word), width),
+    fits: Le(add(niche, width), size),
+    laid: Eq(pick(b, apart, .Yes), .Yes),
+    chain: function (laid: Eq(apart, .Yes), read: Held, pads: Free)
+        -> Eq(fit(size, records), take(size, drop(at, bytes))),
+    read: Pick(b, Held, Eq(take(width, drop(add(at, niche), bytes)), word)),
+    pads: Pick(
+        b,
+        Free,
+        (
+            before: Blank(bytes, at, niche),
+            past: Blank(bytes, add(add(at, niche), width), sub(size, add(niche, width))),
+        ),
+    ),
+) -> Eq(fit(size, pick(b, records, append(replicate(niche, .Uninit), word))), take(size, drop(at, bytes))) {
+    match b {
+        .Yes { chain(laid, read, pads) }
+        .No {
+            rest = sub(size, add(niche, width));
+            tail = exact_pad(bytes, add(at, niche), rest, long, sym(read), pads.past);
+            joined = exact_join(
+                bytes,
+                at,
+                word,
+                add(width, rest),
+                length_replicate(.Uninit, T = Content(Byte), count = niche),
+                sym(pads.before),
+                tail,
+            );
+            count: Eq(add(niche, add(width, rest)), size) = _;
+            exact_move(bytes, append(replicate(niche, .Uninit), word), .Refl, count, joined)
+        }
+    }
+};
+
 // A value read from `bytes` at `at`, where the parts of its layout lie apart
 // and every byte it leaves free is .Uninit, is what serialize gives of it:
 // the bytes from `from` on are the window of `bytes` at `add(from, at)`. The
@@ -1649,35 +1810,35 @@ pub exact_in = function (
         }
         .Erased(rest) { self(rest, value, bytes, at, from, room, laid, read, pads) }
         .End { trans(fit_nil(sub(room, from)), sym(pads)) }
-        .Tagged(ctors, start, size, _) {
+        .Tagged(ctors, tag, start, size, _) {
             p1 = both_yes(laid);
             .Refl = equal_eq(p1.left, a = from, b = 0);
             p2 = both_yes(p1.right);
             p3 = both_yes(p2.right);
             p4 = both_yes(p3.right);
-            word: Le(8, start) = at_most_le(p3.left, a = 8, b = start);
+            before: Le(tag, start) = at_most_le(p3.left, a = tag, b = start);
             inner: Le(start, size) = at_most_le(p4.left);
-            digits8 = contents(digits(choice(ctors, value), 8));
-            tag = fit(start, digits8);
+            word = contents(digits(choice(ctors, value), tag));
+            lead = fit(start, word);
             records = serialize(ctors, value, 0);
-            digits_long: Eq(length(digits8), 8) = trans(
-                length_contents(digits(choice(ctors, value), 8)),
-                digits_len(choice(ctors, value), count = 8),
+            word_long: Eq(length(word), tag) = trans(
+                length_contents(digits(choice(ctors, value), tag)),
+                digits_len(choice(ctors, value), count = tag),
             );
-            padded = exact_pad(bytes, at, sub(start, 8), digits_long, sym(read.tag), pads.gap);
-            tag_count: Eq(add(8, sub(start, 8)), start) = _;
-            first: Eq(tag, take(start, drop(at, bytes))) = exact_move(bytes, digits8, .Refl, tag_count, padded);
+            padded = exact_pad(bytes, at, sub(start, tag), word_long, sym(read.tag), pads.gap);
+            tag_count: Eq(add(tag, sub(start, tag)), start) = _;
+            first: Eq(lead, take(start, drop(at, bytes))) = exact_move(bytes, word, .Refl, tag_count, padded);
             record: Eq(fit(sub(size, start), records), take(sub(size, start), drop(add(at, start), bytes))) =
                 self(ctors, value, bytes, add(at, start), 0, sub(size, start), p4.right, read.record, pads.record);
-            joined = exact_join(bytes, at, records, sub(size, start), fit_len(digits8, count = start), first, record);
+            joined = exact_join(bytes, at, records, sub(size, start), fit_len(word, count = start), first, record);
             count: Eq(add(start, sub(size, start)), size) = _;
-            here: Eq(fit(size, append(tag, records)), take(size, drop(at, bytes))) =
-                exact_move(bytes, append(tag, records), .Refl, count, joined);
+            here: Eq(fit(size, append(lead, records)), take(size, drop(at, bytes))) =
+                exact_move(bytes, append(lead, records), .Refl, count, joined);
             exact_room(
                 bytes,
                 at,
                 at_most_le(p2.left),
-                fit_len(append(tag, records), count = size),
+                fit_len(append(lead, records), count = size),
                 here,
                 pads.after,
             )
@@ -1696,23 +1857,35 @@ pub exact_in = function (
             .Refl = equal_eq(parts.left, a = from, b = 0);
             self(record, value, bytes, at, 0, room, parts.right, read, pads)
         }
-        .OneWord(_, _, _, held) {
+        .Niche(ctors, held, niche, width, low, size, _) {
             p1 = both_yes(laid);
             .Refl = equal_eq(p1.left, a = from, b = 0);
             p2 = both_yes(p1.right);
-            word: Le(8, room) = at_most_le(p2.left, a = 8, b = room);
-            match value {
-                .None {
-                    long = length_replicate(.Init(number(n = 0)), T = Content(Byte), count = 8);
-                    exact_room(bytes, at, word, long, sym(read), pads.after)
-                }
-                .Some(value = this) {
-                    serial = serialize(held, this, 0);
-                    here: Eq(fit(8, serial), take(8, drop(at, bytes))) =
-                        self(held, this, bytes, at, 0, 8, p2.right, read, pads.held);
-                    exact_room(bytes, at, word, fit_len(serial, count = 8), here, pads.after)
-                }
-            }
+            p3 = both_yes(p2.right);
+            taken = niche_number(choice(ctors, value), held, low);
+            word = contents(digits(taken, width));
+            records = serialize(ctors, value, 0);
+            chosen = pick(is_held(ctors, value, held), records, append(replicate(niche, .Uninit), word));
+            long: Eq(length(word), width) =
+                trans(length_contents(digits(taken, width)), digits_len(taken, count = width));
+            here: Eq(fit(size, chosen), take(size, drop(at, bytes))) = exact_niche(
+                is_held(ctors, value, held),
+                bytes,
+                at,
+                niche,
+                records,
+                word,
+                long,
+                at_most_le(p3.left),
+                p3.right,
+                function (fits, seen, free) { self(ctors, value, bytes, at, 0, size, fits, seen, free) },
+                read,
+                pads.inside,
+                apart = apart_in(ctors, value, 0, size),
+                Held = Reads(ctors, value, bytes, at),
+                Free = PadsIn(ctors, value, bytes, at, 0, size),
+            );
+            exact_room(bytes, at, at_most_le(p2.left), fit_len(chosen, count = size), here, pads.after)
         }
     }
 };
@@ -2247,6 +2420,57 @@ pub past_both = function (x: Nat, o: Nat, s: Nat) -> Eq(add(add(x, o), s), add(a
     _
 };
 
+// The read of a type of the niche shape moved to `other` at `there`, by
+// whether the value is the constructor held: `b`. The one held is moved by
+// `chain`. Any other is its number at `niche`, inside the bytes the two
+// share.
+pub same_niche = function (
+    b: Bool,
+    bytes: List(Content(Byte)),
+    other: List(Content(Byte)),
+    at: Nat,
+    there: Nat,
+    niche: Nat,
+    width: Nat,
+    size: Nat,
+    word: List(Content(Byte)),
+    apart: Bool,
+    Held: 0 Type,
+    Moved: 0 Type,
+    fits: Le(add(niche, width), size),
+    laid: Eq(pick(b, apart, .Yes), .Yes),
+    chain: function (
+        laid: Eq(apart, .Yes),
+        same: Eq(take(size, drop(at, bytes)), take(size, drop(there, other))),
+        read: Held,
+    ) -> Moved,
+    same: Eq(take(size, drop(at, bytes)), take(size, drop(there, other))),
+    read: Pick(b, Held, Eq(take(width, drop(add(at, niche), bytes)), word)),
+) -> Pick(b, Moved, Eq(take(width, drop(add(there, niche), other)), word)) {
+    match b {
+        .Yes { chain(laid, same, read) }
+        .No {
+            before: Le(niche, size) = _;
+            whole = split_at(before);
+            split = same_move(
+                bytes,
+                other,
+                .Refl,
+                .Refl,
+                whole,
+                same,
+                p2 = at,
+                q2 = there,
+                n2 = add(niche, sub(size, niche)),
+            );
+            past = same_skip(niche, sub(size, niche), bytes, other, at, there, split);
+            inside: Le(width, sub(size, niche)) = _;
+            here = same_take(bytes, other, add(at, niche), add(there, niche), inside, past, m = width);
+            trans(sym(here), read)
+        }
+    }
+};
+
 // A value read from `bytes` at `at` is read alike from `other` at `there`,
 // where the parts of its layout lie apart in `room` and the two have the
 // same bytes from `from` to `room`: no read takes a byte outside that room.
@@ -2406,7 +2630,7 @@ pub reads_same = function (
         }
         .Erased(rest) { self(rest, value, bytes, other, at, there, from, room, laid, same, read) }
         .End { .Unit }
-        .Tagged(ctors, start, size, _) {
+        .Tagged(ctors, tag, start, size, _) {
             p1 = both_yes(laid);
             .Refl = equal_eq(p1.left, a = from, b = 0);
             p2 = both_yes(p1.right);
@@ -2414,8 +2638,8 @@ pub reads_same = function (
             p4 = both_yes(p3.right);
             inner: Le(start, size) = at_most_le(p4.left);
             inside = same_take(bytes, other, at, there, at_most_le(p2.left), same, m = size);
-            word_fits: Le(8, size) = le_trans(at_most_le(p3.left, a = 8, b = start), inner);
-            first = same_take(bytes, other, at, there, word_fits, inside, m = 8);
+            tag_fits: Le(tag, size) = le_trans(at_most_le(p3.left, a = tag, b = start), inner);
+            first = same_take(bytes, other, at, there, tag_fits, inside, m = tag);
             whole = split_at(inner);
             split = same_move(
                 bytes,
@@ -2460,16 +2684,33 @@ pub reads_same = function (
             .Refl = equal_eq(parts.left, a = from, b = 0);
             self(record, value, bytes, other, at, there, 0, room, parts.right, same, read)
         }
-        .OneWord(_, _, _, held) {
+        .Niche(ctors, held, niche, width, low, size, _) {
             p1 = both_yes(laid);
             .Refl = equal_eq(p1.left, a = from, b = 0);
             p2 = both_yes(p1.right);
-            word: Le(8, room) = at_most_le(p2.left, a = 8, b = room);
-            inside = same_take(bytes, other, at, there, word, same, m = 8);
-            match value {
-                .None { trans(sym(inside), read) }
-                .Some(value = this) { self(held, this, bytes, other, at, there, 0, 8, p2.right, inside, read) }
-            }
+            p3 = both_yes(p2.right);
+            inside = same_take(bytes, other, at, there, at_most_le(p2.left), same, m = size);
+            word = contents(digits(niche_number(choice(ctors, value), held, low), width));
+            same_niche(
+                is_held(ctors, value, held),
+                bytes,
+                other,
+                at,
+                there,
+                niche,
+                width,
+                word,
+                at_most_le(p3.left),
+                p3.right,
+                function (fits, shared, got) {
+                    self(ctors, value, bytes, other, at, there, 0, size, fits, shared, got)
+                },
+                inside,
+                read,
+                apart = apart_in(ctors, value, 0, size),
+                Held = Reads(ctors, value, bytes, at),
+                Moved = Reads(ctors, value, other, there),
+            )
         }
     }
 };

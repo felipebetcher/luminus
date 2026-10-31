@@ -750,7 +750,7 @@ mod tests {
         };
         assert_eq!(
             symbol_declaration(&program, &linux, &give).as_deref(),
-            Ok("declare { i64, i64 } @give(i64 noundef, i64 noundef)")
+            Ok("declare { i8, i64 } @give(i8 noundef, i64 noundef)")
         );
         // It is not one LLVM type on this side of the boundary.
         assert!(matches!(

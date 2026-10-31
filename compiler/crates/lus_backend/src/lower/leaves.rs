@@ -288,6 +288,9 @@ pub struct Leaves {
     /// The variant of the tag alone of each variant in registers that a
     /// `match` on an address reads (`lang.md` 2.6), once made.
     tags: BTreeMap<VariantId, VariantId>,
+    /// The variant of a comparison a `match` on an address of the niche
+    /// shape tests its niche with, once made.
+    niche_test: Option<VariantId>,
     /// Every struct made, by what it is made of.
     structs: BTreeMap<StructEntry, LayoutId>,
     /// The records and variants whose leaves are being computed, outermost
@@ -617,6 +620,26 @@ impl Leaves {
         let tag = self.builder.variant(&name, tags)?;
         self.tags.insert(id, tag);
         Ok(Some(tag))
+    }
+
+    /// The variant a comparison of the niche of a type of the niche shape
+    /// gives (`lang.md` 5): `equal` where the niche holds the value, then
+    /// `differ`, made the first time it is asked for.
+    pub fn niche_test(&mut self) -> Result<VariantId, LeafError> {
+        if let Some(found) = self.niche_test {
+            return Ok(found);
+        }
+        let ctors = ["equal", "differ"]
+            .map(|name| CtorDef {
+                name: name.to_string(),
+                fields: Vec::new(),
+                memory: None,
+            })
+            .to_vec();
+        let name = self.free_name("niche_test");
+        let found = self.builder.variant(&name, ctors)?;
+        self.niche_test = Some(found);
+        Ok(found)
     }
 
     /// What each leaf of a type under `depth` variables is as an address

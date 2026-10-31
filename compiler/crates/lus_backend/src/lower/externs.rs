@@ -4244,7 +4244,10 @@ impl<'a> Emit<'_, 'a> {
             return Err(self.internal("a constructor given other leaves than its fields hold"));
         }
         let slot = self.value(Op::Slot(parts.lay.clone()))?;
-        if let Some(variant) = parts.tag {
+        // The niche shape has no tag: its niche is written after the fields.
+        if let Some(variant) = parts.tag
+            && parts.niche.is_none()
+        {
             let tag = self.value(Op::Make {
                 variant,
                 ctor,
@@ -4276,6 +4279,29 @@ impl<'a> Emit<'_, 'a> {
                     })?;
                 }
             }
+        }
+        // A constructor of the niche shape that is not the one held is its
+        // value in the niche (`lang.md` 5).
+        if let Some(niche) = &parts.niche
+            && let Some(bits) = niche.taken(ctor as usize)
+        {
+            let index = self.value(Op::ConstI64(niche.at))?;
+            let at = self.value(Op::ElemAddr {
+                base: slot,
+                of: Lay::Leaf(Ty::Byte),
+                index,
+                in_bounds: true,
+            })?;
+            let value = match niche.ty() {
+                Ty::Ptr => self.value(Op::ConstNull)?,
+                ty => self.value(Op::Const { ty, bits })?,
+            };
+            self.op(Op::Store {
+                to: at,
+                value,
+                volatile: false,
+                unaligned: true,
+            })?;
         }
         self.end(End::Jump {
             to: join,

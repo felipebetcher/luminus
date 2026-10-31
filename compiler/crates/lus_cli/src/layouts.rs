@@ -88,7 +88,7 @@ fn leaves<'a>(laid: &'a Laid, base: &BigUint, out: &mut Vec<(BigUint, &'a Laid)>
                 leaves(field, &(base + offset), out);
             }
         }
-        Laid::Scalar(..) | Laid::Tagged(..) | Laid::Untagged(..) | Laid::OneWord { .. } => {
+        Laid::Scalar(..) | Laid::Tagged { .. } | Laid::Untagged(..) | Laid::Niche { .. } => {
             out.push((base.clone(), laid));
         }
     }
@@ -127,14 +127,30 @@ fn variant(laid: &Laid, id: VariantId, program: &Program, layouts: &Layouts) -> 
         return false;
     }
     match laid {
-        Laid::OneWord { full, .. } => {
-            found.niche.and_then(|niche| usize::try_from(niche).ok()) == Some(*full)
-        }
-        Laid::Tagged(records, start, _) => {
-            found.niche.is_none()
+        // The niche shape: the constructor held, where its niche is and the
+        // values taken, and every record at offset 0.
+        Laid::Niche {
+            ctors,
+            held,
+            at,
+            width,
+            low,
+            ..
+        } => found.held.is_some_and(|found_held| {
+            usize::try_from(found_held.ctor).ok() == Some(*held)
+                && BigUint::from(found_held.niche.at) == *at
+                && found_held.niche.width == u64::from(*width)
+                && BigUint::from(found_held.niche.lo) == *low
+        }) && found.payload_offset == 0
+            && same_records(ctors, found, def, program, layouts),
+        Laid::Tagged {
+            ctors, tag, start, ..
+        } => {
+            found.held.is_none()
                 && !found.untagged
+                && found.tag_size == u64::from(*tag)
                 && *start == BigUint::from(found.payload_offset)
-                && same_records(records, found, def, program, layouts)
+                && same_records(ctors, found, def, program, layouts)
         }
         // With no tag every constructor starts at 0.
         Laid::Untagged(records, _) => {

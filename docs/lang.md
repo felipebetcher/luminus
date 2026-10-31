@@ -3669,11 +3669,11 @@ pub Layout = 0 type {
     pub Field(offset: Nat, layout: Self, rest: Self),
     pub Erased(rest: Self),
     pub End,
-    pub Tagged(ctors: Self, start: Nat, size: Nat, align: Nat),
+    pub Tagged(ctors: Self, tag: Nat, start: Nat, size: Nat, align: Nat),
     pub Untagged(ctors: Self, size: Nat, align: Nat),
     pub Choice(record: Self, rest: Self),
     pub Last(record: Self),
-    pub OneWord(empty: Nat, full: Nat, none: Self, held: Self),
+    pub Niche(ctors: Self, held: Nat, at: Nat, width: Nat, low: Nat, size: Nat, align: Nat),
 };
 pub extern layout: function (T: Type) -> Layout;
 ```
@@ -3683,10 +3683,12 @@ declared: `.Field(offset, layout, rest)` for a field with bytes, `.Erased(rest)`
 for one held at `0` or `tracked`. The records of the constructors of a type
 of several are a chain too, `.Choice(record, rest)` to `.Last(record)`, in
 the order they are declared. A link of a chain has no size of its own.
-`.OneWord(empty, full, none, held)` is a type of the one-word shape (section
-5): `empty` and `full` are the places of its two constructors, `none` the
-record of the one at `empty`, which takes no byte, and `held` the record of
-the one at `full`, which holds the address.
+`.Tagged(ctors, tag, start, size, align)` is a type of the tag shape (section
+5): its tag is `tag` bytes at offset 0, and each record starts at `start`.
+`.Niche(ctors, held, at, width, low, size, align)` is a type of the niche
+shape: each record is at offset 0, the constructor at `held` is its record,
+and the `j`-th other is the number `low + j`, below `2^(8 width)`, in the
+`width` bytes at `at`, where it takes no byte else.
 
 `layout` is declared with no body, and it is the one place where a type
 becomes data: no Luminus function reads the formers of a type (rule 3 of
@@ -3703,7 +3705,7 @@ becomes data: no Luminus function reads the formers of a type (rule 3 of
 | a type of class `0` or `tracked`, `Type` | `.Record(.Erased(.End), 0, 1)`: no byte, and a field no byte holds |
 | a type of no constructor | `.Record(.End, 0, 1)`: no byte |
 | a tuple type, or a `type` of one constructor | `.Record` of its fields, each at its offset with its layout, with the size and the alignment of section 5 |
-| a `type` of several constructors whose tag, fields and built constructors are decided whatever the variables (below) | `.Tagged`, `.OneWord` or `.Untagged` of the records of its constructors, or the `.Record` of the one that is built (section 5) |
+| a `type` of several constructors whose tag, fields and built constructors are decided whatever the variables (below) | `.Tagged`, `.Niche` or `.Untagged` of the records of its constructors, or the `.Record` of the one that is built (section 5) |
 
 Conversion knows no local, so a record is laid out where the layout of each
 of its fields is known whatever the variables it names: `Vec(T)` of
@@ -3773,8 +3775,8 @@ pub rep_cells = function (T: Type, cells: List(Content(T))) -> List(Content(Rep(
 `Rep` of an array is the list of the contents of its cells, of a record the
 chain of its fields with bytes, `(head, tail)` to `Unit`, and of a type of
 several constructors which one it is: `.Error` past each record before it,
-then `.Ok` of its record, but at the last, whose record stands alone; of a
-one-word type `.Some` of the record of `full`, or `.None`. A scalar holds no
+then `.Ok` of its record, but at the last, whose record stands alone, at
+the tag shape and the niche shape alike. A scalar holds no
 cell, and is seen as its bytes: its `Rep` is `ScalarRep(kind)` of the
 prelude, which is `List(Byte)`, but at an address. An address is seen as
 `(number: Nat, reach: Nat, word: List(Byte))`: its number, the size of a cell
@@ -3806,8 +3808,8 @@ pub align = function (T: Type) -> Nat { align_of(layout(T)) };
 
 `size_of` and `align_of` of the prelude read the numbers of a layout: of an
 `.Array(element, count)` `mul(count, size_of(element))` and the alignment of
-the element, of an `.Unaligned(inner)` the size of `inner` and `1`, of a
-`.OneWord` `8` and `8`, and of every other the numbers it holds. So each
+the element, of an `.Unaligned(inner)` the size of `inner` and `1`, and of
+every other the numbers it holds. So each
 computes to a number where the layout does, in conversion as in arithmetic:
 `size(u64)` is `8`, as `add(4, 4)` is, and `size(Ref(T))` is `8` whatever `T`
 is. `Array(Byte, size(u64))`, `Array(Byte, 8)` and `Array(Byte,
@@ -5636,7 +5638,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   or in the type of a field of a tuple type. So `(low: u8, high: u64)` is
   closed inside any function, and `Ref(T)` is not where `T` is a parameter.
   Every closed type that section 5 gives a layout is read: a record, a
-  tuple, a type with a tag, the one-word shape, and what is nested in them.
+  tuple, a type of the tag shape or the niche shape, and what is nested in
+  them.
   Whoever checks a certificate computes the same
   layout from the same section: `size(u64)` is `8` in every reading of a
   problem. A `size(Array(T, n))` whose `T` has a closed size `k` is `k`
@@ -6642,8 +6645,8 @@ pub from_bytes = 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T
   several constructors goes without a tag, and no array of a count that is
   not zero holds cells of no size, at any depth. A type of class `0` or
   `tracked` is laid out with a field no byte holds (section 2.10), so it is
-  not whole either. At the one-word shape both records are read: the
-  constructor whose word is zero takes no byte, but a field of it held at
+  not whole either. At the niche shape every record is read: a
+  constructor of a value taken takes no byte, but a field of it held at
   `0` or `tracked` is a part the bytes do not give. A type that keeps such a part has no `Valid`, whichever
   constructor the bytes would choose: no bytes give a proof, a token or a
   function, the empty list is no value of a type of class `0`, and one list
@@ -6665,11 +6668,12 @@ pub from_bytes = 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T
   are numbers: a piece of an address is no byte of an integer, and an integer
   is read from the bytes of an address only by `bytes.value` of each byte. A
   `Byte` is itself, any full byte. An address is its eight pieces, in order.
-  An array has `n` cells, each read at its place. A type with a tag has the
-  bytes of the number of its constructor, `digits(choice(..), 8)`, in its
-  first word, lowest byte first, and the record of that constructor at
-  `start`. A type of the one-word shape is eight `number(0)` for the
-  constructor that holds no address, and the record of the other. Every
+  An array has `n` cells, each read at its place. A type of the tag shape
+  has the bytes of the number of its constructor, `digits(choice(..),
+  tag)`, in its first `tag` bytes, lowest byte first, and the record of that
+  constructor at `start`. A type of the niche shape has, for the `j`-th
+  constructor that is not `held`, `digits(low + j, width)` at `at`, and the
+  record of `held` for that one. Every
   other byte is free, and may be `.Uninit`: the padding of a record, the
   padding after a tag, and what a constructor leaves of the bytes of the
   largest one. Every target the compiler has puts the lowest byte first.
@@ -6689,7 +6693,8 @@ writes the proof as a term, which the kernel checks as it checks any term
   integer `from_numbers(values)` of the numbers there, a `Byte` the byte, an
   address `address_as(of, T = T)` of the address `of` whose eight pieces are
   there, in order, at the type `T` the `Ref` points to, and a type with a tag
-  or of one word the constructor its tag or its word names. A tuple, a record
+  the constructor its tag names: at the niche shape a value taken names its
+  constructor, and any other `held`, whose record is then read. A tuple, a record
   and an array are made from their fields and cells. The tag is read from
   closed numbers: bytes that are full and whose numbers are not known choose
   no constructor. No list of numbers is an address: a number becomes an
@@ -6722,11 +6727,12 @@ pattern, the lowest first, each `number(low_byte(..))`, where `low_byte(n)`
 is the `u8` whose number is `rem(n, 256)` (the law `nat_low_byte`); a `Byte`
 itself; an address its eight pieces. An array gives the bytes of each cell,
 and `size_of` of the element `.Uninit` for an empty cell. A record gives each
-field at its offset and `.Uninit` before it and after the last. A type with a
-tag gives the bytes of the number of the constructor, `digits(choice(..),
-8)`, in its first word, then the record of that constructor at `start`, and
-`.Uninit` past it. A type of the one-word shape gives eight `number(0)`, or
-the record of `full`. A field that is erased or tracked gives nothing, as in
+field at its offset and `.Uninit` before it and after the last. A type of the
+tag shape gives the bytes of the number of the constructor, `digits(choice(..),
+tag)`, in its first `tag` bytes, then the record of that constructor at
+`start`, and `.Uninit` past it. A type of the niche shape gives the record of
+`held`, or for the `j`-th other constructor `digits(low + j, width)` at `at`
+and `.Uninit` around it. A field that is erased or tracked gives nothing, as in
 its layout. The checker reads a call of `to_bytes` as it is written: it
 unfolds it only where conversion compares it with a term of another head, as
 `bytes_len` asks.
@@ -6765,7 +6771,7 @@ bytes of a `value` whose type has a tag are known where `value` computes to
 a constructor: the tag is the bytes of its number, the fields are read by
 the layout of that constructor, and every other byte is `.Uninit`. Where it
 does not compute to one, no rule reads its bytes at another type, and the
-bytes of a `value` of the one-word shape are known where it computes to a
+bytes of a `value` of the niche shape are known where it computes to a
 constructor. A byte that no rule reads fails the hole, and the error names
 it.
 
@@ -6806,7 +6812,8 @@ that a cell of `T` at that number ends below `2^64` (section 2.10).
 Otherwise the hole fails (LUS3005). The error names the address and the type
 it is read at. The rule is read at every `Ref` of the type: a field, an
 element, the `Ref` under an `Unaligned`, the field of a constructor that a
-tag names, and the address of a type of the one-word shape.
+tag names, and the address in the record `held` of a type of the niche
+shape.
 
 The bytes of a value that is not written out hold the address of a field that
 no term names: `to_bytes(item)` with `item: (count: u64, next: Ref(U))` and no
@@ -6917,9 +6924,9 @@ hole of `Valid` under the two binders, with `long` in scope for the length
 numbers that are not known, read in order from the first. So the hole is
 decided when `T` asks no more of each byte than to be a number or free: an
 integer type, `Byte`, an `Unaligned` of one, and an array, a tuple or a record
-of those, with their padding. It fails at a `Ref` and at a type of the one-word
-shape, since a number is no address; at a type with a tag, since the tag is
-read from closed numbers; at a function type; at a field that is erased or
+of those, with their padding. It fails at a `Ref`, since a number is no
+address; at a type with a tag, of either shape, since the tag is read from
+closed numbers; at a function type; at a field that is erased or
 tracked; and at a type whose layout is not known. The error is LUS3005, and
 says what the type asks there. A type variable has no `Plain` by a hole: a
 generic function takes it as a premise, and a fact of that type in scope is
@@ -7701,8 +7708,8 @@ of 1.3).
 The hardware gives any bits, so a register is read at a type of which every
 list of `size(T)` numbers is a value: `plain: Plain(T)` of `bytes.lus`
 (section 3.5). It is an integer type, `Byte`, an `Unaligned` of one, and an
-array, a tuple or a record of those. A `Ref`, a type with a tag, a type of the
-one-word shape and a function type are none: `device.read` at one is LUS3005.
+array, a tuple or a record of those. A `Ref`, a type with a tag, of either
+shape, and a function type are none: `device.read` at one is LUS3005.
 `plain` is erased, and a call leaves it to the checker. A function that reads
 at a type variable takes `plain: Plain(T)` and passes it on, `device.read(at,
 plain = plain)`. `device.write` asks nothing of `T`: it stores a value that
@@ -11576,27 +11583,60 @@ definition and every tracked function. After that:
   `Result(u64, Exited)` is one `u64`, and `Result((host: Host(_)), Exited)` has
   no byte. A value of another constructor is unreachable code, and so is
   the branch of a `match` that takes it;
-- a type of two constructors that needs a tag, one with no leaf in the
-  program and one whose one leaf in the program is an address, of a `Ref`
-  or of a `Thread`, is one word: the address, and zero for the constructor
-  with none. A leaf is a scalar the value is made of: a record has the
-  leaves of its fields, an array of one cell those of its cell, an
-  `Unaligned(T)` those of `T`, and what takes no byte has none.
-  `Option(Ref(T))` and `Option((at: Ref(T), access: Access(at, .Uninit),
-  alloc: Alloc(at)))` are one word, and a `match` on one compares with zero.
-  A `Ref` is never zero: its number is above zero and its cell ends below
-  `2^64`, so no address computed inside the cell wraps to zero (section
-  2.10). A `Thread` is the address of a block `malloc` gave, and `spawn`
-  gives `.Error` where it gave none;
-- every other type that needs a tag (section 3.3) has it as one word at
-  offset 0 that holds the number of the constructor, its place in the
-  declaration counted from 0. The fields in the program of each constructor
-  are laid out as a struct of their own, and every one of these starts at
-  the same offset, the first after the tag that the largest alignment among
-  them divides. The alignment of the type is the largest of the word's and
-  theirs, and its size is that offset plus the largest of their sizes,
-  rounded up to the alignment. A type whose constructors have no field in
-  the program is the tag alone;
+- a type that needs a tag (section 3.3) has one of two shapes, the tag
+  shape and the niche shape, and takes the smaller; the tag shape where the
+  two are of one size, or where the niche shape does not apply;
+- the tag shape has its tag at offset 0: the number of the constructor, its
+  place in the declaration counted from 0, as an unsigned integer. The
+  fields in the program of each constructor are laid out as a struct of
+  their own. The tag is the smallest of 1, 2, 4 and 8 bytes that holds the
+  number of the last constructor, and every struct starts at the same
+  offset, `start`: the first after the tag that the largest alignment among
+  them divides. The bytes between the tag and `start` are padding. The
+  alignment of the type is the largest of the tag's and theirs, and its size
+  is `start` plus the largest of their sizes, rounded up to the alignment. A
+  type whose constructors have no field in the program is the tag alone.
+  `Dec(P)` is one byte; a type of three constructors of one `u32` each is a
+  tag of one byte and the `u32` at 4, 8 bytes;
+- the niche of a scalar is the values its type never holds, as a range of
+  valid values `lo ..= hi` that may wrap: an address of a `Ref` or a
+  `Thread` is never 0 (`1 ..= 2^64 - 1`), and the tag of the tag shape never
+  holds a number past the last constructor (`0 ..= n - 1`). A `Byte` and a
+  code address hold every value, and so does an integer, but where a proof
+  says otherwise: a field `f` of a record of an unsigned integer type, with
+  a field of the same record held at `0` whose type is written in the
+  declaration as `Lt(nat(f), c)`, `Le(nat(f), c)`, `Lt(c, nat(f))` or
+  `Le(c, nat(f))`, `c` a numeral, holds only the values those fields leave,
+  `0 ..= c - 1`, `0 ..= c`, `c + 1 ..= 2^b - 1` or `c ..= 2^b - 1` of its `b`
+  bits, and those of several such fields at once. Nothing else is read: a
+  bound that is no numeral where the type is declared, as a parameter of
+  the type, says nothing, since a layout is the same at every value of what
+  is erased. The niche of a layout is the
+  niche of one of its scalars, at its offset: of a record, the niche of its
+  field that leaves the most values out, the first among those that leave
+  as many; of an `Unaligned(T)` that of `T`; of the tag shape its tag; of
+  the niche shape its scalar with the values it takes (below). An array and
+  a type that needs no tag have none;
+- the niche shape applies where every constructor but one takes no byte, and
+  that one, `held`, has a niche that leaves out at least as many values as
+  there are other constructors. It is the record of `held` alone, with every
+  record at offset 0: its alignment is the largest among the records, and
+  its size that of `held` rounded up to it. Each other
+  constructor is a value its niche leaves out, written in the scalar of the
+  niche, and nothing else: the values taken are the ones just below `lo`,
+  counting down and wrapping, and the `j`-th other constructor in the
+  declaration, from 0, is `low + j`, where `low` is the lowest value taken.
+  Any value that is not taken is `held`. The scalar then holds `low ..= hi`,
+  which is its niche for a type that holds this one. `Option(Ref(T))` and
+  `Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at)))` are
+  one word, `.None` the zero: a `Ref` is never zero, since its number is
+  above zero and its cell ends below `2^64`, so no address computed inside
+  the cell wraps to zero (section 2.10). A `Thread` is the address of a
+  block `malloc` gave, and `spawn` gives `.Error` where it gave none. With
+  `Error` of 20 constructors and `Other(number: i32)`, a tag of one byte and
+  the `i32` at 4, `Stopped = Failed(error: Error) | Cancelled | TimedOut` puts
+  `.Cancelled` and `.TimedOut` at 254 and 255 of the tag of `Error`, and
+  `Result(Unit, Stopped)` puts `.Ok` at 253: each is 8 bytes;
 - a type of several constructors that needs no tag, one whose indices leave
   one constructor at each instance (section 3.3), is laid out as a type with
   a tag, less the tag: the fields in the program of each constructor are a
@@ -11661,14 +11701,16 @@ definition and every tracked function. After that:
   same layout, because a layout cannot depend on an erased value;
 - the backend lays out every type it compiles by its own code. Where
   `layout` of the type computes (section 2.10), the two are compared: the
-  size, the alignment, the offset of each field in the program, which
-  constructor of a type of one word holds the address, and where the fields
-  start after a tag. A difference is a fault of the compiler (LUS9003), and
+  size, the alignment, the offset of each field in the program, the width
+  of a tag and where the fields start after it, and of the niche shape the
+  constructor held, the offset and the width of the niche and the values
+  taken. A difference is a fault of the compiler (LUS9003), and
   nothing is built: a proof would speak of another layout than the one that
   runs;
 - `match` is a jump on the tag. A `match` on an address loads the tag from
-  the cell, the word at offset 0, or the one word of a type of that shape,
-  and jumps (section 2.6); its fields are not read. The address of the
+  the cell, at offset 0, or the scalar of the niche of a type of the niche
+  shape, and jumps (section 2.6): on a value taken to the constructor it
+  names, and on any other to `held`. Its fields are not read. The address of the
   field of a constructor in a cell, `p.f.ref` in the branch of that
   constructor, is the address of the cell plus the offset where the records
   of the constructors start and the offset of the field in the record of
@@ -11709,8 +11751,10 @@ definition and every tracked function. After that:
   keeps, and a slot that its constructor leaves alone holds nothing, LLVM's
   `poison`, which a store writes as nothing. So a parameter, an argument or
   a result is not said `noundef` at such a slot; it is at the tag and at a
-  slot that every constructor uses. A type of one word is the address or
-  zero, and is defined whole;
+  slot where every constructor keeps a leaf that is itself always defined.
+  A type of the niche shape is the record of `held` in memory, and its tag
+  and slots in registers; a type of one word is the address or zero, and is
+  defined whole;
 - a local is a register, or a slot of the frame from its binding when it is
   a local with an address (section 2.10): `x.ref` is the address of the
   slot. The slot is dead after the `}` of its local. Its address is still a
@@ -12004,8 +12048,8 @@ definition and every tracked function. After that:
     error (LUS6006). An erased function, a tracked function and an
     instruction of the table are not symbols and are exempt.
     What crosses is laid out as above: a tuple is a C struct of its fields
-    in the program, a variant is a tag word followed by the largest
-    constructor, and a variant of the one-word shape above is one word.
+    in the program, and a variant is laid out in the tag shape or the
+    niche shape above.
 
     A declaration written with `...` is a C function that takes more
     arguments than it names, as `int open(const char *, int, ...)`. Its C
@@ -12120,7 +12164,7 @@ the compiler's.
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `append_same`, `append_nil_front`, `append_cons_front`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `append_same`, `append_nil_front`, `append_cons_front`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
@@ -12144,7 +12188,7 @@ the compiler's.
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `Rmw`, `rmw_value`, `RmwFits`, `rmw`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_rmw` (section 4.10) |
-| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; an array of a `Plain` type, `same_take`, `same_skip`, `same_move`, `cells_same`, `room_split`, `place_shift`, `part_fits`, `part_split`, `part_inside`, `split_at`, `past_both`, `reads_same`, `rep_cells_len`, `room_head`, `room_tail`, `window_inside`, `as_long`, `numbers_cells`, `when_sized`, `when_sized_yes`, `whole_array`, `all_room`, `valid_cells` and `plain_array`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `pick`, `Pick`, `is_held`, `niche_number`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_niche`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_niche`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; an array of a `Plain` type, `same_take`, `same_skip`, `same_move`, `cells_same`, `room_split`, `place_shift`, `part_fits`, `part_split`, `part_inside`, `split_at`, `past_both`, `same_niche`, `reads_same`, `rep_cells_len`, `room_head`, `room_tail`, `window_inside`, `as_long`, `numbers_cells`, `when_sized`, `when_sized_yes`, `whole_array`, `all_room`, `valid_cells` and `plain_array`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device`, which are definitions (sections 4.2 and 4.6) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with its allocator and its instance in its type, and `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the token of the allocator of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free, and a ticket while it is taken. `issued(tickets)`, the `Law` of the tickets, a counter at or below `tickets`; `Tickets(book, tickets, count)`, a `Token` of `count` tickets; `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`, which takes the number of tickets and gives them all; `lock`, a compare and exchange at `.Acquire` in a loop, which takes a ticket and the thread's `Blocking` and gives the `P`, the guard and the `Blocking`; `unlock`, which takes the guard and the `P`, gives the ticket back, and is a store at `.Release`; `cancel`, which takes the whole `Stake`, the whole `Seen` and every ticket, and gives the access to the flag back, with `Eq(state, 0)` and the `P` (section 4.10) |
