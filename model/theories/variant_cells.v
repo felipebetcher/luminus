@@ -1,9 +1,11 @@
 (** A variant in a cell ([lang.md] 2.10, "A variant in a cell"): the cut of
-    the access to a type with a tag at the constructor its content states,
-    with its shell, and its mend. The cell is laid out as section 5 of
-    [lang.md] says: the tag at offset 0, then the record of the constructor
-    at [tagged_start]. The cut gives the access to that record at that
-    offset, and the shell keeps the rest of the cell. *)
+    the access to a type of several constructors at the constructor its
+    content states, with its shell, and its mend. The cell is laid out as
+    section 5 of [lang.md] says. With a tag, the tag is at offset 0 and the
+    record of the constructor at [tagged_start]. With no tag, the record is
+    at offset 0. In one word, the word is the record of the constructor
+    with an address. The cut gives the access to that record at its offset,
+    and the shell keeps the rest of the cell. *)
 
 From iris.bi Require Import fractional.
 From iris.proofmode Require Import proofmode.
@@ -539,6 +541,454 @@ Section variant_cells.
     iApply (owned_uninit (tagged R Rs Hn) l _ _ _ _ Hp
       (split3_length _ _ _ _ (tagged_room R Rs - ty_size T) HA HBlen) Hsize Hb Hg with "H").
   Qed.
+
+  (** * The levels on top of a run of cells *)
+
+  (** A list of levels raised to its own heights is itself. *)
+  Lemma raise_self (gs : list (list erasure)) : raise gs (length <$> gs) = gs.
+  Proof.
+    induction gs as [|g gs IH]; [done|].
+    change (raise (g :: gs) (length <$> g :: gs))
+      with ((g ++ replicate (length g - length g) blank) :: raise gs (length <$> gs)).
+    by rewrite Nat.sub_diag app_nil_r IH.
+  Qed.
+
+  (** The levels of each cell topped with [tp] are those levels, and [tp]
+      above them. *)
+  Lemma towers_tops l q (gs : list (list erasure)) (tp : list erasure) :
+    towers l q ((λ g, g ++ tp) <$> gs) ⊣⊢
+    towers l q gs ∗ lifts l q (length <$> gs) (length <$> gs) tp.
+  Proof. rewrite -{1}(raise_self gs) towers_raise ?length_fmap //. Qed.
+
+  (** A run of cells whose levels are topped with [tp], cut from the levels
+      on top. The record's own facts give its heights. *)
+  Lemma owned_tops l q (B : list val → vProp) bs gs hT tp :
+    (∀ ws, B ws ⊢ ⌜length <$> gs = hT⌝) →
+    owned l q B bs ((λ g, g ++ tp) <$> gs) ⊣⊢ owned l q B bs gs ∗ lifts l q hT hT tp.
+  Proof.
+    intros HB. rewrite /owned towers_tops. iSplit.
+    - iIntros "[(%ws & Hl & Hb) [Hf [Hg Ht]]]". iDestruct (HB with "Hb") as %<-.
+      iFrame.
+    - iIntros "[[(%ws & Hl & Hb) [Hf Hg]] Ht]". iDestruct (HB with "Hb") as %<-.
+      iFrame.
+  Qed.
+
+  (** A pure fact of the words of a run of cells is a fact apart. *)
+  Lemma owned_pure l q (P : Prop) (A : list val → vProp) bs gs :
+    owned l q (λ ws, ⌜P⌝ ∗ A ws)%I bs gs ⊣⊢ ⌜P⌝ ∗ owned l q A bs gs.
+  Proof.
+    rewrite /owned. iSplit.
+    - iIntros "[(%ws & Hl & %HP & Ha) $]". iSplit; [done|]. iExists ws. iFrame.
+    - iIntros "[%HP [(%ws & Hl & Ha) $]]". iExists ws. by iFrame.
+  Qed.
+
+  Lemma towers_room l q gs tp (n k : nat) hT :
+    length gs = n → length <$> gs = hT →
+    towers l q ((λ g, g ++ tp) <$> (gs ++ replicate k [])) ⊣⊢
+    towers l q gs ∗ towers (l >> n) q (replicate k []) ∗
+    lifts l q (hT ++ replicate k 0) (hT ++ replicate k 0) tp.
+  Proof.
+    intros <- <-. rewrite towers_tops towers_app fmap_app fmap_replicate /=.
+    iSplit; [iIntros "([$ $] & $)"|iIntros "($ & $ & $)"].
+  Qed.
+
+  (** A run of cells cut in two: the cells of a record of [n] cells from
+      [l], and [k] cells of padding past it, with the levels on top of the
+      whole. It is [owned_variant] with no head. *)
+  Lemma owned_room l q (B : list val → vProp) (n k : nat) bs gs hT tp :
+    (∀ ws, B ws ⊢ ⌜length ws = n ∧ length bs = n ∧ length <$> gs = hT⌝) →
+    length hT = n →
+    owned l q (λ ws, ∃ w2 w3, ⌜ws = w2 ++ w3 ∧ length w3 = k⌝ ∗ B w2)%I
+      (bs ++ replicate k 1) ((λ g, g ++ tp) <$> (gs ++ replicate k [])) ⊣⊢
+    owned l q B bs gs ∗
+    owned (l >> n) q (λ ws, ⌜length ws = k⌝)%I (replicate k 1) (replicate k []) ∗
+    lifts l q (hT ++ replicate k 0) (hT ++ replicate k 0) tp.
+  Proof.
+    intros HB HhT. rewrite /owned. iSplit.
+    - iIntros "[(%ws & Hl & %w2 & %w3 & [-> %H3] & Hb) [Hf Hg]]".
+      iDestruct (HB with "Hb") as %(H2 & Hbs & Hgs).
+      have Hgl : length gs = n by rewrite -HhT -Hgs length_fmap.
+      iDestruct (cells_app with "Hl") as "[Hl2 Hl3]".
+      iDestruct (fills_app with "Hf") as "[Hf2 Hf3]".
+      iDestruct (towers_room l q gs tp n k hT Hgl Hgs with "Hg") as "(Hg2 & Hg3 & Hg4)".
+      rewrite H2 Hbs. iSplitL "Hl2 Hb Hf2 Hg2"; [iFrame "Hf2 Hg2"; iExists w2; iFrame|].
+      iFrame "Hf3 Hg3 Hg4". iExists w3. iFrame "Hl3". by iPureIntro.
+    - iIntros "([(%w2 & Hl2 & Hb) [Hf2 Hg2]] & [(%w3 & Hl3 & %H3) [Hf3 Hg3]] & Hg4)".
+      iDestruct (HB with "Hb") as %(H2 & Hbs & Hgs).
+      have Hgl : length gs = n by rewrite -HhT -Hgs length_fmap.
+      rewrite fills_app (towers_room l q gs tp n k hT Hgl Hgs) Hbs.
+      iFrame "Hf2 Hf3 Hg2 Hg3 Hg4". iExists (w2 ++ w3). rewrite cells_app H2.
+      iFrame "Hl2 Hl3". iExists w2, w3. iFrame "Hb". by iPureIntro.
+  Qed.
+
+  Lemma split2_length (B : list val → vProp) (n k : nat) :
+    (∀ ws, B ws ⊢ ⌜length ws = n⌝) →
+    ∀ ws, (∃ w2 w3, ⌜ws = w2 ++ w3 ∧ length w3 = k⌝ ∗ B w2) ⊢ ⌜length ws = (n + k)%nat⌝.
+  Proof.
+    iIntros (HB ws) "(%w2 & %w3 & [-> %H3] & Hb)". iDestruct (HB with "Hb") as %H2.
+    iPureIntro. rewrite length_app. lia.
+  Qed.
+
+  (** * A variant with no tag *)
+
+  (** The level the type with no tag keeps above every cell, where its
+      constructor is not fixed: the value as an erased value. *)
+  Definition untagged_top R Rs (j : nat) (v : ctors_car R Rs) : list erasure :=
+    if untagged_fixed R Rs j then [] else [ctors_code R Rs v].
+
+  Lemma untagged_ghost_top R Rs j (v : ctors_car R Rs) :
+    untagged_ghost R Rs j v = (λ g, g ++ untagged_top R Rs j v) <$> untagged_base_ghost R Rs v.
+  Proof.
+    rewrite /untagged_ghost /untagged_top. destruct (untagged_fixed R Rs j); [|done].
+    rewrite -{1}(list_fmap_id (untagged_base_ghost R Rs v)). apply list_fmap_ext.
+    intros _ g _. by rewrite app_nil_r.
+  Qed.
+
+  Lemma untagged_heights_top R Rs j (v : ctors_car R Rs) :
+    untagged_heights R Rs j =
+    (λ h, h + length (untagged_top R Rs j v)) <$> untagged_base_heights R Rs j.
+  Proof.
+    rewrite /untagged_heights /untagged_top. destruct (untagged_fixed R Rs j).
+    - rewrite -{1}(list_fmap_id (untagged_base_heights R Rs j)). apply list_fmap_ext.
+      intros _ h _. unfold id. simpl. lia.
+    - apply list_fmap_ext. intros _ h _. simpl. lia.
+  Qed.
+
+  Lemma untagged_fill_chosen R Rs (v : ctors_car R Rs) T (a : ty_car T) :
+    chosen R Rs v T a →
+    untagged_fill R Rs v = ty_fill T a ++ replicate (untagged_size R Rs - ty_size T) 1.
+  Proof. intros Hc. by rewrite /untagged_fill (chosen_fill _ _ _ _ _ Hc) (chosen_size _ _ _ _ _ Hc). Qed.
+
+  Lemma untagged_ghost_chosen R Rs j (v : ctors_car R Rs) T (a : ty_car T) :
+    chosen R Rs v T a →
+    untagged_ghost R Rs j v =
+    (λ g, g ++ untagged_top R Rs j v) <$>
+      (ty_ghost T a ++ replicate (untagged_size R Rs - ty_size T) []).
+  Proof.
+    intros Hc. by rewrite untagged_ghost_top /untagged_base_ghost (chosen_ghost _ _ _ _ _ Hc)
+      (chosen_size _ _ _ _ _ Hc).
+  Qed.
+
+  (** The cells hold bytes, so what the type says of their words is that
+      the constructor is [j], the record, and the padding past it. *)
+  Lemma untagged_rep_parts R Rs j (v : ctors_car R Rs) T (a : ty_car T) q ws :
+    chosen R Rs v T a → Forall is_byte_val ws →
+    untagged_rep R Rs j v q ws ⊣⊢
+    ⌜ctors_index R Rs v = j⌝ ∗
+    ∃ w2 w3, ⌜ws = w2 ++ w3 ∧ length w3 = untagged_size R Rs - ty_size T⌝ ∗ ty_rep T a q w2.
+  Proof.
+    intros Hc Hb. rewrite (untagged_rep_chosen _ _ _ _ _ _ _ _ Hc). iSplit.
+    - iIntros "[$ (%w2 & %w3 & Hp & H & _)]". iExists w2, w3. iFrame.
+    - iIntros "[$ (%w2 & %w3 & Hp & H)]". iExists w2, w3. iFrame. by iPureIntro.
+  Qed.
+
+  Lemma access_untagged_owned R Rs j l (v : ctors_car R Rs) q :
+    access (untagged R Rs j) l (Init v) q ⊣⊢
+    ⌜placed_at (untagged R Rs j) l⌝ ∗
+    owned l q (untagged_rep R Rs j v q) (untagged_fill R Rs v) (untagged_ghost R Rs j v).
+  Proof. done. Qed.
+
+  (** The record of a constructor is at the address of the cell, which has
+      its facts: every alignment of a constructor divides the alignment of
+      the type, and the record ends inside the cell ([lang.md] 5). *)
+  Lemma untagged_placed R Rs j l T :
+    T ∈ R :: Rs → placed_at (untagged R Rs j) l → placed_at T l.
+  Proof.
+    intros HT Hp. rewrite -(shift_lblock_0 l).
+    apply (placed_at_inner T (untagged R Rs j) l 0 Hp).
+    - exact (ctors_align_divide R Rs T HT).
+    - apply Nat.divide_0_r.
+    - change (ty_size (untagged R Rs j)) with (untagged_size R Rs).
+      have := untagged_room_ge R Rs T HT. lia.
+  Qed.
+
+  (** What is left of the access to a cell of [v] with no tag when the
+      access to the record [T] of its constructor is taken: the facts of
+      the address of the cell, and that the constructor is the one [j] the
+      indices leave; the cells past the record up to the size of the type,
+      which are empty; and the levels the type keeps above those of the
+      record, which hold the value where the type keeps a level of its own.
+      There is no tag, so nothing else is kept. Only the whole changes the
+      levels. *)
+  Definition untagged_parts R Rs (j : nat) l (v : ctors_car R Rs) T q : vProp :=
+    (⌜placed_at (untagged R Rs j) l ∧ ctors_index R Rs v = j⌝ ∗
+     owned (l >> ty_size T) q
+       (λ ws, ⌜length ws = untagged_size R Rs - ty_size T⌝)%I
+       (replicate (untagged_size R Rs - ty_size T) 1)
+       (replicate (untagged_size R Rs - ty_size T) []) ∗
+     lifts l q (ctor_heights (untagged_size R Rs) T) (ctor_heights (untagged_size R Rs) T)
+       (untagged_top R Rs j v))%I.
+
+  Global Instance untagged_parts_timeless R Rs j l (v : ctors_car R Rs) T q :
+    Timeless (untagged_parts R Rs j l v T q).
+  Proof. rewrite /untagged_parts. apply _. Qed.
+
+  Global Instance untagged_parts_fractional R Rs j l (v : ctors_car R Rs) T :
+    Fractional (untagged_parts R Rs j l v T).
+  Proof.
+    rewrite /untagged_parts. apply fractional_sep; [apply _|].
+    apply fractional_sep; [apply owned_len_fractional|apply _].
+  Qed.
+
+  (** [Shell(at, content, part)] of a variant with no tag ([lang.md] 2.10):
+      the shell of the constructor the content states. An empty cell has
+      none. *)
+  Definition untagged_shell R Rs (j : nat) l (c : content (untagged R Rs j)) q : vProp :=
+    match c with
+    | Uninit => False%I
+    | Init v => untagged_parts R Rs j l v (ctor_of R Rs v) q
+    end.
+
+  Lemma untagged_shell_init R Rs j l (v : ctors_car R Rs) q :
+    untagged_shell R Rs j l (Init v) q = untagged_parts R Rs j l v (ctor_of R Rs v) q.
+  Proof. done. Qed.
+
+  Global Instance untagged_shell_timeless R Rs j l (c : content (untagged R Rs j)) q :
+    Timeless (untagged_shell R Rs j l c q).
+  Proof. destruct c as [|v]; cbn [untagged_shell]; apply _. Qed.
+
+  Global Instance untagged_shell_fractional R Rs j l (c : content (untagged R Rs j)) :
+    Fractional (untagged_shell R Rs j l c).
+  Proof.
+    destruct c as [|v]; [|exact (untagged_parts_fractional R Rs j l v (ctor_of R Rs v))].
+    intros p q. cbn [untagged_shell]. iSplit; [iIntros "[]"|iIntros "[[] _]"].
+  Qed.
+
+  (** The whole shell is given any value of the same constructor: the level
+      of the type changes. *)
+  Lemma untagged_shell_update R Rs j l (v v' : ctors_car R Rs) :
+    ctors_index R Rs v' = ctors_index R Rs v →
+    untagged_shell R Rs j l (Init v) 1 ⊢ |==> untagged_shell R Rs j l (Init v') 1.
+  Proof.
+    intros Hi. rewrite !untagged_shell_init.
+    have Hct : ctor_of R Rs v' = ctor_of R Rs v by rewrite /ctor_of Hi.
+    have Ht : length (untagged_top R Rs j v) = length (untagged_top R Rs j v').
+    { rewrite /untagged_top. by destruct (untagged_fixed R Rs j). }
+    rewrite Hct /untagged_parts Hi.
+    iIntros "($ & $ & Hl)". iApply (lifts_update _ _ _ _ _ Ht with "Hl").
+  Qed.
+
+  (** The cut of a cell with no tag whose content is the constructor [T]
+      applied to [a], and its mend at any part: the access to the cell is
+      its shell and the access to the record of [T] at the address of the
+      cell, at the same part. *)
+  Lemma untagged_cut_mend R Rs j l (v : ctors_car R Rs) T (a : ty_car T) q :
+    chosen R Rs v T a →
+    access (untagged R Rs j) l (Init v) q ⊣⊢
+    untagged_shell R Rs j l (Init v) q ∗ access T l (Init a) q.
+  Proof.
+    intros Hc. have HT := chosen_in _ _ _ _ _ Hc.
+    rewrite access_untagged_owned access_init_owned untagged_shell_init
+      (chosen_ctor_of _ _ _ _ _ Hc) /untagged_parts /ctor_heights.
+    rewrite (owned_proper_bytes l q _ (λ ws, ⌜ctors_index R Rs v = j⌝ ∗ ∃ w2 w3,
+      ⌜ws = w2 ++ w3 ∧ length w3 = untagged_size R Rs - ty_size T⌝ ∗ ty_rep T a q w2)%I);
+      last first.
+    { intros ws Hb. by apply untagged_rep_parts. }
+    rewrite owned_pure (untagged_fill_chosen _ _ _ _ _ Hc) (untagged_ghost_chosen _ _ _ _ _ _ Hc).
+    rewrite (owned_room l q _ _ _ _ _ _ (untagged_top R Rs j v) (ty_rep_facts T a q)
+      (ty_heights_size T)).
+    iSplit.
+    - iIntros "(%Hp & %Hj & Hr & Hpad & Hl)". iSplitR "Hr".
+      + iSplit; [done|]. iFrame.
+      + iSplit; [iPureIntro; by apply (untagged_placed R Rs j)|]. iFrame.
+    - iIntros "[([%Hp %Hj] & Hpad & Hl) [_ Hr]]". do 2 (iSplit; [done|]). iFrame.
+  Qed.
+
+  (** The mend at part 1: the whole shell and the record as it is give the
+      access to the constructor applied to the record. *)
+  Lemma untagged_mend_whole R Rs j l (v v' : ctors_car R Rs) T (a' : ty_car T) :
+    chosen R Rs v' T a' → ctors_index R Rs v' = ctors_index R Rs v →
+    untagged_shell R Rs j l (Init v) 1 ∗ access T l (Init a') 1 ⊢
+    |==> access (untagged R Rs j) l (Init v') 1.
+  Proof.
+    iIntros (Hc' Hi) "[Hs Ht]".
+    iMod (untagged_shell_update _ _ _ _ v v' Hi with "Hs") as "Hs".
+    iModIntro. rewrite (untagged_cut_mend R Rs j l v' T a' 1 Hc'). iFrame.
+  Qed.
+
+  (** The same of a record that is empty as a whole: the cell is mended to
+      [.Uninit]. *)
+  Lemma untagged_uninit_mend_whole R Rs j l (v : ctors_car R Rs) T (a : ty_car T) :
+    chosen R Rs v T a →
+    untagged_shell R Rs j l (Init v) 1 ∗ access T l Uninit 1 ⊢
+    |==> access (untagged R Rs j) l Uninit 1.
+  Proof.
+    intros Hc. have HT := chosen_in _ _ _ _ _ Hc.
+    have HB : ∀ ws, (λ ws, ⌜length ws = ty_size T⌝)%I ws ⊢@{vProp}
+      ⌜length ws = ty_size T ∧ length (ty_empty T) = ty_size T ∧
+       length <$> ((λ h, replicate h (@blank mem_atom)) <$> ty_heights T) = ty_heights T⌝.
+    { iIntros (ws) "%H". iPureIntro. cbv beta.
+      split; [done|split; [apply ty_empty_size|apply blanks_heights]]. }
+    have HBlen : ∀ ws, (λ ws, ⌜length ws = ty_size T⌝)%I ws ⊢@{vProp} ⌜length ws = ty_size T⌝.
+    { iIntros (ws) "%H". by iPureIntro. }
+    have Hroom := untagged_room_ge R Rs T HT.
+    have Hsize : ty_size T + (untagged_size R Rs - ty_size T) = ty_size (untagged R Rs j).
+    { change (ty_size (untagged R Rs j)) with (untagged_size R Rs). lia. }
+    have Hb : length (ty_empty T ++ replicate (untagged_size R Rs - ty_size T) 1) =
+      ty_size (untagged R Rs j).
+    { change (ty_size (untagged R Rs j)) with (untagged_size R Rs).
+      rewrite length_app length_replicate ty_empty_size. lia. }
+    rewrite untagged_shell_init (chosen_ctor_of _ _ _ _ _ Hc) /untagged_parts /ctor_heights
+      (access_uninit_owned T).
+    iIntros "[([%Hp %Hj] & Hr & Hl) [_ Ht]]".
+    have Hg : length <$> ((λ g, g ++ untagged_top R Rs j v) <$>
+        (((λ h, replicate h blank) <$> ty_heights T) ++
+          replicate (untagged_size R Rs - ty_size T) [])) = ty_heights (untagged R Rs j).
+    { change (ty_heights (untagged R Rs j)) with (untagged_heights R Rs j).
+      destruct (untagged_chosen R Rs j v T a Hc Hj) as (_ & Hh & _).
+      rewrite (untagged_heights_top R Rs j v) Hh heights_top fmap_app blanks_heights
+        fmap_replicate.
+      done. }
+    iDestruct (bi.equiv_entails_1_2 _ _ (owned_room l 1 _ _ _ _ _ _
+      (untagged_top R Rs j v) HB (ty_heights_size T)) with "[$Ht $Hr $Hl]") as "H".
+    iApply (owned_uninit (untagged R Rs j) l _ _ _ _ Hp
+      (split2_length _ _ (untagged_size R Rs - ty_size T) HBlen) Hsize Hb Hg with "H").
+  Qed.
+
+  (** * A variant in one word *)
+
+  (** The level the type of one word keeps above every cell, where its
+      constructors are not fixed: the value as an erased value. *)
+  Definition ow_top E F (v : ty_car E + ty_car F) : list erasure :=
+    if ow_fixed E F then [] else [ow_code E F v].
+
+  Lemma ow_ghost_top E F (v : ty_car E + ty_car F) :
+    ow_ghost E F v = (λ g, g ++ ow_top E F v) <$> ow_base_ghost E F v.
+  Proof.
+    rewrite /ow_ghost /ow_top. destruct (ow_fixed E F); [|done].
+    rewrite -{1}(list_fmap_id (ow_base_ghost E F v)). apply list_fmap_ext.
+    intros _ g _. by rewrite app_nil_r.
+  Qed.
+
+  Lemma ow_heights_top E F (v : ty_car E + ty_car F) :
+    ow_heights E F = (λ h, h + length (ow_top E F v)) <$> ty_heights F.
+  Proof.
+    rewrite /ow_heights /ow_top. destruct (ow_fixed E F).
+    - rewrite -{1}(list_fmap_id (ty_heights F)). apply list_fmap_ext.
+      intros _ h _. unfold id. simpl. lia.
+    - apply list_fmap_ext. intros _ h _. simpl. lia.
+  Qed.
+
+  Lemma access_one_word_owned E F ne nf HF l (f : ty_car F) q :
+    access (one_word E F ne nf HF) l (Init (inr f)) q ⊣⊢
+    ⌜placed_at (one_word E F ne nf HF) l⌝ ∗
+    owned l q (λ ws, ow_rep E F (inr f) q ws ∗ ⌜Forall is_byte_val ws⌝)%I
+      (ty_fill F f) (ow_ghost E F (inr f)).
+  Proof. done. Qed.
+
+  (** The record of [F] is at the address of the cell, which has its facts:
+      the alignment of [F] divides its size, one word. *)
+  Lemma one_word_placed E F ne nf HF l :
+    placed_at (one_word E F ne nf HF) l → placed_at F l.
+  Proof.
+    intros Hp. rewrite -(shift_lblock_0 l).
+    apply (placed_at_inner F (one_word E F ne nf HF) l 0 Hp).
+    - change (ty_align (one_word E F ne nf HF)) with 8. rewrite -HF. apply ty_align_size.
+    - apply Nat.divide_0_r.
+    - change (ty_size (one_word E F ne nf HF)) with 8. lia.
+  Qed.
+
+  (** What is left of the access to a cell of one word that holds [F]
+      applied to [f] when the access to the record of [F] is taken: the
+      facts of the address of the cell, that a byte of [f] is not zero, and
+      the level the type keeps above those of the record where it keeps
+      one. The word is the record, so no cell is left. *)
+  Definition one_word_parts E F ne nf HF l (f : ty_car F) q : vProp :=
+    (⌜placed_at (one_word E F ne nf HF) l ∧ ow_nonzero F f⌝ ∗
+     lifts l q (ty_heights F) (ty_heights F) (ow_top E F (inr f)))%I.
+
+  Global Instance one_word_parts_timeless E F ne nf HF l (f : ty_car F) q :
+    Timeless (one_word_parts E F ne nf HF l f q).
+  Proof. rewrite /one_word_parts. apply _. Qed.
+
+  Global Instance one_word_parts_fractional E F ne nf HF l (f : ty_car F) :
+    Fractional (one_word_parts E F ne nf HF l f).
+  Proof. rewrite /one_word_parts. apply fractional_sep; apply _. Qed.
+
+  (** [Shell(at, content, part)] of a variant in one word ([lang.md] 2.10).
+      Only the constructor [F] is cut. The constructor [E] has no cell, so
+      no path reaches a field of it in the cell, and a cell that holds it
+      is written whole: it has no shell, as an empty cell has none. *)
+  Definition one_word_shell E F ne nf HF l (c : content (one_word E F ne nf HF)) q : vProp :=
+    match c with
+    | Init (inr f) => one_word_parts E F ne nf HF l f q
+    | _ => False%I
+    end.
+
+  Lemma one_word_shell_init E F ne nf HF l (f : ty_car F) q :
+    one_word_shell E F ne nf HF l (Init (inr f)) q = one_word_parts E F ne nf HF l f q.
+  Proof. done. Qed.
+
+  Global Instance one_word_shell_timeless E F ne nf HF l (c : content (one_word E F ne nf HF)) q :
+    Timeless (one_word_shell E F ne nf HF l c q).
+  Proof. destruct c as [|[e|f]]; cbn [one_word_shell]; apply _. Qed.
+
+  Global Instance one_word_shell_fractional E F ne nf HF l
+      (c : content (one_word E F ne nf HF)) :
+    Fractional (one_word_shell E F ne nf HF l c).
+  Proof.
+    destruct c as [|[e|f]]; [| |exact (one_word_parts_fractional E F ne nf HF l f)];
+      intros p q; cbn [one_word_shell]; (iSplit; [iIntros "[]"|iIntros "[[] _]"]).
+  Qed.
+
+  (** The cut of a cell of one word that holds [F] applied to [f], and its
+      mend at any part: the access to the cell is its shell and the access
+      to the record of [F] at the address of the cell, at the same part. *)
+  Lemma one_word_cut_mend E F ne nf HF l (f : ty_car F) q :
+    access (one_word E F ne nf HF) l (Init (inr f)) q ⊣⊢
+    one_word_shell E F ne nf HF l (Init (inr f)) q ∗ access F l (Init f) q.
+  Proof.
+    rewrite access_one_word_owned access_init_owned one_word_shell_init /one_word_parts.
+    rewrite (owned_proper_bytes l q _ (λ ws, ⌜ow_nonzero F f⌝ ∗ ty_rep F f q ws)%I);
+      last first.
+    { intros ws Hb. cbn [ow_rep]. iSplit; [iIntros "[$ _]"|iIntros "$"; by iPureIntro]. }
+    rewrite owned_pure ow_ghost_top /ow_base_ghost.
+    rewrite (owned_tops l q _ _ _ _ (ow_top E F (inr f)) (λ ws, ty_ghost_heights F f q ws)).
+    iSplit.
+    - iIntros "(%Hp & %Hnz & Hr & Hl)". iSplitR "Hr".
+      + iSplit; [done|]. iFrame.
+      + iSplit; [iPureIntro; by apply (one_word_placed E F ne nf HF)|]. iFrame.
+    - iIntros "[([%Hp %Hnz] & Hl) [_ Hr]]". do 2 (iSplit; [done|]). iFrame.
+  Qed.
+
+  (** The mend at part 1: the whole shell and a record [f'] of [F] give the
+      access to [F] applied to [f']. The word must not be zero, or it would
+      read as [E], so a byte of [f'] that is not zero is asked. *)
+  Lemma one_word_mend_whole E F ne nf HF l (f f' : ty_car F) :
+    ow_nonzero F f' →
+    one_word_shell E F ne nf HF l (Init (inr f)) 1 ∗ access F l (Init f') 1 ⊢
+    |==> access (one_word E F ne nf HF) l (Init (inr f')) 1.
+  Proof.
+    intros Hnz. rewrite one_word_cut_mend !one_word_shell_init /one_word_parts.
+    have Ht : length (ow_top E F (inr f)) = length (ow_top E F (inr f')).
+    { rewrite /ow_top. by destruct (ow_fixed E F). }
+    iIntros "[([%Hp _] & Hl) Hr]".
+    iMod (lifts_update _ _ _ _ _ Ht with "Hl") as "Hl". iModIntro. by iFrame.
+  Qed.
+
+  (** The same of a record that is empty as a whole: the cell is mended to
+      [.Uninit]. *)
+  Lemma one_word_uninit_mend_whole E F ne nf HF l (f : ty_car F) :
+    one_word_shell E F ne nf HF l (Init (inr f)) 1 ∗ access F l Uninit 1 ⊢
+    |==> access (one_word E F ne nf HF) l Uninit 1.
+  Proof.
+    have HB : ∀ ws, (λ ws, ⌜length ws = ty_size F⌝)%I ws ⊢@{vProp}
+      ⌜length <$> ((λ h, replicate h (@blank mem_atom)) <$> ty_heights F) = ty_heights F⌝.
+    { iIntros (ws) "_". iPureIntro. apply blanks_heights. }
+    have HBlen : ∀ ws, (λ ws, ⌜length ws = ty_size F⌝)%I ws ⊢@{vProp} ⌜length ws = ty_size F⌝.
+    { iIntros (ws) "%H". by iPureIntro. }
+    have Hb : length (ty_empty F) = ty_size (one_word E F ne nf HF).
+    { by rewrite ty_empty_size HF. }
+    have Hg : length <$> ((λ g, g ++ ow_top E F (inr f)) <$>
+        ((λ h, replicate h blank) <$> ty_heights F)) = ty_heights (one_word E F ne nf HF).
+    { change (ty_heights (one_word E F ne nf HF)) with (ow_heights E F).
+      by rewrite (ow_heights_top E F (inr f)) heights_top blanks_heights. }
+    rewrite one_word_shell_init /one_word_parts (access_uninit_owned F).
+    iIntros "[([%Hp _] & Hl) [_ Ht]]".
+    iDestruct (bi.equiv_entails_1_2 _ _ (owned_tops l 1 _ _ _ _ (ow_top E F (inr f)) HB)
+      with "[$Ht $Hl]") as "H".
+    iApply (owned_uninit (one_word E F ne nf HF) l _ _ _ _ Hp HBlen HF Hb Hg with "H").
+  Qed.
 End variant_cells.
 
-Global Typeclasses Opaque variant_shell.
+Global Typeclasses Opaque variant_shell untagged_shell one_word_shell.
