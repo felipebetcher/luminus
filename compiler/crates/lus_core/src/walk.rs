@@ -739,8 +739,18 @@ impl<'a, R: Rules> Walk<'a, R> {
             return R::leaf(self, whole, rec);
         };
         let given = given.to_vec();
-        let closed = self.closed(&given);
-        if closed && self.was_read(id, &given, rec)? {
+        // The parameters as the walk remembers a reading of them: as they
+        // are where they name no variable the walk opened, and otherwise
+        // with each such variable renamed by its place among them, so a
+        // `type` met again at parameters that differ only in those
+        // variables is the reading it was (`lang.md` 3.6).
+        let key = match self.closed(&given) {
+            true => Some(given.clone()),
+            false => self.renamed(&given, rec)?,
+        };
+        if let Some(key) = &key
+            && self.was_read(id, key, rec)?
+        {
             return Ok(R::neutral());
         }
         let forced = match self.is_self(id, &given, rec)? {
@@ -773,8 +783,10 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
         let answer = R::formed(self, id, &given, rec)?;
         self.formers.pop();
-        if closed && R::goes_on(self, &answer) {
-            self.read_through.push((id, given));
+        if let Some(key) = key
+            && R::goes_on(self, &answer)
+        {
+            self.read_through.push((id, key));
         }
         Ok(answer)
     }
@@ -793,6 +805,50 @@ impl<'a, R: Rules> Walk<'a, R> {
         given.iter().all(|value| {
             crate::quote::quote(self.cx, depth, value, crate::quote::QuoteMode::Folded).is_ok()
         })
+    }
+
+    /// `given` with each variable the walk opened that it names renamed: the
+    /// outermost of them is the variable just above the walk's caller, the
+    /// next the one above that, and so on.
+    /// Two lists of parameters that differ only in such variables, each
+    /// standing where the other's stands, are then the same values. `None`
+    /// where a parameter does not quote where the walk stands.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::quote::quote`] of each parameter where the walk stands,
+    /// one walk of each quoted term over [`crate::children::children`], and
+    /// one [`eval_at`] of each in an environment of one value per variable in
+    /// scope: linear in the size of the parameters and the depth.
+    fn renamed(&mut self, given: &[Value], rec: u32) -> Result<Option<Vec<Value>>, CoreError> {
+        let outer = self.outer.depth();
+        let depth = self.level();
+        let mut terms = Vec::with_capacity(given.len());
+        let mut order: Vec<u32> = Vec::new();
+        for value in given {
+            let Ok(term) =
+                crate::quote::quote(self.cx, depth, value, crate::quote::QuoteMode::Folded)
+            else {
+                return Ok(None);
+            };
+            opened_in(self.cx, term, 0, depth.0, outer, &mut order, rec)?;
+            terms.push(term);
+        }
+        order.sort_unstable();
+        let mut values = Vec::with_capacity(depth.0 as usize);
+        for level in 0..depth.0 {
+            let at = match order.iter().position(|seen| *seen == level) {
+                Some(place) => Lvl(outer.saturating_add(count(place))),
+                None => Lvl(level),
+            };
+            values.push(Value::var(at));
+        }
+        let env = Env::empty().extend(values);
+        let mut out = Vec::with_capacity(terms.len());
+        for term in terms {
+            out.push(eval_at(self.cx, &env, term, rec)?);
+        }
+        Ok(Some(out))
     }
 
     /// Whether the former `id` was read to its end at the same parameters.
@@ -1138,4 +1194,43 @@ fn apart(one: &Value, other: &Value) -> bool {
         ) => left != right || left_spine.len() != right_spine.len(),
         _ => false,
     }
+}
+
+/// The variables the walk opened that `term` names, each added to `order`
+/// once. `binders` is how many
+/// binders of the term stand above the node, `depth` the scope the term was
+/// quoted in, and a variable at or above `outer` is one the walk opened.
+///
+/// # Cost
+///
+/// One visit of each node of the term, through
+/// [`crate::children::children`], and a scan of `order` at each variable
+/// that names one the walk opened.
+fn opened_in(
+    cx: &Cx,
+    term: TermId,
+    binders: u32,
+    depth: u32,
+    outer: u32,
+    order: &mut Vec<u32>,
+    rec: u32,
+) -> Result<(), CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?.clone();
+    if let Term::Var(index) = node {
+        if let Some(above) = index.0.checked_sub(binders)
+            && let Some(level) = depth.checked_sub(above.saturating_add(1))
+            && level >= outer
+            && !order.contains(&level)
+        {
+            order.push(level);
+        }
+        return Ok(());
+    }
+    for child in crate::children::children(cx.store(), cx.signature(), node)?.iter() {
+        opened_in(cx, child.term, binders.saturating_add(child.binders), depth, outer, order, rec.saturating_add(1))?;
+    }
+    Ok(())
 }

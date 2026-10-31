@@ -419,7 +419,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         run = run0,
         step = step0,
         F = scale,
-        head = gc.head.ref,
+        front = gc.front.ref,
         ids = ids0,
         part = memory.part_half(kept0),
         sid = sid0,
@@ -432,7 +432,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         ender = ender0,
         waiter = waiter0,
     ).await;
-    (group = g1) = driver.placed(F = scale, head = gc.head.ref, s = s0, n = 4, at = gc, is = .Refl, cell = c0, at_seat = at0, ids = ids0, kept = kept0, placing = placing0, held = promised0);
+    (group = g1) = driver.placed(at = gc, s = s0, F = scale, n = 4, cell = c0, at_seat = at0, ids = ids0, kept = kept0, placing = placing0, held = promised0);
     puts(text = "a range is out");
     (placed = got1) = driver.place(at = gc, fut = scale(k = 1, range = q1), F = scale, n = 4, group = g1);
     .Ok(value = (s = s1, cell = c1, run = run1, step = step1, at_seat = at1, ids = ids1, kept = kept1, sid = sid1, first = first1, begun = begun1, seen = seen1, nm = nm1, stake = stake1, words = words1, ender = ender1, waiter = waiter1, placing = placing1)) = got1 else {
@@ -447,7 +447,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         run = run1,
         step = step1,
         F = scale,
-        head = gc.head.ref,
+        front = gc.front.ref,
         ids = ids1,
         part = memory.part_half(kept1),
         sid = sid1,
@@ -460,7 +460,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         ender = ender1,
         waiter = waiter1,
     ).await;
-    (group = g2) = driver.placed(F = scale, head = gc.head.ref, s = s1, n = 4, at = gc, is = .Refl, cell = c1, at_seat = at1, ids = ids1, kept = kept1, placing = placing1, held = promised1);
+    (group = g2) = driver.placed(at = gc, s = s1, F = scale, n = 4, cell = c1, at_seat = at1, ids = ids1, kept = kept1, placing = placing1, held = promised1);
     puts(text = "a range is out");
     (placed = got2) = driver.place(at = gc, fut = scale(k = 2, range = q2), F = scale, n = 4, group = g2);
     .Ok(value = (s = s2, cell = c2, run = run2, step = step2, at_seat = at2, ids = ids2, kept = kept2, sid = sid2, first = first2, begun = begun2, seen = seen2, nm = nm2, stake = stake2, words = words2, ender = ender2, waiter = waiter2, placing = placing2)) = got2 else {
@@ -475,7 +475,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         run = run2,
         step = step2,
         F = scale,
-        head = gc.head.ref,
+        front = gc.front.ref,
         ids = ids2,
         part = memory.part_half(kept2),
         sid = sid2,
@@ -488,7 +488,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         ender = ender2,
         waiter = waiter2,
     ).await;
-    (group = g3) = driver.placed(F = scale, head = gc.head.ref, s = s2, n = 4, at = gc, is = .Refl, cell = c2, at_seat = at2, ids = ids2, kept = kept2, placing = placing2, held = promised2);
+    (group = g3) = driver.placed(at = gc, s = s2, F = scale, n = 4, cell = c2, at_seat = at2, ids = ids2, kept = kept2, placing = placing2, held = promised2);
     puts(text = "a range is out");
     (placed = got3) = driver.place(at = gc, fut = scale(k = 3, range = q3), F = scale, n = 4, group = g3);
     .Ok(value = (s = s3, cell = c3, run = run3, step = step3, at_seat = at3, ids = ids3, kept = kept3, sid = sid3, first = first3, begun = begun3, seen = seen3, nm = nm3, stake = stake3, words = words3, ender = ender3, waiter = waiter3, placing = placing3)) = got3 else {
@@ -503,7 +503,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         run = run3,
         step = step3,
         F = scale,
-        head = gc.head.ref,
+        front = gc.front.ref,
         ids = ids3,
         part = memory.part_half(kept3),
         sid = sid3,
@@ -516,7 +516,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         ender = ender3,
         waiter = waiter3,
     ).await;
-    (group = g4) = driver.placed(F = scale, head = gc.head.ref, s = s3, n = 4, at = gc, is = .Refl, cell = c3, at_seat = at3, ids = ids3, kept = kept3, placing = placing3, held = promised3);
+    (group = g4) = driver.placed(at = gc, s = s3, F = scale, n = 4, cell = c3, at_seat = at3, ids = ids3, kept = kept3, placing = placing3, held = promised3);
     puts(text = "a range is out");
     .Ok(value = (count = 4, held = .Held(group = g4), end = e))
 };
