@@ -1783,6 +1783,8 @@ fn with_place(
                     let form = ctx.cx_mut().store_mut().add_form(form);
                     let at = ctx.add(Term::Form(form), origin);
                     let at_ty = ref_of(ctx, cell.clone())?;
+                    let (at, at_ty, cell, of_field) =
+                        stated_field(ctx, (at, at_ty, cell, of_field), origin)?;
                     then(
                         ctx,
                         Place {
@@ -1903,7 +1905,30 @@ fn arm_field(
     let form = ctx.cx_mut().store_mut().add_form(form);
     let address = ctx.add(Term::Form(form), origin);
     let at_ty = ref_of(ctx, cell.clone())?;
-    Ok((address, at_ty, cell, of_field))
+    stated_field(ctx, (address, at_ty, cell, of_field), origin)
+}
+
+/// A field whose type names erased fields is at the values a token in scope
+/// states of its cell (`lang.md` 2.10): its address is viewed at the type
+/// that token gives, which the cut of the record or the variant left at the
+/// values its content had, and the field is no some-type there. With no such
+/// token the field stays as it came: the address of a cell of the some-type.
+fn stated_field(
+    ctx: &mut Ctx,
+    field: (TermId, Value, Value, bool),
+    origin: Origin,
+) -> Elab<(TermId, Value, Value, bool)> {
+    let (at, at_ty, cell, of_field) = field;
+    if !of_field {
+        return Ok((at, at_ty, cell, of_field));
+    }
+    match stated_view(ctx, at, origin, &mut |_, _| Ok(true))? {
+        Some((viewed, ty)) => {
+            let cell = pointee(ctx, &ty)?.ok_or(ElabError::Core(CoreError::Malformed))?;
+            Ok((viewed, ty, cell, false))
+        }
+        None => Ok((at, at_ty, cell, of_field)),
+    }
 }
 
 /// The access a `match` on an address reads the tag through (`lang.md`
