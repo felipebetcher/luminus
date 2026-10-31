@@ -138,6 +138,11 @@ pub struct Cache {
     /// True while conversion compares what two calls of one head unfold
     /// to, after their arguments were found to differ.
     pub(crate) arguments_differ: bool,
+    /// What the outermost conversion running found of each pair of calls it
+    /// compared, by the addresses of the two values and the depth, with the
+    /// two values kept so that no other value takes an address while the
+    /// conversion runs.
+    pub(crate) kept: FxMap<(usize, usize, u32), (crate::conv::Answer, (Value, Value))>,
     /// The place that asked for the conversion running, which the level
     /// constraints it finds name.
     pub(crate) place: Origin,
@@ -160,7 +165,8 @@ impl Cache {
     ///
     /// # Cost
     ///
-    /// Drops the entries of the two value maps and the pending level equalities, so
+    /// Drops the entries of the two value maps, the pairs conversion kept and the
+    /// pending level equalities, so
     /// linear in what the check of the global kept; the counters are reset in
     /// constant time. `heights` and `held` stay.
     ///
@@ -179,6 +185,7 @@ impl Cache {
         self.levels.clear();
         self.conv_nesting = 0;
         self.arguments_differ = false;
+        self.kept.clear();
         self.place = Origin::CHECKER;
     }
 
@@ -656,6 +663,9 @@ fn eval_form<S: Terms>(
         Form::Frame(cell) => Value::new(ValueKind::Frame(eval(kernel, env, cell)?)),
         Form::Field(record, field, _) => {
             Value::new(ValueKind::FieldAt(eval(kernel, env, record)?, field))
+        }
+        Form::Arm(cell, ctor, field) => {
+            Value::new(ValueKind::ArmAt(eval(kernel, env, cell)?, ctor, field))
         }
         // A view is the address it views (`lang.md` 2.10).
         Form::View(place, _) => eval(kernel, env, place)?,
@@ -1666,6 +1676,13 @@ fn subst_kind<S: Terms>(
                 return Ok(value.clone());
             }
             ValueKind::FieldAt(made, *field)
+        }
+        ValueKind::ArmAt(at, ctor, field) => {
+            let made = subst_value(kernel, work, at)?;
+            if made.same(at) {
+                return Ok(value.clone());
+            }
+            ValueKind::ArmAt(made, *ctor, *field)
         }
         ValueKind::Pi(telescope, closure, class) => {
             let made = subst_telescope(kernel, work, telescope)?;

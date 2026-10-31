@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/a_goal_that_names_a_record_whose_twelve_fields_are_held/main.lus:33:9
+  goal Eq(t, u)
+  hypothesis is: Eq(u, t)
+  decided

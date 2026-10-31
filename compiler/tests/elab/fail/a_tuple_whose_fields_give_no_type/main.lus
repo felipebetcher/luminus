@@ -1,0 +1,22 @@
+// A tuple with no type to take makes its own from its fields (lang.md
+// 2.13), unless the fields do not say which type is meant: the same local
+// held by two fields and named by a later field's type, or a field held as
+// an expression whose value a later type names. The error writes out the
+// type to declare.
+
+(Ref, Access) = std.memory;
+
+// Two fields hold `content`, and the type of `access` names it.
+twice = function (room: Ref(Array(u8, 4)), content: 0 Array(u8, 4), access: Access(room, content)) -> (access: Access(room, content)) {
+    both = (one = content, two = content, access = access);   //~ ERROR LUS2002
+    (one = x, two = y, access = a) = both;
+    (access = a)
+};
+
+// `bytes` holds `nat(n)`, which the type of `cells` names.
+expression = function (n: u64, cells: Array(u8, nat(n))) -> u64 {
+    held = (bytes = nat(n), cells = cells);   //~ ERROR LUS2002
+    n
+};
+
+main = function () -> u8 { 0 };

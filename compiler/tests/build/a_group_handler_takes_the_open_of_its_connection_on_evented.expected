@@ -1,0 +1,7 @@
+the server stops its handlers
+the first line came back
+the second line came back
+the third line came back
+the server echoed three lines
+the server closed four connections
+exit 0

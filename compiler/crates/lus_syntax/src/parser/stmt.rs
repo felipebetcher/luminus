@@ -19,7 +19,14 @@ impl Parser<'_> {
         while !self.at_kind(TokenKind::Eof) {
             let before = self.mark();
             let stmt = self.top_statement();
-            self.machine_parts(stmt, MachinePart::ALL.as_slice(), &mut stmts);
+            let parts = match *self.builder.stmt(stmt) {
+                Stmt::Def {
+                    value: Some(function),
+                    ..
+                } => MachinePart::of_async(self.builder.tree(), function),
+                _ => Vec::new(),
+            };
+            self.machine_parts(stmt, &parts, &mut stmts);
             stmts.push(stmt);
             self.machine_parts(stmt, MachinePart::AFTER.as_slice(), &mut stmts);
             // Nothing below can leave the parser where it was, but a statement
@@ -33,10 +40,10 @@ impl Parser<'_> {
 
     /// The definitions of `parts` of the machine of an async function, each
     /// bound to its part: `name#plain`, `name#Frame` and the rest of
-    /// [`MachinePart::ALL`] before its own, which is the record of them and
-    /// has them in scope; [`MachinePart::AFTER`] after it, public where the
-    /// record is, since a call of the function in another module is a call
-    /// of `name#future`.
+    /// [`MachinePart::of_async`] before its own, which is the record of them
+    /// and has them in scope; [`MachinePart::AFTER`] after it, public where
+    /// the record is, since a call of the function in another module is a
+    /// call of `name#future`.
     fn machine_parts(&mut self, stmt: StmtId, parts: &[MachinePart], stmts: &mut Vec<StmtId>) {
         let Stmt::Def {
             is_pub,

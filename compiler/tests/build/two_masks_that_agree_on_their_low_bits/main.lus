@@ -1,0 +1,30 @@
+// Two masks of one value whose low 31 bits agree. The types of their
+// results name `bitwise` at each mask, which unfolds to `add(rest, rest)`
+// at each bit (lang.md 2.11): two such types compared, by the checker, the
+// kernel or the keys of the types the backend lays out, compare the two
+// `rest` once each, and not twice at each of the 31 bits.
+
+(Event, Host, puts) = std.effects;
+
+low = function (x: u64) -> u64 {
+    a = x & 4294967295;
+    b = x & 2147483647;
+    .Yes = a < 10 else { .No { 0 } };
+    .Yes = b < 10 else { .No { 0 } };
+    a + b
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    loop (i: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, .Nil))) {
+        match i < 2 {
+            .No { }
+            .Yes {
+                match low(x = i) == i + i {
+                    .Yes { puts(text = "the masks keep it"); }
+                    .No { puts(text = "the masks lose it"); }
+                };
+                self(i = i + 1)
+            }
+        }
+    }
+};

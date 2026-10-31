@@ -1061,8 +1061,12 @@ pub fn with_cells(
 /// Called by: [`with_cells`].
 fn in_a_future(ctx: &Ctx) -> bool {
     let suffix = lus_syntax::ast::MachinePart::Future.suffix();
-    ctx.definition()
-        .is_some_and(|definition| ctx.session().interner.get(definition.sym).ends_with(suffix))
+    ctx.definition().is_some_and(|definition| {
+        ctx.session()
+            .interner
+            .get(definition.sym)
+            .ends_with(&suffix)
+    })
 }
 
 /// What the target of a write runs before its cell is reached, in order:
@@ -1262,8 +1266,14 @@ fn ends(
     // end.
     let gathers = matches!(ctx.force(&cell.ty)?, Value::Array(_))
         && crate::roles::class_here(ctx, &cell.ty)? != Class4::Many;
+    // A variant of a class not `*` is asked `.Uninit` too: where its access
+    // states its constructor, the cell is cut and mended to `.Uninit` from
+    // the fields of that constructor (`lang.md` 2.10, 4.6).
+    let empties = !gathers
+        && lus_core::check::tokens::variant(ctx.cx(), &cell.ty, 0)?
+        && crate::roles::class_here(ctx, &cell.ty)? != Class4::Many;
     let mut found = None;
-    if gathers {
+    if gathers || empties {
         let uninit = ctx
             .cx()
             .signature()
@@ -1275,7 +1285,7 @@ fn ends(
         match ask_end(ctx, cell, &at, Some(empty), (&text, loc, origin)) {
             Ok(asked) => found = Some(asked),
             Err(ElabError::Move(made))
-                if matches!(made.kind, crate::moves::Kind::Gather { .. }) =>
+                if empties || matches!(made.kind, crate::moves::Kind::Gather { .. }) =>
             {
                 return crate::moves::write_here(ctx, checkpoint, made, expected, &mut |ctx| {
                     ends(ctx, ending, (leaf, expected), &mut *body)
@@ -1723,6 +1733,23 @@ fn with_place(
                         Some(inner) => inner.ty,
                         None => place.cell.clone(),
                     };
+                    // A variant is the record of the constructor its access
+                    // states (`lang.md` 2.10).
+                    if lus_core::check::tokens::variant(ctx.cx(), &record, 0)? {
+                        let (at, at_ty, cell, of_field) =
+                            arm_field(ctx, &place, &record, field, origin)?;
+                        return then(
+                            ctx,
+                            Place {
+                                at,
+                                at_ty,
+                                cell,
+                                index: None,
+                                text: text.clone(),
+                                of_field,
+                            },
+                        );
+                    }
                     let found = match crate::path::field_by_name(ctx, &record, &stand_in, field) {
                         Ok(found) => found,
                         Err(other) => {
@@ -1740,6 +1767,7 @@ fn with_place(
                         depth,
                         &place.cell,
                         found.number,
+                        None,
                         0,
                     )?
                     .ok_or(ElabError::Core(CoreError::Malformed))?;
@@ -1748,12 +1776,19 @@ fn with_place(
                         depth,
                         &place.cell,
                         found.number,
+                        None,
                         0,
                     )?;
                     let form = Form::Field(place.at, found.number, found.name);
                     let form = ctx.cx_mut().store_mut().add_form(form);
                     let at = ctx.add(Term::Form(form), origin);
                     let at_ty = ref_of(ctx, cell.clone())?;
+                    let (at, at_ty, cell, of_field) = stated_field(
+                        ctx,
+                        (at, at_ty, cell, of_field),
+                        (&place.cell, found.number, None),
+                        origin,
+                    )?;
                     then(
                         ctx,
                         Place {
@@ -1799,6 +1834,240 @@ fn with_place(
         }),
         _ => Err(ElabError::Core(CoreError::BadId)),
     }
+}
+
+/// The address of the field `field` of the constructor the access in scope
+/// at `place` states, in a cell of the variant `variant` (`lang.md` 2.10):
+/// the address, its type, the type of the cell of the field, and whether
+/// that cell leaves other fields out. LUS2011 where no access in scope
+/// states a constructor, or where the constructor has no such field.
+fn arm_field(
+    ctx: &mut Ctx,
+    place: &Place,
+    variant: &Value,
+    field: lus_syntax::ast::Ident,
+    origin: Origin,
+) -> Elab<(TermId, Value, Value, bool)> {
+    let at = ctx.eval(place.at)?;
+    let Some(ctor) = stated_constructor(ctx, &at, variant)? else {
+        let names = ctx.names();
+        let shown = ctx.show(variant, &names);
+        let loc = ctx.loc_of_span(field.span);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::NO_SUCH_FIELD,
+                loc,
+                format!(
+                    "`{}` holds a `{shown}`, of several constructors: `match {}` to reach a field",
+                    place.text, place.text
+                ),
+            )
+            .with_data("name", Data::str(ctx.text(field.sym).to_string()))
+            .with_data("type", Data::str(shown)),
+        ));
+    };
+    let wanted = ctx.name(field.sym);
+    let binders = ctx
+        .cx()
+        .signature()
+        .ctor(ctor)
+        .and_then(|decl| ctx.cx().store().telescope(decl.fields))
+        .ok_or(ElabError::Core(CoreError::BadId))?
+        .to_vec();
+    let Some(number) = binders.iter().position(|binder| binder.name == wanted) else {
+        let fields: Vec<String> = binders
+            .iter()
+            .map(|binder| ctx.text_of(binder.name))
+            .collect();
+        return Err(crate::path::no_such_field(ctx, field, variant, &fields));
+    };
+    let number = u32::try_from(number).map_err(|_| ElabError::Core(CoreError::TooDeep))?;
+    let depth = ctx.depth();
+    let cell = lus_core::check::tokens::cell_type(
+        ctx.cx_mut(),
+        depth,
+        &place.cell,
+        number,
+        Some(ctor),
+        0,
+    )?
+    .ok_or(ElabError::Core(CoreError::Malformed))?;
+    let of_field = lus_core::check::tokens::names_others(
+        ctx.cx_mut(),
+        depth,
+        &place.cell,
+        number,
+        Some(ctor),
+        0,
+    )?;
+    let form = Form::Arm(place.at, ctor, number);
+    let place_form = form;
+    if let Ok(Err(refused)) = form_judged(ctx, place_form) {
+        let loc = ctx.loc_of_span(field.span);
+        return Err(no_place(loc, refused.text()));
+    }
+    let form = ctx.cx_mut().store_mut().add_form(form);
+    let address = ctx.add(Term::Form(form), origin);
+    let at_ty = ref_of(ctx, cell.clone())?;
+    stated_field(
+        ctx,
+        (address, at_ty, cell, of_field),
+        (&place.cell, number, Some(ctor)),
+        origin,
+    )
+}
+
+/// A field whose type names erased fields only is at the values a token in
+/// scope states of its cell (`lang.md` 2.10): its address is viewed at the
+/// type that token gives, which the cut of the record or the variant left at
+/// the values its content had, and the field is no some-type there. With no
+/// such token, or where the field names a field in the program, the field
+/// stays as it came: the address of a cell of the some-type. `of` is the
+/// record's cell, the field's number and the constructor of a variant.
+fn stated_field(
+    ctx: &mut Ctx,
+    field: (TermId, Value, Value, bool),
+    of: (&Value, u32, Option<lus_core::ids::CtorId>),
+    origin: Origin,
+) -> Elab<(TermId, Value, Value, bool)> {
+    let (at, at_ty, cell, of_field) = field;
+    if !of_field {
+        return Ok((at, at_ty, cell, of_field));
+    }
+    let (record, number, arm) = of;
+    let locals = ctx.scope_locals();
+    if !lus_core::check::tokens::names_erased_only(ctx.cx_mut(), &locals, record, number, arm, 0)? {
+        return Ok((at, at_ty, cell, of_field));
+    }
+    match stated_view(ctx, at, origin, &mut |_, _| Ok(true))? {
+        Some((viewed, ty)) => {
+            let cell = pointee(ctx, &ty)?.ok_or(ElabError::Core(CoreError::Malformed))?;
+            Ok((viewed, ty, cell, false))
+        }
+        None => Ok((at, at_ty, cell, of_field)),
+    }
+}
+
+/// The access a `match` on an address reads the tag through (`lang.md`
+/// 2.6): the unused access in scope at `at`, with nothing taken, and the
+/// value its content `.Init(v)` holds. Where the access is inside a token
+/// around it, or its content is no constructor, the move that brings it out
+/// or opens it is asked first, as a read asks it (4.6), and the statement
+/// is read again under it. LUS4018 where no access is at `at`.
+pub(crate) fn place_of_match(
+    ctx: &mut Ctx,
+    at: &Value,
+    cell: &Value,
+    origin: Origin,
+) -> Elab<(crate::tokens::Unused, Value)> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(init), Some(part_ty)) = (
+        builtins.global(Known::MemoryAccess),
+        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.type_con(Known::MemoryPart),
+    ) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    for token in crate::tokens::unused(ctx)? {
+        let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
+            continue;
+        };
+        let [held_cell, address, content, _] = args.as_slice() else {
+            continue;
+        };
+        if !crate::call::converts_as_is(ctx, address, at)? {
+            continue;
+        }
+        if let Value::Ctor(id, parts) = ctx.force(content)?
+            && id == init
+            && let [_, value] = parts.as_ref()
+        {
+            return Ok((token, value.clone()));
+        }
+        if opening(ctx, held_cell, content, origin)?.is_some() {
+            let loc = ctx.loc(origin);
+            return Err(ElabError::Move(Box::new(crate::moves::Move {
+                kind: crate::moves::Kind::OpenContent {
+                    token: crate::moves::Token::of(&token),
+                },
+                at: origin,
+                binder: "the match".to_string(),
+                otherwise: Diagnostic::new(
+                    codes::CELL_NOT_FULL,
+                    loc,
+                    "the cell is not known to hold a value".to_string(),
+                ),
+            })));
+        }
+        let names = ctx.names();
+        let shown = ctx.show(content, &names);
+        return Err(ElabError::of(Diagnostic::new(
+            codes::CELL_NOT_FULL,
+            ctx.loc(origin),
+            format!(
+                "a `match` on an address reads the value its cell holds, and it holds `{shown}`"
+            ),
+        )));
+    }
+    // No access at the address: the move that brings one out of a token
+    // around it, as for any request (`lang.md` 4.6).
+    let (_, value) = ctx.fresh_meta(cell, origin)?;
+    let part_ty = Value::TypeCon(part_ty, std::rc::Rc::from(Vec::new()));
+    let (_, part) = ctx.fresh_meta(&part_ty, origin)?;
+    let content = Value::Ctor(init, std::rc::Rc::from(vec![cell.clone(), value]));
+    let asked = applied(ctx, access, vec![cell.clone(), at.clone(), content, part])?;
+    let loc = ctx.loc(origin);
+    let names = ctx.names();
+    let place = ctx.show(at, &names);
+    let otherwise = Diagnostic::new(
+        codes::NO_ACCESS_HERE,
+        loc,
+        format!(
+            "a `match` on `{place}` reads the tag of its cell, and there is no access to it here"
+        ),
+    );
+    let checkpoint = ctx.checkpoint();
+    let request = crate::tokens::request_here(ctx, "the match", &asked, &[], origin)?;
+    let held = crate::tokens::unused(ctx)?;
+    let moved = pieces(ctx, &request, &asked, &held, &otherwise);
+    ctx.rewind(checkpoint);
+    match moved {
+        Err(ElabError::Move(made)) => Err(ElabError::Move(made)),
+        Err(other) => Err(other),
+        Ok(()) => Err(ElabError::of(otherwise)),
+    }
+}
+
+/// The constructor of a variant that the token in scope at `at` states, with
+/// nothing taken: the access to the cell, or the shell its cut left, whose
+/// content is `.Init` of a constructor applied (`lang.md` 2.10).
+pub(crate) fn stated_constructor(
+    ctx: &mut Ctx,
+    at: &Value,
+    variant: &Value,
+) -> Elab<Option<lus_core::ids::CtorId>> {
+    let builtins = *ctx.cx().signature().builtins();
+    for known in [Known::MemoryAccess, Known::MemoryShell] {
+        let Some(former) = builtins.global(known) else {
+            continue;
+        };
+        let Some(held) = crate::tokens::token_at(ctx, Former::Global(former), at, Origin::CHECKER)?
+        else {
+            continue;
+        };
+        let Some(args) = arguments_of(ctx, &held, former, 4)? else {
+            continue;
+        };
+        let Some(content) = args.get(2) else {
+            continue;
+        };
+        if let Some(Some(ctor)) =
+            lus_core::check::tokens::stated_arm(ctx.cx(), variant, content, 0)?
+        {
+            return Ok(Some(ctor));
+        }
+    }
+    Ok(None)
 }
 
 /// LUS2011: `.deref` on what is no address.
@@ -2195,6 +2464,7 @@ pub(crate) fn with_tuple(
             motive,
             branches,
             default: None,
+            place: None,
         });
         let taken = ctx.add(Term::Match(id), origin);
         Ok(binding(
@@ -2843,6 +3113,22 @@ pub(crate) fn opening(
         return Ok(None);
     };
     let goal = Value::TypeCon(full, Rc::from(vec![cell.clone(), content.clone()]));
+    // A fact in scope that the content is full says it as it stands
+    // (`lang.md` 4.6).
+    let depth = ctx.depth();
+    let stated: Vec<(Lvl, Value)> = ctx
+        .locals()
+        .iter()
+        .filter(|local| matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_)))
+        .map(|local| (local.level, local.ty.clone()))
+        .collect();
+    for (level, ty) in stated.into_iter().rev() {
+        if crate::call::converts_as_is(ctx, &ty, &goal)?
+            && let Some(ix) = level.to_index(depth)
+        {
+            return Ok(Some(ctx.add(Term::Var(ix), origin)));
+        }
+    }
     if let Some(names) = lus_decide::contents::ContentNames::from_builtins(&builtins) {
         let facts = hypotheses_in_scope(ctx)?;
         let found = {
@@ -4600,6 +4886,10 @@ pub struct Doubt {
     /// The question that was not decided: the equation of the two
     /// addresses, and the address of the candidate.
     pub question: (Value, Value),
+    /// The error of the limit that kept the question from being decided,
+    /// where one did: it says nothing of the two addresses (`lang.md`
+    /// section 8).
+    pub limit: Option<Box<Diagnostic>>,
 }
 
 /// Whether two addresses are apart by where their paths from one root part
@@ -4616,13 +4906,39 @@ fn apart_by_path(ctx: &mut Ctx, asked: &Value, held: &Value, origin: Origin) -> 
     let (first, second) = (crate::address::parts(first), crate::address::parts(second));
     for (part, other_part) in first.iter().zip(&second) {
         match (part, other_part) {
-            (Part::Field(one), Part::Field(other)) if one != other => return Ok(true),
-            (Part::Field(_), Part::Field(_)) | (Part::Bytes, Part::Bytes) => {}
+            // Two fields of two constructors may lie at one offset: nothing
+            // says they are apart (`lang.md` 2.10).
+            (Part::Field(_, one), Part::Field(_, other)) if one != other => return Ok(false),
+            (Part::Field(one, _), Part::Field(other, _)) if one != other => return Ok(true),
+            (Part::Field(..), Part::Field(..)) | (Part::Bytes, Part::Bytes) => {}
             (Part::Run(one), Part::Run(other)) => {
                 if let Some(apart) = runs_apart(ctx, one, other, origin)? {
                     return Ok(apart);
                 }
             }
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
+/// Whether two addresses are inside two fields of one record, read along
+/// their paths from one root before any run of an array: two cells, so
+/// apart, with no question of 3.1 ([`apart_by_path`]).
+pub(crate) fn apart_by_fields(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
+    use crate::address::Part;
+    let (first_root, first) = crate::address::path(ctx, one)?;
+    let (second_root, second) = crate::address::path(ctx, other)?;
+    if !crate::call::converts_as_is(ctx, &first_root, &second_root)? {
+        return Ok(false);
+    }
+    let (first, second) = (crate::address::parts(first), crate::address::parts(second));
+    for (part, other_part) in first.iter().zip(&second) {
+        match (part, other_part) {
+            // Two constructors of one variant may lie at one offset.
+            (Part::Field(_, one), Part::Field(_, other)) if one != other => return Ok(false),
+            (Part::Field(one, _), Part::Field(other, _)) if one != other => return Ok(true),
+            (Part::Field(..), Part::Field(..)) | (Part::Bytes, Part::Bytes) => {}
             _ => return Ok(false),
         }
     }
@@ -4776,10 +5092,26 @@ pub fn same_address(
     let asked_inside = crate::address::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
     let held_inside = crate::address::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
     let goal = Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()]));
-    let failed = match ctx.ask_quietly(&goal, origin)? {
-        Asked::Proved(proof) => return Ok(Same::Proved(proof)),
-        Asked::Waits(_) => return Ok(Same::Waits),
-        Asked::Refuted(failed) => failed,
+    let names = ctx.names();
+    let question = (goal.clone(), held.clone());
+    let failed = match ctx.ask_quietly(&goal, origin) {
+        Ok(Asked::Proved(proof)) => return Ok(Same::Proved(proof)),
+        Ok(Asked::Waits(_)) => return Ok(Same::Waits),
+        Ok(Asked::Refuted(failed)) => failed,
+        // A limit kept the question from being decided: the candidate is
+        // in doubt, and another proved at the address answers whatever is
+        // known of it (`lang.md` 4.6). Where none does, the limit is the
+        // error.
+        Err(ElabError::Plain(limit)) if limit.code == codes::TERM_TOO_DEEP => {
+            return Ok(Same::NotKnown(Box::new(Doubt {
+                held: ctx.show(held, &names),
+                asked: ctx.show(asked, &names),
+                counterexample: None,
+                question,
+                limit: Some(limit),
+            })));
+        }
+        Err(error) => return Err(error),
     };
     if let Some(not) = builtins.global(Known::PreludeNot) {
         let apart = applied(ctx, not, vec![goal])?;
@@ -4798,15 +5130,12 @@ pub fn same_address(
             None
         }
     };
-    let names = ctx.names();
     Ok(Same::NotKnown(Box::new(Doubt {
         held: ctx.show(held, &names),
         asked: ctx.show(asked, &names),
         counterexample,
-        question: (
-            Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()])),
-            held.clone(),
-        ),
+        question,
+        limit: None,
     })))
 }
 
@@ -5056,8 +5385,12 @@ pub fn not_known(ctx: &Ctx, request: &Request, doubt: &Doubt) -> ElabError {
         held,
         asked,
         counterexample,
+        limit,
         ..
     } = doubt;
+    if let Some(limit) = limit {
+        return ElabError::Plain(limit.clone());
+    }
     let message = match counterexample {
         Some(found) => format!("I do not know that `{held}` is `{asked}`: {found}"),
         None => format!("I do not know that `{held}` is `{asked}`"),
@@ -5083,6 +5416,10 @@ pub enum Trouble {
     /// `.Uninit` is asked and the candidate holds a content of class `*`:
     /// the content is forgotten first.
     Forget,
+    /// `.Uninit` is asked of a variant whose content states its
+    /// constructor: it is cut first, and mended to `.Uninit` from its
+    /// fields, emptied or forgotten.
+    Emptied,
     /// The contents differ: the two, as a message writes them.
     Content(String, String),
     /// A part is asked that is not the part held.
@@ -5219,6 +5556,16 @@ pub(crate) fn cells_of_contents(
 /// `*`, and LUS3002 with the two contents otherwise.
 pub fn content_trouble(ctx: &mut Ctx, cell: &Value, asked: &Value, held: &Value) -> Elab<Trouble> {
     if is_uninit(ctx, asked)? && held_value(ctx, held)?.is_some() {
+        // A variant whose content states its constructor is emptied field by
+        // field: it is cut, and mended to `.Uninit` (`lang.md` 2.10, 4.6).
+        if lus_core::check::tokens::variant(ctx.cx(), cell, 0)?
+            && matches!(
+                lus_core::check::tokens::stated_arm(ctx.cx(), cell, held, 0)?,
+                Some(Some(_))
+            )
+        {
+            return Ok(Trouble::Emptied);
+        }
         match crate::roles::class_here(ctx, cell)? {
             Class4::Many => return Ok(Trouble::Forget),
             // A value used once is never forgotten, so a cell that holds one
@@ -5295,6 +5642,23 @@ pub fn in_the_way(
                     root,
                     steps: steps.to_vec(),
                 },
+            },
+            at: request.origin,
+            binder: name.clone(),
+            otherwise: Diagnostic::new(
+                codes::NO_ACCESS_HERE,
+                loc,
+                format!("`{text}` holds a value, and `{name}` asks its cell `.Uninit`"),
+            )
+            .with_data("binder", Data::str(name)),
+        })),
+        Trouble::Emptied => ElabError::Move(Box::new(crate::moves::Move {
+            kind: crate::moves::Kind::Cut {
+                token: crate::moves::Token {
+                    root,
+                    steps: steps.to_vec(),
+                },
+                to: None,
             },
             at: request.origin,
             binder: name.clone(),

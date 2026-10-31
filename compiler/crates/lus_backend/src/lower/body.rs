@@ -120,7 +120,7 @@ use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Stop};
-use lus_core::term::{FixKind, PiClass, Range, Term, Written};
+use lus_core::term::{FixKind, InPlace, PiClass, Range, Term, Written};
 use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
 
 use super::elide::{Role, Roles};
@@ -4576,6 +4576,9 @@ impl<'a> Lowering<'a> {
             .store()
             .match_data(id)
             .ok_or_else(|| internal(origin, "a match the store does not hold"))?;
+        if let Some(place) = data.place {
+            return self.place_match(w, &data, place, origin, tail, rec);
+        }
         if !self.consts.is_empty() && self.closed_over_keys(data.scrutinee, origin)? {
             return self.decided_match(w, &data, origin, tail, rec);
         }
@@ -5175,6 +5178,212 @@ impl<'a> Lowering<'a> {
                 .get(number as usize)
                 .ok_or_else(|| internal(origin, "a constructor past its variant"))?;
             let given = Fields::InBlock(block, Block::Ctor(places, parts.loose));
+            self.branch(w, data, branch, given, origin, Tail::To(exit), rec)?;
+        }
+        if let Some(arm) = default_block {
+            let default = data
+                .default
+                .ok_or_else(|| internal(origin, "a switch with no catch-all to go to"))?;
+            w.resume(arm, origin)?;
+            self.lower(w, default, Tail::To(exit), rec)?;
+        }
+        match tail {
+            Tail::No => w.after_join(exit, origin),
+            Tail::To(_) => {
+                w.live = false;
+                w.block = None;
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    /// A `match` on an address (`lang.md` 2.6 and 5). Its scrutinee, the
+    /// value in the cell, is erased and never lowered: the address is. A
+    /// type with a tag is a load of the tag from the cell and a jump; a type
+    /// of one constructor, one laid out as the one it builds and one with no
+    /// tag have nothing to read, and the `match` is the branch that fits. No
+    /// branch binds a leaf, since its fields are reached by their addresses
+    /// in its body, so no field is read here.
+    fn place_match(
+        &mut self,
+        w: &mut Walk<'_>,
+        data: &lus_core::term::MatchData,
+        place: InPlace,
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let kind = match_kind(self.cx, self.levels, &mut self.scope, data)
+            .map_err(|error| self.erased_at_instance(error, origin))?;
+        if kind == MatchKind::Switch {
+            return self.place_switch(w, data, place, origin, tail, rec);
+        }
+        // The address is lowered for what it does, as the scrutinee of a
+        // `match` with no tag to read is.
+        self.lower(w, place.at, Tail::No, rec)?;
+        if !w.live {
+            return Ok(Vec::new());
+        }
+        let branches = self.cx.store().branches(data.branches).to_vec();
+        let chosen = match kind {
+            MatchKind::Refuted => {
+                w.end(End::Unreachable, origin)?;
+                return Ok(Vec::new());
+            }
+            MatchKind::Alone(ctor) | MatchKind::OneOf(ctor) => {
+                branches.iter().find(|branch| branch.ctor == Some(ctor))
+            }
+            MatchKind::OneBranch | MatchKind::Switch => branches.first(),
+        };
+        match (chosen, data.default) {
+            (Some(branch), _) => {
+                let given = Fields::Leaves(Vec::new());
+                self.branch(w, data, branch, given, origin, tail, rec)
+            }
+            (None, Some(default)) => self.lower(w, default, tail, rec),
+            (None, None) => Err(internal(origin, "a match on an address with no branch")),
+        }
+    }
+
+    /// A `match` on an address of a type with a tag: one load of the word
+    /// at the start of the cell, the tag, or the one address of a niche,
+    /// null for the constructor that holds nothing, then a switch on it
+    /// (`lang.md` 2.6 and 5). The load is that of the variant of the tag
+    /// alone ([`Leaves::tag_variant`]), so no field of the cell is read.
+    fn place_switch(
+        &mut self,
+        w: &mut Walk<'_>,
+        data: &lus_core::term::MatchData,
+        place: InPlace,
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let ty = self.type_here(data.scrutinee, origin)?;
+        let Value::TypeCon(type_con, _) = &ty else {
+            return Err(internal(origin, "a switch on a type that is no inductive"));
+        };
+        let type_con = *type_con;
+        let depth = self.scope.depth();
+        let cell = self.close_erased(depth, &ty, origin)?;
+        let Lay::Leaf(Ty::Variant(variant)) = self.lay_here(w.leaves, depth, &cell, origin)? else {
+            return Err(internal(origin, "a switch on a cell that holds no variant"));
+        };
+        let tag = w
+            .leaves
+            .tag_variant(variant)
+            .map_err(|error| self.leaf_error(error, origin, depth, &cell))?
+            .ok_or_else(|| internal(origin, "a switch on a cell of a type with no tag"))?;
+        let def = w
+            .leaves
+            .builder()
+            .program()
+            .variant(tag)
+            .cloned()
+            .ok_or_else(|| internal(origin, "a variant the program does not hold"))?;
+        // What the arm of each constructor takes: nothing, but the one
+        // address of a niche, which no branch binds.
+        let params_of = |number: u32| {
+            def.ctors
+                .get(number as usize)
+                .map(|ctor| ctor.fields.clone())
+                .ok_or_else(|| internal(origin, "a constructor past its variant"))
+        };
+        let ctors = self
+            .cx
+            .signature()
+            .type_con(type_con)
+            .map(|decl| decl.ctors.clone())
+            .ok_or_else(|| internal(origin, "a type the signature does not hold"))?;
+        let branches = self.cx.store().branches(data.branches).to_vec();
+        let mut numbers = Vec::with_capacity(branches.len());
+        for branch in &branches {
+            let ctor = branch
+                .ctor
+                .ok_or_else(|| internal(origin, "a switch with a branch of a tuple"))?;
+            let number = ctors
+                .iter()
+                .position(|one| *one == ctor)
+                .ok_or_else(|| internal(origin, "a branch of a constructor of another type"))?;
+            numbers.push(count(number));
+        }
+        let join = if tail == Tail::No {
+            let scrutinee = self.value_here(data.scrutinee, origin)?;
+            let env = self.scope.env().push(scrutinee);
+            let motive =
+                eval(self.cx, &env, data.motive).map_err(|error| core_error(origin, error))?;
+            Some(self.leaves_of(w.leaves, depth, &motive, origin)?)
+        } else {
+            None
+        };
+        let at = self.lower(w, place.at, Tail::No, rec)?;
+        if !w.live {
+            return Ok(Vec::new());
+        }
+        let at = memory::one_of(at, origin)?;
+        let exit = match (tail, join) {
+            (Tail::To(exit), None) => exit,
+            (Tail::No, Some(types)) => w.join(types),
+            _ => return Err(internal(origin, "a switch whose value goes nowhere")),
+        };
+        let mut arm_blocks = Vec::with_capacity(numbers.len());
+        for number in &numbers {
+            arm_blocks.push(w.new_block(&params_of(*number)?, origin)?.0);
+        }
+        let mut table: Vec<(u32, BlockId)> =
+            numbers.iter().copied().zip(arm_blocks.clone()).collect();
+        // The constructors with no branch of their own go to the catch-all,
+        // each through an edge that drops what its arm takes.
+        let mut default_block = None;
+        let mut edges = Vec::new();
+        if data.default.is_some() {
+            let (block, _) = w.new_block(&[], origin)?;
+            default_block = Some(block);
+            for number in 0..count(ctors.len()) {
+                if numbers.contains(&number) {
+                    continue;
+                }
+                let params = params_of(number)?;
+                if params.is_empty() {
+                    table.push((number, block));
+                } else {
+                    let (edge, _) = w.new_block(&params, origin)?;
+                    edges.push(edge);
+                    table.push((number, edge));
+                }
+            }
+        }
+        table.sort_by_key(|(number, _)| *number);
+        // The cell is at the alignment of its type, which puts the word at
+        // its start at the alignment of a word.
+        let on = memory::one_of(
+            w.one(
+                Op::Load {
+                    from: at,
+                    ty: Ty::Variant(tag),
+                    volatile: false,
+                    unaligned: false,
+                },
+                origin,
+            )?,
+            origin,
+        )?;
+        w.end(End::Switch { on, arms: table }, origin)?;
+        if let Some(to) = default_block {
+            for edge in &edges {
+                w.resume(*edge, origin)?;
+                w.end(
+                    End::Jump {
+                        to,
+                        args: Vec::new(),
+                    },
+                    origin,
+                )?;
+            }
+        }
+        for (branch, arm) in branches.iter().zip(arm_blocks) {
+            w.resume(arm, origin)?;
+            let given = Fields::Leaves(Vec::new());
             self.branch(w, data, branch, given, origin, Tail::To(exit), rec)?;
         }
         if let Some(arm) = default_block {

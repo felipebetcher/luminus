@@ -9,7 +9,7 @@ use crate::eval::Cx;
 use crate::ids::{TelescopeId, TermId};
 use crate::signature::Signature;
 use crate::store::{TermStore, Terms};
-use crate::term::{Binder, BranchData, FixData, LetData, MatchData, Range, Term};
+use crate::term::{Binder, BranchData, FixData, InPlace, LetData, MatchData, Range, Term};
 
 /// One term a node holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -271,6 +271,10 @@ pub fn each_child<S: Terms + ?Sized>(
             if let Some(default) = data.default {
                 out(Child::here(default));
             }
+            if let Some(place) = data.place {
+                out(Child::here(place.at));
+                out(Child::here(place.access));
+            }
         }
         Term::Fix(id) => {
             let data = store.fix_data(id).ok_or(CoreError::BadId)?;
@@ -406,12 +410,20 @@ fn with_children(
                 Some(_) => Some(next()?),
                 None => None,
             };
+            let place = match data.place {
+                Some(_) => Some(InPlace {
+                    at: next()?,
+                    access: next()?,
+                }),
+                None => None,
+            };
             let branches = store.add_branches(&branches);
             Term::Match(store.add_match(MatchData {
                 scrutinee,
                 motive,
                 branches,
                 default,
+                place,
                 ..data
             }))
         }
@@ -548,7 +560,12 @@ pub fn running_parts<S: Terms + ?Sized>(
         Term::Proj(base, _, _) => vec![(base, false)],
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
-            let mut parts = vec![(data.scrutinee, false)];
+            // A `match` on an address reads the tag at the address, and its
+            // scrutinee, the value in the cell, is erased (`lang.md` 2.6).
+            let mut parts = match data.place {
+                Some(place) => vec![(place.at, false)],
+                None => vec![(data.scrutinee, false)],
+            };
             parts.extend(
                 store
                     .branches(data.branches)

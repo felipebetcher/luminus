@@ -1100,74 +1100,525 @@ pub unlaid = function (head: Ref(Header), link: Access(bytes.value_at(raw = byte
 // thread of its own. A spawned task's `run` is made where the task is
 // prepared, which names no driver, so the driver hands it this word, and the
 // task's own spawns are performed the same way. The word is not the perform
-// itself: a function over `Request` inside a request would name the type it
+// itself: a function over a request inside a request would name the type it
 // is a field of (lang.md 2.4).
 pub Spawning = * type { pub Here, pub Apart };
 
-// ---- The mailbox of a spawned task -----------------------------------------
-// A driver that returns to its loop between two steps of a task shares a
-// mailbox with it. The step hands up its request by value in its result, with
-// an invariant at the index of that request that it made. The driver writes
-// the reply into the `mail` cell of the task's cell and puts it in that
-// invariant, and the step takes it out at its next resume. A request may hand
-// over a task, with a mailbox of its own, so these types and `Op` are one
-// cycle (lang.md 2.4).
+// ---- The mail of a stop -----------------------------------------------------
+// A stop that awaits a request writes it into a cell of its frame, the mail
+// of the request's kind, sized by that operation alone: a yield's mail holds
+// a bound and a tag, a read's the descriptor and the buffer. The driver reads
+// the request where it lies, takes out what the operation needs, and writes
+// the reply over it; the step reads the reply there (lang.md 4.11). A driver
+// that returns to its loop between two steps hands the reply back through an
+// invariant at the index of the request, which the step made. A spawn hands
+// over a task, which has mails of its own, so the spawn's operation, its
+// mail, the answer and what a step hands up are one cycle (lang.md 2.4). In
+// the cycle each kind has a constructor of its own: a field typed by a
+// `match` on a kind that is not known is refused there.
 
-pub Request: Type;
-pub Reply: function (want: 0 Request) -> Type;
+// The head of a group's cell: whether the program may sleep on the group,
+// the mask of its members that ended, the mask of its live seats, the seat the next answer
+// looks from, and the number of seats (`GroupCell`, below).
+pub GroupHead = type { pub GroupHead(waiter: u64, ended: u64, live: u64, start: u32, count: u32) };
 
-// What the driver writes for a task: the request it answers, erased, and the
-// reply. It is one type at every request, so a cell of it is the mailbox.
-pub Letter = type { pub Letter(want: 0 Request, reply: Reply(want)) };
+// What `room` gives: a seat is free, so a spawn asked next does not wait;
+// or every seat holds a task.
+pub Space = * type { pub Free, pub Full };
 
-// What the invariant of an answer holds: nothing yet, or the reply to `want`
-// in the mailbox `box`. The step makes it at the request it hands up, so its
-// index is the request the task asked; the driver fills it, the step takes
-// it. A value held `tracked` has no tag, so two tickets of ghost state say
-// which it is: `Pending` holds the one of `wake`, which the driver takes out
-// and hands to the step, and `Answered` the one of `fill`, which the driver
-// holds until it fills the answer. Each side, with its ticket in hand, finds
-// the content it expects (`pending`, `filled`).
-pub Answer = tracked type (box: Ref(Letter), want: Request, wake: Name, fill: Name) {
-    pub Pending(ticket: Tickets(wake, 1, 1)),
-    pub Answered(
-        letter: 0 Letter,
-        same: Eq(letter.want, want),
-        access: Access(box, .Init(letter)),
-        ticket: Tickets(fill, 1, 1),
+// The kind of an operation: which constructor of `Op` a request holds.
+pub OpKind = * type {
+    pub Read,
+    pub Write,
+    pub Accept,
+    pub Connect,
+    pub Ready,
+    pub Notify,
+    pub Sleep,
+    pub Yield,
+    pub Spawn,
+    pub Join,
+    pub Cancel,
+    pub JoinNext,
+    pub CancelAll,
+    pub Room,
+};
+
+pub SpawnOp: Type;
+pub SpawnReply: function (asked: 0 SpawnOp, by: Bound) -> Type;
+
+// One operation of each kind, with the tokens it needs: the fields of its
+// constructor of `Op` (below).
+pub ReadOp = type {
+    pub Read(
+        file: Descriptor,
+        waits: Waits,
+        open: Open(file, waits),
+        free: Free(waits),
+        n: Nat,
+        buffer: Ref(Array(u8, n)),
+        before: 0 Array(u8, n),
+        access: Access(buffer, before),
+        size: usize,
+        whole: Eq(nat(size), n),
+        full: Filled(before),
     ),
+};
+
+pub WriteOp = type {
+    pub Write(
+        file: Descriptor,
+        waits: Waits,
+        open: Open(file, waits),
+        free: Free(waits),
+        n: Nat,
+        buffer: Ref(Array(u8, n)),
+        cells: 0 Array(u8, n),
+        access: Access(buffer, cells),
+        count: usize,
+        within: Le(nat(count), n),
+        full: Filled(cells),
+    ),
+};
+
+pub AcceptOp = type {
+    pub Accept(file: Descriptor, open: Open(file, .NonBlocking)),
+};
+
+pub ConnectOp = type {
+    pub Connect(file: Descriptor, open: Open(file, .NonBlocking), to: Endpoint),
+};
+
+pub ReadyOp = type {
+    pub Ready(file: Descriptor, waits: Waits, open: Open(file, waits), free: Free(waits), interest: Interest),
+};
+
+pub NotifyOp = type {
+    pub Notify(ev: Ref(Bell), listen: Listen(ev)),
+};
+
+pub SleepOp = * type { pub Sleep };
+
+pub YieldOp = * type { pub Yield };
+
+pub JoinOp = type {
+    pub Join(Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
+};
+
+pub CancelOp = type {
+    pub Cancel(Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
+};
+
+pub JoinNextOp = type {
+    pub JoinNext(group: Ref(GroupHead)),
+};
+
+pub CancelAllOp = type {
+    pub CancelAll(group: Ref(GroupHead)),
+};
+
+pub RoomOp = * type { pub Room };
+
+// The reply to one operation of each kind, at the operation and the bound
+// it was asked with: its value or why there is none, and its tokens. The
+// fields of the operation are erased here, and found from the index. A read
+// either ran, and its bytes came or the system failed it, or it was stopped,
+// and gives the buffer back full, at a content it does not name, and no
+// bytes: a stopped read consumed nothing of the stream. A driver that reads
+// before it waits may have read nothing into it by then, or a system that
+// failed the call may have written into it, and no reader may take the
+// buffer as it was (lang.md 4.11).
+pub ReadReply = type (asked: ReadOp, by: Bound) {
+    pub Read(
+        file: 0 Descriptor,
+        waits: Waits,
+        given: 0 Open(file, waits),
+        free: Free(waits),
+        n: Nat,
+        buffer: 0 Ref(Array(u8, n)),
+        before: 0 Array(u8, n),
+        lent: 0 Access(buffer, before),
+        size: 0 usize,
+        whole: Eq(nat(size), n),
+        full: Filled(before),
+        bound: 0 Bound,
+        fresh: List(u8),
+        result: Result(Came(fresh), system.Error),
+        open: Open(file, waits),
+        within: Le(length(fresh), n),
+        after: 0 Array(u8, n),
+        access: Access(buffer, after),
+        still: Filled(after),
+        prefix: Eq(take(length(fresh), after), contents(fresh)),
+    ): Self(
+        .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = before, access = lent, whole = whole, full = full),
+        bound,
+    ),
+    pub ReadStopped(
+        file: 0 Descriptor,
+        waits: Waits,
+        given: 0 Open(file, waits),
+        free: Free(waits),
+        n: Nat,
+        buffer: 0 Ref(Array(u8, n)),
+        before: 0 Array(u8, n),
+        lent: 0 Access(buffer, before),
+        size: 0 usize,
+        whole: Eq(nat(size), n),
+        full: Filled(before),
+        bound: 0 Bound,
+        why: Stopped,
+        open: Open(file, waits),
+        after: 0 Array(u8, n),
+        access: Access(buffer, after),
+        still: Filled(after),
+    ): Self(
+        .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = before, access = lent, whole = whole, full = full),
+        bound,
+    ),
+};
+
+pub WriteReply = type (asked: WriteOp, by: Bound) {
+    pub Write(
+        file: 0 Descriptor,
+        waits: Waits,
+        given: 0 Open(file, waits),
+        free: Free(waits),
+        n: Nat,
+        buffer: 0 Ref(Array(u8, n)),
+        cells: 0 Array(u8, n),
+        lent: 0 Access(buffer, cells),
+        count: 0 usize,
+        within: Le(nat(count), n),
+        full: Filled(cells),
+        bound: 0 Bound,
+        result: Result(Wrote(count), Stopped),
+        open: Open(file, waits),
+        access: Access(buffer, cells),
+    ): Self(
+        .Write(file, buffer, count, waits = waits, open = given, free = free, n = n, cells = cells, access = lent, within = within, full = full),
+        bound,
+    ),
+};
+
+pub AcceptReply = type (asked: AcceptOp, by: Bound) {
+    pub Accept(file: 0 Descriptor, given: 0 Open(file, .NonBlocking), bound: 0 Bound, result: Result(Accepted(.NonBlocking), Stopped), open: Open(file, .NonBlocking))
+        : Self(.Accept(file, open = given), bound),
+};
+
+pub ConnectReply = type (asked: ConnectOp, by: Bound) {
+    pub Connect(file: 0 Descriptor, given: 0 Open(file, .NonBlocking), to: 0 Endpoint, bound: 0 Bound, result: Result(Unit, Stopped), open: Open(file, .NonBlocking))
+        : Self(.Connect(file, to, open = given), bound),
+};
+
+pub ReadyReply = type (asked: ReadyOp, by: Bound) {
+    pub Ready(
+        file: 0 Descriptor,
+        waits: Waits,
+        given: 0 Open(file, waits),
+        free: Free(waits),
+        interest: 0 Interest,
+        bound: 0 Bound,
+        result: Result(Unit, Stopped),
+        open: Open(file, waits),
+    ): Self(.Ready(file, interest, waits = waits, open = given, free = free), bound),
+};
+
+pub NotifyReply = type (asked: NotifyOp, by: Bound) {
+    pub Notify(ev: 0 Ref(Bell), given: 0 Listen(ev), bound: 0 Bound, result: Result(Rung(ev), Stopped), listen: Listen(ev))
+        : Self(.Notify(ev, listen = given), bound),
+};
+
+pub SleepReply = type (asked: SleepOp, by: Bound) {
+    pub Sleep(bound: 0 Bound, result: Result(Unit, Stopped)): Self(.Sleep, bound),
+};
+
+pub YieldReply = type (asked: YieldOp, by: Bound) {
+    pub Yield(bound: 0 Bound, result: Result(Unit, Stopped)): Self(.Yield, bound),
+};
+
+pub JoinReply = type (asked: JoinOp, by: Bound) {
+    pub Join(
+        Done: function (m: Name, w: View) -> 0 Type,
+        head: 0 Ref(Header),
+        place: 0 Ref(Header),
+        here: Eq(place, head),
+        given: 0 Promised(Done, head),
+        bound: 0 Bound,
+        key: u64,
+        held: Promised(Done, head),
+        result: Result(Joined(head, held.waiter.id, held.lane), GaveUp(bound)),
+    ): Self(.Join(place, key, Done = Done, head = head, here = here, held = given), bound),
+};
+
+pub CancelReply = type (asked: CancelOp, by: Bound) {
+    pub Cancel(
+        Done: function (m: Name, w: View) -> 0 Type,
+        head: 0 Ref(Header),
+        place: 0 Ref(Header),
+        here: Eq(place, head),
+        given: 0 Promised(Done, head),
+        bound: 0 Bound,
+        key: u64,
+        held: Promised(Done, head),
+    ): Self(.Cancel(place, key, Done = Done, head = head, here = here, held = given), bound),
+};
+
+pub JoinNextReply = type (asked: JoinNextOp, by: Bound) {
+    pub JoinNext(group: 0 Ref(GroupHead), bound: 0 Bound, result: Result(Unit, Stopped))
+        : Self(.JoinNext(group), bound),
+};
+
+pub CancelAllReply = * type (asked: CancelAllOp, by: Bound) {
+    pub CancelAll(group: 0 Ref(GroupHead), bound: 0 Bound): Self(.CancelAll(group), bound),
+};
+
+pub RoomReply = type (asked: RoomOp, by: Bound) {
+    pub Room(bound: 0 Bound, space: Space): Self(.Room, bound),
+};
+
+// The mail of each kind: the operation asked and its bound, or the reply to
+// them, with the operation erased. A sum written to memory writes its tag and
+// its constructor's fields (lang.md 5), so the request and the reply never
+// cost more than their own fields.
+pub ReadMail = type { pub Asked(op: ReadOp, bound: Bound), pub Replied(op: 0 ReadOp, bound: 0 Bound, reply: ReadReply(op, bound)) };
+pub WriteMail = type { pub Asked(op: WriteOp, bound: Bound), pub Replied(op: 0 WriteOp, bound: 0 Bound, reply: WriteReply(op, bound)) };
+pub AcceptMail = type { pub Asked(op: AcceptOp, bound: Bound), pub Replied(op: 0 AcceptOp, bound: 0 Bound, reply: AcceptReply(op, bound)) };
+pub ConnectMail = type { pub Asked(op: ConnectOp, bound: Bound), pub Replied(op: 0 ConnectOp, bound: 0 Bound, reply: ConnectReply(op, bound)) };
+pub ReadyMail = type { pub Asked(op: ReadyOp, bound: Bound), pub Replied(op: 0 ReadyOp, bound: 0 Bound, reply: ReadyReply(op, bound)) };
+pub NotifyMail = type { pub Asked(op: NotifyOp, bound: Bound), pub Replied(op: 0 NotifyOp, bound: 0 Bound, reply: NotifyReply(op, bound)) };
+pub SleepMail = type { pub Asked(op: SleepOp, bound: Bound), pub Replied(op: 0 SleepOp, bound: 0 Bound, reply: SleepReply(op, bound)) };
+pub YieldMail = type { pub Asked(op: YieldOp, bound: Bound), pub Replied(op: 0 YieldOp, bound: 0 Bound, reply: YieldReply(op, bound)) };
+pub SpawnMail = type { pub Asked(op: SpawnOp, bound: Bound), pub Replied(op: 0 SpawnOp, bound: 0 Bound, reply: SpawnReply(op, bound)) };
+pub JoinMail = type { pub Asked(op: JoinOp, bound: Bound), pub Replied(op: 0 JoinOp, bound: 0 Bound, reply: JoinReply(op, bound)) };
+pub CancelMail = type { pub Asked(op: CancelOp, bound: Bound), pub Replied(op: 0 CancelOp, bound: 0 Bound, reply: CancelReply(op, bound)) };
+pub JoinNextMail = type { pub Asked(op: JoinNextOp, bound: Bound), pub Replied(op: 0 JoinNextOp, bound: 0 Bound, reply: JoinNextReply(op, bound)) };
+pub CancelAllMail = type { pub Asked(op: CancelAllOp, bound: Bound), pub Replied(op: 0 CancelAllOp, bound: 0 Bound, reply: CancelAllReply(op, bound)) };
+pub RoomMail = type { pub Asked(op: RoomOp, bound: Bound), pub Replied(op: 0 RoomOp, bound: 0 Bound, reply: RoomReply(op, bound)) };
+
+// What a task waits on, erased, by its kind: the operation, its bound, and
+// the mail it lies in. An answer is indexed by it.
+pub Waiting = 0 type {
+    pub Read(op: ReadOp, bound: Bound, box: Ref(ReadMail)),
+    pub Write(op: WriteOp, bound: Bound, box: Ref(WriteMail)),
+    pub Accept(op: AcceptOp, bound: Bound, box: Ref(AcceptMail)),
+    pub Connect(op: ConnectOp, bound: Bound, box: Ref(ConnectMail)),
+    pub Ready(op: ReadyOp, bound: Bound, box: Ref(ReadyMail)),
+    pub Notify(op: NotifyOp, bound: Bound, box: Ref(NotifyMail)),
+    pub Sleep(op: SleepOp, bound: Bound, box: Ref(SleepMail)),
+    pub Yield(op: YieldOp, bound: Bound, box: Ref(YieldMail)),
+    pub Spawn(op: SpawnOp, bound: Bound, box: Ref(SpawnMail)),
+    pub Join(op: JoinOp, bound: Bound, box: Ref(JoinMail)),
+    pub Cancel(op: CancelOp, bound: Bound, box: Ref(CancelMail)),
+    pub JoinNext(op: JoinNextOp, bound: Bound, box: Ref(JoinNextMail)),
+    pub CancelAll(op: CancelAllOp, bound: Bound, box: Ref(CancelAllMail)),
+    pub Room(op: RoomOp, bound: Bound, box: Ref(RoomMail)),
+};
+
+// What the invariant of an answer holds: nothing yet, or the mail of the
+// request `stop` at the reply. The step makes it at the request it hands up,
+// so its index is the request the task asked; the driver fills it, the step
+// takes it. A value held `tracked` has no tag, so two tickets of ghost state
+// say which it is: `Pending` holds the one of `wake`, which the driver takes
+// out and hands to the step, and an answered one the one of `fill`, which the
+// driver holds until it fills the answer. Each side, with its ticket in hand,
+// finds the content it expects (`pending`, `filled`).
+pub Answer = tracked type (stop: Waiting, w: Name, f: Name) {
+    pub Pending(asked: 0 Waiting, wake: Name, fill: Name, ticket: Tickets(wake, 1, 1)): Self(asked, wake, fill),
+    pub Read(
+        op: 0 ReadOp,
+        bound: 0 Bound,
+        box: Ref(ReadMail),
+        reply: 0 ReadReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Read(op, bound, box), wake, fill),
+    pub Write(
+        op: 0 WriteOp,
+        bound: 0 Bound,
+        box: Ref(WriteMail),
+        reply: 0 WriteReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Write(op, bound, box), wake, fill),
+    pub Accept(
+        op: 0 AcceptOp,
+        bound: 0 Bound,
+        box: Ref(AcceptMail),
+        reply: 0 AcceptReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Accept(op, bound, box), wake, fill),
+    pub Connect(
+        op: 0 ConnectOp,
+        bound: 0 Bound,
+        box: Ref(ConnectMail),
+        reply: 0 ConnectReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Connect(op, bound, box), wake, fill),
+    pub Ready(
+        op: 0 ReadyOp,
+        bound: 0 Bound,
+        box: Ref(ReadyMail),
+        reply: 0 ReadyReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Ready(op, bound, box), wake, fill),
+    pub Notify(
+        op: 0 NotifyOp,
+        bound: 0 Bound,
+        box: Ref(NotifyMail),
+        reply: 0 NotifyReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Notify(op, bound, box), wake, fill),
+    pub Sleep(
+        op: 0 SleepOp,
+        bound: 0 Bound,
+        box: Ref(SleepMail),
+        reply: 0 SleepReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Sleep(op, bound, box), wake, fill),
+    pub Yield(
+        op: 0 YieldOp,
+        bound: 0 Bound,
+        box: Ref(YieldMail),
+        reply: 0 YieldReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Yield(op, bound, box), wake, fill),
+    pub Spawn(
+        op: 0 SpawnOp,
+        bound: 0 Bound,
+        box: Ref(SpawnMail),
+        reply: 0 SpawnReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Spawn(op, bound, box), wake, fill),
+    pub Join(
+        op: 0 JoinOp,
+        bound: 0 Bound,
+        box: Ref(JoinMail),
+        reply: 0 JoinReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Join(op, bound, box), wake, fill),
+    pub Cancel(
+        op: 0 CancelOp,
+        bound: 0 Bound,
+        box: Ref(CancelMail),
+        reply: 0 CancelReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Cancel(op, bound, box), wake, fill),
+    pub JoinNext(
+        op: 0 JoinNextOp,
+        bound: 0 Bound,
+        box: Ref(JoinNextMail),
+        reply: 0 JoinNextReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.JoinNext(op, bound, box), wake, fill),
+    pub CancelAll(
+        op: 0 CancelAllOp,
+        bound: 0 Bound,
+        box: Ref(CancelAllMail),
+        reply: 0 CancelAllReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.CancelAll(op, bound, box), wake, fill),
+    pub Room(
+        op: 0 RoomOp,
+        bound: 0 Bound,
+        box: Ref(RoomMail),
+        reply: 0 RoomReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Room(op, bound, box), wake, fill),
 };
 
 // The level of the invariant of an answer: a reply reaches no Mask.
 pub answer_level: Nat = 1;
 
-// What a step leaves for its driver. The task ended, with its ended cell,
-// which the driver hands to `finish`; or it asks `want`, which the driver
-// takes by value with its tokens, with the empty mailbox, the answer to fill,
+// What the driver takes with a request a step hands up: the answer to fill,
 // a half of its Stake and the ticket of `fill`, and the invariant `m` of what
 // the task keeps until its next step, whose fact the family `Parked` names.
-// Both invariants are of the thread that steps the task, which steps it again.
+// Both invariants are of the thread that steps the task, which steps it
+// again.
+pub Parking = type (
+    stop: Waiting,
+    Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+    thread: ThreadId,
+) {
+    pub Parking(
+        s: Name,
+        wake: Name,
+        fill: Name,
+        answer: Invariant(s, Answer(stop, wake, fill), .Local(thread), answer_level),
+        half: Stake(s, 1/2),
+        ticket: Tickets(fill, 1, 1),
+        m: Name,
+        parked: Parked(m, s, wake, thread),
+        stake: Stake(m, 1),
+    ),
+};
+
+// What a step leaves for its driver. The task ended, with its ended cell,
+// which the driver hands to `finish`; or it asks, and the request lies in the
+// mail `box` of its kind, whose access the driver takes, with what `Parking`
+// holds.
 pub Stepped = type (
     Done: function (m: Name, w: View) -> 0 Type,
     Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
     thread: ThreadId,
 ) {
     pub Ended(task: Joinable(Done)),
-    pub Asked(
-        want: Request,
-        box: Ref(Letter),
-        s: Name,
-        wake: Name,
-        fill: Name,
-        answer: Invariant(s, Answer(box, want, wake, fill), .Local(thread), answer_level),
-        half: Stake(s, 1/2),
-        ticket: Tickets(fill, 1, 1),
-        empty: Access(box, .Uninit),
-        m: Name,
-        parked: Parked(m, s, wake, thread),
-        stake: Stake(m, 1),
-    ),
+    pub WaitRead(op: 0 ReadOp, bound: 0 Bound, box: Ref(ReadMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Read(op, bound, box), Parked, thread)),
+    pub WaitWrite(op: 0 WriteOp, bound: 0 Bound, box: Ref(WriteMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Write(op, bound, box), Parked, thread)),
+    pub WaitAccept(op: 0 AcceptOp, bound: 0 Bound, box: Ref(AcceptMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Accept(op, bound, box), Parked, thread)),
+    pub WaitConnect(op: 0 ConnectOp, bound: 0 Bound, box: Ref(ConnectMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Connect(op, bound, box), Parked, thread)),
+    pub WaitReady(op: 0 ReadyOp, bound: 0 Bound, box: Ref(ReadyMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Ready(op, bound, box), Parked, thread)),
+    pub WaitNotify(op: 0 NotifyOp, bound: 0 Bound, box: Ref(NotifyMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Notify(op, bound, box), Parked, thread)),
+    pub WaitSleep(op: 0 SleepOp, bound: 0 Bound, box: Ref(SleepMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Sleep(op, bound, box), Parked, thread)),
+    pub WaitYield(op: 0 YieldOp, bound: 0 Bound, box: Ref(YieldMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Yield(op, bound, box), Parked, thread)),
+    pub WaitSpawn(op: 0 SpawnOp, bound: 0 Bound, box: Ref(SpawnMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Spawn(op, bound, box), Parked, thread)),
+    pub WaitJoin(op: 0 JoinOp, bound: 0 Bound, box: Ref(JoinMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Join(op, bound, box), Parked, thread)),
+    pub WaitCancel(op: 0 CancelOp, bound: 0 Bound, box: Ref(CancelMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Cancel(op, bound, box), Parked, thread)),
+    pub WaitJoinNext(op: 0 JoinNextOp, bound: 0 Bound, box: Ref(JoinNextMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.JoinNext(op, bound, box), Parked, thread)),
+    pub WaitCancelAll(op: 0 CancelAllOp, bound: 0 Bound, box: Ref(CancelAllMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.CancelAll(op, bound, box), Parked, thread)),
+    pub WaitRoom(op: 0 RoomOp, bound: 0 Bound, box: Ref(RoomMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Room(op, bound, box), Parked, thread)),
 };
+
 
 // How a driver wakes a step: the first time with the Stake of the invariant
 // `n` of the cell's tokens, put there under the view `v`; after, with the
@@ -1241,12 +1692,57 @@ pub RunOf = function (size: Nat, cell: Ref(Array(u8, size)), n: Name, v: View, D
     ) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), ender: Ender(Done, stop), task: Joinable(Done)), Exited)
 };
 
-// The head of a group's cell: whether the program may sleep on the group,
-// the mask of its members that ended, the mask of its live seats, the seat the next answer
-// looks from, and the number of seats (`GroupCell`, below).
-pub GroupHead = type { pub GroupHead(waiter: u64, ended: u64, live: u64, start: u32, count: u32) };
+// The spawn of a prepared task, with what steps it and runs it.
+pub SpawnOp = type {
+    pub Spawn(
+        size: Nat,
+        n: Name,
+        sid: Name,
+        first: Write,
+        Done: function (m: Name, w: View) -> 0 Type,
+        cell: Ref(Array(u8, size)),
+        run: RunOf(cell, n, view(first), Done),
+        Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+        step: StepOf(cell, n, view(first), Done, Parked),
+        stake: Stake(n, 1),
+        head: Ref(Header),
+        begun: Cell(head.link.ref, sid, start_rule, 0, first),
+        seen: Seen(head.link.ref, sid, 1),
+        words: Words(head),
+        ender: Ender(Done, head.waiter.ref),
+        waiter: Waiter(Done, head.waiter.ref),
+    ),
+};
 
-// One operation, with the tokens it needs.
+pub SpawnReply = type (asked: SpawnOp, by: Bound) {
+    pub Spawn(
+        size: Nat,
+        cell: 0 Ref(Array(u8, size)),
+        n: Name,
+        sid: Name,
+        first: Write,
+        Done: function (m: Name, w: View) -> 0 Type,
+        run: 0 RunOf(cell, n, view(first), Done),
+        Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+        step: 0 StepOf(cell, n, view(first), Done, Parked),
+        given: 0 Stake(n, 1),
+        head: 0 Ref(Header),
+        begun: 0 Cell(head.link.ref, sid, start_rule, 0, first),
+        seen: 0 Seen(head.link.ref, sid, 1),
+        lent: 0 Words(head),
+        ender: 0 Ender(Done, head.waiter.ref),
+        waiter: 0 Waiter(Done, head.waiter.ref),
+        bound: 0 Bound,
+        key: u64,
+        held: Promised(Done, head),
+    ): Self(
+        .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = given, begun = begun, seen = seen, words = lent, ender = ender, waiter = waiter),
+        bound,
+    ),
+};
+
+// One operation, with the tokens it needs, as a program writes it in a
+// request.
 pub Op = type {
     pub Read(
         file: Descriptor,
@@ -1308,156 +1804,316 @@ pub Op = type {
     // seats, `seats` the address of seat 0 and `stride` the size of a seat,
     // so a driver finds each member's header by its address, its key.
     pub CancelAll(group: Ref(GroupHead)),
+    // Whether a seat is free for a spawn: a loop that steps its tasks keeps
+    // a bounded count of them, and a spawn on a full loop waits.
+    pub Room,
 };
 
-// What a task waits on: one operation, with its bound.
+// What a task waits on: one operation, with its bound. A program builds it
+// and awaits it; the step writes it into the mail of its kind (`ask`).
 pub Request = type { pub Request(op: Op, bound: Bound) };
 
-// What comes back for a request: its value or why there is none, and its
-// tokens. It is a family indexed by the request, so a value of it has one
-// layout at every request, the largest of its constructors with no tag
-// (lang.md section 5). The fields of the request are erased here, and found
-// from the index. A read either ran, and its bytes came or the system failed
-// it, or it was stopped, and gives the buffer back full, at a content it does
-// not name, and no bytes: a stopped read consumed nothing of the stream. A
-// driver that reads before it waits may have read nothing into it by then,
-// or a system that failed the call may have written into it, and no reader
-// may take the buffer as it was (lang.md 4.11).
-pub Reply = type (want: Request) {
-    pub Read(
-        file: 0 Descriptor,
-        waits: Waits,
-        given: 0 Open(file, waits),
-        free: Free(waits),
-        n: Nat,
-        buffer: 0 Ref(Array(u8, n)),
-        before: 0 Array(u8, n),
-        lent: 0 Access(buffer, before),
-        size: 0 usize,
-        whole: Eq(nat(size), n),
-        full: Filled(before),
-        bound: 0 Bound,
-        fresh: List(u8),
-        result: Result(Came(fresh), system.Error),
-        open: Open(file, waits),
-        within: Le(length(fresh), n),
-        after: 0 Array(u8, n),
-        access: Access(buffer, after),
-        still: Filled(after),
-        prefix: Eq(take(length(fresh), after), contents(fresh)),
-    ): Self(.Request(
-        op = .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = before, access = lent, whole = whole, full = full),
-        bound,
-    )),
-    pub ReadStopped(
-        file: 0 Descriptor,
-        waits: Waits,
-        given: 0 Open(file, waits),
-        free: Free(waits),
-        n: Nat,
-        buffer: 0 Ref(Array(u8, n)),
-        before: 0 Array(u8, n),
-        lent: 0 Access(buffer, before),
-        size: 0 usize,
-        whole: Eq(nat(size), n),
-        full: Filled(before),
-        bound: 0 Bound,
-        why: Stopped,
-        open: Open(file, waits),
-        after: 0 Array(u8, n),
-        access: Access(buffer, after),
-        still: Filled(after),
-    ): Self(.Request(
-        op = .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = before, access = lent, whole = whole, full = full),
-        bound,
-    )),
-    pub Write(
-        file: 0 Descriptor,
-        waits: Waits,
-        given: 0 Open(file, waits),
-        free: Free(waits),
-        n: Nat,
-        buffer: 0 Ref(Array(u8, n)),
-        cells: 0 Array(u8, n),
-        lent: 0 Access(buffer, cells),
-        count: 0 usize,
-        within: Le(nat(count), n),
-        full: Filled(cells),
-        bound: 0 Bound,
-        result: Result(Wrote(count), Stopped),
-        open: Open(file, waits),
-        access: Access(buffer, cells),
-    ): Self(.Request(
-        op = .Write(file, buffer, count, waits = waits, open = given, free = free, n = n, cells = cells, access = lent, within = within, full = full),
-        bound,
-    )),
-    pub Accept(file: 0 Descriptor, given: 0 Open(file, .NonBlocking), bound: 0 Bound, result: Result(Accepted(.NonBlocking), Stopped), open: Open(file, .NonBlocking))
-        : Self(.Request(op = .Accept(file, open = given), bound)),
-    pub Connect(file: 0 Descriptor, given: 0 Open(file, .NonBlocking), to: 0 Endpoint, bound: 0 Bound, result: Result(Unit, Stopped), open: Open(file, .NonBlocking))
-        : Self(.Request(op = .Connect(file, to, open = given), bound)),
-    pub Ready(
-        file: 0 Descriptor,
-        waits: Waits,
-        given: 0 Open(file, waits),
-        free: Free(waits),
-        interest: 0 Interest,
-        bound: 0 Bound,
-        result: Result(Unit, Stopped),
-        open: Open(file, waits),
-    ): Self(.Request(op = .Ready(file, interest, waits = waits, open = given, free = free), bound)),
-    pub Notify(ev: 0 Ref(Bell), given: 0 Listen(ev), bound: 0 Bound, result: Result(Rung(ev), Stopped), listen: Listen(ev))
-        : Self(.Request(op = .Notify(ev, listen = given), bound)),
-    pub Sleep(bound: 0 Bound, result: Result(Unit, Stopped)): Self(.Request(op = .Sleep, bound)),
-    pub Yield(bound: 0 Bound, result: Result(Unit, Stopped)): Self(.Request(op = .Yield, bound)),
-    pub Spawn(
-        size: Nat,
-        cell: 0 Ref(Array(u8, size)),
-        n: Name,
-        sid: Name,
-        first: Write,
-        Done: function (m: Name, w: View) -> 0 Type,
-        run: 0 RunOf(cell, n, view(first), Done),
-        Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
-        step: 0 StepOf(cell, n, view(first), Done, Parked),
-        given: 0 Stake(n, 1),
-        head: 0 Ref(Header),
-        begun: 0 Cell(head.link.ref, sid, start_rule, 0, first),
-        seen: 0 Seen(head.link.ref, sid, 1),
-        lent: 0 Words(head),
-        ender: 0 Ender(Done, head.waiter.ref),
-        waiter: 0 Waiter(Done, head.waiter.ref),
-        bound: 0 Bound,
-        key: u64,
-        held: Promised(Done, head),
-    ): Self(.Request(
-        op = .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = given, begun = begun, seen = seen, words = lent, ender = ender, waiter = waiter),
-        bound,
-    )),
-    pub Join(
-        Done: function (m: Name, w: View) -> 0 Type,
-        head: 0 Ref(Header),
-        place: 0 Ref(Header),
-        here: Eq(place, head),
-        given: 0 Promised(Done, head),
-        bound: 0 Bound,
-        key: u64,
-        held: Promised(Done, head),
-        result: Result(Joined(head, held.waiter.id, held.lane), GaveUp(bound)),
-    ): Self(.Request(op = .Join(place, key, Done = Done, head = head, here = here, held = given), bound)),
-    pub Cancel(
-        Done: function (m: Name, w: View) -> 0 Type,
-        head: 0 Ref(Header),
-        place: 0 Ref(Header),
-        here: Eq(place, head),
-        given: 0 Promised(Done, head),
-        bound: 0 Bound,
-        key: u64,
-        held: Promised(Done, head),
-    ): Self(.Request(op = .Cancel(place, key, Done = Done, head = head, here = here, held = given), bound)),
-    pub JoinNext(group: 0 Ref(GroupHead), bound: 0 Bound, result: Result(Unit, Stopped))
-        : Self(.Request(op = .JoinNext(group), bound)),
-    pub CancelAll(group: 0 Ref(GroupHead), bound: 0 Bound): Self(.Request(op = .CancelAll(group), bound)),
+// ---- The kinds of the operations -------------------------------------------
+// Outside the cycle, the types of each kind are reached through its kind, so
+// that a step, a wake and a driver are written once for every kind.
+
+pub OpOf = function (kind: OpKind) -> Type {
+    match kind {
+        .Read { ReadOp }
+        .Write { WriteOp }
+        .Accept { AcceptOp }
+        .Connect { ConnectOp }
+        .Ready { ReadyOp }
+        .Notify { NotifyOp }
+        .Sleep { SleepOp }
+        .Yield { YieldOp }
+        .Spawn { SpawnOp }
+        .Join { JoinOp }
+        .Cancel { CancelOp }
+        .JoinNext { JoinNextOp }
+        .CancelAll { CancelAllOp }
+        .Room { RoomOp }
+    }
 };
+
+pub MailOf = function (kind: OpKind) -> Type {
+    match kind {
+        .Read { ReadMail }
+        .Write { WriteMail }
+        .Accept { AcceptMail }
+        .Connect { ConnectMail }
+        .Ready { ReadyMail }
+        .Notify { NotifyMail }
+        .Sleep { SleepMail }
+        .Yield { YieldMail }
+        .Spawn { SpawnMail }
+        .Join { JoinMail }
+        .Cancel { CancelMail }
+        .JoinNext { JoinNextMail }
+        .CancelAll { CancelAllMail }
+        .Room { RoomMail }
+    }
+};
+
+pub ReplyOf = function (kind: OpKind, op: OpOf(kind), bound: Bound) -> Type {
+    match kind {
+        .Read { ReadReply(op, bound) }
+        .Write { WriteReply(op, bound) }
+        .Accept { AcceptReply(op, bound) }
+        .Connect { ConnectReply(op, bound) }
+        .Ready { ReadyReply(op, bound) }
+        .Notify { NotifyReply(op, bound) }
+        .Sleep { SleepReply(op, bound) }
+        .Yield { YieldReply(op, bound) }
+        .Spawn { SpawnReply(op, bound) }
+        .Join { JoinReply(op, bound) }
+        .Cancel { CancelReply(op, bound) }
+        .JoinNext { JoinNextReply(op, bound) }
+        .CancelAll { CancelAllReply(op, bound) }
+        .Room { RoomReply(op, bound) }
+    }
+};
+
+// The content of the mail of a kind at a request.
+pub AskedOf = function (kind: OpKind, op: OpOf(kind), bound: Bound) -> Content(MailOf(kind)) {
+    match kind {
+        .Read { .Init(.Asked(op, bound)) }
+        .Write { .Init(.Asked(op, bound)) }
+        .Accept { .Init(.Asked(op, bound)) }
+        .Connect { .Init(.Asked(op, bound)) }
+        .Ready { .Init(.Asked(op, bound)) }
+        .Notify { .Init(.Asked(op, bound)) }
+        .Sleep { .Init(.Asked(op, bound)) }
+        .Yield { .Init(.Asked(op, bound)) }
+        .Spawn { .Init(.Asked(op, bound)) }
+        .Join { .Init(.Asked(op, bound)) }
+        .Cancel { .Init(.Asked(op, bound)) }
+        .JoinNext { .Init(.Asked(op, bound)) }
+        .CancelAll { .Init(.Asked(op, bound)) }
+        .Room { .Init(.Asked(op, bound)) }
+    }
+};
+
+// The content of the mail of a kind at the reply to a request.
+pub RepliedOf = function (kind: OpKind, op: OpOf(kind), bound: Bound, reply: ReplyOf(kind, op, bound)) -> Content(MailOf(kind)) {
+    match kind {
+        .Read { .Init(.Replied(reply, op = op, bound = bound)) }
+        .Write { .Init(.Replied(reply, op = op, bound = bound)) }
+        .Accept { .Init(.Replied(reply, op = op, bound = bound)) }
+        .Connect { .Init(.Replied(reply, op = op, bound = bound)) }
+        .Ready { .Init(.Replied(reply, op = op, bound = bound)) }
+        .Notify { .Init(.Replied(reply, op = op, bound = bound)) }
+        .Sleep { .Init(.Replied(reply, op = op, bound = bound)) }
+        .Yield { .Init(.Replied(reply, op = op, bound = bound)) }
+        .Spawn { .Init(.Replied(reply, op = op, bound = bound)) }
+        .Join { .Init(.Replied(reply, op = op, bound = bound)) }
+        .Cancel { .Init(.Replied(reply, op = op, bound = bound)) }
+        .JoinNext { .Init(.Replied(reply, op = op, bound = bound)) }
+        .CancelAll { .Init(.Replied(reply, op = op, bound = bound)) }
+        .Room { .Init(.Replied(reply, op = op, bound = bound)) }
+    }
+};
+
+// What a task waits on, erased: the kind of the operation, the operation,
+// its bound, and the mail it lies in. The families of a machine and the
+// facts of a driver name a stop by it.
+pub Asking = 0 type { pub Asking(kind: OpKind, op: OpOf(kind), bound: Bound, box: Ref(MailOf(kind))) };
+
+// The same stop, by its kind, as an answer is indexed.
+pub waiting = function (asked: Asking) -> Waiting {
+    .Asking(kind, op, bound, box) = asked;
+    match kind {
+        .Read { .Read(op, bound, box) }
+        .Write { .Write(op, bound, box) }
+        .Accept { .Accept(op, bound, box) }
+        .Connect { .Connect(op, bound, box) }
+        .Ready { .Ready(op, bound, box) }
+        .Notify { .Notify(op, bound, box) }
+        .Sleep { .Sleep(op, bound, box) }
+        .Yield { .Yield(op, bound, box) }
+        .Spawn { .Spawn(op, bound, box) }
+        .Join { .Join(op, bound, box) }
+        .Cancel { .Cancel(op, bound, box) }
+        .JoinNext { .JoinNext(op, bound, box) }
+        .CancelAll { .CancelAll(op, bound, box) }
+        .Room { .Room(op, bound, box) }
+    }
+};
+
+// The kind of a request, and its operation as the record of that kind.
+pub kind_of = 0 function (want: 0 Request) -> OpKind {
+    match want.op {
+        .Read { .Read }
+        .Write { .Write }
+        .Accept { .Accept }
+        .Connect { .Connect }
+        .Ready { .Ready }
+        .Notify { .Notify }
+        .Sleep { .Sleep }
+        .Yield { .Yield }
+        .Spawn { .Spawn }
+        .Join { .Join }
+        .Cancel { .Cancel }
+        .JoinNext { .JoinNext }
+        .CancelAll { .CancelAll }
+        .Room { .Room }
+    }
+};
+
+pub op_of = 0 function (want: 0 Request) -> OpOf(kind_of(want)) {
+    .Request(op) = want;
+    match op {
+        .Read(file, buffer, size, waits = waits, open = open, free = free, n = n, before = before, access = access, whole = whole, full = full) { .Read(file, buffer, size, waits = waits, open = open, free = free, n = n, before = before, access = access, whole = whole, full = full) }
+        .Write(file, buffer, count, waits = waits, open = open, free = free, n = n, cells = cells, access = access, within = within, full = full) { .Write(file, buffer, count, waits = waits, open = open, free = free, n = n, cells = cells, access = access, within = within, full = full) }
+        .Accept(file, open = open) { .Accept(file, open = open) }
+        .Connect(file, to, open = open) { .Connect(file, to, open = open) }
+        .Ready(file, interest, waits = waits, open = open, free = free) { .Ready(file, interest, waits = waits, open = open, free = free) }
+        .Notify(ev, listen = listen) { .Notify(ev, listen = listen) }
+        .Sleep { .Sleep }
+        .Yield { .Yield }
+        .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = stake, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter) { .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = stake, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter) }
+        .Join(place, key, Done = Done, head = head, here = here, held = held) { .Join(place, key, Done = Done, head = head, here = here, held = held) }
+        .Cancel(place, key, Done = Done, head = head, here = here, held = held) { .Cancel(place, key, Done = Done, head = head, here = here, held = held) }
+        .JoinNext(group) { .JoinNext(group) }
+        .CancelAll(group) { .CancelAll(group) }
+        .Room { .Room }
+    }
+};
+
+// What comes back for a request: the reply of its kind (lang.md 2.5).
+pub Reply = function (want: 0 Request) -> Type { ReplyOf(kind_of(want), op_of(want), want.bound) };
+
+// The stop of a request that lies in `box`.
+pub asking = function (want: 0 Request, box: 0 Ref(MailOf(kind_of(want)))) -> Asking {
+    .Asking(kind_of(want), op_of(want), want.bound, box)
+};
+
+// A request by its kind: the kind, the operation as the record of that kind,
+// and the bound. A stop whose request's operation the code does not show
+// keeps it so, with the kind in the program and the equation to the request
+// (lang.md 2.5).
+pub Kinded = 0 type { pub Kinded(kind: OpKind, op: OpOf(kind), bound: Bound) };
+
+pub kinded = function (want: 0 Request) -> Kinded { .Kinded(kind_of(want), op_of(want), want.bound) };
+
+// The reply to a request kept by its kind.
+pub ReplyKinded = function (asked: Kinded) -> Type { ReplyOf(asked.kind, asked.op, asked.bound) };
+
+// The reply that lies in the mail of the kind a step read, at the request its
+// stop awaited, where the equation of the two kinded requests holds. The
+// address is the same and is one word at every kind, so the step reads the
+// reply at the type of the request, and each instance lays it out there.
+pub reply_ref = function (from: 0 Kinded, to: 0 Kinded, same: Eq(from, to), at: Ref(ReplyKinded(from)))
+    -> Ref(ReplyKinded(to)) {
+    .Refl = same;
+    at
+};
+
+pub reply_cast = 0 function (from: Kinded, to: Kinded, same: Eq(from, to), reply: ReplyKinded(from))
+    -> ReplyKinded(to) {
+    .Refl = same;
+    reply
+};
+
+pub reply_access = tracked function (
+    from: Kinded,
+    to: Kinded,
+    same: Eq(from, to),
+    at: Ref(ReplyKinded(from)),
+    reply: 0 ReplyKinded(from),
+    access: Access(at, .Init(reply)),
+    full: 0 Full(.Init(reply)),
+) -> (
+    access: Access(reply_ref(at, from = from, to = to, same = same), .Init(reply_cast(same, reply))),
+    full: 0 Full(.Init(reply_cast(same, reply))),
+) {
+    .Refl = same;
+};
+
+pub reply_emptied = tracked function (
+    from: Kinded,
+    to: Kinded,
+    same: Eq(from, to),
+    at: Ref(ReplyKinded(from)),
+    access: Access(reply_ref(at, from = from, to = to, same = same), .Uninit),
+) -> (access: Access(at, .Uninit)) {
+    .Refl = same;
+};
+
+// A request taken apart where the code does not show its operation, with the
+// equation of its parts to its kind: a branch on the operation makes that the
+// kind of the branch, whatever names the request (lang.md 2.5).
+pub split_request = function (want: Request)
+    -> (op: Op, bound: Bound, same: Eq(kinded(.Request(op, bound)), kinded(want))) {
+    .Request(op, bound) = want;
+    (op, bound, same = .Refl)
+};
+
+// The request written into the empty mail of its kind, where a step stops
+// (lang.md 2.5): its tag and the fields of its operation, and its bound.
+pub ask = function (want: Request, box: Ref(MailOf(kind_of(want))), empty: Access(box, .Uninit))
+    -> (access: Access(box, AskedOf(kind_of(want), op_of(want), want.bound))) {
+    .Request(op, bound) = want;
+    match op {
+        .Read(file, buffer, size, waits = waits, open = open, free = free, n = n, before = before, access = access, whole = whole, full = full) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Read(file, buffer, size, waits = waits, open = open, free = free, n = n, before = before, access = access, whole = whole, full = full), bound), access = empty);
+            (access = asked)
+        }
+        .Write(file, buffer, count, waits = waits, open = open, free = free, n = n, cells = cells, access = access, within = within, full = full) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Write(file, buffer, count, waits = waits, open = open, free = free, n = n, cells = cells, access = access, within = within, full = full), bound), access = empty);
+            (access = asked)
+        }
+        .Accept(file, open = open) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Accept(file, open = open), bound), access = empty);
+            (access = asked)
+        }
+        .Connect(file, to, open = open) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Connect(file, to, open = open), bound), access = empty);
+            (access = asked)
+        }
+        .Ready(file, interest, waits = waits, open = open, free = free) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Ready(file, interest, waits = waits, open = open, free = free), bound), access = empty);
+            (access = asked)
+        }
+        .Notify(ev, listen = listen) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Notify(ev, listen = listen), bound), access = empty);
+            (access = asked)
+        }
+        .Sleep {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Sleep, bound), access = empty);
+            (access = asked)
+        }
+        .Yield {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Yield, bound), access = empty);
+            (access = asked)
+        }
+        .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = stake, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = stake, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter), bound), access = empty);
+            (access = asked)
+        }
+        .Join(place, key, Done = Done, head = head, here = here, held = held) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Join(place, key, Done = Done, head = head, here = here, held = held), bound), access = empty);
+            (access = asked)
+        }
+        .Cancel(place, key, Done = Done, head = head, here = here, held = held) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Cancel(place, key, Done = Done, head = head, here = here, held = held), bound), access = empty);
+            (access = asked)
+        }
+        .JoinNext(group) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .JoinNext(group), bound), access = empty);
+            (access = asked)
+        }
+        .CancelAll(group) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .CancelAll(group), bound), access = empty);
+            (access = asked)
+        }
+        .Room {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .Room, bound), access = empty);
+            (access = asked)
+        }
+    }
+};
+
 
 // A request a function builds is the function's result, a new value that
 // only its type speaks of (lang.md 1.3, rule 6): each of these gives the
@@ -1466,6 +2122,14 @@ pub Reply = type (want: Request) {
 pub sleep_until = function (until: Instant)
     -> (want: Request, same: Eq(want, .Request(op = .Sleep, bound = .Bound(until, shielded = .No)))) {
     (want = .Request(op = .Sleep, bound = .Bound(until, shielded = .No)), same = .Refl)
+};
+
+// Whether the loop has a seat free for a spawn: `.Free` where a spawn the task
+// asks next finds one at once, `.Full` where it would wait for a task of the
+// loop to end (lang.md 4.11). A program that must not wait asks it before it
+// prepares the task, and keeps its future where the loop is full.
+pub room = function () -> (want: Request, same: Eq(want, .Request(op = .Room, bound = no_bound))) {
+    (want = .Request(op = .Room, bound = no_bound), same = .Refl)
 };
 
 pub yield_now = function () -> (want: Request, same: Eq(want, .Request(op = .Yield, bound = no_bound))) {
@@ -1503,16 +2167,36 @@ pub ready = function (file: Descriptor, waits: Waits, open: Open(file, waits), f
 
 // ---- Steps -----------------------------------------------------------------
 
-// What a step hands up: its end, or a request, with the tokens inside.
-pub Step = type { pub Done, pub Wait(want: Request) };
+// What a step hands up: its end, or a wait, the request in the mail `box` of
+// its kind, with the access to it. At run time it is the kind and the
+// address of the mail.
+pub Step = type {
+    pub Done,
+    pub Wait(kind: OpKind, op: 0 OpOf(kind), bound: 0 Bound, box: Ref(MailOf(kind)), access: Access(box, AskedOf(kind, op, bound))),
+};
 
 // What the driver hands down: nothing yet, or the reply to the request the
-// task asked last, which the index names. A step reads off its state what it
-// asked, so the equation of each constructor refutes every other reply.
-pub Wake = type (asked: Option(Request)) {
+// task asked last, which the index names, in the mail of the stop. A step
+// reads off its state what it asked and where, so the equation of each
+// constructor refutes every other reply. At run time it is a tag.
+pub Wake = type (asked: Option(Asking)) {
     pub Start(none: Eq(asked, .None)),
-    pub Replied(want: 0 Request, reply: Reply(want), same: Eq(asked, .Some(value = want))),
+    pub Replied(
+        want: Asking,
+        reply: 0 ReplyOf(want.kind, want.op, want.bound),
+        same: Eq(asked, .Some(value = want)),
+        access: Access(want.box, RepliedOf(want.kind, want.op, want.bound, reply)),
+    ),
 };
+
+// What woke a parent, as the child it awaits in place is woken: the parent
+// waits on what the child waits on, which the parent's state keeps (lang.md
+// 2.5).
+pub woken_as = function (asked: Option(Asking), want: Option(Asking), same: Eq(asked, want), got: Wake(want)) -> (got: Wake(asked)) {
+    .Refl = same;
+    (got)
+};
+
 
 // The frame of a task: its state and the slots of the children it awaits.
 // A child awaited in place holds a frame; a spawned task holds one inside
@@ -1546,14 +2230,14 @@ pub OwnOf = function (
 };
 
 // What a step leaves: at a stop, what the task owns at the state after and
-// that it asked what it handed up; at the end, the result, the state gone,
-// and no slot held.
+// that it asked what it handed up, where it lies; at the end, the result,
+// the state gone, and no slot held.
 pub AfterOf = function (
     Args: Type,
     State: function (args: 0 Args) -> Type,
     Output: function (args: 0 Args) -> Type,
-    Awaiting: 0 function (args: 0 Args, state: 0 State(args)) -> Option(Request),
     Slots: function (args: 0 Args) -> Type,
+    Awaiting: function (args: 0 Args, at: Ref(Slots(args)), state: 0 State(args)) -> Option(Asking),
     SlotAccess: function (args: 0 Args, at: Ref(Slots(args)), state: 0 State(args)) -> tracked Type,
     args: 0 Args,
     at: Ref(Frame(State(args), Slots(args))),
@@ -1562,13 +2246,13 @@ pub AfterOf = function (
     after: 0 State(args),
 ) -> tracked Type {
     match next {
-        .Wait(want) {
+        .Wait(kind, box, op = op, bound = bound) {
             (
                 access: Access(at.state.ref, .Init(after)),
                 filled: Filled(after),
                 result: Access(out, .Uninit),
                 slots: SlotAccess(args, at.slots.ref, after),
-                asks: Eq(Awaiting(args, after), .Some(value = want)),
+                asks: Eq(Awaiting(args, at.slots.ref, after), .Some(value = .Asking(kind, op, bound, box))),
             )
         }
         .Done {
@@ -1604,18 +2288,18 @@ pub Machine = * type {
         Args: Type,
         Output: function (args: 0 Args) -> Type,
         State: function (args: 0 Args) -> Type,
-        Awaiting: 0 function (args: 0 Args, state: 0 State(args)) -> Option(Request),
         Slots: function (args: 0 Args) -> Type,
+        Awaiting: function (args: 0 Args, at: Ref(Slots(args)), state: 0 State(args)) -> Option(Asking),
         SlotAccess: function (args: 0 Args, at: Ref(Slots(args)), state: 0 State(args)) -> tracked Type,
         start: function (args: Args, at: Ref(Slots(args)), empty: Access(at, .Uninit))
-            -> (state: State(args), filled: Filled(state), fresh: Eq(Awaiting(args, state), .None), slots: SlotAccess(args, at, state)),
+            -> (state: State(args), filled: Filled(state), fresh: Eq(Awaiting(args, at, state), .None), slots: SlotAccess(args, at, state)),
         step: function (
             args: 0 Args,
             at: Ref(Frame(State(args), Slots(args))),
             out: Ref(Output(args)),
             state: 0 State(args),
             own: OwnOf(State, Output, Slots, SlotAccess, args, at, out, state),
-            got: Wake(Awaiting(args, state)),
+            got: Wake(Awaiting(args, at.slots.ref, state)),
             thread: ThreadId,
             done: List(Event),
             host: Host(done),
@@ -1625,7 +2309,7 @@ pub Machine = * type {
                 host: Host(append(_, done)),
                 next: Step,
                 after: 0 State(args),
-                own: AfterOf(State, Output, Awaiting, Slots, SlotAccess, args, at, out, next, after),
+                own: AfterOf(State, Output, Slots, Awaiting, SlotAccess, args, at, out, next, after),
                 root: Mask(thread, .Top),
             ),
             Exited,
@@ -1647,28 +2331,28 @@ pub After = function (
     next: Step,
     after: 0 F.State(args),
 ) -> tracked Type {
-    AfterOf(F.State, F.Output, F.Awaiting, F.Slots, F.SlotAccess, args, at, out, next, after)
+    AfterOf(F.State, F.Output, F.Slots, F.Awaiting, F.SlotAccess, args, at, out, next, after)
 };
 
 // The first state of a machine at those arguments, where a parent starts it
 // as a child: the machine is a key, so its start is known where the program
 // is built (lang.md 2.15).
 pub start_machine = function (F: const Machine, args: F.Args, at: Ref(F.Slots(args)), empty: Access(at, .Uninit))
-    -> (state: F.State(args), filled: Filled(state), fresh: Eq(F.Awaiting(args, state), .None), slots: F.SlotAccess(args, at, state)) {
+    -> (state: F.State(args), filled: Filled(state), fresh: Eq(F.Awaiting(args, at, state), .None), slots: F.SlotAccess(args, at, state)) {
     F.start(args, at, empty = empty)
 };
 
 // The first state at the arguments a future holds, typed at the arguments
 // the future names.
 pub start_at = function (F: const Machine, args: 0 F.Args, values: F.Args, at: Ref(F.Slots(args)), same: Eq(values, args), empty: Access(at, .Uninit))
-    -> (state: F.State(args), filled: Filled(state), fresh: Eq(F.Awaiting(args, state), .None), slots: F.SlotAccess(args, at, state)) {
+    -> (state: F.State(args), filled: Filled(state), fresh: Eq(F.Awaiting(args, at, state), .None), slots: F.SlotAccess(args, at, state)) {
     .Refl = same;
     F.start(args = values, at, empty = empty)
 };
 
 // One step of a machine, as a driver calls it or as a parent steps a child in
 // its slot, with what woke the parent, which is what woke the child (lang.md
-// 2.5). The child's state stays in its frame.
+// 2.5). The child's state and its mails stay in its frame.
 pub step_machine = function (
     F: const Machine,
     args: 0 F.Args,
@@ -1676,7 +2360,7 @@ pub step_machine = function (
     out: Ref(F.Output(args)),
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
-    got: Wake(F.Awaiting(args, state)),
+    got: Wake(F.Awaiting(args, at.slots.ref, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -1723,10 +2407,10 @@ pub Future = 1 type (F: Machine, first: 0 F.Args) {
 
 // The cell a program allocates to spawn a task, or to run one with
 // `block_on`. Its layout names no driver: a body that spawns prepares the
-// child's cell, and names none (lang.md 4.11). `mail` is where a driver that
-// steps the task writes the reply to its request.
+// child's cell, and names none (lang.md 4.11). The requests of the task lie
+// in its frame, each in the mail of its kind.
 pub TaskCell = type (F: Machine, args: 0 F.Args) {
-    pub TaskCell(header: Header, mail: Letter, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
+    pub TaskCell(header: Header, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
 };
 
 // The level of the invariants that carry a task's tokens: above what its
@@ -1742,11 +2426,10 @@ pub Fresh = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args))
     pub Fresh(
         shell: Shell(at, .Uninit),
         header: Access(at.header.ref, .Uninit),
-        mail: Access(at.mail.ref, .Uninit),
         frame: Shell(at.frame.ref, .Uninit),
         state: 0 F.State(args),
         own: Own(F, args, at.frame.ref, at.result.ref, state),
-        fresh: Eq(F.Awaiting(args, state), .None),
+        fresh: Eq(F.Awaiting(args, at.frame.slots.ref, state), .None),
         host: Host(.Nil),
     ),
 };
@@ -1757,7 +2440,6 @@ pub Ended = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args))
     pub Ended(
         shell: Shell(at, .Uninit),
         header: Access(at.header.ref, .Uninit),
-        mail: Access(at.mail.ref, .Uninit),
         frame: Shell(at.frame.ref, .Uninit),
         state: Access(at.frame.state.ref, .Uninit),
         slots: Access(at.frame.slots.ref, .Uninit),
@@ -1781,11 +2463,10 @@ pub Started = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args
         bits: 0 Array(Byte, size(u64)),
         run: Access(bytes.bytes_of(at = at.header.run.ref), bits),
         aligned: memory.Aligned(u64, bytes.bytes_of(at = at.header.run.ref)),
-        mail: Access(at.mail.ref, .Uninit),
         frame: Shell(at.frame.ref, .Uninit),
         state: 0 F.State(args),
         own: Own(F, args, at.frame.ref, at.result.ref, state),
-        fresh: Eq(F.Awaiting(args, state), .None),
+        fresh: Eq(F.Awaiting(args, at.frame.slots.ref, state), .None),
         host: Host(.Nil),
     ),
 };
@@ -1798,7 +2479,6 @@ pub Closed = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)
         bits: 0 Array(Byte, size(u64)),
         run: Access(bytes.bytes_of(at = at.header.run.ref), bits),
         aligned: memory.Aligned(u64, bytes.bytes_of(at = at.header.run.ref)),
-        mail: Access(at.mail.ref, .Uninit),
         frame: Shell(at.frame.ref, .Uninit),
         state: Access(at.frame.state.ref, .Uninit),
         slots: Access(at.frame.slots.ref, .Uninit),
@@ -1823,10 +2503,10 @@ pub Asleep = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)
         frame: Shell(at.frame.ref, .Uninit),
         state: 0 F.State(args),
         own: Own(F, args, at.frame.ref, at.result.ref, state),
-        want: 0 Request,
-        asks: Eq(F.Awaiting(args, state), .Some(value = want)),
+        want: 0 Asking,
+        asks: Eq(F.Awaiting(args, at.frame.slots.ref, state), .Some(value = want)),
         fill: Name,
-        answer: Invariant(s, Answer(at.mail.ref, want, wake, fill), .Local(thread), answer_level),
+        answer: Invariant(s, Answer(waiting(want), wake, fill), .Local(thread), answer_level),
         half: Stake(s, 1/2),
         did: List(Event),
         host: Host(did),
@@ -2349,16 +3029,21 @@ wake_group = function (word: Ref(u64), thread: ThreadId, mask: Mask(thread, .Top
 };
 
 // Performs one request with the blocking call of system.lus, on the thread
-// that asks, and gives its reply. A spawned task runs to its end here, with
-// this thread's Blocking, or on a thread of its own, as `spawning` says; a
-// join waits for that thread. The task's effects are on its Host, and the
-// driver's, the start and the join of a thread, on the one set aside (lang.md
-// 4.11).
+// that asks, and gives its reply. The kind is a key, so each kind is its own
+// code and nothing switches on it where it runs. A spawned task runs to its
+// end here, with this thread's Blocking, or on a thread of its own, as
+// `spawning` says; a join waits for that thread. The task's effects are on
+// its Host, and the driver's, the start and the join of a thread, on the one
+// set aside (lang.md 4.11). A stopped task's request that is not shielded
+// ends `.Cancelled` at once, with nothing done; a spawn and a cancel are never
+// stopped.
 pub perform = function (
+    kind: const OpKind,
+    op: OpOf(kind),
+    bound: Bound,
     thread: ThreadId,
     root: Mask(thread, .Top),
     may: Blocking,
-    want: Request,
     spawning: Spawning,
     spent: List(Event),
     aside: Aside(spent),
@@ -2366,14 +3051,11 @@ pub perform = function (
     stopper: Stopper(stop),
     done: List(Event),
     host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: Reply(want)), Exited) {
-    .Request(op, bound) = want;
-    // A stopped task's request that is not shielded ends `.Cancelled` at
-    // once, with nothing done; a spawn and a cancel are never stopped
-    // (lang.md 4.11).
+) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: ReplyOf(kind, op, bound)), Exited) {
     (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    match op {
-        .Read(file, buffer, size, waits = waits, free = free, full = full) {
+    match kind {
+        .Read {
+            .Read(file, buffer, size, waits = waits, free = free, full = full) = op;
             .Go = halted else { .Halt { .Ok(value = (reply = .ReadStopped(why = .Cancelled, still = full), stopper = looked)) } };
             (result = found) = wait_ready(file, interest = .Readable, until = bound.until, waits = waits);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .ReadStopped(why, still = full))) } };
@@ -2385,7 +3067,8 @@ pub perform = function (
         // A write gives its buffer back whether it ran or not, and an accept
         // holds none, so each runs first and waits only where it would block:
         // a descriptor that is ready costs no `poll` and no clock read.
-        .Write(file, buffer, count, waits = waits, free = free) {
+        .Write {
+            .Write(file, buffer, count, waits = waits, free = free) = op;
             .Go = halted else { .Halt { .Ok(value = (reply = .Write(result = .Error(reason = .Cancelled)), stopper = looked)) } };
             (may = clear) = unblocked(waits = waits, free = free);
             (result = first, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear);
@@ -2399,7 +3082,8 @@ pub perform = function (
             reblocked(waits = waits, free = free, may = after);
             .Ok(value = (reply = .Write(result = failed(got = result))))
         }
-        .Accept(file) {
+        .Accept {
+            .Accept(file) = op;
             .Go = halted else { .Halt { .Ok(value = (reply = .Accept(result = .Error(reason = .Cancelled)), stopper = looked)) } };
             (result = first) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
             .Error(reason = error) = first else { .Ok(value) { .Ok(value = (reply = .Accept(result = .Ok(value)))) } };
@@ -2409,7 +3093,8 @@ pub perform = function (
             (result) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
             .Ok(value = (reply = .Accept(result = failed(got = result))))
         }
-        .Connect(file, to) {
+        .Connect {
+            .Connect(file, to) = op;
             .Go = halted else { .Halt { .Ok(value = (reply = .Connect(result = .Error(reason = .Cancelled)), stopper = looked)) } };
             (result = begun) = system.begin_connect(file, to);
             .Ok(value = how) = begun else { .Error(reason) { .Ok(value = (reply = .Connect(result = .Error(reason = .Failed(error = reason))))) } };
@@ -2422,17 +3107,20 @@ pub perform = function (
                 .Error(reason) { .Ok(value = (reply = .Connect(result = .Error(reason = .Failed(error = reason))))) }
             }
         }
-        .Ready(file, interest, waits = waits) {
+        .Ready {
+            .Ready(file, interest, waits = waits) = op;
             .Go = halted else { .Halt { .Ok(value = (reply = .Ready(result = .Error(reason = .Cancelled)), stopper = looked)) } };
             (result) = wait_ready(file, interest, until = bound.until, waits = waits);
             .Ok(value = (reply = .Ready(result)))
         }
-        .Notify(ev) {
+        .Notify {
+            .Notify(ev) = op;
             .Go = halted else { .Halt { .Ok(value = (reply = .Notify(result = .Error(reason = .Cancelled)), stopper = looked)) } };
             (listen = heard, rung = rang) = wait_bell(ev);
             .Ok(value = (reply = .Notify(result = .Ok(value = rang), listen = heard)))
         }
         .Sleep {
+            .Sleep = op;
             .Go = halted else { .Halt { .Ok(value = (reply = .Sleep(result = .Error(reason = .Cancelled)), stopper = looked)) } };
             (result) = system.sleep_until(until = bound.until);
             match result {
@@ -2441,10 +3129,12 @@ pub perform = function (
             }
         }
         .Yield {
+            .Yield = op;
             .Go = halted else { .Halt { .Ok(value = (reply = .Yield(result = .Error(reason = .Cancelled)), stopper = looked)) } };
             .Ok(value = (reply = .Yield(result = .Ok(value = .Unit))))
         }
-        .Spawn(cell, run, head, size = size, n = n, first = first, Done = Done, stake = whole, begun = begun, seen = seen, words = .Words, ender = ender, waiter = waiter) {
+        .Spawn {
+            .Spawn(cell, run, head, size = size, n = n, first = first, Done = Done, stake = whole, begun = begun, seen = seen, words = .Words, ender = ender, waiter = waiter) = op;
             // The whole Seen of the link word says that this thread has seen
             // its first write, under whose view the child's tokens wait; the
             // word is plain and empty after, the driver's until the join,
@@ -2489,7 +3179,8 @@ pub perform = function (
                 }
             }
         }
-        .Join(place, key, here = here, held = held) {
+        .Join {
+            .Join(place, key, Done = Done, head = head, here = here, held = held) = op;
             .Go = halted else {
                 .Halt {
                     (result = answer) = joining(bound, result = .Error(reason = .Cancelled));
@@ -2504,13 +3195,15 @@ pub perform = function (
             (aside = again) = put_back(done = spent, host = later);
             .Ok(value = (reply = .Join(key, result = answer, held = back), aside = again))
         }
-        .Cancel(place, key, here = here, held = held) {
+        .Cancel {
+            .Cancel(place, key, Done = Done, head = head, here = here, held = held) = op;
             .Refl = here;
             .Promised(lane = old, waiter = waits) = held;
             (waiter = stopping) = halt(word = place.waiter.ref, waiter = waits);
             .Ok(value = (reply = .Cancel(key, held = .Promised(lane = old, waiter = stopping)), stopper = looked))
         }
-        .JoinNext(group) {
+        .JoinNext {
+            .JoinNext(group) = op;
             .Go = halted else { .Halt { .Ok(value = (reply = .JoinNext(result = .Error(reason = .Cancelled)), stopper = looked)) } };
             match spawning {
                 // A member ends inside its spawn here, so there is nothing to
@@ -2528,7 +3221,440 @@ pub perform = function (
                 }
             }
         }
-        .CancelAll { .Ok(value = (reply = .CancelAll, stopper = looked)) }
+        .CancelAll {
+            .CancelAll(group) = op;
+            .Ok(value = (reply = .CancelAll(group = group), stopper = looked))
+        }
+        // A spawn here runs the child inside it, or on a thread of its own:
+        // it never waits for a seat.
+        .Room {
+            .Room = op;
+            .Ok(value = (reply = .Room(space = .Free), stopper = looked))
+        }
+    }
+};
+
+// The request out of the mail of its kind, whole, for a driver that
+// performs it by value: the mail is empty after, and the reply is written
+// over it (`reply_in`, `answer`).
+pub take_request = function (kind: const OpKind, op: 0 OpOf(kind), bound: 0 Bound, box: Ref(MailOf(kind)), access: Access(box, AskedOf(kind, op, bound)))
+    -> (taken: OpOf(kind), within: Bound, same: Eq(taken, op), also: Eq(within, bound), empty: Access(box, .Uninit)) {
+    match kind {
+        .Read {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .Write {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .Accept {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .Connect {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .Ready {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .Notify {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .Sleep {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .Yield {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .Spawn {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .Join {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .Cancel {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .JoinNext {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .CancelAll {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+        .Room {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            (taken, within, same = .Refl, also = .Refl, empty = empty)
+        }
+    }
+};
+
+// A yield read where it lies in its mail: its bound, with the mail emptied
+// in place. A yield holds no token, so nothing of it is copied but its bound
+// (lang.md 2.10).
+pub asked_yield = function (op: 0 YieldOp, bound: 0 Bound, box: Ref(YieldMail), access: Access(box, .Init(.Asked(op, bound))))
+    -> (until: Bound, same: Eq(until, bound), empty: Access(box, .Uninit)) {
+    until = box.bound;
+    memory.forget(at = box.bound.ref);
+    memory.forget(at = box.op.ref);
+    (until, same = .Refl)
+};
+
+// ---- A request that waits in the mail ---------------------------------------
+// A driver that cannot answer a request at once may leave it in the mail and
+// call the system again later, through the mail's address. A call that would
+// block gives back the tokens it took, and the request holds them again: a
+// read's buffer at what the call left in it, any other request as it was
+// asked (lang.md 4.11). `Laid(asked, now)` says that the read `now` in the
+// mail is the read `asked` so: the reply is to `asked`, and it is built from
+// the tokens of `now`. It is erased.
+pub Laid = 0 type (asked: ReadOp, now: ReadOp) {
+    pub Asked(op: ReadOp): Self(op, op),
+    pub Read(
+        file: Descriptor,
+        waits: Waits,
+        given: Open(file, waits),
+        free: Free(waits),
+        n: Nat,
+        buffer: Ref(Array(u8, n)),
+        before: Array(u8, n),
+        lent: Access(buffer, before),
+        size: usize,
+        whole: Eq(nat(size), n),
+        full: Filled(before),
+        open: Open(file, waits),
+        after: Array(u8, n),
+        access: Access(buffer, after),
+        still: Filled(after),
+    ): Self(
+        .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = before, access = lent, whole = whole, full = full),
+        .Read(file, buffer, size, waits = waits, open = open, free = free, n = n, before = after, access = access, whole = whole, full = still),
+    ),
+};
+
+// A read that lies in the mail, as it was asked: the same descriptor,
+// buffer and size, with the buffer at what it held then.
+pub laid_read = tracked function (
+    asked: 0 ReadOp,
+    file: 0 Descriptor,
+    waits: Waits,
+    open: 0 Open(file, waits),
+    free: Free(waits),
+    n: Nat,
+    buffer: 0 Ref(Array(u8, n)),
+    before: 0 Array(u8, n),
+    access: 0 Access(buffer, before),
+    size: 0 usize,
+    whole: Eq(nat(size), n),
+    full: Filled(before),
+    laid: Laid(asked, .Read(file, buffer, size, waits = waits, open = open, free = free, n = n, before = before, access = access, whole = whole, full = full)),
+) -> (
+    first: 0 Array(u8, n),
+    given: 0 Open(file, waits),
+    lent: 0 Access(buffer, first),
+    filled: Filled(first),
+    was: Eq(asked, .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = first, access = lent, whole = whole, full = filled)),
+) {
+    match laid {
+        .Asked { (.Refl, first = before, given = open, lent = access, filled = full) }
+        .Read(given = g, before = b, lent = l, full = f) { (.Refl, first = b, given = g, lent = l, filled = f) }
+    }
+};
+
+// The reply written into the empty mail of its kind, over the request it
+// answers.
+pub reply_in = function (kind: const OpKind, op: 0 OpOf(kind), bound: 0 Bound, box: Ref(MailOf(kind)), reply: ReplyOf(kind, op, bound), empty: Access(box, .Uninit))
+    -> (access: Access(box, RepliedOf(kind, op, bound, reply))) {
+    match kind {
+        .Read {
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .Write {
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .Accept {
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .Connect {
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .Ready {
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .Notify {
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .Sleep {
+            .Sleep(result) = reply;
+            (access = full) = memory.write(at = box, value = .Replied(reply = .Sleep(result), op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .Yield {
+            .Yield(result) = reply;
+            (access = full) = memory.write(at = box, value = .Replied(reply = .Yield(result), op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .Spawn {
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .Join {
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .Cancel {
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .JoinNext {
+            .JoinNext(result) = reply;
+            (access = full) = memory.write(at = box, value = .Replied(reply = .JoinNext(result), op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .CancelAll {
+            .CancelAll(group = group, bound = by) = reply;
+            (access = full) = memory.write(at = box, value = .Replied(reply = .CancelAll(group = group, bound = by), op = op, bound = bound), access = empty);
+            (access = full)
+        }
+        .Room {
+            .Room(space) = reply;
+            (access = full) = memory.write(at = box, value = .Replied(reply = .Room(space), op = op, bound = bound), access = empty);
+            (access = full)
+        }
+    }
+};
+
+// Performs the request that lies in the mail `box` of its kind, as `perform`
+// at that kind does, and writes its reply over it there. The request is moved
+// out whole, as `perform` takes it. The kind is a word the step hands up, and
+// each kind is performed by its own code.
+pub perform_in = function (
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    kind: OpKind,
+    box: Ref(MailOf(kind)),
+    spawning: Spawning,
+    spent: List(Event),
+    aside: Aside(spent),
+    stop: Option(StopAt),
+    stopper: Stopper(stop),
+    done: List(Event),
+    host: Host(done),
+    op: 0 OpOf(kind),
+    bound: 0 Bound,
+    access: Access(box, AskedOf(kind, op, bound)),
+) -> Result(
+    (
+        root: Mask(thread, .Top),
+        may: Blocking,
+        aside: Aside(spent),
+        stopper: Stopper(stop),
+        host: Host(append(_, done)),
+        reply: 0 ReplyOf(kind, op, bound),
+        access: Access(box, RepliedOf(kind, op, bound, reply)),
+    ),
+    Exited,
+) {
+    match kind {
+        .Read {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = ReadMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Read, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = ReadMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .Write {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = WriteMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Write, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = WriteMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .Accept {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = AcceptMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Accept, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = AcceptMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .Connect {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = ConnectMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Connect, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = ConnectMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .Ready {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = ReadyMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Ready, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = ReadyMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .Notify {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = NotifyMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Notify, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = NotifyMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .Sleep {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = SleepMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Sleep, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = SleepMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .Yield {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = YieldMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Yield, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = YieldMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .Spawn {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = SpawnMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Spawn, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = SpawnMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .Join {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = JoinMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Join, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = JoinMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .Cancel {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = CancelMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Cancel, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = CancelMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .JoinNext {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = JoinNextMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .JoinNext, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = JoinNextMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .CancelAll {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = CancelAllMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .CancelAll, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = CancelAllMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
+        .Room {
+            (got = asked, same = was, access = empty) = memory.move_out(at = box, T = RoomMail, access = access);
+            .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
+            .Refl = was;
+            .Ok(value = (reply, aside = back, stopper = looked)) =
+                perform(op = taken, bound = within, spawning, stop, kind = .Room, thread = thread, aside = aside, stopper = stopper) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = RoomMail, access = empty);
+            .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+        }
     }
 };
 
@@ -2536,7 +3662,8 @@ pub perform = function (
 // step in turn, and each request it hands up performed at once. Every step
 // runs on the Host it is given, so the trace is the task's own; the driver's
 // is set aside. `inline` and `workers` are this loop, with the spawns of
-// their tasks performed here and apart.
+// their tasks performed here and apart. Each request lies in a mail of the
+// task's frame, which the step hands up.
 pub drive = function (
     F: const Machine,
     args: 0 F.Args,
@@ -2544,7 +3671,7 @@ pub drive = function (
     out: Ref(F.Output(args)),
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
-    fresh: Eq(F.Awaiting(args, state), .None),
+    fresh: Eq(F.Awaiting(args, at.slots.ref, state), .None),
     spawning: Spawning,
     spent: List(Event),
     aside: Aside(spent),
@@ -2555,11 +3682,21 @@ pub drive = function (
     may: Blocking,
     done: List(Event),
     host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), own: After(F, args, at, out, .Done, state)), Exited) {
+) -> Result(
+    (
+        root: Mask(thread, .Top),
+        may: Blocking,
+        aside: Aside(spent),
+        stopper: Stopper(stop),
+        host: Host(append(_, done)),
+        own: (access: Access(at.state.ref, .Uninit), value: 0 F.Output(args), result: Access(out, .Init(value)), slots: Access(at.slots.ref, .Uninit)),
+    ),
+    Exited,
+) {
     loop (
         current: 0 F.State(args) = state,
         own: Own(F, args, at, out, current) = own,
-        got: Wake(F.Awaiting(args, current)) = .Start(none = fresh),
+        got: Wake(F.Awaiting(args, at.slots.ref, current)) = .Start(none = fresh),
         aside: Aside(spent) = aside,
         stopper: Stopper(stop) = stopper,
         ran: List(Event) = .Nil,
@@ -2572,12 +3709,19 @@ pub drive = function (
         };
         match next {
             .Done { .Ok(value = (aside = aside, stopper = stopper, own = left)) }
-            .Wait(want) {
+            .Wait(kind, box, op = op, bound = bound, access = asked) {
                 (access = a, filled = f, result = r, slots = k, asks = told) = left;
-                .Ok(value = (reply = answer, aside = back, stopper = looked)) = perform(want, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                .Ok(value = (aside = back, stopper = looked, access = replied)) =
+                    perform_in(kind, box, spawning, stop, thread = thread, aside = aside, stopper = stopper, op = op, bound = bound, access = asked) else {
                     .Error(reason) { .Error(reason) }
                 };
-                self(got = .Replied(reply = answer, want = want, same = told), current = after, own = (access = a, filled = f, result = r, slots = k), aside = back, stopper = looked)
+                self(
+                    got = .Replied(want = .Asking(kind, op, bound, box), same = told, access = replied),
+                    current = after,
+                    own = (access = a, filled = f, result = r, slots = k),
+                    aside = back,
+                    stopper = looked,
+                )
             }
         }
     }
@@ -2601,8 +3745,20 @@ pub drive_root = function (
 ) -> Result((root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
     .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
     (aside = mine) = set_aside(host = host);
-    .Ok(value = (aside = back, stopper = unstopped, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
-        drive(at = at.frame.ref, out = at.result.ref, spawning, stop = .None, F = F, args = args, state = first, own = tokens, fresh = none, aside = mine, stopper = .Unstopped, host = child) else {
+    .Ok(value = (aside = back, stopper = unstopped, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) = drive(
+        at = at.frame.ref,
+        out = at.result.ref,
+        spawning,
+        stop = .None,
+        F = F,
+        args = args,
+        state = first,
+        own = tokens,
+        fresh = none,
+        aside = mine,
+        stopper = .Unstopped,
+        host = child,
+    ) else {
         .Error(reason) { .Error(reason) }
     };
     .Unstopped = unstopped;
@@ -2643,7 +3799,7 @@ run_task = function (
     e = cell_of(same);
     (inside = packed) = invariant.cancel(handle = fact, stake = stake);
     (held = mine) = atomic.at_elim(saw = saw, kept = packed);
-    (held = .Started(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child)) =
+    (held = .Started(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, frame = fr, state = first, own = tokens, fresh = none, host = child)) =
         started_at(at = at, back = cell, is = e, held = mine);
     .Ender(id = id, parent = parent, child = kid, m = m_end, ticket = ticket, seen = half, fact = ends_fact, lasts = lasts) = ender;
     .Ok(value = (aside = lent, stopper = .Lent(ticket = ticket_back, seen = half_back), host = ran, own = (access = gone, value = got, result = filled, slots = empty))) = drive(
@@ -2667,7 +3823,7 @@ run_task = function (
         at = at,
         back = cell,
         is = e,
-        held = .Closed(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, mail = ml, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
+        held = .Closed(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
     );
     (v = w, saw = seen, kept = back) = atomic.at_intro(P = Closed(at), held = over);
     (name = m, handle = ended, left = again) = invariant.create(
@@ -2705,19 +3861,153 @@ pub make_run = function (
 // The answer, once the step that holds the ticket of `wake` took it: filled,
 // since the content holds that ticket only while it is pending.
 filled = tracked function (
-    box: 0 Ref(Letter),
-    want: 0 Request,
+    want: Asking,
     wake: Name,
     fill: Name,
     ticket: Tickets(wake, 1, 1),
-    inside: Answer(box, want, wake, fill),
-) -> (letter: 0 Letter, same: Eq(letter.want, want), access: Access(box, .Init(letter))) {
-    match inside {
-        .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Answered(letter = l, same = e, access = full, ticket = spent) {
-            ghost.forget(own = spent);
-            ghost.forget(own = ticket);
-            (letter = l, same = e, access = full)
+    inside: Answer(waiting(want), wake, fill),
+) -> (reply: 0 ReplyOf(want.kind, want.op, want.bound), access: Access(want.box, RepliedOf(want.kind, want.op, want.bound, reply))) {
+    .Asking(kind, op, bound, box) = want;
+    match kind {
+        .Read {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Read(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .Write {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Write(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .Accept {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Accept(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .Connect {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Connect(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .Ready {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Ready(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .Notify {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Notify(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .Sleep {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Sleep(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .Yield {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Yield(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .Spawn {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Spawn(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .Join {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Join(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .Cancel {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Cancel(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .JoinNext {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .JoinNext(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .CancelAll {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .CancelAll(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
+        }
+        .Room {
+            match inside {
+                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+                .Room(reply = r, access = full, ticket = spent) {
+                    ghost.forget(own = spent);
+                    ghost.forget(own = ticket);
+                    (reply = r, access = full)
+                }
+            }
         }
     }
 };
@@ -2726,49 +4016,152 @@ filled = tracked function (
 // pending, since the content holds that ticket only once it is filled. It
 // gives the ticket of `wake`, which the driver hands to the step.
 pending = tracked function (
-    box: 0 Ref(Letter),
-    want: 0 Request,
+    stop: Waiting,
     wake: Name,
     fill: Name,
     ticket: Tickets(fill, 1, 1),
-    inside: Answer(box, want, wake, fill),
+    inside: Answer(stop, wake, fill),
 ) -> (ticket: Tickets(fill, 1, 1), waking: Tickets(wake, 1, 1)) {
     match inside {
         .Pending(ticket = w) { (ticket = ticket, waking = w) }
-        .Answered(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Read(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Write(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Accept(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Connect(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Ready(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Notify(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Sleep(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Yield(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Spawn(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Join(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Cancel(ticket = other) { match twice(one = ticket, other = other) { } }
+        .JoinNext(ticket = other) { match twice(one = ticket, other = other) { } }
+        .CancelAll(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Room(ticket = other) { match twice(one = ticket, other = other) { } }
     }
 };
 
-// What the driver does with a reply: writes it into the mailbox of the task
-// that asked `want`, and fills the answer with it. It gives back the half of
-// the answer's Stake, and the ticket of `wake` that wakes the step: the
-// driver calls `step` with `.Again` and these. On a thread whose `Mask` it
-// holds, as the answer is of that thread.
+// The answer filled with the mail of its kind at the reply.
+answered = tracked function (
+    kind: OpKind,
+    op: 0 OpOf(kind),
+    bound: 0 Bound,
+    box: Ref(MailOf(kind)),
+    reply: 0 ReplyOf(kind, op, bound),
+    wake: Name,
+    fill: Name,
+    access: Access(box, RepliedOf(kind, op, bound, reply)),
+    ticket: Tickets(fill, 1, 1),
+) -> (inside: Answer(waiting(.Asking(kind, op, bound, box)), wake, fill)) {
+    match kind {
+        .Read { (inside = .Read(box, access = access, ticket = ticket)) }
+        .Write { (inside = .Write(box, access = access, ticket = ticket)) }
+        .Accept { (inside = .Accept(box, access = access, ticket = ticket)) }
+        .Connect { (inside = .Connect(box, access = access, ticket = ticket)) }
+        .Ready { (inside = .Ready(box, access = access, ticket = ticket)) }
+        .Notify { (inside = .Notify(box, access = access, ticket = ticket)) }
+        .Sleep { (inside = .Sleep(box, access = access, ticket = ticket)) }
+        .Yield { (inside = .Yield(box, access = access, ticket = ticket)) }
+        .Spawn { (inside = .Spawn(box, access = access, ticket = ticket)) }
+        .Join { (inside = .Join(box, access = access, ticket = ticket)) }
+        .Cancel { (inside = .Cancel(box, access = access, ticket = ticket)) }
+        .JoinNext { (inside = .JoinNext(box, access = access, ticket = ticket)) }
+        .CancelAll { (inside = .CancelAll(box, access = access, ticket = ticket)) }
+        .Room { (inside = .Room(box, access = access, ticket = ticket)) }
+    }
+};
+
+// What the driver does with a reply: writes it into the mail of the task
+// that asked it, over the request it took out, and fills the answer with the
+// mail. It gives back the half of the answer's Stake, and the ticket of
+// `wake` that wakes the step: the driver calls `step` with `.Again` and
+// these. On a thread whose `Mask` it holds, as the answer is of that thread.
 pub answer = function (
-    want: 0 Request,
-    box: Ref(Letter),
+    kind: const OpKind,
+    op: 0 OpOf(kind),
+    bound: 0 Bound,
+    box: Ref(MailOf(kind)),
     s: Name,
     wake: Name,
     fill: Name,
     thread: ThreadId,
-    fact: Invariant(s, Answer(box, want, wake, fill), .Local(thread), answer_level),
+    fact: Invariant(s, Answer(waiting(.Asking(kind, op, bound, box)), wake, fill), .Local(thread), answer_level),
     half: Stake(s, 1/2),
     ticket: Tickets(fill, 1, 1),
     empty: Access(box, .Uninit),
-    reply: Reply(want),
+    reply: ReplyOf(kind, op, bound),
     root: Mask(thread, .Top),
 ) -> (half: Stake(s, 1/2), waking: Tickets(wake, 1, 1), root: Mask(thread, .Top)) {
-    (access = full) = memory.write(at = box, value = .Letter(reply, want = want), access = empty);
+    (access = full) = reply_in(box, reply, kind = kind, op = op, bound = bound, empty = empty);
     (inside = was) = invariant.open(handle = fact, stake = half);
     (ticket = mine, waking = w) = pending(ticket = ticket, inside = was);
-    invariant.close(handle = fact, inside = .Answered(letter = .Letter(reply, want = want), same = .Refl, access = full, ticket = mine));
+    (inside = given) = answered(kind, box, op = op, bound = bound, reply = reply, wake = wake, fill = fill, access = full, ticket = mine);
+    invariant.close(handle = fact, inside = given);
     (waking = w)
+};
+
+// The same, where the driver wrote the reply into the mail already, in place,
+// as it made it: the answer is filled with the mail as it lies. No code: the
+// kind need not be known.
+pub answer_written = tracked function (
+    kind: OpKind,
+    op: 0 OpOf(kind),
+    bound: 0 Bound,
+    box: Ref(MailOf(kind)),
+    reply: 0 ReplyOf(kind, op, bound),
+    s: Name,
+    wake: Name,
+    fill: Name,
+    thread: ThreadId,
+    fact: Invariant(s, Answer(waiting(.Asking(kind, op, bound, box)), wake, fill), .Local(thread), answer_level),
+    half: Stake(s, 1/2),
+    ticket: Tickets(fill, 1, 1),
+    access: Access(box, RepliedOf(kind, op, bound, reply)),
+    root: Mask(thread, .Top),
+) -> (half: Stake(s, 1/2), waking: Tickets(wake, 1, 1), root: Mask(thread, .Top)) {
+    (inside = was) = invariant.open(handle = fact, stake = half);
+    (ticket = mine, waking = w) = pending(ticket = ticket, inside = was);
+    (inside = given) = answered(kind, box, op = op, bound = bound, reply = reply, wake = wake, fill = fill, access = access, ticket = mine);
+    invariant.close(handle = fact, inside = given);
+    (waking = w)
+};
+
+// What a step that asks hands its driver, by the kind of its request: the
+// mail, the access to it at the request, and what `Parking` holds.
+stepped_at = function (
+    Done: function (m: Name, w: View) -> 0 Type,
+    Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+    thread: ThreadId,
+    kind: OpKind,
+    op: 0 OpOf(kind),
+    bound: 0 Bound,
+    box: Ref(MailOf(kind)),
+    access: Access(box, AskedOf(kind, op, bound)),
+    parking: Parking(waiting(.Asking(kind, op, bound, box)), Parked, thread),
+) -> Stepped(Done, Parked, thread) {
+    match kind {
+        .Read { .WaitRead(box, op = op, bound = bound, access = access, parking = parking) }
+        .Write { .WaitWrite(box, op = op, bound = bound, access = access, parking = parking) }
+        .Accept { .WaitAccept(box, op = op, bound = bound, access = access, parking = parking) }
+        .Connect { .WaitConnect(box, op = op, bound = bound, access = access, parking = parking) }
+        .Ready { .WaitReady(box, op = op, bound = bound, access = access, parking = parking) }
+        .Notify { .WaitNotify(box, op = op, bound = bound, access = access, parking = parking) }
+        .Sleep { .WaitSleep(box, op = op, bound = bound, access = access, parking = parking) }
+        .Yield { .WaitYield(box, op = op, bound = bound, access = access, parking = parking) }
+        .Spawn { .WaitSpawn(box, op = op, bound = bound, access = access, parking = parking) }
+        .Join { .WaitJoin(box, op = op, bound = bound, access = access, parking = parking) }
+        .Cancel { .WaitCancel(box, op = op, bound = bound, access = access, parking = parking) }
+        .JoinNext { .WaitJoinNext(box, op = op, bound = bound, access = access, parking = parking) }
+        .CancelAll { .WaitCancelAll(box, op = op, bound = bound, access = access, parking = parking) }
+        .Room { .WaitRoom(box, op = op, bound = bound, access = access, parking = parking) }
+    }
 };
 
 // Steps a woken task once, on this thread, at its cell `cell`, which is `at`:
 // its ended cell in a new invariant where it ends, as `run_task` leaves it;
 // where it asks, the answer to its request, at that request, and what it
-// keeps in an invariant of this thread, with the request handed up by value.
+// keeps in an invariant of this thread, with the request in a mail of the
+// task's frame.
 stepped_from = function (
     F: const Machine,
     args: 0 F.Args,
@@ -2782,11 +4175,10 @@ stepped_from = function (
     bits: 0 Array(Byte, size(u64)),
     run: Access(bytes.bytes_of(at = cell.header.run.ref), bits),
     aligned: memory.Aligned(u64, bytes.bytes_of(at = cell.header.run.ref)),
-    mail: Access(cell.mail.ref, .Uninit),
     frame: Shell(cell.frame.ref, .Uninit),
     state: 0 F.State(args),
     own: Own(F, args, cell.frame.ref, cell.result.ref, state),
-    woke: Wake(F.Awaiting(args, state)),
+    woke: Wake(F.Awaiting(args, cell.frame.slots.ref, state)),
     did: List(Event),
     host: Host(did),
     plain: NoMask(F.State(args)),
@@ -2820,12 +4212,12 @@ stepped_from = function (
             );
             .Ok(value = (stepped = .Ended(task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
         }
-        .Wait(want) {
+        .Wait(kind, box, op = op, bound = bound, access = asked) {
             (access = a, filled = f, result = r, slots = k, asks = told) = left;
             (name = wake, token = waking) = ghost.start(law = mutex.issued(1), state = 1);
             (name = fill, token = filling) = ghost.start(law = mutex.issued(1), state = 1);
             (name = s, handle = answer, left = whole) = invariant.create(
-                P = function (name) { Answer(cell.mail.ref, want, wake, fill) },
+                P = function (name) { Answer(waiting(.Asking(kind, op, bound, box)), wake, fill) },
                 Left = function (name) { Stake(name, 1) },
                 Kept = (ticket: Tickets(wake, 1, 1)),
                 kind = .Local(thread),
@@ -2839,7 +4231,7 @@ stepped_from = function (
                 s = s,
                 wake = wake,
                 is = is,
-                held = .Asleep(state = later, own = (access = a, filled = f, result = r, slots = k), want = want, asks = told, fill = fill, answer = answer, host = ran),
+                held = .Asleep(state = later, own = (access = a, filled = f, result = r, slots = k), want = .Asking(kind, op, bound, box), asks = told, fill = fill, answer = answer, host = ran),
             );
             (name = m, handle = parked, left = again) = invariant.create(
                 P = function (name) { Asleep(at, s, wake, thread) },
@@ -2851,18 +4243,13 @@ stepped_from = function (
                 kept = (kept),
                 fill = function (kept = (kept = held)) { (inside = held) },
             );
-            .Ok(value = (stepped = .Asked(
-                want,
-                box = cell.mail.ref,
-                s = s,
-                wake = wake,
-                fill = fill,
-                answer = answer,
-                ticket = filling,
-                empty = mail,
-                m = m,
-                parked = parked,
-                stake = again,
+            .Ok(value = (stepped = stepped_at(
+                kind,
+                box,
+                op = op,
+                bound = bound,
+                access = asked,
+                parking = .Parking(s = s, wake = wake, fill = fill, answer = answer, ticket = filling, m = m, parked = parked, stake = again),
             )))
         }
     }
@@ -2899,7 +4286,7 @@ step_task = function (
         .First(saw = first_saw, stake = whole) {
             (inside = packed) = invariant.cancel(handle = fact, stake = whole);
             (held = mine) = atomic.at_elim(saw = first_saw, kept = packed);
-            (held = .Started(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child)) =
+            (held = .Started(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, frame = fr, state = first, own = tokens, fresh = none, host = child)) =
                 started_at(at = at, back = cell, is = e, held = mine);
             stepped_from(
                 cell,
@@ -2911,7 +4298,6 @@ step_task = function (
                 bits = b,
                 run = word_run,
                 aligned = run_aligned,
-                mail = ml,
                 frame = fr,
                 state = first,
                 own = tokens,
@@ -2925,14 +4311,10 @@ step_task = function (
             (held = .Asleep(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, frame = fr, state = now, own = tokens, want = asked, asks = told, answer = answer, half = mine, did = did, host = child)) =
                 asleep_at(at = at, back = cell, is = e, held = kept);
             (inside = given) = invariant.cancel(handle = answer);
-            (letter = l, same = to, access = full) = filled(ticket = waking, inside = given);
-            (got = letter, same = was, access = ml) = memory.move_out(at = cell.mail.ref, access = full);
-            .Refl = was;
-            .Refl = to;
-            .Letter(reply = r, want = w) = letter;
+            (reply = got, access = full) = filled(ticket = waking, inside = given);
             stepped_from(
                 cell,
-                woke = .Replied(reply = r, want = w, same = told),
+                woke = .Replied(want = asked, reply = got, same = told, access = full),
                 at = at,
                 is = e,
                 shell = sh,
@@ -2940,7 +4322,6 @@ step_task = function (
                 bits = b,
                 run = word_run,
                 aligned = run_aligned,
-                mail = ml,
                 frame = fr,
                 state = now,
                 own = tokens,
@@ -3203,7 +4584,6 @@ pub ended = function (
     root: Mask(thread, .Top),
     shell: Shell(at, .Uninit),
     header: Access(at.header.ref, .Uninit),
-    mail: Access(at.mail.ref, .Uninit),
     frame: Shell(at.frame.ref, .Uninit),
     state: Access(at.frame.state.ref, .Uninit),
     slots: Access(at.frame.slots.ref, .Uninit),
@@ -3949,11 +5329,10 @@ pub MemberStarted = tracked type (F: Machine, args: 0 F.Args, cell: Ref(TaskCell
         shell: Shell(cell, .Uninit, T = TaskCell(F, args)),
         header: Shell(cell.header.ref, .Uninit),
         run: Access(run_slot(h = cell.header.ref), .Init(head)),
-        mail: Access(cell.mail.ref, .Uninit),
         frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
         state: 0 F.State(args),
         own: Own(F, args, cell.frame.ref, cell.result.ref, state),
-        fresh: Eq(F.Awaiting(args, state), .None),
+        fresh: Eq(F.Awaiting(args, cell.frame.slots.ref, state), .None),
         host: Host(.Nil),
         words: WordsFact(head, ids),
         right: Right(head, ids, part),
@@ -3967,7 +5346,6 @@ pub MemberClosed = tracked type (F: Machine, args: 0 F.Args, cell: Ref(TaskCell(
         shell: Shell(cell, .Uninit, T = TaskCell(F, args)),
         header: Shell(cell.header.ref, .Uninit),
         run: Access(run_slot(h = cell.header.ref), .Init(head)),
-        mail: Access(cell.mail.ref, .Uninit),
         frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
         state: Access(cell.frame.state.ref, .Uninit, T = F.State(args)),
         slots: Access(cell.frame.slots.ref, .Uninit, T = F.Slots(args)),
@@ -4013,10 +5391,10 @@ pub MemberAsleep = tracked type (
         frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
         state: 0 F.State(args),
         own: Own(F, args, cell.frame.ref, cell.result.ref, state),
-        want: 0 Request,
-        asks: Eq(F.Awaiting(args, state), .Some(value = want)),
+        want: 0 Asking,
+        asks: Eq(F.Awaiting(args, cell.frame.slots.ref, state), .Some(value = want)),
         fill: Name,
-        answer: Invariant(s, Answer(cell.mail.ref, want, wake, fill), .Local(thread), answer_level),
+        answer: Invariant(s, Answer(waiting(want), wake, fill), .Local(thread), answer_level),
         half: Stake(s, 1/2),
         did: List(Event),
         host: Host(did),
@@ -4587,7 +5965,7 @@ run_member = function (
     e = seat_of(same);
     (inside = packed) = invariant.cancel(handle = fact, stake = stake);
     (held = mine) = atomic.at_elim(saw = saw, kept = packed);
-    (held = .MemberStarted(shell = sh, header = hd, run = slot, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child, words = shared, right = part_right)) =
+    (held = .MemberStarted(shell = sh, header = hd, run = slot, frame = fr, state = first, own = tokens, fresh = none, host = child, words = shared, right = part_right)) =
         member_started_at(cell = cell, back = seat, is = e, held = mine);
     .Ender(id = id, parent = parent, child = kid, m = m_end, ticket = ticket, seen = half, fact = ends_fact, lasts = lasts) = ender;
     .Ok(value = (aside = lent, stopper = .Lent(ticket = ticket_back, seen = half_back), host = ran, own = (access = gone, value = got, result = filled, slots = empty))) = drive(
@@ -4626,7 +6004,6 @@ run_member = function (
             shell = sh,
             header = hd,
             run = slot_back,
-            mail = ml,
             frame = fr,
             state = gone,
             slots = empty,
@@ -4723,11 +6100,10 @@ member_stepped_from = function (
     shell: Shell(seat, .Uninit, T = TaskCell(F, args)),
     header: Shell(seat.header.ref, .Uninit),
     run: Access(run_slot(h = seat.header.ref), .Init(head)),
-    mail: Access(seat.mail.ref, .Uninit),
     frame: Shell(seat.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
     state: 0 F.State(args),
     own: Own(F, args, seat.frame.ref, seat.result.ref, state),
-    woke: Wake(F.Awaiting(args, state)),
+    woke: Wake(F.Awaiting(args, seat.frame.slots.ref, state)),
     did: List(Event),
     host: Host(did),
     words: WordsFact(head, ids),
@@ -4757,7 +6133,6 @@ member_stepped_from = function (
                     shell = shell,
                     header = header,
                     run = slot_back,
-                    mail = mail,
                     frame = frame,
                     state = gone,
                     slots = empty,
@@ -4778,12 +6153,12 @@ member_stepped_from = function (
             );
             .Ok(value = (stepped = .Ended(task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
         }
-        .Wait(want) {
+        .Wait(kind, box, op = op, bound = bound, access = asked) {
             (access = a, filled = f, result = r, slots = k, asks = told) = left;
             (name = wake, token = waking) = ghost.start(law = mutex.issued(1), state = 1);
             (name = fill, token = filling) = ghost.start(law = mutex.issued(1), state = 1);
             (name = s, handle = answer, left = whole) = invariant.create(
-                P = function (name) { Answer(seat.mail.ref, want, wake, fill) },
+                P = function (name) { Answer(waiting(.Asking(kind, op, bound, box)), wake, fill) },
                 Left = function (name) { Stake(name, 1) },
                 Kept = (ticket: Tickets(wake, 1, 1)),
                 kind = .Local(thread),
@@ -4804,7 +6179,7 @@ member_stepped_from = function (
                     frame = frame,
                     state = later,
                     own = (access = a, filled = f, result = r, slots = k),
-                    want = want,
+                    want = .Asking(kind, op, bound, box),
                     asks = told,
                     fill = fill,
                     answer = answer,
@@ -4823,18 +6198,13 @@ member_stepped_from = function (
                 kept = (kept),
                 fill = function (kept = (kept = held)) { (inside = held) },
             );
-            .Ok(value = (stepped = .Asked(
-                want,
-                box = seat.mail.ref,
-                s = s,
-                wake = wake,
-                fill = fill,
-                answer = answer,
-                ticket = filling,
-                empty = mail,
-                m = m,
-                parked = parked,
-                stake = again,
+            .Ok(value = (stepped = stepped_at(
+                kind,
+                box,
+                op = op,
+                bound = bound,
+                access = asked,
+                parking = .Parking(s = s, wake = wake, fill = fill, answer = answer, ticket = filling, m = m, parked = parked, stake = again),
             )))
         }
     }
@@ -4872,7 +6242,7 @@ step_member = function (
         .First(saw = first_saw, stake = whole) {
             (inside = packed) = invariant.cancel(handle = fact, stake = whole);
             (held = mine) = atomic.at_elim(saw = first_saw, kept = packed);
-            (held = .MemberStarted(shell = sh, header = hd, run = slot, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child, words = shared, right = part_right)) =
+            (held = .MemberStarted(shell = sh, header = hd, run = slot, frame = fr, state = first, own = tokens, fresh = none, host = child, words = shared, right = part_right)) =
                 member_started_at(cell = cell, back = seat, is = e, held = mine);
             member_stepped_from(
                 seat,
@@ -4886,7 +6256,6 @@ step_member = function (
                 shell = sh,
                 header = hd,
                 run = slot,
-                mail = ml,
                 frame = fr,
                 state = first,
                 own = tokens,
@@ -4916,14 +6285,10 @@ step_member = function (
                 right = part_right,
             )) = member_asleep_at(cell = cell, back = seat, is = e, held = kept);
             (inside = given) = invariant.cancel(handle = answer);
-            (letter = l, same = to, access = full) = filled(ticket = waking, inside = given);
-            (got = letter, same = was, access = ml) = memory.move_out(at = seat.mail.ref, access = full);
-            .Refl = was;
-            .Refl = to;
-            .Letter(reply = r, want = w) = letter;
+            (reply = got, access = full) = filled(ticket = waking, inside = given);
             member_stepped_from(
                 seat,
-                woke = .Replied(reply = r, want = w, same = told),
+                woke = .Replied(want = asked, reply = got, same = told, access = full),
                 cell = cell,
                 is = e,
                 head = head,
@@ -4933,7 +6298,6 @@ step_member = function (
                 shell = sh,
                 header = hd,
                 run = slot,
-                mail = ml,
                 frame = fr,
                 state = now,
                 own = tokens,
@@ -5615,7 +6979,6 @@ pub Joining = tracked type (
         rest: Without(at.head.ref, ids, at.seats.ref, slots, nat(s), F = F, n = n),
         cshell: Shell(cell, .Uninit, T = TaskCell(F, args)),
         header: Access(cell.header.ref, .Uninit),
-        mail: Access(cell.mail.ref, .Uninit),
         frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
         state: Access(cell.frame.state.ref, .Uninit, T = F.State(args)),
         frame_slots: Access(cell.frame.slots.ref, .Uninit, T = F.Slots(args)),
@@ -6513,7 +7876,7 @@ pub Driver = * type {
     pub Driver(
         Loop: function (inst: Name, home: ThreadId) -> Type,
         Send: function (S: Type) -> 0 Type,
-        open: function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
+        open: function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, tasks: u64, done: List(Event), host: Host(done))
             -> (root, may, heap, host: Host(append(_, done)), made: Option(Loop(inst, thread))),
         close: function (inst: Name, thread: ThreadId, rt: Loop(inst, thread), heap: Heap, done: List(Event), host: Host(done))
             -> (heap, host: Host(append(_, done))),
@@ -6557,19 +7920,28 @@ names: Algebra(Unit) = .Algebra(
     function (a, b) { .Refl },
 );
 
-// Opens a loop of `D` on this thread, at a new name.
+// How many tasks a loop runs at once where the program names no count: the
+// address space a loop of `evented` or `ring` takes for its seats is about
+// 180 bytes a task, 180 MB here, of which the system maps a page only once a
+// task is placed in it (lang.md 4.11).
+pub default_tasks: u64 = 1048576;
+
+// Opens a loop of `D` on this thread, at a new name, for at most `tasks`
+// tasks at once: a loop that steps its tasks keeps that many seats, and a
+// spawn on a full loop waits for a task to end (lang.md 4.11).
 pub open = function (
     D: const Driver,
     thread: ThreadId,
     root: Mask(thread, .Top),
     may: Blocking,
     heap: Heap,
+    tasks: const u64 = default_tasks,
     done: List(Event),
     host: Host(done),
 ) -> (root, may, heap, host: Host(append(_, done)), made: Option((inst: Name, rt: Loop(D, inst, thread)))) {
     (name = inst, own = held) = ghost.make(algebra = names, value = .Unit);
     ghost.forget(own = held);
-    .Some(value = state) = D.open(inst = inst).made else { .None { (made = .None) } };
+    .Some(value = state) = D.open(tasks, inst = inst).made else { .None { (made = .None) } };
     (made = .Some(value = (rt = .Loop(inner = state), inst = inst)))
 };
 
@@ -6610,7 +7982,6 @@ pub block_on = function (
         host: Host(append(_, done)),
         shell: Shell(at, .Uninit),
         header: Access(at.header.ref, .Uninit),
-        mail: Access(at.mail.ref, .Uninit),
         frame: Shell(at.frame.ref, .Uninit),
         state: Access(at.frame.state.ref, .Uninit),
         slots: Access(at.frame.slots.ref, .Uninit),

@@ -181,9 +181,11 @@ module std.prelude
   item pub mend_cell def after 175
   item pub mend_update def after 176
   item pub mend_update_after def after 177
-  item pub update_same def after 178
-  item pub update_update def after 179
-  item pub array_eq def after 180
+  item pub mend_same def after 178
+  item pub updated_alike def after 179
+  item pub update_same def after 180
+  item pub update_update def after 181
+  item pub array_eq def after 182
 module std.machine
   path std/machine.lus
   state ok
@@ -2010,224 +2012,300 @@ module std.driver
   item pub no_thread def after 86
   item pub unlaid def after 87
   item pub Spawning def after 88
-  item pub Letter def after 91
-  item pub Answer def after 92
-  item pub answer_level def after 93
-  item pub Stepped def after 94
-  item pub Woken def after 95
-  item pub StepOf def after 96
-  item pub RunOf def after 97
-  item pub GroupHead def after 98
-  item pub Op def after 99
-  item pub Request def after 89
-  item pub Reply def after 90
-  item pub sleep_until def after 102
-  item pub yield_now def after 103
-  item pub notify def after 104
-  item pub accept def after 105
-  item pub connect def after 106
-  item pub ready def after 107
-  item pub Step def after 108
-  item pub Wake def after 109
-  item pub Frame def after 110
-  item pub NoSlots def after 111
-  item pub OwnOf def after 112
-  item pub AfterOf def after 113
-  item pub Machine def after 114
-  item pub Own def after 115
-  item pub After def after 116
-  item pub start_machine def after 117
-  item pub start_at def after 118
-  item pub step_machine def after 119
-  item pub Slot def after 120
-  item pub emptied def after 121
-  item pub Future def after 122
-  item pub TaskCell def after 123
-  item pub level_of def after 124
-  item pub Fresh def after 125
-  item pub Ended def after 126
-  item pub Started def after 127
-  item pub Closed def after 128
-  item pub Asleep def after 129
-  item pub parked_of def after 130
-  item pub done_of def after 131
-  item pub Task def after 132
-  item pub cell_of def after 133
-  item started_at def after 134
-  item closed_at def after 135
-  item asleep_at def after 136
-  item slept_at def after 137
-  item wait_ready def after 138
-  item failed def after 139
-  item pub inited def after 140
-  item pub join_ended def after 141
-  item joining_of def after 142
-  item pub joining def after 143
-  item Job def after 144
-  item work def after 145
-  item Probed def after 146
-  item probe def after 147
-  item tick def after 148
-  item waited def after 149
-  item join_worker def after 150
-  item join_thread def after 151
-  item Span def after 152
-  item futex_wait extern after 153
-  item futex_wake extern after 154
-  item ulock_wait extern after 155
-  item ulock_wake extern after 156
-  item call_futex def after 157
-  item futex_wait_private def after 158
-  item futex_wake_private def after 159
-  item compare_and_wait def after 160
-  item pub sleeper def after 161
-  item sleep_on_group def after 162
-  item wake_group def after 163
-  item pub perform def after 164
-  item pub drive def after 165
-  item pub drive_root def after 166
-  item run_task def after 167
-  item pub make_run def after 168
-  item filled def after 169
-  item pending def after 170
-  item pub answer def after 171
-  item stepped_from def after 172
-  item step_task def after 173
-  item pub make_step def after 174
-  item at_depth def after 175
-  item seal def after 176
-  item pub prepare def after 177
-  item pub spawn def after 178
-  item pub spawned def after 179
-  item pub join def after 180
-  item pub cancel def after 181
-  item moved def after 182
-  item pub ended def after 183
-  item bit_at def after 184
-  item bit_zero def after 185
-  item bit_below def after 186
-  item tz_step def after 187
-  item ctz_bit def after 188
-  item both def after 189
-  item and_step def after 190
-  item and_bit def after 191
-  item and_one def after 192
-  item pow2_pos def after 193
-  item pow2_lt def after 194
-  item pow2_le def after 195
-  item not_bit def after 196
-  item pub seat_at def after 197
-  item pub reseat def after 198
-  item pub empty_seats def after 199
-  item pub seat_at_reseat def after 200
-  item pub seat_at_other def after 201
-  item length_reseat def after 202
-  item length_empty def after 203
-  item taken def after 204
-  item pub lmask def after 205
-  item taken_at def after 206
-  item lmask_bit def after 207
-  item lmask_below def after 208
-  item lmask_empty def after 209
-  item taken_at_seat def after 210
-  item taken_inside def after 211
-  item dead_empty def after 212
-  item lmask_take def after 213
-  item lmask_give def after 214
-  item pub AllFree def after 215
-  item none_live def after 216
-  item pub empty_free def after 217
-  item pub GroupCell def after 218
-  item pub GroupIds def after 219
-  item pub Member def after 220
-  item cons_eq def after 221
-  item opt_args def after 222
-  item pub args_of def after 223
-  item args_reseat def after 224
-  item args_seat def after 225
-  item args_empty def after 226
-  item args_free def after 227
-  item total def after 228
-  item swap_parts def after 229
-  item halves def after 230
-  item total_shift def after 231
-  item total_insert def after 232
-  item total_remove def after 233
-  item total_free def after 234
-  item pub GroupWords def after 235
-  item pub words_level def after 236
-  item pub WordsFact def after 237
-  item pub Right def after 238
-  item pub run_slot def after 239
-  item pub MemberStarted def after 240
-  item pub MemberClosed def after 241
-  item pub member_done def after 242
-  item pub MemberAsleep def after 243
-  item pub member_parked def after 244
-  item pub SeatOf def after 245
-  item pub Seats def after 246
-  item pub Without def after 247
-  item seat_moved def after 248
-  item next_cell def after 249
-  item first_cell def after 250
-  item lost def after 251
-  item take_seat def after 252
-  item put_seat def after 253
-  item free_seats def after 254
-  item gather_seats def after 255
-  item pub Group def after 256
-  item pub group_at def after 257
-  item pub open_group def after 258
-  item pub close_group def after 259
-  item seat_of def after 260
-  item member_started_at def after 261
-  item member_closed_at def after 262
-  item right_at def after 263
-  item member_end def after 264
-  item run_member def after 265
-  item make_member_run def after 266
-  item member_asleep_at def after 267
-  item member_slept_at def after 268
-  item member_stepped_from def after 269
-  item step_member def after 270
-  item make_member_step def after 271
-  item seat_full def after 272
-  item member_prepare def after 273
-  item pub member_spawn def after 274
-  item pub spawned_into def after 275
-  item pub seat_empty def after 276
-  item pub seat_bit def after 277
-  item pub Placing def after 278
-  item pub place def after 279
-  item live_at def after 280
-  item pub placed def after 281
-  item args_free_back def after 282
-  item occupant def after 283
-  item seat_held def after 284
-  item seat_back def after 285
-  item pub Joining def after 286
-  item pub Away def after 287
-  item pub Next def after 288
-  item and_word_one def after 289
-  item reseat_same def after 290
-  item seats_at def after 291
-  item moved_any def after 292
-  item pub rejoined def after 293
-  item unjoined def after 294
-  item pub next def after 295
-  item pub release def after 296
-  item pub ended_mask def after 297
-  item pub armed_mask def after 298
-  item pub wait_next def after 299
-  item pub stop_all def after 300
-  item pub cancel_all def after 301
-  item pub Driver def after 302
-  item pub Loop def after 303
-  item unit_join def after 304
-  item names def after 305
-  item pub open def after 306
-  item pub close def after 307
-  item pub block_on def after 308
+  item pub GroupHead def after 89
+  item pub Space def after 90
+  item pub OpKind def after 91
+  item pub ReadOp def after 94
+  item pub WriteOp def after 95
+  item pub AcceptOp def after 96
+  item pub ConnectOp def after 97
+  item pub ReadyOp def after 98
+  item pub NotifyOp def after 99
+  item pub SleepOp def after 100
+  item pub YieldOp def after 101
+  item pub JoinOp def after 102
+  item pub CancelOp def after 103
+  item pub JoinNextOp def after 104
+  item pub CancelAllOp def after 105
+  item pub RoomOp def after 106
+  item pub ReadReply def after 107
+  item pub WriteReply def after 108
+  item pub AcceptReply def after 109
+  item pub ConnectReply def after 110
+  item pub ReadyReply def after 111
+  item pub NotifyReply def after 112
+  item pub SleepReply def after 113
+  item pub YieldReply def after 114
+  item pub JoinReply def after 115
+  item pub CancelReply def after 116
+  item pub JoinNextReply def after 117
+  item pub CancelAllReply def after 118
+  item pub RoomReply def after 119
+  item pub ReadMail def after 120
+  item pub WriteMail def after 121
+  item pub AcceptMail def after 122
+  item pub ConnectMail def after 123
+  item pub ReadyMail def after 124
+  item pub NotifyMail def after 125
+  item pub SleepMail def after 126
+  item pub YieldMail def after 127
+  item pub SpawnMail def after 128
+  item pub JoinMail def after 129
+  item pub CancelMail def after 130
+  item pub JoinNextMail def after 131
+  item pub CancelAllMail def after 132
+  item pub RoomMail def after 133
+  item pub Waiting def after 134
+  item pub Answer def after 135
+  item pub answer_level def after 136
+  item pub Parking def after 137
+  item pub Stepped def after 138
+  item pub Woken def after 139
+  item pub StepOf def after 140
+  item pub RunOf def after 141
+  item pub SpawnOp def after 92
+  item pub SpawnReply def after 93
+  item pub Op def after 144
+  item pub Request def after 145
+  item pub OpOf def after 146
+  item pub MailOf def after 147
+  item pub ReplyOf def after 148
+  item pub AskedOf def after 149
+  item pub RepliedOf def after 150
+  item pub Asking def after 151
+  item pub waiting def after 152
+  item pub kind_of def after 153
+  item pub op_of def after 154
+  item pub Reply def after 155
+  item pub asking def after 156
+  item pub Kinded def after 157
+  item pub kinded def after 158
+  item pub ReplyKinded def after 159
+  item pub reply_ref def after 160
+  item pub reply_cast def after 161
+  item pub reply_access def after 162
+  item pub reply_emptied def after 163
+  item pub split_request def after 164
+  item pub ask def after 165
+  item pub sleep_until def after 166
+  item pub room def after 167
+  item pub yield_now def after 168
+  item pub notify def after 169
+  item pub accept def after 170
+  item pub connect def after 171
+  item pub ready def after 172
+  item pub Step def after 173
+  item pub Wake def after 174
+  item pub woken_as def after 175
+  item pub Frame def after 176
+  item pub NoSlots def after 177
+  item pub OwnOf def after 178
+  item pub AfterOf def after 179
+  item pub Machine def after 180
+  item pub Own def after 181
+  item pub After def after 182
+  item pub start_machine def after 183
+  item pub start_at def after 184
+  item pub step_machine def after 185
+  item pub Slot def after 186
+  item pub emptied def after 187
+  item pub Future def after 188
+  item pub TaskCell def after 189
+  item pub level_of def after 190
+  item pub Fresh def after 191
+  item pub Ended def after 192
+  item pub Started def after 193
+  item pub Closed def after 194
+  item pub Asleep def after 195
+  item pub parked_of def after 196
+  item pub done_of def after 197
+  item pub Task def after 198
+  item pub cell_of def after 199
+  item started_at def after 200
+  item closed_at def after 201
+  item asleep_at def after 202
+  item slept_at def after 203
+  item wait_ready def after 204
+  item failed def after 205
+  item pub inited def after 206
+  item pub join_ended def after 207
+  item joining_of def after 208
+  item pub joining def after 209
+  item Job def after 210
+  item work def after 211
+  item Probed def after 212
+  item probe def after 213
+  item tick def after 214
+  item waited def after 215
+  item join_worker def after 216
+  item join_thread def after 217
+  item Span def after 218
+  item futex_wait extern after 219
+  item futex_wake extern after 220
+  item ulock_wait extern after 221
+  item ulock_wake extern after 222
+  item call_futex def after 223
+  item futex_wait_private def after 224
+  item futex_wake_private def after 225
+  item compare_and_wait def after 226
+  item pub sleeper def after 227
+  item sleep_on_group def after 228
+  item wake_group def after 229
+  item pub perform def after 230
+  item pub take_request def after 231
+  item pub asked_yield def after 232
+  item pub Laid def after 233
+  item pub laid_read def after 234
+  item pub reply_in def after 235
+  item pub perform_in def after 236
+  item pub drive def after 237
+  item pub drive_root def after 238
+  item run_task def after 239
+  item pub make_run def after 240
+  item filled def after 241
+  item pending def after 242
+  item answered def after 243
+  item pub answer def after 244
+  item pub answer_written def after 245
+  item stepped_at def after 246
+  item stepped_from def after 247
+  item step_task def after 248
+  item pub make_step def after 249
+  item at_depth def after 250
+  item seal def after 251
+  item pub prepare def after 252
+  item pub spawn def after 253
+  item pub spawned def after 254
+  item pub join def after 255
+  item pub cancel def after 256
+  item moved def after 257
+  item pub ended def after 258
+  item bit_at def after 259
+  item bit_zero def after 260
+  item bit_below def after 261
+  item tz_step def after 262
+  item ctz_bit def after 263
+  item both def after 264
+  item and_step def after 265
+  item and_bit def after 266
+  item and_one def after 267
+  item pow2_pos def after 268
+  item pow2_lt def after 269
+  item pow2_le def after 270
+  item not_bit def after 271
+  item pub seat_at def after 272
+  item pub reseat def after 273
+  item pub empty_seats def after 274
+  item pub seat_at_reseat def after 275
+  item pub seat_at_other def after 276
+  item length_reseat def after 277
+  item length_empty def after 278
+  item taken def after 279
+  item pub lmask def after 280
+  item taken_at def after 281
+  item lmask_bit def after 282
+  item lmask_below def after 283
+  item lmask_empty def after 284
+  item taken_at_seat def after 285
+  item taken_inside def after 286
+  item dead_empty def after 287
+  item lmask_take def after 288
+  item lmask_give def after 289
+  item pub AllFree def after 290
+  item none_live def after 291
+  item pub empty_free def after 292
+  item pub GroupCell def after 293
+  item pub GroupIds def after 294
+  item pub Member def after 295
+  item cons_eq def after 296
+  item opt_args def after 297
+  item pub args_of def after 298
+  item args_reseat def after 299
+  item args_seat def after 300
+  item args_empty def after 301
+  item args_free def after 302
+  item total def after 303
+  item swap_parts def after 304
+  item halves def after 305
+  item total_shift def after 306
+  item total_insert def after 307
+  item total_remove def after 308
+  item total_free def after 309
+  item pub GroupWords def after 310
+  item pub words_level def after 311
+  item pub WordsFact def after 312
+  item pub Right def after 313
+  item pub run_slot def after 314
+  item pub MemberStarted def after 315
+  item pub MemberClosed def after 316
+  item pub member_done def after 317
+  item pub MemberAsleep def after 318
+  item pub member_parked def after 319
+  item pub SeatOf def after 320
+  item pub Seats def after 321
+  item pub Without def after 322
+  item seat_moved def after 323
+  item next_cell def after 324
+  item first_cell def after 325
+  item lost def after 326
+  item take_seat def after 327
+  item put_seat def after 328
+  item free_seats def after 329
+  item gather_seats def after 330
+  item pub Group def after 331
+  item pub group_at def after 332
+  item pub open_group def after 333
+  item pub close_group def after 334
+  item seat_of def after 335
+  item member_started_at def after 336
+  item member_closed_at def after 337
+  item right_at def after 338
+  item member_end def after 339
+  item run_member def after 340
+  item make_member_run def after 341
+  item member_asleep_at def after 342
+  item member_slept_at def after 343
+  item member_stepped_from def after 344
+  item step_member def after 345
+  item make_member_step def after 346
+  item seat_full def after 347
+  item member_prepare def after 348
+  item pub member_spawn def after 349
+  item pub spawned_into def after 350
+  item pub seat_empty def after 351
+  item pub seat_bit def after 352
+  item pub Placing def after 353
+  item pub place def after 354
+  item live_at def after 355
+  item pub placed def after 356
+  item args_free_back def after 357
+  item occupant def after 358
+  item seat_held def after 359
+  item seat_back def after 360
+  item pub Joining def after 361
+  item pub Away def after 362
+  item pub Next def after 363
+  item and_word_one def after 364
+  item reseat_same def after 365
+  item seats_at def after 366
+  item moved_any def after 367
+  item pub rejoined def after 368
+  item unjoined def after 369
+  item pub next def after 370
+  item pub release def after 371
+  item pub ended_mask def after 372
+  item pub armed_mask def after 373
+  item pub wait_next def after 374
+  item pub stop_all def after 375
+  item pub cancel_all def after 376
+  item pub Driver def after 377
+  item pub Loop def after 378
+  item unit_join def after 379
+  item names def after 380
+  item pub default_tasks def after 381
+  item pub open def after 382
+  item pub close def after 383
+  item pub block_on def after 384
 module std.channel
   path std/channel.lus
   state ok
@@ -2445,8 +2523,15 @@ module std.evented
   bound TaskCell = driver.TaskCell
   bound Fresh = driver.Fresh
   bound Ended = driver.Ended
-  bound Request = driver.Request
-  bound Reply = driver.Reply
+  bound OpKind = driver.OpKind
+  bound OpOf = driver.OpOf
+  bound MailOf = driver.MailOf
+  bound ReplyOf = driver.ReplyOf
+  bound AskedOf = driver.AskedOf
+  bound RepliedOf = driver.RepliedOf
+  bound Asking = driver.Asking
+  bound NotifyMail = driver.NotifyMail
+  bound Laid = driver.Laid
   bound Wake = driver.Wake
   bound Free = driver.Free
   bound Own = driver.Own
@@ -2476,112 +2561,141 @@ module std.evented
   bound Rings = poller.Rings
   bound Clears = poller.Clears
   bound poller = std.poller
-  item room def after 15
+  item room_of_events def after 15
   item key_of def after 16
   item mask_of def after 17
   item arm def after 18
-  item Parked def after 19
+  item LaidOf def after 19
   item Tried def after 20
-  item gave_up def after 21
-  item two_up def after 22
-  item join_once def after 23
-  item try_now def after 24
-  item retry def after 25
-  item give_up def after 26
-  item Seat def after 27
-  item Sleeper def after 28
-  item free_seat def after 29
-  item no_sleeper def after 30
-  item seat_room def after 31
-  item watch_words def after 32
-  item Token def after 33
-  item refilled def after 34
-  item word_at def after 35
-  item set_at def after 36
-  item fill def after 37
-  item Made def after 38
-  item make_table def after 39
-  item free_table def after 40
-  item pub Tables def after 41
-  item make_tables def after 42
-  item free_tables def after 43
-  item pub Polling def after 44
-  item door_key def after 45
-  item open def after 46
-  item close def after 47
-  item Seated def after 48
-  item update_front def after 49
-  item next_empty def after 50
-  item update_next def after 51
-  item wipe_front def after 52
-  item wipe_front_at def after 53
-  item wiped def after 54
-  item swap_cell def after 55
-  item grow_cell def after 56
-  item Run def after 57
-  item Places def after 58
-  item Tasks def after 59
-  item in_ring def after 60
-  item on_group def after 61
-  item low_bits def after 62
-  item on_poller def after 63
-  item yielded def after 64
-  item on_bell def after 65
-  item root_who def after 66
-  item swap_seat def after 67
-  item swap_sleeper def after 68
-  item take_sleeper def after 69
-  item put_sleeper def after 70
-  item put_seat def after 71
-  item queue def after 72
-  item unqueue def after 73
-  item wake def after 74
-  item take_seat def after 75
-  item give_seat def after 76
-  item set_until def after 77
-  item who_of def after 78
-  item mine_of def after 79
-  item used def after 80
-  item live_tasks def after 81
-  item wake_stopped def after 82
-  item wake_all_stopped def after 83
-  item perform def after 84
-  item read_side def after 85
-  item write_side def after 86
-  item set_watcher def after 87
-  item watchers def after 88
-  item watch_on def after 89
-  item arm_parked def after 90
-  item mark_seat def after 91
-  item grouped_of def after 92
-  item mark_of def after 93
-  item until_of def after 94
-  item begin def after 95
-  item settle def after 96
-  item resume def after 97
-  item visit def after 98
-  item ends_wake def after 99
-  item nearest def after 100
-  item soonest_of def after 101
-  item set_soonest def after 102
-  item expire def after 103
-  item dispatch def after 104
-  item turn def after 105
-  item queued_of def after 106
-  item look_every def after 107
-  item bells_of def after 108
-  item touch_bell def after 109
-  item touch_sleeper def after 110
-  item touch_bells def after 111
-  item look_out def after 112
-  item Rooted def after 113
-  item empty_seats def after 114
-  item empty_sleepers def after 115
-  item drain def after 116
-  item run_loop def after 117
-  item finish_run def after 118
-  item block_on def after 119
-  item pub evented def after 120
+  item sole_sleep def after 21
+  item sole_yield def after 22
+  item sole_room def after 23
+  item replied def after 24
+  item bound_of def after 25
+  item named def after 26
+  item gave_up def after 27
+  item two_up def after 28
+  item join_once def after 29
+  item try_now def after 30
+  item retry def after 31
+  item give_up def after 32
+  item Seat def after 33
+  item free_seat def after 34
+  item no_seat def after 35
+  item watch_words def after 36
+  item Token def after 37
+  item refilled def after 38
+  item word_at def after 39
+  item set_at def after 40
+  item fill def after 41
+  item Made def after 42
+  item make_table def after 43
+  item free_table def after 44
+  item Empty def after 45
+  item make_empty def after 46
+  item free_empty def after 47
+  item pub Tables def after 48
+  item make_tables def after 49
+  item free_tables def after 50
+  item pub Polling def after 51
+  item door_key def after 52
+  item open def after 53
+  item close def after 54
+  item Seated def after 55
+  item update_front def after 56
+  item next_empty def after 57
+  item update_next def after 58
+  item wipe_front def after 59
+  item wipe_front_at def after 60
+  item wiped def after 61
+  item swap_cell def after 62
+  item grow_cell def after 63
+  item no_seat_used def after 64
+  item cell_in def after 65
+  item put_in def after 66
+  item Below def after 67
+  item AllBelow def after 68
+  item below_at def after 69
+  item below_update def after 70
+  item below_append def after 71
+  item below_more def after 72
+  item Linked def after 73
+  item link_at def after 74
+  item link_put def after 75
+  item link_grow def after 76
+  item no_link_used def after 77
+  item Room def after 78
+  item Run def after 79
+  item Places def after 80
+  item InUse def after 81
+  item Tasks def after 82
+  item in_ring def after 83
+  item on_group def after 84
+  item low_bits def after 85
+  item on_poller def after 86
+  item yielded def after 87
+  item asked_room def after 88
+  item on_bell def after 89
+  item bell_one def after 90
+  item root_who def after 91
+  item swap_seat def after 92
+  item put_seat def after 93
+  item used def after 94
+  item queue def after 95
+  item queue_front def after 96
+  item unqueue def after 97
+  item seat_below def after 98
+  item wake def after 99
+  item take_seat def after 100
+  item free_of def after 101
+  item give_seat def after 102
+  item set_until def after 103
+  item who_of def after 104
+  item mine_of def after 105
+  item live_tasks def after 106
+  item wake_stopped def after 107
+  item wake_all_stopped def after 108
+  item perform def after 109
+  item read_side def after 110
+  item write_side def after 111
+  item set_watcher def after 112
+  item watchers def after 113
+  item watch_on def after 114
+  item arm_parked def after 115
+  item mark_seat def after 116
+  item grouped_of def after 117
+  item mark_of def after 118
+  item until_of def after 119
+  item begin def after 120
+  item settle_asked def after 121
+  item settle def after 122
+  item resume def after 123
+  item visit def after 124
+  item ends_wake def after 125
+  item nearest def after 126
+  item soonest_of def after 127
+  item set_soonest def after 128
+  item expire def after 129
+  item dispatch def after 130
+  item turn def after 131
+  item queued_of def after 132
+  item look_every def after 133
+  item bells_of def after 134
+  item touch_bell_at def after 135
+  item touch_mail def after 136
+  item touch_slot def after 137
+  item touch_sleeper_at def after 138
+  item touch_sleeper def after 139
+  item touch_bells def after 140
+  item look_out def after 141
+  item Rooted def after 142
+  item empty_seats def after 143
+  item drain def after 144
+  item run_loop def after 145
+  item empty_table def after 146
+  item finish_run def after 147
+  item block_on def after 148
+  item pub evented def after 149
 module std.group
   path std/group.lus
   state ok
@@ -2607,9 +2721,10 @@ module std.group
   item join_next#Kids def after 11
   item join_next#Asks def after 12
   item join_next#start def after 13
-  item join_next#step def after 14
-  item pub join_next def after 15
-  item pub join_next#future def after 16
+  item join_next#after0 def after 14
+  item join_next#step def after 15
+  item pub join_next def after 16
+  item pub join_next#future def after 17
 module std.inline
   path std/inline.lus
   state ok
@@ -2679,40 +2794,46 @@ module std.io
   item write_all#Kids def after 19
   item write_all#Asks def after 20
   item write_all#start def after 21
-  item write_all#step def after 22
-  item pub write_all def after 23
-  item pub write_all#future def after 24
-  item place def after 25
-  item hold def after 26
-  item grown def after 27
-  item read_exact#plain def after 28
-  item read_exact#Args def after 29
-  item read_exact#Frame def after 30
-  item read_exact#Held def after 31
-  item read_exact#State def after 32
-  item read_exact#Output def after 33
-  item read_exact#Children def after 34
-  item read_exact#Kids def after 35
-  item read_exact#Asks def after 36
-  item read_exact#start def after 37
-  item read_exact#step def after 38
-  item pub read_exact def after 39
-  item pub read_exact#future def after 40
-  item find def after 41
-  item line_of def after 42
-  item read_line#plain def after 43
-  item read_line#Args def after 44
-  item read_line#Frame def after 45
-  item read_line#Held def after 46
-  item read_line#State def after 47
-  item read_line#Output def after 48
-  item read_line#Children def after 49
-  item read_line#Kids def after 50
-  item read_line#Asks def after 51
-  item read_line#start def after 52
-  item read_line#step def after 53
-  item pub read_line def after 54
-  item pub read_line#future def after 55
+  item write_all#loop0 def after 22
+  item write_all#after0 def after 23
+  item write_all#step def after 24
+  item pub write_all def after 25
+  item pub write_all#future def after 26
+  item place def after 27
+  item hold def after 28
+  item grown def after 29
+  item read_exact#plain def after 30
+  item read_exact#Args def after 31
+  item read_exact#Frame def after 32
+  item read_exact#Held def after 33
+  item read_exact#State def after 34
+  item read_exact#Output def after 35
+  item read_exact#Children def after 36
+  item read_exact#Kids def after 37
+  item read_exact#Asks def after 38
+  item read_exact#start def after 39
+  item read_exact#loop0 def after 40
+  item read_exact#after0 def after 41
+  item read_exact#step def after 42
+  item pub read_exact def after 43
+  item pub read_exact#future def after 44
+  item find def after 45
+  item line_of def after 46
+  item read_line#plain def after 47
+  item read_line#Args def after 48
+  item read_line#Frame def after 49
+  item read_line#Held def after 50
+  item read_line#State def after 51
+  item read_line#Output def after 52
+  item read_line#Children def after 53
+  item read_line#Kids def after 54
+  item read_line#Asks def after 55
+  item read_line#start def after 56
+  item read_line#loop0 def after 57
+  item read_line#after0 def after 58
+  item read_line#step def after 59
+  item pub read_line def after 60
+  item pub read_line#future def after 61
 module std.trade
   path std/trade.lus
   state ok
@@ -2868,8 +2989,17 @@ module std.ring
   bound TaskCell = driver.TaskCell
   bound Fresh = driver.Fresh
   bound Ended = driver.Ended
-  bound Request = driver.Request
-  bound Reply = driver.Reply
+  bound OpKind = driver.OpKind
+  bound OpOf = driver.OpOf
+  bound MailOf = driver.MailOf
+  bound ReplyOf = driver.ReplyOf
+  bound AskedOf = driver.AskedOf
+  bound RepliedOf = driver.RepliedOf
+  bound Asking = driver.Asking
+  bound Parking = driver.Parking
+  bound NotifyOp = driver.NotifyOp
+  bound NotifyMail = driver.NotifyMail
+  bound Laid = driver.Laid
   bound Wake = driver.Wake
   bound Free = driver.Free
   bound Own = driver.Own
@@ -2901,125 +3031,152 @@ module std.ring
   bound Rings = poller.Rings
   bound Clears = poller.Clears
   bound poller = std.poller
-  item Parked def after 17
+  item LaidOf def after 17
   item Tried def after 18
-  item gave_up def after 19
-  item two_up def after 20
-  item join_once def after 21
-  item try_now def after 22
-  item retry def after 23
-  item give_up def after 24
-  item came_first def after 25
-  item failure def after 26
-  item complete def after 27
-  item Seat def after 28
-  item Sleeper def after 29
-  item free_seat def after 30
-  item no_sleeper def after 31
-  item seat_room def after 32
-  item Token def after 33
-  item refilled def after 34
-  item word_at def after 35
-  item set_at def after 36
-  item fill def after 37
-  item Made def after 38
-  item make_table def after 39
-  item free_table def after 40
-  item pub Tables def after 41
-  item make_tables def after 42
-  item free_tables def after 43
-  item pub Ringing def after 44
-  item open def after 45
-  item close def after 46
-  item Seated def after 47
-  item update_front def after 48
-  item next_empty def after 49
-  item update_next def after 50
-  item wipe_front def after 51
-  item wipe_front_at def after 52
-  item wiped def after 53
-  item swap_cell def after 54
-  item grow_cell def after 55
-  item Run def after 56
-  item Places def after 57
-  item Tasks def after 58
-  item to_visit def after 59
-  item on_group def after 60
-  item yielded def after 61
-  item on_bell def after 62
-  item bell_one def after 63
-  item root_who def after 64
-  item door_key def after 65
-  item swap_seat def after 66
-  item swap_sleeper def after 67
-  item take_sleeper def after 68
-  item put_sleeper def after 69
-  item put_seat def after 70
-  item queue def after 71
-  item unqueue def after 72
-  item wake def after 73
-  item take_seat def after 74
-  item give_seat def after 75
-  item set_until def after 76
-  item who_of def after 77
-  item mine_of def after 78
-  item used def after 79
-  item live_tasks def after 80
-  item in_kernel def after 81
-  item cancelling def after 82
-  item timed def after 83
-  item completed def after 84
-  item low_flight def after 85
-  item cancel_key def after 86
-  item held_of def after 87
-  item flight_of def after 88
-  item set_flight def after 89
-  item landed_flight def after 90
-  item result_of def after 91
-  item why_of def after 92
-  item cancel_flight def after 93
-  item sent_or_given_up def after 94
-  item submit_parked def after 95
-  item wake_stopped def after 96
-  item wake_all_stopped def after 97
-  item perform def after 98
-  item mark_seat def after 99
-  item grouped_of def after 100
-  item mark_of def after 101
-  item until_of def after 102
-  item begin def after 103
-  item settle def after 104
-  item resume def after 105
-  item rearm def after 106
-  item visit def after 107
-  item ends_wake def after 108
-  item nearest def after 109
-  item soonest_of def after 110
-  item set_soonest def after 111
-  item expire def after 112
-  item dispatch def after 113
-  item door_read def after 114
-  item reread def after 115
-  item reap_door def after 116
-  item door_came def after 117
-  item quiet_door def after 118
-  item enter_when def after 119
-  item turn def after 120
-  item queued_of def after 121
-  item bells_of def after 122
-  item touch_bell def after 123
-  item touch_sleeper def after 124
-  item touch_bells def after 125
-  item look_out def after 126
-  item Rooted def after 127
-  item empty_seats def after 128
-  item empty_sleepers def after 129
-  item drain def after 130
-  item root_completed def after 131
-  item run_loop def after 132
-  item finish_run def after 133
-  item block_on def after 134
-  item pub ring def after 135
+  item sole_sleep def after 19
+  item sole_yield def after 20
+  item sole_room def after 21
+  item replied def after 22
+  item halted_by def after 23
+  item bound_in def after 24
+  item named def after 25
+  item gave_up def after 26
+  item two_up def after 27
+  item join_once def after 28
+  item try_now def after 29
+  item retry def after 30
+  item give_up def after 31
+  item came_first def after 32
+  item failure def after 33
+  item complete def after 34
+  item Seat def after 35
+  item free_seat def after 36
+  item no_seat def after 37
+  item Token def after 38
+  item refilled def after 39
+  item fill def after 40
+  item Made def after 41
+  item make_table def after 42
+  item free_table def after 43
+  item Empty def after 44
+  item make_empty def after 45
+  item free_empty def after 46
+  item pub Tables def after 47
+  item make_tables def after 48
+  item free_tables def after 49
+  item pub Ringing def after 50
+  item open def after 51
+  item close def after 52
+  item Seated def after 53
+  item update_front def after 54
+  item next_empty def after 55
+  item update_next def after 56
+  item wipe_front def after 57
+  item wipe_front_at def after 58
+  item wiped def after 59
+  item swap_cell def after 60
+  item grow_cell def after 61
+  item no_seat_used def after 62
+  item cell_in def after 63
+  item put_in def after 64
+  item Below def after 65
+  item AllBelow def after 66
+  item below_at def after 67
+  item below_update def after 68
+  item below_append def after 69
+  item below_more def after 70
+  item Linked def after 71
+  item link_at def after 72
+  item link_put def after 73
+  item link_grow def after 74
+  item no_link_used def after 75
+  item Room def after 76
+  item Flying def after 77
+  item Run def after 78
+  item Places def after 79
+  item InUse def after 80
+  item Tasks def after 81
+  item to_visit def after 82
+  item on_group def after 83
+  item yielded def after 84
+  item on_bell def after 85
+  item asked_room def after 86
+  item bell_one def after 87
+  item root_who def after 88
+  item door_key def after 89
+  item swap_seat def after 90
+  item put_seat def after 91
+  item used def after 92
+  item queue def after 93
+  item queue_front def after 94
+  item unqueue def after 95
+  item seat_below def after 96
+  item wake def after 97
+  item take_seat def after 98
+  item free_of def after 99
+  item give_seat def after 100
+  item set_until def after 101
+  item who_of def after 102
+  item mine_of def after 103
+  item live_tasks def after 104
+  item in_kernel def after 105
+  item cancelling def after 106
+  item timed def after 107
+  item completed def after 108
+  item low_flight def after 109
+  item cancel_key def after 110
+  item held_of def after 111
+  item flight_of def after 112
+  item set_flight def after 113
+  item landed_flight def after 114
+  item result_of def after 115
+  item why_of def after 116
+  item cancel_flight def after 117
+  item sent_or_given_up def after 118
+  item submit_parked def after 119
+  item wake_stopped def after 120
+  item wake_all_stopped def after 121
+  item perform def after 122
+  item mark_seat def after 123
+  item grouped_of def after 124
+  item mark_of def after 125
+  item until_of def after 126
+  item begin def after 127
+  item settle_wait def after 128
+  item settle def after 129
+  item resume def after 130
+  item rearm def after 131
+  item visit def after 132
+  item ends_wake def after 133
+  item nearest def after 134
+  item soonest_of def after 135
+  item set_soonest def after 136
+  item expire def after 137
+  item dispatch def after 138
+  item door_read def after 139
+  item reread def after 140
+  item reap_door def after 141
+  item door_came def after 142
+  item quiet_door def after 143
+  item enter_when def after 144
+  item turn def after 145
+  item queued_of def after 146
+  item bells_of def after 147
+  item touch_bell_at def after 148
+  item touch_asked def after 149
+  item touch_slot def after 150
+  item touch_sleeper_at def after 151
+  item touch_sleeper def after 152
+  item touch_bells def after 153
+  item look_out def after 154
+  item Rooted def after 155
+  item empty_seats def after 156
+  item drain def after 157
+  item run_loop def after 158
+  item empty_cells def after 159
+  item finish_run def after 160
+  item block_on def after 161
+  item pub ring def after 162
 module std.vec
   path std/vec.lus
   state ok

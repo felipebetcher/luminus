@@ -3512,6 +3512,9 @@ fn record_fields<S: Terms>(
 /// A `match`: the scrutinee is typed, and the motive is a type under one
 /// binder of the scrutinee's type. The type is the motive at the scrutinee.
 /// Which branches there must be and the check of each are in `matching.rs`.
+/// A `match` on an address takes apart the value in the cell, which stands
+/// erased, and reads the tag through the address and the access that
+/// `forms::check_place` checks (`lang.md` 2.6).
 fn match_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -3521,7 +3524,15 @@ fn match_type<S: Terms>(
     let Some(data) = kernel.store.match_data(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let scrutinee_ty = type_of(kernel, cx, data.scrutinee)?;
+    let scrutinee_ty = match data.place {
+        Some(place) => {
+            let scrutinee_ty = type_of(kernel, &cx.erased(), data.scrutinee)?;
+            let scrutinee = (data.scrutinee, &scrutinee_ty);
+            forms::check_place(kernel, cx, place, scrutinee, at)?;
+            scrutinee_ty
+        }
+        None => type_of(kernel, cx, data.scrutinee)?,
+    };
     let motive_cx = cx.erased().push(Local {
         ty: scrutinee_ty.clone(),
         definition: None,

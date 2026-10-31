@@ -49,7 +49,7 @@ b0:
 }
 
 ; function show_option
-define internal fastcc void @f.show_option(i64 noundef %v0.0, i64 noundef %v0.1) nounwind {
+define internal fastcc void @f.show_option(i64 noundef %v0.0, i64 %v0.1) nounwind {
 b0:
   switch i64 %v0.0, label %b0.missing [
     i64 0, label %b0.arm0
@@ -71,7 +71,7 @@ b2:
 }
 
 ; function show_nested
-define internal fastcc void @f.show_nested(i64 noundef %v0.0, i64 noundef %v0.1, i64 noundef %v0.2) nounwind {
+define internal fastcc void @f.show_nested(i64 noundef %v0.0, i64 %v0.1, i64 %v0.2) nounwind {
 b0:
   switch i64 %v0.0, label %b0.missing [
     i64 0, label %b0.arm0
@@ -84,7 +84,7 @@ b0.missing:
 b1:
   %v1.0 = phi i64 [ %v0.1, %b0.arm0 ]
   %v1.1 = phi i64 [ %v0.2, %b0.arm0 ]
-  call fastcc void @f.show_option(i64 noundef %v1.0, i64 noundef %v1.1)
+  call fastcc void @f.show_option(i64 noundef %v1.0, i64 %v1.1)
   ret void
 b2:
   %t.0 = call i32 @puts(ptr noundef @s.1)
@@ -96,9 +96,9 @@ b2:
 ; function start
 define internal fastcc void @f.start() nounwind {
 b0:
-  call fastcc void @f.show_nested(i64 noundef 0, i64 noundef 0, i64 noundef 7)
-  call fastcc void @f.show_nested(i64 noundef 0, i64 noundef 1, i64 noundef 0)
-  call fastcc void @f.show_nested(i64 noundef 1, i64 noundef 0, i64 noundef 0)
+  call fastcc void @f.show_nested(i64 noundef 0, i64 0, i64 7)
+  call fastcc void @f.show_nested(i64 noundef 0, i64 1, i64 poison)
+  call fastcc void @f.show_nested(i64 noundef 1, i64 poison, i64 poison)
   %t.0 = call ptr @malloc(i64 noundef 24)
   %v7 = freeze ptr %t.0
   %v8 = getelementptr inbounds i8, ptr %v7, i64 0
@@ -114,7 +114,7 @@ b0:
   %t.3 = getelementptr i8, ptr %v10, i64 8
   %t.4 = load i64, ptr %t.3, align 8
   %v12.1 = freeze i64 %t.4
-  call fastcc void @f.show_option(i64 noundef %v12.0, i64 noundef %v12.1)
+  call fastcc void @f.show_option(i64 noundef %v12.0, i64 %v12.1)
   call void @free(ptr noundef %v7)
   ret void
 }

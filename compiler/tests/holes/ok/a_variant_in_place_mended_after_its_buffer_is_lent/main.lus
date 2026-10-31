@@ -1,0 +1,27 @@
+// In the branch `.Read` of a `match` on `op`, the buffer is lent and comes
+// back at a content of its own: the mend of `op` builds `.Read` at the new
+// content, and its erased fields that nothing else fixes, as `free`, are
+// the ones the shell keeps (lang.md 2.10).
+
+(Ref, Access) = std.memory;
+(Op) = std.driver;
+
+Blocked = type (op: Ref(Op), old: Op) {
+    Blocked(now: 0 Op, access: Access(op, .Init(now))),
+};
+
+lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), access: Access(buffer, before), full: Filled(before))
+    -> (after: 0 Array(u8, n), access: Access(buffer, after), still: Filled(after)) {
+    (after = before, access = access, still = full)
+};
+
+read_in = function (op: Ref(Op), old: 0 Op, access: Access(op, .Init(old))) -> (out: Blocked(op, old)) {
+    match op {
+        .Read(full = filled) {
+            buffer = op.buffer;
+            (access = got, still = kept) = lend(buffer, full = filled);
+            (out = .Blocked)
+        }
+        _ { (out = .Blocked(now = old)) }
+    }
+};

@@ -1,0 +1,26 @@
+// The goal of the hole in `main` names `held`, a record that holds `spin`,
+// which may not end, in a field only code that runs calls. A decided hole
+// mentions what its goal mentions (lang.md 3.1), and `main` runs, so it may
+// run any field of a record it mentions: it may not end (lang.md 2.8). The
+// record stands in the type of a binding of `main`, beside the hole.
+
+(Host, exit, Exited) = std.effects;
+
+Tok = tracked type { Tok };
+
+Held = * type { Held(go: function (t: Tok) -> (t: Tok, no: Empty)) };
+
+spin = function (t: Tok) -> (t: Tok, no: Empty) {
+    loop (t: Tok = t) unbounded { self(t = t) }
+};
+
+held: Held = .Held(go = spin);
+
+level = function (h: 0 Held, n: Nat) -> Nat { n };
+
+Of = type (h: 0 Held, n: Nat, same: Le(level(h, n), level(h, n))) { Of(v: u64) };
+
+main = function (host: Host(.Nil)) -> Exited {
+    y: Of(held, 3, _) = .Of(v = 42);
+    exit(status = y.v)
+};

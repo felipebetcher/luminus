@@ -1627,6 +1627,7 @@ fn case_match(
             motive,
             branches,
             default: None,
+            place: None,
         });
         Ok(ctx.add(Term::Match(id), origin))
     })?;

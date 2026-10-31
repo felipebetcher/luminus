@@ -326,11 +326,22 @@ fn walk(
         Term::Global(id) if holds(id) => {
             return Ok(Some(origin_of(store, term)?));
         }
+        // A decided hole mentions what its goal and the hypotheses it holds
+        // mention (`lang.md` 3.1), as any type the body holds.
+        Term::Decided(id) => {
+            let data = store.decided(id).ok_or(CoreError::BadId)?;
+            let parts = std::iter::once(data.goal).chain(store.terms(data.hypotheses).iter().copied());
+            for part in parts {
+                if let Some(origin) = walk(store, signature, info, part, next, fields)? {
+                    return Ok(Some(origin));
+                }
+            }
+            return Ok(None);
+        }
         _ => {}
     }
     // A mention in the type of a hypothesis counts as one in any other type
-    // (`lang.md` 2.6, 2.8). A decided hole holds its goal, which is a type
-    // and never runs.
+    // (`lang.md` 2.6, 2.8).
     for child in children(store, signature, node)? {
         if child.default {
             continue;

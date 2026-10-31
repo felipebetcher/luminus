@@ -120,7 +120,7 @@ mend_back = function (
 
 // What is left to write from `sent`, and that it fits the cells from there.
 // `at` is `sent` again: the code after a stop names it, and not the state of
-// the loop, which a resumed turn holds apart from what the state kept.
+// the loop.
 remaining = function (size: usize, count: usize, sent: usize, within: Le(nat(count), nat(size)), below: Le(nat(sent), nat(count)))
     -> (at: usize, left: usize, since: Le(nat(sent), nat(at)), below: Le(nat(at), nat(count)), ends: Le(add(nat(at), nat(left)), nat(count)), fits: Le(nat(left), sub(nat(size), nat(at))), inside: Le(nat(at), nat(size))) {
     left = count - sent;

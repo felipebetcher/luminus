@@ -344,6 +344,14 @@ impl<S: Terms> Walker<'_, '_, S> {
                 if self.occurs_term(env, local, data.scrutinee)? {
                     return Ok(true);
                 }
+                // A `match` on an address reads the cell through its address
+                // and its access (`lang.md` 2.6).
+                if let Some(place) = data.place
+                    && (self.occurs_term(env, local, place.at)?
+                        || self.occurs_term(env, local, place.access)?)
+                {
+                    return Ok(true);
+                }
                 let store = self.kernel.store;
                 for branch in store.branches(data.branches) {
                     let count = branch_fields(store, self.kernel.signature, branch)
@@ -447,6 +455,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             ValueKind::Array(..)
             | ValueKind::Frame(_)
             | ValueKind::FieldAt(..)
+            | ValueKind::ArmAt(..)
             | ValueKind::ValueAt(..)
             | ValueKind::FrozenValue(..) => self.occurs_values(&value.memory_parts()),
         }

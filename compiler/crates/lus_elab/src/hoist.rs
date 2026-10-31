@@ -912,6 +912,7 @@ fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
                 motive: *motive,
                 branches,
                 default: None,
+                place: None,
             });
             ctx.add(Term::Match(id), binding.origin)
         }

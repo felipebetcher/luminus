@@ -8,9 +8,10 @@
 //! from the type its place asks for, so only `check` exists.
 
 use lus_core::class::Class4;
+use lus_core::ids::Mark;
 use lus_core::ids::{Class, LevelId, TermId};
 use lus_core::term::{Binder, Role, SortClass, Term};
-use lus_core::value::Value;
+use lus_core::value::{Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Arg, Binder as AstBinder, Expr, ExprId, Ident, Range};
@@ -174,6 +175,13 @@ pub fn check_tuple(
                 .with_data("reason", Data::str(why)),
         ));
     }
+    // With no type to take, the tuple makes its own from its fields
+    // (`lang.md` 2.13).
+    if matches!(forced, Value::Flex(..)) {
+        let (term, ty) = synthesize(ctx, expr, &written, origin)?;
+        ctx.unify(origin, &ty, expected)?;
+        return Ok(term);
+    }
     let Value::TupleTy(closure, class) = forced else {
         // A tuple takes its marks and its field types from the type its place
         // asks for, so anything else leaves it without one (`lang.md` 2.13).
@@ -192,6 +200,271 @@ pub fn check_tuple(
     let ty = ctx.quote(expected)?;
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
     Ok(ctx.add(Term::Tuple(ty, range), origin))
+}
+
+/// One field of a tuple that makes its own type: its name, the term and the
+/// type of its value, the level of the local when the value is a bare one,
+/// and whether that local is held erased.
+struct Synthesized {
+    name: Ident,
+    term: TermId,
+    /// The value as a later type would name it.
+    shown: TermId,
+    ty: Value,
+    bare: Option<lus_core::ids::Lvl>,
+    erased: bool,
+}
+
+/// A tuple with no type to take makes its own from its fields, each named
+/// (`lang.md` 2.13). A field's type that mentions a local which exactly one
+/// field before it holds as that bare local mentions that field instead, so
+/// the type depends on it, as a type written out would: the pattern
+/// fragment of unification, with nothing guessed. The same local held bare
+/// by two fields and mentioned after them, or a field held as an expression
+/// that a later type mentions, is LUS2002 with the type written out.
+///
+/// # Cost
+///
+/// One elaboration of each field, a quote of each field's type and of each
+/// value that is no bare local, and, for each pair of a field and a later
+/// one, a print of each part of the later type when the earlier value is no
+/// bare local.
+pub fn synthesize(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    written: &[Arg],
+    origin: lus_core::ids::Origin,
+) -> Elab<(TermId, Value)> {
+    let loc = ctx.expr_loc(expr);
+    let mut fields: Vec<Synthesized> = Vec::with_capacity(written.len());
+    for arg in written {
+        let bare_name = match ctx.expr(arg.value) {
+            Expr::Name(name) => Some(name),
+            _ => None,
+        };
+        let Some(name) = arg.name.or(bare_name) else {
+            return Err(ElabError::cannot_infer(
+                loc,
+                "a tuple takes its type from where it is used, or makes it from its fields when each is named: write `name = value`",
+            ));
+        };
+        // A local bound to a value is that value in a type, so only one
+        // with no value is a variable a later type names.
+        let local = bare_name
+            .and_then(|bare| ctx.lookup_local(bare.sym))
+            .and_then(|at| ctx.local(at))
+            .cloned()
+            .map(|local| {
+                // A name bound to another local is held as that local is.
+                let held = match &local.kind {
+                    crate::ctx::LocalKind::Defined(Value::Rigid(Head::Var(other), spine))
+                        if spine.is_empty() =>
+                    {
+                        ctx.locals()
+                            .iter()
+                            .rev()
+                            .find(|held| held.level == *other && held.kind.binds())
+                            .cloned()
+                    }
+                    _ => None,
+                }
+                .unwrap_or_else(|| local.clone());
+                let variable = !matches!(local.kind, crate::ctx::LocalKind::Defined(_));
+                // A state of a loop around has no holding of its own while the
+                // body is read: it is held at what its type says, or `0`
+                // where it is written so (`lang.md` 1.2, 2.14).
+                let erased = match is_loop_state(ctx, held.level) {
+                    true => {
+                        held.mark == Some(Mark::Erased)
+                            || roles::class_here(ctx, &held.ty)
+                                .is_ok_and(|class| class == Class4::Zero)
+                    }
+                    false => !held.in_program && !held.tracked,
+                };
+                (local.level, erased, variable)
+            });
+        let erased = local.is_some_and(|(_, erased, _)| erased);
+        let was = erased.then(|| ctx.set_position(Position::Erased));
+        let made = crate::expr::infer(ctx, arg.value);
+        if let Some(was) = was {
+            ctx.set_position(was);
+        }
+        let (term, ty) = made?;
+        // What a later type would name of the value: the value as it stands.
+        let value = ctx.eval(term)?;
+        let shown = ctx.quote(&value)?;
+        fields.push(Synthesized {
+            name,
+            term,
+            shown,
+            ty,
+            bare: local
+                .filter(|(_, _, variable)| *variable)
+                .map(|(level, _, _)| level),
+            erased,
+        });
+    }
+    let depth = ctx.depth().0;
+    let mut binders: Vec<Binder> = Vec::with_capacity(fields.len());
+    let mut entries = Vec::with_capacity(fields.len());
+    for (place, field) in fields.iter().enumerate() {
+        let ty = ctx.quote(&field.ty)?;
+        let before = &fields[..place];
+        // A later type that mentions a value one field before it holds as an
+        // expression may mean either, so it is written out.
+        for other in before.iter().filter(|other| other.bare.is_none()) {
+            if mentions_value(ctx, ty, other.shown) {
+                return Err(written_out(ctx, loc, &fields, other.name, None));
+            }
+        }
+        let inner = u32::try_from(place).unwrap_or(u32::MAX);
+        let mut twice = None;
+        let mut map = |lus_core::ids::Ix(ix): lus_core::ids::Ix| {
+            let level = depth.saturating_sub(1).saturating_sub(ix);
+            let holders: Vec<usize> = before
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| other.bare.is_some_and(|bare| bare.0 == level))
+                .map(|(at, _)| at)
+                .collect();
+            match holders.as_slice() {
+                [one] => Ok(lus_core::ids::Ix(
+                    inner - 1 - u32::try_from(*one).unwrap_or(u32::MAX),
+                )),
+                [] => ix
+                    .checked_add(inner)
+                    .map(lus_core::ids::Ix)
+                    .ok_or(lus_core::error::CoreError::TooDeep),
+                [first, second, ..] => {
+                    twice.get_or_insert((*first, *second));
+                    ix.checked_add(inner)
+                        .map(lus_core::ids::Ix)
+                        .ok_or(lus_core::error::CoreError::TooDeep)
+                }
+            }
+        };
+        let renamed =
+            lus_core::weaken::rename(ctx.cx_mut(), ty, lus_core::ids::Lvl(depth), &mut map)?;
+        if let Some((first, second)) = twice {
+            let shared = fields
+                .get(first)
+                .zip(fields.get(second))
+                .map(|(one, other)| (one.name, other.name));
+            return Err(written_out(ctx, loc, &fields, field.name, shared));
+        }
+        let mark = if field.erased {
+            lus_core::term::Written::Ghost
+        } else {
+            lus_core::term::Written::None
+        };
+        let class = match field.erased {
+            true => Class4::Zero,
+            false => roles::class_here(ctx, &field.ty)?,
+        };
+        let name = ctx.name(field.name.sym);
+        binders.push(Binder::new(name, renamed, mark, false));
+        entries.push(Entry {
+            class,
+            default_at: None,
+            ty: field.ty.clone(),
+        });
+    }
+    let callee = Callee::of_class(
+        entries
+            .iter()
+            .fold(Class4::Zero, |found, entry| found.join(entry.class)),
+    );
+    let found = roles::findable(ctx, &binders, &[]);
+    roles::assign(ctx, callee, &mut binders, &entries, &found)?;
+    if let [only] = binders.as_mut_slice()
+        && only.role == Role::Positional
+    {
+        only.role = Role::Named;
+    }
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
+    let ty_term = ctx.add(Term::TupleTy(telescope, None), origin);
+    let ty = ctx.eval(ty_term)?;
+    let terms: Vec<TermId> = fields.iter().map(|field| field.term).collect();
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    Ok((ctx.add(Term::Tuple(ty_term, range), origin), ty))
+}
+
+/// Whether the local at `level` is a state of a `loop` around: one of the
+/// variables its name starts a turn from.
+fn is_loop_state(ctx: &Ctx, level: lus_core::ids::Lvl) -> bool {
+    ctx.locals().iter().any(|local| match &local.kind {
+        crate::ctx::LocalKind::SelfLoop(data) => data
+            .entry
+            .iter()
+            .any(|value| matches!(value, Value::Rigid(Head::Var(at), _) if *at == level)),
+        _ => false,
+    })
+}
+
+/// Whether the type `ty` holds, as one of its parts, what the term `value`
+/// is: the two are compared as an error writes them.
+fn mentions_value(ctx: &mut Ctx, ty: TermId, value: TermId) -> bool {
+    let names = ctx.names();
+    let wanted = ctx.print(value, &names);
+    let mut todo = vec![ty];
+    while let Some(term) = todo.pop() {
+        if ctx.print(term, &names) == wanted {
+            return true;
+        }
+        let Some(node) = ctx.cx().store().term(term) else {
+            continue;
+        };
+        if let Ok(children) =
+            lus_core::children::children(ctx.cx().store(), ctx.cx().signature(), node)
+        {
+            // A part under a binder of its own is printed in another scope.
+            todo.extend(
+                children
+                    .into_iter()
+                    .filter(|child| child.binders == 0)
+                    .map(|child| child.term),
+            );
+        }
+    }
+    false
+}
+
+/// LUS2002 for a tuple whose type is not one the fields give: the tuple type
+/// they would make, each field at the type of its value, to write in front.
+fn written_out(
+    ctx: &mut Ctx,
+    loc: lus_diag::span::Loc,
+    fields: &[Synthesized],
+    field: Ident,
+    shared: Option<(Ident, Ident)>,
+) -> ElabError {
+    let names = ctx.names();
+    let mut parts = Vec::with_capacity(fields.len());
+    for other in fields {
+        let ty = ctx.show(&other.ty, &names);
+        let mark = if other.erased { "0 " } else { "" };
+        parts.push(format!("{}: {mark}{ty}", ctx.text(other.name.sym)));
+    }
+    let annotation = format!("({})", parts.join(", "));
+    let what = ctx.text(field.sym);
+    let reason = match shared {
+        Some((one, other)) => format!(
+            "the tuple's fields give no type: `{}` and `{}` hold the same value, which the type of `{what}` names",
+            ctx.text(one.sym),
+            ctx.text(other.sym),
+        ),
+        None => format!(
+            "the tuple's fields give no type: `{what}` holds an expression that a later field's type names"
+        ),
+    };
+    let fix = format!(
+        "write the type where the tuple is bound, `{annotation}`, with a field's name in a later field's type where that type depends on it"
+    );
+    ElabError::of(
+        Diagnostic::new(codes::CANNOT_INFER, loc, reason.clone())
+            .with_data("reason", Data::str(reason))
+            .with_data("fix", Data::str(fix)),
+    )
 }
 
 /// The name of a tuple value written `(name)`: one entry, bare, that is a

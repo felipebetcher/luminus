@@ -858,12 +858,15 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         )),
         // `(name)` with no tuple type around it would be a grouping, and a
         // block groups (`lang.md` 2.1).
+        // A tuple with no type to take makes its own from its fields
+        // (`lang.md` 2.13).
         Expr::Tuple(elems) => match tuple::one_bare_name(ctx, &ctx.args(elems)) {
             Some(name) => Err(tuple::grouping(ctx, expr, name)),
-            None => Err(ElabError::cannot_infer(
-                ctx.expr_loc(expr),
-                "a tuple takes its type from where it is used",
-            )),
+            None => {
+                let origin = ctx.origin_of_expr(expr);
+                let written = ctx.args(elems);
+                tuple::synthesize(ctx, expr, &written, origin)
+            }
         },
         // Operators and loops are handled by their dedicated modules.
         Expr::Binary { .. } => operator::binary(ctx, expr, None),

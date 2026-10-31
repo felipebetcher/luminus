@@ -20,7 +20,7 @@ proof that every step of the two tasks that hold its ends runs on `home`.
   task's life, erased, beside its frame.
 - It holds on every driver: `evented`, `ring` and `inline` run on one
   thread, and `workers` moves a child once, when its thread starts, and
-  never again (defect 60).
+  never again (defect 62).
 - The compiler: `machine.rs` gives a step `thread#`, `root#` and `mail#`
   (since #603's mail contract). It needs a `home#` binder that, unlike
   `thread#`, a state may keep, since it is the same at every step.

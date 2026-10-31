@@ -335,6 +335,14 @@ table! {
     /// taken changed too, that change comes out of the mend.
     PreludeMendUpdateAfter: "prelude" "mend_update_after" Global;
     ///
+    /// `mend_same` of the prelude: the pieces around a cell, with that cell
+    /// two equal contents, are equal.
+    PreludeMendSame: "prelude" "mend_same" Global;
+    ///
+    /// `updated_alike` of the prelude: two equal lists written at one index
+    /// are equal.
+    PreludeUpdatedAlike: "prelude" "updated_alike" Global;
+    ///
     /// `array_eq` of the prelude: an equation between two lists is one
     /// between the arrays they are.
     PreludeArrayEq: "prelude" "array_eq" Global;
@@ -1167,6 +1175,11 @@ table! {
     /// `Future` of `driver.lus`, what a call of an async function gives: an
     /// `await` on a value of it runs the machine it names (`lang.md` 2.5).
     DriverFuture: "driver" "Future" Type;
+    ///
+    /// `Op` of `driver.lus`, the operation of a request: an `await` on a
+    /// request whose operation it cannot see switches on its constructors
+    /// (`lang.md` 2.5).
+    DriverOp: "driver" "Op" Type;
 }
 
 impl Known {

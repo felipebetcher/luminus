@@ -1,0 +1,11 @@
+// A field of a variant is the field of the constructor the access in scope
+// states. Outside a `match` on the address nothing states one (lang.md
+// 2.10).
+
+(Ref, Access) = std.memory;
+
+State = type { Idle, Counting(count: u64) };
+
+peek = function (at: Ref(State), old: 0 State, access: Access(at, old, part = _)) -> (count: u64, access) {
+    (count = at.count)   //~ ERROR LUS2011
+};

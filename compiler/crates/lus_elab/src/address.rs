@@ -10,7 +10,7 @@
 //! equation too. Any other address that is not written as a step is a root.
 
 use lus_core::error::CoreError;
-use lus_core::ids::GlobalId;
+use lus_core::ids::{CtorId, GlobalId};
 use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::value::{FormValue, Head, Value};
@@ -21,8 +21,13 @@ use crate::error::{Elab, ElabError};
 /// One step of an address: what it is a step of, and how.
 #[derive(Clone)]
 pub(crate) enum Step {
-    /// The field of that number of the record at `base`.
-    Field { base: Value, field: u32 },
+    /// The field of that number of the record at `base`, or of the
+    /// constructor `arm` of the variant there (`lang.md` 2.10).
+    Field {
+        base: Value,
+        field: u32,
+        arm: Option<CtorId>,
+    },
     /// `at_offset(base, from, count = count)`, a range of the array at
     /// `base`.
     Range {
@@ -67,12 +72,24 @@ pub(crate) fn written_step(ctx: &mut Ctx, at: &Value) -> Elab<Option<Step>> {
     let at = written(ctx, at)?;
     if let Value::Rigid(Head::Form(form), spine) = &at
         && spine.is_empty()
-        && let FormValue::Field(base, field, _) = &**form
     {
-        return Ok(Some(Step::Field {
-            base: base.clone(),
-            field: *field,
-        }));
+        match &**form {
+            FormValue::Field(base, field, _) => {
+                return Ok(Some(Step::Field {
+                    base: base.clone(),
+                    field: *field,
+                    arm: None,
+                }));
+            }
+            FormValue::Arm(base, ctor, field) => {
+                return Ok(Some(Step::Field {
+                    base: base.clone(),
+                    field: *field,
+                    arm: Some(*ctor),
+                }));
+            }
+            _ => {}
+        }
     }
     let builtins = *ctx.cx().signature().builtins();
     let Some((id, args)) = call_of(ctx, &at)? else {
@@ -189,8 +206,9 @@ pub(crate) fn path(ctx: &mut Ctx, at: &Value) -> Elab<(Value, Vec<Step>)> {
 /// A part of a path from its root: a field, the bytes of a cell, or a run
 /// of ranges and cells inside one array.
 pub(crate) enum Part {
-    /// The field of that number of a record.
-    Field(u32),
+    /// The field of that number of a record, or of a constructor of a
+    /// variant.
+    Field(u32, Option<CtorId>),
     /// The bytes of a cell.
     Bytes,
     /// Ranges and cells of one array, outermost first. A cell ends a run:
@@ -209,11 +227,11 @@ pub(crate) fn parts(steps: Vec<Step>) -> Vec<Part> {
                 run.push(step);
                 parts.push(Part::Run(std::mem::take(&mut run)));
             }
-            Step::Field { field, .. } => {
+            Step::Field { field, arm, .. } => {
                 if !run.is_empty() {
                     parts.push(Part::Run(std::mem::take(&mut run)));
                 }
-                parts.push(Part::Field(field));
+                parts.push(Part::Field(field, arm));
             }
             Step::Bytes { .. } => {
                 if !run.is_empty() {
@@ -292,7 +310,14 @@ pub(crate) fn below_by_a_step(ctx: &mut Ctx, asked: &Value, held: &Value) -> Ela
 /// Whether two steps are one step, as written, of one base.
 fn same_step(ctx: &mut Ctx, one: &Step, other: &Step) -> Elab<bool> {
     Ok(match (one, other) {
-        (Step::Field { field, .. }, Step::Field { field: other, .. }) => field == other,
+        (
+            Step::Field { field, arm, .. },
+            Step::Field {
+                field: other,
+                arm: same,
+                ..
+            },
+        ) => field == other && arm == same,
         (Step::Cell { index, .. }, Step::Cell { index: other, .. }) => {
             crate::call::converts_as_is(ctx, index, other)?
         }

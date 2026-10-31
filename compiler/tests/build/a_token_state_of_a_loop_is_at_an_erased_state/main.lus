@@ -1,8 +1,8 @@
 // A loop with a token state whose type names another state, a `Nat` that
-// counts the turns and has no bytes. Where the step resumes, the loop is
-// written again, and that state is one of its states there, not a proof the
-// first turn is handed: the token's type is at it (lang.md 2.5, 2.14). Each
-// turn yields, then moves the token one count up.
+// counts the turns and has no bytes. Where the step resumes, the part after
+// the `await` goes on with the turn and calls the loop's part with the next
+// states, that one among them: the token's type is at it (lang.md 2.5,
+// 2.14). Each turn yields, then moves the token one count up.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (TaskCell) = std.driver;

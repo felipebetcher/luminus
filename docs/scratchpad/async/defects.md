@@ -503,7 +503,13 @@ main = function () -> u8 { 0 };
 
 ## 24. A member's arguments that hold a token do not survive the spawn's `await`
 
-Open. Not the cause of 8: there the fact was dropped; here the state keeps a copy of the descriptor and the `Open` in the arguments names the binder, as in 15. Not reached by this round's programs, which spawn their long-lived tasks one by one, not in a group.
+Fixed before this was looked at again, with
+`a_group_handler_takes_the_open_of_its_connection_on_evented`: the echo
+server in two seats, with its handler taking `file` and `open: Open(file,
+.NonBlocking)` as two arguments in place of a `Socket`, checks at
+`feat/channel` (fe783ecd) and builds and runs; so do a member whose token is
+typed by a record value a call gave, and by the result of an awaited child.
+Which earlier fix closed it was not looked for. Was open. Not the cause of 8: there the fact was dropped; here the state keeps a copy of the descriptor and the `Open` in the arguments names the binder, as in 15. Not reached by this round's programs, which spawn their long-lived tasks one by one, not in a group.
 
 A server loop accepts a connection `(file = c, open = co)` and places `handle(file = c, open = co)` in a group. After `member_spawn(...).await`, `placed` gives `Group(gc, reseat(seated, nat(s), .Some(value = args)))`, and the loop's next state is refused (LUS2001): `expected Open(file, NonBlocking), found Open(f#11, NonBlocking)`. The state keeps a copy of `c` (`f#11`), and the `Open` in the arguments still names the binder. This looks like 15 above. Until it is fixed, a group cannot serve connections whose handler holds the connection's `Open`.
 
@@ -1663,7 +1669,24 @@ which one it blocks and what the benchmark does instead.
 
 ## 45. A task that is spawned and opens a group is too deep
 
-Open. 42 reduced: a root spawns, with `driver.spawn`, a task that opens a
+Fixed (`4f405e22`), with `build/a_spawned_task_that_opens_a_group` and
+`holes/ok/a_depth_of_a_type_that_names_one_type_many_times`. The walk of
+lang.md 3.6 (`lus_core::walk`, `lus_kernel::formation`), which `NoMask`
+and `depth` holes run, read a `type` again at every mention: the type of
+the root's cell holds the spawned task's frame, which holds the group's
+cell, its seats and the leaf's cell, each naming the same types at the
+same parameters many times, and read as a tree it passed the 10,000
+formers of the limit. A `type` read to its end at parameters that name no
+binder the walk opened now adds nothing where it is met again, in the
+checker and in the kernel (lang.md 3.6). The program below then met 47's
+LUS5003, fixed on `fix/async-ends`; with both it checks, builds and
+runs, at 2.5 million unfoldings and 271 MB peak for `lus check`.
+`skynet_*.lus` is a tree of spawned tasks: the root places the nodes in a
+group of ten seats, each node its leaves in a group of its own. A full
+tree of six levels would have every task alive at once on `evented` and
+`ring`, past their 256 seats (51).
+
+Was open. 42 reduced: a root spawns, with `driver.spawn`, a task that opens a
 group of one seat, places one member that does nothing, and drains the
 group. LUS9002 at the root, on `inline`. The same task run as the root of
 `block_on` checks (`bench/async/skynet_*.lus`, `many_*.lus`).
@@ -1924,7 +1947,28 @@ reaches, one compare and one subtraction a request.
 
 ## 48. A child whose result is typed by its arguments, awaited in a loop, keeps them unread
 
-Open, the form of 15 in a loop. `io.read_exact` awaited at each turn of a
+Fixed (`ac41630e`), with `build/a_loop_echoes_through_read_exact_and_write_all`.
+The state kept no equation for a child's arguments that named a state of
+a loop around the `await`; it now keeps them as any other value, since
+the loop written again where the step resumes starts each state from its
+field (lang.md 4.11). A token state the turn handed to the child is not in
+scope where the child waits again in that turn: the state written there
+names the field the resumed state held it in. The program below and the
+one with `write_all` after the read check.
+
+Left: the echo handlers of `bench/async/` still await `.Read` and
+`.Write` requests. Written over `io.read_exact` and `io.write_all`, the
+handler's `handle#step` spends 23 million evaluated calls, past the 10
+million of a definition (LUS9002). Measured: one child awaited in a loop,
+1.9 million (`pulls#step` below); two children in sequence, 1.9 million;
+two children in a loop, 9.06 million, just under the limit; the handler,
+which also carries its `Alloc` and a count, 23 million. A sampling profile
+spreads it over the elaboration of the step: the loop is written again at
+each of the two resumes with the code after it, and the reads of the
+tokens in scope (`tokens::scope::read_under`, `tokens::walk`,
+`roles::class_here`) run at each statement of each copy.
+
+Was open, the form of 15 in a loop. `io.read_exact` awaited at each turn of a
 loop: its `after` is `Array(u8, nat(ra#0.size))`, where `ra#0` is the
 child's arguments the state kept, and does not meet the loop's
 `Array(u8, 32)` (LUS2001). Written with `write_all` after it, as an echo
@@ -1967,7 +2011,18 @@ main = function () -> u8 { 0 };
 
 ## 49. A bound the checker finds for a request, or a hole bound to a name, is "a value with no name"
 
-Open. A `.Write` request whose `within`, that the count is at most the
+Fixed in the message (`19f1bc72`), with
+`check/fail/a_request_that_names_a_fact_a_pattern_left_out`. The checker
+finds `within`; what it reads is the proof of `count < 33`, which the
+pattern `.Yes = count < 33` left out, a local with no name, and the state
+keeps what a request names by its name. With the proof named,
+`.Yes(proof = below) = count < 33`, `within` left out checks. LUS2044 now
+names the fact and the pattern that left it out, with that fix, so
+LUS2020's "leave it out" holds. `fits: Le(...) = _;` is no fix: the
+binding reads through to the same fact. Left: the checker naming the
+fact itself (rationale.md 2.5 says why it does not yet).
+
+Was open. A `.Write` request whose `within`, that the count is at most the
 buffer, is left for the checker to find from `count < 33`: LUS2044, "this
 request names a value with no name, which the state keeps a copy of", at
 its `await`. `fits: Le(nat(count), 32) = _;` and `within = fits` give the
@@ -2043,7 +2098,18 @@ channel needs a type of its own over an invariant, a library question.
 
 ## 51. Smaller ones, from the benchmarks
 
-- The states of a loop stay in scope after the loop ends: a binding of
+- Fixed in the message (`4ad06313`), with
+  `check/fail/a_name_after_a_loop_that_awaits`. The step writes the code
+  after a loop that holds an `await` at each exit of the loop, where the
+  loop's names are bound. A name bound again there was LUS2032 with the
+  advice to write `mut`; worse, a name outside that a state hides, a
+  parameter `n` beside a state `n`, was read as the state with no error,
+  and the program printed the state's value. Both are now LUS2044, "the
+  code after the loop at line N names `n`, which the loop binds", fix
+  another name in the loop. Left: renaming the loop's names in the step,
+  which needs to know for each bare argument whether it fills the binder
+  of its name (`f(file)`) or a place (`nat(file)`).
+  Was: the states of a loop stay in scope after the loop ends: a binding of
   `left` or `count` after a loop that had a state or a binding of that
   name is LUS2032, "a binding takes a name already in scope".
 - A tuple that leaves a loop from an `else`, `(served, open = o, access =
@@ -2051,11 +2117,37 @@ channel needs a type of its own over an invariant, a library question.
   used"), and beside it one LUS9003, "an id that this store does not
   hold", at a function that is right (as in 44). Declaring the loop's
   type at its binding checks.
+  The LUS9003 is fixed (`f494bb7f`), with
+  `elab/fail/a_definition_after_one_that_failed_before_its_keys_were_checked`:
+  a definition that failed before its keys were checked left them, with
+  unknowns that were gone, to the next one. The LUS2002 is fixed
+  (`d4c13a06`), with `build/a_loop_whose_exits_make_its_type` and
+  `elab/fail/a_tuple_whose_fields_give_no_type`: a tuple with no type to
+  take makes its own from its fields, a later field's type naming a local
+  one earlier field holds bare depending on that field (lang.md 2.13).
+  Left: the exit the checker reads first gives the loop's type, and the
+  checker reads a binding's `else` after the code that follows it; an exit
+  whose fields are typed by what its branch defines, `Array(u8, reply.n)`
+  in the old echo handler, then does not meet the others (LUS2001). The
+  echo handlers no longer meet it: they read and write through
+  `io.read_exact` and `io.write_all` and declare no type, once tuples
+  hold a loop's state and an alias at the class of their type
+  (`1fe6ecaa`, lang.md 2.13). The rule that skips an exit whose type
+  names a value of its own branch is not written.
 - A loop in `main` whose turn calls `block_on` cannot leave by
   `.Error(reason = exit(...))`: a constructor of `Result` with nothing
   to give its type (LUS2025), and `match reason { }` on the `Exited` is
   LUS2042. The loop has to be its own function, whose result type names
   the loop's `Loop(D, inst, thread)`.
+  Not changed, and left for a decision. The loop's value is a `Result`,
+  and its exits are constructors with no type around them (LUS2025, the
+  rule of lang.md 2.6); `Result.Ok(value = (rt, sum))` meets the tuple of
+  the item above. Declaring the type with holes, `Result((rt: Loop(inline,
+  _, _), sum: u64), Exited)`, stops at the state `host: Host(append(ran,
+  _))`: the step of lang.md 2.3 that unifies two calls of `append`
+  argument by argument pairs `ran` with what the driver did first and
+  never goes back (LUS2001, "expected `Nil`, found
+  `driver.open(D = inline)._`").
 - On `workers`, `.JoinNext` sleeps a tick of 1 ms (`driver.tick`) and
   answers, since a thread has no wait with a deadline. A group that waits
   for its members pays it at each wait: skynet on `workers` takes 8.4 s on
@@ -2068,7 +2160,14 @@ channel needs a type of its own over an invariant, a library question.
 
 ## 52. The mend of a record whose fact field is a function of a content is an internal error
 
-Open. A record with a field `late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit)`, written at `len`, gives LUS9003 ("an id that this store does not hold") at the function, not a refusal: the mend cannot build the field as a hole, and should say so. `std/channel.lus` keeps such facts outside its record, in `Holds`.
+Fixed, with `a_mend_that_leaves_a_fact_of_the_record_open`. The mend built
+the record at the new `len` and left `late` an unknown: a proposition
+whose type holds no unknown is answered by a hypothesis in scope (2.3), and
+the one in scope speaks of the old `len`. The content went to the core with
+the unknown in it, and the core types no unknown: LUS9003. The mend now
+reports the field that stays open where the record is checked, LUS2002:
+"the field `late` of `q`, where the record is asked whole: no hypothesis in
+scope is a `function (i: Nat, past: Le(7, i)) -> ...`". Was open. A record with a field `late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit)`, written at `len`, gives LUS9003 ("an id that this store does not hold") at the function, not a refusal: the mend cannot build the field as a hole, and should say so. `std/channel.lus` keeps such facts outside its record, in `Holds`.
 
 ```lus
 (Ref, Access) = std.memory;
@@ -2086,7 +2185,22 @@ main = function () -> u8 { 0 };
 
 ## 53. A lambda that captures a fact about a value of a generic type runs the checker too deep
 
-Open. In a function generic in `T: 1 Type`, a lambda for a field of type
+Fixed, with `a_generic_lambda_captures_that_its_value_is_filled` (holes/ok).
+What a lambda captures is read by 3.8 held at 0. `Filled(item)` is
+`FilledRep(layout(T), rep(item))`, a `match` stuck on the layout whose
+branches call it again on a piece of the layout and on `value.head`: on
+other terms, so the walk read it again on a fresh variable at each level
+until the limit, in the core and in the kernel. The rule of 3.6 is now
+written and extended: a `match` met again on a piece of what it takes apart
+adds nothing, and its other terms may differ where they reduce on neither
+side and no fact in scope answered a part (a fact after that is the limit).
+The program needs `Capturable(T)` for `slots`, as 2.5 says. Two lambdas
+that each capture `filled` check in one function; the test holds both.
+`std/channel.lus` has nothing of the workaround left to drop: since its
+facts are lists it has no lambda over a cell's index, no `Objective(T)` on a
+lambda and no function per fact. Its `Held`, made `Full` by `Solid(T)` at a
+read, stays: `Holds` keeps the messages as a list of values with no
+`Filled` of each, and a read owes `Full` (3.1). Was open. In a function generic in `T: 1 Type`, a lambda for a field of type
 `function (i: Nat, ...) -> ...` that captures `filled: Filled(item)`, or
 calls a lemma whose type names `add(k, add(head, len1))`, gives LUS9002 at
 the function, where the same call outside the lambda checks; two lambdas
@@ -2122,7 +2236,20 @@ main = function () -> u8 { 0 };
 
 ## 55. One more field in `ring`'s `Run` is past the checker's eight states
 
-Open. `ring.lus` with `door: u64` added after `flying` in `Run`, and
+Fixed, with `a_goal_that_names_a_record_whose_twelve_fields_are_held`
+(holes/ok); the same fix is the one for the ninth word of one type in a
+loop's record. The LUS9006 was the 64 moves in front of one statement, not
+the eight builds. A problem names an address by its variables, and
+`t.front.ref` names only `t`: a goal that named `t` read `apart` of every
+two cut fields of one cell type, `n(n - 1)/2` of them, each a move; and a
+pair stated as `(a, b)` was read again as `(b, a)` when the scope turned
+them around. Two fields of one record are apart by their paths, which the
+search reads already, so no fact of them is stated (3.2, 4.6), and a fact
+counts in either order. `ring` with `door` checks; moves of `ring.lus`
+1654 to 113. The check of the library: moves 3518 to 456, goals asked
+14477 to 2203, unfoldings 13.38 M to 10.38 M, peak 400 to 277 MB; the
+stated `apart` in the dumps: evented 8490 to 0, ring 9096 to 0. Was open.
+`ring.lus` with `door: u64` added after `flying` in `Run`, and
 `door = 0` where `block_on` writes the record, gives LUS9006 ("a goal or a
 request taken apart or built more than eight times: the facts of the tokens
 in scope are more than the checker states in front of one statement") at
@@ -2163,7 +2290,14 @@ hold = async function (item: Boxed) -> Option(Boxed) {
 
 ## 57. An error in one function is an internal error in the next
 
-Open. In `bench/async/prodcons_workers.lus`, a `self` of `produce` that
+Fixed, with `a_definition_that_fails_keeps_its_keys_to_itself`. The `const`s
+of a definition and the arguments of its keys are run and checked at its
+end, and the tables of them were not emptied where a definition begins, as
+its class checks are. A definition that failed before its end left them to
+the next one, which checked them at its own end: a key given a variable
+before the error was a LUS2030 at the next function, and in
+`prodcons_workers` a site whose terms were gone was the LUS9003. Both
+tables are emptied where a definition begins. Was open. In `bench/async/prodcons_workers.lus`, a `self` of `produce` that
 leaves out the loop's `spins` gives the LUS2020 it should, then LUS9003
 ("an id that this store does not hold") at `receive`, the async function
 after it, which is correct. The second error is not the program's: the
@@ -2173,7 +2307,11 @@ it, so it takes a function that names the module's types.
 
 ## 58. The LUS9002 of a big loop, not reproduced
 
-Open, and not reproduced. While `ring` got its doorbell, one more variable
+Still not reproduced: one more `u64` state, first among the states and
+named in each of the 18 `self` of `ring`'s `run_loop` and the 15 of
+`evented`'s, checks at `fix/checker-defects`. 55's moves grew with the
+tokens in scope of `run_loop` too, which may be what it was. Closed as not
+reproduced. While `ring` got its doorbell, one more variable
 of `run_loop` gave LUS9002 at the function. At `27fdc4f1`, one more `u64`
 variable threaded through every `self` of the `run_loop` of `ring` and of
 `evented` checks. Kept so that the next time it shows, its program is
@@ -2200,7 +2338,136 @@ g = function (T: 1 Type, x: T, solid: Solid(T)) -> T { x };
 h = function (b: Boxed) -> Boxed { g(x = b) };
 ```
 
-## 60. A task cannot prove it runs on the thread of a `.Local` channel
+## 60. The step of an async function grows with the square of its children
+
+Fixed on `perf/step-linear`; the numbers after the fix close the section.
+Was: measured on the
+generated programs of one async function that awaits k children,
+`io.read_exact` and `io.write_all` in turn on one buffer, in sequence or
+in a loop (`lus check`, the checked profile, Linux x86_64):
+
+| k | statements of `name#step` | `start_machine` in it | calls of the step | instructions of the whole check | peak |
+|--:|--:|--:|--:|--:|--:|
+| 1 in sequence | 36 | 1 | 0.53 M | 77.0 G | 189 MB |
+| 2 in sequence | 75 | 3 | 1.90 M | | 191 MB |
+| 3 in sequence | 126 | 6 | 4.39 M | | 250 MB |
+| 4 in sequence | 189 | 10 | 8.28 M | 118.7 G | 357 MB |
+| 1 in a loop | 57 | 2 | 1.93 M | 83.7 G | 190 MB |
+| 2 in a loop | 146 | 7 | 9.06 M | 118.1 G | 330 MB |
+| 3 in a loop | | | > 10 M, LUS9002 | | 343 MB |
+
+Instructions are callgrind's, of the whole `lus check` with `std`; the step
+is the difference between rows. Two things grow:
+
+- The copies. At each child's `await` the step writes the code after it
+  twice: where the child ends at its first step (the start path) and in the
+  branch that resumes the child after a stop. Each copy holds the next
+  child's start path, so the code after child j is written j times:
+  `start_machine` appears 1, 3, 6, 10 times. In a loop, the loop is
+  written again at each resume, with its whole body, so the copies
+  multiply again.
+- The cost of a statement, 15,000 calls at k = 1 and 44,000 at k = 4. A
+  sampling profile taken while the step alone is checked puts most of it
+  in the move of the child's result out of its slot and in the reads of
+  the tokens in scope (`tokens::scope::read_under`, `roles::class_here`);
+  the statements a move retries waste little (2 M calls, nested, of 574 M
+  at k = 4).
+
+The generated code follows the copies: the runtime IR of the step of
+`a_loop_echoes_through_read_exact_and_write_all` (two children in a loop)
+is 312 instructions, of `a_line_read_and_written_back_by_one_async_function`
+(two in sequence) 190; skynet's `tree#step` 540 and `mid#step` 416. The
+peak of `lus check` of skynet, 304 MB, is 188 MB of `std/driver.lus` and
+82 and 35 MB of those two steps.
+
+The fix that makes it linear: each child's continuation is written once,
+a function the start path and the resume both call in tail position, and
+a loop's turn is a function the loop and each continuation call, with the
+measure handed on (lang.md 2.14 already reads a loop so). The echo
+handlers of `bench/async/` over `io.read_exact` and `io.write_all` wait on
+it: their step spends 23 M calls, past the 10 M of a definition.
+
+The fix (lang.md 2.5, rationale.md 2.5). The code after each `await` is a
+part of the step, `name#afterN`, and each loop that holds an `await` is a
+part, `name#loopN`. The start path and the resume of a stop both call the
+stop's part in tail position; a back edge calls the loop's part, and an
+exit of the loop flows into the code after it. Parts stand latest first,
+so a part calls only parts after it and none is recursive. A part takes
+the `Host` at `append(ran#, done)` over the step's own trace, so its
+result type is the step's and the call is a jump. Each piece of the body
+is written once: in the step, in the part after the `await` before it, or
+in the loop's part.
+
+After, with the same programs and the same counts (calls are the sum of
+the step and its parts; `rir` counts the instructions of the step and its
+parts in `lus dump rir`, the lines in a block):
+
+| program | calls before | calls after | peak before | peak after | callgrind before | callgrind after |
+|--|--:|--:|--:|--:|--:|--:|
+| 1 in sequence | 0.53 M | 0.53 M | 184 MB | 185 MB | 76.9 G | CG_seq1 |
+| 2 in sequence | 1.90 M | 1.18 M | 184 MB | 185 MB | | |
+| 3 in sequence | 4.40 M | 1.77 M | 245 MB | 183 MB | | |
+| 4 in sequence | 8.31 M | 2.41 M | 352 MB | 184 MB | 119.1 G | CG_seq4 |
+| 1 in a loop | 1.93 M | 0.94 M | 185 MB | 185 MB | 83.8 G | CG_loop1 |
+| 2 in a loop | 9.07 M | 3.15 M | 325 MB | 186 MB | 118.8 G | CG_loop2 |
+| 3 in a loop | > 10 M, LUS9002 | 5.75 M | 338 MB | 188 MB | | |
+
+The parts of `std/io.lus` the programs check: `write_all` 1.74 M to
+0.45 M, `read_exact` 1.95 M to 0.43 M, `read_line` 2.49 M to 0.52 M.
+
+| bench program | step before | after | rir before | rir after | peak before | after |
+|--|--:|--:|--:|--:|--:|--:|
+| echo, `serve` | 2.09 M | 0.57 M | 442 | 152 | | |
+| echo, `handle` over `read_exact`, `write_all` | 23 M, LUS9002 | 3.35 M | | 187 | | |
+| echo on evented, whole check | | | | | 282 MB | 275 MB |
+| echo on workers, whole check | | | | | 232 MB | 185 MB |
+| skynet, `tree` | 3.33 M | 0.87 M | 432 | 182 | | |
+| skynet, `mid` | 2.81 M | 0.71 M | 338 | 151 | | |
+| skynet on evented, whole check | | | | | 343 MB | 271 MB |
+| skynet on inline, whole check | | | | | 298 MB | 183 MB |
+
+Callgrind of `lus check` of `echo_evented.lus`: CG_echo before (the
+handler over requests, with its type declared), CG_echo_after after (over
+`read_exact` and `write_all`). Of `skynet_evented.lus`: CG_sky_after.
+`a_loop_echoes_through_read_exact_and_write_all`: rir 269 to 143.
+`a_line_read_and_written_back_by_one_async_function`: 159 to 116. Over
+the 77 build programs whose IR changed, the steps and their parts went
+from 33,277 instructions to 22,061; a step with one `await` gains the
+call of its part, 10 to 40 instructions.
+
+Left:
+
+- The loop's part still grows faster than its children: 0.74 M, 2.29 M,
+  4.26 M for 1, 2, 3 children a turn. Each goal of decided arithmetic
+  reads every hypothesis in scope (lang.md 3.1), and a turn holds the
+  facts of each child before it: hypotheses read per goal go 46, 136,
+  239. That is the cost of a statement, not copies; an index of the
+  hypotheses by the terms they name would make it flat.
+- A stop's part is called once when only the resume reaches it (a
+  request's `await`): the part could be written in the resume, and the
+  step would save the call and its arguments.
+- A `match` whose branches each await still writes the code after the
+  `match` in each branch that goes on.
+
+## 61. Two masks whose low bits agree hang the build
+
+Fixed, with `two_masks_that_agree_on_their_low_bits`. Found on `ring`, whose
+lowering never ended where `grouped_of` took `t.grouped & 4294967295`. The
+type of `x & m` names `bitwise(.And, bits(W64), pattern(x), pattern(m))`,
+and `bitwise` unfolds to `add(bit(..), add(rest, rest))` at each bit. Two
+such types whose masks agree on their low `k` bits compared the two `rest`
+twice at each of those bits, once by the arguments of `add` and once in what
+`add` unfolds to: `2^k` comparisons. The backend's keys of types compare
+every type it lays out against the keys before it, so `& 4294967295` beside
+`& 2147483647` never ended; 16 bits took 16 s. The checker hung on a
+mismatch of two such types, and the kernel refused a hole that read both
+facts with LUS9002. Conversion in the core now keeps, for one run, the
+pairs of shared calls it found different, while no solution changes; the
+kernel keeps what it found of each pair of calls, for one outermost `conv`,
+an `Equal` only where it found no equality of levels. The check of the
+library: unfoldings 13,382,054 to 13,382,052, peak 400 to 403 MB.
+
+## 62. A task cannot prove it runs on the thread of a `.Local` channel
 
 Open; the channel local to one thread waits on it. A step gets a new
 `thread#` binder at each resume, and a state keeps no thread (the binders

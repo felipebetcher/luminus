@@ -1,0 +1,49 @@
+// A loop with no expected type takes its type from the tuple of an exit
+// (lang.md 2.13): in `plain` no field's type names another; in `dependent`
+// the type of `access` names the local `after` holds, so the loop's type is
+// `(count: u64, after: 0 Array(u8, 4), access: Access(room, after))`.
+
+(Host, Exited, puts) = std.effects;
+(Ref, Access) = std.memory;
+
+// Gives back the content it is given, and the access to it.
+touch = function (room: Ref(Array(u8, 4)), c: 0 Array(u8, 4), access: Access(room, c)) -> (now: 0 Array(u8, 4), access: Access(room, now)) {
+    (now = c, access = access)
+};
+
+// The tuple of each exit makes the loop's type: `access` names `after`.
+dependent = function (room: Ref(Array(u8, 4)), first: 0 Array(u8, 4), access: Access(room, first), n: u64)
+    -> (count: u64, after: 0 Array(u8, 4), access: Access(room, after)) {
+    (count = c, after = last, access = back) = loop (i: u64 = 0, content: 0 Array(u8, 4) = first, whole: Access(room, content) = access) {
+        .Yes = i < n else { .No { (count = i, after = content, access = whole) } };
+        (now = now, access = a) = touch(room, c = content, access = whole);
+        .Yes = i < 100 else { .No { (count = i, after = now, access = a) } };
+        self(i = i + 1, content = now, whole = a)
+    };
+    (count = c, after = last, access = back)
+};
+
+// No field's type names another.
+plain = function (n: u64) -> u64 {
+    (served = s, left = l) = loop (served: u64 = 0, left: u64 = n) {
+        .Yes = served < 3 else { .No { (served, left) } };
+        .Yes = 0 < left else { .No { (served, left) } };
+        self(served = served + 1, left = left - 1)
+    };
+    add_wrap(a = s, b = l).sum
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    cells: Array(u8, 4) = [1, 2, 3, 4];
+    first: 0 Array(u8, 4) = [1, 2, 3, 4];
+    (count = c) = dependent(room = cells.ref, n = 5, first = first);
+    match c == 5 {
+        .Yes { puts(text = "the dependent loop turned five times"); }
+        .No { puts(text = "the dependent loop turned another count"); }
+    };
+    match plain(n = add_wrap(a = c, b = 5).sum) == 10 {
+        .Yes { puts(text = "the plain loop gave 10"); }
+        .No { puts(text = "the plain loop gave another number"); }
+    };
+    .Ok(value = { })
+};

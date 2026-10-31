@@ -21,6 +21,12 @@
 //! - a declared type at its arguments, a variable and a stuck term are the
 //!   leaves, which the judgment answers by name.
 //!
+//! **A type read twice.** A `type` read to its end at parameters that name
+//! no variable the walk opened adds nothing where it is met again at the
+//! same parameters (`lang.md` 3.6): the type of a task's cell names the
+//! same `type`s many times, and read as a tree it grows with each level of
+//! nesting.
+//!
 //! **A type that holds itself.** A `type` met again inside its own walk is
 //! `Self` only at the same former and the same parameters, compared by
 //! conversion: all of them, or those that make a size (3.3). At `Self` it
@@ -226,6 +232,14 @@ pub(crate) struct Walk<'a, R> {
     matches: Vec<(Value, Lvl)>,
     /// How many applications of `type`s were read so far.
     read: u32,
+    /// How many parts a fact in scope answered.
+    answered: u32,
+    /// Whether a `match` was taken as `Self` on a piece where other terms
+    /// it closes over differ too ([`Walk::on_a_piece`]).
+    assumed: bool,
+    /// The `type`s read to their end, each at parameters that name no
+    /// variable the walk opened: met again, each adds nothing.
+    read_through: Vec<(TypeConId, Vec<Value>)>,
 }
 
 impl<'a, R: Rules> Walk<'a, R> {
@@ -257,6 +271,9 @@ impl<'a, R: Rules> Walk<'a, R> {
             formers: Vec::new(),
             matches: Vec::new(),
             read: 0,
+            answered: 0,
+            assumed: false,
+            read_through: Vec::new(),
         }
     }
 
@@ -466,6 +483,12 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
         let next = rec.saturating_add(1);
         if R::fact(self, &ty, next)? {
+            // A fact reads the terms of a part, which the induction past
+            // terms that differ takes to be read by nothing.
+            if self.assumed {
+                return Err(CoreError::TooDeep);
+            }
+            self.answered = self.answered.saturating_add(1);
             return Ok(R::neutral());
         }
         let forced = force_at(self.cx, ty, rec)?;
@@ -597,6 +620,14 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// it adds nothing, as a `type` met again at the same parameters does
     /// (`lang.md` 3.6).
     ///
+    /// Another term it closes over may differ too, where it reduces on
+    /// neither side and no fact in scope has answered a part in this walk:
+    /// `FilledRep` calls itself on a piece of the layout and on `value.head`.
+    /// Read on terms that do not reduce, and with no fact to compare them
+    /// with, the branches read the same whichever those terms are, so the
+    /// induction holds for every such term. A fact that answers after that
+    /// stops the walk ([`Walk::judge`]).
+    ///
     /// # Cost
     ///
     /// One conversion per term the `match` closes over, and one more where
@@ -637,6 +668,7 @@ impl<'a, R: Rules> Walk<'a, R> {
             return Ok(false);
         }
         let outer = Value::var(outer);
+        let mut relaxed = false;
         for at in 0..before.len() {
             let level = Lvl(at);
             let (Some(one), Some(other)) = (
@@ -651,11 +683,25 @@ impl<'a, R: Rules> Walk<'a, R> {
             // Where the two differ, `held` has the whole and `whole` a
             // variable bound inside the walk of `held`.
             let inside = matches!(&other, Value::Rigid(Head::Var(lvl), spine) if spine.is_empty() && lvl.0 >= opened.0);
-            if !inside || !self.same(&one, &outer, rec)? {
+            if inside && self.same(&one, &outer, rec)? {
+                continue;
+            }
+            if self.answered > 0 || !self.stuck(&one, rec)? || !self.stuck(&other, rec)? {
                 return Ok(false);
             }
+            relaxed = true;
+        }
+        if relaxed {
+            self.assumed = true;
         }
         Ok(true)
+    }
+
+    /// True when `value` does not reduce: a variable, or a declared value,
+    /// with what waits on it.
+    fn stuck(&mut self, value: &Value, rec: u32) -> Result<bool, CoreError> {
+        let forced = force_at_with(self.cx, value.clone(), rec, Unfolding::All)?;
+        Ok(matches!(forced, Value::Rigid(..)))
     }
 
     /// A tuple type: its fields.
@@ -693,6 +739,10 @@ impl<'a, R: Rules> Walk<'a, R> {
             return R::leaf(self, whole, rec);
         };
         let given = given.to_vec();
+        let closed = self.closed(&given);
+        if closed && self.was_read(id, &given, rec)? {
+            return Ok(R::neutral());
+        }
         let forced = match self.is_self(id, &given, rec)? {
             Again::Yes => return Ok(R::neutral()),
             Again::No(forced) => forced,
@@ -723,7 +773,55 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
         let answer = R::formed(self, id, &given, rec)?;
         self.formers.pop();
+        if closed && R::goes_on(self, &answer) {
+            self.read_through.push((id, given));
+        }
         Ok(answer)
+    }
+
+    /// Whether every one of `given` names no variable the walk opened: each
+    /// quotes in the scope of the walk's caller, where such a variable has
+    /// no index.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::quote::quote`] of each parameter, folded: linear in its
+    /// size. The store shares the nodes, so a parameter quoted again adds
+    /// none.
+    fn closed(&mut self, given: &[Value]) -> bool {
+        let depth = Lvl(self.outer.depth());
+        given.iter().all(|value| {
+            crate::quote::quote(self.cx, depth, value, crate::quote::QuoteMode::Folded).is_ok()
+        })
+    }
+
+    /// Whether the former `id` was read to its end at the same parameters.
+    ///
+    /// # Cost
+    ///
+    /// One [`Walk::same`] per parameter of each former of `id` read to its
+    /// end, until one differs.
+    fn was_read(&mut self, id: TypeConId, given: &[Value], rec: u32) -> Result<bool, CoreError> {
+        for at in 0..self.read_through.len() {
+            let Some((held, params)) = self.read_through.get(at) else {
+                break;
+            };
+            if *held != id || params.len() != given.len() {
+                continue;
+            }
+            let params = params.clone();
+            let mut same = true;
+            for (one, other) in params.iter().zip(given) {
+                if !self.same(one, other, rec)? {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether a former at these parameters is one the walk is reading:

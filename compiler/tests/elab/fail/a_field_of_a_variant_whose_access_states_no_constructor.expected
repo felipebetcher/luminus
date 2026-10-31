@@ -1,0 +1,8 @@
+error[LUS2011]: a value has no such field: `at` holds a `State`, of several constructors: `match at` to reach a field
+  --> compiler/tests/elab/fail/a_field_of_a_variant_whose_access_states_no_constructor/main.lus:10:17
+   |
+10 |     (count = at.count)   //~ ERROR LUS2011
+   |                 ^^^^^
+   = name: count
+   = type: State
+1 error

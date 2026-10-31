@@ -1,0 +1,12 @@
+// A key is checked closed at the end of the definition that gives it
+// (lang.md 2.15). `g` fails before its end, with its one error (lang.md
+// section 8), so its key is checked nowhere: `h` after it checks its own.
+
+f = function (n: const u64) -> u64 { n };
+
+g = function (x: u64) -> u64 {
+    y = f(n = x + 1);
+    nope    //~ ERROR LUS1004
+};
+
+h = function () -> u64 { 0 };
