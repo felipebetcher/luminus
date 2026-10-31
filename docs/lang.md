@@ -11247,7 +11247,13 @@ since its state would hold the future, which has no layout at a generic
   `waiter` to `sleeper` and looks again (`armed_mask`), each at seq_cst,
   and where that look finds none either it awaits `wait_next(head,
   bound)`, the `.JoinNext` request, which waits until a member may have
-  ended. So no order of the calls misses a member that ended: the program
+  ended. The request lends the driver the group's right to `waiter`
+  (`lend_waiter`, a `WaiterLoan`) and its reply gives it back
+  (`unlend_waiter`): a driver that steps the members on its own thread
+  writes its own key there as it parks the wait (`park_waiter`), where the
+  word still holds `sleeper`, and a member that ends reads it and hands it
+  to the driver in its last step (`Stepped.Ended`), which wakes that task
+  and no other. So no order of the calls misses a member that ended: the program
   may wait before it looks, or after `next` said `.NotYet`. Then
   `next(group)` looks, clears the bit it answers with one `fetch_and` on
   its word, and gives one of four: `.Answered`, with the seat, its cell, the access to its
@@ -11266,12 +11272,15 @@ since its state would hold the future, which has no layout at a generic
   members have parked.
 
 The words that members write, `waiter` and each word of `ended`, are
-sequential cells in one invariant of the group. They are as many as the
-words, a list `.Sequential(cells)` cannot spell, so its kind is `.Atomic`
-(section 4.8). A member holds the address of the group's front in its run
-word, which names no machine, and a half of the group's remaining right,
-the `Stake` and the `Seen` of `waiter` and of each word of `ended`, and
-gives it back through its end. A group
+sequential cells in two invariants of the group. The words of `ended` are
+as many as the words, a list `.Sequential(cells)` cannot spell, so their
+invariant's kind is `.Atomic` (section 4.8). `waiter` is in one of its
+own, `WaiterWord(head, wid)`, one cell of a shape that names no size, so a
+driver generic in the group opens it at a wait. A member holds the address
+of the group's front in its run word, which names no machine, and a half
+of the group's remaining right, the `Stake` of each invariant and the
+`Seen` of `waiter` and of each word of `ended`, and gives it back through
+its end. A group
 keeps no driver's key for a seat: `.Threaded` joins with key `0`. A member's
 machine stands in the type of the group's cell. Its `start` and its `step`
 take tokens, so it stands there whether its step ends or not (section 2.8):
@@ -11502,10 +11511,13 @@ A `.Yield` is answered at once, and its task goes to the back of the ring,
 after every task queued before it. `.Spawn` puts
 the child in a free seat; a `.Join` of a task that has not ended parks the
 joiner, whose key it writes in the end word, keeping the stop bit. A
-`.JoinNext` waits until any task of the loop ends, not only a member of
-that group, and is answered at once where no task is live; the program
-then looks with `next`. An end before it is seen by the look of
-`join_next`, since no task runs between the look and the wait. A stop reads the end word before each request; a
+`.JoinNext` writes its key in the group's `waiter` where that holds
+`sleeper`, and waits until a member of that group ends and hands the key
+back; it is answered at once where the word no longer holds `sleeper`, or
+where no task is live, and the program then looks with `next`. An end
+visits no other seat: only a spawn that waits for a seat is woken by any
+end. An end before the wait is seen by the look of `join_next`, since no
+task runs between the look and the wait. A stop reads the end word before each request; a
 request already parked is woken by `.Cancel`, which sets the bit and wakes
 the task at its key, or by `.CancelAll`, which wakes every stopped task
 parked, and ends `.Cancelled`.

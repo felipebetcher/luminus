@@ -1696,7 +1696,7 @@ Run = type (thread: ThreadId, n: Nat) {
         spares: u64,
         fresh: u64,
         soonest: Instant,
-        grouped: u64,
+        rooming: u64,
         waited: u64,
     ),
 };
@@ -1724,14 +1724,15 @@ InUse = 0 type (count: u64, front: u64, tail: u64, spares: u64, fresh: u64) {
 // seats to visit, `count` of them from `front` to `tail`, each once, each
 // linked to the next by its word of `ring`: the mark of a
 // seat in it has `in_ring`. A mark holds too what the poller reported for the
-// seat since it was parked, `on_group` where it waits for a group, and
-// `on_poller` where it waits on the poller. The deadline of a seat is that of
+// seat since it was parked, `on_group` where it waits for a group,
+// `on_room` where it waits for a seat, and `on_poller` where it waits on
+// the poller. The deadline of a seat is that of
 // the request it waits on, `never` where it waits on none. `spare` is a stack
 // of `spares` freed seats. The watch table holds for each descriptor the task
 // that waits to read it and the one that waits to write it, as `who` says, 0
 // for none. `soonest` is no later than every seat's deadline, so a turn looks
-// at the deadlines only once the clock reaches it, `grouped` counts the marks
-// with `on_group`, and `waited` those with `on_poller` in its low 32 bits and
+// at the deadlines only once the clock reaches it, `rooming` counts the marks
+// with `on_room`, and `waited` those with `on_poller` in its low 32 bits and
 // those with `on_bell` in its high 32. A loop has fewer than 2^32 seats, so
 // neither count leaves its half. `f` is `fresh`, so that a seat proved below
 // it is a seat in use, with no check (lang.md 3.1).
@@ -1757,7 +1758,11 @@ Tasks = type (thread: ThreadId, places: Places(thread), f: u64) {
 // above them are small numbers: a type that names a word's bits names them,
 // and two such types are told apart by their values.
 in_ring: u64 = 16;
+// A seat whose request waits for a group: the member of the group that
+// ends next wakes it by the key it wrote in the group's `waiter`.
 on_group: u64 = 32;
+// A seat whose spawn waits for a seat: every end of a task wakes it.
+on_room: u64 = 1024;
 low_bits: u64 = 15;
 // A seat whose request waits on the poller: the loop asks the poller between
 // two passes over the ring while one waits (`run_loop`).
@@ -1872,7 +1877,7 @@ unqueue = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks:
     .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd, in_use = .InUse(spares_in, front_in, tail_in)) = tasks;
     count = t.count;
     fresh = t.fresh;
-    grouped = t.grouped;
+    rooming = t.rooming;
     waited = t.waited;
     .No(refutation = busy) = count == 0 else {
         .Yes { (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd, in_use = .InUse(spares_in, front_in, tail_in)), next = no_seat, mark = 0) }
@@ -1883,11 +1888,11 @@ unqueue = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks:
     (word = after, table = r1) = link_at(at = t.ring, fresh, i, table = ring);
     (word = mark, table = m1) = cell_in(at = t.marks, fresh, i, table = marks);
     (table = m2) = put_in(at = t.marks, fresh, i, value = 0, table = m1);
-    gone: u64 = match mark & on_group == 0 {
+    gone: u64 = match mark & on_room == 0 {
         .Yes { 0 }
         .No { 1 }
     };
-    (diff = left) = sub_wrap(a = grouped, b = gone);
+    (diff = left) = sub_wrap(a = rooming, b = gone);
     off: u64 = match mark & on_poller == 0 {
         .Yes { 0 }
         .No { 1 }
@@ -1897,7 +1902,7 @@ unqueue = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks:
         .No { bell_one }
     };
     (diff = still) = sub_wrap(a = waited, b = off | unbelled);
-    mut t.front = after; mut t.count = count - 1; mut t.grouped = left; mut t.waited = still;
+    mut t.front = after; mut t.count = count - 1; mut t.rooming = left; mut t.waited = still;
     (tasks = .Tasks(t, ring = r1, marks = m2, untils = untils, spare = spare, watch = watch, seated = sd, in_use = .InUse(spares_in, _, _)), next = i, mark)
 };
 
@@ -2474,11 +2479,28 @@ arm_parked = function (
             memory.forget(at = box.bound.ref);
             (tasks, tried = replied(box, reply = .Yield(result = .Ok(value = .Unit)), kind = .Yield, asked = asked, now = now, bound = bound, laid = laid).tried, until = never, group = yielded)
         }
-        .JoinNext { (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_group) }
+        // The wait writes its key in the group's `waiter`, which the member
+        // that ends next reads (lang.md 4.11). Where a member at `.Apart`
+        // took the word since the program's last look, it waits for nothing.
+        .JoinNext {
+            match box.op.ref {
+                .JoinNext(wg = wg, wid = wid, part = part) {
+                    (parked) = driver.park_waiter(head = box.op.group, key = mine, wg = wg, wid = wid, part = part);
+                    match parked == 1 {
+                        .Yes { (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_group) }
+                        .No {
+                            memory.forget(at = box.op.group.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tasks, tried = replied(box, reply = .JoinNext(result = .Ok(value = .Unit)), kind = .JoinNext, asked = asked, now = now, bound = bound, laid = laid).tried, until = never, group = 0)
+                        }
+                    }
+                }
+            }
+        }
         .Notify { (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_bell) }
         // A spawn that waits for a seat is looked at again at every end of
-        // a task, as a group's wait is.
-        .Spawn { (tasks, tried = .Waiting(now = now, laid = laid), until = never, group = on_group) }
+        // a task.
+        .Spawn { (tasks, tried = .Waiting(now = now, laid = laid), until = never, group = on_room) }
         _ { (tasks, tried = .Waiting(now = now, laid = laid), until = never, group = 0) }
     }
 };
@@ -2487,12 +2509,12 @@ arm_parked = function (
 mark_seat = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks: Tasks(places, f), i: u64, below: Lt(nat(i), nat(f)), bits: u64) -> (tasks: Tasks(places, f)) {
     .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
     fresh = t.fresh;
-    grouped = t.grouped;
+    rooming = t.rooming;
     waited = t.waited;
     (word = mark, table = m1) = cell_in(at = t.marks, fresh, i, table = marks);
     (table = m2) = put_in(at = t.marks, fresh, i, value = mark | bits, table = m1);
-    // A mark that takes `on_group` now is one more that waits for a group.
-    added: u64 = match { mark | bits } & on_group == mark & on_group {
+    // A mark that takes `on_room` now is one more that waits for a seat.
+    added: u64 = match { mark | bits } & on_room == mark & on_room {
         .Yes { 0 }
         .No { 1 }
     };
@@ -2506,15 +2528,15 @@ mark_seat = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, task
         .Yes { 0 }
         .No { bell_one }
     };
-    mut t.grouped = add_wrap(a = grouped, b = added).sum; mut t.waited = add_wrap(a = waited, b = armed | rung).sum;
+    mut t.rooming = add_wrap(a = rooming, b = added).sum; mut t.waited = add_wrap(a = waited, b = armed | rung).sum;
     (tasks = .Tasks(t, ring = ring, marks = m2, untils = untils, spare = spare, watch = watch, seated = sd))
 };
 
-// How many marks have `on_group`.
-grouped_of = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks: Tasks(places, f)) -> (tasks: Tasks(places, f), grouped: u64) {
+// How many marks have `on_room`.
+rooming_of = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks: Tasks(places, f)) -> (tasks: Tasks(places, f), rooming: u64) {
     .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd) = tasks;
-    grouped = t.grouped;
-    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd), grouped)
+    rooming = t.rooming;
+    (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd), rooming)
 };
 
 // The mark of the seat `i`.
@@ -2693,6 +2715,20 @@ settle_asked = function (
     }
 };
 
+// Wakes the task whose key a member read in its group's `waiter` as it
+// ended, where it still waits for a group. A key is `mine` of the task, so
+// a seat's is 3 and more; the root's wakes nothing here, since any end wakes
+// a root that waits for a group (`ends_wake`).
+waiter_woken = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks: Tasks(places, f), key: u64) -> (tasks: Tasks(places, f)) {
+    .Yes = 2 < key else { .No { (tasks) } };
+    i = key - 3;
+    (tasks = looked, seat = inside) = seat_below(tasks, i);
+    .Yes = inside else { .No { (tasks = looked) } };
+    (tasks = marked, mark) = mark_of(tasks = looked, i);
+    .No = mark & on_group == 0 else { .Yes { (tasks = marked) } };
+    queue(tasks = marked, i, bits = 0)
+};
+
 // What a step of the task at seat `i` left, taken in: where it ended, its
 // promise ends and its seat is freed, and `joiner` is the end word's value
 // it found, which names who joins it, 0 for none; where it asks, its request
@@ -2727,10 +2763,11 @@ settle = function (
     Exited,
 ) {
     match stepped {
-        .Ended(task = task) {
+        .Ended(wake, task = task) {
             (old) = driver.finish(word = head.waiter.ref, ender = ender, task = task);
             (tasks = freed) = give_seat(tasks, i);
-            .Ok(value = (tasks = freed, over = 1, joiner = old))
+            (tasks = woke) = waiter_woken(tasks = freed, key = wake);
+            .Ok(value = (tasks = woke, over = 1, joiner = old))
         }
         // A yield is answered here, as `begin` would answer it, where it lies
         // in its mail: the task is queued at the back of the ring with its
@@ -2861,7 +2898,7 @@ resume = function (
         .Waiting(now = now, laid = laid, access = mail) {
             // A group's wait looks again at the next end, and a wait on the
             // poller is still one.
-            group = mark & const { on_group | on_poller | on_bell };
+            group = mark & const { on_group | on_room | on_poller | on_bell };
             .Ok(value = (tasks = placed)) = put_seat(
                 tasks,
                 i,
@@ -2970,8 +3007,11 @@ visit = function (
 
 // What the end of a task wakes: who joins it, from the value it found in
 // its end word, 2 and more below the stop bit, which a stopped task's word
-// keeps (driver.stop_bit); and every task that waits for a group, which
-// looks again (lang.md 4.11). The root's bits come back.
+// keeps (driver.stop_bit); the root where it waits for a group; and every
+// task whose spawn waits for a seat (`on_room`). A task that waits for a
+// group is woken by the member that ends, by the key it read in the group's
+// `waiter` (`waiter_woken`), so an end visits no seat (lang.md 4.11). The
+// root's bits come back.
 ends_wake = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks: Tasks(places, f), over: u64, joiner: u64, root_group: u64) -> (tasks: Tasks(places, f), root_bits: u64) {
     .Yes = over == 1 else { .No { (tasks, root_bits = 0) } };
     (result = low) = xor(a = joiner, b = joiner & driver.stop_bit);
@@ -2981,16 +3021,16 @@ ends_wake = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, task
     };
     (tasks = joined, root_bits = by_join) = wake(tasks, who, bits = 0);
     (tasks = counted, fresh, same = same) = used(tasks = joined);
-    (tasks = looked_up, grouped) = grouped_of(tasks = counted);
+    (tasks = looked_up, rooming) = rooming_of(tasks = counted);
     by_group: u64 = match root_group == 0 {
         .Yes { 0 }
         .No { in_ring }
     };
-    .No = grouped == 0 else { .Yes { (tasks = looked_up, root_bits = by_join | by_group) } };
+    .No = rooming == 0 else { .Yes { (tasks = looked_up, root_bits = by_join | by_group) } };
     loop (i: u64 = 0, tasks: Tasks(places, f) = looked_up) unbounded {
         .Yes = i < fresh else { .No { (tasks, root_bits = by_join | by_group) } };
         (tasks = looked, mark) = mark_of(tasks, i);
-        match mark & on_group == 0 {
+        match mark & on_room == 0 {
             .Yes { self(i = i + 1, tasks = looked) }
             .No {
                 (tasks = woke) = queue(tasks = looked, i, bits = 0);
@@ -4007,7 +4047,7 @@ block_on = function (
         spares = 0,
         fresh = 0,
         soonest = never,
-        grouped = 0,
+        rooming = 0,
         waited = 0,
     );
     places: Places(thread) = .Places(words, n = n);

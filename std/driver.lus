@@ -1123,6 +1123,25 @@ pub Spawning = * type { pub Here, pub Apart };
 // `live` that may have a free seat (`GroupCell`, below).
 pub GroupHead = type { pub GroupHead(waiter: u64, start: u32, count: u32, held: u32, low: u32) };
 
+// `waiter` in an invariant of its own: one sequential cell, of a shape that
+// names no size, so a driver opens it at a wait whatever the group.
+pub WaiterWord = function (head: Ref(GroupHead), wid: Name) -> tracked Type {
+    (x: 0 u64, waiter: SeqCell(head.waiter.ref, wid, x))
+};
+
+pub waiter_level: Nat = 1;
+
+// What a wait for a group lends its driver: a part of the right to
+// `waiter`, so the driver writes its own key there as it parks the wait,
+// and a member that ends reads whom to wake (lang.md 4.11).
+pub WaiterLoan = tracked type (head: Ref(GroupHead), wg: Name, wid: Name, part: Part) {
+    pub WaiterLoan(
+        fact: Invariant(wg, WaiterWord(head, wid), .Atomic, waiter_level),
+        stake: Stake(wg, part),
+        seen: Seen(head.waiter.ref, wid, part),
+    ),
+};
+
 // What `room` gives: a seat is free, so a spawn asked next does not wait;
 // or every seat holds a task.
 pub Space = * type { pub Free, pub Full };
@@ -1211,7 +1230,7 @@ pub CancelOp = type {
 };
 
 pub JoinNextOp = type {
-    pub JoinNext(group: Ref(GroupHead)),
+    pub JoinNext(group: Ref(GroupHead), wg: Name, wid: Name, part: Part, loan: WaiterLoan(group, wg, wid, part)),
 };
 
 pub CancelAllOp = type {
@@ -1366,8 +1385,16 @@ pub CancelReply = type (asked: CancelOp, by: Bound) {
 };
 
 pub JoinNextReply = type (asked: JoinNextOp, by: Bound) {
-    pub JoinNext(group: 0 Ref(GroupHead), bound: 0 Bound, result: Result(Unit, Stopped))
-        : Self(.JoinNext(group), bound),
+    pub JoinNext(
+        group: 0 Ref(GroupHead),
+        wg: Name,
+        wid: Name,
+        part: Part,
+        lent: 0 WaiterLoan(group, wg, wid, part),
+        bound: 0 Bound,
+        result: Result(Unit, Stopped),
+        loan: WaiterLoan(group, wg, wid, part),
+    ): Self(.JoinNext(group, wg = wg, wid = wid, part = part, loan = lent), bound),
 };
 
 pub CancelAllReply = * type (asked: CancelAllOp, by: Bound) {
@@ -1603,7 +1630,9 @@ pub Stepped = type (
     Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
     thread: ThreadId,
 ) {
-    pub Ended(task: Joinable(Done)),
+    // `wake`, where it is not 0, is the key of a task to wake: a member's
+    // group's `waiter` at its end (lang.md 4.11).
+    pub Ended(wake: u64, task: Joinable(Done)),
     pub WaitRead(op: 0 ReadOp, bound: 0 Bound, box: Ref(ReadMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Read(op, bound, box), Parked, thread)),
     pub WaitWrite(op: 0 WriteOp, bound: 0 Bound, box: Ref(WriteMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Write(op, bound, box), Parked, thread)),
     pub WaitAccept(op: 0 AcceptOp, bound: 0 Bound, box: Ref(AcceptMail), access: Access(box, .Init(.Asked(op, bound))), parking: Parking(.Accept(op, bound, box), Parked, thread)),
@@ -1799,8 +1828,8 @@ pub Op = type {
     pub Cancel(Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
     // The wait of a group until a member ends: the look of `join_next` of
     // group.lus found none ended. The group's head is where its members set
-    // their bits and read `waiter`.
-    pub JoinNext(group: Ref(GroupHead)),
+    // their bits and read `waiter`, which the loan lets the driver write.
+    pub JoinNext(group: Ref(GroupHead), wg: Name, wid: Name, part: Part, loan: WaiterLoan(group, wg, wid, part)),
     // The stop of every live member of a group: `live` is the mask of its
     // seats, `seats` the address of seat 0 and `stride` the size of a seat,
     // so a driver finds each member's header by its address, its key.
@@ -1975,7 +2004,7 @@ pub op_of = 0 function (want: 0 Request) -> OpOf(kind_of(want)) {
         .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = stake, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter) { .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = stake, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter) }
         .Join(place, key, Done = Done, head = head, here = here, held = held) { .Join(place, key, Done = Done, head = head, here = here, held = held) }
         .Cancel(place, key, Done = Done, head = head, here = here, held = held) { .Cancel(place, key, Done = Done, head = head, here = here, held = held) }
-        .JoinNext(group) { .JoinNext(group) }
+        .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan) { .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan) }
         .CancelAll(group) { .CancelAll(group) }
         .Room { .Room }
     }
@@ -2100,8 +2129,8 @@ pub ask = function (want: Request, box: Ref(MailOf(kind_of(want))), empty: Acces
             (access = asked) = memory.write(at = box, value = .Asked(op = .Cancel(place, key, Done = Done, head = head, here = here, held = held), bound), access = empty);
             (access = asked)
         }
-        .JoinNext(group) {
-            (access = asked) = memory.write(at = box, value = .Asked(op = .JoinNext(group), bound), access = empty);
+        .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan) {
+            (access = asked) = memory.write(at = box, value = .Asked(op = .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan), bound), access = empty);
             (access = asked)
         }
         .CancelAll(group) {
@@ -3205,12 +3234,12 @@ pub perform = function (
             .Ok(value = (reply = .Cancel(key, held = .Promised(lane = old, waiter = stopping)), stopper = looked))
         }
         .JoinNext {
-            .JoinNext(group) = op;
-            .Go = halted else { .Halt { .Ok(value = (reply = .JoinNext(result = .Error(reason = .Cancelled)), stopper = looked)) } };
+            .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan) = op;
+            .Go = halted else { .Halt { .Ok(value = (reply = .JoinNext(result = .Error(reason = .Cancelled), loan = loan), stopper = looked)) } };
             match spawning {
                 // A member ends inside its spawn here, so there is nothing to
                 // wait for: the group is looked at again.
-                .Here { .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), stopper = looked)) }
+                .Here { .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit), loan = loan), stopper = looked)) }
                 // A member runs on a thread of its own: the driver sleeps on
                 // the group's `waiter` word, which `join_next` of group.lus set
                 // before its last look, until a member's end wakes it, and the
@@ -3219,7 +3248,7 @@ pub perform = function (
                     (host = mine) = take_back(aside = aside);
                     (host = later) = sleep_on_group(word = group.waiter.ref, until = bound.until, host = mine);
                     (aside = again) = put_back(done = spent, host = later);
-                    .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), aside = again, stopper = looked))
+                    .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit), loan = loan), aside = again, stopper = looked))
                 }
             }
         }
@@ -3453,8 +3482,8 @@ pub reply_in = function (kind: const OpKind, op: 0 OpOf(kind), bound: 0 Bound, b
             (access = full)
         }
         .JoinNext {
-            .JoinNext(result) = reply;
-            (access = full) = memory.write(at = box, value = .Replied(reply = .JoinNext(result), op = op, bound = bound), access = empty);
+            .JoinNext(result, loan = loan) = reply;
+            (access = full) = memory.write(at = box, value = .Replied(reply = .JoinNext(result, loan = loan), op = op, bound = bound), access = empty);
             (access = full)
         }
         .CancelAll {
@@ -4212,7 +4241,7 @@ stepped_from = function (
                 level = level_of(F, args),
                 fill = function (name = own) { },
             );
-            .Ok(value = (stepped = .Ended(task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
+            .Ok(value = (stepped = .Ended(wake = 0, task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
         }
         .Wait(kind, box, op = op, bound = bound, access = asked) {
             (access = a, filled = f, result = r, slots = k, asks = told) = left;
@@ -5528,7 +5557,7 @@ pub GroupCell = type (F: Machine, n: Nat) {
 };
 
 // The names of a group's invariant, of each word of `ended` and of `waiter`.
-pub GroupIds = 0 type { GroupIds(g: Name, eids: List(Name), wid: Name) };
+pub GroupIds = 0 type { pub GroupIds(g: Name, eids: List(Name), wg: Name, wid: Name) };
 
 // ---- The parts of the members ----------------------------------------------
 // Each member holds a part of the right to the group's words, half of what
@@ -6078,23 +6107,24 @@ gather_ends = tracked function (k: Nat, base: 0 Ref(Array(u64, k)), eids: List(N
 // the cells, half of what the group kept, and gives it back with its cell.
 
 
-// The content of the invariant: the cells, at any state. They are one for
-// each word of `ended` and `waiter`, a list the kind of an invariant cannot
-// spell, so the kind is `.Atomic` (lang.md 4.8).
-pub GroupWords = function (n: Nat, front: Ref(GroupFront(n)), eids: List(Name), wid: Name) -> tracked Type {
-    (x: 0 u64, waiter: SeqCell(front.head.waiter.ref, wid, x), ended: EndWords(front.ended.ref, eids, w = end_words(n)))
+// The content of the invariant of `ended`: its cells, at any state, one for
+// each word, a list the kind of an invariant cannot spell, so the kind is
+// `.Atomic` (lang.md 4.8). `waiter` is in an invariant of its own
+// (`WaiterWord`), which a driver opens at a wait.
+pub GroupWords = function (n: Nat, front: Ref(GroupFront(n)), eids: List(Name)) -> tracked Type {
+    (ended: EndWords(front.ended.ref, eids, w = end_words(n)))
 };
 
 pub words_level: Nat = 1;
 
 pub WordsFact = function (n: Nat, front: Ref(GroupFront(n)), ids: GroupIds) -> 0 Type {
-    Invariant(ids.g, GroupWords(front, ids.eids, ids.wid), .Atomic, words_level)
+    (ends: Invariant(ids.g, GroupWords(front, ids.eids), .Atomic, words_level), waits: Invariant(ids.wg, WaiterWord(front.head.ref, ids.wid), .Atomic, waiter_level))
 };
 
-// A part of the right to the cells: of the Stake of the invariant and of the
-// Seen of each cell.
+// A part of the right to the cells: of the Stake of each invariant and of
+// the Seen of each cell.
 pub Right = function (n: Nat, front: Ref(GroupFront(n)), ids: GroupIds, part: Part) -> tracked Type {
-    (stake: Stake(ids.g, part), ended: EndSeen(part, front.ended.ref, ids.eids, w = end_words(n)), waiter: Seen(front.head.waiter.ref, ids.wid, part))
+    (stake: Stake(ids.g, part), ended: EndSeen(part, front.ended.ref, ids.eids, w = end_words(n)), wstake: Stake(ids.wg, part), waiter: Seen(front.head.waiter.ref, ids.wid, part))
 };
 
 // The run word of a member's header, as a cell of the address of its group's
@@ -6560,15 +6590,24 @@ pub open_group = function (
     (access = zeros) = fill_words(place = at.front.ended.ref, count = ended_count, access = blank_ended);
     (eids = eids, ends = ends, seens = seens) = share_ends(k = end_words(n), base = at.front.ended.ref, access = zeros);
     (id = wid, cell = waiter, seen = waiting) = atomic.seq_share(at = at.front.head.waiter.ref);
-    (name = g, handle = shared, left = whole) = invariant.create(
-        P = function (name) { GroupWords(at.front.ref, eids, wid) },
+    (name = g, handle = ends_fact, left = whole) = invariant.create(
+        P = function (name) { GroupWords(at.front.ref, eids) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (waiter: SeqCell(at.front.head.waiter.ref, wid, 0), ended: EndWords(at.front.ended.ref, eids, w = end_words(n))),
+        Kept = (ended: EndWords(at.front.ended.ref, eids, w = end_words(n))),
         kind = .Atomic,
         level = words_level,
         fill = function () { },
     );
-    ids: GroupIds = .GroupIds(g, eids, wid);
+    (name = wg, handle = waits_fact, left = wwhole) = invariant.create(
+        P = function (name) { WaiterWord(at.front.head.ref, wid) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (waiter: SeqCell(at.front.head.waiter.ref, wid, 0)),
+        kind = .Atomic,
+        level = waiter_level,
+        fill = function () { },
+    );
+    ids: GroupIds = .GroupIds(g, eids, wg, wid);
+    shared: WordsFact(at.front.ref, ids) = (ends_fact, waits_fact);
     (seats = empty) = free_seats(F, front = at.front.ref, ids = ids, len = n, base = at.seats.ref);
     none = empty_seats(n, A = Member(F.Args));
     (
@@ -6584,7 +6623,7 @@ pub open_group = function (
             ids = ids,
             words = shared,
             kept = 1,
-            right = (stake = whole, ended = seens, waiter = waiting),
+            right = (stake = whole, ended = seens, wstake = wwhole, waiter = waiting),
             named = args_empty(F.Args, n),
             long = length_empty(Member(F.Args), n = n),
             sum = total_free(none, empty_free(Member(F.Args), n), k = 1),
@@ -6606,14 +6645,15 @@ pub close_group = function (
     thread: ThreadId,
     root: Mask(thread, .Top),
 ) -> (root: Mask(thread, .Top), cell: Access(at, .Uninit)) {
-    .Group(slots = slots, front = front, ids = ids, words = shared, kept = kept, right = (stake = whole, ended = seens, waiter = waiting), named = named, long = long, sum = sum, seats = seats) = group;
+    .Group(slots = slots, front = front, ids = ids, words = shared, kept = kept, right = (stake = whole, ended = seens, wstake = wwhole, waiter = waiting), named = named, long = long, sum = sum, seats = seats) = group;
     .Front(live = live) = front;
     .Refl = named;
     free = args_free(slots, empty);
     back: Eq(kept, 1) = trans(sym(total_free(slots, free, k = kept)), sum);
     .Refl = back;
-    (inside = content) = invariant.cancel(handle = shared, stake = whole);
-    (waiter = word, ended = ends) = content;
+    (inside = content) = invariant.cancel(handle = shared.ends, stake = whole);
+    (ended = ends) = content;
+    (inside = (waiter = word)) = invariant.cancel(handle = shared.waits, stake = wwhole);
     atomic.seq_unshare(at = at.front.head.waiter.ref, cell = word, seen = waiting);
     (access = blank) = gather_ends(k = end_words(n), base = at.front.ended.ref, eids = ids.eids, ends = ends, seens = seens);
     memory.gather(at = at.front.ended.ref, access = blank);
@@ -6660,22 +6700,22 @@ load_ended = function (
     thread: ThreadId,
     root: Mask(thread, .Top),
 ) -> (got: u64, root: Mask(thread, .Top), right: Right(front, ids, part)) {
-    (stake = whole, ended = seens, waiter = waiting) = right;
+    (stake = whole, ended = seens, wstake = wstake, waiter = waiting) = right;
     (cell = place, same = at_word) = memory.index(at = front.ended.ref, i = j);
     (seen = mine, rest = others) = take_seen(k = end_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), seens = seens);
     (seen = here) = seen_moved(a = memory.at_cell(front.ended.ref, nat(j)), b = place, same = sym(at_word), seen = mine);
     (saw = nothing) = atomic.in_none();
-    (inside = (ended = flags), stake = back) = invariant.open(handle = words, stake = whole);
+    (inside = (ended = flags), stake = back) = invariant.open(handle = words.ends, stake = whole);
     (v = v, cell = taken, rest = left) = take_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), ends = flags);
     (cell = moved_cell) = cell_moved(a = memory.at_cell(front.ended.ref, nat(j)), b = place, same = sym(at_word), cell = taken);
     (got = value, cell = after, seen = lent, saw = loaded) = atomic.seq_load(at = place, cell = moved_cell, seen = here, saw = nothing);
     (cell = again) = cell_moved(a = place, b = memory.at_cell(front.ended.ref, nat(j)), same = at_word, cell = after);
     (ends = flags_back) = put_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), rest = left, cell = again);
-    invariant.close(handle = words);
+    invariant.close(handle = words.ends);
     (held = seen_back) = atomic.at_elim(saw = loaded, kept = lent);
     (seen = home) = seen_moved(a = place, b = memory.at_cell(front.ended.ref, nat(j)), same = at_word, seen = seen_back);
     (seens = all) = put_seen(k = end_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), rest = others, seen = home);
-    (got = value, right = (stake = back, ended = all, waiter = waiting))
+    (got = value, right = (stake = back, ended = all, wstake = wstake, waiter = waiting))
 };
 
 // Updates word `j` of `ended` by `op` with `by`, one `fetch_and` or
@@ -6695,22 +6735,22 @@ update_ended = function (
     thread: ThreadId,
     root: Mask(thread, .Top),
 ) -> (old: u64, root: Mask(thread, .Top), right: Right(front, ids, part)) {
-    (stake = whole, ended = seens, waiter = waiting) = right;
+    (stake = whole, ended = seens, wstake = wstake, waiter = waiting) = right;
     (cell = place, same = at_word) = memory.index(at = front.ended.ref, i = j);
     (seen = mine, rest = others) = take_seen(k = end_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), seens = seens);
     (seen = here) = seen_moved(a = memory.at_cell(front.ended.ref, nat(j)), b = place, same = sym(at_word), seen = mine);
     (saw = nothing) = atomic.in_none();
-    (inside = (ended = flags), stake = back) = invariant.open(handle = words, stake = whole);
+    (inside = (ended = flags), stake = back) = invariant.open(handle = words.ends, stake = whole);
     (v = v, cell = taken, rest = left) = take_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), ends = flags);
     (cell = moved_cell) = cell_moved(a = memory.at_cell(front.ended.ref, nat(j)), b = place, same = sym(at_word), cell = taken);
     (old, cell = after, seen = lent, saw = done) = atomic.seq_rmw(at = place, by, op = op, fits = fits(nat(v)), cell = moved_cell, seen = here, saw = nothing);
     (cell = again) = cell_moved(a = place, b = memory.at_cell(front.ended.ref, nat(j)), same = at_word, cell = after);
     (ends = flags_back) = put_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), rest = left, cell = again);
-    invariant.close(handle = words);
+    invariant.close(handle = words.ends);
     (held = seen_back) = atomic.at_elim(saw = done, kept = lent);
     (seen = home) = seen_moved(a = place, b = memory.at_cell(front.ended.ref, nat(j)), same = at_word, seen = seen_back);
     (seens = all) = put_seen(k = end_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), rest = others, seen = home);
-    (old, right = (stake = back, ended = all, waiter = waiting))
+    (old, right = (stake = back, ended = all, wstake = wstake, waiter = waiting))
 };
 
 // A seat that a look found: its word `j`, its bit `b`, and what its bit of
@@ -7433,7 +7473,7 @@ member_end = function (
     right: Right(front, ids, part),
     thread: ThreadId,
     root: Mask(thread, .Top),
-) -> (root: Mask(thread, .Top), run: Access(run_slot(h = seat.header.ref, n = cap), .Init(front)), words: WordsFact(front, ids), right: Right(front, ids, part)) {
+) -> (wake: u64, root: Mask(thread, .Top), run: Access(run_slot(h = seat.header.ref, n = cap), .Init(front)), words: WordsFact(front, ids), right: Right(front, ids, part)) {
     (got = group, same = was) = memory.read(at = run_slot(h = seat.header.ref, n = cap), access = run);
     is_cell: Eq(front, group) = _;
     // The seat's index, from the addresses: the seats follow the front, one
@@ -7450,20 +7490,20 @@ member_end = function (
         .Ok(value = (quotient)) { quotient }
         .Error { seats }
     };
-    (stake = part_stake, ended = ended_seen, waiter = waiter_seen) = right;
+    (stake = part_stake, ended = ended_seen, wstake = part_wstake, waiter = waiter_seen) = right;
     (words = there, right = moved_right) = right_at(
         a = front,
         b = group,
         same = is_cell,
         words = words,
-        right = (stake = part_stake, ended = ended_seen, waiter = waiter_seen),
+        right = (stake = part_stake, ended = ended_seen, wstake = part_wstake, waiter = waiter_seen),
     );
-    (stake = moved_stake, ended = moved_ended, waiter = moved_waiter) = moved_right;
+    (stake = moved_stake, ended = moved_ended, wstake = moved_wstake, waiter = moved_waiter) = moved_right;
     (saw = nothing) = atomic.in_none();
     some_bit: u64 = 1;
     ended_word = index / 64;
-    ended_and_was: (was: u64, ended: EndSeen(part, group.ended.ref, ids.eids, w = end_words(cap))) = match index < seats {
-        .No { (was = some_bit, ended = moved_ended) }
+    ended_and_was: (was: u64, stake: Stake(ids.g, part), ended: EndSeen(part, group.ended.ref, ids.eids, w = end_words(cap))) = match index < seats {
+        .No { (was = some_bit, stake = moved_stake, ended = moved_ended) }
         .Yes {
             word = index / 64;
             low = index % 64;
@@ -7472,27 +7512,27 @@ member_end = function (
             (cell = place, same = at_word) = memory.index(at = group.ended.ref, i = word);
             (seen = mine, rest = others) = take_seen(k = end_words(cap), base = group.ended.ref, eids = ids.eids, part = part, j = nat(word), seens = moved_ended);
             (seen = here) = seen_moved(a = memory.at_cell(group.ended.ref, nat(word)), b = place, same = sym(at_word), seen = mine);
-            (inside = (ended = flags)) = invariant.open(handle = there);
+            (inside = (ended = flags), stake = stake_back) = invariant.open(handle = there.ends, stake = moved_stake);
             (v = v, cell = taken, rest = left) = take_end(k = end_words(cap), base = group.ended.ref, eids = ids.eids, j = nat(word), ends = flags);
             (cell = moved_cell) = cell_moved(a = memory.at_cell(group.ended.ref, nat(word)), b = place, same = sym(at_word), cell = taken);
             (old, cell = after, seen = lent, saw = done) = atomic.seq_rmw(at = place, by = bit, op = .Or, cell = moved_cell, seen = here, saw = nothing);
             (cell = back) = cell_moved(a = place, b = memory.at_cell(group.ended.ref, nat(word)), same = at_word, cell = after);
             (ends = flags_back) = put_end(k = end_words(cap), base = group.ended.ref, eids = ids.eids, j = nat(word), rest = left, cell = back);
-            invariant.close(handle = there);
+            invariant.close(handle = there.ends);
             (held = seen_back) = atomic.at_elim(saw = done, kept = lent);
             (seen = home) = seen_moved(a = place, b = memory.at_cell(group.ended.ref, nat(word)), same = at_word, seen = seen_back);
             (seens = all) = put_seen(k = end_words(cap), base = group.ended.ref, eids = ids.eids, part = part, j = nat(word), rest = others, seen = home);
-            (was = old, ended = all)
+            (was = old, stake = stake_back, ended = all)
         }
     };
-    (was = ended_was, ended = ended_back) = ended_and_was;
+    (was = ended_was, stake = ended_stake, ended = ended_back) = ended_and_was;
     // The marks above the word, before `waiter` is read: a look that set
     // `sleeper` before this read finds the end by them.
     (n = word_bytes) = memory.size_word(T = Array(u64, group_words(cap)));
     count = word_bytes / 8;
     (ends) = ends_of(n = cap);
     marked: Right(group, ids, part) = match count == 1 {
-        .Yes { (ended = ended_back, waiter = moved_waiter) }
+        .Yes { (stake = ended_stake, ended = ended_back, wstake = moved_wstake, waiter = moved_waiter) }
         .No {
             (right = climbed) = mark_up(
                 front = group,
@@ -7503,47 +7543,59 @@ member_end = function (
                 ids = ids,
                 part = part,
                 shared = there,
-                right = (ended = ended_back, waiter = moved_waiter),
+                right = (stake = ended_stake, ended = ended_back, wstake = moved_wstake, waiter = moved_waiter),
             );
             climbed
         }
     };
-    (ended = marked_ended, waiter = marked_waiter) = marked;
+    (stake = marked_stake, ended = marked_ended, wstake = marked_wstake, waiter = marked_waiter) = marked;
     (saw = later) = atomic.in_none();
-    (inside = (waiter = word_waiter)) = invariant.open(handle = there);
+    (inside = (waiter = word_waiter), stake = wstake_back) = invariant.open(handle = there.waits, stake = marked_wstake);
     (got = found, seen = lent_w, saw = here_w) = atomic.seq_load(at = group.head.waiter.ref, cell = word_waiter, seen = marked_waiter, saw = later);
-    invariant.close(handle = there);
+    invariant.close(handle = there.waits);
     (held = waiter_read) = atomic.at_elim(saw = here_w, kept = lent_w);
     // Only the member whose swap takes `sleeper` wakes, so a sleep costs one
     // wake however many members end.
-    waiter_back: Seen(group.head.waiter.ref, ids.wid, part) = match spawning {
-        .Here { waiter_read }
+    swap_back: (stake: Stake(ids.wg, part), seen: Seen(group.head.waiter.ref, ids.wid, part)) = match spawning {
+        .Here { (stake = wstake_back, seen = waiter_read) }
         .Apart {
             match found == sleeper {
-                .No { waiter_read }
+                .No { (stake = wstake_back, seen = waiter_read) }
                 .Yes {
-                    (inside = (waiter = word_swap)) = invariant.open(handle = there);
+                    (inside = (waiter = word_swap), stake = wstake_swap) = invariant.open(handle = there.waits, stake = wstake_back);
                     (ok = swapped, seen = lent_s, saw = here_s) =
                         atomic.seq_compare_exchange(at = group.head.waiter.ref, expected = sleeper, desired = 0, cell = word_swap, seen = waiter_read, saw = here_w);
-                    invariant.close(handle = there);
+                    invariant.close(handle = there.waits);
                     (held = swapped_back) = atomic.at_elim(saw = here_s, kept = lent_s);
                     match swapped {
                         .Yes { wake_group(word = group.head.waiter.ref); }
                         .No { }
                     };
-                    swapped_back
+                    (stake = wstake_swap, seen = swapped_back)
                 }
             }
         }
     };
+    (stake = wstake_after, seen = waiter_back) = swap_back;
     (words = shared_back, right = right_back) = right_at(
         a = group,
         b = front,
         same = sym(is_cell),
         words = there,
-        right = (ended = marked_ended, waiter = waiter_back),
+        right = (stake = marked_stake, ended = marked_ended, wstake = wstake_after, waiter = waiter_back),
     );
-    (words = shared_back, right = right_back)
+    // A driver that steps the members on this thread wakes whom `waiter`
+    // names: its key, 2 and more, which it wrote as it parked the wait.
+    wake: u64 = match spawning {
+        .Here {
+            match found < 2 {
+                .Yes { 0 }
+                .No { found }
+            }
+        }
+        .Apart { 0 }
+    };
+    (wake, words = shared_back, right = right_back)
 };
 
 // Runs a member to its end: takes its tokens out of the invariant `n`, steps
@@ -7621,7 +7673,8 @@ run_member = function (
     };
     ends: Ender(member_done(args, cell, front, ids, part, capturable, F = F), stop) =
         .Ender(id = id, parent = parent, child = kid, m = m_end, ticket = ticket_back, seen = half_back, fact = ends_fact, lasts = lasts);
-    (run = slot_back, right = right_back) = member_end(seat, spawning, front = front, ids = ids, part = part, run = slot, words = shared, right = part_right);
+    // A driver that runs a member to its end has nothing to wake by it.
+    (wake = unused, run = slot_back, right = right_back) = member_end(seat, spawning, front = front, ids = ids, part = part, run = slot, words = shared, right = part_right);
     (held = over) = member_closed_at(
         cell = cell,
         back = seat,
@@ -7754,7 +7807,7 @@ member_stepped_from = function (
     match next {
         .Done {
             (access = gone, value = value, result = filled, slots = empty) = left;
-            (run = slot_back, right = right_back) = member_end(seat, spawning = .Here, front = front, ids = ids, part = part, run = run, words = words, right = right);
+            (wake, run = slot_back, right = right_back) = member_end(seat, spawning = .Here, front = front, ids = ids, part = part, run = run, words = words, right = right);
             (held = over) = member_closed_at(
                 cell = cell,
                 back = seat,
@@ -7781,7 +7834,7 @@ member_stepped_from = function (
                 level = level_of(F, args),
                 fill = function (name = own) { },
             );
-            .Ok(value = (stepped = .Ended(task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
+            .Ok(value = (stepped = .Ended(wake, task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
         }
         .Wait(kind, box, op = op, bound = bound, access = asked) {
             (access = a, filled = f, result = r, slots = k, asks = told) = left;
@@ -8322,7 +8375,7 @@ pub place = function (
         ids = ids,
         words = shared,
         kept = kept,
-        right = (stake = whole, ended = seen_ended, waiter = seen_waiter),
+        right = (stake = whole, ended = seen_ended, wstake = seen_wstake, waiter = seen_waiter),
         named = named,
         long = long,
         sum = sum,
@@ -8351,7 +8404,7 @@ pub place = function (
                             ids = ids,
                             words = shared,
                             kept = kept,
-                            right = (stake = whole, ended = seen_ended, waiter = seen_waiter),
+                            right = (stake = whole, ended = seen_ended, wstake = seen_wstake, waiter = seen_waiter),
                             named = named,
                             long = long,
                             sum = sum,
@@ -8379,6 +8432,7 @@ pub place = function (
             half = part_half(kept);
             (left = mine, right = theirs) = invariant.split_stake(p = half, q = half, stake = whole);
             (left = ended_mine, right = ended_theirs) = split_seens(k = end_words(n), base = at.front.ended.ref, eids = ids.eids, p = half, q = half, seens = seen_ended);
+            (left = wstake_mine, right = wstake_theirs) = invariant.split_stake(p = half, q = half, stake = seen_wstake);
             (left = waiter_mine, right = waiter_theirs) = atomic.split_seen(at = at.front.head.waiter.ref, p = half, q = half, seen = seen_waiter);
             (run, step, sid = sid, first = first, begun = begun, seen = seen, n = name, stake = sealed, words = words, ender = ender, waiter = waiter) = member_prepare(
                 fut,
@@ -8390,7 +8444,7 @@ pub place = function (
                 ids = ids,
                 part = half,
                 words = shared,
-                right = (stake = theirs, ended = ended_theirs, waiter = waiter_theirs),
+                right = (stake = theirs, ended = ended_theirs, wstake = wstake_theirs, waiter = waiter_theirs),
                 capturable = capturable,
                 deep = deep,
                 asleep = asleep,
@@ -8418,7 +8472,7 @@ pub place = function (
                             slots = l,
                             front = .Front(cells = cells, live = looked, masked = masked, counted = counted, some = some),
                             words = shared,
-                            right = (stake = mine, ended = ended_mine, waiter = waiter_mine),
+                            right = (stake = mine, ended = ended_mine, wstake = wstake_mine, waiter = waiter_mine),
                             named = named,
                             long = long,
                             sum = sum,
@@ -9029,7 +9083,7 @@ pub next = function (
                     result = got_result,
                     did = did,
                     host = theirs,
-                    right = (stake = part_stake, ended = part_ended, waiter = part_waiter),
+                    right = (stake = part_stake, ended = part_ended, wstake = part_wstake, waiter = part_waiter),
                 ),
             ) = atomic.at_elim(saw = cell_seen, kept = packed);
             join_host(child = theirs);
@@ -9061,8 +9115,9 @@ pub next = function (
             (to = next_start) = convert(x = after_seat, sign = .Unsigned, width = .W32);
             mut at.front.head.start = next_start;
             // The member's part of the right comes back.
-            (stake = kept_stake, ended = kept_ended, waiter = kept_waiter) = cleared;
+            (stake = kept_stake, ended = kept_ended, wstake = kept_wstake, waiter = kept_waiter) = cleared;
             (stake = joined_stake) = invariant.join_stake(left = part_stake, right = kept_stake);
+            (stake = joined_wstake) = invariant.join_stake(left = part_wstake, right = kept_wstake);
             (seens = joined_ended) = join_seens(k = end_words(n), base = at.front.ended.ref, eids = ids.eids, p = m.part, q = kept, left = part_ended, right = kept_ended);
             (seen = joined_waiter) = atomic.join_seen(at = at.front.head.waiter.ref, left = part_waiter, right = kept_waiter);
             .Refl = named;
@@ -9082,7 +9137,7 @@ pub next = function (
                         words = shared,
                         old = kept,
                         held = m,
-                        right = (stake = joined_stake, ended = joined_ended, waiter = joined_waiter),
+                        right = (stake = joined_stake, ended = joined_ended, wstake = joined_wstake, waiter = joined_waiter),
                         named = .Refl,
                         long = long,
                         sum = sum,
@@ -9268,8 +9323,9 @@ pub ended_mask = function (
 // takes it after a first look found none ended and before it asks a
 // `.JoinNext`. A `waiter` that holds `sleeper` already is only loaded: a
 // member that swapped it out since makes the sleep end at once, and one that
-// has not finds it there. Nothing clears it but a member at `.Apart`, so on
-// any other driver it stays set and each later look is two loads.
+// has not finds it there. A member at `.Apart` clears it; a loop that
+// steps the members writes its key over it at the wait (`park_waiter`), so
+// the next look stores `sleeper` again. On `inline` it stays set.
 pub armed_mask = function (
     F: const Machine,
     n: const Nat,
@@ -9280,18 +9336,18 @@ pub armed_mask = function (
     root: Mask(thread, .Top),
 ) -> (mask: u64, root: Mask(thread, .Top), group: Group(at, members)) {
     .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = right, named = named, long = long, sum = sum, seats = seats) = group;
-    (stake = whole, ended = seens, waiter = waiting) = right;
+    (stake = whole, ended = seens, wstake = wwhole, waiter = waiting) = right;
     (saw = nothing) = atomic.in_none();
-    (inside = (waiter = word_waiter), stake = whole_seen) = invariant.open(handle = shared, stake = whole);
+    (inside = (waiter = word_waiter), stake = whole_seen) = invariant.open(handle = shared.waits, stake = wwhole);
     (got = found_word, seen = lent_w, saw = loaded_w) = atomic.seq_load(at = at.front.head.waiter.ref, cell = word_waiter, seen = waiting, saw = nothing);
-    invariant.close(handle = shared);
+    invariant.close(handle = shared.waits);
     (held = waiter_read) = atomic.at_elim(saw = loaded_w, kept = lent_w);
     waiter_set: Seen(at.front.head.waiter.ref, ids.wid, kept) = match found_word == sleeper {
         .Yes { waiter_read }
         .No {
-            (inside = (waiter = word_set), stake = whole_set) = invariant.open(handle = shared, stake = whole_seen);
+            (inside = (waiter = word_set), stake = whole_set) = invariant.open(handle = shared.waits, stake = whole_seen);
             (seen = lent_s, saw = stored) = atomic.seq_store(at = at.front.head.waiter.ref, value = sleeper, cell = word_set, seen = waiter_read, saw = loaded_w);
-            invariant.close(handle = shared);
+            invariant.close(handle = shared.waits);
             (held = set_back) = atomic.at_elim(saw = stored, kept = lent_s);
             set_back
         }
@@ -9306,14 +9362,82 @@ pub armed_mask = function (
 };
 
 // The wait of a group until a member of it may have ended, within `bound`:
-// a `.JoinNext` request. A driver answers it once a task it runs ends, so an
-// end that came before it is not seen here: a program waits through
-// `group.join_next`, which looks first. Its reply says nothing of which:
-// `next` looks again. A program that asks with `until` at 0 does not wait,
-// and asks nothing.
-pub wait_next = function (head: Ref(GroupHead), bound: Bound)
-    -> (want: Request, same: Eq(want, .Request(op = .JoinNext(group = head), bound))) {
-    (want = .Request(op = .JoinNext(group = head), bound), same = .Refl)
+// a `.JoinNext` request. It lends the driver the group's right to `waiter`,
+// where a driver that steps the members on its own thread writes its key as
+// it parks the wait, so the member that ends next wakes this task and no
+// other; the reply gives the loan back. A driver answers once a task it runs
+// may have ended, so an end that came before it is not seen here: a program
+// waits through `group.join_next`, which looks first. Its reply says nothing
+// of which: `next` looks again. A program that asks with `until` at 0 does
+// not wait, and asks nothing.
+pub wait_next = function (head: Ref(GroupHead), wg: Name, wid: Name, part: Part, loan: WaiterLoan(head, wg, wid, part), bound: Bound)
+    -> (want: Request, same: Eq(want, .Request(op = .JoinNext(group = head, wg = wg, wid = wid, part = part, loan = loan), bound))) {
+    (want = .Request(op = .JoinNext(group = head, wg = wg, wid = wid, part = part, loan = loan), bound), same = .Refl)
+};
+
+// A group whose right to `waiter` is lent to a driver for a wait.
+pub Lent = tracked type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), members: List(Option(F.Args)), ids: GroupIds, kept: Part) {
+    Lent(
+        slots: 0 List(Option(Member(F.Args))),
+        front: Front(at, slots, F = F, n = n),
+        words: WordsFact(at.front.ref, ids),
+        stake: Stake(ids.g, kept),
+        ended: EndSeen(kept, at.front.ended.ref, ids.eids, w = end_words(n)),
+        named: Eq(args_of(slots), members),
+        long: Eq(length(slots), n),
+        sum: Eq(total(kept, slots), 1),
+        seats: Seats(at.front.ref, ids, at.seats.ref, slots, F = F, len = n),
+    ),
+};
+
+// Takes the right to `waiter` out of the group, for `wait_next`.
+pub lend_waiter = function (F: const Machine, n: const Nat, at: Ref(GroupCell(F, n)), members: 0 List(Option(F.Args)), group: Group(at, members))
+    -> (ids: GroupIds, kept: Part, loan: WaiterLoan(at.front.head.ref, ids.wg, ids.wid, kept), lent: Lent(at, members, ids, kept, F = F, n = n)) {
+    .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = (stake = whole, ended = seens, wstake = wwhole, waiter = waiting), named = named, long = long, sum = sum, seats = seats) = group;
+    (ids = ids, kept = kept, loan = .WaiterLoan(fact = shared.waits, stake = wwhole, seen = waiting), lent = .Lent(slots = l, front = front, words = shared, stake = whole, ended = seens, named = named, long = long, sum = sum, seats = seats))
+};
+
+// Puts it back, as the reply of the wait gives it.
+pub unlend_waiter = function (
+    F: const Machine,
+    n: const Nat,
+    at: Ref(GroupCell(F, n)),
+    members: 0 List(Option(F.Args)),
+    ids: GroupIds,
+    kept: Part,
+    lent: Lent(at, members, ids, kept, F = F, n = n),
+    loan: WaiterLoan(at.front.head.ref, ids.wg, ids.wid, kept),
+) -> (group: Group(at, members)) {
+    .Lent(slots = l, front = front, words = shared, stake = whole, ended = seens, named = named, long = long, sum = sum, seats = seats) = lent;
+    .WaiterLoan(stake = wwhole, seen = waiting) = loan;
+    (group = .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = (stake = whole, ended = seens, wstake = wwhole, waiter = waiting), named = named, long = long, sum = sum, seats = seats))
+};
+
+// A driver's side of a wait for a group, as it parks it: `key` written in
+// `waiter` where that holds `sleeper`. `parked` is 1 where it did, and 0
+// where it did not: a member at `.Apart` took the word since the program's
+// last look, and the wait ends at once.
+pub park_waiter = function (
+    head: Ref(GroupHead),
+    wg: Name,
+    wid: Name,
+    part: Part,
+    loan: WaiterLoan(head, wg, wid, part),
+    key: u64,
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (parked: u64, root: Mask(thread, .Top), loan: WaiterLoan(head, wg, wid, part)) {
+    .WaiterLoan(fact = fact, stake = whole, seen = waiting) = loan;
+    (saw = nothing) = atomic.in_none();
+    (inside = (waiter = word), stake = back) = invariant.open(handle = fact, stake = whole);
+    (ok = swapped, seen = lent, saw = here) = atomic.seq_compare_exchange(at = head.waiter.ref, expected = sleeper, desired = key, cell = word, seen = waiting, saw = nothing);
+    invariant.close(handle = fact);
+    (held = seen_back) = atomic.at_elim(saw = here, kept = lent);
+    parked: u64 = match swapped {
+        .Yes { 1 }
+        .No { 0 }
+    };
+    (parked, loan = .WaiterLoan(fact = fact, stake = back, seen = seen_back))
 };
 
 // Stops every live member of the group: the stop bit set in each live
