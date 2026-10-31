@@ -444,23 +444,34 @@ impl<'f> Walk<'f> {
                 // A `type` read to its end already, at the same parameters,
                 // reaches nothing it did not reach there (`lang.md` 3.6).
                 // Parameters that name a variable the walk opened name
-                // another value at each place, and are read again.
+                // another value at each place: they are remembered with each
+                // such variable renamed by its place among them, the
+                // outermost first, so a reading at parameters that differ
+                // only in those variables is the one made there.
                 let start = self.start.unwrap_or(cx.depth());
-                let closed = (start.0..cx.depth().0).all(|level| {
-                    !params
-                        .iter()
-                        .any(|param| matching::mentions(param, Lvl(level)))
-                });
-                if closed {
-                    for (held, of) in &self.read_through {
-                        if held == id && conv(kernel, cx.depth(), of, &key)? {
-                            return Ok(true);
-                        }
+                let opened: Vec<Lvl> = (start.0..cx.depth().0)
+                    .map(Lvl)
+                    .filter(|level| params.iter().any(|param| matching::mentions(param, *level)))
+                    .collect();
+                let remembered = match opened.is_empty() {
+                    true => key.clone(),
+                    false => {
+                        let map: BTreeMap<Lvl, Value> = opened
+                            .iter()
+                            .zip(start.0..)
+                            .map(|(level, at)| (*level, Value::var(Lvl(at))))
+                            .collect();
+                        eval::substitute(kernel, &key, &map)?
+                    }
+                };
+                for (held, of) in &self.read_through {
+                    if held == id && conv(kernel, cx.depth(), of, &remembered)? {
+                        return Ok(true);
                     }
                 }
                 let env = Env::new().extend(params);
                 let former = *id;
-                let kept = key.clone();
+                let kept = remembered;
                 let answer = self.again(kernel, cx, Head::Former(*id), key, |walk, kernel| {
                     for ctor in ctors {
                         let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields)
@@ -474,7 +485,7 @@ impl<'f> Walk<'f> {
                     }
                     Ok(true)
                 })?;
-                if closed && answer {
+                if answer {
                     self.read_through.push((former, kept));
                 }
                 Ok(answer)

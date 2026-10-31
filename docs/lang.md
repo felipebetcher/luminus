@@ -6853,7 +6853,11 @@ pub extern depth: function (P: Type) -> Nat;
   it was read to its end reaches nothing it did not reach there: its bounds
   come where it was first read. Parameters that name a binder inside the
   type, a field before it or a binder of a function type, name another
-  value at each place, and the `type` is read again there;
+  value at each place, and the `type` is read again there, but where it was
+  read to its end at parameters that differ only in which such binders they
+  name, the outermost first at both: there it reaches nothing more. A bound
+  of that first reading that names such a binder is never below a level
+  (below), and every other bound is the same at both places;
 - a `match` that does not reduce reaches what each of its branches reaches.
   Met again inside a branch, on all the same terms, it adds nothing, as
   `Self` does; on other terms it is read again, and a reach that does not end
