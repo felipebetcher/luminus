@@ -73,7 +73,7 @@ b2:
 }
 
 ; function show_option
-define internal fastcc void @f.show_option(i64 noundef %v0.0, i64 noundef %v0.1) nounwind {
+define internal fastcc void @f.show_option(i64 noundef %v0.0, i64 %v0.1) nounwind {
 b0:
   switch i64 %v0.0, label %b0.missing [
     i64 0, label %b0.arm0
@@ -175,7 +175,7 @@ b2:
 }
 
 ; function show_steps
-define internal fastcc void @f.show_steps(i64 noundef %v0.0, i64 noundef %v0.1, i64 noundef %v0.2) nounwind {
+define internal fastcc void @f.show_steps(i64 noundef %v0.0, i64 %v0.1, i64 %v0.2) nounwind {
 b0:
   switch i64 %v0.0, label %b0.missing [
     i64 0, label %b0.arm0
@@ -206,7 +206,7 @@ b3:
 }
 
 ; function show_deep
-define internal fastcc void @f.show_deep(i64 noundef %v0.0, i64 noundef %v0.1, i64 noundef %v0.2) nounwind {
+define internal fastcc void @f.show_deep(i64 noundef %v0.0, i64 %v0.1, i64 %v0.2) nounwind {
 b0:
   switch i64 %v0.0, label %b0.missing [
     i64 0, label %b0.arm0
@@ -219,7 +219,7 @@ b0.missing:
 b1:
   %v1.0 = phi i64 [ %v0.1, %b0.arm0 ]
   %v1.1 = phi i64 [ %v0.2, %b0.arm0 ]
-  call fastcc void @f.show_option(i64 noundef %v1.0, i64 noundef %v1.1)
+  call fastcc void @f.show_option(i64 noundef %v1.0, i64 %v1.1)
   ret void
 b2:
   %t.0 = call i32 @puts(ptr noundef @s.8)
@@ -241,16 +241,16 @@ b0:
   %t.3 = getelementptr i8, ptr %v1, i64 8
   %t.4 = load i64, ptr %t.3, align 8
   %v4.1 = freeze i64 %t.4
-  call fastcc void @f.show_option(i64 noundef %v4.0, i64 noundef %v4.1)
+  call fastcc void @f.show_option(i64 noundef %v4.0, i64 %v4.1)
   store i64 1, ptr %v1, align 8
   %t.5 = getelementptr i8, ptr %v1, i64 8
-  store i64 0, ptr %t.5, align 8
+  store i64 poison, ptr %t.5, align 8
   %t.6 = load i64, ptr %v1, align 8
   %v6.0 = freeze i64 %t.6
   %t.7 = getelementptr i8, ptr %v1, i64 8
   %t.8 = load i64, ptr %t.7, align 8
   %v6.1 = freeze i64 %t.8
-  call fastcc void @f.show_option(i64 noundef %v6.0, i64 noundef %v6.1)
+  call fastcc void @f.show_option(i64 noundef %v6.0, i64 %v6.1)
   store ptr %v1, ptr %v1, align 8
   %v8 = load ptr, ptr %v1, align 8
   call fastcc void @f.show_ptr(ptr noundef %v8, ptr noundef %v1)
@@ -355,7 +355,7 @@ b0.i37.join:
   %t.43 = getelementptr i8, ptr %v1, i64 8
   store i64 1, ptr %t.43, align 8
   %t.44 = getelementptr i8, ptr %v1, i64 16
-  store i64 0, ptr %t.44, align 8
+  store i64 poison, ptr %t.44, align 8
   %t.45 = load i64, ptr %v1, align 8
   %v25.0 = freeze i64 %t.45
   %t.46 = getelementptr i8, ptr %v1, i64 8
@@ -364,7 +364,7 @@ b0.i37.join:
   %t.48 = getelementptr i8, ptr %v1, i64 16
   %t.49 = load i64, ptr %t.48, align 8
   %v25.2 = freeze i64 %t.49
-  call fastcc void @f.show_steps(i64 noundef %v25.0, i64 noundef %v25.1, i64 noundef %v25.2)
+  call fastcc void @f.show_steps(i64 noundef %v25.0, i64 %v25.1, i64 %v25.2)
   store i64 1, ptr %v1, align 8
   %t.50 = getelementptr i8, ptr %v1, i64 8
   store i64 2, ptr %t.50, align 8
@@ -378,12 +378,12 @@ b0.i37.join:
   %t.55 = getelementptr i8, ptr %v1, i64 16
   %t.56 = load i64, ptr %t.55, align 8
   %v29.2 = freeze i64 %t.56
-  call fastcc void @f.show_steps(i64 noundef %v29.0, i64 noundef %v29.1, i64 noundef %v29.2)
+  call fastcc void @f.show_steps(i64 noundef %v29.0, i64 %v29.1, i64 %v29.2)
   store i64 2, ptr %v1, align 8
   %t.57 = getelementptr i8, ptr %v1, i64 8
-  store i64 0, ptr %t.57, align 8
+  store i64 poison, ptr %t.57, align 8
   %t.58 = getelementptr i8, ptr %v1, i64 16
-  store i64 0, ptr %t.58, align 8
+  store i64 poison, ptr %t.58, align 8
   %t.59 = load i64, ptr %v1, align 8
   %v31.0 = freeze i64 %t.59
   %t.60 = getelementptr i8, ptr %v1, i64 8
@@ -392,7 +392,7 @@ b0.i37.join:
   %t.62 = getelementptr i8, ptr %v1, i64 16
   %t.63 = load i64, ptr %t.62, align 8
   %v31.2 = freeze i64 %t.63
-  call fastcc void @f.show_steps(i64 noundef %v31.0, i64 noundef %v31.1, i64 noundef %v31.2)
+  call fastcc void @f.show_steps(i64 noundef %v31.0, i64 %v31.1, i64 %v31.2)
   store i64 0, ptr %v1, align 8
   switch i64 0, label %b0.i57.ctor0 [
     i64 1, label %b0.i57.ctor1
@@ -422,9 +422,9 @@ b0.i58.ctor0:
 b0.i58.ctor1:
   br label %b0.i58.join
 b0.i58.join:
-  %v35.1 = phi i64 [ %t.67, %b0.i58.ctor0 ], [ 0, %b0.i58.ctor1 ]
-  %v35.2 = phi i64 [ %t.68, %b0.i58.ctor0 ], [ 0, %b0.i58.ctor1 ]
-  call fastcc void @f.show_deep(i64 noundef %v35.0, i64 noundef %v35.1, i64 noundef %v35.2)
+  %v35.1 = phi i64 [ %t.67, %b0.i58.ctor0 ], [ poison, %b0.i58.ctor1 ]
+  %v35.2 = phi i64 [ %t.68, %b0.i58.ctor0 ], [ poison, %b0.i58.ctor1 ]
+  call fastcc void @f.show_deep(i64 noundef %v35.0, i64 %v35.1, i64 %v35.2)
   store i64 0, ptr %v1, align 8
   switch i64 0, label %b0.i62.ctor0 [
     i64 1, label %b0.i62.ctor1
@@ -433,7 +433,7 @@ b0.i62.ctor0:
   %t.73 = getelementptr i8, ptr %v1, i64 8
   store i64 1, ptr %t.73, align 8
   %t.74 = getelementptr i8, ptr %v1, i64 16
-  store i64 0, ptr %t.74, align 8
+  store i64 poison, ptr %t.74, align 8
   br label %b0.i62.join
 b0.i62.ctor1:
   br label %b0.i62.join
@@ -454,18 +454,18 @@ b0.i63.ctor0:
 b0.i63.ctor1:
   br label %b0.i63.join
 b0.i63.join:
-  %v38.1 = phi i64 [ %t.76, %b0.i63.ctor0 ], [ 0, %b0.i63.ctor1 ]
-  %v38.2 = phi i64 [ %t.77, %b0.i63.ctor0 ], [ 0, %b0.i63.ctor1 ]
-  call fastcc void @f.show_deep(i64 noundef %v38.0, i64 noundef %v38.1, i64 noundef %v38.2)
+  %v38.1 = phi i64 [ %t.76, %b0.i63.ctor0 ], [ poison, %b0.i63.ctor1 ]
+  %v38.2 = phi i64 [ %t.77, %b0.i63.ctor0 ], [ poison, %b0.i63.ctor1 ]
+  call fastcc void @f.show_deep(i64 noundef %v38.0, i64 %v38.1, i64 %v38.2)
   store i64 1, ptr %v1, align 8
   switch i64 1, label %b0.i66.ctor0 [
     i64 1, label %b0.i66.ctor1
   ]
 b0.i66.ctor0:
   %t.82 = getelementptr i8, ptr %v1, i64 8
-  store i64 0, ptr %t.82, align 8
+  store i64 poison, ptr %t.82, align 8
   %t.83 = getelementptr i8, ptr %v1, i64 16
-  store i64 0, ptr %t.83, align 8
+  store i64 poison, ptr %t.83, align 8
   br label %b0.i66.join
 b0.i66.ctor1:
   br label %b0.i66.join
@@ -486,9 +486,9 @@ b0.i67.ctor0:
 b0.i67.ctor1:
   br label %b0.i67.join
 b0.i67.join:
-  %v40.1 = phi i64 [ %t.85, %b0.i67.ctor0 ], [ 0, %b0.i67.ctor1 ]
-  %v40.2 = phi i64 [ %t.86, %b0.i67.ctor0 ], [ 0, %b0.i67.ctor1 ]
-  call fastcc void @f.show_deep(i64 noundef %v40.0, i64 noundef %v40.1, i64 noundef %v40.2)
+  %v40.1 = phi i64 [ %t.85, %b0.i67.ctor0 ], [ poison, %b0.i67.ctor1 ]
+  %v40.2 = phi i64 [ %t.86, %b0.i67.ctor0 ], [ poison, %b0.i67.ctor1 ]
+  call fastcc void @f.show_deep(i64 noundef %v40.0, i64 %v40.1, i64 %v40.2)
   call void @free(ptr noundef %v1)
   ret void
 }

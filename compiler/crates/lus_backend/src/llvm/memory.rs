@@ -14,10 +14,12 @@
 //! payload offset is read and written whatever the tag says. The bytes are the
 //! variant's own, so nothing outside it is touched; a `load` of bytes no
 //! constructor wrote is `undef` and not undefined behaviour, and the `freeze`
-//! after every payload `load` makes the scalar defined, so every `noundef` of
-//! the program stays true. A slot the live constructor does not use then holds
-//! whatever was there, which nobody can read: a `switch` gives an arm the
-//! fields of its own constructor and nothing else.
+//! after every payload `load` makes the scalar defined. A slot the live
+//! constructor does not use then holds whatever was there, which nobody can
+//! read: a `switch` gives an arm the fields of its own constructor and nothing
+//! else. Where the tag is known, as it is after a `make`, the `select`s fold
+//! and a store of what a slot the constructor leaves alone holds, `poison`,
+//! writes nothing: the bytes past its fields are padding (`lang.md` 5).
 //!
 //! A variant that is not flat takes the branch form: a `switch` on the tag, one
 //! block for each constructor that moves its own fields, and a join. LLVM does
@@ -46,7 +48,7 @@ use crate::llvm::EmitError;
 use crate::llvm::text::Names;
 use crate::llvm::ty::{scalar_types, tag_text, variant_def};
 use crate::llvm::variant::{
-    ADDRESS, BIT, BYTE, HALF, OCTET, SHORT, Slots, WORD, slots_of, zero_of,
+    ADDRESS, BIT, BYTE, HALF, OCTET, SHORT, Slots, UNUSED, WORD, slots_of,
 };
 use crate::rir::{Program, Ty, VariantId};
 
@@ -361,7 +363,7 @@ impl<'a> Mem<'a> {
                     .and_then(|at| scalars.get(at))
                 {
                     Some(found) => found.clone(),
-                    None => zero_of(kind).to_string(),
+                    None => UNUSED.to_string(),
                 };
                 let separator = if number > 0 { "," } else { "" };
                 let _ = write!(line, "{separator} [ {text}, %{label} ]");

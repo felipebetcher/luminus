@@ -31,8 +31,8 @@ use crate::llvm::func::{BLOCK_ALIGN, convention};
 use crate::llvm::memory::{At, Mem, Step, field_addr};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
-    ctype_extension, ctype_is_a_bit, ctype_text, no_code_across_c, results_text, scalar_types,
-    symbol_crossings,
+    ctype_extension, ctype_is_a_bit, ctype_text, no_code_across_c, results_defined, results_text,
+    scalar_types, scalars_defined, symbol_crossings,
 };
 use crate::llvm::variant::{BYTE, defined};
 use crate::llvm::{Dialect, EmitError};
@@ -412,9 +412,20 @@ pub fn entry_text(
     if takes != given {
         return Err(broken("does not hand its function what it takes"));
     }
+    let always: Vec<bool> = {
+        let mut found = Vec::new();
+        for (_, ty) in function.params() {
+            found.extend(scalars_defined(program, *ty)?);
+        }
+        found
+    };
     let handed: Vec<String> = args
         .iter()
-        .map(|(kind, operand)| format!("{kind}{} {operand}", defined(kind)))
+        .zip(&always)
+        .map(|((kind, operand), always)| {
+            let attribute = if *always { defined(kind) } else { "" };
+            format!("{kind}{attribute} {operand}")
+        })
         .collect();
     let whole = results_text(program, &function.results)?;
     let kinds = {
@@ -427,7 +438,7 @@ pub fn entry_text(
     let call = format!(
         "call {} {}{whole} @f.{}({})",
         convention(function),
-        if whole == "void" || whole.contains(BYTE) {
+        if whole == "void" || whole.contains(BYTE) || !results_defined(program, &function.results)? {
             ""
         } else {
             "noundef "

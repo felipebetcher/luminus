@@ -11541,6 +11541,18 @@ definition and every tracked function. After that:
   2.10). A field step is
   a constant offset, and `index` and `slice` are an addition. A step through
   a `Ref` that is held in memory is a load of that word first;
+- a value of a type of several constructors is its tag and the leaves of
+  its constructor. A write of one stores those and no other byte: the rest
+  of its size is padding, as the bytes of a member of a C union that was not
+  the one assigned are. A read of one from a cell reads the tag, then the
+  leaves of the constructor it names, or every leaf that any constructor
+  keeps, where those of another constructor are bytes that hold nothing. In
+  registers such a value has a slot for each leaf that some constructor
+  keeps, and a slot that its constructor leaves alone holds nothing, LLVM's
+  `poison`, which a store writes as nothing. So a parameter, an argument or
+  a result is not said `noundef` at such a slot; it is at the tag and at a
+  slot that every constructor uses. A type of one word is the address or
+  zero, and is defined whole;
 - a local is a register, or a slot of the frame from its binding when it is
   a local with an address (section 2.10): `x.ref` is the address of the
   slot. The slot is dead after the `}` of its local. Its address is still a

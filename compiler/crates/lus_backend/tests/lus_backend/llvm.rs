@@ -756,7 +756,7 @@ fn a_cycle_that_carries_a_variant_builds_without_the_optimiser() {
             Err(error) => panic!("variant_moves has no LLVM IR for {target:?}: {error}"),
         };
         assert!(
-            found.contains("musttail call tailcc noundef { i64, i64 }"),
+            found.contains("musttail call tailcc { i64, i64 }"),
             "the small cycle does not keep its results in registers:\n{found}"
         );
         assert!(
@@ -1805,7 +1805,7 @@ b2():
         Err(error) => panic!("no LLVM IR: {error}"),
     };
     assert!(
-        found.contains("@f.pick(i64 noundef %v0.0, ptr noundef %v0.1, i64 noundef %v0.2)"),
+        found.contains("@f.pick(i64 noundef %v0.0, ptr %v0.1, i64 %v0.2)"),
         "{found}"
     );
 }

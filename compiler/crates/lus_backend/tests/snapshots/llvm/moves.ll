@@ -2,7 +2,7 @@
 target triple = "arm64-apple-macosx"
 
 ; function get
-define internal fastcc noundef { i64, i64 } @f.get(ptr noundef %v0) nounwind {
+define internal fastcc { i64, i64 } @f.get(ptr noundef %v0) nounwind {
 b0:
   %t.0 = load i64, ptr %v0, align 8
   %v1.0 = freeze i64 %t.0
@@ -15,7 +15,7 @@ b0:
 }
 
 ; function put
-define internal fastcc void @f.put(ptr noundef %v0, i64 noundef %v1.0, i64 noundef %v1.1) nounwind {
+define internal fastcc void @f.put(ptr noundef %v0, i64 noundef %v1.0, i64 %v1.1) nounwind {
 b0:
   store i64 %v1.0, ptr %v0, align 8
   %t.0 = getelementptr i8, ptr %v0, i64 8
