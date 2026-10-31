@@ -2403,3 +2403,12 @@ Left:
   step would save the call and its arguments.
 - A `match` whose branches each await still writes the code after the
   `match` in each branch that goes on.
+
+## 61. Reading `op.step` after `take_seat`, not reproduced
+
+Closed as not reproduced. Found while evented parked a task with its
+request in the mail, beside the LUS9002 on `box.want.bound` (fixed with
+`a_read_past_a_candidate_whose_question_meets_a_limit`), and kept with no
+case. `early_cell = op.cell; early = op.step;` right after `take_seat` in
+`perform`'s `.Spawn` branch checks at 53397de9, with and without that fix
+and the fix of the index of the scope.
