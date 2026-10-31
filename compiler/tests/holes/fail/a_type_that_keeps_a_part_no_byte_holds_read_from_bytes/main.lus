@@ -13,6 +13,10 @@ again = function (item: Proved) -> (n: u8, valid: bytes.Valid(Proved, bytes.to_b
     (n = 0)   //~ ERROR LUS3005
 };
 
+// A proof beside `n` gives `Option(Proved)` a value of `n` for `.None`, and
+// such a type keeps the proof, so no bytes are a value of it either.
+optional = function () -> bytes.Valid(Option(Proved), [.Uninit; 8]) { _ };   //~ ERROR LUS3005
+
 nothing = function () -> bytes.Valid(Array(Unit, 2), []) { _ };   //~ ERROR LUS3005
 
 unit = function () -> bytes.Valid(Unit, []) { _ };   //~ ERROR LUS3005

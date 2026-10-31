@@ -1,0 +1,11 @@
+// `Stopped` keeps `.Cancelled` and `.TimedOut` in the values 254 and 255 of
+// the tag of `Error`, which holds 0 to 20 (lang.md 5). Any other first byte is
+// read as the tag of `Error` in `.Failed`, and 100 is no tag of it, so those
+// bytes are no value of `Stopped` (lang.md 3.5).
+
+bytes = std.bytes;
+
+Error = type { A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, Other(number: i32) };
+Stopped = type { Failed(error: Error), Cancelled, TimedOut };
+
+stray = function () -> bytes.Valid(Stopped, [.Init(bytes.number(n = 100)), .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit]) { _ };   //~ ERROR LUS3005
