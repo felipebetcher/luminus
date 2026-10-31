@@ -11087,9 +11087,9 @@ once, and the `Listen` of each bell:
 ```
 pub Channel = type (T: 1 Type, n: Nat) {
     pub Channel(
-        sent: u64, shut: u64, rx_waits: u64, count: u64, tail: u64, last: u64, tx_cap: u64,
+        sent: u64, shut: u64, rx_waits: u64, count: u64, tail: u64, last: u64, tx_cap: u64, tx_sleeps: u64,
         tx_pad: Array(u64, 16),
-        got: u64, tx_waits: u64, taken: u64, head: u64, closing: u64, limit: u64, rx_cap: u64,
+        got: u64, tx_waits: u64, taken: u64, head: u64, closing: u64, limit: u64, rx_cap: u64, rx_sleeps: u64,
         rx_pad: Array(u64, 16),
         rx: Bell, tx: Bell, slots: Array(T, n),
     ),
@@ -11099,14 +11099,15 @@ pub Channel = type (T: 1 Type, n: Nat) {
 - `n` is the capacity, which the caller chooses. It is a key wherever a
   function's code reaches the cell, `n: const Nat`, since the cell's layout
   reads it (section 2.15); `make` takes it at run time too, as `cap` with
-  `Eq(nat(cap), n)` and `Lt(0, n)`. The first seven words are the
+  `Eq(nat(cap), n)` and `Lt(0, n)`. The first eight words are the
   sender's: its count `sent`; `shut`, which it writes from `0` to `1` at
-  the close; the receiver's flag `rx_waits`; its own copy of its count, its
-  place in the ring, `last`, the count it closed at, and its copy of the
-  capacity. The next seven are the receiver's, the same way: `got`, the
+  the close; the receiver's flag `rx_waits`, which the sender reads at
+  every message; its own copy of its count, its place in the ring, `last`,
+  the count it closed at, its copy of the capacity, and whether its own
+  flag is set. The next eight are the receiver's, the same way: `got`, the
   sender's flag `tx_waits`, its copy of `got`, its place, `closing`, whether
-  it found the close, `limit`, its copy of `last`, and its copy of the
-  capacity. 128 bytes that nothing uses keep the words of the two sides on
+  it found the close, `limit`, its copy of `last`, its copy of the
+  capacity, and whether its own flag is set. 128 bytes that nothing uses keep the words of the two sides on
   cache lines of their own. Then come two bells of 16 bytes and the `n`
   cells: nothing is allocated per message, and a message is written once
   and moved out once.
@@ -11118,23 +11119,28 @@ pub Channel = type (T: 1 Type, n: Nat) {
   the cell after the last message with a plain store, and publishes it by
   a store of `sent` at `.Release`; a receive loads `sent` at `.Acquire`,
   moves the message out with a plain load, and frees its cell by a store
-  of `got` at `.Release`. On x86_64 and arm64 none of these is a locked
-  instruction.
+  of `got` at `.Release`. Then each fences at `.Sequential` and loads the
+  other side's flag (below). On x86_64 and arm64 none of these but the
+  fence is a locked instruction or a barrier.
 - `waiting` says what a side does where it finds the ring full or empty:
   `.Spins(next)`, it tries again after a yield, with `next` its count of
   tries; `.Sleeps`, it waits on its bell. `waiting_after(spins)` gives
   `.Spins` while `spins` is below `spin_turns`, 32, then `.Sleeps`, and a
-  side counts from `0` again after a message. A side that sleeps sets its
-  flag, `rx_waits` or `tx_waits`, by an `rmw` `.Or` of `1` at
-  `.AcquireRelease`, looks at the ring again in the same call, and awaits
-  its bell, `.Notify`: the receiver on `at.rx`, the sender on `at.tx`.
-  After each send, each receive and the close, the other side clears that
-  flag by an `rmw` `.And` of `0` at `.AcquireRelease`, and rings the bell
-  where the flag was set. Two updates of one word are in one order and each
-  reads the one before, so either the second look of the side that sleeps
-  finds the message or the other side finds the flag: no wake is lost. A
-  ring before the wait is taken by the wait (above), and a side that is
-  woken tries again. A channel whose sides do not sleep makes no ring.
+  side counts from `0` again after a message. The flags are an
+  eventcount, and each has one writer, the side that sleeps on it. A side
+  that is to sleep sets its flag, `rx_waits` or `tx_waits`, from `0` to
+  `1` by a compare and exchange, fences at `.Sequential`, looks at the
+  ring again in the same call, and awaits its bell, `.Notify`: the
+  receiver on `at.rx`, the sender on `at.tx`. After each send, each
+  receive and the close, the other side fences at `.Sequential`, loads
+  that flag at `.Relaxed`, and rings the bell where it is set. Of two
+  fences at `.Sequential` one is first, so either the second look of the
+  side that sleeps finds the message or the other side finds the flag: no
+  wake is lost. A side clears its own flag by a store of `0` when it next
+  sends or receives. A ring before the wait is taken by the wait (above),
+  and a side that is woken tries again. A channel whose sides do not sleep
+  makes no ring, and a message costs each side a fence and a load of a
+  flag.
 - `close(at, sender)` takes the sender and gives `Closed`, the right to end
   the channel from its side: it writes its count in `last` and publishes
   the close by a store of `1` in `shut` at `.Release`. No message is sent
@@ -11142,7 +11148,9 @@ pub Channel = type (T: 1 Type, n: Nat) {
   the two `Listen`, and gives the cell back `.Uninit`.
 
 What the proofs say: an `.Atomic` invariant holds the three rising cells,
-the two flags, and two chains of cells. The messages, from the receiver's
+the two flags, and two chains of cells. A flag of `0` is `.Open` and any
+other value `.Held`, so the side that set its flag holds the `Turn` of its
+write, and its store of `0` gives the `Turn` back. The messages, from the receiver's
 count to the count sent, each in the cell of its slot, under the stamp of
 the write of `sent` that published it. The free cells, from the count sent
 to `n` past the receiver's count, each under the stamp of the write of
@@ -11165,7 +11173,8 @@ be. `abandon` ends a channel whose two sides one holder has, where the
 task that was to take one could not be made: with both halves of each part
 it cancels the invariant, lets the messages left go, for a `T` of class
 `*`, and gives the cell back. `reclaim` does the same from `Closed` and a
-`Receiver` that stopped before it found the channel drained. A side keeps
+`Receiver` that stopped before it found the channel drained. Each clears
+the flags that are set first, and so does `end`. A side keeps
 what its thread has seen of its own last write as a `Sees` (section 4.10),
 so a task may take it as an argument.
 

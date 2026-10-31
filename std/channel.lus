@@ -52,7 +52,7 @@ driver = std.driver;
 (Ref, Access, at_cell, at_offset) = std.memory;
 invariant = std.invariant;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
-(Phase, Write, View, ViewLe, In, Sees, At, Cell, RiseCell, Seen, Turn, Wrote, view, join) = std.atomic;
+(Phase, Write, View, ViewLe, In, Sees, At, Cell, RiseCell, Seen, Turn, Wrote, Exchanged, view, join, none) = std.atomic;
 (Event, Host) = std.effects;
 (Bell, Listen, Ring, make_bell, end_bell, ring_bell) = std.driver;
 
@@ -565,6 +565,7 @@ pub Channel = type (T: 1 Type, n: Nat) {
         tail: u64,
         last: u64,
         tx_cap: u64,
+        tx_sleeps: u64,
         tx_pad: Array(u64, 16),
         got: u64,
         tx_waits: u64,
@@ -573,6 +574,7 @@ pub Channel = type (T: 1 Type, n: Nat) {
         closing: u64,
         limit: u64,
         rx_cap: u64,
+        rx_sleeps: u64,
         rx_pad: Array(u64, 16),
         rx: Bell,
         tx: Bell,
@@ -580,12 +582,19 @@ pub Channel = type (T: 1 Type, n: Nat) {
     ),
 };
 
-// A flag that any side writes, by an update in place.
-pub open_flag = function (value: u64) -> Phase { .Open };
+// A flag of 0 is .Open, and any other value .Held (below, the flags).
+pub wait_rule = function (value: u64) -> Phase {
+    match nat(value) {
+        .Zero { .Open }
+        .Succ(more) { .Held }
+    }
+};
 
-// No value of a flag is held, which an update in place asks.
-never_held = function (any: u64) -> Not(Eq(open_flag(any), .Held)) {
-    function (held) { match held { } }
+// Whether a side's flag is set, by its plain copy `m`: where it is, the side
+// holds the Turn of the flag's last write, its own.
+pub Waits = tracked type (at: Ref(u64), id: Name, m: u64) {
+    Clear(clear: Eq(m, 0)),
+    Set(set: Eq(m, 1), w: Write, turn: Turn(at, id, w)),
 };
 
 // The names of the parts of a channel: the five atomic cells, and the tickets
@@ -683,10 +692,10 @@ pub Inside = function (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Ids) ->
         shut: RiseCell(at.shut.ref, names.shut, hv, hw),
         rv: 0 u64,
         rw: Write,
-        rxw: Cell(at.rx_waits.ref, names.rxw, open_flag, rv, rw),
+        rxw: Cell(at.rx_waits.ref, names.rxw, wait_rule, rv, rw),
         tv: 0 u64,
         tw: Write,
-        txw: Cell(at.tx_waits.ref, names.txw, open_flag, tv, tw),
+        txw: Cell(at.tx_waits.ref, names.txw, wait_rule, tv, tw),
         behind: Le(nat(gv), nat(sv)),
         ahead: Le(nat(sv), add(nat(gv), n)),
         fr: Nat,
@@ -743,6 +752,9 @@ pub Sender = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
         c: 0 u64,
         cap: Access(at.tx_cap.ref, c),
         size: Eq(nat(c), n),
+        sm: 0 u64,
+        sleeps: Access(at.tx_sleeps.ref, sm),
+        waits: Waits(at.tx_waits.ref, names.ids.txw, sm),
         last: Access(at.last.ref, .Uninit),
         tx_pad: Access(at.tx_pad.ref, .Uninit),
         rx_pad: Access(at.rx_pad.ref, .Uninit),
@@ -755,11 +767,12 @@ pub Sender = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
 // its ticket of reading; after, the count the sender closed at in `limit`, a
 // half of the access to `last` that holds it, and that it has seen the write
 // of the close, and so the last write of `sent`.
-pub Learnt = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names, f: u64) {
+pub Learnt = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names, f: u64, lim: u64) {
     Reading(zero: Eq(f, 0), limit: Access(at.limit.ref, .Uninit), turn: Ticket(names.ids.reading)),
     Closing(
         one: Eq(f, 1),
         final: 0 u64,
+        at_lim: Eq(final, lim),
         limit: Access(at.limit.ref, final),
         fresh: Access(at.last.ref, final, 1/2),
         hw: Write,
@@ -794,9 +807,13 @@ pub Receiver = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: N
         cap: Access(at.rx_cap.ref, c),
         size: Eq(nat(c), n),
         some: Lt(0, n),
+        rm: 0 u64,
+        sleeps: Access(at.rx_sleeps.ref, rm),
+        waits: Waits(at.rx_waits.ref, names.ids.rxw, rm),
         f: 0 u64,
         flag: Access(at.closing.ref, f),
-        learnt: Learnt(at, names, f),
+        lim: 0 u64,
+        learnt: Learnt(at, names, f, lim),
         idle: Ticket(names.ids.idle_rx),
         alive: Ticket(names.ids.alive),
         ring: Ring(at.tx.ref),
@@ -822,6 +839,7 @@ pub Closed = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
         tail: Access(at.tail.ref, i),
         c: 0 u64,
         cap: Access(at.tx_cap.ref, c),
+        sleeps: Access(at.tx_sleeps.ref, 0),
         tx_pad: Access(at.tx_pad.ref, .Uninit),
         rx_pad: Access(at.rx_pad.ref, .Uninit),
         idle: Ticket(names.ids.idle_tx),
@@ -846,6 +864,9 @@ pub Drained = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Na
         c: 0 u64,
         cap: Access(at.rx_cap.ref, c),
         some: Lt(0, n),
+        rm: 0 u64,
+        sleeps: Access(at.rx_sleeps.ref, rm),
+        waits: Waits(at.rx_waits.ref, names.ids.rxw, rm),
         flag: Access(at.closing.ref, 1),
         final: 0 u64,
         limit: Access(at.limit.ref, final),
@@ -935,8 +956,8 @@ fresh_inside = tracked function (
     sent: RiseCell(at.sent.ref, ids.sent, 0, sw),
     got: RiseCell(at.got.ref, ids.got, 0, gw),
     shut: RiseCell(at.shut.ref, ids.shut, 0, hw),
-    rxw: Cell(at.rx_waits.ref, ids.rxw, open_flag, 0, rw),
-    txw: Cell(at.tx_waits.ref, ids.txw, open_flag, 0, tw),
+    rxw: Cell(at.rx_waits.ref, ids.rxw, wait_rule, 0, rw),
+    txw: Cell(at.tx_waits.ref, ids.txw, wait_rule, 0, tw),
     l_rx: Ticket(ids.lent_rx),
     l_tx: Ticket(ids.lent_tx),
     free: Frees(at.slots.ref, ids.got, 0, n),
@@ -1027,12 +1048,14 @@ pub make = function (
     mut at.count = 0;
     mut at.tail = 0;
     mut at.tx_cap = cap;
+    mut at.tx_sleeps = 0;
     mut at.got = 0;
     mut at.tx_waits = 0;
     mut at.taken = 0;
     mut at.head = 0;
     mut at.closing = 0;
     mut at.rx_cap = cap;
+    mut at.rx_sleeps = 0;
     mut at.rx = .Bell(state = 0, pad = 0, waiter = 0);
     mut at.tx = .Bell(state = 0, pad = 0, waiter = 0);
     (access = blank) = memory.spread(at = at.slots.ref);
@@ -1044,9 +1067,9 @@ pub make = function (
     (id = hid, w = hw, cell = shut_cell, seen = shut_seen, saw = shut_saw, published = nothing_h, wrote = shut_wrote, turn = shut_turn) =
         atomic.rise_share(at = at.shut.ref, P = Unit);
     atomic.at_objective(kept = nothing_h);
-    (id = rid, w = rw, cell = rx_cell, seen = rx_seen, published = nothing_r) = atomic.share(at = at.rx_waits.ref, rule = open_flag, P = Unit);
+    (id = rid, w = rw, cell = rx_cell, seen = rx_seen, published = nothing_r) = atomic.share(at = at.rx_waits.ref, rule = wait_rule, P = Unit);
     atomic.at_objective(kept = nothing_r);
-    (id = tid, w = tw, cell = tx_cell, seen = tx_seen, published = nothing_t) = atomic.share(at = at.tx_waits.ref, rule = open_flag, P = Unit);
+    (id = tid, w = tw, cell = tx_cell, seen = tx_seen, published = nothing_t) = atomic.share(at = at.tx_waits.ref, rule = wait_rule, P = Unit);
     atomic.at_objective(kept = nothing_t);
     (free = frees) = first_frees(slots = at.slots.ref, zero = 0, wrote = got_wrote, none = .Refl, some = some, kept = ring_kept);
     (tickets = .Tickets(idle_tx = idle_tx, lent_tx = lent_tx, idle_rx = idle_rx, lent_rx = lent_rx, reading = reading, closing = closing, rmark = rmark, alive = alive, t_idle_tx = t_idle_tx, t_lent_tx = t_lent_tx, t_idle_rx = t_idle_rx, t_lent_rx = t_lent_rx, t_reading = t_reading, t_closing = t_closing, t_rmark = t_rmark, t_alive = t_alive)) = new_tickets();
@@ -1102,6 +1125,8 @@ pub make = function (
             slot = .Refl,
             c = cap,
             size = size,
+            sm = 0,
+            waits = .Clear(clear = .Refl),
             idle = t_idle_tx,
             ring = rx_ring,
         ),
@@ -1119,7 +1144,10 @@ pub make = function (
             slot = .Refl,
             c = cap,
             size = size,
+            rm = 0,
+            waits = .Clear(clear = .Refl),
             f = 0,
+            lim = 0,
             learnt = .Reading(zero = .Refl, turn = t_reading),
             idle = t_idle_rx,
             alive = t_alive,
@@ -1150,14 +1178,109 @@ next_slot = function (n: Nat, p: Nat, i: u64, c: u64, size: Eq(nat(c), n), insid
 };
 
 // ---- The flags ---------------------------------------------------------------
-// Each flag says that a side waits on its bell. It is set by an or by 1 and
-// cleared by an and by 0, each one update in place at .AcquireRelease, which
-// gives the value it found. Two updates of one word are in one order, and each
-// sees what the one before it published: so of a side that sets the flag and
-// then looks at the ring, and the other that changed the ring and then clears
-// the flag, one sees the other.
+// Each flag says that a side waits on its bell, and only that side writes it:
+// the eventcount of Folly's EventCount and of Vyukov. A side that is to sleep
+// sets its flag, fences at .Sequential and looks at the ring again; the other
+// side, after the store that publishes a message or the close, fences at
+// .Sequential and loads the flag, and rings where it is set. Of two fences at
+// .Sequential one comes first, so of the store before one and the load after
+// the other, one sees the other: no wake is lost. A side clears its own flag
+// when it next receives or sends, so a message costs the other side a fence
+// and a load, and no update in place.
+//
+// A flag of 0 is .Open, and any other value .Held: a side sets its flag from
+// 0 by a compare and exchange, which gives it the Turn, and clears it by a
+// store of 0, which gives the Turn back. A plain word of the side says
+// whether it is set.
 
-// The receiver says it waits.
+// A fence at .Sequential that acquires nothing and releases nothing: it
+// orders the thread's store before it and its load after it.
+full_fence = function (thread: ThreadId, bound: Bound, mask: Mask(thread, bound)) -> (mask) {
+    (will = nothing) = atomic.acquires_none(thread = thread);
+    (kept = empty) = atomic.at_plain(P = Unit, v = none, held = .Unit);
+    (pending = waiting) = atomic.pending_at(P = Unit, v = none, thread = thread, will = nothing, kept = empty);
+    (released = (kept = after)) = atomic.fence(order = .Sequential, P = Unit, Q = Unit, pending = waiting, held = .Unit);
+    atomic.at_objective(kept = after);
+};
+
+// What the exchange of a flag from 0 to 1 needs of the side's token: where
+// the flag is set, the side holds the Turn of its last write, so the state
+// is .Held and not 0.
+held_of = tracked function (
+    flag: Ref(u64),
+    id: Name,
+    value: 0 u64,
+    w: Write,
+    m: 0 u64,
+    cell: Cell(flag, id, wait_rule, value, w),
+    waits: Waits(flag, id, m),
+) -> (cell, waits, held_if: function (one: Eq(m, 1)) -> Eq(wait_rule(value), .Held)) {
+    match waits {
+        .Clear(clear = zero) {
+            (
+                cell = cell,
+                waits = .Clear(clear = zero),
+                held_if = function (one) {
+                    bad = cong(function (x) { nat(x) }, trans(sym(zero), one));
+                    match bad { }
+                },
+            )
+        }
+        .Set(set = one, w = r, turn = turn) {
+            (cell = kept, turn = back, held = held) = atomic.turn_last(at = flag, cell = cell, turn = turn);
+            (cell = kept, waits = .Set(set = one, w = r, turn = back), held_if = function (x) { held })
+        }
+    }
+};
+
+// The exchange that sets a flag from 0: where it succeeds, the flag was
+// clear, and the side has the Turn of the write of 1. Where it fails, the
+// flag was set already, by the side.
+settle_flag = tracked function (
+    flag: Ref(u64),
+    id: Name,
+    thread: ThreadId,
+    old: 0 u64,
+    last: Write,
+    here: View,
+    found: 0 u64,
+    ok: Dec(Eq(found, 0)),
+    saw: In(here),
+    m: 0 u64,
+    waits: Waits(flag, id, m),
+    held_if: function (one: Eq(m, 1)) -> Eq(wait_rule(old), .Held),
+    outcome: tracked Exchanged(flag, id, wait_rule, old, last, 1, .Release, .Relaxed, thread, none, here, ok),
+) -> (
+    state: 0 u64,
+    w: Write,
+    cell: Cell(flag, id, wait_rule, state, w),
+    got: match ok {
+        .Yes { (waits: Waits(flag, id, 1)) }
+        .No { (waits: Waits(flag, id, m)) }
+    },
+) {
+    match ok {
+        .Yes {
+            (same = was, next = written, cell = cell, turn = stamped) = outcome;
+            (held = turn) = atomic.at_elim(saw = saw, kept = stamped);
+            match waits {
+                .Set(set = one) {
+                    bad = held_if(one);
+                    .Refl = was;
+                    match bad { }
+                }
+                .Clear { (cell = cell, got = (waits = .Set(set = .Refl, w = written, turn = turn))) }
+            }
+        }
+        .No {
+            (cell = cell) = outcome;
+            (cell = cell, got = (waits))
+        }
+    }
+};
+
+// The receiver sets its flag from 0, by a compare and exchange. Where the flag
+// is set already, the exchange fails and leaves it.
 set_rx_waits = function (
     T: 1 Type,
     n: const Nat,
@@ -1166,31 +1289,82 @@ set_rx_waits = function (
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
+    m: 0 u64,
+    waits: Waits(at.rx_waits.ref, names.ids.rxw, m),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
     mask: Mask(thread, bound),
-) -> (old: u64, stake, part, mask) {
+) -> (
+    found: 0 u64,
+    ok: Dec(Eq(found, 0)),
+    got: match ok {
+        .Yes { (waits: Waits(at.rx_waits.ref, names.ids.rxw, 1)) }
+        .No { (waits: Waits(at.rx_waits.ref, names.ids.rxw, m)) }
+    },
+    stake,
+    part,
+    mask,
+) {
+    (saw = start) = atomic.in_none();
+    atomic.released_none(thread = thread);
+    (inside = (behind = behind, ahead = ahead, received = received, sendable = sendable)) = invariant.open(handle = shared, above = above);
+    (cell = flag0, waits = mine, held_if = held_if) = held_of(flag = at.rx_waits.ref, waits = waits);
+    (found, ok, seen = lent, saw = here, outcome = outcome) = atomic.compare_exchange(
+        at = at.rx_waits.ref,
+        expected = 0,
+        desired = 1,
+        success = .Release,
+        failure = .Relaxed,
+        cell = flag0,
+        seen = part,
+        saw = start,
+    );
+    (cell = flag, got = got) = settle_flag(flag = at.rx_waits.ref, ok, saw = here, waits = mine, held_if = held_if, outcome = outcome);
+    invariant.close(handle = shared, inside = (rxw = flag, behind = behind, ahead = ahead, received = received, sendable = sendable));
+    (held = back) = atomic.at_elim(saw = here, kept = lent);
+    (ok, found = found, got = got, part = back)
+};
+
+// The receiver clears its flag, by a store of 0 at .Release.
+clear_rx_waits = function (
+    T: 1 Type,
+    n: const Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    shared: Shared(at, names),
+    stake: Stake(names.name, 1/2),
+    part: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
+    w: Write,
+    turn: Turn(at.rx_waits.ref, names.ids.rxw, w),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+) -> (stake, part, mask) {
     (saw = start) = atomic.in_none();
     (inside = (behind = behind, ahead = ahead, received = received, sendable = sendable)) = invariant.open(handle = shared, above = above);
-    (old, cell = flag, seen = lent, saw = here, turn = nothing) = atomic.rmw(
+    (cell = flag0, turn = mine, same = last) = atomic.turn_last(at = at.rx_waits.ref, turn = turn);
+    .Refl = last;
+    (cell = flag, seen = lent, saw = here, turn = gone) = atomic.store(
         at = at.rx_waits.ref,
-        by = 1,
-        op = .Or,
-        order = .AcquireRelease,
-        released = atomic.none,
-        never_held = never_held,
+        value = 0,
+        order = .Release,
+        released = none,
+        cell = flag0,
         seen = part,
+        turn = mine,
         saw = start,
     );
     invariant.close(handle = shared, inside = (rxw = flag, behind = behind, ahead = ahead, received = received, sendable = sendable));
     (held = back) = atomic.at_elim(saw = here, kept = lent);
-    atomic.at_objective(kept = nothing);
-    (old, part = back)
+    atomic.at_objective(kept = gone);
+    (part = back)
 };
 
-// The sender clears what the receiver said, and learns whether it waits.
-clear_rx_waits = function (
+// The sender loads the receiver's flag, at .Relaxed: the fence before it
+// orders it.
+look_rx_waits = function (
     T: 1 Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
@@ -1202,26 +1376,17 @@ clear_rx_waits = function (
     bound: Bound,
     above: Below(1, bound),
     mask: Mask(thread, bound),
-) -> (old: u64, stake, part, mask) {
+) -> (waits: u64, stake, part, mask) {
     (saw = start) = atomic.in_none();
     (inside = (behind = behind, ahead = ahead, received = received, sendable = sendable)) = invariant.open(handle = shared, above = above);
-    (old, cell = flag, seen = lent, saw = here, turn = nothing) = atomic.rmw(
-        at = at.rx_waits.ref,
-        by = 0,
-        op = .And,
-        order = .AcquireRelease,
-        released = atomic.none,
-        never_held = never_held,
-        seen = part,
-        saw = start,
-    );
+    (got = waits, cell = flag, seen = lent, saw = here) = atomic.load(at = at.rx_waits.ref, order = .Relaxed, seen = part, saw = start);
     invariant.close(handle = shared, inside = (rxw = flag, behind = behind, ahead = ahead, received = received, sendable = sendable));
     (held = back) = atomic.at_elim(saw = here, kept = lent);
-    atomic.at_objective(kept = nothing);
-    (old, part = back)
+    (waits, part = back)
 };
 
-// The sender says it waits.
+// The sender sets its flag from 0, by a compare and exchange. Where the flag
+// is set already, the exchange fails and leaves it.
 set_tx_waits = function (
     T: 1 Type,
     n: const Nat,
@@ -1230,31 +1395,82 @@ set_tx_waits = function (
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
+    m: 0 u64,
+    waits: Waits(at.tx_waits.ref, names.ids.txw, m),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
     mask: Mask(thread, bound),
-) -> (old: u64, stake, part, mask) {
+) -> (
+    found: 0 u64,
+    ok: Dec(Eq(found, 0)),
+    got: match ok {
+        .Yes { (waits: Waits(at.tx_waits.ref, names.ids.txw, 1)) }
+        .No { (waits: Waits(at.tx_waits.ref, names.ids.txw, m)) }
+    },
+    stake,
+    part,
+    mask,
+) {
+    (saw = start) = atomic.in_none();
+    atomic.released_none(thread = thread);
+    (inside = (behind = behind, ahead = ahead, received = received, sendable = sendable)) = invariant.open(handle = shared, above = above);
+    (cell = flag0, waits = mine, held_if = held_if) = held_of(flag = at.tx_waits.ref, waits = waits);
+    (found, ok, seen = lent, saw = here, outcome = outcome) = atomic.compare_exchange(
+        at = at.tx_waits.ref,
+        expected = 0,
+        desired = 1,
+        success = .Release,
+        failure = .Relaxed,
+        cell = flag0,
+        seen = part,
+        saw = start,
+    );
+    (cell = flag, got = got) = settle_flag(flag = at.tx_waits.ref, ok, saw = here, waits = mine, held_if = held_if, outcome = outcome);
+    invariant.close(handle = shared, inside = (txw = flag, behind = behind, ahead = ahead, received = received, sendable = sendable));
+    (held = back) = atomic.at_elim(saw = here, kept = lent);
+    (ok, found = found, got = got, part = back)
+};
+
+// The sender clears its flag, by a store of 0 at .Release.
+clear_tx_waits = function (
+    T: 1 Type,
+    n: const Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    shared: Shared(at, names),
+    stake: Stake(names.name, 1/2),
+    part: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
+    w: Write,
+    turn: Turn(at.tx_waits.ref, names.ids.txw, w),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+) -> (stake, part, mask) {
     (saw = start) = atomic.in_none();
     (inside = (behind = behind, ahead = ahead, received = received, sendable = sendable)) = invariant.open(handle = shared, above = above);
-    (old, cell = flag, seen = lent, saw = here, turn = nothing) = atomic.rmw(
+    (cell = flag0, turn = mine, same = last) = atomic.turn_last(at = at.tx_waits.ref, turn = turn);
+    .Refl = last;
+    (cell = flag, seen = lent, saw = here, turn = gone) = atomic.store(
         at = at.tx_waits.ref,
-        by = 1,
-        op = .Or,
-        order = .AcquireRelease,
-        released = atomic.none,
-        never_held = never_held,
+        value = 0,
+        order = .Release,
+        released = none,
+        cell = flag0,
         seen = part,
+        turn = mine,
         saw = start,
     );
     invariant.close(handle = shared, inside = (txw = flag, behind = behind, ahead = ahead, received = received, sendable = sendable));
     (held = back) = atomic.at_elim(saw = here, kept = lent);
-    atomic.at_objective(kept = nothing);
-    (old, part = back)
+    atomic.at_objective(kept = gone);
+    (part = back)
 };
 
-// The receiver clears what the sender said, and learns whether it waits.
-clear_tx_waits = function (
+// The receiver loads the sender's flag, at .Relaxed: the fence before it
+// orders it.
+look_tx_waits = function (
     T: 1 Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
@@ -1266,23 +1482,222 @@ clear_tx_waits = function (
     bound: Bound,
     above: Below(1, bound),
     mask: Mask(thread, bound),
-) -> (old: u64, stake, part, mask) {
+) -> (waits: u64, stake, part, mask) {
     (saw = start) = atomic.in_none();
     (inside = (behind = behind, ahead = ahead, received = received, sendable = sendable)) = invariant.open(handle = shared, above = above);
-    (old, cell = flag, seen = lent, saw = here, turn = nothing) = atomic.rmw(
-        at = at.tx_waits.ref,
-        by = 0,
-        op = .And,
-        order = .AcquireRelease,
-        released = atomic.none,
-        never_held = never_held,
-        seen = part,
-        saw = start,
-    );
+    (got = waits, cell = flag, seen = lent, saw = here) = atomic.load(at = at.tx_waits.ref, order = .Relaxed, seen = part, saw = start);
     invariant.close(handle = shared, inside = (txw = flag, behind = behind, ahead = ahead, received = received, sendable = sendable));
     (held = back) = atomic.at_elim(saw = here, kept = lent);
-    atomic.at_objective(kept = nothing);
-    (old, part = back)
+    (waits, part = back)
+};
+
+// A clear flag's token holds nothing.
+forget_clear = tracked function (at: Ref(u64), id: Name, m: 0 u64, zero: Eq(m, 0), waits: Waits(at, id, m)) {
+    match waits {
+        .Clear { }
+        .Set(set = one) {
+            .Refl = zero;
+            bad = cong(function (x) { nat(x) }, one);
+            match bad { }
+        }
+    }
+};
+
+// A set flag's token holds the Turn of its last write.
+turn_of = tracked function (at: Ref(u64), id: Name, m: 0 u64, some: Not(Eq(m, 0)), waits: Waits(at, id, m))
+    -> (w: Write, turn: Turn(at, id, w)) {
+    match waits {
+        .Clear(clear = zero) { match some(zero) { } }
+        .Set(w = w, turn = turn) { (w = w, turn = turn) }
+    }
+};
+
+// The sender, which is to sleep, sets its flag, and fences: the look at the
+// ring that comes next is after both.
+arm_tx = function (
+    T: 1 Type,
+    n: const Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    shared: Shared(at, names),
+    stake: Stake(names.name, 1/2),
+    part: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
+    m: 0 u64,
+    sleeps: Access(at.tx_sleeps.ref, m),
+    waits: Waits(at.tx_waits.ref, names.ids.txw, m),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+) -> (m2: 0 u64, sleeps: Access(at.tx_sleeps.ref, m2), waits: Waits(at.tx_waits.ref, names.ids.txw, m2), stake, part, mask) {
+    (ok, got = got, part = back) = set_tx_waits(at, names = names, shared = shared, part = part, m = m, waits = waits, above = above);
+    full_fence();
+    match ok {
+        .Yes {
+            (waits = set) = got;
+            mut at.tx_sleeps = 1;
+            (m2 = 1, waits = set, part = back)
+        }
+        .No {
+            (waits = same) = got;
+            (m2 = m, waits = same, part = back)
+        }
+    }
+};
+
+// The sender clears its flag where it is set: it is awake.
+disarm_tx = function (
+    T: 1 Type,
+    n: const Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    shared: Shared(at, names),
+    stake: Stake(names.name, 1/2),
+    part: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
+    m: 0 u64,
+    sleeps: Access(at.tx_sleeps.ref, m),
+    waits: Waits(at.tx_waits.ref, names.ids.txw, m),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+) -> (sleeps: Access(at.tx_sleeps.ref, 0), waits: Waits(at.tx_waits.ref, names.ids.txw, 0), stake, part, mask) {
+    mm = at.tx_sleeps;
+    match mm == 0 {
+        .Yes(proof = zero) {
+            .Refl = zero;
+            (waits = waits, part = part)
+        }
+        .No(refutation = some) {
+            (w = w, turn = turn) = turn_of(at = at.tx_waits.ref, some = some, waits = waits);
+            (part = back) = clear_tx_waits(at, names = names, shared = shared, part = part, w = w, turn = turn, above = above);
+            mut at.tx_sleeps = 0;
+            (waits = .Clear(clear = .Refl), part = back)
+        }
+    }
+};
+
+// The sender, after the store that published a message or the close, fences
+// and rings the receiver where its flag is set.
+wake_rx = function (
+    T: 1 Type,
+    n: const Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    shared: Shared(at, names),
+    stake: Stake(names.name, 1/2),
+    part: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
+    ring: Ring(at.rx.ref),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+    done: List(Event),
+    host: Host(done),
+) -> (part, ring, stake, mask, host: Host(append(_, done))) {
+    full_fence();
+    (waits = theirs, part = back) = look_rx_waits(at, names = names, shared = shared, part = part, above = above);
+    match theirs == 0 {
+        .Yes { (part = back, ring = ring) }
+        .No {
+            (ring = rung) = ring_bell(ev = at.rx.ref, ring = ring);
+            (part = back, ring = rung)
+        }
+    }
+};
+
+// The receiver, which is to sleep, sets its flag, and fences: the look at the
+// ring that comes next is after both.
+arm_rx = function (
+    T: 1 Type,
+    n: const Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    shared: Shared(at, names),
+    stake: Stake(names.name, 1/2),
+    part: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
+    m: 0 u64,
+    sleeps: Access(at.rx_sleeps.ref, m),
+    waits: Waits(at.rx_waits.ref, names.ids.rxw, m),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+) -> (m2: 0 u64, sleeps: Access(at.rx_sleeps.ref, m2), waits: Waits(at.rx_waits.ref, names.ids.rxw, m2), stake, part, mask) {
+    (ok, got = got, part = back) = set_rx_waits(at, names = names, shared = shared, part = part, m = m, waits = waits, above = above);
+    full_fence();
+    match ok {
+        .Yes {
+            (waits = set) = got;
+            mut at.rx_sleeps = 1;
+            (m2 = 1, waits = set, part = back)
+        }
+        .No {
+            (waits = same) = got;
+            (m2 = m, waits = same, part = back)
+        }
+    }
+};
+
+// The receiver clears its flag where it is set: it is awake.
+disarm_rx = function (
+    T: 1 Type,
+    n: const Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    shared: Shared(at, names),
+    stake: Stake(names.name, 1/2),
+    part: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
+    m: 0 u64,
+    sleeps: Access(at.rx_sleeps.ref, m),
+    waits: Waits(at.rx_waits.ref, names.ids.rxw, m),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+) -> (sleeps: Access(at.rx_sleeps.ref, 0), waits: Waits(at.rx_waits.ref, names.ids.rxw, 0), stake, part, mask) {
+    mm = at.rx_sleeps;
+    match mm == 0 {
+        .Yes(proof = zero) {
+            .Refl = zero;
+            (waits = waits, part = part)
+        }
+        .No(refutation = some) {
+            (w = w, turn = turn) = turn_of(at = at.rx_waits.ref, some = some, waits = waits);
+            (part = back) = clear_rx_waits(at, names = names, shared = shared, part = part, w = w, turn = turn, above = above);
+            mut at.rx_sleeps = 0;
+            (waits = .Clear(clear = .Refl), part = back)
+        }
+    }
+};
+
+// The receiver, after the store that published a message or the close, fences
+// and rings the sender where its flag is set.
+wake_tx = function (
+    T: 1 Type,
+    n: const Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    shared: Shared(at, names),
+    stake: Stake(names.name, 1/2),
+    part: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
+    ring: Ring(at.tx.ref),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+    done: List(Event),
+    host: Host(done),
+) -> (part, ring, stake, mask, host: Host(append(_, done))) {
+    full_fence();
+    (waits = theirs, part = back) = look_tx_waits(at, names = names, shared = shared, part = part, above = above);
+    match theirs == 0 {
+        .Yes { (part = back, ring = ring) }
+        .No {
+            (ring = rung) = ring_bell(ev = at.tx.ref, ring = ring);
+            (part = back, ring = rung)
+        }
+    }
 };
 
 // ---- send ------------------------------------------------------------------
@@ -1544,6 +1959,9 @@ pub try_send = function (
         c = c,
         cap = cap,
         size = size,
+        sm = sm,
+        sleeps = sleeps,
+        waits = waits,
         last = last,
         tx_pad = tx_pad,
         rx_pad = rx_pad,
@@ -1555,9 +1973,9 @@ pub try_send = function (
     (g = g0, r = r0, wrote_g = wrote_g0, saw = saw_g0, le = le0, turn = turn0, part = p_got0) =
         look_got(at, names = names, shared = shared, wrote = wrote, turn = turn, part = p_got, above = above);
     full0 = sent_now - g0 < cap_now;
-    // Where it found the ring full and is to sleep, it says it waits, and looks
-    // again: a receive between the two looks clears the flag after it, and so
-    // rings, or is seen by the second look.
+    // Where it found the ring full and is to sleep, it sets its flag, fences
+    // and looks again: a receive between the two looks finds the flag after
+    // its own fence, and so rings, or is seen by the second look.
     looked: (
         g: u64,
         r: Write,
@@ -1567,26 +1985,30 @@ pub try_send = function (
         turn: Turn(at.sent.ref, names.ids.sent, mine),
         part: Seen(at.got.ref, names.ids.got, 1/2),
         part_w: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
+        m: 0 u64,
+        sleeps: Access(at.tx_sleeps.ref, m),
+        waits: Waits(at.tx_waits.ref, names.ids.txw, m),
     ) = match full0 {
-        .Yes { (g = g0, r = r0, wrote_g = wrote_g0, saw = saw_g0, le = le0, turn = turn0, part = p_got0, part_w = p_txw) }
+        .Yes { (g = g0, r = r0, wrote_g = wrote_g0, saw = saw_g0, le = le0, turn = turn0, part = p_got0, part_w = p_txw, m = sm, sleeps = sleeps, waits = waits) }
         .No {
             match waiting {
-                .Spins { (g = g0, r = r0, wrote_g = wrote_g0, saw = saw_g0, le = le0, turn = turn0, part = p_got0, part_w = p_txw) }
+                .Spins { (g = g0, r = r0, wrote_g = wrote_g0, saw = saw_g0, le = le0, turn = turn0, part = p_got0, part_w = p_txw, m = sm, sleeps = sleeps, waits = waits) }
                 .Sleeps {
-                    (old = was, part = p_txw_set) = set_tx_waits(at, names = names, shared = shared, part = p_txw, above = above);
+                    (m2 = armed, sleeps = sleeps_a, waits = waits_a, part = p_txw_set) =
+                        arm_tx(at, names = names, shared = shared, part = p_txw, m = sm, sleeps = sleeps, waits = waits, above = above);
                     (g = g1, r = r1, wrote_g = wrote_g1, saw = saw_g1, le = le1, turn = turn_again, part = p_got_again) =
                         look_got(at, names = names, shared = shared, wrote = wrote, turn = turn0, part = p_got0, above = above);
-                    (g = g1, r = r1, wrote_g = wrote_g1, saw = saw_g1, le = le1, turn = turn_again, part = p_got_again, part_w = p_txw_set)
+                    (g = g1, r = r1, wrote_g = wrote_g1, saw = saw_g1, le = le1, turn = turn_again, part = p_got_again, part_w = p_txw_set, m = armed, sleeps = sleeps_a, waits = waits_a)
                 }
             }
         }
     };
-    (g, r = r, wrote_g = wrote_g, saw = saw_g, le = le, turn = turn1, part = p_got1, part_w = p_txw1) = looked;
+    (g, r = r, wrote_g = wrote_g, saw = saw_g, le = le, turn = turn1, part = p_got1, part_w = p_txw1, m = m1, sleeps = sleeps1, waits = waits1) = looked;
     match sent_now < most {
         .No {
             (
                 result = .Full(item),
-                sender = .Sender(shared = shared, parts = .Parts(sent = p_sent, got = p_got1, shut = p_shut, rxw = p_rxw, txw = p_txw1), s = s, sw = mine, wrote = wrote, turn = turn1, saw = saw, hw = hw, shut_wrote = shut_wrote, shut_turn = shut_turn, shut_saw = shut_saw, i = i, slot = slot, c = c, size = size, last = last, idle = idle, ring = ring),
+                sender = .Sender(shared = shared, parts = .Parts(sent = p_sent, got = p_got1, shut = p_shut, rxw = p_rxw, txw = p_txw1), s = s, sw = mine, wrote = wrote, turn = turn1, saw = saw, hw = hw, shut_wrote = shut_wrote, shut_turn = shut_turn, shut_saw = shut_saw, i = i, slot = slot, c = c, size = size, sm = m1, sleeps = sleeps1, waits = waits1, last = last, idle = idle, ring = ring),
             )
         }
         .Yes {
@@ -1594,7 +2016,7 @@ pub try_send = function (
                 .No {
                     (
                         result = .Full(item),
-                        sender = .Sender(shared = shared, parts = .Parts(sent = p_sent, got = p_got1, shut = p_shut, rxw = p_rxw, txw = p_txw1), s = s, sw = mine, wrote = wrote, turn = turn1, saw = saw, hw = hw, shut_wrote = shut_wrote, shut_turn = shut_turn, shut_saw = shut_saw, i = i, slot = slot, c = c, size = size, last = last, idle = idle, ring = ring),
+                        sender = .Sender(shared = shared, parts = .Parts(sent = p_sent, got = p_got1, shut = p_shut, rxw = p_rxw, txw = p_txw1), s = s, sw = mine, wrote = wrote, turn = turn1, saw = saw, hw = hw, shut_wrote = shut_wrote, shut_turn = shut_turn, shut_saw = shut_saw, i = i, slot = slot, c = c, size = size, sm = m1, sleeps = sleeps1, waits = waits1, last = last, idle = idle, ring = ring),
                     )
                 }
                 .Yes(proof = fits) {
@@ -1653,15 +2075,14 @@ pub try_send = function (
                     mut at.tail = i1;
                     step_up: Eq(.Succ(nat(s)), nat(s1)) = _;
                     slot2 = trans(slot1, cong(function (x) { slot_of(n, x) }, step_up));
-                    // The receiver may wait: the flag says so.
-                    (old = waits, part = p_rxw1) = clear_rx_waits(at, names = names, shared = shared, part = p_rxw, above = above);
-                    rung = match waits == 0 {
-                        .Yes { ring }
-                        .No { ring_bell(ev = at.rx.ref, ring = ring).ring }
-                    };
+                    // The receiver may sleep: its flag says so. The sender is
+                    // awake, and its own flag goes.
+                    (part = p_rxw1, ring = rung) = wake_rx(at, names = names, shared = shared, part = p_rxw, ring = ring, above = above);
+                    (sleeps = sleeps2, waits = waits2, part = p_txw2) =
+                        disarm_tx(at, names = names, shared = shared, part = p_txw1, m = m1, sleeps = sleeps1, waits = waits1, above = above);
                     (
                         result = .Sent,
-                        sender = .Sender(shared = shared, parts = .Parts(sent = p_sent_back, got = p_got1, shut = p_shut, rxw = p_rxw1, txw = p_txw1), s = s1, sw = next, wrote = wrote_next, turn = turn_now, saw = sees_next, hw = hw, shut_wrote = shut_wrote, shut_turn = shut_turn2, shut_saw = shut_saw, i = i1, slot = slot2, c = c, size = size, last = last, idle = idle_back, ring = rung),
+                        sender = .Sender(shared = shared, parts = .Parts(sent = p_sent_back, got = p_got1, shut = p_shut, rxw = p_rxw1, txw = p_txw2), s = s1, sw = next, wrote = wrote_next, turn = turn_now, saw = sees_next, hw = hw, shut_wrote = shut_wrote, shut_turn = shut_turn2, shut_saw = shut_saw, i = i1, slot = slot2, c = c, size = size, sm = 0, sleeps = sleeps2, waits = waits2, last = last, idle = idle_back, ring = rung),
                     )
                 }
             }
@@ -2027,7 +2448,8 @@ moved_stage = tracked function (
     gv: 0 u64,
     gv1: 0 u64,
     f: 0 u64,
-    learnt: Learnt(at, names, f),
+    lim: 0 u64,
+    learnt: Learnt(at, names, f, lim),
     alive: Ticket(names.ids.alive),
     stage: Stage(at, names.ids, hv, hw, sv, sw, gv),
 ) -> (learnt, alive, stage: Stage(at, names.ids, hv, hw, sv, sw, gv1)) {
@@ -2036,10 +2458,10 @@ moved_stage = tracked function (
             (stage = moved, reading = back) = reading_stage(at, ids = names.ids, gv1 = gv1, reading = reading, stage = stage);
             (learnt = .Reading(zero = zero, limit = limit, turn = back), stage = moved)
         }
-        .Closing(one = one_f, final = final, limit = limit, fresh = fresh, hw = hw_r, hv = hv_r, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw_c, wrote_s = wrote_s, behind = behind, turn = closing) {
+        .Closing(one = one_f, final = final, at_lim = at_lim, limit = limit, fresh = fresh, hw = hw_r, hv = hv_r, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw_c, wrote_s = wrote_s, behind = behind, turn = closing) {
             (stage = moved, closing = back, alive = alive_back) = closing_stage(at, ids = names.ids, gv1 = gv1, closing = closing, alive = alive, stage = stage);
             (
-                learnt = .Closing(one = one_f, final = final, limit = limit, fresh = fresh, hw = hw_r, hv = hv_r, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw_c, wrote_s = wrote_s, behind = behind, turn = back),
+                learnt = .Closing(one = one_f, final = final, at_lim = at_lim, limit = limit, fresh = fresh, hw = hw_r, hv = hv_r, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw_c, wrote_s = wrote_s, behind = behind, turn = back),
                 alive = alive_back,
                 stage = moved,
             )
@@ -2065,8 +2487,8 @@ repack_empty = tracked function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), k: 
 // Receives the message of the receiver's next position, which a count of
 // `sent` it has seen, `s`, says is published: it lends it out of the
 // invariant, moves it out of its cell, and frees the cell by a store of its
-// count one more, under the stamp of that write. Then it clears the flag of
-// the sender and rings its bell where it was set.
+// count one more, under the stamp of that write. Then it rings the sender
+// where its flag is set, and clears its own.
 take_one = function (
     T: 1 Type,
     n: const Nat,
@@ -2081,6 +2503,8 @@ take_one = function (
     turn: Turn(at.got.ref, names.ids.got, mine),
     saw: Sees(view(mine)),
     taken: Access(at.taken.ref, g),
+    g_now: u64,
+    read: Eq(g_now, g),
     j: 0 u64,
     head: Access(at.head.ref, j),
     slot: Eq(nat(j), slot_of(n, nat(g))),
@@ -2088,9 +2512,13 @@ take_one = function (
     cap: Access(at.rx_cap.ref, c),
     size: Eq(nat(c), n),
     some: Lt(0, n),
+    rm: 0 u64,
+    sleeps: Access(at.rx_sleeps.ref, rm),
+    waits: Waits(at.rx_waits.ref, names.ids.rxw, rm),
     f: 0 u64,
     flag: Access(at.closing.ref, f),
-    learnt: Learnt(at, names, f),
+    lim: 0 u64,
+    learnt: Learnt(at, names, f, lim),
     idle: Ticket(names.ids.idle_rx),
     alive: Ticket(names.ids.alive),
     ring: Ring(at.tx.ref),
@@ -2109,7 +2537,7 @@ take_one = function (
     host: Host(done),
 ) -> (value: T, receiver: Receiver(at, names), mask, host: Host(append(_, done))) {
     .Parts(sent = p_sent, got = p_got, shut = p_shut, rxw = p_rxw, txw = p_txw) = parts;
-    g_now = at.taken;
+    .Refl = read;
     cap_now = at.rx_cap;
     j_now = at.head;
     // The message of the next position comes out of the invariant.
@@ -2159,16 +2587,14 @@ take_one = function (
     step_up: Eq(.Succ(nat(g)), nat(g1)) = _;
     slot2 = trans(slot1, cong(function (x) { slot_of(n, x) }, step_up));
     // The sender may wait: the flag says so.
-    (old = waits, part = p_txw1) = clear_tx_waits(at, names = names, shared = shared, part = p_txw, above = above);
-    rung = match waits == 0 {
-        .Yes { ring }
-        .No { ring_bell(ev = at.tx.ref, ring = ring).ring }
-    };
+    (part = p_txw1, ring = rung) = wake_tx(at, names = names, shared = shared, part = p_txw, ring = ring, above = above);
+    (sleeps = sleeps1, waits = waits1, part = p_rxw1) =
+        disarm_rx(at, names = names, shared = shared, part = p_rxw, m = rm, sleeps = sleeps, waits = waits, above = above);
     (
         value,
         receiver = .Receiver(
             shared = shared,
-            parts = .Parts(sent = p_sent, got = p_got_back, shut = p_shut, rxw = p_rxw, txw = p_txw1),
+            parts = .Parts(sent = p_sent, got = p_got_back, shut = p_shut, rxw = p_rxw1, txw = p_txw1),
             g = g1,
             gw = next,
             wrote = wrote_next,
@@ -2178,6 +2604,9 @@ take_one = function (
             slot = slot2,
             c = c,
             size = size,
+            rm = 0,
+            sleeps = sleeps1,
+            waits = waits1,
             f = f,
             flag = flag,
             learnt = learnt2,
@@ -2196,10 +2625,80 @@ flag_set = tracked function (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), f: 0 u64
     (flag)
 };
 
-// The receiver found the close, and holds the count the sender closed at in
-// `limit`: a message is left below it, which a write of `sent` the receiver
-// has seen published, or the channel is drained, and the receiver ends.
-closing_step = function (
+// What the receiver holds by a flag of 0: it has not found the close.
+reading_parts = tracked function (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names, f: 0 u64, zero: Eq(f, 0), lim: 0 u64, learnt: Learnt(at, names, f, lim))
+    -> (limit: Access(at.limit.ref, .Uninit), turn: Ticket(names.ids.reading)) {
+    match learnt {
+        .Reading(limit = limit, turn = turn) { (limit = limit, turn = turn) }
+        .Closing(one = one) {
+            bad = cong(function (x) { nat(x) }, trans(sym(zero), one));
+            match bad { }
+        }
+    }
+};
+
+// What the receiver holds by a flag above 0: it found the close.
+closing_parts = tracked function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    f: 0 u64,
+    found: Not(Eq(f, 0)),
+    lim: 0 u64,
+    learnt: Learnt(at, names, f, lim),
+) -> (
+    one: Eq(f, 1),
+    final: 0 u64,
+    at_lim: Eq(final, lim),
+    limit: Access(at.limit.ref, final),
+    fresh: Access(at.last.ref, final, 1/2),
+    hw: Write,
+    hv: 0 u64,
+    wrote_h: Wrote(names.ids.shut, hw, hv),
+    one_h: Eq(nat(hv), 1),
+    saw_h: Sees(view(hw)),
+    sw: Write,
+    wrote_s: Wrote(names.ids.sent, sw, final),
+    behind: ViewLe(view(sw), view(hw)),
+    turn: Ticket(names.ids.closing),
+) {
+    match learnt {
+        .Reading(zero = zero) { match found(zero) { } }
+        .Closing(one = one, final = final, at_lim = at_lim, limit = limit, fresh = fresh, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = turn) {
+            (one = one, final = final, at_lim = at_lim, limit = limit, fresh = fresh, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = turn)
+        }
+    }
+};
+
+// What the receiver holds once it found the close and wrote the count the
+// sender closed at in `limit`, and its flag.
+learn_close = tracked function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    final: 0 u64,
+    limit: Access(at.limit.ref, final),
+    fresh: Access(at.last.ref, final, 1/2),
+    hw: Write,
+    hv: 0 u64,
+    wrote_h: Wrote(names.ids.shut, hw, hv),
+    one_h: Eq(nat(hv), 1),
+    saw_h: Sees(view(hw)),
+    sw: Write,
+    wrote_s: Wrote(names.ids.sent, sw, final),
+    behind: ViewLe(view(sw), view(hw)),
+    turn: Ticket(names.ids.closing),
+) -> (learnt: Learnt(at, names, 1, final)) {
+    (learnt = .Closing(one = .Refl, final = final, at_lim = .Refl, limit = limit, fresh = fresh, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = turn))
+};
+
+// The receiver found the close and no message is left below the count it
+// read, so it found the channel drained, and ends. It reads that count again
+// in `limit`, where the sender closed: a receive that finds a message there
+// still leaves the receiver as it was, which does not happen.
+closing_end = function (
     T: 1 Type,
     n: const Nat,
     at: Ref(Channel(T, n)),
@@ -2220,60 +2719,27 @@ closing_step = function (
     cap: Access(at.rx_cap.ref, c),
     size: Eq(nat(c), n),
     some: Lt(0, n),
+    rm: 0 u64,
+    sleeps: Access(at.rx_sleeps.ref, rm),
+    waits: Waits(at.rx_waits.ref, names.ids.rxw, rm),
     f: 0 u64,
     flag: Access(at.closing.ref, f),
-    one: Eq(f, 1),
-    final: 0 u64,
-    limit: Access(at.limit.ref, final),
-    fresh: Access(at.last.ref, final, 1/2),
-    hw: Write,
-    hv: 0 u64,
-    wrote_h: Wrote(names.ids.shut, hw, hv),
-    one_h: Eq(nat(hv), 1),
-    saw_h: Sees(view(hw)),
-    sw: Write,
-    wrote_s: Wrote(names.ids.sent, sw, final),
-    behind: ViewLe(view(sw), view(hw)),
-    closing: Ticket(names.ids.closing),
+    found: Not(Eq(f, 0)),
+    lim: 0 u64,
+    learnt: Learnt(at, names, f, lim),
+    stop: Not(Lt(nat(g), nat(lim))),
     idle: Ticket(names.ids.idle_rx),
     alive: Ticket(names.ids.alive),
     ring: Ring(at.tx.ref),
     shell: memory.Shell(at, .Uninit),
-    solid: Solid(T),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
     mask: Mask(thread, bound),
-    done: List(Event),
-    host: Host(done),
-) -> (result: Received(at, names), mask, host: Host(append(_, done))) {
-    g_now = at.taken;
-    lim = at.limit;
-    match g_now < lim {
-        .Yes(proof = more) {
-            (sees = sees_h, saw = seen_h) = atomic.sees_elim(sees = saw_h);
-            (saw = seen_s) = atomic.in_mono(le = behind, saw = seen_h);
-            (value, receiver = receiver) = take_one(
-                at,
-                names = names,
-                shared = shared,
-                parts = parts,
-                wrote = wrote,
-                turn = turn,
-                saw = saw,
-                slot = slot,
-                size = size,
-                f = f,
-                learnt = .Closing(one = one, final = final, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = sees_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = closing),
-                r = sw,
-                wrote_s = wrote_s,
-                seen_s = seen_s,
-                solid = solid,
-                above = above,
-            );
-            (result = .Got(value, receiver = receiver))
-        }
-        .No(refutation = stop) {
+) -> (result: Received(at, names), mask) {
+    (one = one, final = final, at_lim = at_lim, limit = limit, fresh = fresh, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = closing) =
+        closing_parts(at, names = names, found = found, learnt = learnt);
+    .Refl = at_lim;
             (sees = sees_h, saw = seen_h) = atomic.sees_elim(sees = saw_h);
             atomic.sees_forget(sees = sees_h);
             atomic.sees_forget(sees = saw);
@@ -2305,6 +2771,8 @@ closing_step = function (
                         turn = turn2,
                         j = j,
                         c = c,
+                        rm = rm,
+                        waits = waits,
                         flag = set,
                         final = final,
                         turn_c = closing2,
@@ -2312,52 +2780,6 @@ closing_step = function (
                     ),
                 ),
             )
-        }
-    }
-};
-
-// What the receiver holds by a flag of 0: it has not found the close.
-reading_parts = tracked function (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Names, f: 0 u64, zero: Eq(f, 0), learnt: Learnt(at, names, f))
-    -> (limit: Access(at.limit.ref, .Uninit), turn: Ticket(names.ids.reading)) {
-    match learnt {
-        .Reading(limit = limit, turn = turn) { (limit = limit, turn = turn) }
-        .Closing(one = one) {
-            bad = cong(function (x) { nat(x) }, trans(sym(zero), one));
-            match bad { }
-        }
-    }
-};
-
-// What the receiver holds by a flag above 0: it found the close.
-closing_parts = tracked function (
-    T: 1 Type,
-    n: Nat,
-    at: Ref(Channel(T, n)),
-    names: Names,
-    f: 0 u64,
-    found: Not(Eq(f, 0)),
-    learnt: Learnt(at, names, f),
-) -> (
-    one: Eq(f, 1),
-    final: 0 u64,
-    limit: Access(at.limit.ref, final),
-    fresh: Access(at.last.ref, final, 1/2),
-    hw: Write,
-    hv: 0 u64,
-    wrote_h: Wrote(names.ids.shut, hw, hv),
-    one_h: Eq(nat(hv), 1),
-    saw_h: Sees(view(hw)),
-    sw: Write,
-    wrote_s: Wrote(names.ids.sent, sw, final),
-    behind: ViewLe(view(sw), view(hw)),
-    turn: Ticket(names.ids.closing),
-) {
-    match learnt {
-        .Reading(zero = zero) { match found(zero) { } }
-        .Closing(one = one, final = final, limit = limit, fresh = fresh, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = turn) {
-            (one = one, final = final, limit = limit, fresh = fresh, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = turn)
-        }
-    }
 };
 
 pub try_recv = function (
@@ -2392,6 +2814,9 @@ pub try_recv = function (
         cap = cap,
         size = size,
         some = some,
+        rm = rm,
+        sleeps = sleeps,
+        waits = waits,
         f = f,
         flag = flag,
         learnt = learnt,
@@ -2400,45 +2825,60 @@ pub try_recv = function (
         ring = ring,
         shell = shell,
     ) = receiver;
+    g_now = at.taken;
     f_now = at.closing;
-    match f_now == 0 {
-        .No(refutation = found) {
+    // What bounds the receive: the count sent that it loaded, or, once it
+    // found the close, the count the sender closed at, with a write of
+    // `sent` the receiver has seen that wrote it.
+    found: (
+        s: u64,
+        fv: u64,
+        r: Write,
+        wrote_s: Wrote(names.ids.sent, r, s),
+        seen_s: In(view(r)),
+        f2: 0 u64,
+        same_f: Eq(fv, f2),
+        flag: Access(at.closing.ref, f2),
+        learnt: Learnt(at, names, f2, s),
+        p_sent: Seen(at.sent.ref, names.ids.sent, 1/2),
+        p_shut: Seen(at.shut.ref, names.ids.shut, 1/2),
+        p_rxw: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
+        m: 0 u64,
+        sleeps: Access(at.rx_sleeps.ref, m),
+        waits: Waits(at.rx_waits.ref, names.ids.rxw, m),
+    ) = match f_now == 0 {
+        .No(refutation = closed) {
             (one = one, final = final, limit = limit, fresh = fresh, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = closing) =
-                closing_parts(at, names = names, found = found, learnt = learnt);
-            closing_step(
-                        at,
-                        names = names,
-                        shared = shared,
-                        parts = .Parts(sent = p_sent, got = p_got, shut = p_shut, rxw = p_rxw, txw = p_txw),
-                        wrote = wrote,
-                        turn = turn,
-                        saw = saw,
-                        slot = slot,
-                        size = size,
-                        f = f,
-                        one = one,
-                        final = final,
-                        hw = hw,
-                        hv = hv,
-                        wrote_h = wrote_h,
-                        one_h = one_h,
-                        saw_h = saw_h,
-                        sw = sw,
-                        wrote_s = wrote_s,
-                        behind = behind,
-                        closing = closing,
-                        solid = solid,
-                        above = above,
-                    )
+                closing_parts(at, names = names, found = closed, learnt = learnt);
+            .Refl = one;
+            lim = at.limit;
+            (sees = sees_h, saw = seen_h) = atomic.sees_elim(sees = saw_h);
+            (saw = seen_s) = atomic.in_mono(le = behind, saw = seen_h);
+            (learnt = learnt_c) = learn_close(at, names = names, final = final, fresh = fresh, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = sees_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = closing);
+            (
+                s = lim,
+                fv = 1,
+                r = sw,
+                wrote_s = wrote_s,
+                seen_s = seen_s,
+                f2 = 1,
+                same_f = .Refl,
+                learnt = learnt_c,
+                p_sent = p_sent,
+                p_shut = p_shut,
+                p_rxw = p_rxw,
+                m = rm,
+                sleeps = sleeps,
+                waits = waits,
+            )
         }
         .Yes(proof = zero) {
             (limit = limit, turn = t_reading) = reading_parts(at, names = names, zero = zero, learnt = learnt);
-            g_now = at.taken;
             (s = s0, r = r0, wrote_s = ws0, saw = seen0, part = p_sent0) = look_sent(at, names = names, shared = shared, part = p_sent, above = above);
-            // Where it found the ring empty and is to sleep, it says it
-            // waits, and looks again: a send or a close between the two
-            // looks clears the flag after it, and so rings, or is seen
-            // by the second look.
+            // Where it found the ring empty and is to sleep, it sets its
+            // flag, fences and looks again: a send or a close between the
+            // two looks finds the flag after its own fence, and so rings, or
+            // is seen by the second look.
             looked: (
                 s: u64,
                 r: Write,
@@ -2446,105 +2886,178 @@ pub try_recv = function (
                 saw: In(view(r)),
                 part: Seen(at.sent.ref, names.ids.sent, 1/2),
                 part_w: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
+                m: 0 u64,
+                sleeps: Access(at.rx_sleeps.ref, m),
+                waits: Waits(at.rx_waits.ref, names.ids.rxw, m),
             ) = match g_now < s0 {
-                .Yes { (s = s0, r = r0, wrote_s = ws0, saw = seen0, part = p_sent0, part_w = p_rxw) }
+                .Yes { (s = s0, r = r0, wrote_s = ws0, saw = seen0, part = p_sent0, part_w = p_rxw, m = rm, sleeps = sleeps, waits = waits) }
                 .No {
                     match waiting {
-                        .Spins { (s = s0, r = r0, wrote_s = ws0, saw = seen0, part = p_sent0, part_w = p_rxw) }
+                        .Spins { (s = s0, r = r0, wrote_s = ws0, saw = seen0, part = p_sent0, part_w = p_rxw, m = rm, sleeps = sleeps, waits = waits) }
                         .Sleeps {
-                            (old = was, part = p_rxw_set) = set_rx_waits(at, names = names, shared = shared, part = p_rxw, above = above);
+                            (m2 = armed, sleeps = sleeps_a, waits = waits_a, part = p_rxw_set) =
+                                arm_rx(at, names = names, shared = shared, part = p_rxw, m = rm, sleeps = sleeps, waits = waits, above = above);
                             (s = s1, r = r1, wrote_s = ws1, saw = seen1, part = p_sent1) =
                                 look_sent(at, names = names, shared = shared, part = p_sent0, above = above);
-                            (s = s1, r = r1, wrote_s = ws1, saw = seen1, part = p_sent1, part_w = p_rxw_set)
+                            (s = s1, r = r1, wrote_s = ws1, saw = seen1, part = p_sent1, part_w = p_rxw_set, m = armed, sleeps = sleeps_a, waits = waits_a)
                         }
                     }
                 }
             };
-            (s, r = r, wrote_s = wrote_s, saw = seen_s, part = p_sent2, part_w = p_rxw2) = looked;
-            match g_now < s {
-                .Yes(proof = more) {
-                    (value, receiver = back) = take_one(
-                        at,
-                        names = names,
-                        shared = shared,
-                        parts = .Parts(sent = p_sent2, got = p_got, shut = p_shut, rxw = p_rxw2, txw = p_txw),
-                        wrote = wrote,
-                        turn = turn,
-                        saw = saw,
-                        slot = slot,
-                        size = size,
-                        f = f,
+            (s = s2, r = r2, wrote_s = ws2, saw = seen2, part = p_sent2, part_w = p_rxw2, m = m2, sleeps = sleeps2, waits = waits2) = looked;
+            match g_now < s2 {
+                .Yes {
+                    (
+                        s = s2,
+                        fv = 0,
+                        r = r2,
+                        wrote_s = ws2,
+                        seen_s = seen2,
+                        f2 = f,
+                        same_f = sym(zero),
                         learnt = .Reading(zero = zero, limit = limit, turn = t_reading),
-                        r = r,
-                        wrote_s = wrote_s,
-                        seen_s = seen_s,
-                        solid = solid,
-                        above = above,
-                    );
-                    (result = .Got(value, receiver = back))
+                        p_sent = p_sent2,
+                        p_shut = p_shut,
+                        p_rxw = p_rxw2,
+                        m = m2,
+                        sleeps = sleeps2,
+                        waits = waits2,
+                    )
                 }
                 .No {
                     (h, r = rh, wrote_h = wrote_hr, saw = seen_h, part = p_shut1) = look_shut(at, names = names, shared = shared, part = p_shut, above = above);
                     match h == 0 {
                         .Yes {
                             (
-                                result = .Empty(
-                                    receiver = .Receiver(
-                                        shared = shared,
-                                        parts = .Parts(sent = p_sent2, got = p_got, shut = p_shut1, rxw = p_rxw2, txw = p_txw),
-                                        g = g,
-                                        gw = mine,
-                                        wrote = wrote,
-                                        turn = turn,
-                                        saw = saw,
-                                        j = j,
-                                        slot = slot,
-                                        c = c,
-                                        size = size,
-                                        f = f,
-                                        learnt = .Reading(zero = zero, limit = limit, turn = t_reading),
-                                    ),
-                                ),
+                                s = s2,
+                                fv = 0,
+                                r = r2,
+                                wrote_s = ws2,
+                                seen_s = seen2,
+                                f2 = f,
+                                same_f = sym(zero),
+                                learnt = .Reading(zero = zero, limit = limit, turn = t_reading),
+                                p_sent = p_sent2,
+                                p_shut = p_shut1,
+                                p_rxw = p_rxw2,
+                                m = m2,
+                                sleeps = sleeps2,
+                                waits = waits2,
                             )
                         }
                         .No {
-                            // The sender closed it: the receiver takes
-                            // the count it closed at, and keeps it.
+                            // The sender closed it: the receiver takes the
+                            // count it closed at, and keeps it.
                             some_h: Lt(0, nat(h)) = _;
                             (inside = (sw = sw0, hv = hv0, hw = hw0, behind = behind0, ahead = ahead0, received = received0, sendable = sendable0)) =
                                 invariant.open(handle = shared, above = above);
                             (stage = stage1, closing = t_closing, final = final, fresh = fresh, wrote_h = wrote_hc, one = one_h, saw_h = saw_hc, wrote_s = wrote_sc, behind = behind_c) =
                                 discover(at, ids = names.ids, wrote_r = wrote_hr, saw = seen_h, some = some_h, reading = t_reading);
                             invariant.close(handle = shared, inside = (behind = behind0, ahead = ahead0, received = received0, sendable = sendable0, stage = stage1));
+                            (saw = seen_c) = atomic.in_mono(le = behind_c, saw = saw_hc);
                             (sees = sees_hc) = atomic.sees_intro(saw = saw_hc);
-                    fin = at.last;
+                            fin = at.last;
                             mut at.limit = fin;
                             mut at.closing = 1;
-                            closing_step(
-                                at,
-                                names = names,
-                                shared = shared,
-                                parts = .Parts(sent = p_sent2, got = p_got, shut = p_shut1, rxw = p_rxw2, txw = p_txw),
-                                wrote = wrote,
-                                turn = turn,
-                                saw = saw,
-                                slot = slot,
-                                size = size,
-                                final = final,
-                                hw = hw0,
-                                hv = hv0,
-                                wrote_h = wrote_hc,
-                                one_h = one_h,
-                                saw_h = sees_hc,
-                                sw = sw0,
+                            (learnt = learnt_c) = learn_close(at, names = names, final = final, hw = hw0, hv = hv0, wrote_h = wrote_hc, one_h = one_h, saw_h = sees_hc, sw = sw0, wrote_s = wrote_sc, behind = behind_c, turn = t_closing);
+                            (
+                                s = fin,
+                                fv = 1,
+                                r = sw0,
                                 wrote_s = wrote_sc,
-                                behind = behind_c,
-                                closing = t_closing,
-                                solid = solid,
-                                above = above,
+                                seen_s = seen_c,
+                                f2 = 1,
+                                same_f = .Refl,
+                                learnt = learnt_c,
+                                p_sent = p_sent2,
+                                p_shut = p_shut1,
+                                p_rxw = p_rxw2,
+                                m = m2,
+                                sleeps = sleeps2,
+                                waits = waits2,
                             )
                         }
                     }
+                }
+            }
+        }
+    };
+    (s, fv, r = r, wrote_s = wrote_s, seen_s = seen_s, f2 = f2, same_f = same_f, flag = flag2, learnt = learnt2, p_sent = p_sent3, p_shut = p_shut3, p_rxw = p_rxw3, m = m3, sleeps = sleeps3, waits = waits3) = found;
+    match g_now < s {
+        .Yes(proof = more) {
+            (value, receiver = back) = take_one(
+                at,
+                g_now,
+                names = names,
+                shared = shared,
+                parts = .Parts(sent = p_sent3, got = p_got, shut = p_shut3, rxw = p_rxw3, txw = p_txw),
+                wrote = wrote,
+                turn = turn,
+                saw = saw,
+                read = .Refl,
+                slot = slot,
+                size = size,
+                rm = m3,
+                sleeps = sleeps3,
+                waits = waits3,
+                f = f2,
+                flag = flag2,
+                learnt = learnt2,
+                r = r,
+                wrote_s = wrote_s,
+                seen_s = seen_s,
+                solid = solid,
+                above = above,
+            );
+            (result = .Got(value, receiver = back))
+        }
+        .No {
+            match fv == 0 {
+                .Yes {
+                    (
+                        result = .Empty(
+                            receiver = .Receiver(
+                                shared = shared,
+                                parts = .Parts(sent = p_sent3, got = p_got, shut = p_shut3, rxw = p_rxw3, txw = p_txw),
+                                g = g,
+                                gw = mine,
+                                wrote = wrote,
+                                turn = turn,
+                                saw = saw,
+                                j = j,
+                                slot = slot,
+                                c = c,
+                                size = size,
+                                rm = m3,
+                                sleeps = sleeps3,
+                                waits = waits3,
+                                f = f2,
+                                learnt = learnt2,
+                            ),
+                        ),
+                    )
+                }
+                .No(refutation = open) {
+                    closed: Not(Eq(f2, 0)) = function (zero) { open(trans(same_f, zero)) };
+                    (result = ended) = closing_end(
+                        at,
+                        names = names,
+                        shared = shared,
+                        parts = .Parts(sent = p_sent3, got = p_got, shut = p_shut3, rxw = p_rxw3, txw = p_txw),
+                        wrote = wrote,
+                        turn = turn,
+                        saw = saw,
+                        slot = slot,
+                        size = size,
+                        rm = m3,
+                        sleeps = sleeps3,
+                        waits = waits3,
+                        f = f2,
+                        found = closed,
+                        learnt = learnt2,
+                        above = above,
+                    );
+                    (result = ended)
                 }
             }
         }
@@ -2590,8 +3103,8 @@ close_stage = tracked function (
 };
 
 // Closes the channel: the sender writes the count it sent in `last`, and
-// publishes it by a store of 1 in `shut` at .Release. Then it clears the flag
-// of the receiver and rings its bell where it was set.
+// publishes it by a store of 1 in `shut` at .Release. Then it rings the
+// receiver where its flag is set, and clears its own.
 pub close = function (
     T: 1 Type,
     n: const Nat,
@@ -2625,6 +3138,9 @@ pub close = function (
         c = c,
         cap = cap,
         size = size,
+        sm = sm,
+        sleeps = sleeps,
+        waits = waits,
         last = last,
         tx_pad = tx_pad,
         rx_pad = rx_pad,
@@ -2679,15 +3195,14 @@ pub close = function (
     (held = p_shut_back) = atomic.at_elim(saw = here, kept = lent_part);
     (held = shut_turn_now) = atomic.at_elim(saw = here, kept = turn_next);
     // The receiver may wait: the flag says so.
-    (old = waits, part = p_rxw1) = clear_rx_waits(at, names = names, shared = shared, part = p_rxw, above = above);
-    rung = match waits == 0 {
-        .Yes { ring }
-        .No { ring_bell(ev = at.rx.ref, ring = ring).ring }
-    };
+    (part = p_rxw1, ring = rung) = wake_rx(at, names = names, shared = shared, part = p_rxw, ring = ring, above = above);
+    (sleeps = sleeps1, waits = waits1, part = p_txw1) =
+        disarm_tx(at, names = names, shared = shared, part = p_txw, m = sm, sleeps = sleeps, waits = waits, above = above);
+    forget_clear(at = at.tx_waits.ref, zero = .Refl, waits = waits1);
     (
         closed = .Closed(
             shared = shared,
-            parts = .Parts(sent = p_sent, got = p_got, shut = p_shut_back, rxw = p_rxw1, txw = p_txw),
+            parts = .Parts(sent = p_sent, got = p_got, shut = p_shut_back, rxw = p_rxw1, txw = p_txw1),
             s = s,
             sw = mine,
             wrote = wrote,
@@ -2697,6 +3212,7 @@ pub close = function (
             shut_turn = shut_turn_now,
             i = i,
             c = c,
+            sleeps = sleeps1,
             ring = rung,
         ),
     )
@@ -2959,6 +3475,9 @@ pub end = function (
         c = c_r,
         cap = rx_cap,
         some = some,
+        rm = rm,
+        sleeps = r_sleeps,
+        waits = r_waits,
         flag = flag,
         final = final,
         limit = limit,
@@ -2969,7 +3488,10 @@ pub end = function (
         ring = tx_ring,
         shell = shell,
     ) = drained;
-    (stake = whole) = invariant.join_stake(left = s_stake, right = r_stake);
+    (sleeps = r_clear, waits = r_none, stake = r_stake1, part = r_rxw1) =
+        disarm_rx(at, names = names, shared = shared, stake = r_stake, part = r_rxw, m = rm, sleeps = r_sleeps, waits = r_waits, above = above);
+    forget_clear(at = at.rx_waits.ref, zero = .Refl, waits = r_none);
+    (stake = whole) = invariant.join_stake(left = s_stake, right = r_stake1);
     (inside = content) = invariant.cancel(handle = shared, above = above, stake = whole);
     (
         sv = sv,
@@ -3016,7 +3538,7 @@ pub end = function (
     (cell = shut1, turn = h_turn1, same = h_last) = atomic.rise_turn_last(at = at.shut.ref, cell = shut_c, turn = h_turn, wrote = h_wrote);
     .Refl = h_last;
     atomic.rise_unshare(at = at.shut.ref, cell = shut1, seen = shut_seen, turn = h_turn1);
-    (seen = rx_seen) = atomic.join_seen(at = at.rx_waits.ref, left = s_rxw, right = r_rxw);
+    (seen = rx_seen) = atomic.join_seen(at = at.rx_waits.ref, left = s_rxw, right = r_rxw1);
     atomic.unshare(at = at.rx_waits.ref, cell = rx_c, seen = rx_seen);
     (seen = tx_seen) = atomic.join_seen(at = at.tx_waits.ref, left = s_txw, right = r_txw);
     atomic.unshare(at = at.tx_waits.ref, cell = tx_c, seen = tx_seen);
@@ -3057,7 +3579,8 @@ open_left = tracked function (
     gv: 0 u64,
     zero: Eq(0, hv),
     f: 0 u64,
-    learnt: Learnt(at, names, f),
+    lim: 0 u64,
+    learnt: Learnt(at, names, f, lim),
     alive: Ticket(names.ids.alive),
     stage: Stage(at, names.ids, hv, hw, sv, sw, gv),
 ) -> (limit: Access(at.limit.ref, .Uninit)) {
@@ -3098,7 +3621,8 @@ closed_left = tracked function (
     one: Eq(1, hv),
     saw: In(view(hw)),
     f: 0 u64,
-    learnt: Learnt(at, names, f),
+    lim: 0 u64,
+    learnt: Learnt(at, names, f, lim),
     alive: Ticket(names.ids.alive),
     stage: Stage(at, names.ids, hv, hw, sv, sw, gv),
 ) -> (last: Access(at.last.ref, .Uninit), limit: Access(at.limit.ref, .Uninit)) {
@@ -3243,6 +3767,9 @@ pub abandon = function (
         tail = tail,
         c = c_s,
         cap = tx_cap,
+        sm = sm,
+        sleeps = s_sleeps,
+        waits = s_waits,
         last = last,
         tx_pad = tx_pad,
         rx_pad = rx_pad,
@@ -3251,6 +3778,9 @@ pub abandon = function (
     ) = sender;
     atomic.sees_forget(sees = s_sees);
     atomic.sees_forget(sees = h_sees);
+    (sleeps = s_clear, waits = s_none, stake = s_stake1, part = s_txw1) =
+        disarm_tx(at, names = names, shared = shared, stake = s_stake, part = s_txw, m = sm, sleeps = s_sleeps, waits = s_waits, above = above);
+    forget_clear(at = at.tx_waits.ref, zero = .Refl, waits = s_none);
     .Receiver(
         stake = r_stake,
         parts = .Parts(sent = r_sent, got = r_got, shut = r_shut, rxw = r_rxw, txw = r_txw),
@@ -3265,6 +3795,9 @@ pub abandon = function (
         c = c_r,
         cap = rx_cap,
         some = some,
+        rm = rm,
+        sleeps = r_sleeps,
+        waits = r_waits,
         f = f,
         flag = flag,
         learnt = learnt,
@@ -3274,7 +3807,10 @@ pub abandon = function (
         shell = shell,
     ) = receiver;
     atomic.sees_forget(sees = r_sees);
-    (stake = whole) = invariant.join_stake(left = s_stake, right = r_stake);
+    (sleeps = r_clear, waits = r_none, stake = r_stake1, part = r_rxw1) =
+        disarm_rx(at, names = names, shared = shared, stake = r_stake, part = r_rxw, m = rm, sleeps = r_sleeps, waits = r_waits, above = above);
+    forget_clear(at = at.rx_waits.ref, zero = .Refl, waits = r_none);
+    (stake = whole) = invariant.join_stake(left = s_stake1, right = r_stake1);
     (inside = content) = invariant.cancel(handle = shared, above = above, stake = whole);
     (
         sv = sv,
@@ -3333,9 +3869,9 @@ pub abandon = function (
         some = some,
     );
     atomic.rise_unshare(at = at.shut.ref, cell = shut1, seen = shut_seen, turn = h_turn1);
-    (seen = rx_seen) = atomic.join_seen(at = at.rx_waits.ref, left = s_rxw, right = r_rxw);
+    (seen = rx_seen) = atomic.join_seen(at = at.rx_waits.ref, left = s_rxw, right = r_rxw1);
     atomic.unshare(at = at.rx_waits.ref, cell = rx_c, seen = rx_seen);
-    (seen = tx_seen) = atomic.join_seen(at = at.tx_waits.ref, left = s_txw, right = r_txw);
+    (seen = tx_seen) = atomic.join_seen(at = at.tx_waits.ref, left = s_txw1, right = r_txw);
     atomic.unshare(at = at.tx_waits.ref, cell = tx_c, seen = tx_seen);
     (state = rx_state) = end_bell(ev = at.rx.ref, listen = items, ring = rx_ring);
     (state = tx_state) = end_bell(ev = at.tx.ref, listen = space, ring = tx_ring);
@@ -3406,6 +3942,9 @@ pub reclaim = function (
         c = c_r,
         cap = rx_cap,
         some = some,
+        rm = rm,
+        sleeps = r_sleeps,
+        waits = r_waits,
         f = f,
         flag = flag,
         learnt = learnt,
@@ -3415,7 +3954,10 @@ pub reclaim = function (
         shell = shell,
     ) = receiver;
     atomic.sees_forget(sees = r_sees);
-    (stake = whole) = invariant.join_stake(left = s_stake, right = r_stake);
+    (sleeps = r_clear, waits = r_none, stake = r_stake1, part = r_rxw1) =
+        disarm_rx(at, names = names, shared = shared, stake = r_stake, part = r_rxw, m = rm, sleeps = r_sleeps, waits = r_waits, above = above);
+    forget_clear(at = at.rx_waits.ref, zero = .Refl, waits = r_none);
+    (stake = whole) = invariant.join_stake(left = s_stake, right = r_stake1);
     (inside = content) = invariant.cancel(handle = shared, above = above, stake = whole);
     (
         sv = sv,
@@ -3476,7 +4018,7 @@ pub reclaim = function (
         some = some,
     );
     atomic.rise_unshare(at = at.shut.ref, cell = shut2, seen = shut_seen, turn = h_turn1);
-    (seen = rx_seen) = atomic.join_seen(at = at.rx_waits.ref, left = s_rxw, right = r_rxw);
+    (seen = rx_seen) = atomic.join_seen(at = at.rx_waits.ref, left = s_rxw, right = r_rxw1);
     atomic.unshare(at = at.rx_waits.ref, cell = rx_c, seen = rx_seen);
     (seen = tx_seen) = atomic.join_seen(at = at.tx_waits.ref, left = s_txw, right = r_txw);
     atomic.unshare(at = at.tx_waits.ref, cell = tx_c, seen = tx_seen);
