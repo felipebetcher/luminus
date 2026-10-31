@@ -1783,8 +1783,12 @@ fn with_place(
                     let form = ctx.cx_mut().store_mut().add_form(form);
                     let at = ctx.add(Term::Form(form), origin);
                     let at_ty = ref_of(ctx, cell.clone())?;
-                    let (at, at_ty, cell, of_field) =
-                        stated_field(ctx, (at, at_ty, cell, of_field), origin)?;
+                    let (at, at_ty, cell, of_field) = stated_field(
+                        ctx,
+                        (at, at_ty, cell, of_field),
+                        (&place.cell, found.number, None),
+                        origin,
+                    )?;
                     then(
                         ctx,
                         Place {
@@ -1905,21 +1909,34 @@ fn arm_field(
     let form = ctx.cx_mut().store_mut().add_form(form);
     let address = ctx.add(Term::Form(form), origin);
     let at_ty = ref_of(ctx, cell.clone())?;
-    stated_field(ctx, (address, at_ty, cell, of_field), origin)
+    stated_field(
+        ctx,
+        (address, at_ty, cell, of_field),
+        (&place.cell, number, Some(ctor)),
+        origin,
+    )
 }
 
-/// A field whose type names erased fields is at the values a token in scope
-/// states of its cell (`lang.md` 2.10): its address is viewed at the type
-/// that token gives, which the cut of the record or the variant left at the
-/// values its content had, and the field is no some-type there. With no such
-/// token the field stays as it came: the address of a cell of the some-type.
+/// A field whose type names erased fields only is at the values a token in
+/// scope states of its cell (`lang.md` 2.10): its address is viewed at the
+/// type that token gives, which the cut of the record or the variant left at
+/// the values its content had, and the field is no some-type there. With no
+/// such token, or where the field names a field in the program, the field
+/// stays as it came: the address of a cell of the some-type. `of` is the
+/// record's cell, the field's number and the constructor of a variant.
 fn stated_field(
     ctx: &mut Ctx,
     field: (TermId, Value, Value, bool),
+    of: (&Value, u32, Option<lus_core::ids::CtorId>),
     origin: Origin,
 ) -> Elab<(TermId, Value, Value, bool)> {
     let (at, at_ty, cell, of_field) = field;
     if !of_field {
+        return Ok((at, at_ty, cell, of_field));
+    }
+    let (record, number, arm) = of;
+    let locals = ctx.scope_locals();
+    if !lus_core::check::tokens::names_erased_only(ctx.cx_mut(), &locals, record, number, arm, 0)? {
         return Ok((at, at_ty, cell, of_field));
     }
     match stated_view(ctx, at, origin, &mut |_, _| Ok(true))? {

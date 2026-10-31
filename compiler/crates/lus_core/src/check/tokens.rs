@@ -2322,6 +2322,44 @@ pub fn names_others(
     Ok(!record.left_out(cx, depth, field as usize, rec)?.is_empty())
 }
 
+/// Whether the type of a field of the record a cell of type `cell` holds
+/// names erased entries only, parameters left out of the type of the record
+/// or fields of class `0`, and names at least one (`lang.md` 2.10). Such a
+/// field is at the values an access or a shell that states the content has
+/// there: the cut of the access gives its cell at that type.
+/// `false` when the cell holds no record, or one with no such field.
+///
+/// # Cost
+///
+/// The record read once under fresh variables, the class of each field once,
+/// and then the entries the type of the field names, as [`names_others`].
+///
+/// # Called by
+///
+/// `lus_elab::memory::stated_field`.
+pub fn names_erased_only(
+    cx: &mut Cx,
+    locals: &Locals,
+    cell: &Value,
+    field: u32,
+    arm: Option<CtorId>,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let depth = locals.depth();
+    let Some(record) = record_of(cx, cell, Under::Fresh(depth), arm, rec)? else {
+        return Ok(false);
+    };
+    if record.fields() <= field as usize {
+        return Ok(false);
+    }
+    let classes = record.classes(cx, locals)?;
+    let left_out = record.left_out(cx, depth, field as usize, rec)?;
+    let erased = |at: usize| {
+        at < record.params || classes.get(at.saturating_sub(record.params)) == Some(&Class::Zero)
+    };
+    Ok(!left_out.is_empty() && left_out.into_iter().all(erased))
+}
+
 /// Whether a path names the frame mark of a cell: the field a `Cell` gives
 /// it at.
 pub fn is_frame(fields: &[u32]) -> bool {
