@@ -970,7 +970,54 @@ fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Ela
     if let Some(made) = crate::some::bare_former(ctx, origin, term, &found, expected, Some(text))? {
         return Ok(made);
     }
-    check_against(ctx, term, &found, expected, origin)
+    let Some(note) = taken_before(ctx, resolved, name) else {
+        return check_against(ctx, term, &found, expected, origin);
+    };
+    let casts = ctx.casts_len();
+    match check_against(ctx, term, &found, expected, origin) {
+        Ok(term) => {
+            ctx.note_casts_from(casts, &note);
+            Ok(term)
+        }
+        Err(ElabError::Mismatch(mut mismatch)) => {
+            mismatch.notes.push(note);
+            Err(ElabError::Mismatch(mismatch))
+        }
+        Err(ElabError::CastFailed(mut failure)) => {
+            failure.mismatch.notes.push(note);
+            Err(ElabError::CastFailed(failure))
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// Where a statement before took the whole of a local that holds a token
+/// (`lang.md` 4.6), as a note for an error at its name. The name still has
+/// the type the token had there, so a type that does not match it says what
+/// the cell held then: a cut, a read or a write of a field gives the token
+/// back at its address, where the search finds it, and not to the name.
+fn taken_before(ctx: &Ctx, resolved: Resolved, name: Ident) -> Option<String> {
+    let Resolved::Local(at) = resolved else {
+        return None;
+    };
+    let level = ctx.local(at)?.level;
+    let here = ctx.loc_of_span(name.span);
+    let used = ctx.token_uses().iter().find(|used| {
+        used.root == level
+            && used.fields.is_empty()
+            && used.at.file == here.file
+            && used.at.span.end <= here.span.start
+    })?;
+    let text = ctx.text(name.sym);
+    let line = crate::hypotheses::line_of(ctx, used.at);
+    Some(match &used.by {
+        Some(by) if by.back => format!(
+            "`{text}` went to {by} at line {line}, and what the checker gives back is found \
+             where it is asked, not by this name: leave `{text}` out"
+        ),
+        Some(by) => format!("`{text}` went to `{by}` at line {line}"),
+        None => format!("`{text}` was used at line {line}"),
+    })
 }
 
 /// `.Name` in `check`: a constructor of the type the place asks for, and

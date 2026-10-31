@@ -3,9 +3,11 @@
 //! parameter the table marks positive is used only there too.
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{CtorId, Mark, Origin, TypeConId};
+use lus_core::eval::Cx;
+use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
+use lus_core::meta::MetaStore;
 use lus_core::term::{PiClass, Term};
-use lus_core::testing::Builder;
+use lus_core::testing::{Arm, Builder};
 use lus_kernel::positivity::check_positivity;
 use lus_kernel::{Kernel, Refusal, Why};
 
@@ -351,4 +353,296 @@ fn an_array_of_a_type_to_the_left_of_an_arrow_is_refused() {
         why(types.check(bad, &[])),
         Some(Why::Positivity { ctor, field: 0 })
     );
+}
+
+// ---- under a stuck `match` --------------------------------------------------
+
+/// `Kind { a; b }`, two constructors with no field, for a `match` to choose
+/// between.
+struct Kind {
+    former: TypeConId,
+    a: CtorId,
+    b: CtorId,
+}
+
+impl Types {
+    fn kind(&mut self) -> Kind {
+        let former = self.b.declare_type("Kind", &[], &[]);
+        let a = self.b.declare_ctor(former, "a", &[], &[]);
+        let b = self.b.declare_ctor(former, "b", &[], &[]);
+        Kind { former, a, b }
+    }
+
+    /// `match scrutinee { a => on_a; b => on_b }` at the type `Type`.
+    fn choose(&mut self, kind: &Kind, scrutinee: TermId, on_a: TermId, on_b: TermId) -> TermId {
+        let motive = self.b.sort();
+        self.b.match_on(
+            scrutinee,
+            kind.former,
+            motive,
+            &[(kind.a, on_a), (kind.b, on_b)],
+        )
+    }
+
+    /// `Node { node(kind: Kind, box: field) }`, the type of `box` made by
+    /// `field` once `Node` is declared, under the variable `kind`.
+    fn node(
+        &mut self,
+        kind: &Kind,
+        field: impl FnOnce(&mut Types, TypeConId) -> TermId,
+    ) -> (TypeConId, CtorId) {
+        let node = self.b.declare_type("Node", &[], &[]);
+        let kind_ty = self.b.type_con(kind.former);
+        let first = self.b.binder(Mark::Many, "kind", kind_ty);
+        let box_ty = field(self, node);
+        let second = self.b.binder(Mark::Many, "box", box_ty);
+        let ctor = self.b.declare_ctor(node, "node", &[first, second], &[]);
+        (node, ctor)
+    }
+
+    /// Whether the checker's own pass refuses `id`. Every type former is
+    /// checked in the order it was declared, as the elaborator gives them, so
+    /// that the table of positive parameters holds each one before a field
+    /// reads it.
+    fn core_refuses(&self, id: TypeConId) -> bool {
+        let cx = Cx::new(
+            self.b.store.clone(),
+            self.b.signature.clone(),
+            MetaStore::new(),
+        );
+        let mut info = CheckInfo::default();
+        let mut refused = false;
+        for index in 0..self.b.signature.type_con_count() {
+            let former = TypeConId::new(index);
+            let errors = lus_core::check::positivity::check(&cx, &[former], &mut info)
+                .unwrap_or_else(|error| panic!("{error}"));
+            refused |= former == id && !errors.is_empty();
+        }
+        refused
+    }
+}
+
+#[test]
+fn a_type_in_a_branch_of_a_stuck_match_passes() {
+    // Node { node(kind: Kind, box: match kind { a => Nat; b => Node }) }
+    let mut types = Types::new();
+    let kind = types.kind();
+    let (node, _) = types.node(&kind, |types, node| {
+        let scrutinee = types.b.var(0);
+        let nat = types.b.type_con(types.nat);
+        let itself = types.b.type_con(node);
+        types.choose(&kind, scrutinee, nat, itself)
+    });
+    assert_eq!(types.check(node, &[]), Ok(()));
+    assert!(!types.core_refuses(node));
+}
+
+#[test]
+fn a_type_to_the_left_of_an_arrow_in_a_branch_is_refused() {
+    // Node { node(kind: Kind, box: match kind { a => Nat; b => function (x: Node) -> Nat }) }
+    let mut types = Types::new();
+    let kind = types.kind();
+    let (node, ctor) = types.node(&kind, |types, node| {
+        let scrutinee = types.b.var(0);
+        let nat = types.b.type_con(types.nat);
+        let arrow = types.arrow_from(Term::TypeCon(node), Origin(4));
+        types.choose(&kind, scrutinee, nat, arrow)
+    });
+    assert_eq!(
+        why(types.check(node, &[])),
+        Some(Why::Positivity { ctor, field: 1 })
+    );
+    assert!(types.core_refuses(node));
+}
+
+#[test]
+fn a_type_in_the_scrutinee_is_refused() {
+    // pick: function (T: Type) -> Kind, declared, so the `match` is stuck on
+    // it; Node { node(kind: Kind, box: match pick(Node) { a => Nat; b => Node }) }
+    let mut types = Types::new();
+    let kind = types.kind();
+    let sort = types.b.sort();
+    let t = types.b.erased("T", sort);
+    let kind_ty = types.b.type_con(kind.former);
+    let pick_ty = types.b.pi(&[t], kind_ty);
+    let pick = types.b.declare("pick", pick_ty);
+    let (node, ctor) = types.node(&kind, |types, node| {
+        let head = types.b.global(pick);
+        let itself = types.b.type_con(node);
+        let scrutinee = types.b.app(head, &[itself]);
+        let nat = types.b.type_con(types.nat);
+        let itself = types.b.type_con(node);
+        types.choose(&kind, scrutinee, nat, itself)
+    });
+    assert_eq!(
+        why(types.check(node, &[])),
+        Some(Why::Positivity { ctor, field: 1 })
+    );
+    assert!(types.core_refuses(node));
+}
+
+#[test]
+fn a_match_on_a_value_whose_type_holds_the_type_is_refused() {
+    // Wrap(T) { wrap(x: T) }, positive in `T`;
+    // Node { node(w: Wrap(Node), box: match w { wrap(x) => Node }) }.
+    // The scrutinee names no type, but its type holds `Node`, so a value
+    // being defined would choose the branch.
+    let mut types = Types::new();
+    let wrap = types.with_param("Wrap");
+    let x_ty = types.b.var(0);
+    let x = types.b.binder(Mark::Many, "x", x_ty);
+    let wrapped = types.b.declare_ctor(wrap, "wrap", &[x], &[]);
+    let node = types.b.declare_type("Node", &[], &[]);
+    let former = types.b.type_con(wrap);
+    let itself = types.b.type_con(node);
+    let w_ty = types.b.app(former, &[itself]);
+    let w = types.b.binder(Mark::Many, "w", w_ty);
+    let scrutinee = types.b.var(0);
+    let motive = types.b.sort();
+    let itself = types.b.type_con(node);
+    let box_ty = types
+        .b
+        .match_on(scrutinee, wrap, motive, &[(wrapped, itself)]);
+    let field = types.b.binder(Mark::Many, "box", box_ty);
+    let ctor = types.b.declare_ctor(node, "node", &[w, field], &[]);
+    assert_eq!(
+        why(types.check(node, &[(wrap, vec![true])])),
+        Some(Why::Positivity { ctor, field: 1 })
+    );
+    assert!(types.core_refuses(node));
+}
+
+#[test]
+fn a_global_whose_type_holds_the_type_is_refused_in_the_scrutinee() {
+    // pick: function (k: Kind) -> Node, declared;
+    // Node { node(kind: Kind, box: match pick(kind).kind { a => Nat; b => Node }) }.
+    // Nothing in the scrutinee names `Node`, but it reads a `Node` that
+    // `pick` makes.
+    let mut types = Types::new();
+    let kind = types.kind();
+    let (node, ctor) = types.node(&kind, |types, node| {
+        let kind_ty = types.b.type_con(kind.former);
+        let k = types.b.binder(Mark::Many, "k", kind_ty);
+        let itself = types.b.type_con(node);
+        let pick_ty = types.b.pi(&[k], itself);
+        let pick = types.b.declare("pick", pick_ty);
+        let head = types.b.global(pick);
+        let argument = types.b.var(0);
+        let made = types.b.app(head, &[argument]);
+        let scrutinee = types.b.proj(made, 0, "kind");
+        let nat = types.b.type_con(types.nat);
+        let itself = types.b.type_con(node);
+        types.choose(&kind, scrutinee, nat, itself)
+    });
+    assert_eq!(
+        why(types.check(node, &[])),
+        Some(Why::Positivity { ctor, field: 1 })
+    );
+    assert!(types.core_refuses(node));
+}
+
+#[test]
+fn a_type_in_the_type_of_a_stuck_match_is_refused() {
+    // Node { node(kind: Kind, box: match kind { a => Nat; b => Node }) },
+    // the `match` written at the type `Node`.
+    let mut types = Types::new();
+    let kind = types.kind();
+    let (node, ctor) = types.node(&kind, |types, node| {
+        let scrutinee = types.b.var(0);
+        let motive = types.b.type_con(node);
+        let nat = types.b.type_con(types.nat);
+        let itself = types.b.type_con(node);
+        types.b.match_on(
+            scrutinee,
+            kind.former,
+            motive,
+            &[(kind.a, nat), (kind.b, itself)],
+        )
+    });
+    assert_eq!(
+        why(types.check(node, &[])),
+        Some(Why::Positivity { ctor, field: 1 })
+    );
+    assert!(types.core_refuses(node));
+}
+
+#[test]
+fn a_type_in_a_hypothesis_of_a_branch_is_refused() {
+    // Node { node(kind: Kind, box: match kind { a => Nat; b with (h: Node) => Node }) }
+    let mut types = Types::new();
+    let kind = types.kind();
+    let (node, ctor) = types.node(&kind, |types, node| {
+        let scrutinee = types.b.var(0);
+        let nat = types.b.type_con(types.nat);
+        let itself = types.b.type_con(node);
+        let chosen = types.choose(&kind, scrutinee, nat, itself);
+        let held = types.b.type_con(node);
+        let h = types.b.erased("h", held);
+        types.b.with_hypotheses(chosen, 1, &[h])
+    });
+    assert_eq!(
+        why(types.check(node, &[])),
+        Some(Why::Positivity { ctor, field: 1 })
+    );
+    assert!(types.core_refuses(node));
+}
+
+#[test]
+fn a_stuck_match_that_its_own_branch_reaches_again_is_refused() {
+    // Below = function (n: Nat) -> Type { match n { zero => Node; succ(m) => Below(m) } };
+    // Node { node(n: Nat, box: Below(n)) }
+    let mut types = Types::new();
+    let node = types.b.declare_type("Node", &[], &[]);
+    let ctors = types
+        .b
+        .signature
+        .type_con(types.nat)
+        .map(|decl| decl.ctors.clone())
+        .unwrap_or_default();
+    let [zero, succ] = ctors.as_slice() else {
+        panic!("`Nat` has two constructors");
+    };
+    // The global made next is `Below`, which its own body calls.
+    let below = GlobalId::new(types.b.signature.global_count());
+    let scrutinee = types.b.var(0);
+    let motive = types.b.sort();
+    let itself = types.b.type_con(node);
+    let head = types.b.global(below);
+    let m = types.b.var(0);
+    let again = types.b.app(head, &[m]);
+    let arms = [
+        Arm {
+            ctor: Some(*zero),
+            names: &[],
+            body: itself,
+        },
+        Arm {
+            ctor: Some(*succ),
+            names: &["m"],
+            body: again,
+        },
+    ];
+    let body = types
+        .b
+        .match_full(scrutinee, Some(types.nat), "n", motive, &arms, None);
+    let nat = types.b.type_con(types.nat);
+    let n = types.b.binder(Mark::Many, "n", nat);
+    let lambda = types.b.lam(&[n], body);
+    let nat = types.b.type_con(types.nat);
+    let n = types.b.binder(Mark::Many, "n", nat);
+    let sort = types.b.sort();
+    let below_ty = types.b.pi(&[n], sort);
+    assert_eq!(types.b.define("Below", below_ty, lambda), below);
+    let nat = types.b.type_con(types.nat);
+    let n = types.b.binder(Mark::Many, "n", nat);
+    let head = types.b.global(below);
+    let argument = types.b.var(0);
+    let box_ty = types.b.app(head, &[argument]);
+    let field = types.b.binder(Mark::Many, "box", box_ty);
+    let ctor = types.b.declare_ctor(node, "node", &[n, field], &[]);
+    assert_eq!(
+        why(types.check(node, &[])),
+        Some(Why::Positivity { ctor, field: 1 })
+    );
+    assert!(types.core_refuses(node));
 }

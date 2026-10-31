@@ -4850,6 +4850,19 @@ impl<'s> Ctx<'s> {
         self.casts.get(at as usize)
     }
 
+    /// How many casts the definition made so far.
+    pub(crate) fn casts_len(&self) -> usize {
+        self.casts.len()
+    }
+
+    /// Adds a note to each cast made since `from`, for the error it gives
+    /// where its equation does not hold.
+    pub(crate) fn note_casts_from(&mut self, from: usize, note: &str) {
+        for cast in self.casts.iter_mut().skip(from) {
+            cast.notes.push(note.to_string());
+        }
+    }
+
     /// The equation between two values as it stands here, for a cast of
     /// `lang.md` 3.4 to keep until its arguments are decided.
     ///

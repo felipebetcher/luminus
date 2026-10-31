@@ -341,11 +341,11 @@ try_now = function (
                     file = box.op.file;
                     buffer = box.op.buffer;
                     size = box.op.size;
-                    memory.forget(at = box.op.file.ref);
-                    memory.forget(at = box.op.buffer.ref);
-                    memory.forget(at = box.op.size.ref);
                     .Go = halted else {
                         .Halt {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.buffer.ref);
+                            memory.forget(at = box.op.size.ref);
                             memory.forget(at = box.bound.ref);
                             (tried = replied(box, reply = .ReadStopped(why = .Cancelled, still = filled), kind = .Read, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                         }
@@ -356,21 +356,25 @@ try_now = function (
                     driver.reblocked(waits = waits, free = free, may = back);
                     .Error(reason) = result else {
                         .Ok(value) {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.buffer.ref);
+                            memory.forget(at = box.op.size.ref);
                             memory.forget(at = box.bound.ref);
                             (tried = replied(box, reply = .Read(result = .Ok(value), fresh = fresh, access = got, still = kept), kind = .Read, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                         }
                     };
                     .WouldBlock = reason else {
                         _ {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.buffer.ref);
+                            memory.forget(at = box.op.size.ref);
                             memory.forget(at = box.bound.ref);
                             (tried = replied(box, reply = .Read(result = .Error(reason), fresh = fresh, access = got, still = kept), kind = .Read, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                         }
                     };
-                    // The read is written back whole, with its buffer at what
-                    // the call left in it.
-                    again: driver.ReadOp = .Read(file, buffer, size, waits = waits, free = free, n = n, access = got, whole = sized, full = kept);
-                    mut box.op = again;
-                    (tried = .Waiting(now = again, laid = .Read(file = file, waits = waits, free = free, n = n, buffer = buffer, size = size, whole = sized, full = filled, access = got, still = kept)))
+                    // The buffer's access goes back to its field, at what the
+                    // call left in it; the rest of the read is as asked.
+                    (tried = .Waiting(laid = .Read(file = file, waits = waits, free = free, n = n, buffer = buffer, size = size, whole = sized, full = filled, access = got)))
                 }
             }
         }
@@ -639,28 +643,31 @@ retry = function (
                     file = box.op.file;
                     buffer = box.op.buffer;
                     size = box.op.size;
-                    memory.forget(at = box.op.file.ref);
-                    memory.forget(at = box.op.buffer.ref);
-                    memory.forget(at = box.op.size.ref);
                     (may = clear) = driver.unblocked(waits = waits, free = free);
                     (result, may = back, fresh = fresh, access = got, still = kept) =
                         system.read_bytes(file, buffer, size, waits = waits, may = clear, whole = sized, full = filled);
                     driver.reblocked(waits = waits, free = free, may = back);
                     .Error(reason) = result else {
                         .Ok(value) {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.buffer.ref);
+                            memory.forget(at = box.op.size.ref);
                             memory.forget(at = box.bound.ref);
                             (tried = replied(box, reply = .Read(result = .Ok(value), fresh = fresh, access = got, still = kept), kind = .Read, asked = asked, bound = bound, laid = was).tried)
                         }
                     };
                     .WouldBlock = reason else {
                         _ {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.buffer.ref);
+                            memory.forget(at = box.op.size.ref);
                             memory.forget(at = box.bound.ref);
                             (tried = replied(box, reply = .Read(result = .Error(reason), fresh = fresh, access = got, still = kept), kind = .Read, asked = asked, bound = bound, laid = was).tried)
                         }
                     };
-                    again: driver.ReadOp = .Read(file, buffer, size, waits = waits, free = free, n = n, access = got, whole = sized, full = kept);
-                    mut box.op = again;
-                    (tried = .Waiting(now = again, laid = .Read(file = file, waits = waits, given = given, free = free, n = n, buffer = buffer, before = first, lent = earlier, size = size, whole = sized, full = first_full, access = got, still = kept)))
+                    // The buffer's access goes back to its field, at what the
+                    // call left in it; the rest of the read is as asked.
+                    (tried = .Waiting(laid = .Read(file = file, waits = waits, given = given, free = free, n = n, buffer = buffer, before = first, lent = earlier, size = size, whole = sized, full = first_full, access = got)))
                 }
             }
         }

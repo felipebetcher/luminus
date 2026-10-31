@@ -1,0 +1,14 @@
+// The write of `size` mends the access to `op` (lang.md 2.10). The shell's
+// `whole` proves `Eq(nat(asked.size), asked.n)`, which is not the type the
+// field has at the new `size`, so the shell does not keep it: it is decided
+// again, and nothing proves `Eq(7, asked.n)`.
+
+(Ref, Access) = std.memory;
+
+Rd = type { Rd(size: u64, n: Nat, whole: Eq(nat(size), n)) };
+
+resize = function (op: Ref(Rd), asked: 0 Rd, access: Access(op, .Init(asked)))
+    -> (done: u8, after: 0 Rd, access: Access(op, .Init(after))) {
+    mut op.size = 7;
+    (done = 0)    //~ ERROR LUS3001
+};

@@ -1,0 +1,37 @@
+// The mend of `op` keeps `sized`, the proof its shell holds (lang.md 2.10),
+// and `Laid` asks the cell to hold `again` there. A message writes no
+// erased field, so the two contents are written the same, and the error
+// names the field they differ in.
+
+(Ref, Access) = std.memory;
+
+Rd = type {
+    Rd(size: u64, n: Nat, whole: Eq(nat(size), n), buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), access: Access(buffer, before)),
+};
+
+Laid = 0 type (was: Rd, now: Rd) {
+    Laid(size: u64, n: Nat, whole: Eq(nat(size), n), other: Eq(nat(size), n), buffer: Ref(Array(u8, n)), before: Array(u8, n), access: 0 Access(buffer, before), after: Array(u8, n), got: 0 Access(buffer, after)):
+        Self(
+            .Rd(size, buffer, n = n, whole = whole, before = before, access = access),
+            .Rd(size, buffer, n = n, whole = other, before = after, access = got),
+        ),
+};
+
+Lent = type (op: Ref(Rd), asked: Rd) {
+    Lent(now: 0 Rd, laid: Laid(asked, now), access: Access(op, .Init(now))),
+};
+
+lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), access: Access(buffer, before))
+    -> (after: 0 Array(u8, n), access: Access(buffer, after)) {
+    (after = before)
+};
+
+read_in = function (op: Ref(Rd), asked: 0 Rd, access: Access(op, .Init(asked)), again: Eq(nat(asked.size), asked.n)) -> (out: Lent(op, asked)) {
+    match op {
+        .Rd(size, n = n, whole = sized, before = before) {
+            buffer = op.buffer;
+            (after = later, access = got) = lend(buffer);
+            (out = .Lent(laid = .Laid(size = size, n = n, whole = sized, other = again, buffer = buffer, before = before, access = asked.access, after = later, got = got)))    //~ ERROR LUS3002
+        }
+    }
+};

@@ -1,8 +1,8 @@
-hole compiler/tests/holes/ok/a_field_of_a_variant_in_a_nested_cell_under_its_match/main.lus:13:37
+hole compiler/tests/holes/ok/a_field_of_a_variant_in_a_nested_cell_under_its_match/main.lus:16:37
   goal Eq(want.op.file, want.op.file)
-  hypothesis the `whole` that `.Read` leaves out at line 11: Eq(nat(want.op.size), want.op.n)
-  hypothesis the `full` that `.Read` leaves out at line 11: Filled(want.op.before)
-  hypothesis the hypothesis of the branch `.Read` at line 11: Eq(want.op, Read(file = want.op.file, buffer = want.op.buffer, size = want.op.size, open = want.op.open, access = want.op.access'1))
+  hypothesis the `whole` that `.Read` leaves out at line 14: Eq(nat(want.op.size), want.op.n)
+  hypothesis the `full` that `.Read` leaves out at line 14: Filled(want.op.before)
+  hypothesis the hypothesis of the branch `.Read` at line 14: Eq(want.op, Read(file = want.op.file, buffer = want.op.buffer, size = want.op.size, open = want.op.open, access = want.op.access'1))
   hypothesis box.want.op.file.same: Eq(box.want.op.file.got, want.op.file)
-  hypothesis the `same` of `box.want.op.file` at line 12: Eq(want.op.file, want.op.file)
+  hypothesis the `same` of `box.want.op.file` at line 15: Eq(want.op.file, want.op.file)
   decided

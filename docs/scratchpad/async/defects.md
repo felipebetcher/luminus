@@ -2467,3 +2467,115 @@ kernel keeps what it found of each pair of calls, for one outermost `conv`,
 an `Equal` only where it found no equality of levels. The check of the
 library: unfoldings 13,382,054 to 13,382,052, peak 400 to 403 MB.
 
+
+## 62. What was kept of a hypothesis is written with a name given since
+
+Fixed in `f3a0be3a6`; the test is the build case `union`, which stopped on
+the assertion of `hypotheses.rs:433` in the checked build. What a hole reads
+of the paths from a local is kept for later holes. The check that compares
+it with a new read made that read with names on, so a value named since the
+read was written as the name in one and in full in the other. The new read
+writes every value out, and a read that wrote a name given after the local
+is no longer kept.
+
+## 63. A mend decided a proof the program named
+
+Fixed, with `a_mend_keeps_the_proof_its_shell_names` and the fail tests
+`a_mend_decides_again_a_proof_whose_field_was_written` and
+`a_mend_keeps_no_proof_of_a_content_that_changed`. Found on evented's read
+whose buffer is lent in place: the record a mend builds decided `whole:
+Eq(nat(size), n)` before it asked the shell, so the content had another
+proof than `sized`, and a content that named `sized` was refused (LUS2001,
+LUS3002). A proposition of the constructor whose type at the content of the
+shell is its type now is the shell's (lang.md 2.10). The kernel refuses a
+hand-built mend that keeps the shell's proof after the field its type names
+was written (`a_mend_keeps_the_proof_of_its_shell_only_where_the_type_is_the_same`).
+`channel.core` names `held.size` and `held.small` where it named `_`.
+
+## 64. What was kept of a hypothesis is not what the scope holds (hypotheses.rs:1010)
+
+Fixed, with `a_fact_kept_before_its_width_is_known`. Found by #616 on
+`any_ended` of `driver.lus` with its `live_word` line left out and
+`sub_wrap(a = 0, b = 1)` in place of `not`/`or`. The width of that call is
+an unknown until a later argument fixes it at `u64`. The length proof of a
+left-out `cells` read the fact `same` before that, and it was kept naming
+`pow2(bits(?w))`. A later read computed `2^64`, and the checked build
+stopped on its assertion. A read of a fact that names an unknown is not
+kept, as a hole already keeps no read of a type that holds one. The counts
+of `driver.lus` do not grow: hypotheses read 6,116 to 6,113.
+
+## 65. A token named after a write shows its old content
+
+Fixed, with `a_token_named_after_a_write_has_its_type_before_it`. After
+`mut op.tag = t;`, `(access)` gave LUS2001 with `found: Access(op, asked)`,
+as if the write had not happened. The name still has the type the token had
+before the cut, and the access the mend gives is found with the name left
+out. The mismatch now notes where the token went and to leave the name out.
+The program is refused as before.
+
+## 66. LUS3002 on a mend writes two equal contents
+
+Fixed, with `a_content_that_differs_in_an_erased_field_names_it`. A message
+writes no erased field, so two contents that differ only in one were
+written the same. The error now names the field and what each side has.
+
+## 67. Open proposal: two proofs of one fact are the same value
+
+Not done; a proposal for a later round. It changes conversion in the
+kernel.
+
+The case is `a_content_that_differs_in_an_erased_field_names_it` (elab
+fail, LUS3002). After a lend, the mend of `op` keeps `sized`, the proof of
+`whole: Eq(nat(size), n)` its shell holds. `Laid` asks the cell to hold the
+same read with `whole = again`, another proof of the same fact. The checker
+refuses it: `again` and `sized` are two variables, and conversion compares
+them as values. The program cannot do better than name the proof the shell
+holds, which it often cannot reach.
+
+The rule proposed: two values of one type that is a proposition are equal
+by conversion, whatever they are. lang.md calls a proposition an inductive
+type whose values are proofs, and a proof is erased. Nothing that runs
+reads which proof stands, and no type can tell two proofs of one fact
+apart except by naming them, which is what this refuses. The 2.10 rule
+that a mend keeps the shell's proof of a proposition is then a special
+case, and the LUS3002 above is accepted.
+
+The precedent is Lean 4, whose kernel has definitional proof irrelevance:
+any two proofs of a `Prop` are definitionally equal. Coq has the same for
+`SProp`, its sort of strict propositions. What to settle first:
+
+- Which types are propositions for conversion. 2.3 decides a proposition
+  of a call by its binder; conversion needs it of a type alone. `Nat` is of
+  class `0` and is data, so class `0` is not enough. Lean uses the sort of
+  the type; here it would be a flag on the declared type, checked by the
+  kernel from lang.md.
+- Its cost in conversion: one look at the type of each side before the
+  values are compared, where the type is known.
+- What it does to normalization and to transitivity of conversion. Lean's
+  definitional equality is not transitive in some corner cases of proof
+  irrelevance with subsingleton elimination, and Abel and Coquand showed
+  that proof-irrelevant equality with an impredicative sort fails to
+  normalize. Luminus has no impredicative sort, but its elimination of
+  propositions has to be checked against both.
+
+## 68. Open: LUS9003 on a match on an address after a change to locals
+
+Not fixed. Found by the 2.10 work. A `match` on an address right after a
+statement that changed locals stops the checker: `x = cell.m; match
+cell.ref {…}`, or `k: u64 = match at {…}`. Core `usage::unused_on_path`
+finds the token already used. The original compiler fails the same way,
+with an access as with a shell.
+
+## 69. Open: LUS7001 on a match through a shell at a known constructor
+
+Not fixed. A `match` through `Shell(p, .Init(.A(5, 6)))` is accepted by the
+checker and refused by the kernel when its branches hand back a mended
+access. The motive names the scrutinee, and the branch that cannot happen,
+`.B`, gives an access at `.A(5, 6)`. Not checked: an access whose content
+is a constructor. `main` of build `a_family_names_a_field_of_a_variant_in_a_cell`
+is written around it.
+
+## 70. Open: a stale snapshot
+
+`check/fail/a_view_of_a_cell_whose_content_is_gone` quotes lines 46 and 52;
+the file now gives 45 and 50.

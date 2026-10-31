@@ -12,6 +12,7 @@ From iris.bi Require Import fractional.
 From iris.proofmode Require Import proofmode.
 From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export variants builtin.
+From luminus Require Import wide.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
@@ -454,6 +455,59 @@ Section variant_cells.
     iMod (towers_update _ _ (replicate (tagged_start R Rs w) (variant_top R Rs v')) with "Hg")
       as "Hg"; [by rewrite !fmap_replicate Ht|].
     iModIntro. iFrame.
+  Qed.
+
+  (** * The tag, read through the shell *)
+
+  (** The shell holds the word at offset 0, whose bytes are the tag of the
+      constructor its content states, and is whole again with it. *)
+  Lemma variant_shell_tag R Rs Hn l (v : ctors_car R Rs) q :
+    variant_shell R Rs Hn l (Init v) q ⊢
+    cells l q (tag_words (ctors_index R Rs v)) ∗
+    (cells l q (tag_words (ctors_index R Rs v)) -∗ variant_shell R Rs Hn l (Init v) q).
+  Proof.
+    rewrite variant_shell_init /variant_parts /owned /tag_head.
+    iIntros "(Hp & [(%ws & Hl & %Hh) [Hf Hg]] & Hr & Hlift)".
+    destruct Hh as (pad & -> & Hpad).
+    iDestruct (cells_app with "Hl") as "[$ Hpads]". iIntros "Ht".
+    iFrame "Hp Hf Hg Hr Hlift". iExists (tag_words (ctors_index R Rs v) ++ pad).
+    rewrite cells_app. iFrame "Ht Hpads". iPureIntro. exists pad. by split.
+  Qed.
+
+  (** A [match] on the address of a cell whose access was cut reads the tag
+      through the shell, at any part ([lang.md] 2.6 and 2.10, "A variant in
+      a cell"): the load of the word at offset 0 gives the number of the
+      constructor the content of the shell states, and the shell is given
+      back as it was. *)
+  Lemma shell_reads_tag R Rs Hn tid E l (v : ctors_car R Rs) q :
+    ↑histN ⊆ E →
+    {{{ variant_shell R Rs Hn l (Init v) q }}}
+      load_int [ #l; #8; #0] @ tid; E
+    {{{ RET #(ctors_index R Rs v); variant_shell R Rs Hn l (Init v) q }}}.
+  Proof.
+    iIntros (HE Φ) "Hs Post".
+    have Hi : (Z.of_nat (ctors_index R Rs v) < 256 ^ Z.of_nat 8)%Z
+      by exact (tagged_index_bound R Rs v Hn).
+    have Hw : tag_words (ctors_index R Rs v) =
+      LitV <$> (byte_lit <$> tag_bytes (ctors_index R Rs v)) by apply bytes_vals.
+    have H8 : (8 = Z.of_nat (length (byte_lit <$> tag_bytes (ctors_index R Rs v))))%Z
+      by rewrite length_fmap length_tag_bytes.
+    have Hnums : Forall2 (λ b n, byte_num b = Some n)
+        (byte_lit <$> tag_bytes (ctors_index R Rs v))
+        ((λ j, byte_of (Z.of_nat (ctors_index R Rs v)) j) <$> seq 0 8).
+    { rewrite /tag_bytes num_bytes_lit. apply mem_int_nums. }
+    pose proof (load_int_spec tid E l q _ _ 0 HE Hnums) as Hload.
+    rewrite -H8 le_num_bytes Z.mul_0_l Z.add_0_l Z.mod_small in Hload;
+      [|split; [lia|exact Hi]].
+    iDestruct (variant_shell_tag with "Hs") as "[Ht Hback]".
+    iEval (rewrite Hw) in "Ht".
+    iDestruct (cells_bytes with "Ht") as %Hbs.
+    iDestruct (cells_vec_acc with "Ht") as "[Ht Hclose]".
+    iApply (Hload with "Ht"). iIntros "!> Ht".
+    iDestruct ("Hclose" $! (LitV <$> (byte_lit <$> tag_bytes (ctors_index R Rs v)))
+      with "[//] [//] Ht") as "Ht".
+    iEval (rewrite -Hw) in "Ht".
+    iApply "Post". by iApply "Hback".
   Qed.
 
   (** * Cutting the access to a variant at its constructor, and mending it *)

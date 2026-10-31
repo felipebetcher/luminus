@@ -1,0 +1,14 @@
+// The type of `below` is a `match` stuck on the field `kind`. Its branch
+// `.Deep` is `Holds(Self)`, and the argument of `Holds` is an index, which
+// takes no occurrence of the type being defined in a branch more than
+// anywhere else (lang.md 2.4). The marker is on the field.
+
+Kind = * type { Leaf, Deep };
+
+Holds = type (T: Type) {
+    Holds: Self(Unit),
+};
+
+Bad = type {
+    Bad(kind: Kind, below: match kind { .Leaf { u64 } .Deep { Holds(Self) } }),   //~ ERROR LUS5004
+};
