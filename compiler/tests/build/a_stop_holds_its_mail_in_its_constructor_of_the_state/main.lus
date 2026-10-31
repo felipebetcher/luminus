@@ -16,9 +16,8 @@ yielder = async function (count: u64) -> u64 {
     count % 1000 + 2
 };
 
-// A yield, then a read of 64 bytes. The read holds its mail in its stop.
-// Tokens are live across the yield, so the mail of the yield stays in the
-// slots.
+// A yield, then a read of 64 bytes. The function takes the content of the
+// buffer erased, so its mails stay in the slots, one for each kind.
 reader = async function (
     file: Descriptor,
     waits: Waits,
@@ -47,8 +46,8 @@ reader = async function (
 // word the stop keeps.
 yielder_size: Eq(memory.size(TaskCell(yielder, (count = 10))), 72) = .Refl;
 
-// The same header, a result of 8 bytes and a tag, the stop of the read with
-// its mail and what it keeps, and the mail of the yield.
+// The same header, a result of 8 bytes and a tag, what the stops keep, and
+// the mails of the yield and of the read side by side.
 reader_size = function (
     file: Descriptor,
     waits: Waits,
@@ -59,7 +58,7 @@ reader_size = function (
     access: 0 Access(buffer, before),
     full: Filled(before),
     bound: Bound,
-) -> Eq(memory.size(TaskCell(reader, (file, buffer, bound, waits = waits, open = open, free = free, before = before, access = access, full = full))), 120) {
+) -> Eq(memory.size(TaskCell(reader, (file, buffer, bound, waits = waits, open = open, free = free, before = before, access = access, full = full))), 144) {
     .Refl
 };
 

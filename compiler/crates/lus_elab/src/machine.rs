@@ -2964,6 +2964,12 @@ struct Lowering<'g, 'a, 'c, 's> {
     /// number, before it reads the state: the wake opened, which gives back
     /// the access to the mail of a stop that holds its own.
     step_pre: BTreeMap<usize, Vec<StmtId>>,
+    /// Whether a part called where a stop that holds its mail resumes is
+    /// given the equations of the parameters the state keeps as the state
+    /// holds them, `held#.f#i`, not as `.Refl`: the frame read there is the
+    /// mend's, and taking those equations apart casts along a proof the
+    /// state holds erased, which no family closes over.
+    held_by_proof: bool,
     /// The numbers of the `await`s on a request whose operation the code
     /// does not show where it stands: each stop switches on the operation
     /// when it runs (`lang.md` 2.5).
@@ -3292,6 +3298,7 @@ fn build_parts<'s>(
         mails: BTreeSet::new(),
         in_state: BTreeSet::new(),
         step_pre: BTreeMap::new(),
+        held_by_proof: false,
         unseen: BTreeSet::new(),
         ops: Vec::new(),
         asked: None,
@@ -5970,7 +5977,13 @@ impl Lowering<'_, '_, '_, '_> {
         }
         list.extend(erased);
         for name in self.held_names(&self.param_fields(stop)) {
-            let value = self.tree.ctor("Refl");
+            let value = match self.held_by_proof {
+                true => {
+                    let held = self.tree.name("held#");
+                    self.tree.field(held, &name)
+                }
+                false => self.tree.ctor("Refl"),
+            };
             list.push(self.tree.arg(Some(&name), value));
         }
         let head = self.tree.name_of(part);
@@ -6118,7 +6131,9 @@ impl Lowering<'_, '_, '_, '_> {
         }
         self.linked(&stop, &binders, &mut out)?;
         let kept = self.param_fields(&stop);
-        self.held_refls(&kept, &mut out);
+        if !in_state {
+            self.held_refls(&kept, &mut out);
+        }
         // No loop is written here: a turn the stop cut goes on in the part
         // after the `await`, and the next turn is the loop's part.
         let cont = Cont {
@@ -6143,7 +6158,10 @@ impl Lowering<'_, '_, '_, '_> {
             None if in_state => {
                 let mut arm = Vec::new();
                 let reply = self.tree.name(&format!("reply#{at}"));
-                let tail = self.call_after(at, &stop, reply, &mut arm)?;
+                let was = std::mem::replace(&mut self.held_by_proof, true);
+                let tail = self.call_after(at, &stop, reply, &mut arm);
+                self.held_by_proof = was;
+                let tail = tail?;
                 let body = self.tree.block(&arm, Some(tail));
                 self.reply_of_mail(at, body)
             }
@@ -6239,7 +6257,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// ```text
     /// match mail#k {
     ///     .Replied(reply = reply#k) { body }
-    ///     .Asked { e#: Empty = absurd(); match e# { } }
+    ///     .Asked { e#k: Empty = absurd(); match e#k { } }
     /// }
     /// ```
     fn reply_of_mail(&mut self, at: usize, body: ExprId) -> ExprId {
@@ -6247,14 +6265,15 @@ impl Lowering<'_, '_, '_, '_> {
         let reply = self.tree.pat_named(&format!("reply#{at}"));
         let replied = self.tree.pat_ctor("Replied", &[(reply_sym, reply)]);
         let asked = self.tree.pat_ctor("Asked", &[]);
-        // `e#: Empty = absurd(); match e# { }`: the branch ends where no
+        // `e#k: Empty = absurd(); match e#k { }`: the branch ends where no
         // path goes on, so it leaves no token.
         let absurd = self.tree.name("absurd");
         let absurd = self.tree.call(absurd, &[]);
         let empty = self.tree.name("Empty");
-        let pat = self.tree.pat_named("e#");
+        let never_name = format!("e#{at}");
+        let pat = self.tree.pat_named(&never_name);
         let never = self.tree.let_stmt(pat, Some(empty), absurd, None);
-        let refuted = self.refuted("e#");
+        let refuted = self.refuted(&never_name);
         let refuted = self.tree.block(&[never], Some(refuted));
         let mail = self.tree.name(&format!("mail#{at}"));
         self.tree
@@ -8096,11 +8115,15 @@ impl Lowering<'_, '_, '_, '_> {
             // The frame of a machine with keys may have no layout where the
             // step is checked, and a tag is read through a shell only where
             // it has one (`lang.md` 2.10): its mails stay in the slots.
-            // So do the mails of a stop where a token is live: the cut that
-            // lends the mail gives each token out by a name of its own, and
-            // the mend at the reply rebuilds the state of those names, which
-            // the facts the state keeps of it do not name.
-            match self.keys.is_empty() && seen.unused.is_empty() {
+            // So do the mails of a stop where a token is live, and of a
+            // function with an erased parameter: the cut that lends the mail
+            // gives each token out by a name of its own, and the mend at the
+            // reply rebuilds the state of those names and of the erased
+            // fields the shell keeps, which the equations of the parameters
+            // to the arguments do not name.
+            let params_kept = (0..self.params.len())
+                .all(|index| self.param_runs(index) || self.param_is_token(index));
+            match self.keys.is_empty() && seen.unused.is_empty() && params_kept {
                 true => {
                     // The stop builds the mail from the fields of the
                     // operation, which it takes apart by its kind.
@@ -9650,10 +9673,6 @@ impl Lowering<'_, '_, '_, '_> {
         ]);
         let result = self.step_result(names);
         let mut stmts = Vec::new();
-        // `.State(frame = f0#, held = h0#) = state#;`: the state the task is
-        // at, by a frame of its own name, which the `match` on the frame's
-        // address below refines; what the task owns and what woke it are
-        // taken at it (`lang.md` 2.6, 2.10).
         let opened = {
             let frame_sym = self.tree.sym("frame");
             let held_sym = self.tree.sym("held");
@@ -9662,13 +9681,22 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree
                 .pat_ctor("State", &[(frame_sym, frame), (held_sym, held)])
         };
-        // The state is opened by a `match`, not a binding: `f0#` is then a
-        // variable, which the `match` on the frame's address and the read of
-        // the state refine, where a binding would give it a value of its own
-        // that no branch changes (`lang.md` 2.6).
+        // Where a stop holds its mail, the step reads the tag of the frame
+        // through its shell: `.State(frame = f0#, held = h0#) = state#;` names
+        // the frame the task is at, which the `match` on the frame's address
+        // below refines, and what the task owns and what woke it are taken
+        // at it (`lang.md` 2.6, 2.10). Elsewhere the task holds the cell of
+        // its state whole, and the step reads the state whole and matches on
+        // the value, which refines `state#` itself.
         let opens = !self.in_state.is_empty();
         let state_name = self.tree.name(STATE);
+        if opens {
+            stmts.push(self.tree.let_stmt(opened, None, state_name, None));
+        }
         let state_at = |this: &mut Self| -> ExprId {
+            if !opens {
+                return this.tree.name(STATE);
+            }
             let frame = this.tree.name("f0#");
             let held = this.tree.name("h0#");
             let list = [
@@ -9717,19 +9745,23 @@ impl Lowering<'_, '_, '_, '_> {
         {
             // The tokens of the fields are bound by a name of their own: their
             // type is a record only in a branch of the frame (`lang.md` 2.6).
-            let parts: &[(&str, &str)] = match self.in_state.is_empty() {
-                true => &[("frame", "frame0#"), ("state", "cell0#")],
-                false => &[
-                    ("fields", "fields0#"),
-                    ("frame", "frame0#"),
-                    ("state", "cell0#"),
-                ],
+            let cell = match opens {
+                false => self.tree.pat_named("cell0#"),
+                true => {
+                    let parts = [
+                        ("fields", "fields0#"),
+                        ("frame", "frame0#"),
+                        ("state", "cell0#"),
+                    ];
+                    let parts: Vec<(Option<Symbol>, PatId)> = parts
+                        .iter()
+                        .map(|(field, name)| {
+                            (Some(self.tree.sym(field)), self.tree.pat_named(name))
+                        })
+                        .collect();
+                    self.tree.pat_tuple(&parts)
+                }
             };
-            let parts: Vec<(Option<Symbol>, PatId)> = parts
-                .iter()
-                .map(|(field, name)| (Some(self.tree.sym(field)), self.tree.pat_named(name)))
-                .collect();
-            let cell = self.tree.pat_tuple(&parts);
             let kids = self.tree.pat_named("kids#");
             let inner = [
                 (Some(self.tree.sym("cell")), cell),
@@ -9781,8 +9813,6 @@ impl Lowering<'_, '_, '_, '_> {
             let whole_name = self.tree.name("whole#");
             let read = self.tree.matching(whole_name, &[(whole, matched)]);
             let body = self.tree.block(&stmts, Some(read));
-            let body = self.tree.matching(state_name, &[(opened, body)]);
-            let body = self.tree.block(&[], Some(body));
             return Ok(self.tree.function(&binders, Some(result), Some(body)));
         }
         let mut ctors: Vec<String> = vec!["Start".to_string()];
@@ -9904,8 +9934,6 @@ impl Lowering<'_, '_, '_, '_> {
         };
         let matched = self.tree.matching(frame, &outer);
         let body = self.tree.block(&stmts, Some(matched));
-        let body = self.tree.matching(state_name, &[(opened, body)]);
-        let body = self.tree.block(&[], Some(body));
         Ok(self.tree.function(&binders, Some(result), Some(body)))
     }
 
@@ -10304,8 +10332,11 @@ impl Lowering<'_, '_, '_, '_> {
                         self.tree.matching(kind, &arms)
                     }
                     false => {
+                        // A stop that holds its mail lends no mail of the
+                        // slots: each is empty there, its kind's too.
                         let kind = self.kind_at(at)?;
-                        self.frame_tokens(&stop, &slots, Some(&kind))?
+                        let lent = (!self.in_state.contains(&at)).then_some(kind.as_str());
+                        self.frame_tokens(&stop, &slots, lent)?
                     }
                 };
                 let stmts = self.frame_addresses_in_kids();
@@ -10380,20 +10411,45 @@ impl Lowering<'_, '_, '_, '_> {
             held.push(self.tree.binder("state", shell));
             held
         };
-        let cell = self.tree.tuple_type(&held);
-        let whole = [
-            self.tree.binder("cell", cell),
-            self.tree.binder("slots", matched),
-        ];
-        let tuple = self.tree.tuple_type(&whole);
-        let slots = self.slots_of_frame();
-        let inner = self.tree.block(&[slots], Some(tuple));
         let state_name = self.tree.name("state");
         let frame_pat = self.tree.pat_named("frame#");
         let held_pat = self.tree.pat_named("held#");
         let whole = self
             .tree
             .pat_ctor("State", &[(frame_sym, frame_pat), (held_sym, held_pat)]);
+        if !cut {
+            // Where no stop holds its mail, the cell of the state whole,
+            // outside the `match` on the state: the step finds it before it
+            // knows the state, and reads the state whole (`lang.md` 2.10).
+            let cell = {
+                let base = self.tree.name(FRAME_AT);
+                let state = self.tree.field(base, "state");
+                let place = self.tree.expr(Expr::AddressOf(state));
+                let value = self.tree.name("state");
+                let content = self.init_of(value);
+                let access = self.tree.path(&["std", "memory", "Access"]);
+                let list = [self.tree.arg(None, place), self.tree.arg(None, content)];
+                self.tree.call(access, &list)
+            };
+            let slots = self.slots_of_frame();
+            let kids = self.tree.block(&[slots], Some(matched));
+            let kids = self.tree.matching(state_name, &[(whole, kids)]);
+            let whole = [
+                self.tree.binder("cell", cell),
+                self.tree.binder("slots", kids),
+            ];
+            let tuple = self.tree.tuple_type(&whole);
+            let body = self.tree.block(&[], Some(tuple));
+            return Ok(self.tree.function(&binders, Some(result), Some(body)));
+        }
+        let cell = self.tree.tuple_type(&held);
+        let whole_ty = [
+            self.tree.binder("cell", cell),
+            self.tree.binder("slots", matched),
+        ];
+        let tuple = self.tree.tuple_type(&whole_ty);
+        let slots = self.slots_of_frame();
+        let inner = self.tree.block(&[slots], Some(tuple));
         let outer = self.tree.matching(state_name, &[(whole, inner)]);
         let body = self.tree.block(&[], Some(outer));
         Ok(self.tree.function(&binders, Some(result), Some(body)))
