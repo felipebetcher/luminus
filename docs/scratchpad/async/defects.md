@@ -2491,3 +2491,30 @@ shell is its type now is the shell's (lang.md 2.10). The kernel refuses a
 hand-built mend that keeps the shell's proof after the field its type names
 was written (`a_mend_keeps_the_proof_of_its_shell_only_where_the_type_is_the_same`).
 `channel.core` names `held.size` and `held.small` where it named `_`.
+
+## 64. What was kept of a hypothesis is not what the scope holds (hypotheses.rs:1010)
+
+Fixed, with `a_fact_kept_before_its_width_is_known`. Found by #616 on
+`any_ended` of `driver.lus` with its `live_word` line left out and
+`sub_wrap(a = 0, b = 1)` in place of `not`/`or`. The width of that call is
+an unknown until a later argument fixes it at `u64`. The length proof of a
+left-out `cells` read the fact `same` before that, and it was kept naming
+`pow2(bits(?w))`. A later read computed `2^64`, and the checked build
+stopped on its assertion. A read of a fact that names an unknown is not
+kept, as a hole already keeps no read of a type that holds one. The counts
+of `driver.lus` do not grow: hypotheses read 6,116 to 6,113.
+
+## 65. A token named after a write shows its old content
+
+Fixed, with `a_token_named_after_a_write_has_its_type_before_it`. After
+`mut op.tag = t;`, `(access)` gave LUS2001 with `found: Access(op, asked)`,
+as if the write had not happened. The name still has the type the token had
+before the cut, and the access the mend gives is found with the name left
+out. The mismatch now notes where the token went and to leave the name out.
+The program is refused as before.
+
+## 66. LUS3002 on a mend writes two equal contents
+
+Fixed, with `a_content_that_differs_in_an_erased_field_names_it`. A message
+writes no erased field, so two contents that differ only in one were
+written the same. The error now names the field and what each side has.
