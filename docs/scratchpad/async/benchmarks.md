@@ -651,3 +651,31 @@ from the word of `start` and goes round the words, and an answer reads its
 word of `ended` through the index of the word. Taking the number of words
 from the cell's type, a constant (`words_of`), and not from `count` let
 the loops fold for one word and took 25 to 40 instructions off.
+
+## Compiler performance: checking programs with large groups
+
+For the round that makes the compiler faster. Wall time of `lus check`
+on the cloud machine (4 vCPUs), `checked` profile, one run each.
+
+- The time does not depend on the size of a group. `many_all` checks in
+  43 to 46 s at 64 seats and at a million; `std/driver.lus` alone in 7 s.
+  The 7 s against 44 s first read as a cost of `n` were the library
+  against a whole program. The unfoldings counted at 64 and at a million
+  were the same, 9,536,020, and the library before groups of any size
+  checked the same program in 41 s. `group_words(n)` and `end_words(n)`
+  are computed on closed numbers in binary, so a `replicate` or a
+  `mark_levels` at a million costs what it costs at 64.
+- What takes the time is the program, not the group: each machine's
+  `place`, `placed`, `next` and `release` are checked at its own `F`, and
+  most of the 44 s is the elaborator and the core checker over the
+  member's tokens. The depth-6 `skynet_full` (six machines, five levels
+  of groups) checks in about 78 s, of which the kernel is 11 s.
+- A closed `18446744073709551615` given where a `u64` is a type's argument
+  (the `narrow` of a look, written as a literal) made a build run for more
+  than 20 minutes in conversion: `bitwise` and `pow2` unfold bit by bit on
+  that number. The library now builds that word at run time
+  (`or(above, below)`). A literal that large in a type is still a trap.
+- A type met again at the fields of each level of a recursive family
+  (`L0`..`L5`, ten constructors each) hit `MAX_FORMERS_READ` in the
+  formation walk (LUS9002) before the fix that reads it once for the
+  binders it names (`compiler/tests/holes/ok/a_type_named_again_at_the_fields_of_each_level`).
