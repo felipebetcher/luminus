@@ -115,7 +115,9 @@ impl Exactly {
     /// stands.
     fn holds(self, now: Exactly) -> bool {
         self.defs == now.defs
-            && self.solutions.is_none_or(|solutions| now.solutions == Some(solutions))
+            && self
+                .solutions
+                .is_none_or(|solutions| now.solutions == Some(solutions))
             && self.store.is_none_or(|store| now.store == Some(store))
     }
 }
@@ -785,9 +787,8 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
 /// mention no unknown: a read through those definitions finds the same while
 /// they stay in force, whatever is solved elsewhere.
 fn settled(ctx: &mut Ctx, ty: &Value, value: Option<&Value>) -> bool {
-    let known = |ctx: &mut Ctx, value: &Value| {
-        crate::equal_types::is_known(ctx, value).unwrap_or(false)
-    };
+    let known =
+        |ctx: &mut Ctx, value: &Value| crate::equal_types::is_known(ctx, value).unwrap_or(false);
     if !known(ctx, ty) || value.is_some_and(|value| !known(ctx, value)) {
         return false;
     }
