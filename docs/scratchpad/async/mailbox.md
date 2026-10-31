@@ -172,3 +172,50 @@ task that reads once and yields often pays for the read at every yield.
 The layout rule (a) needs is the one section 5 already implies since a sum
 write writes only its constructor's fields: a cell known at one constructor
 is never read or written past that constructor's fields.
+
+## Item 5, as built: the mail of a stop, by its operation's kind
+
+No rule of lang.md changes. A sum over an erased index keeps one layout at
+every index, so the mail of a stop is not `Mail(k)` but `MailOf(k)`, a
+function that computes one small sum per kind (lang.md 2.2: a type computed
+by a function of a known value is the type it reduces to).
+
+### Types (driver.lus)
+
+- `OpKind = * type { Read, Write, Accept, Connect, Ready, Notify, Sleep,
+  Yield, Spawn, Join, Cancel, JoinNext, CancelAll, Room }`.
+- One record per operation, the fields of today's `Op` constructor: `ReadOp`,
+  `WriteOp`, ..., `YieldOp` (no field), and `OpOf(k)` by a `match` on `k`.
+- One reply per operation, today's `Reply` constructors of that operation:
+  `ReplyOf(k, op: 0 OpOf(k), bound: 0 Bound)`, a small sum where an
+  operation has two (`.Read`/`.ReadStopped`), a record where it has one.
+- One mail per operation: `MailOf(k)` reduces to
+  `Asked(op: OpOf(k), bound: Bound) | Replied(op: 0 OpOf(k), bound: 0 Bound, reply: ReplyOf(k, op, bound))`.
+- `Request` stays, erased: `Request = 0 type { Request(kind: OpKind, op: OpOf(kind), bound: Bound) }`,
+  for `Awaiting`, `Wake`, `Step`, `Laid` and every fact that names a request.
+  No cell or value of it exists at run time.
+- A builder gives the operation's record and bound by value at its kind,
+  with the erased request: `yield_now = function () -> (op: YieldOp, bound:
+  Bound, want: 0 Request, same: Eq(want, .Request(kind = .Yield, op, bound)))`.
+
+### The step (machine.rs)
+
+- The mail of a stop is a field of that stop's variant of the state, typed
+  `MailOf(.K)` with the kind the await's request names: laid out at that
+  operation's size, overlapping the other stops' fields.
+- At the stop the step writes the state with `m = .Asked(op, bound)`, cuts
+  the mail's field out of the state's access, and hands up
+  `.Wait(kind, mail: Ref(MailOf(kind)), access)`; the shell stays in `Own`.
+- The driver answers in place: `.Replied(...)` over the field.
+- At the resume the field is mended into the state and the reply moves out
+  with it, or is read in place before the state is moved out.
+- A child's request lies in the child's state, in the parent's slot; the
+  parent hands up the child's kind and address as they are.
+- `TaskCell` loses `mail`.
+
+### The drivers
+
+- `Stepped.Asked` carries `kind` and `box: Ref(MailOf(kind))`: two words.
+- begin/try_now/retry/give_up/perform/arm_parked match on `kind`, and in each
+  branch the cell is its operation's mail.
+- A parked seat keeps `kind` and `box`.
