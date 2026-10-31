@@ -436,6 +436,9 @@ impl Build<'_> {
         let forced = self.force(ty, Unfolding::Yes)?;
         match laid {
             Laid::Scalar(kind, size) => self.scalar(read, &forced, *kind, *size, at),
+            Laid::Bounded(size, _, _) => {
+                self.scalar(read, &forced, Scalar::Number(false), *size, at)
+            }
             Laid::Array(element, count) => {
                 let Some((elem_ty, _)) = self.array_of(&forced)? else {
                     return Ok(None);
@@ -479,8 +482,11 @@ impl Build<'_> {
                 Ok(Some(self.global(self.names.pack, vec![of.clone(), value])?))
             }
             Laid::Record(fields, _, _) => self.record(read, &forced, None, fields, at, next),
-            Laid::Tagged(records, start, _, _) => {
-                let Some(choice) = self.tag(read, at)? else {
+            Laid::Tagged(records, tag, start, _, _) => {
+                let Some(choice) = self
+                    .tag(read, at, *tag)?
+                    .and_then(|number| usize::try_from(number).ok())
+                else {
                     return Ok(None);
                 };
                 let (Some(Laid::Record(fields, _, _)), Ok(start)) =
@@ -493,22 +499,33 @@ impl Build<'_> {
                 };
                 self.record(read, &forced, Some(choice), fields, place, next)
             }
-            Laid::OneWord(empty, full, _, held) => {
-                let mut zero = true;
-                for k in 0..8 {
-                    let place = at.saturating_add(k);
-                    zero &= match self.number_at(read, place)? {
-                        Some(n) => matches!(self.force(&n, Unfolding::Yes)?, Value::Integer(_, 0)),
-                        None => false,
-                    };
-                }
-                if zero {
-                    return self.record(read, &forced, Some(*empty), &[], at, next);
-                }
-                let Laid::Record(fields, _, _) = held.as_ref() else {
+            // The niche names the constructor: a value taken names its own,
+            // and any other value, or the pieces of an address, the one held.
+            Laid::Niche(records, held, free, _, _) => {
+                let Ok(niche_at) = u64::try_from(&free.at) else {
                     return Ok(None);
                 };
-                self.record(read, &forced, Some(*full), fields, at, next)
+                let all = 1u128 << (8 * free.width.min(8));
+                let (Ok(low), Ok(others)) = (
+                    u128::try_from(&free.lo),
+                    u128::try_from(records.len().saturating_sub(1)),
+                ) else {
+                    return Ok(None);
+                };
+                let which = match self.tag(read, at.saturating_add(niche_at), free.width)? {
+                    Some(value) => match (value + all - low) % all {
+                        j if j < others => {
+                            let j = usize::try_from(j).map_err(|_| CoreError::Malformed)?;
+                            if j < *held { j } else { j + 1 }
+                        }
+                        _ => *held,
+                    },
+                    None => *held,
+                };
+                let Some(Laid::Record(fields, _, _)) = records.get(which) else {
+                    return Ok(None);
+                };
+                self.record(read, &forced, Some(which), fields, at, next)
             }
             Laid::Untagged(..) => Ok(None),
         }
@@ -620,10 +637,11 @@ impl Build<'_> {
         }
     }
 
-    /// The constructor a tag of closed numbers at `at` names.
-    fn tag(&mut self, read: &Bytes, at: u64) -> Result<Option<usize>, CoreError> {
+    /// The number that `width` bytes of closed numbers at `at` hold, the
+    /// lowest first, or `None` where one of them is no closed number.
+    fn tag(&mut self, read: &Bytes, at: u64, width: u32) -> Result<Option<u128>, CoreError> {
         let mut number: u128 = 0;
-        for k in (0..8u64).rev() {
+        for k in (0..u64::from(width)).rev() {
             let Some(n) = self.number_at(read, at.saturating_add(k))? else {
                 return Ok(None);
             };
@@ -632,7 +650,7 @@ impl Build<'_> {
             };
             number = (number << 8) | u128::from(byte & 0xff);
         }
-        Ok(usize::try_from(number).ok())
+        Ok(Some(number))
     }
 
     /// The value of a tuple type or of a constructor of `forced`, from its

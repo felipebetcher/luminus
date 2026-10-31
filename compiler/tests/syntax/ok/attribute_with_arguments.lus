@@ -1,0 +1,7 @@
+// attribute_with_arguments.lus
+// An attribute may take arguments in parentheses (lang.md 2.1). None of the
+// attributes there are takes any, which the names phase says, so this file
+// parses and does not check.
+
+#[cold(1, two)]
+rare = function (x: u64) -> u64 { x };

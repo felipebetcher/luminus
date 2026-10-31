@@ -62,12 +62,13 @@ Inductive tcode (A : Type) : Type → Type :=
   | CArray {B} (T : tcode A B) (n : nat) : tcode A (list (option B))
   | CRecord {Bs} (Ts : tcodes A Bs) : tcode A Bs
   | CErased (B : Type) (f : B → gen_tree A) (Hf : Inj (=) (=) f) : tcode A B
-  (** A type of several constructors: with a tag, with none at the
-      instance where the constructor is [j], and in one word, the empty
-      constructor and the full one at their places [ne] and [nf]. *)
-  | CTagged {B} (Ts : tcases A B) : tcode A B
+  (** A type of several constructors: the tag shape, with a tag of [w]
+      bytes; with no tag at the instance where the constructor is [j]; and
+      the niche shape, where the constructor at [held] has bytes and the
+      [j]-th other is the number [low + j] in the [width] bytes at [at']. *)
+  | CTagged {B} (Ts : tcases A B) (w : nat) (Hw : is_align w) : tcode A B
   | CUntagged {B} (Ts : tcases A B) (j : nat) : tcode A B
-  | COneWord {B1 B2} (E : tcode A B1) (F : tcode A B2) (ne nf : nat) : tcode A (B1 + B2)
+  | CNiche {B} (Ts : tcases A B) (held at' width low : nat) : tcode A B
   (** A field that holds a token with a part: at the part [q] of the
       cell, the token at the part [q * p]. *)
   | CToken (t : ftoken A) (p : Qp) : tcode A unit
@@ -98,6 +99,8 @@ with token (A : Type) : Type :=
       (V : view)
   (** An atomic cell whose every access is at [SeqCst], with its value. *)
   | TSeqCell (l : loc) (γ : cell_name) (z : Z)
+  (** [RiseCell(at, id, value, w)]: a rising cell with its state. *)
+  | TRiseCell (l : loc) (γ : cell_name) (z : Z) (t : time) (V : view)
   (** [Seen(at, id, part)]. *)
   | TShare (l : loc) (γ : cell_name) (q : Qp)
   (** [Turn(at, id, w)]. *)
@@ -129,9 +132,9 @@ Global Arguments CUnaligned {_ _} _.
 Global Arguments CArray {_ _} _ _.
 Global Arguments CRecord {_ _} _.
 Global Arguments CErased {_} _ _ _.
-Global Arguments CTagged {_ _} _.
+Global Arguments CTagged {_ _} _ _ _.
 Global Arguments CUntagged {_ _} _ _.
-Global Arguments COneWord {_ _ _} _ _ _ _.
+Global Arguments CNiche {_ _} _ _ _ _ _.
 Global Arguments CLast {_ _} _.
 Global Arguments CMore {_ _ _} _ _.
 Global Arguments CToken {_} _ _.
@@ -145,6 +148,7 @@ Global Arguments TSeen {_} _ _ _.
 Global Arguments TIn {_} _.
 Global Arguments TCell {_} _ _ _ _ _ _.
 Global Arguments TSeqCell {_} _ _ _.
+Global Arguments TRiseCell {_} _ _ _ _ _.
 Global Arguments TShare {_} _ _ _.
 Global Arguments TTurn {_} _ _ _.
 Global Arguments TWrote {_} _ _ _ _ _.
@@ -193,7 +197,8 @@ Definition ftoken_at {A} (t : ftoken A) (q : Qp) : ftoken A :=
 (** The tokens that do not depend on what a thread has seen. *)
 Definition token_objective {A} (a : token A) : Prop :=
   match a with
-  | TAlloc _ _ _ | TCell _ _ _ _ _ _ | TSeqCell _ _ _ | TWrote _ _ _ _ _
+  | TAlloc _ _ _ | TCell _ _ _ _ _ _ | TSeqCell _ _ _ | TRiseCell _ _ _ _ _
+  | TWrote _ _ _ _ _
   | TCount _ _
   | THandle _ _ | TOwn _ _ _ => True
   | _ => False
@@ -240,6 +245,8 @@ Section tokens.
   Proof. rewrite /acell /wbody. apply _. Qed.
   Global Instance seqcell_timeless l γ z : Timeless (seqcell l γ z).
   Proof. rewrite /seqcell /wbody. apply _. Qed.
+  Global Instance rcell_timeless l γ z t V : Timeless (rcell l γ z t V).
+  Proof. rewrite /rcell /wbody. apply _. Qed.
   Global Instance aseen_timeless l γ q : Timeless (aseen l γ q).
   Proof. rewrite /aseen. apply _. Qed.
   Global Instance turn_timeless l γ t : Timeless (turn l γ t).
@@ -278,18 +285,18 @@ Section tokens.
           (fmap (λ c, match c with None => Uninit | Some v => Init (projT2 s v) end))
     | CRecord Ts => let s := tsems Ts in existT (record (projT1 s)) (projT2 s)
     | CErased B f Hf => existT (erased B f (Inj0:=Hf)) (λ b, b)
-    | CTagged Ts => let ss := tsemc Ts in
-        match decide (Z.of_nat (length (projT1 ss).2) < 256 ^ 8)%Z with
-        | left Hn => existT (tagged (projT1 ss).1 (projT1 ss).2 Hn) (projT2 ss)
+    | CTagged Ts w Hw => let ss := tsemc Ts in
+        match decide (Z.of_nat (length (projT1 ss).2) < 256 ^ Z.of_nat w)%Z with
+        | left Hn => existT (tagged (projT1 ss).1 (projT1 ss).2 w Hw Hn) (projT2 ss)
         | right _ => existT (untagged (projT1 ss).1 (projT1 ss).2 0) (projT2 ss)
         end
     | CUntagged Ts j => let ss := tsemc Ts in
         existT (untagged (projT1 ss).1 (projT1 ss).2 j) (projT2 ss)
-    | COneWord E F ne nf => let se := tsem E in let sf := tsem F in
-        let f b := match b with inl x => inl (projT2 se x) | inr y => inr (projT2 sf y) end in
-        match decide (ty_size (projT1 sf) = 8) with
-        | left HF => existT (one_word (projT1 se) (projT1 sf) ne nf HF) f
-        | right _ => existT (untagged (projT1 se) [projT1 sf] 0) f
+    | CNiche Ts held at' width low => let ss := tsemc Ts in
+        match decide (niche_ok (projT1 ss).1 (projT1 ss).2 held at' width) with
+        | left Hok =>
+            existT (niche (projT1 ss).1 (projT1 ss).2 held at' width low Hok) (projT2 ss)
+        | right _ => existT (untagged (projT1 ss).1 (projT1 ss).2 0) (projT2 ss)
         end
     | CToken t p => existT (types.token (fsem t) p) (λ u, u)
     | CWhole t => existT (whole_token (fsem t (ftoken_part t))) (λ u, u)
@@ -320,6 +327,7 @@ Section tokens.
     | TIn V => fixed (⊒V)
     | TCell l γ rule z t V => fixed (acell l γ rule z t V)
     | TSeqCell l γ z => fixed (seqcell l γ z)
+    | TRiseCell l γ z t V => fixed (rcell l γ z t V)
     | TShare l γ _ => Partwise (aseen l γ)
     | TTurn l γ t => fixed (turn l γ t)
     | TWrote l γ t z V => fixed (wrote l γ t z V)
@@ -509,15 +517,23 @@ Section tokens.
   Lemma tinterpc_more {B Bs} (T : tcode mem_atom B) (Ts : tcases mem_atom Bs) :
     tinterpc (CMore T Ts) = (tinterp T, (tinterpc Ts).1 :: (tinterpc Ts).2).
   Proof. done. Qed.
-  Lemma tinterp_tagged {B} (Ts : tcases mem_atom B) Hn :
-    tinterp (CTagged Ts) = tagged (tinterpc Ts).1 (tinterpc Ts).2 Hn.
+  Lemma tinterp_tagged {B} (Ts : tcases mem_atom B) w Hw Hn :
+    tinterp (CTagged Ts w Hw) = tagged (tinterpc Ts).1 (tinterpc Ts).2 w Hw Hn.
   Proof. rewrite /tinterp /=. by rewrite decide_True_pi. Qed.
   Lemma tinterp_untagged {B} (Ts : tcases mem_atom B) j :
     tinterp (CUntagged Ts j) = untagged (tinterpc Ts).1 (tinterpc Ts).2 j.
   Proof. done. Qed.
-  Lemma tinterp_one_word {B1 B2} (E : tcode mem_atom B1) (F : tcode mem_atom B2) ne nf HF :
-    tinterp (COneWord E F ne nf) = one_word (tinterp E) (tinterp F) ne nf HF.
-  Proof. rewrite /tinterp /=. by rewrite decide_True_pi. Qed.
+  (** Where the niche shape applies, the code is read as it. The facts it
+      asks are decided on the records, so some proof of them is the one
+      the reading holds. *)
+  Lemma tinterp_niche {B} (Ts : tcases mem_atom B) held at' width low :
+    niche_ok (tinterpc Ts).1 (tinterpc Ts).2 held at' width →
+    ∃ Hok, tinterp (CNiche Ts held at' width low) =
+      niche (tinterpc Ts).1 (tinterpc Ts).2 held at' width low Hok.
+  Proof.
+    intros Hok. rewrite /tinterp /=. rewrite /tinterpc.
+    destruct (decide _) as [Hok'|]; [by exists Hok'|done].
+  Qed.
   Lemma tinterp_token t (p : Qp) : tinterp (CToken t p) = types.token (fsem t) p.
   Proof. done. Qed.
   Lemma tinterp_whole t : tinterp (CWhole t) = whole_token (ftoken_interp t).

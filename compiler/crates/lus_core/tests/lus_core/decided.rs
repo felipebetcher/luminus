@@ -369,9 +369,9 @@ fn the_goal_is_read_in_no_environment() {
 }
 
 #[test]
-fn a_decided_hole_that_holds_a_spinner_in_its_goal_still_ends() {
-    // The goal of a hole is a type, so what may not end is looked for in the
-    // term around it and never inside it.
+fn a_decided_hole_that_holds_a_spinner_in_its_goal_mentions_it() {
+    // A decided hole mentions what its goal mentions, as any type the body
+    // holds does (`lang.md` 3.1).
     let mut b = Builder::new();
     let sort = b.sort();
     let spinner = b.declare("spin", sort);
@@ -385,10 +385,7 @@ fn a_decided_hole_that_holds_a_spinner_in_its_goal_still_ends() {
         may_not_end,
         ..CheckInfo::default()
     };
-    assert_eq!(
-        ok(term_may_not_end(&b.store, &b.signature, &info, hole)),
-        None
-    );
+    assert!(ok(term_may_not_end(&b.store, &b.signature, &info, hole)).is_some());
 }
 
 #[test]

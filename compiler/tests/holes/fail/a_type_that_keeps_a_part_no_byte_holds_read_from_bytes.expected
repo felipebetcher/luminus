@@ -7,35 +7,44 @@ error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `Proved`: t
    = bytes: bytes.to_bytes(item)
    = field: small
 
-error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `Array(Unit, 2)`: the array has 2 cells of no size, and one list of bytes is the value of every such array, whatever its cells hold
-  --> compiler/tests/holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes/main.lus:16:60
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `Option(Proved)`: the field `value.small` is erased, and a proof is not made from bytes
+  --> compiler/tests/holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes/main.lus:18:71
    |
-16 | nothing = function () -> bytes.Valid(Array(Unit, 2), []) { _ };   //~ ERROR LUS3005
+18 | optional = function () -> bytes.Valid(Option(Proved), [.Uninit; 8]) { _ };   //~ ERROR LUS3005
+   |                                                                       ^
+   = type: Option(Proved)
+   = bytes: replicate(8, Uninit)
+   = field: value.small
+
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `Array(Unit, 2)`: the array has 2 cells of no size, and one list of bytes is the value of every such array, whatever its cells hold
+  --> compiler/tests/holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes/main.lus:20:60
+   |
+20 | nothing = function () -> bytes.Valid(Array(Unit, 2), []) { _ };   //~ ERROR LUS3005
    |                                                            ^
    = type: Array(Unit, 2)
    = bytes: Nil
 
 error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `Unit`: the type is erased, and a value of it is not made from bytes
-  --> compiler/tests/holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes/main.lus:18:47
+  --> compiler/tests/holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes/main.lus:22:47
    |
-18 | unit = function () -> bytes.Valid(Unit, []) { _ };   //~ ERROR LUS3005
+22 | unit = function () -> bytes.Valid(Unit, []) { _ };   //~ ERROR LUS3005
    |                                               ^
    = type: Unit
    = bytes: Nil
 
 error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `Array(Tok, 3)`: the array has 3 cells of no size, and one list of bytes is the value of every such array, whatever its cells hold
-  --> compiler/tests/holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes/main.lus:22:58
+  --> compiler/tests/holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes/main.lus:26:58
    |
-22 | tokens = function () -> bytes.Valid(Array(Tok, 3), []) { _ };   //~ ERROR LUS3005
+26 | tokens = function () -> bytes.Valid(Array(Tok, 3), []) { _ };   //~ ERROR LUS3005
    |                                                          ^
    = type: Array(Tok, 3)
    = bytes: Nil
 
 error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `Pick(Yes)`: the type has several constructors and no tag, and no bytes tell which constructor a value is
-  --> compiler/tests/holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes/main.lus:31:66
+  --> compiler/tests/holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes/main.lus:35:66
    |
-31 | picked = function () -> bytes.Valid(Pick(.Yes), [.Uninit; 16]) { _ };   //~ ERROR LUS3005
+35 | picked = function () -> bytes.Valid(Pick(.Yes), [.Uninit; 16]) { _ };   //~ ERROR LUS3005
    |                                                                  ^
    = type: Pick(Yes)
    = bytes: replicate(16, Uninit)
-5 errors
+6 errors

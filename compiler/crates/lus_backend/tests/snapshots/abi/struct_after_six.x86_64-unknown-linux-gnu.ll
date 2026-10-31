@@ -9,7 +9,7 @@ declare i64 @lus_after_five(i64 noundef, i64 noundef, i64 noundef, i64 noundef, 
 declare i64 @lus_compete(i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, ptr noundef byval([2 x i64]) align 8, i64 noundef)
 declare i64 @lus_one_after_six(i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef)
 declare i64 @lus_cell_after_six(i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef)
-declare i64 @lus_flag_after_six(i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef)
+declare i64 @lus_flag_after_six(i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i8 noundef)
 
 ; function print_u64
 define internal fastcc void @f.print_u64(i64 noundef %v0) nounwind {
@@ -101,11 +101,11 @@ b0:
   %t.25 = call i64 @lus_cell_after_six(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, i64 noundef 6, i64 noundef %t.24)
   %v14 = freeze i64 %t.25
   call fastcc void @f.print_line(i64 noundef %v14)
-  %t.26 = zext i1 true to i64
-  store i64 %t.26, ptr %t.6, align 8
-  %t.27 = load i64, ptr %t.6, align 8
-  %t.28 = freeze i64 %t.27
-  %t.29 = call i64 @lus_flag_after_six(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, i64 noundef 6, i64 noundef %t.28)
+  %t.26 = zext i1 true to i8
+  store i8 %t.26, ptr %t.6, align 1
+  %t.27 = load i8, ptr %t.6, align 8
+  %t.28 = freeze i8 %t.27
+  %t.29 = call i64 @lus_flag_after_six(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, i64 noundef 6, i8 noundef %t.28)
   %v16 = freeze i64 %t.29
   call fastcc void @f.print_line(i64 noundef %v16)
   call void @free(ptr noundef %v11)

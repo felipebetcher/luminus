@@ -57,9 +57,6 @@ use crate::value::{Elim, Env, Head, Spine, Value};
 /// past it is not decided.
 const MAX_RUNS: usize = 1 << 16;
 
-/// One word, in bytes.
-const WORD: u64 = 8;
-
 /// What `Valid` says of a type and bytes.
 #[derive(Clone, Debug)]
 pub enum Valid {
@@ -166,8 +163,8 @@ pub enum Placed {
     Address,
     /// A tag.
     Tag,
-    /// The word of a type of the one-word shape.
-    Word,
+    /// The niche of a type of the niche shape.
+    Niche,
 }
 
 /// Why a reading stopped.
@@ -209,8 +206,6 @@ pub enum Why {
     NotTag(Found),
     /// The tag is this number, and the type has this many constructors.
     NoConstructor(u64, u64),
-    /// A byte of a type of one word, after a zero, is not zero.
-    NotZero(Found),
     /// This value, whose type has a tag, computes to no constructor: no
     /// rule reads its bytes at another type.
     NotConstructor(Value),
@@ -489,13 +484,12 @@ enum Need {
     Free,
     /// The eight pieces of one address, in order.
     Address,
-    /// Each is the number zero.
-    Zero,
     /// A type with a tag, whole: the tag, then what the constructor it
     /// names asks. The number is the place of its `Choice` in the walk.
     Tag(usize),
-    /// A type of the one-word shape: one address, or zeros.
-    Word(usize),
+    /// A type of the niche shape: the scalar of its niche says which
+    /// constructor it is. The number is the place of its `Choice`.
+    Niche(usize),
     /// The bytes of an array in a value that is not written out: nothing
     /// says which of its cells are full. Only a walk that lays the bytes of
     /// a value gives it.
@@ -505,14 +499,77 @@ enum Need {
 /// What a type of several constructors asks, by constructor.
 #[derive(Clone, Debug)]
 struct Choice {
-    /// The constructor that holds the address, in a type of one word.
-    word: Option<usize>,
+    /// Which shape the type has, and where its tag is.
+    shape: Shape,
     /// The offset where the fields of every constructor start.
     fields_at: u64,
     /// For each constructor, by its number: what it asks of the bytes past
     /// the tag, up to the size of the type, or the field of it that no
     /// bytes make.
     alternatives: Vec<Result<Vec<Asked>, Fails>>,
+}
+
+/// The shape of a type that needs a tag (`lang.md` section 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    /// The tag shape, with a tag of this many bytes at offset 0.
+    Tag(u32),
+    /// The niche shape: the constructor held, the offset and the bytes of
+    /// the niche, whether it is an address, and the lowest value taken. The
+    /// `j`-th other constructor is that value plus `j`.
+    Niche {
+        held: usize,
+        at: u64,
+        width: u32,
+        address: bool,
+        low: u64,
+    },
+}
+
+impl Shape {
+    /// The value the niche takes for the constructor at `number`, or `None`
+    /// for the one held and for the tag shape.
+    fn taken(&self, number: usize) -> Option<u64> {
+        let Shape::Niche {
+            held, width, low, ..
+        } = *self
+        else {
+            return None;
+        };
+        let j = match number.cmp(&held) {
+            std::cmp::Ordering::Less => number,
+            std::cmp::Ordering::Equal => return None,
+            std::cmp::Ordering::Greater => number - 1,
+        };
+        Some(wrap(low.wrapping_add(j as u64), width))
+    }
+
+    /// The constructor a value of the niche names: the one whose value it is,
+    /// or the one held.
+    fn named(&self, value: u64, count: usize) -> usize {
+        let Shape::Niche {
+            held, width, low, ..
+        } = *self
+        else {
+            return 0;
+        };
+        let j = wrap(value.wrapping_sub(low), width);
+        match usize::try_from(j) {
+            Ok(j) if j < count.saturating_sub(1) => match j < held {
+                true => j,
+                false => j + 1,
+            },
+            _ => held,
+        }
+    }
+}
+
+/// `value` below `2^(8 width)`.
+fn wrap(value: u64, width: u32) -> u64 {
+    match width {
+        8.. => value,
+        _ => value & ((1u64 << (8 * width)) - 1),
+    }
 }
 
 /// What a type holds in the program, as far as the one-word shape asks.
@@ -920,9 +977,16 @@ impl Walk<'_> {
         whole: Value,
         rec: u32,
     ) -> Result<Laid, CoreError> {
-        // A record holds the address of its own type and never the type.
+        // A record holds the address of its own type and never the type, so
+        // a former met again inside itself is another instance, as the inner
+        // `Option` of `Option(Option(u8))`, where that instance has a layout.
+        // Where it has none it holds itself, and the walk would not end.
         if self.formers.contains(&id) {
-            return self.open(whole);
+            let lookup = |level: Lvl| self.type_of(level);
+            let seen = Locals::Lookup(self.level(), &lookup);
+            if crate::layout::laid(cx, seen, &whole)?.is_none() {
+                return self.open(whole);
+            }
         }
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let params = cx.store().telescope_len(decl.params) as usize;
@@ -955,9 +1019,23 @@ impl Walk<'_> {
         let lookup = |level: Lvl| self.type_of(level);
         let seen = Locals::Lookup(self.level(), &lookup);
         let laid = crate::layout::laid(cx, seen, &whole)?;
-        let (word, start) = match &laid {
-            Some(crate::layout::Laid::OneWord(_, full, _, _)) => (Some(*full), BigUint::ZERO),
-            Some(crate::layout::Laid::Tagged(_, start, _, _)) => (None, start.clone()),
+        let (shape, start) = match &laid {
+            Some(crate::layout::Laid::Niche(_, held, free, _, _)) => {
+                let (Ok(at), Ok(low)) = (u64::try_from(&free.at), u64::try_from(&free.lo)) else {
+                    return self.open(whole);
+                };
+                let shape = Shape::Niche {
+                    held: *held,
+                    at,
+                    width: free.width,
+                    address: free.address,
+                    low,
+                };
+                (shape, BigUint::ZERO)
+            }
+            Some(crate::layout::Laid::Tagged(_, tag, start, _, _)) => {
+                (Shape::Tag(*tag), start.clone())
+            }
             // Bytes with no tag tell no constructor (`lang.md` 3.5).
             Some(crate::layout::Laid::Untagged(..)) => return self.no(Why::NoTag),
             _ => return self.open(whole),
@@ -968,17 +1046,17 @@ impl Walk<'_> {
         let Some((Some(fields_at), Some(size), Some(align))) = numbers else {
             return self.open(whole);
         };
-        Ok(Ok(self.several(records, word, fields_at, size, align)))
+        Ok(Ok(self.several(records, shape, fields_at, size, align)))
     }
 
     /// A type of several constructors, whose fields are laid out as
-    /// `records`, one struct each (`lang.md` section 5): one word, the
-    /// address of the constructor at `word`, or a tag, then the fields of
-    /// each constructor at `fields_at`.
+    /// `records`, one struct each (`lang.md` section 5): of the tag shape,
+    /// a tag then the fields of each constructor at `fields_at`; of the
+    /// niche shape, the record of the one held, or the niche alone.
     fn several(
         &mut self,
         records: Vec<Layout>,
-        word: Option<usize>,
+        shape: Shape,
         fields_at: u64,
         size: u64,
         align: u64,
@@ -992,34 +1070,33 @@ impl Walk<'_> {
             path: path.to_vec(),
             target: None,
         };
-        // The address a type of one word holds points to what the `Ref` of
-        // that constructor does.
-        let target = match word {
-            Some(with) => records.get(with).and_then(|laid| laid.target.clone()),
-            None => None,
-        };
         let mut alternatives = Vec::with_capacity(records.len());
-        for laid in records {
+        for (number, laid) in records.into_iter().enumerate() {
             if let Some(fails) = laid.never {
                 alternatives.push(Err(fails));
                 continue;
             }
             let mut runs = Vec::with_capacity(laid.runs.len().saturating_add(2));
-            if word.is_none() {
-                if fields_at > WORD {
-                    runs.push(free(fields_at.saturating_sub(WORD), &self.path));
-                }
-                let end = fields_at.saturating_add(laid.size);
-                runs.extend(laid.runs);
-                if size > end {
-                    runs.push(free(size.saturating_sub(end), &self.path));
-                }
+            // The bytes past the tag up to the fields, and past the fields
+            // to the size, are free. A constructor of a niche taken has no
+            // byte: its value is read where the choice is.
+            let (from, at_end) = match shape {
+                Shape::Tag(tag) => (u64::from(tag), fields_at.saturating_add(laid.size)),
+                Shape::Niche { held, .. } if held == number => (0, laid.size),
+                Shape::Niche { .. } => (0, 0),
+            };
+            if fields_at > from {
+                runs.push(free(fields_at.saturating_sub(from), &self.path));
+            }
+            runs.extend(laid.runs);
+            if size > at_end {
+                runs.push(free(size.saturating_sub(at_end), &self.path));
             }
             alternatives.push(Ok(runs));
         }
         let choice = self.choices.len();
         self.choices.push(Choice {
-            word,
+            shape,
             fields_at,
             alternatives,
         });
@@ -1027,13 +1104,13 @@ impl Walk<'_> {
             size,
             align,
             runs: vec![Asked {
-                need: match word {
-                    Some(_) => Need::Word(choice),
-                    None => Need::Tag(choice),
+                need: match shape {
+                    Shape::Niche { .. } => Need::Niche(choice),
+                    Shape::Tag(_) => Need::Tag(choice),
                 },
                 count: size,
                 path: self.path.clone(),
-                target,
+                target: None,
             }],
             never: None,
             partial,
@@ -1159,6 +1236,15 @@ impl Walk<'_> {
 }
 
 impl Judge<'_> {
+    /// Whether the niche of the choice at `choice` is an address that is
+    /// the whole of a type of `count` bytes: its bytes are then full
+    /// whichever constructor it is, the pieces of the address or zeros.
+    fn word_alone(&self, choice: usize, count: u64) -> bool {
+        self.walk.choices.get(choice).is_some_and(|choice| {
+            matches!(choice.shape, Shape::Niche { address: true, at: 0, width, .. } if u64::from(width) == count)
+        })
+    }
+
     /// Whether two values under the caller's variables convert.
     fn same(&mut self, one: &Value, other: &Value) -> Result<bool, CoreError> {
         let at = ConvAt {
@@ -1579,33 +1665,45 @@ impl Judge<'_> {
                     let env = Env::empty().extend(given.iter().cloned());
                     let choice = match laid.runs.as_slice() {
                         [only] => match only.need {
-                            Need::Tag(choice) | Need::Word(choice) => self.walk.choices.get(choice),
+                            Need::Tag(choice) | Need::Niche(choice) => {
+                                self.walk.choices.get(choice)
+                            }
                             _ => None,
                         },
                         _ => None,
                     };
-                    let choice = choice.map(|choice| (choice.word, choice.fields_at));
+                    let choice = choice.map(|choice| (choice.shape, choice.fields_at));
                     match choice {
-                        Some((None, fields_at)) if ctors.len() > 1 => {
+                        Some((Shape::Tag(width), fields_at)) if ctors.len() > 1 => {
                             let tag = u64::try_from(number).map_err(|_| CoreError::Malformed)?;
-                            for byte in tag.to_le_bytes() {
+                            let width = u64::from(width);
+                            for byte in tag.to_le_bytes().into_iter().take(width as usize) {
                                 into.push(run(Kind::Number(Some(byte)), 1));
                             }
-                            let size = u64::try_from(tag.to_le_bytes().len()).unwrap_or(u64::MAX);
-                            if fields_at > size {
-                                into.push(run(Kind::Uninit, fields_at.saturating_sub(size)));
+                            if fields_at > width {
+                                into.push(run(Kind::Uninit, fields_at.saturating_sub(width)));
                             }
                             let left = laid.size.saturating_sub(fields_at);
                             return self.field_runs(&fields, env, values, left, from, into, next);
                         }
-                        // The constructor with no field is the number zero.
-                        Some((Some(with), _)) if ctors.len() > 1 => {
-                            if with != number {
-                                into.push(run(Kind::Number(Some(0)), laid.size));
-                                return Ok(true);
+                        // A constructor of a niche taken is its value in the
+                        // scalar of the niche, and no other byte.
+                        Some((shape @ Shape::Niche { at, width, .. }, _)) if ctors.len() > 1 => {
+                            let Some(value) = shape.taken(number) else {
+                                return self
+                                    .field_runs(&fields, env, values, laid.size, from, into, next);
+                            };
+                            if at > 0 {
+                                into.push(run(Kind::Uninit, at));
                             }
-                            return self
-                                .field_runs(&fields, env, values, laid.size, from, into, next);
+                            for byte in value.to_le_bytes().into_iter().take(width as usize) {
+                                into.push(run(Kind::Number(Some(byte)), 1));
+                            }
+                            let end = at.saturating_add(u64::from(width));
+                            if laid.size > end {
+                                into.push(run(Kind::Uninit, laid.size.saturating_sub(end)));
+                            }
+                            return Ok(true);
                         }
                         None if ctors.len() == 1 => {
                             return self
@@ -1648,11 +1746,15 @@ impl Judge<'_> {
                 Need::Full(Leaf::Integer) if self.exact => {
                     into.push(run(Kind::Number(None), asked.count));
                 }
-                // The word of a type of one word is an address or zero.
-                Need::Full(_) | Need::Word(_) => into.push(run(Kind::Full, asked.count)),
+                // The word of a niche that fills its type is an address or
+                // zero.
+                Need::Niche(choice) if self.word_alone(choice, asked.count) => {
+                    into.push(run(Kind::Full, asked.count));
+                }
+                Need::Full(_) => into.push(run(Kind::Full, asked.count)),
                 Need::Free => into.push(run(Kind::Uninit, asked.count)),
                 Need::Open => into.push(run(Kind::Unknown, asked.count)),
-                Need::Tag(_) => {
+                Need::Tag(_) | Need::Niche(_) => {
                     self.unread.get_or_insert(Fails {
                         path: asked.path.clone(),
                         byte: None,
@@ -1660,7 +1762,6 @@ impl Judge<'_> {
                     });
                     return Ok(false);
                 }
-                Need::Zero => return Err(CoreError::Malformed),
             }
             offset = offset.saturating_add(asked.count);
         }
@@ -1714,10 +1815,13 @@ impl Judge<'_> {
                         for _ in 0..(*left).min(MAX_RUNS as u64) {
                             for asked in &each.runs {
                                 let kind = match asked.need {
-                                    Need::Full(_) | Need::Word(_) | Need::Address => Kind::Full,
+                                    Need::Niche(choice) if self.word_alone(choice, asked.count) => {
+                                        Kind::Full
+                                    }
+                                    Need::Full(_) | Need::Address => Kind::Full,
                                     Need::Free => Kind::Uninit,
                                     Need::Open => Kind::Unknown,
-                                    Need::Tag(_) | Need::Zero => return Ok(false),
+                                    Need::Tag(_) | Need::Niche(_) => return Ok(false),
                                 };
                                 into.push(run(kind, asked.count));
                             }
@@ -1910,7 +2014,7 @@ impl Judge<'_> {
             };
             let (tagged, choice) = match asked.need {
                 Need::Tag(choice) => (true, self.walk.choices.get(choice)),
-                Need::Word(choice) => (false, self.walk.choices.get(choice)),
+                Need::Niche(choice) => (false, self.walk.choices.get(choice)),
                 _ => (false, None),
             };
             // A type with a tag: the tag is read from closed numbers, the
@@ -1920,8 +2024,12 @@ impl Judge<'_> {
                 && tagged
             {
                 let start = bytes.offset;
+                let width = match choice.shape {
+                    Shape::Tag(width) => width as usize,
+                    Shape::Niche { .. } => return Err(CoreError::Malformed),
+                };
                 let mut tag = [0u8; 8];
-                for known in &mut tag {
+                for known in tag.iter_mut().take(width) {
                     let byte = bytes.offset;
                     let Some((run, _)) = bytes.peek() else {
                         return Ok(short(byte, &todo));
@@ -1966,32 +2074,68 @@ impl Judge<'_> {
                 }
                 continue;
             }
-            // A type of one word: zeros where the first byte is zero, and
-            // the pieces of one address otherwise.
-            if let Some(choice) = choice {
-                let Some((run, _)) = bytes.peek() else {
-                    return Ok(short(bytes.offset, &todo));
+            // A type of the niche shape: its niche is read ahead, from the
+            // bytes at its offset, and names the constructor; the bytes are
+            // then read from where they stand. A value taken is closed
+            // numbers; any other value of the scalar, and the pieces of an
+            // address, are the constructor held.
+            if let Shape::Niche {
+                at, width, address, ..
+            } = choice.map(|choice| choice.shape).unwrap_or(Shape::Tag(0))
+                && let Some(choice) = choice
+            {
+                let mut ahead = Cursor {
+                    runs: bytes.runs,
+                    at: bytes.at,
+                    used: bytes.used,
+                    offset: bytes.offset,
                 };
-                let zero = matches!(run.kind, Kind::Number(Some(0)));
-                let with = choice.word.unwrap_or(0);
-                let which = match zero {
-                    true => 1usize.saturating_sub(with),
-                    false => with,
-                };
-                if let Some(Err(fails)) = choice.alternatives.get(which)
-                    && (zero || matches!(run.kind, Kind::Piece(..) | Kind::Held(..)))
-                {
-                    return Ok(Valid::No(fails.clone()));
+                if !ahead.skip(at) {
+                    return Ok(short(ahead.offset, &todo));
                 }
-                todo.push(Asked {
-                    need: match zero {
-                        true => Need::Zero,
-                        false => Need::Address,
-                    },
-                    count: asked.count,
-                    path: asked.path.clone(),
-                    target: asked.target.clone(),
-                });
+                let mut value = [0u8; 8];
+                let mut held = false;
+                for known in value.iter_mut().take(width as usize) {
+                    let byte = ahead.offset;
+                    let Some((run, _)) = ahead.peek() else {
+                        return Ok(short(byte, &todo));
+                    };
+                    let found = match &run.kind {
+                        Kind::Number(Some(number)) => {
+                            *known = *number;
+                            None
+                        }
+                        Kind::Piece(..) | Kind::Held(..) if address => {
+                            held = true;
+                            None
+                        }
+                        Kind::Uninit => Some(Found::Uninit),
+                        Kind::Piece(..) | Kind::Held(..) => Some(Found::Piece),
+                        Kind::Number(None) | Kind::Full | Kind::Unknown => Some(Found::NotKnown),
+                    };
+                    if let Some(found) = found {
+                        let fails = Fails {
+                            path: asked.path.clone(),
+                            byte: Some(byte),
+                            why: Why::NotTag(found),
+                        };
+                        return Ok(match found {
+                            Found::NotKnown => Valid::Open(fails),
+                            _ => Valid::No(fails),
+                        });
+                    }
+                    ahead.take(1);
+                }
+                let count = choice.alternatives.len();
+                let which = match (held, &choice.shape) {
+                    (true, Shape::Niche { held, .. }) => *held,
+                    (_, shape) => shape.named(u64::from_le_bytes(value), count),
+                };
+                match choice.alternatives.get(which) {
+                    Some(Ok(runs)) => todo.extend(runs.iter().rev().cloned()),
+                    Some(Err(fails)) => return Ok(Valid::No(fails.clone())),
+                    None => return Err(CoreError::Malformed),
+                }
                 continue;
             }
             let mut left = asked.count;
@@ -2037,26 +2181,8 @@ impl Judge<'_> {
                     (Need::Full(Leaf::Integer), Kind::Full) if self.exact => {
                         return Ok(Valid::Open(stops(Why::NotNumber(Found::NotKnown))));
                     }
-                    (Need::Tag(_) | Need::Word(_) | Need::Open, _) => {
+                    (Need::Tag(_) | Need::Niche(_) | Need::Open, _) => {
                         return Err(CoreError::Malformed);
-                    }
-                    (Need::Zero, kind) => {
-                        let found = match kind {
-                            Kind::Number(Some(0)) => None,
-                            Kind::Uninit => Some(Found::Uninit),
-                            Kind::Number(Some(_)) => Some(Found::Number),
-                            Kind::Piece(..) | Kind::Held(..) => Some(Found::Piece),
-                            Kind::Number(None) | Kind::Full | Kind::Unknown => {
-                                Some(Found::NotKnown)
-                            }
-                        };
-                        if let Some(found) = found {
-                            let fails = stops(Why::NotZero(found));
-                            return Ok(match found {
-                                Found::NotKnown => Valid::Open(fails),
-                                _ => Valid::No(fails),
-                            });
-                        }
                     }
                     (
                         Need::Full(_),
@@ -2227,7 +2353,7 @@ impl Judge<'_> {
         {
             let what = match address.need {
                 Need::Tag(_) => Placed::Tag,
-                Need::Word(_) => Placed::Word,
+                Need::Niche(_) => Placed::Niche,
                 _ => Placed::Address,
             };
             return Valid::Open(Fails {
@@ -2327,5 +2453,19 @@ impl Cursor<'_> {
     fn take(&mut self, count: u64) {
         self.used = self.used.saturating_add(count);
         self.offset = self.offset.saturating_add(count);
+    }
+
+    /// Passes over `count` bytes, across runs: `false` where the bytes end
+    /// first.
+    fn skip(&mut self, mut count: u64) -> bool {
+        while count > 0 {
+            let Some((_, left)) = self.peek() else {
+                return false;
+            };
+            let step = left.min(count);
+            self.take(step);
+            count -= step;
+        }
+        true
     }
 }

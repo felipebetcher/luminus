@@ -468,6 +468,7 @@ fn one_function(params: Vec<Ty>, facts: FunctionFacts) -> Program {
             },
         ],
         untagged: false,
+        tagged: None,
     });
     let params = params
         .into_iter()
@@ -527,6 +528,7 @@ fn a_fact_on_a_parameter_that_is_not_an_address_is_broken() {
                 total: false,
                 params: vec![every_parameter_fact()],
                 nonnull_result: false,
+                ..FunctionFacts::default()
             },
         );
         let where_ = broken_place(&program);
@@ -548,6 +550,7 @@ fn a_power_of_two_that_is_no_integer_is_broken() {
                 ..ParamFacts::default()
             }],
             nonnull_result: false,
+            ..FunctionFacts::default()
         },
     );
     let where_ = broken_place(&program);
@@ -577,6 +580,7 @@ fn a_fact_on_a_variant_with_fields_is_broken() {
                 ..ParamFacts::default()
             }],
             nonnull_result: false,
+            ..FunctionFacts::default()
         },
     );
     let where_ = broken_place(&program);
@@ -591,6 +595,7 @@ fn facts_that_are_not_one_for_each_parameter_are_broken() {
             total: false,
             params: vec![every_parameter_fact()],
             nonnull_result: false,
+            ..FunctionFacts::default()
         },
     );
     let where_ = broken_place(&program);
@@ -600,13 +605,16 @@ fn facts_that_are_not_one_for_each_parameter_are_broken() {
 #[test]
 fn a_parameter_whose_facts_are_all_off_is_no_fact_at_all() {
     // A variant with fields may stand among the parameters of a function that
-    // carries facts, as long as its own are off.
+    // carries facts, as long as its own are off. Its tag is defined, and the
+    // slot of the word is not, since one constructor leaves it alone
+    // (`lang.md` 5).
     let program = one_function(
         vec![Ty::Ptr, Ty::Variant(VariantId::new(0))],
         FunctionFacts {
             total: true,
             params: vec![every_parameter_fact(), ParamFacts::default()],
             nonnull_result: false,
+            ..FunctionFacts::default()
         },
     );
     let found = emit(&program, Target::Arm64Apple, EmitOptions { facts: true });
@@ -617,7 +625,7 @@ fn a_parameter_whose_facts_are_all_off_is_no_fact_at_all() {
         text.contains(
             "define internal fastcc void @f.reads(\
              ptr noundef noalias readonly nonnull dereferenceable(16) %v0, \
-             i64 noundef %v1.0, i64 noundef %v1.1) mustprogress willreturn nounwind {"
+             i64 noundef %v1.0, i64 %v1.1) mustprogress willreturn nounwind {"
         ),
         "{text}"
     );
@@ -705,6 +713,50 @@ fn the_program_that_carries_facts_compiles_for_both_targets() {
                 &path,
                 &extra,
                 &folder.join(format!("facts.{}.{marks}.o", target.triple())),
+            );
+        }
+    }
+}
+
+/// Two functions whose definitions carry attributes, the second calling the
+/// first.
+const MARKED: &str = "function hot() -> () total inline {\nb0():\n    return\n}\n\
+                      function rare() -> () noinline cold {\nb0():\n    call hot()\n    return\n}\n";
+
+#[test]
+fn the_attributes_of_the_source_stay_without_the_facts_and_clang_reads_them() {
+    // They are no fact a proof gave, so `--no-attributes` keeps them
+    // (`lang.md` 5).
+    let folder = temporary("marked");
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        for facts in [true, false] {
+            let found = ir("marked", MARKED, target, facts);
+            let total = if facts {
+                " mustprogress willreturn"
+            } else {
+                ""
+            };
+            assert!(
+                found.contains(&format!("@f.hot(){total} alwaysinline nounwind {{")),
+                "{found}"
+            );
+            assert!(
+                found.contains("@f.rare() noinline cold nounwind {"),
+                "{found}"
+            );
+            let marks = if facts { "facts" } else { "no_facts" };
+            let path = folder.join(format!("marked.{}.{marks}.ll", target.triple()));
+            if let Err(error) = fs::write(&path, &found) {
+                panic!("cannot write {}: {error}", path.display());
+            }
+            let mut extra = Vec::new();
+            if target == Target::X8664Linux {
+                extra.extend(["-target", "x86_64-unknown-linux-gnu"]);
+            }
+            compiles(
+                &path,
+                &extra,
+                &folder.join(format!("marked.{}.{marks}.o", target.triple())),
             );
         }
     }

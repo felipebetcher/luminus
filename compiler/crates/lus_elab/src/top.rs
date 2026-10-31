@@ -529,6 +529,29 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
             failed(run, item, &ElabError::Core(error), loc);
         }
     }
+    // How the code of the definition is compiled (`lang.md` 2.2). The names
+    // phase refuses a statement whose attributes do not fit, so none gets
+    // here; were one to, it would ask nothing.
+    if let Some(global) = run.ctx.global_of_item(item)
+        && let Some(ast) = run.ctx.ast()
+        && !ast.attributes(stmt).is_empty()
+    {
+        let session = run.ctx.session();
+        let file = session.module(run.ctx.module()).map(|module| module.file);
+        let (asked, misfits) = match file {
+            Some(file) => crate::items::read_attributes(session, ast, file, stmt),
+            None => (crate::items::Asked::default(), Vec::new()),
+        };
+        if misfits.is_empty()
+            && let Err(error) = run
+                .ctx
+                .cx_mut()
+                .signature_mut()
+                .set_compile(global, asked.compile)
+        {
+            failed(run, item, &ElabError::Core(error), loc);
+        }
+    }
     // A definition that failed keeps its declared type, so it is in the dump
     // with no body. A forward declaration and its definition are one item and
     // one entry.

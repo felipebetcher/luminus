@@ -246,6 +246,9 @@ pub enum Row {
     /// `seq_rmw(at, by, op, ..)` of `atomic.lus`: `AtomicRmw` at `seqcell`,
     /// by the operation the key `op` names.
     SeqRmw,
+    /// `rise_store(at, value, order, ..)` of `atomic.lus`: `AtomicStore` at
+    /// `release` or `seqcst`, the orders it admits.
+    RiseStore,
     /// `read(T, at, part, device, plain)` of `device.lus`: a volatile load of
     /// each leaf of `T`.
     DeviceRead,
@@ -544,7 +547,7 @@ enum IntegerShape {
 }
 
 /// Each extern of the library that is not of the integers, and its row.
-const FIXED: [(Known, Row); 46] = [
+const FIXED: [(Known, Row); 48] = [
     (Known::MemoryAllocFunction, Row::Alloc),
     (Known::MemoryAllocArray, Row::AllocArray),
     (Known::MemoryResizeArray, Row::Resize),
@@ -572,6 +575,8 @@ const FIXED: [(Known, Row); 46] = [
     (Known::AtomicSeqStore, Row::SeqStore),
     (Known::AtomicSeqCompareExchange, Row::SeqCompareExchange),
     (Known::AtomicSeqRmw, Row::SeqRmw),
+    (Known::AtomicRiseLoad, Row::AtomicLoad),
+    (Known::AtomicRiseStore, Row::RiseStore),
     (Known::DeviceRead, Row::DeviceRead),
     (Known::DeviceWrite, Row::DeviceWrite),
     (Known::ProphecyResolve, Row::ProphecyResolve),
@@ -1026,6 +1031,10 @@ impl Externs {
             Row::SeqRmw => Kind::AtomicArith {
                 op: ask.rmw_op()?,
                 order: Order::SequentialCell,
+            },
+            Row::RiseStore => match ask.orders()?[..] {
+                [order @ (Order::Release | Order::Sequential)] => Kind::AtomicStore { order },
+                _ => return Err(ask.not_admitted()),
             },
             Row::Address => Kind::Address,
             Row::WithAddress => Kind::WithAddress,
@@ -2588,7 +2597,7 @@ impl Ask<'_, '_> {
             held = of;
         }
         Ok(Some(match held {
-            Lay::Leaf(leaf) => CType::Leaf(*leaf),
+            Lay::Leaf(leaf) | Lay::Bounded { of: leaf, .. } => CType::Leaf(*leaf),
             Lay::Struct(id) => CType::Struct(*id),
             Lay::Array { .. } | Lay::Unaligned(_) => {
                 return Err(LowerError::ArrayToC {
@@ -3622,7 +3631,7 @@ impl<'a> Emit<'_, 'a> {
         }
         let next = rec.saturating_add(1);
         match lay {
-            Lay::Leaf(ty) => {
+            Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
                 let value = self.value(Op::Load {
                     from,
                     ty: *ty,
@@ -4244,7 +4253,10 @@ impl<'a> Emit<'_, 'a> {
             return Err(self.internal("a constructor given other leaves than its fields hold"));
         }
         let slot = self.value(Op::Slot(parts.lay.clone()))?;
-        if let Some(variant) = parts.tag {
+        // The niche shape has no tag: its niche is written after the fields.
+        if let Some(variant) = parts.tag
+            && parts.niche.is_none()
+        {
             let tag = self.value(Op::Make {
                 variant,
                 ctor,
@@ -4276,6 +4288,29 @@ impl<'a> Emit<'_, 'a> {
                     })?;
                 }
             }
+        }
+        // A constructor of the niche shape that is not the one held is its
+        // value in the niche (`lang.md` 5).
+        if let Some(niche) = &parts.niche
+            && let Some(bits) = niche.taken(ctor as usize)
+        {
+            let index = self.value(Op::ConstI64(niche.at))?;
+            let at = self.value(Op::ElemAddr {
+                base: slot,
+                of: Lay::Leaf(Ty::Byte),
+                index,
+                in_bounds: true,
+            })?;
+            let value = match niche.ty() {
+                Ty::Ptr => self.value(Op::ConstNull)?,
+                ty => self.value(Op::Const { ty, bits })?,
+            };
+            self.op(Op::Store {
+                to: at,
+                value,
+                volatile: false,
+                unaligned: true,
+            })?;
         }
         self.end(End::Jump {
             to: join,

@@ -12,7 +12,8 @@ use lus_backend::rir::parse::{MOST_ARRAY_DEPTH, parse_program};
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
-    CArg, CType, Compare, CtorDef, Datum, End, FunctionFacts, IntOp, Lay, Op, ParamFacts, Ty, Wrap,
+    CArg, CType, Compare, CtorDef, Datum, End, FunctionFacts, Inlining, IntOp, Lay, Op, ParamFacts,
+    Ty, Wrap,
 };
 
 /// Every instruction and every end of a block, in one program.
@@ -355,6 +356,23 @@ fn every_op_gives_the_instructions_the_text_names() {
 }
 
 #[test]
+fn what_the_attributes_of_a_definition_ask_comes_back() {
+    let text = "function hot() -> () total inline {\nb0():\n    return\n}\n\n\
+                function rare() -> () noinline cold cycle 1 {\nb0():\n    return\n}\n";
+    let program = parse_program(text).expect("the program reads");
+    let facts: Vec<(Inlining, bool)> = program
+        .functions
+        .iter()
+        .map(|function| (function.facts.inline, function.facts.cold))
+        .collect();
+    assert_eq!(
+        facts,
+        vec![(Inlining::Always, false), (Inlining::Never, true)]
+    );
+    assert_eq!(print_program(&program), text);
+}
+
+#[test]
 fn the_facts_of_a_function_and_of_a_parameter_come_back() {
     let program = parse_program(FACTS).expect("the program reads");
     let function = program.functions.first().expect("there is a function");
@@ -505,6 +523,7 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
             ParamFacts::default(),
         ],
         nonnull_result: false,
+        ..FunctionFacts::default()
     })
     .expect("one entry for each parameter");
     body.set_cycle(0);
@@ -741,6 +760,39 @@ layout Pair = struct { i64, i8 }
     assert_eq!(program.variants[0].ctors[3].memory, None);
     assert_eq!(print_program(&program), text);
     assert!(verify(&program).is_ok());
+}
+
+#[test]
+fn a_bounded_integer_is_written_with_its_bound_and_reads_back() {
+    // `lang.md` 5: a field that proofs bound keeps its bound in memory, so a
+    // constructor that holds one keeps its place there.
+    let text = "variant Maybe { some(i64 in 0..=9); none; }
+variant Rows { rows([i8 in 1..=255; 2]); packed(unaligned i32 in 0..=0); none; }
+layout Digit = struct { i64 in 1..=18446744073709551615, i8 }
+";
+    let program = parse_program(text).expect("the program reads");
+    let some = &program.variants[0].ctors[0];
+    assert_eq!(some.fields, vec![Ty::I64]);
+    let bounded = Lay::Bounded {
+        of: Ty::I64,
+        lo: 0,
+        hi: 9,
+    };
+    assert_eq!(some.memory, Some(vec![bounded]));
+    assert_eq!(program.variants[1].ctors[0].fields, vec![Ty::I8, Ty::I8]);
+    assert_eq!(print_program(&program), text);
+    assert!(verify(&program).is_ok());
+    // A value has no bound in its type: only a place in memory holds one.
+    let found =
+        parse_program("function f(v0: i64 in 0..=9) -> () {\nb0(v0: i64):\n    return\n}\n")
+            .err()
+            .unwrap_or_default();
+    assert!(
+        found
+            .iter()
+            .any(|error| error.to_string().contains("bound")),
+        "{found:?}"
+    );
 }
 
 #[test]

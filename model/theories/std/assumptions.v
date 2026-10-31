@@ -41,6 +41,7 @@ Print Assumptions pending_tuple_thread.
 Print Assumptions released_tuple_thread.
 Print Assumptions acquires_join_thread.
 Print Assumptions releases_join_thread.
+Print Assumptions acquires_none_thread.
 Print Assumptions released_none_thread.
 Print Assumptions released_objective_thread.
 Print Assumptions releases_in_thread.
@@ -69,6 +70,11 @@ Print Assumptions seq_load_thread.
 Print Assumptions seq_store_thread.
 Print Assumptions seq_compare_exchange_thread.
 Print Assumptions seq_rmw_thread.
+
+(** The instructions on a rising cell. *)
+Print Assumptions rise_load_thread.
+Print Assumptions rise_load_order.
+Print Assumptions rise_store_thread.
 
 (** The moves of an invariant, over every kind. *)
 Print Assumptions opened_agree.

@@ -1408,6 +1408,7 @@ impl<'a> Lowering<'a> {
             kinds: &declared.kinds,
             results: &declared.results,
             result_kinds: &declared.result_kinds,
+            compile: self.cx.signature().compile(instance.global),
         });
         self.sized
             .extend(sized.into_iter().map(|(param, lay)| Sized {
@@ -4198,7 +4199,10 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| internal(origin, "a constructor past its variant"))?;
         let slot = w.one(Op::Slot(parts.lay.clone()), origin)?;
         let block = memory::one_of(slot.clone(), origin)?;
-        if let Some(variant) = parts.tag {
+        // The niche shape has no tag: its niche is written after the fields.
+        if let Some(variant) = parts.tag
+            && parts.niche.is_none()
+        {
             let tag = memory::one_of(
                 w.one(
                     Op::Make {
@@ -4222,6 +4226,9 @@ impl<'a> Lowering<'a> {
         }
         let block_of = Block::Ctor(places, parts.loose);
         self.write_parts(w, block, block_of, &fields, origin)?;
+        if let Some(niche) = &parts.niche {
+            memory::niche_store(w, block, niche, number as usize, origin)?;
+        }
         Ok(slot)
     }
 
@@ -5152,24 +5159,28 @@ impl<'a> Lowering<'a> {
             }
         }
         table.sort_by_key(|(number, _)| *number);
-        // A type with no tag is never switched on: its `match` is one of
-        // the constructor its indices leave (`lang.md` 1.3 rule 5).
-        let tag = parts
-            .tag
-            .ok_or_else(|| internal(origin, "a switch on a type that needs no tag"))?;
-        let on = memory::one_of(
-            w.one(
-                Op::Load {
-                    from: block,
-                    ty: Ty::Variant(tag),
-                    volatile: false,
-                    unaligned: parts.loose,
-                },
+        if let Some(niche) = parts.niche {
+            self.niche_switch(w, block, niche, &table, origin)?;
+        } else {
+            // A type with no tag is never switched on: its `match` is one of
+            // the constructor its indices leave (`lang.md` 1.3 rule 5).
+            let tag = parts
+                .tag
+                .ok_or_else(|| internal(origin, "a switch on a type that needs no tag"))?;
+            let on = memory::one_of(
+                w.one(
+                    Op::Load {
+                        from: block,
+                        ty: Ty::Variant(tag),
+                        volatile: false,
+                        unaligned: parts.loose,
+                    },
+                    origin,
+                )?,
                 origin,
-            )?,
-            origin,
-        )?;
-        w.end(End::Switch { on, arms: table }, origin)?;
+            )?;
+            w.end(End::Switch { on, arms: table }, origin)?;
+        }
         for ((branch, arm), number) in branches.iter().zip(arm_blocks).zip(numbers) {
             w.resume(arm, origin)?;
             let places = parts
@@ -5280,6 +5291,24 @@ impl<'a> Lowering<'a> {
             .variant(tag)
             .cloned()
             .ok_or_else(|| internal(origin, "a variant the program does not hold"))?;
+        // A type of the niche shape is told by its niche, not by a tag
+        // (`lang.md` 5). A niche in registers, the one address, is loaded as
+        // it is.
+        let lookup = |_: Lvl| None;
+        let locals = lus_core::class::Locals::Lookup(depth, &lookup);
+        let niche = match lus_core::layout::laid(self.cx, locals, &cell)
+            .map_err(|error| core_error(origin, error))?
+        {
+            Some(lus_core::layout::Laid::Niche(records, held, free, _, _))
+                if def.niche().is_none() =>
+            {
+                Some(
+                    memory::NicheAt::of_free(records.len(), held, &free)
+                        .ok_or_else(|| internal(origin, "a niche past a word"))?,
+                )
+            }
+            _ => None,
+        };
         // What the arm of each constructor takes: nothing, but the one
         // address of a niche, which no branch binds.
         let params_of = |number: u32| {
@@ -5353,21 +5382,26 @@ impl<'a> Lowering<'a> {
             }
         }
         table.sort_by_key(|(number, _)| *number);
-        // The cell is at the alignment of its type, which puts the word at
-        // its start at the alignment of a word.
-        let on = memory::one_of(
-            w.one(
-                Op::Load {
-                    from: at,
-                    ty: Ty::Variant(tag),
-                    volatile: false,
-                    unaligned: false,
-                },
-                origin,
-            )?,
-            origin,
-        )?;
-        w.end(End::Switch { on, arms: table }, origin)?;
+        match niche {
+            Some(niche) => self.niche_switch(w, at, niche, &table, origin)?,
+            None => {
+                // The cell is at the alignment of its type, which puts the
+                // tag at its start at the alignment of the tag.
+                let on = memory::one_of(
+                    w.one(
+                        Op::Load {
+                            from: at,
+                            ty: Ty::Variant(tag),
+                            volatile: false,
+                            unaligned: false,
+                        },
+                        origin,
+                    )?,
+                    origin,
+                )?;
+                w.end(End::Switch { on, arms: table }, origin)?;
+            }
+        }
         if let Some(to) = default_block {
             for edge in &edges {
                 w.resume(*edge, origin)?;
@@ -5400,6 +5434,93 @@ impl<'a> Lowering<'a> {
                 Ok(Vec::new())
             }
         }
+    }
+
+    /// The jump on the niche of a cell of the niche shape at `at` (`lang.md`
+    /// 5): one load of the scalar of the niche, then a test of each value
+    /// taken, in the order of the constructors, to the arm in `table` of the
+    /// constructor whose value it is; any other value goes to the one held.
+    /// No other byte of the cell is read. `niche` is the number of
+    /// constructors, the one held and the niche.
+    fn niche_switch(
+        &mut self,
+        w: &mut Walk<'_>,
+        at: ValueId,
+        niche: memory::NicheAt,
+        table: &[(u32, BlockId)],
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        let arm_of = |number: usize| {
+            table
+                .iter()
+                .find(|(found, _)| *found as usize == number)
+                .map(|(_, block)| *block)
+                .ok_or_else(|| internal(origin, "a constructor with no arm"))
+        };
+        let place = match niche.at {
+            0 => at,
+            by => memory::at_byte(w, at, by, origin)?,
+        };
+        let ty = niche.ty();
+        // The niche may sit inside a field at alignment 1.
+        let value = memory::one_of(
+            w.one(
+                Op::Load {
+                    from: place,
+                    ty,
+                    volatile: false,
+                    unaligned: true,
+                },
+                origin,
+            )?,
+            origin,
+        )?;
+        let (value, ty) = match ty {
+            Ty::Ptr => (
+                memory::one_of(w.one(Op::Address { of: value }, origin)?, origin)?,
+                Ty::I64,
+            ),
+            ty => (value, ty),
+        };
+        let dec = w
+            .leaves
+            .niche_test()
+            .map_err(|_| internal(origin, "a niche with no test to read it"))?;
+        for number in 0..niche.count {
+            let Some(bits) = niche.taken(number) else {
+                continue;
+            };
+            let b = memory::one_of(w.one(Op::Const { ty, bits }, origin)?, origin)?;
+            let test = memory::one_of(
+                w.one(
+                    Op::IntCompare {
+                        op: crate::rir::Compare::Equal,
+                        ty,
+                        a: value,
+                        b,
+                        dec,
+                    },
+                    origin,
+                )?,
+                origin,
+            )?;
+            let (next, _) = w.new_block(&[], origin)?;
+            w.end(
+                End::Switch {
+                    on: test,
+                    arms: vec![(0, arm_of(number)?), (1, next)],
+                },
+                origin,
+            )?;
+            w.resume(next, origin)?;
+        }
+        w.end(
+            End::Jump {
+                to: arm_of(niche.held)?,
+                args: Vec::new(),
+            },
+            origin,
+        )
     }
 
     /// The arms of a switch: each branch's constructor and the leaves it

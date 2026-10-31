@@ -8,8 +8,8 @@ target triple = "arm64-apple-macosx"
 @d.2 = private constant <{ ptr, ptr, i64 }> <{ ptr @d.0, ptr @s.0, i64 7 }>, align 8
 @d.3 = private constant <{ ptr }> <{ ptr @d.0 }>, align 8
 @d.4 = private constant <{ ptr }> <{ ptr null }>, align 8
-@d.5 = private constant <{ i64, i64, i64, i64, i64, [8 x i8] }> <{ i64 1, i64 5, i64 6, i64 0, i64 9, [8 x i8] zeroinitializer }>, align 8
-@d.6 = private constant <{ i64, i64, i64, i64, i64, i64, i64, i64, ptr }> <{ i64 1, i64 11, i64 12, i64 13, i64 14, i64 1, i64 2, i64 3, ptr @f.double }>, align 8
+@d.5 = private constant <{ i8, [7 x i8], i64, i64, i8, [7 x i8], i64, [8 x i8] }> <{ i8 1, [7 x i8] zeroinitializer, i64 5, i64 6, i8 0, [7 x i8] zeroinitializer, i64 9, [8 x i8] zeroinitializer }>, align 8
+@d.6 = private constant <{ i64, i64, i64, i64, i64, i8, [7 x i8], i64, i64, ptr }> <{ i64 1, i64 11, i64 12, i64 13, i64 14, i8 1, [7 x i8] zeroinitializer, i64 2, i64 3, ptr @f.double }>, align 8
 
 declare i32 @putchar(i32 noundef)
 declare i32 @puts(ptr noundef)
@@ -99,14 +99,15 @@ b2:
 ; function measure
 define internal fastcc noundef i64 @f.measure(ptr noundef %v0) nounwind {
 b0:
-  %t.0 = load i64, ptr %v0, align 8
-  %v1.0 = freeze i64 %t.0
-  %t.1 = getelementptr i8, ptr %v0, i64 8
-  %t.2 = load i64, ptr %t.1, align 8
-  %v1.1 = freeze i64 %t.2
-  %t.3 = getelementptr i8, ptr %v0, i64 16
-  %t.4 = load i64, ptr %t.3, align 8
-  %v1.2 = freeze i64 %t.4
+  %t.0 = load i8, ptr %v0, align 1
+  %t.1 = freeze i8 %t.0
+  %v1.0 = zext i8 %t.1 to i64
+  %t.2 = getelementptr i8, ptr %v0, i64 8
+  %t.3 = load i64, ptr %t.2, align 8
+  %v1.1 = freeze i64 %t.3
+  %t.4 = getelementptr i8, ptr %v0, i64 16
+  %t.5 = load i64, ptr %t.4, align 8
+  %v1.2 = freeze i64 %t.5
   switch i64 %v1.0, label %b0.missing [
     i64 0, label %b0.arm0
     i64 1, label %b0.arm1

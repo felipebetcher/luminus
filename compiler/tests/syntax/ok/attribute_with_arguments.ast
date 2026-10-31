@@ -1,0 +1,14 @@
+(def rare
+  (attr cold
+    (number 1)
+    (name two))
+  (function
+    (binder x
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (name x))))))

@@ -3173,7 +3173,7 @@ fn a_number_of_eight_bits_and_a_byte_are_moved_interpreted_and_built() {
 }
 
 #[test]
-fn a_byte_is_one_byte_in_memory_and_a_variant_keeps_one_after_its_tag() {
+fn a_byte_is_one_byte_in_memory_and_a_variant_holds_it_right_after_its_tag() {
     let program = read(ONE_BYTE);
     for target in [Target::Arm64Apple, Target::X8664Linux] {
         let layouts = lus_backend::layout::Layouts::new(&program, target).expect("the layouts");
@@ -3185,8 +3185,10 @@ fn a_byte_is_one_byte_in_memory_and_a_variant_keeps_one_after_its_tag() {
                 .expect("an array");
             assert_eq!((array.size, array.align), (5, 1), "{ty:?}");
         }
+        // A tag of one byte, and the byte right after it (`lang.md` 5).
         let option = layouts.of_variant(VariantId::new(0)).expect("the variant");
-        assert_eq!((option.size, option.align), (16, 8));
+        assert_eq!((option.size, option.align), (2, 1));
+        assert_eq!((option.tag_size, option.payload_offset), (1, 1));
     }
 }
 

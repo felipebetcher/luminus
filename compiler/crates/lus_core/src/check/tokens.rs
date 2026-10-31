@@ -2146,10 +2146,11 @@ pub fn place_fits(
 
 /// Whether the shell of a cut of a cell of `ty` holds what a `match` on the
 /// address reads (`lang.md` 2.10): the layout of `ty` is known under
-/// `seen`, and keeps its tag as the word at offset 0, which no field
-/// covers, or has no tag, so that the `match` reads nothing. A type of one
-/// word keeps its tag in the address the cut gave out, and the shell holds
-/// no byte of it. A layout that is not known may be that one.
+/// `seen`, and is the tag shape, whose tag is bytes of its own at offset 0
+/// that no field covers, or has no tag, so that the `match` reads nothing.
+/// A type of the niche shape keeps its tag in a field the cut gave out, and
+/// the shell holds no byte of it. A layout that is not known may be that
+/// one.
 ///
 /// # Cost
 ///

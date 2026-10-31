@@ -242,7 +242,10 @@ pub fn synthesize(
             Expr::Name(name) => Some(name),
             _ => None,
         };
-        let Some(name) = arg.name.or(bare_name) else {
+        // A bare name gives the field its name only where it is a local
+        // (`lang.md` 2.13): a global held bare names nothing of the tuple.
+        let bare_local = bare_name.filter(|bare| ctx.lookup_local(bare.sym).is_some());
+        let Some(name) = arg.name.or(bare_local) else {
             return Err(ElabError::cannot_infer(
                 loc,
                 "a tuple takes its type from where it is used, or makes it from its fields when each is named: write `name = value`",

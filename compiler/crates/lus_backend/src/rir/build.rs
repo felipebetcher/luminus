@@ -35,6 +35,13 @@ pub enum BuildError {
         /// What the variant is called.
         name: String,
     },
+    /// A variant whose tag is given bytes that are not 1, 2, 4 or 8.
+    BadTagWidth {
+        /// What the variant is called.
+        name: String,
+        /// The bytes it was given.
+        width: u32,
+    },
     /// An id no definition has.
     Unknown {
         /// What the id names.
@@ -107,6 +114,12 @@ impl std::fmt::Display for BuildError {
             }
             BuildError::TooFewCtors { name } => {
                 write!(out, "the variant `{name}` has fewer than two constructors")
+            }
+            BuildError::BadTagWidth { name, width } => {
+                write!(
+                    out,
+                    "the tag of the variant `{name}` cannot be {width} bytes: it is 1, 2, 4 or 8"
+                )
             }
             BuildError::Unknown { what, number } => {
                 write!(out, "no {what} has the id {number}")
@@ -206,7 +219,25 @@ impl Builder {
 
     /// Declares a variant type and gives back its id.
     pub fn variant(&mut self, name: &str, ctors: Vec<CtorDef>) -> Result<VariantId, BuildError> {
-        self.declare_variant(name, ctors, false)
+        self.declare_variant(name, ctors, false, None)
+    }
+
+    /// Declares a variant whose tag has the bytes `width`, 1, 2, 4 or 8,
+    /// as `#[tagged(W)]` fixes them ([`VariantDef::tagged`]), and gives back
+    /// its id.
+    pub fn tagged_variant(
+        &mut self,
+        name: &str,
+        ctors: Vec<CtorDef>,
+        width: u32,
+    ) -> Result<VariantId, BuildError> {
+        if !matches!(width, 1 | 2 | 4 | 8) {
+            return Err(BuildError::BadTagWidth {
+                name: name.to_string(),
+                width,
+            });
+        }
+        self.declare_variant(name, ctors, false, Some(width))
     }
 
     /// Declares a variant with no tag, a layout of memory alone
@@ -216,7 +247,7 @@ impl Builder {
         name: &str,
         ctors: Vec<CtorDef>,
     ) -> Result<VariantId, BuildError> {
-        self.declare_variant(name, ctors, true)
+        self.declare_variant(name, ctors, true, None)
     }
 
     fn declare_variant(
@@ -224,6 +255,7 @@ impl Builder {
         name: &str,
         ctors: Vec<CtorDef>,
         untagged: bool,
+        tagged: Option<u32>,
     ) -> Result<VariantId, BuildError> {
         self.claim_type(name, "variant")?;
         if ctors.len() < 2 {
@@ -254,7 +286,8 @@ impl Builder {
             }
         }
         // A constructor each of whose fields is its one leaf holds no place
-        // in memory of its own, so that one variant has one form.
+        // in memory of its own, so that one variant has one form. A bounded
+        // integer keeps its place, which holds the bound.
         let counts = match ctors.iter().any(|ctor| ctor.memory.is_some()) {
             true => self.program.leaf_counts(),
             false => Vec::new(),
@@ -280,6 +313,7 @@ impl Builder {
             name: name.to_string(),
             ctors,
             untagged,
+            tagged,
         });
         Ok(id)
     }
@@ -1091,7 +1125,7 @@ fn check_variant(program: &Program, id: VariantId) -> Result<(), BuildError> {
 fn check_lay(program: &Program, lay: &Lay) -> Result<(), BuildError> {
     check_depth(lay)?;
     match lay.innermost().0 {
-        Lay::Leaf(ty) => check_ty(program, *ty),
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => check_ty(program, *ty),
         Lay::Struct(id) => check_layout(program, *id),
         Lay::Array { .. } | Lay::Unaligned(_) => Ok(()),
     }
@@ -1623,6 +1657,7 @@ mod tests {
                 total: true,
                 params: vec![one],
                 nonnull_result: false,
+                ..FunctionFacts::default()
             }),
             Err(BuildError::WrongFacts { want: 2, got: 1 })
         );
@@ -1631,6 +1666,7 @@ mod tests {
             total: true,
             params: vec![ParamFacts::default(), ParamFacts::default()],
             nonnull_result: false,
+            ..FunctionFacts::default()
         })
         .expect("the length is right");
         body.end(End::Unreachable).expect("the entry ends");
@@ -1660,6 +1696,7 @@ mod tests {
                 power_of_two: false,
             }],
             nonnull_result: false,
+            ..FunctionFacts::default()
         })
         .expect("one entry for one parameter");
         body.end(End::Unreachable).expect("the entry ends");

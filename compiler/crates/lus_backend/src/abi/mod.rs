@@ -542,7 +542,7 @@ fn leaf_places(
 /// A field of a struct, as a part of the walk over the leaves.
 fn part_of(field: Lay, at: u64) -> Part {
     match field {
-        Lay::Leaf(ty) => Part::Leaf(ty, at),
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => Part::Leaf(ty, at),
         Lay::Struct(id) => Part::Struct(id, at),
         Lay::Array { of, count } => Part::Array(*of, count, at),
         // The same bytes, wherever they sit.
@@ -553,7 +553,7 @@ fn part_of(field: Lay, at: u64) -> Part {
 /// A field of a struct, as a part of the walk over the scalars.
 fn scalar_of(field: Lay, at: u64, kept: bool) -> Scalar {
     match field {
-        Lay::Leaf(ty) => Scalar::Leaf(ty, at, kept),
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => Scalar::Leaf(ty, at, kept),
         Lay::Struct(id) => Scalar::Struct(id, at, kept),
         Lay::Array { of, count } => Scalar::Array(*of, count, at, kept),
         Lay::Unaligned(of) => scalar_of(*of, at, kept),
@@ -625,8 +625,9 @@ struct Piece {
 /// One thing the walk over the scalars still has to take apart, with
 /// whether it is of the member C keeps a union as.
 enum Scalar {
-    /// A word that belongs to no leaf: the tag of a variant.
-    Tag(u64, bool),
+    /// Bytes that belong to no leaf: the tag of a variant of the tag shape,
+    /// at an offset, of a size.
+    Tag(u64, u64, bool),
     /// One leaf at a byte offset.
     Leaf(Ty, u64, bool),
     /// One struct at a byte offset.
@@ -664,9 +665,9 @@ fn scalar_parts(
     };
     while let Some(part) = stack.pop() {
         match part {
-            Scalar::Tag(offset, kept) => found.push(Piece {
+            Scalar::Tag(offset, size, kept) => found.push(Piece {
                 offset,
-                size: layouts.target().word().size,
+                size,
                 pointer: false,
                 kept,
             }),
@@ -730,11 +731,14 @@ fn variant_parts(
     if layout.niche.is_some() {
         return Ok(vec![Scalar::Leaf(Ty::Ptr, base, kept)]);
     }
-    // One with no tag is its union alone (`lang.md` 5).
+    // One with no tag is its union alone, and one of the niche shape the
+    // fields of the constructor held, its one member with bytes (`lang.md`
+    // 5).
     let mut found = Vec::new();
-    if !layout.untagged {
+    if !layout.untagged && layout.held.is_none() {
         found.push(Scalar::Tag(
             base.checked_add(layout.tag_offset).ok_or_else(past)?,
+            layout.tag_size,
             kept,
         ));
     }
@@ -930,6 +934,7 @@ mod tests {
                 name: "Dec".to_string(),
                 ctors: vec![bare("yes"), bare("no")],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "OptionI64".to_string(),
@@ -942,6 +947,7 @@ mod tests {
                     bare("none"),
                 ],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "Either".to_string(),
@@ -958,6 +964,7 @@ mod tests {
                     },
                 ],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "Swapped".to_string(),
@@ -974,6 +981,7 @@ mod tests {
                     },
                 ],
                 untagged: false,
+                tagged: None,
             },
         ];
         program.layouts = vec![
@@ -1118,7 +1126,8 @@ mod tests {
     fn a_variant_with_fields_crosses_as_its_tag_and_its_payload() {
         let option = crossed(CType::Leaf(Ty::Variant(VariantId::new(1))));
         assert_eq!(option.pass, Pass::Words(2));
-        assert_eq!(option.words, vec![Word::Int, Word::Int]);
+        // The tag is one byte, and the word it is in holds nothing else.
+        assert_eq!(option.words, vec![Word::Short(1), Word::Int]);
         assert_eq!(
             option.leaves,
             vec![LeafPlace {
@@ -1127,11 +1136,12 @@ mod tests {
             }]
         );
         // The constructors disagree on the payload word, so the first of them
-        // is what the word is, as the first member of a C union is.
+        // is what the word is, as the first member of a C union is. The tag
+        // is one byte, alone in the first word.
         let either = crossed(CType::Leaf(Ty::Variant(VariantId::new(2))));
-        assert_eq!(either.words, vec![Word::Int, Word::Int]);
+        assert_eq!(either.words, vec![Word::Short(1), Word::Int]);
         let swapped = crossed(CType::Leaf(Ty::Variant(VariantId::new(3))));
-        assert_eq!(swapped.words, vec![Word::Int, Word::Pointer]);
+        assert_eq!(swapped.words, vec![Word::Short(1), Word::Pointer]);
         // A variant always has its tag, so it is never all addresses.
         assert!(!swapped.all_pointers);
     }
@@ -1399,6 +1409,7 @@ mod tests {
                 name: "Narrower".to_string(),
                 ctors: vec![ctor("small", vec![Ty::I8]), ctor("half", vec![Ty::I32])],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "Packed".to_string(),
@@ -1407,6 +1418,7 @@ mod tests {
                     ctor("short", vec![Ty::I16]),
                 ],
                 untagged: false,
+                tagged: None,
             },
         ];
         let ctype = match program.layouts.iter().position(|def| def.name == name) {
@@ -1488,14 +1500,15 @@ mod tests {
     #[test]
     fn the_payload_of_a_variant_is_the_word_of_the_constructor_c_keeps_its_union_as() {
         let linux = Target::X8664Linux;
-        // The constructor of the largest alignment is the union: an `i32`,
-        // and nothing of the other is after it.
+        // The constructor of the largest alignment is the union: an `i32`
+        // at 4, after a tag of one byte, so the whole is one word.
+        assert_eq!(narrow(linux, "Narrower").words, vec![Word::Int]);
+        // The tag and the byte of `pair` share the first word; its `i32` is
+        // the four bytes of the second.
         assert_eq!(
-            narrow(linux, "Narrower").words,
+            narrow(linux, "Packed").words,
             vec![Word::Int, Word::Short(4)]
         );
-        // A byte with thirty-two bits after it is not the type of the word.
-        assert_eq!(narrow(linux, "Packed").words, vec![Word::Int, Word::Int]);
     }
 
     #[test]

@@ -51,6 +51,9 @@ Print Assumptions at_mono.
 Print Assumptions in_mono.
 Print Assumptions in_none.
 Print Assumptions in_join.
+Print Assumptions sees_intro.
+Print Assumptions sees_elim.
+Print Assumptions sees_forget.
 Print Assumptions at_sep.
 Print Assumptions at_objective.
 Print Assumptions objective_capture.
@@ -68,6 +71,7 @@ Print Assumptions pending_sep.
 Print Assumptions released_at.
 Print Assumptions released_objective.
 Print Assumptions released_sep.
+Print Assumptions acquires_none.
 Print Assumptions released_none.
 Print Assumptions pending_eq.
 Print Assumptions released_eq.
@@ -96,10 +100,14 @@ Print Assumptions write_of_inj.
 Print Assumptions in_none_data.
 Print Assumptions in_mono_data.
 Print Assumptions in_join_data.
+Print Assumptions sees_intro_data.
+Print Assumptions sees_elim_data.
+Print Assumptions sees_forget_data.
 Print Assumptions at_intro_data.
 Print Assumptions at_elim_data.
 Print Assumptions at_mono_data.
 Print Assumptions pending_at_data.
+Print Assumptions acquires_none_data.
 Print Assumptions released_none_data.
 Print Assumptions released_at_data.
 Print Assumptions pending_data.
@@ -211,6 +219,18 @@ Print Assumptions seqcell_rmw.
 Print Assumptions seqcell_range.
 Print Assumptions dekker_side_spec.
 Print Assumptions dekker_safe.
+
+(** A rising cell: one writer, values that rise, and views in their order. *)
+Print Assumptions rising_le.
+Print Assumptions rising_insert.
+Print Assumptions rcell_make.
+Print Assumptions rcell_unmake.
+Print Assumptions rcell_whole_seen.
+Print Assumptions rcell_turn_last.
+Print Assumptions rcell_below.
+Print Assumptions rcell_risen.
+Print Assumptions rcell_load.
+Print Assumptions rcell_store.
 
 (** Threads: [join] frees its block, and a handle is joined once. *)
 Print Assumptions spawn_spec.

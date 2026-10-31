@@ -15,7 +15,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `wide.v` | A load and a store of an integer and of an address over several cells of one byte, as programs over loads and stores of one byte. |
 | `layout.v` | A byte, `Layout`, and the definitions of `prelude.lus`, `bytes.lus` and `memory.lus` over it: the size, `Rep`, `Filled`, the bytes of a value, `Bounded`, `whole`, `Reads`, `Valid` and `laid_apart`, over `nat`, line against line. |
 | `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
-| `variants.v` | The reading of a type of several constructors: with a tag, with none, and in one word. |
+| `variants.v` | The reading of a type of several constructors: of the tag shape, with no tag, and of the niche shape. |
 | `recursive.v` | A type that mentions itself through a token: the access to an empty cell reads only the layout of its type, and a reading made from itself is the union of its approximations. Needs a build. |
 | `access.v` | The tracked moves and the tracked facts of an access. |
 | `instructions.v` | The reads and the writes, and the addresses inside an array. |
@@ -70,23 +70,24 @@ read again against its extern and the file is written again with
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 56 | 7 | 1 | 48 | 48 | | |
-| `atomic.lus` | 42 | 9 | | 33 | 33 | | |
+| `memory.lus` | 60 | 8 | 1 | 51 | 51 | | |
+| `atomic.lus` | 56 | 11 | | 45 | 45 | | |
 | `invariant.lus` | 15 | 7 | | 8 | 8 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 2 | | | 2 | 2 | | |
-| `effects.lus` | 6 | 2 | | 4 | 4 | | |
+| `effects.lus` | 7 | 3 | | 4 | 4 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
-| `machine.lus` | 32 | 3 | | 29 | 29 | | |
+| `machine.lus` | 45 | 3 | | 42 | 42 | | |
 | `floats.lus` | 18 | 2 | | 16 | 16 | | |
-| `prelude.lus` | 10 | 8 | | 2 | 2 | | |
+| `prelude.lus` | 11 | 9 | | 2 | 2 | | |
 | `system.lus` | 26 | | | 26 | | | 26 |
-| `poller.lus` | 9 | | | 9 | | | 9 |
+| `driver.lus` | 10 | | | 10 | | | 10 |
+| `poller.lus` | 10 | | | 10 | | | 10 |
 | `uring.lus` | 6 | | | 6 | | | 6 |
-| all | 266 | 48 | 1 | 217 | 176 | | 41 |
+| all | 310 | 53 | 1 | 256 | 204 | | 52 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -181,8 +182,9 @@ proved to agree:
   `view_le_encode_mono`, `canonical_le` (below a canonical view every view
   is canonical) and `write_of_inj`. Over the readings, each from its lemma
   of `views.v` or `cell.v`: `in_none_data`, `in_mono_data`,
-  `in_join_data`, `at_intro_data`, `at_elim_data`, `at_mono_data`,
-  `pending_at_data`, `released_none_data`, `released_at_data`,
+  `in_join_data`, `sees_intro_data`, `sees_elim_data`,
+  `sees_forget_data`, `at_intro_data`, `at_elim_data`, `at_mono_data`,
+  `pending_at_data`, `acquires_none_data`, `released_none_data`, `released_at_data`,
   `acquires_join_data`, `releases_join_data`, and `pending_data` and
   `released_data` for the tuples; `in_after`
   for `after: ViewLe(before, now)` of every instruction, `releases_after`
@@ -284,10 +286,12 @@ are written.
 
 ### `atomic.lus`
 
-Names: `In` (`⌜canonical v⌝ ∗ ⊒V`), `Acquires`, `Releases`, `At`
+Names: `In` (`⌜canonical v⌝ ∗ ⊒V`), `Sees` (the same, as a token,
+`TIn`, which is not objective), `Acquires`, `Releases`, `At`
 (`@{V} P`), `Cell` (`acell`), `Seen` (`aseen`),
 `Turn` (`turn`), `Wrote` (`wrote`), `SeqCell` (`seqcell`, which is
-objective: `seqcell_objective`). `Cell`, `Wrote` and `Turn` read the
+objective: `seqcell_objective`), `RiseCell` (`rcell`, which is objective:
+`rcell_objective`). `Cell`, `Wrote` and `Turn` read the
 `Write` they name as `cell_data`, `wrote_data` and `turn_data` of
 `atomics/view_data.v`. `View`, `none`, `join`, `ViewLe`, `Write`
 and `view` are data and functions of the library (above). `swapped` is a
@@ -307,11 +311,13 @@ one.
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `in_none`, `in_mono`, `in_join` | move | the same names | `atomics/views.v` | same |
+| `sees_intro`, `sees_elim`, `sees_forget` | move | the same names | `atomics/views.v` | same |
 | `at_intro`, `at_elim`, `at_mono` | move | the same names | `atomics/views.v` | same |
 | `at_pair`, `at_unpair` | move | `at_sep`, the two directions | `atomics/views.v` | same |
 | `at_plain`, `at_objective` | move | `at_objective`, the two directions | `atomics/views.v` | same |
 | `at_step` | move | `at_step_fn`, with the step a closure | `atomics/views.v` | same |
 | `acquires_join`, `releases_join` | move | `acquires_join_thread`, `releases_join_thread` | `std/atomic.v` | same |
+| `acquires_none` | move | `acquires_none_thread` | `std/atomic.v` | same |
 | `released_none` | move | `released_none_thread` | `std/atomic.v` | same |
 | `releases_in` | move | `releases_in_thread` | `std/atomic.v` | same |
 | `fence` | instruction | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` | same |
@@ -331,6 +337,14 @@ one.
 | `seq_store` | instruction | `seq_store_thread`, over `seqcell_store` | `std/atomic.v` | same |
 | `seq_compare_exchange` | instruction | `seq_compare_exchange_thread`, over `seqcell_cas` | `std/atomic.v` | same |
 | `seq_rmw` | instruction | `seq_rmw_thread`, over `seqcell_rmw` | `std/atomic.v` | same |
+| `rise_share` | move | `rcell_make` | `atomics/cell.v` | same |
+| `rise_unshare` | move | `rcell_unmake` | `atomics/cell.v` | same |
+| `rise_whole_seen` | move | `rcell_whole_seen` | `atomics/cell.v` | same |
+| `rise_turn_last` | move | `rcell_turn_last` | `atomics/cell.v` | same |
+| `rise_below` | move | `rcell_below` | `atomics/cell.v` | same |
+| `risen` | move | `rcell_risen` | `atomics/cell.v` | same |
+| `rise_load` | instruction | `rise_load_thread`, over `rcell_load` | `std/atomic.v` | same |
+| `rise_store` | instruction | `rise_store_thread`, over `rcell_store` | `std/atomic.v` | same |
 
 `fence` is one lemma for each order. At `.Acquire`, `.Release` and
 `.Sequential` it is one instruction of the machine. At `.Relaxed` it is no
@@ -349,6 +363,16 @@ a `SeqCell` names no order: it is the instruction of the machine at
 `SeqCst`. `seq_compare_exchange` gives the state of the cell and leaves
 the cell at `swapped z e d`. `fits` of `seq_rmw` says, as for `rmw`, that
 the result is whole.
+
+A `RiseCell` is `rcell` of `atomics/cell.v`: the history of an `acell`
+whose rule makes every value `Held`, with one more fact of it, `rising`:
+a later write wrote a greater value at a view at least as high. The holder
+of the `Turn` is the one writer, and its only write is `rcell_store`, at
+`AcqRel` (the `.Release` of the library), of a value above the state, by a
+thread that has seen the last write, so every write keeps the history
+rising (`rising_insert`). `risen` is `rising_le` over two writes the cell
+has, and `rise_below` and the `below` of `rise_load` are `rising_last`.
+`rise_unshare` takes the `Turn` and does not use it.
 
 ### `invariant.lus`
 
@@ -679,6 +703,18 @@ while a waiter loads `count`, which is why both are in C.
 |---|---|---|---|---|
 | `wait_bell` | call to C | | | none |
 | `ring_bell` | call to C | | | none |
+| `take_ring`, `bell_rang`, `arm_bell`, `disarm_bell` | call to C | | | none |
+| `futex_wait`, `futex_wake`, `ulock_wait`, `ulock_wake` | call to C | | | none |
+
+A loop of one thread parks a task on a bell with the four calls of the
+third row, none of which waits: each reads or swaps the word of the `Bell`
+and, for `arm_bell` and `disarm_bell`, its `waiter`, and touches no other
+cell. `take_ring` gives `Rung` only where it took a ring. The calls of the
+fourth row are the futex of Linux and the ulock of macOS, by which the
+driver's thread sleeps on a word of its own and wakes another: `futex_wait`
+loads the span it is given, and none of the four stores into a cell the
+program holds an access to. They have no lemma for the reason of
+`system.lus`.
 
 ### `poller.lus`
 
@@ -689,14 +725,14 @@ poller. What each owes is what its extern says it does to memory:
 given and stores some events into the first cells of the array it is given
 and none past them, so an array that was full stays full (`still`), since
 every field of an event is a number; `epoll_wait` does the same with no
-changes; `eventfd_read` stores some value into its cell; `epoll_create1`,
+changes, and `epoll_pwait2` too, after it loads the span it is given; `eventfd_read` stores some value into its cell; `epoll_create1`,
 `kqueue`, `close`, `eventfd` and `eventfd_write` touch no cell.
 
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `epoll_create1`, `kqueue`, `poller.close`, `eventfd`, `eventfd_write` | call to C | | | none |
 | `epoll_ctl` | call to C | | | none |
-| `kevent`, `epoll_wait` | call to C | | | none |
+| `kevent`, `epoll_wait`, `epoll_pwait2` | call to C | | | none |
 | `eventfd_read` | call to C | | | none |
 
 ### `uring.lus`
@@ -725,7 +761,7 @@ kernel made inside `enter_ring`: it is the statement of `read` of
 ### `machine.lus`, `prelude.lus`
 
 Names of `machine.lus`: `Integer` (`integer`), `nat` (`nat_of`), `int`
-(`int_of`). The six facts and the twenty-five instructions have a lemma in
+(`int_of`). The four facts and the thirty-eight instructions have a lemma in
 `widths.v`, each read against its extern and the same: the section "The
 integers of every width" lists them, and says how the functions of the
 prelude that a statement names are read.
@@ -1119,8 +1155,8 @@ value, with no byte for padding.
 | `Ref(T)` | 8 | 8 | the pieces 0 to 7 of the address |
 | `Array(T, n)` | `n * size(T)` | that of `T` | those of each element; none for an empty cell |
 | a record, a tuple | each field at the next offset its alignment divides, then rounded up to the alignment | the largest of the fields, 1 with none | those of the fields; none in the padding |
-| a type with a tag | the offset of the fields plus the largest constructor, rounded up | the largest of 8 and the fields' | the number of the constructor in 8 bytes, then its fields; none elsewhere |
-| the one-word shape | 8 | 8 | the pieces of the address, or eight zeros |
+| a type with a tag | the offset of the fields plus the largest constructor, rounded up | the largest of the tag's and the fields' | the number of the constructor in the `w` bytes of the tag, then its fields; none elsewhere |
+| the niche shape | that of `held`, rounded up to the largest alignment of the constructors | the largest of the constructors' | the fields of `held`, or the number of another constructor in `width` bytes at `at`; none elsewhere |
 | `Unaligned(T)` | that of `T` | 1 | those of `T` |
 
 A field held at `0` or `tracked` and a field of no size have no bytes.
@@ -1186,7 +1222,7 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   each adds to a number. `with_address(at, a)` gave a `Ref` at any `a`
   that is not zero, so at `2^64 - 8`, and the field at offset 8 of a
   record there has the number `2^64`, which is zero in 64 bits. That
-  `Ref` is null. `.Some` of it is the word of `.None` (the one-word
+  `Ref` is null. `.Some` of it is the word of `.None` (the niche
   shape), so a `match` runs the branch the checker refuted. The library
   now says of every `Ref(T)` that its number plus `size(T)` is below
   `2^64`. `with_address` asks it of the number it is given, `fits:
@@ -1324,7 +1360,7 @@ byte where the byte has one. The loops `freeze_bytes` and `copy_bytes`
 are in `std/bytes.v`.
 
 Step 5 is done, with step 7, which takes from a cell the word it could still hold. A type has `ty_align` and `ty_bytes`; an integer,
-`Byte`, a `Ref` and the one-word shape are runs of bytes, read and
+`Byte`, a `Ref` and `Option(Ref(T))` are runs of bytes, read and
 written by `load_int`, `load_ref` and `store_word`; a record lays out its
 fields with padding, and its shell owns the padding. `access` carries
 the three facts of its address (`placed_at`), and `placed` gives them at
@@ -1543,7 +1579,7 @@ ty_erased  : bool                           the type has no bits: held at 0 or t
 or `Piece l k`. The layout of section 5 of `lang.md` is computed in
 `types.v` from sizes and alignments: `struct_offsets`, `struct_size` and
 `struct_align` for a record or a tuple, `tag_offset`, `tag_size` and
-`tag_align` for a type with a tag.
+`tag_align` for a type with a tag of `w` bytes.
 
 `ty_rep v q ws` says that `ws` are the words of `v` in the program, and
 holds the part `q` of every token `v` holds. An erased field is in the value
@@ -1580,11 +1616,11 @@ A type has these laws, and every lemma below holds of every `type`:
 | `Integer(sign, width)` | `integer signed k`, `k` bytes at the alignment `k`: the `k` low bytes of the number, lowest first, as `Num`. `u8`, `u64` and `i64` are three of them. `read_integer` is `load_int` over them and `write_integer` is `store_word` (`instructions.v`). |
 | `Byte` | `byte_ty`: one byte, `Num n` with `n` below 256 or `Piece l k` with `k` below 8 |
 | `Ref(T)` | `ref T`: the eight pieces of a location, at the alignment 8, whose number has the bound of `T` (`fits_at`): above zero, and a cell of `T` there ends below `2^64`. `read_ref` is `load_ref` and `write_ref` is `store_word`. |
-| `Option(Ref(T))`, the one-word shape | `option_ref T`: the pieces of the address, or eight zero bytes for `.None`. `read_option_ref` and `write_option_ref`. |
+| `Option(Ref(T))`, of the niche shape | `option_ref T`: the pieces of the address, or eight zero bytes for `.None`. `read_option_ref` and `write_option_ref`. |
 | `Unaligned(T)` | `unaligned T`: `T` at the alignment 1, the same values and bytes |
-| a type of several constructors with a tag | `tagged R Rs`, over the records of its constructors, `R` the first (`variants.v`): the number of the constructor in eight bytes, then its record at `tagged_start`, then padding. Its layout is the `.Tagged` the checker computes (`tagged_records_layout`). Where a constructor is not fixed, every cell keeps one level more, which holds the value. |
+| a type of several constructors with a tag | `tagged R Rs w`, over the records of its constructors, `R` the first (`variants.v`): the number of the constructor in the `w` bytes of the tag, then its record at `tagged_start`, then padding. `w` is an alignment and holds the number of the last constructor. Its layout is the `.Tagged` the checker computes (`tagged_records_layout`). Where a constructor is not fixed, every cell keeps one level more, which holds the value. |
 | a type of several constructors with no tag | `untagged R Rs j`: the record of the constructor `j`, the one the indices leave at the instance, at offset 0, then padding. Its empty content marks the padding `2`, so that a constructor of no size is not read as empty. |
-| a type in one word | `one_word E F ne nf`: eight zero bytes for the empty constructor `E`, the record of the full one `F` otherwise. The layout `.OneWord(empty, full, none, held)` carries `E` as `none`, so `whole` sees its fields of no bits. A value carries what the shape asks of its record: `E` has no cell and is filled, and `F` defines a byte that is no zero, a piece of its address. |
+| a type of several constructors of the niche shape | `niche R Rs held at width low`: the record of the constructor `held` at offset 0, then padding; the `j`-th other constructor is the number `low + j` in the `width` bytes at `at`, every other byte free. `niche_ok` decides what the shape asks of the records: every other one takes no byte, the number lies in the record of `held`, `width` bytes tell the others apart, and the empty content of `held` marks no cell as a value does. A value of `held` carries `niche_free`: its bytes leave out every number taken (`leaves_out`). A tag of `n` constructors leaves out every number from `n` below `2^(8w)` (`tagged_leaves_out`), and an address leaves out 0 (`ref_leaves_out`). An unsigned field that a proof beside it holds in `lo ..= hi` leaves out every number below `2^(8w)` outside it (`integer_leaves_out`), so each number taken just below `lo` (`taken_outside`, `integer_leaves_out_taken`), and above 0 it leaves out 0 (`integer_leaves_out_zero`). A record leaves out what its field `k` leaves out, at the offset of the field (`record_leaves_out`), so the record of `.Some` of `Option(Ref(T))` leaves out 0 (`record_ref_leaves_out`). A value of `held` whose record leaves out every number taken carries `niche_free` (`niche_free_leaves_out`). The layout `.Niche` carries every record, so `whole` sees the fields of no bits of the others. |
 | an atomic cell | `u64`: eight cells of the machine, at the alignment 8. An atomic instruction of 8 bytes reads and writes the eight as one step (`atomics/cell.v`). |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
 | `Part` | `Qp`, the positive rationals: `part_top(p) / part_bottom(p)`, a bijection (`part_q`). `part_sum` is `+`, `part_half` is `/ 2`, `part_of` is `*` (`std/parts.v`, above). |
@@ -1676,7 +1712,7 @@ definition that names a type takes its layout and its view in place of
 | `integer signed k` | `Scalar'(Number(signed), k, k)` | `integer_bytes`: the `k` low bytes of the pattern, which are `num_bytes z k` | no |
 | `byte_ty` | `Scalar'(Byte, 1, 1)` | `[b]` | no |
 | `ref T` | `Scalar'(Address, 8, 8)` | `address_rep`: the number of `l`, `size_of(ty_layout T)`, which is `ty_size T`, and `pieces l` | no |
-| `option_ref T` | the one-word shape, `OneWord(0, 1, Record'(Field(0, Scalar'(Address, 8, 8), End'), 8, 8))` | `None`, or the record of `.Some` | no |
+| `option_ref T` | the niche shape, `Niche(Choice(Record'(End', 0, 1), Last(Record'(Field(0, Scalar'(Address, 8, 8), End'), 8, 8))), 1, 0, 8, 0, 8, 8)` | the record of `.None`, or that of `.Some` | no |
 | `unaligned T` | `Unaligned(ty_layout T)` | that of `T` | that of `T` |
 | `array T n` | `Array(ty_layout T, n)` | `rep_cells` of the cells | that of `T` |
 | `record Ts` | `Record'(fields_layout 0 Ts, size, alignment)` | each field with bits, through its layout | no |
@@ -1855,9 +1891,9 @@ use.
 | the cut of a variant with no tag, at its constructor | `untagged_cut_mend`, left to right | `variant_cells.v` | |
 | the mend of a variant with no tag, to the content of its shell | `untagged_cut_mend`, right to left | `variant_cells.v` | |
 | the mend of a variant with no tag at part 1 | `untagged_mend_whole`, `untagged_uninit_mend_whole` | `variant_cells.v` | |
-| the cut of a variant in one word, at the constructor with an address | `one_word_cut_mend`, left to right | `variant_cells.v` | |
-| the mend of a variant in one word, to the content of its shell | `one_word_cut_mend`, right to left | `variant_cells.v` | |
-| the mend of a variant in one word at part 1 | `one_word_mend_whole`, `one_word_uninit_mend_whole` | `variant_cells.v` | |
+| the cut of a variant of the niche shape, at the constructor with bytes | `niche_cut_mend`, left to right | `variant_cells.v` | |
+| the mend of a variant of the niche shape, to the content of its shell | `niche_cut_mend`, right to left | `variant_cells.v` | |
+| the mend of a variant of the niche shape at part 1 | `niche_mend_whole`, `niche_uninit_mend_whole` | `variant_cells.v` | |
 | a token inside a content | `token_out`, `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
 | a piece of an array | `piece`, `piece_same`, `cell_piece` | `access.v` | |
 
@@ -2375,9 +2411,9 @@ with a tag whose value is plain bytes), `Unaligned`, an array, a record
 over the codes of its fields, a type of several constructors in each of
 its three shapes, an erased value, and a field of no bits that holds a
 token with a part or with none. A code is syntax, and cannot carry a fact
-of what it means, so the reading decides the two that the shapes ask: that
-the number of the constructors fits the 64 bits of the tag, and that the
-full record of the one-word shape has eight bytes. A code that fails one
+of what it means, so the reading decides what the shapes ask: that the
+number of the constructors fits the `w` bytes of the tag, and `niche_ok`
+of the niche shape. A code that fails one
 is read as the type with no tag over the same values; no type of the
 language is such a code. `B` is the type of its values, and
 holds no logic: `tinterp` reads the code as the `type` it names, and `tval`
@@ -2713,7 +2749,7 @@ So holding the `Mask` of a thread is running as that thread:
 | a rule of the machine, for the holder of the `Mask` | `instr_mask`, `thread_wp_mask` | `std/invariant.v` |
 | `releases_in` | `released_view`, `running_released_view` | `std/invariant.v`, `invariants/thread.v` |
 | `fork`, with a `Mask` at `.Top` for the new thread | `thread_wp_fork` | `std/invariant.v` |
-| `Pending`, `Released`, `Acquires`, `Releases`, and their moves | `pending_tuple_thread`, `released_tuple_thread`, `acquires_join_thread`, `releases_join_thread`, `released_none_thread`, `released_objective_thread`, `releases_in_thread` | `std/atomic.v` |
+| `Pending`, `Released`, `Acquires`, `Releases`, and their moves | `pending_tuple_thread`, `released_tuple_thread`, `acquires_join_thread`, `releases_join_thread`, `acquires_none_thread`, `released_none_thread`, `released_objective_thread`, `releases_in_thread` | `std/atomic.v` |
 | `fence`, at each order | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` |
 | `load`, `store` | `load_thread`, `store_thread` | `std/atomic.v` |
 | `compare_exchange` | `compare_exchange_thread` | `std/atomic.v` |
@@ -2867,19 +2903,21 @@ readings, and two facts of a thread:
 
 `At(P, v)` is objective whatever `P` is. A fact of an invariant, a
 `Stake`, a `Permanent`, a token of ghost state, an `Alloc`, a `Cell` and a
-`Wrote` are objective. An `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn`
-and a `Mask` of one thread are not. `token_objective` and `objective`, in
+`Wrote` are objective. An `Access`, a `Frozen`, an `In`, a `Sees`, a `Seen`, a
+`Turn` and a `Mask` of one thread are not. `token_objective` and `objective`, in
 `invariants/tokens.v`, are that check on a code.
 
 | Extern | Lemma | File |
 |---|---|---|
 | `in_none`, `in_mono`, `in_join` | `in_none`, `in_mono`, `in_join` | `views.v` |
+| `sees_intro`, `sees_elim`, `sees_forget` | `sees_intro`, `sees_elim`, `sees_forget` | `views.v` |
 | `at_intro`, `at_elim`, `at_mono` | `at_intro`, `at_elim`, `at_mono` | `views.v` |
 | `at_pair`, `at_unpair` | `at_sep`, the two directions | `views.v` |
 | `at_plain`, `at_objective` | `at_objective`, the two directions | `views.v` |
 | `at_step` | `at_step_fn`, over `at_step_capture` and `at_step` | `views.v` |
 | `acquires_join`, `releases_join` | `acquires_join`, `releases_join`: the views of a thread form a lattice | `views.v` |
 | `released_objective`, `released_none` | `released_objective`, `released_none` | `views.v` |
+| `acquires_none` | `acquires_none` | `views.v` |
 | `releases_in` | `released_view`, which takes the `Mask`; `vlwp_rel_revert_view_at`, tied to a step | `std/invariant.v`, `invariants/weak.v` |
 | `fence(.Acquire)` | `fence_acquire` | `views.v` |
 | `fence(.Release)` | `fence_release` | `views.v` |

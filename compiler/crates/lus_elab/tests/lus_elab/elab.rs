@@ -130,7 +130,7 @@ const FORMS_WITH_NO_TYPE: [(&str, &str, &str); 3] = [
     (
         "(one, one)",
         "a tuple",
-        "a tuple takes its type from where it is used",
+        "a tuple takes its type from where it is used, or makes it from its fields when each is named: write `name = value`",
     ),
 ];
 

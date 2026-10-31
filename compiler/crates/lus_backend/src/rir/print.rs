@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{
-    Block, CArg, CType, Datum, End, Function, Inst, Lay, LayoutId, Op, Program, SymbolId, Ty,
-    ValueId, VariantId,
+    Block, CArg, CType, Datum, End, Function, Inlining, Inst, Lay, LayoutId, Op, Program, SymbolId,
+    Ty, ValueId, VariantId,
 };
 
 /// The longest line a constant is written on whole. One that is longer is
@@ -30,9 +30,12 @@ pub fn print_program(program: &Program) -> String {
     for def in &program.variants {
         out.push_str("variant ");
         // The word says what the layout is: the shape alone decides a niche,
-        // and a variant with no tag says so itself.
+        // and a variant with no tag, or with a tag of a width its type fixes,
+        // says so itself.
         if def.untagged {
             out.push_str("untagged ");
+        } else if let Some(width) = def.tagged {
+            let _ = write!(out, "tagged(i{}) ", u64::from(width).saturating_mul(8));
         } else if def.niche().is_some() {
             out.push_str("niche ");
         }
@@ -358,6 +361,14 @@ fn print_function(program: &Program, function: &Function, out: &mut String) {
     let _ = write!(out, "({}) -> ({})", params.join(", "), results.join(", "));
     if function.facts.total {
         out.push_str(" total");
+    }
+    match function.facts.inline {
+        Inlining::Default => {}
+        Inlining::Always => out.push_str(" inline"),
+        Inlining::Never => out.push_str(" noinline"),
+    }
+    if function.facts.cold {
+        out.push_str(" cold");
     }
     if let Some(cycle) = function.cycle {
         let _ = write!(out, " cycle {cycle}");
@@ -939,7 +950,8 @@ fn layout_text(program: &Program, id: LayoutId) -> String {
 }
 
 /// How a place in memory is written: a struct by its name, a leaf by its type,
-/// an array as `[lay; n]`, and what is at alignment 1 as `unaligned lay`.
+/// a bounded integer as `ty in lo..=hi`, an array as `[lay; n]`, and what is
+/// at alignment 1 as `unaligned lay`.
 fn lay_text(program: &Program, lay: &Lay) -> String {
     // Arrays of arrays are written from the inside out, with no recursion.
     // A count is `None` for a mark of alignment 1.
@@ -956,6 +968,9 @@ fn lay_text(program: &Program, lay: &Lay) -> String {
                 inner = of;
             }
             Lay::Leaf(ty) => break ty_text(program, *ty),
+            Lay::Bounded { of, lo, hi } => {
+                break format!("{} in {lo}..={hi}", ty_text(program, *of));
+            }
             Lay::Struct(id) => break layout_text(program, *id),
         }
     };
@@ -1043,6 +1058,7 @@ mod tests {
                 },
             ],
             untagged: false,
+            tagged: None,
         });
         assert_eq!(
             print_program(&program),

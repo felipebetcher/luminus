@@ -3746,8 +3746,8 @@ impl Decide<'_> {
                 let asks = match what {
                     Placed::Address => "the eight pieces of one address",
                     Placed::Tag => "a tag, read from closed numbers",
-                    Placed::Word => {
-                        "the word of a type of one word, the pieces of one address or zeros"
+                    Placed::Niche => {
+                        "the niche of a type of the niche shape, read from closed numbers or the pieces of one address"
                     }
                 };
                 format!(
@@ -3805,18 +3805,6 @@ impl Decide<'_> {
                 format!(
                     "the tag at {byte} is {number}{stands}, and the type has {count} \
                      constructors, numbered from 0"
-                )
-            }
-            Why::NotZero(found) => {
-                let is = match found {
-                    Found::Uninit => "is `.Uninit`",
-                    Found::Number => "is a number that is not zero",
-                    Found::Piece | Found::OtherPiece => "is a piece of an address",
-                    Found::NotKnown => "is not known to be zero",
-                };
-                format!(
-                    "{byte} {is}{stands}: at a type of one word the bytes are the eight \
-                     pieces of one address, in order, or eight `bytes.number(0)`"
                 )
             }
             Why::NotConstructor(value) => {

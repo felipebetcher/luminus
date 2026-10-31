@@ -34,10 +34,11 @@ struct wide {
     uint64_t rows[5000];
 };
 
-// A variant with fields: one word for the tag, then the leaves of the
-// largest constructor.
+// A variant with fields: a tag of one byte, which holds the number of
+// either constructor, then the leaves of the largest constructor where
+// their alignment puts them (lang.md 5).
 struct shape {
-    uint64_t tag;
+    uint8_t tag;
     struct {
         uint64_t width;
         uint64_t height;

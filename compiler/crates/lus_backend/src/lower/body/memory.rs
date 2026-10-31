@@ -603,7 +603,7 @@ impl Lowering<'_> {
                 .field_index(self.cx, self.levels, self.names, depth, &record, field)
                 .map_err(|error| self.leaf_error(error, origin, depth, &record))?
                 .map(|index| (of, index))),
-            Lay::Leaf(_) | Lay::Array { .. } => Ok(None),
+            Lay::Leaf(_) | Lay::Bounded { .. } | Lay::Array { .. } => Ok(None),
             Lay::Unaligned(_) => Err(unaligned_record(origin)),
         }
     }
@@ -1166,7 +1166,7 @@ fn paths_into(
             out.push((prefix.clone(), Ty::Ptr));
             prefix.pop();
         }
-        Lay::Leaf(ty) => {
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
             if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
                 return Err(internal(
                     origin,
@@ -1249,7 +1249,7 @@ pub(in crate::lower) fn value_places(
             out.push((first, Ty::Ptr, Some(lay.clone())));
             first.saturating_add(1)
         }
-        Lay::Leaf(ty) => {
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
             out.push((first, *ty, None));
             first.saturating_add(1)
         }
@@ -1370,7 +1370,7 @@ fn width(leaves: &Leaves, lay: &Lay, rec: u32, origin: Origin) -> Result<u64, Lo
     }
     let next = rec.saturating_add(1);
     Ok(match lay {
-        Lay::Leaf(_) => 1,
+        Lay::Leaf(_) | Lay::Bounded { .. } => 1,
         Lay::Unaligned(of) => width(leaves, of, next, origin)?,
         Lay::Struct(id) => {
             let total = fields_width(leaves, *id, next, origin)?;
@@ -1501,6 +1501,108 @@ pub(in crate::lower) struct HeldParts {
     /// A leaf of a constructor may sit below its own alignment, held by a
     /// field at alignment 1: every load and store of a leaf says so.
     pub(in crate::lower) loose: bool,
+    /// Where the type is of the niche shape, its niche: then it has no tag,
+    /// and its niche tells the constructor (`lang.md` 5).
+    pub(in crate::lower) niche: Option<NicheAt>,
+}
+
+/// Where a type of the niche shape is told apart (`lang.md` 5): how many
+/// constructors it has, the one held, the offset and the bytes of the scalar
+/// of its niche, whether it is an address, and the lowest value taken. The
+/// `j`-th other constructor is that value plus `j`, below `2^(8 width)`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::lower) struct NicheAt {
+    pub(in crate::lower) count: usize,
+    pub(in crate::lower) held: usize,
+    pub(in crate::lower) at: u64,
+    pub(in crate::lower) width: u64,
+    pub(in crate::lower) address: bool,
+    pub(in crate::lower) low: u128,
+}
+
+impl NicheAt {
+    /// The niche of the checker's layout of a type of the niche shape.
+    pub(in crate::lower) fn of_free(
+        count: usize,
+        held: usize,
+        free: &lus_core::layout::Free,
+    ) -> Option<NicheAt> {
+        Some(NicheAt {
+            count,
+            held,
+            at: u64::try_from(&free.at).ok()?,
+            width: u64::from(free.width),
+            address: free.address,
+            low: u128::try_from(&free.lo).ok()?,
+        })
+    }
+
+    /// The niche of the backend's layout of a variant of the niche shape.
+    pub(in crate::lower) fn of_held(count: usize, held: &crate::layout::Held) -> NicheAt {
+        NicheAt {
+            count,
+            held: held.ctor as usize,
+            at: held.niche.at,
+            width: held.niche.width,
+            address: held.niche.address,
+            low: held.niche.lo,
+        }
+    }
+
+    /// The value the constructor `number` is in the niche, or `None` for the
+    /// one held.
+    pub(in crate::lower) fn taken(&self, number: usize) -> Option<u64> {
+        let place = match number.cmp(&self.held) {
+            std::cmp::Ordering::Less => number,
+            std::cmp::Ordering::Equal => return None,
+            std::cmp::Ordering::Greater => number - 1,
+        };
+        let all = 1u128 << (8 * self.width.min(8));
+        u64::try_from((self.low + place as u128) % all).ok()
+    }
+
+    /// The scalar the niche is read as: an address, or the integer of its
+    /// width.
+    pub(in crate::lower) fn ty(&self) -> Ty {
+        match (self.address, self.width) {
+            (true, _) => Ty::Ptr,
+            (false, 1) => Ty::I8,
+            (false, 2) => Ty::I16,
+            (false, 4) => Ty::I32,
+            (false, _) => Ty::I64,
+        }
+    }
+}
+
+/// Writes the value of the constructor `number` in the niche of a type of
+/// the niche shape at `base`: nothing for the one held, whose fields hold
+/// it (`lang.md` 5).
+pub(super) fn niche_store(
+    w: &mut Walk<'_>,
+    base: ValueId,
+    niche: &NicheAt,
+    number: usize,
+    origin: Origin,
+) -> Result<(), LowerError> {
+    let Some(value) = niche.taken(number) else {
+        return Ok(());
+    };
+    let at = at_byte(w, base, niche.at, origin)?;
+    let ty = niche.ty();
+    let value = match ty {
+        Ty::Ptr => one_of(w.one(Op::ConstNull, origin)?, origin)?,
+        ty => one_of(w.one(Op::Const { ty, bits: value }, origin)?, origin)?,
+    };
+    w.op(
+        Op::Store {
+            to: at,
+            value,
+            volatile: false,
+            unaligned: true,
+        },
+        origin,
+    )?;
+    Ok(())
 }
 
 /// What the lowering needs of the type whose place holds `lay`, or `None`
@@ -1572,12 +1674,14 @@ pub(in crate::lower) fn held_parts(
         }
         ctors.push(own);
     }
+    let count_of = found.ctors.len();
     Ok(Some(HeldParts {
         lay,
         memory,
         tag: found.tag,
         ctors,
         loose,
+        niche: laid.held.map(|held| NicheAt::of_held(count_of, &held)),
     }))
 }
 
@@ -1704,7 +1808,7 @@ fn every_leaf_into(
     }
     let next = rec.saturating_add(1);
     match lay {
-        Lay::Leaf(ty) => out.push(*ty),
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => out.push(*ty),
         Lay::Unaligned(of) => every_leaf_into(leaves, of, out, next, origin)?,
         Lay::Struct(id) => {
             let fields = leaves

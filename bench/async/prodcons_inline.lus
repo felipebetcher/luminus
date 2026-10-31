@@ -26,13 +26,8 @@ produce = async function (at: Ref(Ring), names: Names, sender: Sender(at, names)
     loop (i: u64 = 0, spins: u64 = 0, sender: Sender(at, names) = sender, space: Listen(at.tx.ref) = space, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
         match i < count {
             .No {
-                match channel.close(at, sender = sender).result {
-                    .Done(closed = shut) { (sent = i, closed = shut, space = space) }
-                    .Busy(sender = back) {
-                        .Yield = driver.yield_now().await;
-                        self(i, spins, sender = back)
-                    }
-                }
+                (closed = shut) = channel.close(at, sender = sender);
+                (sent = i, closed = shut, space = space)
             }
             .Yes {
                 waiting = channel.waiting_after(spins);
@@ -51,11 +46,6 @@ produce = async function (at: Ref(Ring), names: Names, sender: Sender(at, names)
                             }
                         }
                     }
-                    .Busy(item) {
-                        .Yield = driver.yield_now().await;
-                        self(i, spins, sender = kept)
-                    }
-                    .Closed(item) { self(i, spins, sender = kept) }
                 }
             }
         }
@@ -83,10 +73,6 @@ receive = async function (at: Ref(Ring), names: Names, receiver: Receiver(at, na
                         self(sum, spins, receiver = kept, items = heard)
                     }
                 }
-            }
-            .Busy(receiver = kept) {
-                .Yield = driver.yield_now().await;
-                self(sum, spins, receiver = kept)
             }
             .Ended(drained = all) { (sum, drained = all, items = items) }
         }

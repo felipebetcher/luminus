@@ -270,6 +270,16 @@ pub enum RirErrorKind {
         /// The constructor, by its number.
         ctor: u32,
     },
+    /// A bounded integer whose bound is no range of its values: it is no
+    /// integer, `lo` is past `hi`, or `hi` is past what its width holds.
+    BadBound {
+        /// What is bounded.
+        ty: Ty,
+        /// The lowest value of the bound.
+        lo: u128,
+        /// The highest value of the bound.
+        hi: u128,
+    },
     /// The struct layout holds itself, straight or through another.
     LayoutHoldsItself(LayoutId),
     /// The function has no block, so it has no entry.
@@ -507,6 +517,13 @@ fn check_ty(program: &Program, ty: Ty, at: Place, errors: &mut Vec<RirError>) {
 fn check_lay(program: &Program, lay: &Lay, at: Place, errors: &mut Vec<RirError>) {
     match lay.innermost().0 {
         Lay::Leaf(ty) => check_ty(program, *ty, at, errors),
+        Lay::Bounded { of, lo, hi } => {
+            let top = of.bits().map(|bits| u128::MAX >> (128 - bits));
+            if top.is_none_or(|top| lo > hi || *hi > top) {
+                let (ty, lo, hi) = (*of, *lo, *hi);
+                report(errors, at, RirErrorKind::BadBound { ty, lo, hi });
+            }
+        }
         Lay::Struct(id) => {
             if program.layout(*id).is_none() {
                 report(errors, at, RirErrorKind::UnknownLayout(*id));
@@ -1157,7 +1174,9 @@ fn holds(program: &Program, ctype: CType, is: fn(Ty) -> bool) -> bool {
                 for field in &def.fields {
                     // An array holds what its element holds.
                     match field.innermost().0 {
-                        Lay::Leaf(ty) => stack.push(Held::Leaf(*ty)),
+                        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
+                            stack.push(Held::Leaf(*ty));
+                        }
                         Lay::Struct(id) => stack.push(Held::Struct(*id)),
                         Lay::Array { .. } | Lay::Unaligned(_) => {}
                     }
@@ -1235,7 +1254,9 @@ fn layout_edges(program: &Program) -> Vec<Vec<usize>> {
                 .iter()
                 .filter_map(|field| match field.innermost().0 {
                     Lay::Struct(id) => Some(id.index() as usize),
-                    Lay::Leaf(_) | Lay::Array { .. } | Lay::Unaligned(_) => None,
+                    Lay::Leaf(_) | Lay::Bounded { .. } | Lay::Array { .. } | Lay::Unaligned(_) => {
+                        None
+                    }
                 })
                 .filter(|index| *index < program.layouts.len())
                 .collect()
@@ -2684,6 +2705,11 @@ fn write_kind(
             out,
             "what the constructor {ctor} of the variant {} holds in memory is not its fields",
             variant_text(names, *variant)
+        ),
+        RirErrorKind::BadBound { ty, lo, hi } => write!(
+            out,
+            "{} in {lo}..={hi} is no range of the values of an integer",
+            ty_text(names, *ty)
         ),
         RirErrorKind::LayoutHoldsItself(id) => write!(
             out,

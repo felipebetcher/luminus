@@ -714,6 +714,11 @@ pub struct VariantDef {
     /// It is a layout of memory alone, which no value holds in registers,
     /// and only a constant of static data makes one.
     pub untagged: bool,
+    /// The bytes of its tag, 1, 2, 4 or 8, where the definition of its type
+    /// fixes them with `#[tagged(W)]`: it then has the tag shape at that
+    /// width, and is never a niche (`lang.md` 2.2, 5). `None` takes the
+    /// shape and the width `lang.md` 5 chooses.
+    pub tagged: Option<u32>,
 }
 
 /// One constructor of a variant and the leaves it holds.
@@ -724,10 +729,11 @@ pub struct CtorDef {
     /// The leaves it holds, in order.
     pub fields: Vec<Ty>,
     /// What each of its fields holds in memory, when one of them is a struct,
-    /// an array or at alignment 1: the leaves of these, in order, are
-    /// `fields`. The constructor is laid out in memory as a struct of these
-    /// (`lang.md` 5), so a leaf of a record sits where the record puts it.
-    /// `None` when each field is its one leaf.
+    /// an array, at alignment 1 or a bounded integer: the leaves of these, in
+    /// order, are `fields`. The constructor is laid out in memory as a struct
+    /// of these (`lang.md` 5), so a leaf of a record sits where the record
+    /// puts it, and the niche of a bounded integer is kept. `None` when each
+    /// field is its one leaf.
     pub memory: Option<Vec<Lay>>,
 }
 
@@ -737,6 +743,19 @@ pub struct CtorDef {
 pub enum Lay {
     /// One scalar or one variant.
     Leaf(Ty),
+    /// One unsigned integer that the proofs of its record leave only the
+    /// values `lo ..= hi` (`lang.md` 5). It is laid out, read, written and
+    /// passed as the leaf `of`: only the niche of a type of several
+    /// constructors reads the bound. No load assumes it, since a field may
+    /// be written before its proof is checked again.
+    Bounded {
+        /// The integer.
+        of: Ty,
+        /// The lowest value it holds.
+        lo: u128,
+        /// The highest value it holds.
+        hi: u128,
+    },
     /// A struct of the program.
     Struct(LayoutId),
     /// `[T; n]`: `count` elements of `of` in a row, with no gap between them
@@ -767,6 +786,15 @@ impl Lay {
         Lay::Unaligned(Box::new(of))
     }
 
+    /// The one leaf the place holds, a bounded integer as its integer:
+    /// `None` for a struct, an array or what is at alignment 1.
+    pub fn leaf(&self) -> Option<Ty> {
+        match self {
+            Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => Some(*ty),
+            Lay::Struct(_) | Lay::Array { .. } | Lay::Unaligned(_) => None,
+        }
+    }
+
     /// How many arrays and marks of alignment 1 are written one inside the
     /// other here: `[[i64; 3]; 2]` is two deep, and a leaf or a struct is
     /// zero.
@@ -794,7 +822,7 @@ impl Lay {
                     lay = of;
                 }
                 Lay::Unaligned(of) => lay = of,
-                Lay::Leaf(_) | Lay::Struct(_) => return (lay, times),
+                Lay::Leaf(_) | Lay::Bounded { .. } | Lay::Struct(_) => return (lay, times),
             }
         }
     }
@@ -807,7 +835,7 @@ impl Lay {
             match lay {
                 Lay::Unaligned(_) => return true,
                 Lay::Array { of, .. } => lay = of,
-                Lay::Leaf(_) | Lay::Struct(_) => return false,
+                Lay::Leaf(_) | Lay::Bounded { .. } | Lay::Struct(_) => return false,
             }
         }
     }
@@ -1011,8 +1039,9 @@ impl CType {
     }
 }
 
-/// What a proof gave about a function and its parameters. Everything is off
-/// until a proof turns it on.
+/// What a proof gave about a function and its parameters, and what the
+/// attributes of its definition ask (`lang.md` 2.2). Everything is off until
+/// a proof or an attribute turns it on.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct FunctionFacts {
     /// The function returns on every input.
@@ -1021,6 +1050,24 @@ pub struct FunctionFacts {
     pub params: Vec<ParamFacts>,
     /// What it gives back is one address, and never the null address.
     pub nonnull_result: bool,
+    /// Whether its calls are inlined: `inline` or `noinline`. It comes from
+    /// the source and not from a proof.
+    pub inline: Inlining,
+    /// `cold`: it is called rarely. It comes from the source and not from a
+    /// proof.
+    pub cold: bool,
+}
+
+/// Whether the calls of a function are inlined.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Inlining {
+    /// The optimizer decides.
+    #[default]
+    Default,
+    /// Every call is inlined.
+    Always,
+    /// No call is.
+    Never,
 }
 
 /// What a proof gave about one parameter.
@@ -1719,7 +1766,7 @@ impl Program {
                 for field in fields {
                     let (inner, times) = field.innermost();
                     let one = match inner {
-                        Lay::Leaf(_) => Some(1),
+                        Lay::Leaf(_) | Lay::Bounded { .. } => Some(1),
                         // A struct still on the stack holds this one.
                         Lay::Struct(id) => {
                             counts.get(id.index() as usize).copied().flatten().flatten()
@@ -1753,7 +1800,7 @@ impl Program {
     pub fn leaf_count(&self, counts: &[Option<u64>], lay: &Lay) -> Option<u64> {
         let (inner, times) = lay.innermost();
         let one = match inner {
-            Lay::Leaf(_) => 1,
+            Lay::Leaf(_) | Lay::Bounded { .. } => 1,
             Lay::Struct(id) => counts.get(id.index() as usize).copied().flatten()?,
             Lay::Array { .. } | Lay::Unaligned(_) => return None,
         };
@@ -1806,7 +1853,7 @@ impl Program {
                 break;
             }
             match top {
-                Work::One(Lay::Leaf(ty)) => out.push(*ty),
+                Work::One(Lay::Leaf(ty) | Lay::Bounded { of: ty, .. }) => out.push(*ty),
                 Work::One(Lay::Struct(id)) => {
                     // The place has a count, so no struct of it holds itself.
                     let def = self.layout(*id)?;
@@ -1868,7 +1915,7 @@ impl Program {
                         continue;
                     }
                 },
-                Lay::Leaf(ty) => vec![*ty],
+                Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => vec![*ty],
                 // `innermost` never stops at an array.
                 Lay::Array { .. } | Lay::Unaligned(_) => {
                     return Err(LeavesError::Unknown(current));
@@ -1937,7 +1984,7 @@ impl Program {
     pub fn lay_leaves(&self, lay: &Lay) -> Result<Vec<Ty>, LeavesError> {
         let (inner, times) = lay.innermost();
         let one = match inner {
-            Lay::Leaf(ty) => vec![*ty],
+            Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => vec![*ty],
             Lay::Struct(id) => self.layout_leaves(*id)?,
             Lay::Array { .. } | Lay::Unaligned(_) => Vec::new(),
         };
@@ -2051,9 +2098,10 @@ impl VariantDef {
     /// niche: two constructors, one of which holds exactly one `ptr` and the
     /// other nothing. Such a variant is that one word, and the null address is
     /// the empty constructor, because an address the program holds is never
-    /// null. A variant with no tag is no niche, whatever its shape.
+    /// null. A variant with no tag, or with a tag its definition fixes, is
+    /// no niche, whatever its shape.
     pub fn niche(&self) -> Option<u32> {
-        if self.untagged {
+        if self.untagged || self.tagged.is_some() {
             return None;
         }
         let [first, second] = self.ctors.as_slice() else {
@@ -2397,6 +2445,7 @@ mod tests {
             name: "V".to_string(),
             ctors,
             untagged: false,
+            tagged: None,
         };
         let niche = |ctors: Vec<CtorDef>| def(ctors).niche();
         assert_eq!(

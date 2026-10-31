@@ -309,23 +309,26 @@ fn a_tuple_value_against_a_type_of_another_kind_is_a_mismatch() {
 }
 
 #[test]
-fn a_tuple_value_against_an_unknown_takes_its_type_from_nowhere() {
-    let out = written("pub bad: _ = (first = one, second = one);\n");
-    assert_eq!(out.codes(), vec!["LUS2002"]);
-    assert_eq!(
-        out.field("reason"),
-        vec!["a tuple takes its type from where it is used"]
-    );
+fn a_tuple_value_against_an_unknown_makes_its_type_from_its_named_fields() {
+    // With no type to take, a tuple whose fields are named makes its own
+    // (`lang.md` 2.13).
+    let out = written("pub made: _ = (first = one, second = one);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert!(out.dump.contains("made : (first: u64, second: u64)"), "{}", out.dump);
 }
 
 #[test]
-fn a_tuple_value_with_no_type_at_all_cannot_be_inferred() {
-    let out = written("pub bad = (first = one, second = one);\n");
+fn a_tuple_value_with_no_type_at_all_makes_its_type_from_its_named_fields() {
+    let out = written("pub made = (first = one, second = one);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert!(out.dump.contains("made : (first: u64, second: u64)"), "{}", out.dump);
+}
+
+#[test]
+fn a_tuple_value_of_a_global_held_bare_cannot_be_inferred() {
+    // A bare name names its field only where it is a local (`lang.md` 2.13).
+    let out = written("pub bad = (one, second = one);\n");
     assert_eq!(out.codes(), vec!["LUS2002"]);
-    assert_eq!(
-        out.field("reason"),
-        vec!["a tuple takes its type from where it is used"]
-    );
 }
 
 // ---- paths ------------------------------------------------------------------

@@ -9,7 +9,7 @@
 
 use crate::rir::{
     CtorDef, DataDef, DataId, Datum, DeclaredId, FuncId, Lay, LayoutId, Program, StringId, Ty,
-    VariantId,
+    VariantDef, VariantId,
 };
 
 /// How deep the leaves of one constructor are looked for inside the structs
@@ -156,11 +156,86 @@ impl StructLayout {
     }
 }
 
-/// A variant in memory: the tag, then the payload of one constructor. A niche
-/// variant ([`crate::rir::VariantDef::niche`]) is one address and has no tag:
-/// its tag offset and its payload offset are both 0, and the null address is
-/// the constructor that holds nothing. A variant with no tag
-/// ([`crate::rir::VariantDef::untagged`]) is its payload alone, at offset 0.
+/// The niche of what a place holds (`lang.md` 5): the scalar at `at`, of
+/// `width` bytes, whose valid values are `lo ..= hi`, a range that may wrap
+/// past `2^(8 width)`. The values outside it are never held.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Niche {
+    /// The offset of the scalar.
+    pub at: u64,
+    /// Its bytes.
+    pub width: u64,
+    /// Whether it is an address.
+    pub address: bool,
+    /// The lowest valid value.
+    pub lo: u128,
+    /// The highest valid value.
+    pub hi: u128,
+}
+
+impl Niche {
+    /// `2^(8 width)`: how many values the scalar has.
+    fn values(&self) -> u128 {
+        1u128 << (8 * self.width.min(8))
+    }
+
+    /// How many values it leaves out.
+    pub fn left_out(&self) -> u128 {
+        let all = self.values();
+        let span = (self.hi + all - self.lo) % all + 1;
+        all - span
+    }
+
+    /// The same niche with `count` more values taken, the ones just below
+    /// `lo`, counting down and wrapping: `None` where it leaves out fewer.
+    fn take(&self, count: u128) -> Option<Niche> {
+        if self.left_out() < count {
+            return None;
+        }
+        let all = self.values();
+        Some(Niche {
+            lo: (self.lo + all - count) % all,
+            ..*self
+        })
+    }
+
+    /// The same niche, `by` bytes further.
+    fn moved(&self, by: u64) -> Option<Niche> {
+        Some(Niche {
+            at: self.at.checked_add(by)?,
+            ..*self
+        })
+    }
+}
+
+/// The niche shape of a variant (`lang.md` 5): the constructor held, and its
+/// niche with the values the others take, the lowest of them at `lo`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Held {
+    /// The constructor that is its record.
+    pub ctor: u32,
+    /// Where the others are, and which values they are.
+    pub niche: Niche,
+}
+
+impl Held {
+    /// The value the constructor `ctor` is in the niche: the lowest taken
+    /// plus its place among the others. `None` for the one held.
+    pub fn taken(&self, ctor: u32) -> Option<u128> {
+        let place = match ctor.cmp(&self.ctor) {
+            std::cmp::Ordering::Less => ctor,
+            std::cmp::Ordering::Equal => return None,
+            std::cmp::Ordering::Greater => ctor - 1,
+        };
+        Some((self.niche.lo + u128::from(place)) % self.niche.values())
+    }
+}
+
+/// A variant in memory (`lang.md` 5). Of the tag shape: the tag, then the
+/// payload of one constructor. Of the niche shape: the payload of the
+/// constructor held, or the value of another in its niche; both offsets
+/// are 0. A variant with no tag ([`crate::rir::VariantDef::untagged`]) is
+/// its payload alone, at offset 0.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct VariantLayout {
     /// The size in bytes: it covers the largest constructor.
@@ -169,14 +244,19 @@ pub struct VariantLayout {
     pub align: u64,
     /// Where the tag sits. It is 0.
     pub tag_offset: u64,
+    /// The bytes of the tag of the tag shape; 0 for the other shapes.
+    pub tag_size: u64,
     /// Where the payload starts: the next offset its alignment divides.
     pub payload_offset: u64,
     /// The fields of each constructor as a struct, with the offset of each
     /// of its leaves from the start of the payload, in the order of its
     /// leaves.
     pub ctors: Vec<StructLayout>,
-    /// The constructor that holds the address, when the variant is a niche.
+    /// The constructor that holds the address, when the variant is a niche
+    /// in registers ([`crate::rir::VariantDef::niche`]).
     pub niche: Option<u32>,
+    /// The niche shape, where the variant has it.
+    pub held: Option<Held>,
     /// It has no tag, and its tag offset names nothing.
     pub untagged: bool,
 }
@@ -185,6 +265,24 @@ impl VariantLayout {
     /// Its size and alignment together.
     pub fn size_align(&self) -> SizeAlign {
         SizeAlign::new(self.size, self.align)
+    }
+
+    /// Its niche (`lang.md` 5): of the tag shape its tag, of the niche shape
+    /// its scalar with the values taken, and none with no tag.
+    pub fn free(&self) -> Option<Niche> {
+        if let Some(held) = self.held {
+            return Some(held.niche);
+        }
+        if self.untagged || self.tag_size == 0 {
+            return None;
+        }
+        Some(Niche {
+            at: self.tag_offset,
+            width: self.tag_size,
+            address: false,
+            lo: 0,
+            hi: u128::try_from(self.ctors.len().saturating_sub(1)).unwrap_or(u128::MAX),
+        })
     }
 
     /// The payload of one constructor, or `None` when the variant has no such
@@ -327,7 +425,7 @@ impl Layouts {
         let lay = lay.borrow();
         let (inner, times) = lay.innermost();
         let one = match inner {
-            Lay::Leaf(ty) => self.of_ty(*ty)?,
+            Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => self.of_ty(*ty)?,
             Lay::Struct(id) => self.of_layout(*id)?,
             Lay::Array { .. } | Lay::Unaligned(_) => return None,
         };
@@ -354,7 +452,7 @@ pub fn lay_alone(program: &Program, target: Target, lay: &Lay) -> Result<SizeAli
     let mut walk = Walk::new(program, target)?;
     let (inner, times) = lay.innermost();
     let one = match inner {
-        Lay::Leaf(ty) => {
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
             if let Ty::Variant(id) = ty {
                 walk.visit(variant_node(*id, walk.layout_count))?;
             }
@@ -453,6 +551,18 @@ pub enum Scalar {
 }
 
 impl Scalar {
+    /// A number of `width` bytes: a word, or an integer of a narrower
+    /// width. `None` for a width no integer has.
+    pub fn number(width: u64, value: u64) -> Option<Scalar> {
+        match width {
+            8 => Some(Scalar::Word(value)),
+            _ => Some(Scalar::Int(
+                Ty::of_bits(u32::try_from(width).ok()?.checked_mul(8)?)?,
+                value,
+            )),
+        }
+    }
+
     /// The runtime type the scalar is held at.
     pub fn ty(self) -> Ty {
         match self {
@@ -480,6 +590,21 @@ impl Layouts {
         lay: &Lay,
         most: usize,
     ) -> Option<Vec<(u64, Ty)>> {
+        let places = self.leaf_places(program, lay, most)?;
+        places
+            .into_iter()
+            .map(|(at, leaf)| Some((at, leaf.leaf()?)))
+            .collect()
+    }
+
+    /// The same as [`Layouts::leaf_offsets`], each leaf with its bound: a
+    /// `Lay::Leaf`, or a `Lay::Bounded` where proofs bound it (`lang.md` 5).
+    pub fn leaf_places<'p>(
+        &self,
+        program: &'p Program,
+        lay: &'p Lay,
+        most: usize,
+    ) -> Option<Vec<(u64, &'p Lay)>> {
         /// What the walk still has to read, and where it starts.
         enum Work<'a> {
             One(&'a Lay, u64),
@@ -494,7 +619,7 @@ impl Layouts {
                 break;
             }
             match top {
-                Work::One(Lay::Leaf(ty), at) => out.push((at, *ty)),
+                Work::One(leaf @ (Lay::Leaf(_) | Lay::Bounded { .. }), at) => out.push((at, leaf)),
                 Work::One(Lay::Struct(id), at) => {
                     let def = program.layout(*id)?;
                     let offsets = &self.of_struct(*id)?.offsets;
@@ -614,11 +739,26 @@ impl Layouts {
                     }
                     continue;
                 }
-                if !layout.untagged {
-                    out.push((
+                // Another constructor than the one held is a value the niche
+                // of that one leaves out, and nothing else; the tag shape
+                // writes the number of the constructor in a tag of its own
+                // width (`lang.md` 5).
+                match layout.held {
+                    Some(held) => {
+                        if let Some(value) = held.taken(ctor) {
+                            let value = u64::try_from(value).ok()?;
+                            out.push((
+                                at.checked_add(held.niche.at)?,
+                                Scalar::number(held.niche.width, value)?,
+                            ));
+                            continue;
+                        }
+                    }
+                    None if !layout.untagged => out.push((
                         at.checked_add(layout.tag_offset)?,
-                        Scalar::Word(u64::from(ctor)),
-                    ));
+                        Scalar::number(layout.tag_size, u64::from(ctor))?,
+                    )),
+                    None => {}
                 }
                 let offsets = &layout.ctor(ctor)?.offsets;
                 if offsets.len() != fields.len() {
@@ -678,7 +818,7 @@ impl<'a> Walk<'a> {
                     // A variant is a value of its own, laid out before the
                     // struct that holds it.
                     Lay::Leaf(Ty::Variant(id)) => kids.push(variant_node(*id, layout_count)),
-                    Lay::Leaf(_) | Lay::Array { .. } | Lay::Unaligned(_) => {}
+                    Lay::Leaf(_) | Lay::Bounded { .. } | Lay::Array { .. } | Lay::Unaligned(_) => {}
                     Lay::Struct(id) => {
                         let index = id.index() as usize;
                         if index >= layout_count {
@@ -816,8 +956,10 @@ impl<'a> Walk<'a> {
         self.put_layout(index, found.size_align(), Some(found))
     }
 
-    /// Lays out one variant: the tag, then the payload of the largest
-    /// constructor.
+    /// Lays out one variant (`lang.md` 5): with no tag, the largest payload
+    /// at offset 0; with a tag, the niche shape where it applies, which is
+    /// always the smaller, and the tag shape everywhere else and wherever
+    /// its type fixes the width of the tag with `#[tagged(W)]`.
     fn lay_out_variant(&mut self, index: usize) -> Result<(), LayoutError> {
         let id = variant_id(index);
         let def = self
@@ -826,52 +968,42 @@ impl<'a> Walk<'a> {
             .get(index)
             .ok_or(LayoutError::UnknownVariant(id))?;
         let ctors = self.ctor_payloads(&def.ctors)?;
-        if let Some(niche) = def.niche() {
-            // The one address is the whole value, and null is the other
-            // constructor.
-            let word = self.of_ty(Ty::Ptr)?;
-            let found = VariantLayout {
-                size: word.size,
-                align: word.align,
-                tag_offset: 0,
-                payload_offset: 0,
-                ctors,
-                niche: Some(niche),
-                untagged: false,
-            };
-            return match self.variants.get_mut(index) {
-                Some(slot) => {
-                    *slot = Some(found);
-                    Ok(())
-                }
-                None => Err(LayoutError::UnknownVariant(id)),
-            };
-        }
         let mut payload_align = 1u64;
         let mut payload_size = 0u64;
         for ctor in &ctors {
             payload_align = payload_align.max(ctor.align);
             payload_size = payload_size.max(ctor.size);
         }
-        // With no tag the payload is the whole of it, at offset 0 (`lang.md`
-        // 5): a tag of no byte and alignment 1.
-        let tag = match def.untagged {
-            true => SizeAlign::new(0, 1),
-            false => self.target.word(),
-        };
-        let payload_offset = round_up(tag.size, payload_align)?;
-        let align = tag.align.max(payload_align);
-        let end = payload_offset
-            .checked_add(payload_size)
-            .ok_or(LayoutError::Overflow)?;
-        let found = VariantLayout {
-            size: round_up(end, align)?,
-            align,
-            tag_offset: 0,
-            payload_offset,
-            ctors,
-            niche: None,
-            untagged: def.untagged,
+        let found = if def.untagged {
+            // With no tag the payload is the whole of it, at offset 0.
+            VariantLayout {
+                size: round_up(payload_size, payload_align)?,
+                align: payload_align,
+                tag_offset: 0,
+                tag_size: 0,
+                payload_offset: 0,
+                ctors,
+                niche: None,
+                held: None,
+                untagged: true,
+            }
+        } else if let Some(width) = def.tagged {
+            let payload = (payload_size, payload_align);
+            self.tag_shape(def, ctors, u64::from(width), payload)?
+        } else {
+            // The niche shape is the smaller wherever it applies.
+            match self.niche_shape(def, &ctors, payload_align)? {
+                Some(niche) => niche,
+                None => {
+                    let last = u64::try_from(ctors.len().saturating_sub(1)).unwrap_or(u64::MAX);
+                    let smallest = [1u64, 2, 4]
+                        .into_iter()
+                        .find(|bytes| u128::from(last) < 1u128 << (8 * bytes))
+                        .unwrap_or(8);
+                    let payload = (payload_size, payload_align);
+                    self.tag_shape(def, ctors, smallest, payload)?
+                }
+            }
         };
         match self.variants.get_mut(index) {
             Some(slot) => {
@@ -880,6 +1012,176 @@ impl<'a> Walk<'a> {
             }
             None => Err(LayoutError::UnknownVariant(id)),
         }
+    }
+
+    /// The tag shape: a tag of `width` bytes, which is the smallest of 1, 2,
+    /// 4 and 8 that holds the number of the last constructor, or the width
+    /// its type fixes, and every payload at the first offset after it that
+    /// their largest alignment divides. A variant whose constructors have no
+    /// field is the tag alone. The variant of the same constructors with no
+    /// field has the same tag, so a load or a store of it reads or writes
+    /// the tag of this one.
+    fn tag_shape(
+        &self,
+        def: &VariantDef,
+        ctors: Vec<StructLayout>,
+        width: u64,
+        (payload_size, payload_align): (u64, u64),
+    ) -> Result<VariantLayout, LayoutError> {
+        let fieldless = def
+            .ctors
+            .iter()
+            .all(|ctor| ctor.fields.is_empty() && ctor.memory.as_ref().is_none_or(Vec::is_empty));
+        let (tag_size, payload_offset, size, align) = if fieldless {
+            (width, width, width, width)
+        } else {
+            let start = round_up(width, payload_align)?;
+            let align = width.max(payload_align);
+            let end = start
+                .checked_add(payload_size)
+                .ok_or(LayoutError::Overflow)?;
+            (width, start, round_up(end, align)?, align)
+        };
+        Ok(VariantLayout {
+            size,
+            align,
+            tag_offset: 0,
+            tag_size,
+            payload_offset,
+            ctors,
+            niche: def.niche(),
+            held: None,
+            untagged: false,
+        })
+    }
+
+    /// The niche shape, where every payload but one has no byte and that
+    /// one's niche leaves out a value for each other: the payload of that one
+    /// at offset 0, at the largest alignment of the payloads. `None` where it
+    /// does not apply.
+    fn niche_shape(
+        &self,
+        def: &VariantDef,
+        ctors: &[StructLayout],
+        payload_align: u64,
+    ) -> Result<Option<VariantLayout>, LayoutError> {
+        let mut sized = ctors.iter().enumerate().filter(|(_, ctor)| ctor.size > 0);
+        let (Some((held, payload)), None) = (sized.next(), sized.next()) else {
+            return Ok(None);
+        };
+        let Some(ctor) = def.ctors.get(held) else {
+            return Ok(None);
+        };
+        let others = u128::try_from(ctors.len().saturating_sub(1)).unwrap_or(u128::MAX);
+        let Some(niche) = self.ctor_niche(ctor)?.and_then(|niche| niche.take(others)) else {
+            return Ok(None);
+        };
+        Ok(Some(VariantLayout {
+            size: round_up(payload.size, payload_align)?,
+            align: payload_align,
+            tag_offset: 0,
+            tag_size: 0,
+            payload_offset: 0,
+            ctors: ctors.to_vec(),
+            niche: def.niche(),
+            held: Some(Held {
+                ctor: u32::try_from(held).map_err(|_| LayoutError::Overflow)?,
+                niche,
+            }),
+            untagged: false,
+        }))
+    }
+
+    /// The niche of the payload of a constructor: the niche of its field that
+    /// leaves out the most values, the first of those.
+    fn ctor_niche(&self, ctor: &CtorDef) -> Result<Option<Niche>, LayoutError> {
+        let lays: Vec<Lay> = match &ctor.memory {
+            Some(lays) => lays.clone(),
+            None => ctor.fields.iter().map(|ty| Lay::Leaf(*ty)).collect(),
+        };
+        let mut sizes = Vec::with_capacity(lays.len());
+        for lay in &lays {
+            sizes.push(self.of_field(lay)?);
+        }
+        let offsets = struct_layout(&sizes)?.offsets;
+        self.best_niche(lays.iter().zip(offsets), 0)
+    }
+
+    /// The niche among fields at their offsets that leaves out the most
+    /// values, the first of those.
+    fn best_niche<'b>(
+        &self,
+        fields: impl Iterator<Item = (&'b Lay, u64)>,
+        rec: usize,
+    ) -> Result<Option<Niche>, LayoutError> {
+        let mut best: Option<Niche> = None;
+        for (lay, at) in fields {
+            if let Some(here) = self.niche_of(lay, at, rec)?
+                && best.is_none_or(|best| here.left_out() > best.left_out())
+            {
+                best = Some(here);
+            }
+        }
+        Ok(best)
+    }
+
+    /// The niche of what a place of `lay` at `base` holds (`lang.md` 5): an
+    /// address is never 0, a bounded integer holds only its bound, a variant
+    /// has its own, a struct the best of its fields, and what is at
+    /// alignment 1 that of what it holds. An array, any other integer, a
+    /// byte and a code address have none.
+    fn niche_of(&self, lay: &Lay, base: u64, rec: usize) -> Result<Option<Niche>, LayoutError> {
+        if rec >= MOST_NESTING {
+            return Err(LayoutError::Overflow);
+        }
+        let next = rec.saturating_add(1);
+        Ok(match lay {
+            Lay::Leaf(Ty::Ptr) => {
+                let width = self.of_ty(Ty::Ptr)?.size;
+                let all = 1u128 << (8 * width.min(8));
+                Some(Niche {
+                    at: base,
+                    width,
+                    address: true,
+                    lo: 1,
+                    hi: all - 1,
+                })
+            }
+            Lay::Leaf(Ty::Variant(id)) => self
+                .variants
+                .get(id.index() as usize)
+                .and_then(Option::as_ref)
+                .ok_or(LayoutError::UnknownVariant(*id))?
+                .free()
+                .and_then(|niche| niche.moved(base)),
+            // Proofs beside the integer leave it `lo ..= hi`, and the values
+            // past those are its niche (`lang.md` 5).
+            Lay::Bounded { of, lo, hi } => Some(Niche {
+                at: base,
+                width: self.of_ty(*of)?.size,
+                address: false,
+                lo: *lo,
+                hi: *hi,
+            }),
+            Lay::Leaf(_) | Lay::Array { .. } => None,
+            Lay::Unaligned(of) => self.niche_of(of, base, next)?,
+            Lay::Struct(id) => {
+                let def = self
+                    .program
+                    .layout(*id)
+                    .ok_or(LayoutError::UnknownLayout(*id))?;
+                let laid = self
+                    .structs
+                    .get(id.index() as usize)
+                    .and_then(Option::as_ref)
+                    .ok_or(LayoutError::UnknownLayout(*id))?;
+                let mut at = Vec::with_capacity(laid.offsets.len());
+                for offset in &laid.offsets {
+                    at.push(base.checked_add(*offset).ok_or(LayoutError::Overflow)?);
+                }
+                self.best_niche(def.fields.iter().zip(at), next)?
+            }
+        })
     }
 
     /// The payload of each constructor: its fields as a struct of their own
@@ -921,7 +1223,7 @@ impl<'a> Walk<'a> {
     fn of_field(&self, field: &Lay) -> Result<SizeAlign, LayoutError> {
         let (inner, times) = field.innermost();
         let one = match inner {
-            Lay::Leaf(ty) => self.of_ty(*ty)?,
+            Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => self.of_ty(*ty)?,
             Lay::Struct(id) => self.laid_out_layout(*id)?,
             // `innermost` never stops at an array.
             Lay::Array { .. } | Lay::Unaligned(_) => return Err(LayoutError::Overflow),
@@ -949,7 +1251,7 @@ impl<'a> Walk<'a> {
         }
         let next = rec.saturating_add(1);
         match lay {
-            Lay::Leaf(_) => out.push(base),
+            Lay::Leaf(_) | Lay::Bounded { .. } => out.push(base),
             Lay::Unaligned(of) => self.leaf_offsets_into(of, base, out, next)?,
             Lay::Struct(id) => {
                 let def = self
@@ -1197,11 +1499,13 @@ mod tests {
             name: "Link".to_string(),
             ctors: vec![ctor("end", vec![]), ctor("next", vec![Ty::Ptr])],
             untagged: false,
+            tagged: None,
         });
         program.variants.push(VariantDef {
             name: "Word".to_string(),
             ctors: vec![ctor("some", vec![Ty::I64]), ctor("none", vec![])],
             untagged: false,
+            tagged: None,
         });
         let found = laid_out(&program);
         let link = found.of_variant(VariantId::new(0)).expect("the niche");

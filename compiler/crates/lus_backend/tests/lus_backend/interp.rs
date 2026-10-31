@@ -209,9 +209,11 @@ b6():
 }
 
 #[test]
-fn a_nested_variant_sits_inside_the_payload_of_its_holder() {
-    // `outer(some(7))` of `Deep`: the outer tag at 0, the inner tag at 8 and
-    // the word at 16.
+fn a_nested_variant_takes_a_value_the_tag_inside_it_leaves_out() {
+    // `lang.md` 5: `nothing` takes no byte and the tag of `OptionI64` holds
+    // 0 or 1, so `Deep` is the niche shape: the record of `outer`, 16 bytes,
+    // and `nothing` the 255 of that tag. `outer(some(7))` is the tag 0 at 0
+    // and the word at 8.
     let text = with_digit(
         "
 function start() -> () {
@@ -222,33 +224,37 @@ b0():
     v3 = make OptionI64.some(v2)
     v4 = make Deep.outer(v3)
     store v1, v4
-    v5 = const 0
-    v6 = elemaddr v1, i64, v5
-    v7 = load v6 : i64
-    call digit(v7)
-    v8 = const 1
-    v9 = elemaddr v1, i64, v8
-    v10 = load v9 : i64
-    call digit(v10)
-    v11 = const 2
-    v12 = elemaddr v1, i64, v11
-    v13 = load v12 : i64
-    call digit(v13)
-    v14 = load v1 : Deep
-    switch v14 { outer => b1 }
-b1(v15: OptionI64):
-    switch v15 { some => b2 }
-b2(v16: i64):
-    call digit(v16)
-    v17 = sizeof Deep
+    v5 = load v1 : i8
+    v6 = convert i8 to i64 v5
+    call digit(v6)
+    v7 = const 1
+    v8 = elemaddr v1, i64, v7
+    v9 = load v8 : i64
+    call digit(v9)
+    v10 = load v1 : Deep
+    switch v10 { outer => b1, nothing => b3 }
+b1(v11: OptionI64):
+    switch v11 { some => b2, none => b3 }
+b2(v12: i64):
+    call digit(v12)
+    v13 = make Deep.nothing()
+    store v1, v13
+    v14 = load v1 : i8
+    v15 = convert i8 to i64 v14
+    v16 = const 200
+    v17 = int sub i64 v15, v16
     call digit(v17)
+    v18 = sizeof Deep
+    call digit(v18)
+    return
+b3():
     return
 }
 ",
     );
     let found = outcome(&text);
-    // Deep is 24 bytes: printed as a digit, 24 is the byte 48 + 24, `H`.
-    assert_eq!(shown(&transcript(&found)), "0077Hexit 0\n");
+    // 255 - 200 is 55, the byte `g`, and 16 is the byte 48 + 16, `@`.
+    assert_eq!(shown(&transcript(&found)), "077g@exit 0\n");
 }
 
 #[test]

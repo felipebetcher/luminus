@@ -1,0 +1,90 @@
+// `#[tagged(W)]` keeps the tag of a type in `W` bytes of its own at offset
+// 0, where the niche shape would keep it in a field (lang.md 2.2, 5).
+// `Slot` is one word; with a tag of any width it is the tag and the address
+// at 8, 16 bytes. Three constructors of one `u32` are the tag and the `u32`
+// at 4 under `u32`, 8 bytes, and at 8 under `u64`, 16 bytes. The sizes are
+// proved, and the bytes of a `Slot16` are read when the program runs.
+
+(Host, exit, Exited) = std.effects;
+(Ref, Access, Shell) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+
+Slot = type { Empty, Full(at: Ref(u64)) };
+
+#[tagged(u8)]
+Slot8 = type { Empty, Full(at: Ref(u64)) };
+
+#[tagged(u16)]
+Slot16 = type { Empty, Full(at: Ref(u64)) };
+
+#[tagged(u32)]
+Slot32 = type { Empty, Full(at: Ref(u64)) };
+
+#[tagged(u64)]
+Slot64 = type { Empty, Full(at: Ref(u64)) };
+
+#[tagged(u32)]
+Three32 = type { A(a: u32), B(b: u32), C(c: u32) };
+
+#[tagged(u64)]
+Three64 = type { A(a: u32), B(b: u32), C(c: u32) };
+
+sizes = function () -> (
+    slot: Eq(memory.size(Slot), 8),
+    slot8: Eq(memory.size(Slot8), 16),
+    slot16: Eq(memory.size(Slot16), 16),
+    slot32: Eq(memory.size(Slot32), 16),
+    slot64: Eq(memory.size(Slot64), 16),
+    three32: Eq(memory.size(Three32), 8),
+    three64: Eq(memory.size(Three64), 16),
+) {
+    (.Refl, .Refl, .Refl, .Refl, .Refl, .Refl, .Refl)
+};
+
+// The tag of a `Slot8` is a byte no field covers, so the shell of a cut
+// holds it and a `match` on the address reads it there (lang.md 2.10).
+// Without the attribute this is LUS4018.
+full = function (slot: Ref(Slot8), s: 0 Slot8, shell: Shell(slot, .Init(s))) -> (k: u64, shell) {
+    match slot {
+        .Full { (k = 1) }
+        .Empty { (k = 0) }
+    }
+};
+
+// The number of the constructor of a `Slot16`, read where it lies.
+which = function (at: Ref(Slot16), old: 0 Slot16, access: Access(at, old)) -> (n: u64, access: Access(at, old)) {
+    match at {
+        .Empty { (n = 0) }
+        .Full { (n = 1) }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    n: u64 = 5;
+    m: u64 = 6;
+    // A write of the field of `.Full` cuts the cell, and `full` gets the
+    // shell alone.
+    eight: Slot8 = .Full(at = n.ref);
+    mut eight.at = m.ref;
+    (k) = full(slot = eight.ref);
+    .Yes = k == 1 else { .No { exit(status = 1) } };
+    wide: Slot16 = .Full(at = n.ref);
+    (n = first) = which(at = wide.ref);
+    .Yes = first == 1 else { .No { exit(status = 2) } };
+    // The tag is two bytes at offset 0, the lowest first: 1 for `.Full`.
+    raw = bytes.bytes_of(at = wide.ref);
+    (values) = bytes.freeze_bytes(count = 16, at = raw);
+    .Yes = bytes.value(b = raw[0]) == 1 else { .No { exit(status = 3) } };
+    .Yes = bytes.value(b = raw[1]) == 0 else { .No { exit(status = 4) } };
+    // A write reads no byte, so the cell holds a `Slot16` again, and
+    // `.Empty` is the tag 0, not a zero address.
+    mut wide = .Empty;
+    (n = second) = which(at = wide.ref);
+    .Yes = second == 0 else { .No { exit(status = 5) } };
+    zero = bytes.bytes_of(at = wide.ref);
+    (values = zeros) = bytes.freeze_bytes(count = 16, at = zero);
+    .Yes = bytes.value(b = zero[0]) == 0 else { .No { exit(status = 6) } };
+    .Yes = bytes.value(b = zero[1]) == 0 else { .No { exit(status = 7) } };
+    exit(status = 0)
+};

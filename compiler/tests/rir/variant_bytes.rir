@@ -1,6 +1,6 @@
 // variant_bytes.rir
 // What it shows: a variant in memory is the very struct C lays out, both ways.
-// `variant_bytes.c` holds `struct { uint64_t tag; union { .. } payload; }` for
+// `variant_bytes.c` holds `struct { uint8_t tag; union { .. } payload; }` for
 // an Option of a word and for a variant of two constructors of two types. C
 // writes one and this program reads it with `load`; this program writes one
 // with `store` and C reads it. The sizes are compared as well. A `none` that

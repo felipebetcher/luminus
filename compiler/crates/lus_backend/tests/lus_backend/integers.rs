@@ -1095,11 +1095,13 @@ b0():
     v3 = sizeof [i16; 3]
     v4 = const 6
     call same64(v3, v4, v2)
+    // A tag of one byte, and each constructor at 4, which its `i32`
+    // aligns: 12. `Held` puts it at 4 and the byte after it at 16.
     v5 = sizeof Narrow
-    v6 = const 16
+    v6 = const 12
     call same64(v5, v6, v2)
     v7 = sizeof Held
-    v8 = const 32
+    v8 = const 20
     call same64(v7, v8, v2)
     // The constant, then a slot that every leaf is stored into.
     v9 = data d0
@@ -2635,8 +2637,9 @@ struct t20 { uint32_t a[5]; };
 struct yb { unsigned char a; int8_t b; int16_t c; };
 typedef uint32_t __attribute__((aligned(1))) u32u;
 struct p5 { uint8_t a; u32u b; };
-struct BH { uint64_t tag; union { uint8_t a; uint32_t b; } payload; };
-struct BS { uint64_t tag; union { struct { uint8_t a; uint32_t b; } x; uint16_t y; } payload; };
+// A tag of one byte holds the number of either constructor (lang.md 5).
+struct BH { uint8_t tag; union { uint8_t a; uint32_t b; } payload; };
+struct BS { uint8_t tag; union { struct { uint8_t a; uint32_t b; } x; uint16_t y; } payload; };
 
 struct m4 c_m4(struct m4 s) {
     struct m4 r = { (uint8_t)(s.a + 1), (uint16_t)(s.b * 2) };

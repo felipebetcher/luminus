@@ -11,7 +11,8 @@ use std_lib::{Out, run_main};
 
 /// The names of the library a test writes bare, and the types of the tests:
 /// one with padding, one with a proof, one with a token, one with a tag,
-/// one of one word, and one with a tag and a proof in a constructor.
+/// one of the niche of an address, and one whose niche a proof in a
+/// constructor gives.
 const NAMES: &str = "\
 (Ref, Access) = std.memory;
 memory = std.memory;
@@ -507,13 +508,16 @@ fn an_empty_byte_with_no_place_is_not_decided() {
 
 // ---- a `type` with a tag ------------------------------------------------------
 
-/// The eight bytes of a tag that holds `number`, lowest byte first.
+/// The first four bytes of a `Shape`: its tag of one byte, which holds
+/// `number`, and the three bytes of padding before its fields.
 fn tag(number: u8) -> String {
-    format!("append([.Init(bytes.number(n = {number}))], [.Init(bytes.number(n = 0)); 7])")
+    format!("append([.Init(bytes.number(n = {number}))], [.Uninit; 3])")
 }
 
-/// `Shape` is 16 bytes: the tag, then the fields of each constructor from
-/// byte 8. The tag names the constructor whose fields are read.
+/// `Shape` is 12 bytes: the last constructor is 2, so the tag is one byte,
+/// and the fields of each constructor start at byte 4, the first offset
+/// after it that the alignment of `Box` divides (`lang.md` 5). The tag
+/// names the constructor whose fields are read.
 #[test]
 fn the_tag_of_each_constructor_chooses_its_fields() {
     accepted("", "Shape", &format!("append({}, [.Uninit; 8])", tag(0)));
@@ -539,7 +543,7 @@ fn an_empty_byte_in_a_field_of_the_constructor_is_no_value() {
         "Shape",
         &format!("append({}, [.Uninit; 8])", tag(1)),
         &[
-            "byte 8 is `.Uninit`, in the field `length`",
+            "byte 4 is `.Uninit`, in the field `length`",
             "field: length",
         ],
     );
@@ -550,12 +554,12 @@ fn an_empty_byte_in_a_field_of_the_constructor_is_no_value() {
             "append({}, append([.Init(bytes.number(n = a)); 4], [.Uninit; 4]))",
             tag(2)
         ),
-        &["byte 12 is `.Uninit`, in the field `height`"],
+        &["byte 8 is `.Uninit`, in the field `height`"],
     );
 }
 
-/// What the largest constructor has past a smaller one is free, and so is
-/// the padding of the constructor.
+/// What the largest constructor has past a smaller one is free, and so are
+/// the padding after the tag and the padding of the constructor.
 #[test]
 fn the_bytes_past_a_smaller_constructor_are_free() {
     accepted(
@@ -568,11 +572,16 @@ fn the_bytes_past_a_smaller_constructor_are_free() {
         "Shape",
         &format!("append({}, [.Init(bytes.number(n = a)); 8])", tag(1)),
     );
+    accepted(
+        "a: u8",
+        "Shape",
+        "append([.Init(bytes.number(n = 1))], [.Init(bytes.number(n = a)); 11])",
+    );
     refused(
         "",
         "Shape",
         &tag(0),
-        &["they are 8 bytes, and the type has 16 bytes"],
+        &["they are 4 bytes, and the type has 12 bytes"],
     );
 }
 
@@ -584,12 +593,22 @@ fn a_number_no_constructor_has_is_no_tag() {
         &format!("append({}, [.Init(bytes.number(n = a)); 8])", tag(3)),
         &["the tag at byte 0 is 3", "the type has 3 constructors"],
     );
-    // The byte order is that of the target: the lowest byte first.
-    refused(
-        "a: u8",
-        "Shape",
-        "append([.Init(bytes.number(n = 0)); 7], append([.Init(bytes.number(n = 1))], [.Init(bytes.number(n = a)); 8]))",
-        &["the tag at byte 0 is 72057594037927936"],
+    // The byte order is that of the target: the lowest byte first. A tag of
+    // eight bytes, which `#[tagged(u64)]` asks, shows it (`lang.md` 5).
+    let out = run(&format!(
+        "#[tagged(u64)]\n\
+         pub Wide = type {{ pub Dot, pub Line(length: u8), pub Box(width: u32, height: u32), }};\n{}",
+        hole(
+            "a: u8",
+            "Wide",
+            "append([.Init(bytes.number(n = 0)); 7], append([.Init(bytes.number(n = 1))], [.Init(bytes.number(n = a)); 8]))",
+        )
+    ));
+    assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
+    assert!(
+        out.text.contains("the tag at byte 0 is 72057594037927936"),
+        "{}",
+        out.text
     );
 }
 
@@ -600,17 +619,17 @@ fn the_tag_is_read_from_closed_numbers() {
     refused(
         "a: u8",
         "Shape",
-        "[.Init(bytes.number(n = a)); 16]",
+        "[.Init(bytes.number(n = a)); 12]",
         &["byte 0 is not known to be a number", "byte: 0"],
     );
     refused(
         "n: u8, a: u8",
         "Shape",
-        "append([.Init(bytes.number(n))], append([.Init(bytes.number(n = 0)); 7], [.Init(bytes.number(n = a)); 8]))",
+        "append([.Init(bytes.number(n))], append([.Uninit; 3], [.Init(bytes.number(n = a)); 8]))",
         &["byte 0 is not known to be a number"],
     );
     refused(
-        "values: List(u8), long: Eq(length(bytes.numbers(values)), 16)",
+        "values: List(u8), long: Eq(length(bytes.numbers(values)), 12)",
         "Shape",
         "contents(bytes.numbers(values))",
         &["the length of `bytes.numbers(values)` is no number"],
@@ -618,25 +637,26 @@ fn the_tag_is_read_from_closed_numbers() {
     refused(
         "at: Ref(u64), a: u8",
         "Shape",
-        &format!("append({}, [.Init(bytes.number(n = a)); 8])", pieces(0, 1)),
+        &format!("append({}, [.Init(bytes.number(n = a)); 4])", pieces(0, 1)),
         &["byte 0 is a piece of an address"],
     );
     refused(
         "a: u8",
         "Shape",
-        "append([.Uninit; 8], [.Init(bytes.number(n = a)); 8])",
+        "append([.Uninit; 4], [.Init(bytes.number(n = a)); 8])",
         &["byte 0 is `.Uninit`"],
     );
 }
 
 /// A type with a tag in a field, in an element and under `Unaligned`.
+/// `Shape` is aligned to 4, so in a field after a `u8` it starts at byte 4.
 #[test]
 fn a_type_with_a_tag_is_read_where_it_stands() {
     accepted(
         "a: u8",
         "(first: u8, shape: Shape)",
         &format!(
-            "append([.Init(bytes.number(n = a))], append([.Uninit; 7], append({}, [.Uninit; 8])))",
+            "append([.Init(bytes.number(n = a))], append([.Uninit; 3], append({}, [.Uninit; 8])))",
             tag(0)
         ),
     );
@@ -649,37 +669,40 @@ fn a_type_with_a_tag_is_read_where_it_stands() {
             tag(2)
         ),
     );
+    // `Option(u64)` is a tag of one byte and the `u64` at 8, 16 bytes,
+    // whatever its alignment.
     accepted(
         "a: u8",
         "Unaligned(Option(u64))",
-        &format!("append({}, [.Init(bytes.number(n = a)); 8])", tag(1)),
+        "append([.Init(bytes.number(n = 1))], append([.Uninit; 7], [.Init(bytes.number(n = a)); 8]))",
     );
     refused(
         "a: u8",
         "(first: u8, shape: Shape)",
         &format!(
-            "append([.Init(bytes.number(n = a))], append([.Uninit; 7], append({}, [.Uninit; 8])))",
+            "append([.Init(bytes.number(n = a))], append([.Uninit; 3], append({}, [.Uninit; 8])))",
             tag(1)
         ),
-        &["byte 16 is `.Uninit`, in the field `shape.length`"],
+        &["byte 8 is `.Uninit`, in the field `shape.length`"],
     );
 }
 
 /// No bytes give a proof, and the bytes of a value of a type that keeps
 /// one anywhere do not fix the value: no bytes are a value of it, whatever
-/// constructor they choose (`lang.md` 3.5).
+/// constructor they choose (`lang.md` 3.5). `Checked` is one byte: `small`
+/// leaves `n` the values `0 ..= 9`, and `.Not` is 255, just below them.
 #[test]
 fn a_type_with_an_erased_field_is_made_from_no_bytes() {
     refused(
         "",
         "Checked",
-        &format!("append({}, [.Uninit; 8])", tag(1)),
+        "[.Init(bytes.number(n = 255))]",
         &["the field `small` is erased"],
     );
     refused(
-        "a: u8",
+        "",
         "Checked",
-        &format!("append({}, [.Init(bytes.number(n = a)); 8])", tag(0)),
+        "[.Init(bytes.number(n = 3))]",
         &["the field `small` is erased"],
     );
     refused(
@@ -696,10 +719,15 @@ fn a_type_with_an_erased_field_is_made_from_no_bytes() {
     );
 }
 
-// ---- the one-word shape -------------------------------------------------------
+// ---- the niche shape ----------------------------------------------------------
 
+/// `Link` and `Option(Ref(u8))` have the niche shape: the record of the
+/// constructor that holds the address, one word (`lang.md` 5). Any value of
+/// the word but the one taken is that constructor, and is read as an
+/// address. Bytes that are full and whose numbers are not known choose no
+/// constructor (`lang.md` 3.5).
 #[test]
-fn a_type_of_one_word_is_the_pieces_of_one_address() {
+fn a_type_of_the_niche_of_an_address_is_the_pieces_of_one_address() {
     held("at: Ref(u64)", "Link", &pieces(0, 1));
     held("at: Ref(u64)", "Option(Ref(u8))", &pieces(0, 1));
     refused(
@@ -712,19 +740,22 @@ fn a_type_of_one_word_is_the_pieces_of_one_address() {
         "a: u8",
         "Link",
         "[.Init(bytes.number(n = a)); 8]",
-        &["byte 0 is a number, and a number is no address"],
+        &["byte 0 is not known to be a number"],
     );
 }
 
+/// The niche of an address is `1 ..= 2^64 - 1`, so the one constructor
+/// that holds no address is the value just below it: eight zeros. Any other
+/// number is the address, and a number is no address.
 #[test]
-fn a_type_of_one_word_is_eight_zeros() {
+fn the_constructor_the_niche_of_an_address_takes_is_eight_zeros() {
     accepted("", "Link", "[.Init(bytes.number(n = 0)); 8]");
     accepted("", "Option(Ref(u8))", "[.Init(bytes.number(n = 0)); 8]");
     refused(
         "",
         "Link",
         "append([.Init(bytes.number(n = 0))], [.Init(bytes.number(n = 1)); 7])",
-        &["byte 1 is a number that is not zero"],
+        &["byte 0 is a number, and a number is no address, in the field `at`"],
     );
     refused(
         "",
@@ -737,6 +768,28 @@ fn a_type_of_one_word_is_eight_zeros() {
         "Link",
         "[.Init(bytes.number(n = 0)); 16]",
         &["the type has 8 bytes"],
+    );
+}
+
+/// The niche of `Shape` is its tag, `0 ..= 2`, so `Option(Shape)` is a
+/// `Shape` with `.None` at 255, just below 0 as the tag wraps. Any other
+/// value of the tag is `.Some`, and is read as the tag of a `Shape`
+/// (`lang.md` 5).
+#[test]
+fn the_constructor_the_niche_of_a_tag_takes_is_below_it() {
+    let none = "append([.Init(bytes.number(n = 255))], [.Uninit; 11])";
+    accepted("", "Option(Shape)", none);
+    accepted("", "(first: Option(Shape))", none);
+    accepted(
+        "",
+        "Option(Shape)",
+        &format!("append({}, [.Uninit; 8])", tag(0)),
+    );
+    refused(
+        "",
+        "Option(Shape)",
+        "append([.Init(bytes.number(n = 254))], [.Uninit; 11])",
+        &["the tag at byte 0 is 254", "the type has 3 constructors"],
     );
 }
 
@@ -1215,16 +1268,19 @@ fn a_hole_of_valid_in_the_content_of_a_cell_is_a_binder_in_front() {
 
 /// Where the value computes to a constructor, the tag is the bytes of its
 /// number and the fields are read by the layout of that constructor.
+/// `Shape` is a tag of one byte and the fields from byte 4, 12 bytes.
 #[test]
 fn the_bytes_of_a_constructor_are_read_at_another_type() {
     accepted(
         "",
-        "(tag: u64, width: u32, height: u32)",
+        "(tag: u8, width: u32, height: u32)",
         "bytes.to_bytes(Shape.Box(width = 1, height = 2))",
     );
+    // The number of `Line` is 1, which is `Error` of a `Result`, and its
+    // `u8` is at byte 4 in both.
     accepted(
         "n: u8",
-        "(tag: u64, length: u8)",
+        "Result(Array(u32, 2), u8)",
         "bytes.to_bytes(Shape.Line(length = n))",
     );
     accepted(
@@ -1235,22 +1291,22 @@ fn the_bytes_of_a_constructor_are_read_at_another_type() {
     // Every byte past the tag of a constructor with no field is `.Uninit`.
     refused(
         "",
-        "(tag: u64, rest: u64)",
+        "(tag: u8, rest: u32, more: u32)",
         "bytes.to_bytes(Shape.Dot)",
-        &["byte 8 is `.Uninit`, in the field `rest`"],
+        &["byte 4 is `.Uninit`, in the field `rest`"],
     );
     refused(
         "n: u8",
-        "(tag: u64, width: u32, height: u32)",
+        "(tag: u8, width: u32, height: u32)",
         "bytes.to_bytes(Shape.Line(length = n))",
-        &["byte 9 is `.Uninit`, in the field `width`"],
+        &["byte 5 is `.Uninit`, in the field `width`"],
     );
     // The number of `Line` is 1, which is `Some` of an `Option`.
     refused(
         "n: u8",
-        "Option(u64)",
+        "Option(Array(u32, 2))",
         "bytes.to_bytes(Shape.Line(length = n))",
-        &["byte 9 is `.Uninit`, in the field `value`"],
+        &["byte 5 is `.Uninit`, in the field `value"],
     );
 }
 
@@ -1261,13 +1317,13 @@ fn the_bytes_of_a_value_that_is_no_constructor_are_not_read() {
     held("item: Shape", "Shape", "bytes.to_bytes(item)");
     refused(
         "item: Shape",
-        "(tag: u64, rest: u64)",
+        "(tag: u32, width: u32, height: u32)",
         "bytes.to_bytes(item)",
         &["`item` computes to no constructor"],
     );
     refused(
         "item: Shape",
-        "Array(Byte, 16)",
+        "Array(Byte, 12)",
         "bytes.to_bytes(item)",
         &["`item` computes to no constructor"],
     );
@@ -1306,9 +1362,11 @@ fn an_erased_field_of_a_value_has_no_bytes() {
         "Array(u16, 4)",
         "bytes.to_bytes(item)",
     );
+    // `Checked` is the byte of `n` alone: `.Sure` is the constructor its
+    // niche holds.
     accepted(
         "n: u8, small: Lt(nat(n), 10)",
-        "(tag: u64, n: u8)",
+        "u8",
         "bytes.to_bytes(Checked.Sure(n, small = small))",
     );
 }

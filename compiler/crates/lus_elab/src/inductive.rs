@@ -379,6 +379,7 @@ fn type_body(
 
     let is_pub = item.is_some_and(|item| item_is_pub(ctx, item));
     let ctors = add_constructors(ctx, type_con, &made, (kept, is_pub))?;
+    tagged(ctx, item, type_con, kept)?;
     let body = value_of(ctx, type_con, all, binders, origin)?;
     // The self name is a global, and the class of a field that names it is
     // read through its body, so the body is set before the roles of the
@@ -419,6 +420,53 @@ fn type_body(
     }
     let (term, value) = applied_to_scope(ctx, type_con, held, sort, captured, origin)?;
     Ok(Former::Done(term, value))
+}
+
+/// Gives the former the width of its tag that `#[tagged(W)]` before its
+/// definition fixes (`lang.md` 2.2, 5), once its constructors are in. The
+/// names phase read the rest of the attribute; whether two constructors
+/// have result types that unify needs them elaborated, so it is read here,
+/// with the parameters as variables: an equation left open counts as "may
+/// unify" (`lang.md` 3.3). A `type` that needs no tag is LUS1015.
+fn tagged(ctx: &mut Ctx, item: Option<ItemRef>, type_con: TypeConId, kept: usize) -> Elab<()> {
+    let Some(item) = item else {
+        return Ok(());
+    };
+    let session = ctx.session();
+    let (Some(entry), Some(module), Some(ast)) = (
+        session.items(item.module).get(item.index as usize),
+        session.module(item.module),
+        ctx.ast(),
+    ) else {
+        return Ok(());
+    };
+    let (asked, misfits) =
+        crate::items::read_attributes(session, ast, module.file, entry.definition);
+    let Some((width, span)) = asked.tagged.filter(|_| misfits.is_empty()) else {
+        return Ok(());
+    };
+    let depth = Lvl(u32::try_from(kept).unwrap_or(u32::MAX));
+    let params: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+    let lookup = |_: Lvl| None;
+    let seen = lus_core::class::Locals::Lookup(depth, &lookup);
+    if !lus_core::class::needs_tag(ctx.cx(), seen, type_con, &params)? {
+        let place = "a `type` no two of whose constructors have result types that unify";
+        return Err(ElabError::Plain(Box::new(
+            Diagnostic::new(
+                codes::ATTRIBUTE_DOES_NOT_FIT,
+                ctx.loc_of_span(span),
+                format!(
+                    "`tagged` stands only before the definition of a `type` that needs a tag, and this is {place}, which needs none"
+                ),
+            )
+            .with_data("attribute", Data::str("tagged"))
+            .with_data("why", Data::str(format!("it stands before {place}"))),
+        )));
+    }
+    ctx.cx_mut()
+        .signature_mut()
+        .set_type_con_tagged(type_con, width)?;
+    Ok(())
 }
 
 /// LUS2037: a field of a constructor has the name of a parameter of its
@@ -733,6 +781,7 @@ fn declare(
         level,
         class,
         ctors: Vec::new(),
+        tagged: None,
     })
 }
 

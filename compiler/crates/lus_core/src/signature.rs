@@ -46,6 +46,30 @@ pub struct GlobalDecl {
     pub kind: GlobalKind,
 }
 
+/// Whether the calls of a function are inlined, as the attributes of its
+/// definition ask (`lang.md` 2.2).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Inlining {
+    /// The optimizer decides.
+    #[default]
+    Default,
+    /// `inline`: every call is inlined.
+    Always,
+    /// `noinline`: no call is.
+    Never,
+}
+
+/// How the code of a global is compiled, as the attributes of its
+/// definition ask (`lang.md` 2.2). Nothing the checker reads: a program with
+/// its attributes taken out is the same program.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Compile {
+    /// Whether its calls are inlined.
+    pub inline: Inlining,
+    /// `cold`: it is called rarely.
+    pub cold: bool,
+}
+
 /// A cell of static memory (`lang.md` 2.2): what the definition that made it
 /// gave `memory.static`. The cell itself is a declared value of type
 /// `Ref(T)`, a name with no body, since its address is a new one that only
@@ -85,6 +109,10 @@ pub struct TypeConDecl {
     pub class: Option<Class>,
     /// Its constructors, in declaration order. `add_ctor` fills this.
     pub ctors: Vec<CtorId>,
+    /// The width in bytes of its tag when its definition says
+    /// `#[tagged(W)]`: it then has the tag shape at that width, never the
+    /// niche shape (`lang.md` 2.2, 5).
+    pub tagged: Option<u32>,
 }
 
 /// One constructor of one type former.
@@ -455,7 +483,7 @@ struct Watch {
 /// # Invariants
 ///
 /// `ghosts`, `modules`, `checker_runs`, `variadic`, `c_symbols`, `objective`,
-/// `statics`, `devices` and `actions` are keyed by global, and every key is
+/// `statics`, `devices`, `actions` and `compiles` are keyed by global, and every key is
 /// below the length of `globals`: a rewind drops the keys of a global it drops.
 /// `undo` holds, oldest first, the entries below `watch` as they were before each
 /// change, so a rewind puts back what a change took.
@@ -508,6 +536,9 @@ pub struct Signature {
     /// The actions: a call of one is no term, so evaluation never unfolds
     /// it (rule 6 of `lang.md` 1.3).
     actions: Vec<bool>,
+    /// How each global is compiled, one for each global. Typing reads none
+    /// of it (`lang.md` 2.2).
+    compiles: Vec<Compile>,
     /// The cells of static memory, each with what its definition gave
     /// (`lang.md` 2.2).
     statics: BTreeMap<GlobalId, StaticCell>,
@@ -551,8 +582,9 @@ impl Signature {
     ///
     /// # Cost
     ///
-    /// Four pushes, one for the declaration and one for each cache cell: constant
-    /// time, amortised. It does not empty the class formulas.
+    /// Five pushes, one for the declaration, one for how it is compiled and
+    /// one for each cache cell: constant time, amortised. It does not empty
+    /// the class formulas.
     ///
     /// # Called by
     ///
@@ -560,6 +592,7 @@ impl Signature {
     pub fn add_global(&mut self, decl: GlobalDecl) -> GlobalId {
         let id = GlobalId::new(count(self.globals.len()));
         self.globals.push(decl);
+        self.compiles.push(Compile::default());
         self.code_binders.push(OnceLock::new());
         self.erased_binders.push(OnceLock::new());
         self.heights.push(OnceLock::new());
@@ -999,6 +1032,41 @@ impl Signature {
         }
     }
 
+    /// Says how a global is compiled, from the attributes of its definition
+    /// (`lang.md` 2.2). The attributes are fixed by the source, so setting
+    /// them again gives the same value and a rewind need not put back an
+    /// older one; a rewind to before the declaration takes it back with the
+    /// global.
+    ///
+    /// # Cost
+    ///
+    /// One write: constant time.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::item_statement`.
+    pub fn set_compile(&mut self, id: GlobalId, compile: Compile) -> Result<(), CoreError> {
+        let slot = self
+            .compiles
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        *slot = compile;
+        Ok(())
+    }
+
+    /// How a global is compiled. A global no attribute was written on, and
+    /// an id the signature does not hold, gives the default.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one index.
+    pub fn compile(&self, id: GlobalId) -> Compile {
+        self.compiles
+            .get(id.index() as usize)
+            .copied()
+            .unwrap_or_default()
+    }
+
     /// Says whether a declared type of the library is objective, where its
     /// class alone does not say it (`lang.md` 3.8).
     pub fn set_objective(&mut self, id: GlobalId, objective: bool) {
@@ -1156,6 +1224,30 @@ impl Signature {
         decl.params = params;
         decl.indices = indices;
         self.forget_class_formulas();
+        Ok(())
+    }
+
+    /// Gives a type former the width in bytes of its tag that `#[tagged(W)]`
+    /// fixes (`lang.md` 2.2, 5). The elaborator does this once its
+    /// constructors are in, before anything reads its layout.
+    ///
+    /// # Cost
+    ///
+    /// One lookup, and a clone of the declaration when it is older than the
+    /// last mark.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::inductive::type_body`.
+    pub fn set_type_con_tagged(&mut self, id: TypeConId, width: u32) -> Result<(), CoreError> {
+        let decl = self
+            .type_cons
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.type_cons {
+            self.undo.push(Undo::TypeCon(id, decl.clone()));
+        }
+        decl.tagged = Some(width);
         Ok(())
     }
 
@@ -1492,6 +1584,7 @@ impl Signature {
         self.c_symbols
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.actions.truncate(mark.globals);
+        self.compiles.truncate(mark.globals);
         self.objective
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.statics
@@ -1556,6 +1649,7 @@ impl Signature {
             && equations_extend(&mine.equations, &theirs.equations);
         builtins
             && self.globals.get(..globals) == Some(earlier.globals.as_slice())
+            && self.compiles.get(..globals) == Some(earlier.compiles.as_slice())
             && self.type_cons.get(..earlier.type_cons.len()) == Some(earlier.type_cons.as_slice())
             && self.ctors.get(..earlier.ctors.len()) == Some(earlier.ctors.as_slice())
             && (0..globals).all(|at| {
@@ -1637,6 +1731,7 @@ mod tests {
             level: LevelId::new(0),
             class: None,
             ctors: Vec::new(),
+            tagged: None,
         })
     }
 

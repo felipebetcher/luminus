@@ -1,0 +1,20 @@
+// `Option(B)` is the eight bytes of `n`, `.None` a value the proof `ok` rules
+// out (lang.md 5). Writing such a value in `n` is a write of the field, which
+// cuts the cell; the mend asks `ok` again, which fails, so the cell never
+// comes back with `.Some` and the bytes of `.None` (lang.md 2.10).
+
+(Ref, Access) = std.memory;
+memory = std.memory;
+
+B = type { B(n: u64, ok: Lt(nat(n), 10)) };
+
+laid = function () -> Eq(memory.size(Option(B)), 8) { .Refl };
+
+spoil = function (at: Ref(Option(B)), old: 0 Option(B), access: Access(at, old)) -> (access: Access(at, _)) {
+    match at {
+        .Some {   //~ ERROR LUS3001
+            mut at.value.n = 18446744073709551615;
+        }
+        .None { }
+    }
+};

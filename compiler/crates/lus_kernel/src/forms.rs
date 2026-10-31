@@ -2787,10 +2787,13 @@ pub(crate) fn check_place<S: Terms>(
 
 /// True when the shell of a cut of a cell of `ty` holds the bytes a `match`
 /// on its address reads (`lang.md` 2.10): the layout of `ty` under the
-/// locals of `cx` is known, and is a tag word at offset 0 apart from every
-/// field, or has no tag and the `match` reads nothing. The one word of a
-/// type of that shape is the address a field holds, which the cut gave
-/// out, so its shell holds no byte of it.
+/// locals of `cx` is known, and is the tag shape, whose tag is bytes of its
+/// own at offset 0 that no field covers, or keeps no tag, so the `match`
+/// reads nothing: a record, the one constructor that is built or a type
+/// that needs no tag. A type of the niche shape keeps its tag in a field of
+/// `held`, which the cut gave out, so its shell holds no byte of it; a
+/// layout not known may be that one. A type whose definition says
+/// `#[tagged(W)]` has the tag shape (section 5), so its shell keeps the tag.
 ///
 /// # Cost
 ///
@@ -2812,7 +2815,7 @@ fn shell_keeps_tag<S: Terms>(
     use crate::size::Laid;
     Ok(matches!(
         crate::size::laid(kernel, cx, ty)?,
-        Some(Laid::Tagged(..) | Laid::Record(..) | Laid::Untagged(..))
+        Some(Laid::Tagged { .. } | Laid::Record(..) | Laid::Untagged(..))
     ))
 }
 
@@ -2861,4 +2864,101 @@ pub fn splits<S: Terms>(
     known: &[Value],
 ) -> Result<bool, Refusal> {
     Walk::new(Judgment::Splits(known)).read(kernel, cx, ty)
+}
+
+#[cfg(test)]
+mod shells {
+    use super::*;
+
+    use lus_core::check::CheckInfo;
+    use lus_core::library::Found;
+    use lus_core::signature::TypeConDecl;
+    use lus_core::term::Unfold;
+    use lus_core::testing::Builder;
+
+    /// The builder with `u64` and `extern Ref: function (T: Type) -> * Type`,
+    /// and `Ref(u64)`.
+    fn machine() -> (Builder, TermId) {
+        let mut b = Builder::new();
+        let u64 = b.integers();
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let many = b.sort_of(SortClass::Many);
+        let ty = b.pi(&[t], many);
+        let reference = b.declare_global("Ref", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        b.signature
+            .builtins_mut()
+            .set(Known::MemoryRef, Found::Global(reference));
+        let word = b.global(u64);
+        let head = b.global(reference);
+        let at = b.app(head, &[word]);
+        (b, at)
+    }
+
+    /// `Slot = type { Empty, Full(at: Ref(u64)) }`, with the tag width its
+    /// definition fixes, if any.
+    fn slot(b: &mut Builder, at: TermId, tagged: Option<u32>) -> TermId {
+        let name = b.name("Slot");
+        let empty = b.telescope(&[]);
+        let level = b.level();
+        let slot = b.signature.add_type_con(TypeConDecl {
+            name,
+            params: empty,
+            indices: empty,
+            level,
+            class: Some(Class::Many),
+            ctors: Vec::new(),
+            tagged,
+        });
+        let _ = b.declare_ctor(slot, "Empty", &[], &[]);
+        let field = b.written(Written::None, "at", at);
+        let _ = b.declare_ctor(slot, "Full", &[field], &[]);
+        b.type_con(slot)
+    }
+
+    /// Whether the shell of a cut of a cell of the closed type `ty` keeps
+    /// the tag a `match` on its address reads.
+    fn keeps(b: &Builder, ty: TermId) -> bool {
+        let info = CheckInfo::default();
+        let mut kernel = Kernel::new(&b.store, &b.signature, &info);
+        let answer = eval(&mut kernel, &Env::new(), ty)
+            .and_then(|ty| shell_keeps_tag(&mut kernel, &Context::new(), &ty));
+        answer.unwrap_or_else(|refusal| panic!("refused with {refusal:?}"))
+    }
+
+    #[test]
+    fn the_shell_keeps_the_tag_of_the_tag_shape_and_not_of_the_niche_shape() {
+        // `lang.md` 2.10: `Slot` is of the niche shape, its tag the address
+        // of `.Full`, a field the cut gave out; under `#[tagged(W)]` it is of
+        // the tag shape, whose tag no field covers.
+        let (mut b, at) = machine();
+        let niche = slot(&mut b, at, None);
+        assert!(!keeps(&b, niche));
+        for width in [1, 2, 4, 8] {
+            let tagged = slot(&mut b, at, Some(width));
+            assert!(keeps(&b, tagged), "{width}");
+        }
+        // A record keeps no tag, and the `match` reads nothing.
+        let record = b.declare_type_of("Holder", &[], &[], Some(Class::Many));
+        let field = b.written(Written::None, "at", at);
+        let _ = b.declare_ctor(record, "Holder", &[field], &[]);
+        let record = b.type_con(record);
+        assert!(keeps(&b, record));
+        // A layout not known may be the niche shape.
+        let many = b.sort_of(SortClass::Many);
+        let opaque = b.declare_global(
+            "Opaque",
+            many,
+            None,
+            Unfold::Transparent,
+            GlobalKind::Extern,
+        );
+        let opaque = b.global(opaque);
+        let unknown = b.declare_type_of("Unknown", &[], &[], Some(Class::Many));
+        let _ = b.declare_ctor(unknown, "Empty", &[], &[]);
+        let field = b.written(Written::None, "inner", opaque);
+        let _ = b.declare_ctor(unknown, "Full", &[field], &[]);
+        let unknown = b.type_con(unknown);
+        assert!(!keeps(&b, unknown));
+    }
 }

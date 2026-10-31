@@ -1,0 +1,9 @@
+// The result types of `.Some` and `.None` never unify: `Pick(.Yes)` is not
+// `Pick(.No)`, so `Pick` needs no tag and `tagged` does not fit before it
+// (lang.md 2.2, 3.3).
+
+#[tagged(u8)]   //~ ERROR LUS1015
+Pick = type (b: Bool) {
+    Some(value: u64): Self(.Yes),
+    None: Self(.No),
+};

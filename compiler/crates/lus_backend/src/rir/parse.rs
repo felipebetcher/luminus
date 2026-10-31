@@ -11,8 +11,9 @@
 //! item     ::= variant | layout | symbol | declared | string | data | function
 //!            | export | main
 //!
-//! variant  ::= "variant" [ "niche" | "untagged" ] NAME "{" (ctor ";")* "}"
-//!                                                     two constructors or more
+//! variant  ::= "variant" [ "niche" | "untagged" | "tagged" "(" width ")" ]
+//!              NAME "{" (ctor ";")* "}"            two constructors or more
+//! width    ::= "i8" | "i16" | "i32" | "i64"         the integer of the tag
 //! ctor     ::= NAME [ "(" [ lay {"," lay} ] ")" ]   a field that is a struct,
 //!                                                     an array or at
 //!                                                     alignment 1 is held so
@@ -101,7 +102,8 @@
 //!
 //! function ::= head block+ "}"
 //! head     ::= "function" NAME "(" [ param {"," param} ] ")"
-//!              "->" "(" [ result {"," result} ] ")" [ "total" ] [ "cycle" NUM ] "{"
+//!              "->" "(" [ result {"," result} ] ")" [ "total" ]
+//!              [ "inline" | "noinline" ] [ "cold" ] [ "cycle" NUM ] "{"
 //! param    ::= VALUE ":" ty fact*
 //! result   ::= ty [ "nonnull" ]                     `nonnull` on the one result
 //! fact     ::= "noalias" | "readonly" | "nonnull" | "deref" NUM
@@ -205,7 +207,10 @@
 //!   holds one `ptr` and the other nothing: the shape decides the layout, and
 //!   the word says it where a reader sees it;
 //! - `untagged` is written on a variant with no tag, which is a layout of
-//!   memory alone: no shape tells it, so the word is what makes it one.
+//!   memory alone: no shape tells it, so the word is what makes it one;
+//! - `tagged(width)` is written on a variant whose tag has the width its
+//!   type fixes, which has the tag shape at that width and is no niche
+//!   (`lang.md` 2.2, 5).
 //!
 //! A name may be used before it is defined, so a function may call one written
 //! later. A `LayoutId` names a struct and nothing else: a `lay` that is a type
@@ -234,8 +239,8 @@ use std::collections::BTreeMap;
 use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
     Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, Declared, DeclaredId,
-    End, Export, FloatCompare, FloatTest, FuncId, Function, FunctionFacts, Inst, IntOp, Lay,
-    LayoutId, LeavesError, Op, Order, ParamFacts, Program, Rmw, SignOp, StringId, StructDef,
+    End, Export, FloatCompare, FloatTest, FuncId, Function, FunctionFacts, Inlining, Inst, IntOp,
+    Lay, LayoutId, LeavesError, Op, Order, ParamFacts, Program, Rmw, SignOp, StringId, StructDef,
     Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantDef, VariantId, WideOp,
 };
 
@@ -333,8 +338,8 @@ struct Token {
 
 /// The punctuation of the grammar. The longer ones come first, so that
 /// `->` is not read as `-` and `...` not as `.`.
-const PUNCTS: [&str; 14] = [
-    "...", "->", "=>", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", ".",
+const PUNCTS: [&str; 15] = [
+    "...", "..=", "->", "=>", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", ".",
 ];
 
 /// How deep one array may be written inside another: the one limit of
@@ -726,6 +731,13 @@ enum RawTy {
     Named(String),
     /// What it holds, at alignment 1.
     Unaligned(Box<RawTy>),
+    /// An unsigned integer that holds only `lo ..= hi`, as a field of a
+    /// struct or of a constructor holds it.
+    Bounded {
+        of: Ty,
+        lo: u64,
+        hi: u64,
+    },
     /// An array: what it holds under every bracket, and the count of each
     /// bracket from the outside in.
     Array {
@@ -771,6 +783,8 @@ struct RawVariant {
     niche: Option<Pos>,
     /// `untagged` is written.
     untagged: bool,
+    /// The bytes of the tag `tagged(width)` writes, when it is written.
+    tagged: Option<u32>,
     ctors: Vec<RawCtor>,
 }
 
@@ -842,6 +856,8 @@ struct RawFunction {
     /// A result said to be `nonnull`.
     nonnull_result: bool,
     total: bool,
+    inline: Inlining,
+    cold: bool,
     cycle: Option<u32>,
     blocks: Vec<RawBlock>,
 }
@@ -1227,7 +1243,7 @@ fn push_item<T>(into: &mut Vec<T>, item: Result<T, TextError>) -> Result<(), Tex
 }
 
 /// `variant niche NAME { ctor; ctor; }`, where `niche` may be left out or be
-/// `untagged`.
+/// `untagged` or `tagged(width)`.
 fn read_variant(line: &mut Line) -> Result<RawVariant, TextError> {
     // `niche` and `untagged` are the word only when a name follows: a
     // variant may be called so itself.
@@ -1249,6 +1265,31 @@ fn read_variant(line: &mut Line) -> Result<RawVariant, TextError> {
     if untagged {
         line.at += 1;
     }
+    // `tagged` is the word only when `(` follows: a variant may be called
+    // so itself.
+    let tagged = match (line.peek(), line.peek_next()) {
+        (Some(Tok::Word(word)), Some(Tok::Punct("(")))
+            if niche.is_none() && !untagged && word == "tagged" =>
+        {
+            line.at += 1;
+            line.punct("(")?;
+            let width = match line.word()?.as_str() {
+                "i8" => 1,
+                "i16" => 2,
+                "i32" => 4,
+                "i64" => 8,
+                _ => {
+                    return Err(error(
+                        pos,
+                        "the tag of a variant is `i8`, `i16`, `i32` or `i64`",
+                    ));
+                }
+            };
+            line.punct(")")?;
+            Some(width)
+        }
+        _ => None,
+    };
     let name = line.named()?;
     line.punct("{")?;
     let mut ctors = Vec::new();
@@ -1266,6 +1307,7 @@ fn read_variant(line: &mut Line) -> Result<RawVariant, TextError> {
         name,
         niche,
         untagged,
+        tagged,
         ctors,
     })
 }
@@ -1599,6 +1641,15 @@ fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
         "int" => RawTy::Int,
         _ => RawTy::Named(word),
     };
+    let ty = match ty {
+        RawTy::Scalar(of) if line.eat_word("in") => {
+            let lo = line.u64()?;
+            line.punct("..=")?;
+            let hi = line.u64()?;
+            RawTy::Bounded { of, lo, hi }
+        }
+        other => other,
+    };
     // The innermost bracket closes first, so the type is built from the
     // inside out.
     let mut ty = ty;
@@ -1631,6 +1682,14 @@ fn read_head(line: &mut Line) -> Result<RawFunction, TextError> {
         Ok(ty)
     })?;
     let total = line.eat_word("total");
+    let inline = if line.eat_word("inline") {
+        Inlining::Always
+    } else if line.eat_word("noinline") {
+        Inlining::Never
+    } else {
+        Inlining::Default
+    };
+    let cold = line.eat_word("cold");
     let cycle = match line.eat_word("cycle") {
         true => Some(line.u32()?),
         false => None,
@@ -1643,6 +1702,8 @@ fn read_head(line: &mut Line) -> Result<RawFunction, TextError> {
         results,
         nonnull_result,
         total,
+        inline,
+        cold,
         cycle,
         blocks: Vec::new(),
     })
@@ -2514,6 +2575,13 @@ fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
             None
         }
         RawTy::Scalar(ty) => Some(*ty),
+        RawTy::Bounded { .. } => {
+            errors.at(
+                at.pos,
+                "a bound is on a place in memory, and no value has it in its type",
+            );
+            None
+        }
         RawTy::Int => {
             errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
             None
@@ -2565,6 +2633,11 @@ fn resolve_lay(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Lay> 
             Some(Lay::unaligned(resolve_lay(&inner, names, errors)?))
         }
         RawTy::Scalar(ty) => Some(Lay::Leaf(*ty)),
+        RawTy::Bounded { of, lo, hi } => Some(Lay::Bounded {
+            of: *of,
+            lo: u128::from(*lo),
+            hi: u128::from(*hi),
+        }),
         RawTy::Int => {
             errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
             None
@@ -2624,6 +2697,13 @@ fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CTy
             None
         }
         RawTy::Scalar(ty) => Some(CType::Leaf(*ty)),
+        RawTy::Bounded { .. } => {
+            errors.at(
+                at.pos,
+                "a bound is on a place in memory, and C passes no bound",
+            );
+            None
+        }
         RawTy::Int => Some(CType::Int),
         RawTy::ConstPtr => Some(CType::ConstPtr),
         RawTy::Signed(ty) => Some(CType::Signed(*ty)),
@@ -2673,6 +2753,7 @@ fn resolve_variants(raw: &RawProgram, names: &Names, program: &mut Program, erro
             name: item.name.name.clone(),
             ctors,
             untagged: item.untagged,
+            tagged: item.tagged,
         };
         // A constructor whose field did not resolve has been reported, and
         // the shape is not worth a second word then.
@@ -2997,6 +3078,8 @@ fn resolve_signatures(raw: &RawProgram, names: &Names, program: &mut Program, er
                 total: item.total,
                 params,
                 nonnull_result: item.nonnull_result,
+                inline: item.inline,
+                cold: item.cold,
             },
         });
     }
@@ -3845,6 +3928,20 @@ mod tests {
         assert_eq!((line, column), (1, 9));
         assert!(message.contains("type of the text form"), "{message}");
         assert!(parse_program("layout i64 = struct { ptr }\n").is_err());
+    }
+
+    #[test]
+    fn a_tag_of_a_fixed_width_is_read_and_written_and_makes_no_niche() {
+        let text = "variant tagged(i16) Slot { Empty; Full(ptr); }\n";
+        let program = parse_program(text).expect("the variant reads");
+        let def = program.variants.first().expect("one variant");
+        assert_eq!(def.tagged, Some(2));
+        assert_eq!(def.niche(), None);
+        assert_eq!(crate::rir::print::print_program(&program), text);
+        let (_, _, message) = one_error("variant tagged(i7) Slot { Empty; Full(ptr); }\n");
+        assert!(message.contains("`i8`, `i16`, `i32` or `i64`"), "{message}");
+        // A variant may be called `tagged`.
+        assert!(parse_program("variant tagged { a; b; }\n").is_ok());
     }
 
     #[test]

@@ -20,6 +20,7 @@ const IN_A_PARAMETER: &str = "in parameter `p` of `D`, which `D` does not use po
 const NOT_A_TYPE: &str = "in an argument of `f`, which is not a `Type`";
 const IN_A_PARAMETER_OF_SELF: &str = "in a parameter of `D`, which is being defined";
 const STUCK: &str = "under a term that is stuck, so the checker cannot see where it stands";
+const AGAIN: &str = "under a `match` that is stuck and that one of its own branches reaches again";
 
 // ---- helpers ----------------------------------------------------------------
 
@@ -487,8 +488,8 @@ fn rule_7_self_under_a_stuck_call_fails() {
 #[test]
 fn rule_7_self_in_a_branch_of_a_stuck_match_fails() {
     // The type of the field is a `match` on a parameter, which never reduces.
-    // One branch puts the type to the left of an arrow, so the occurrence is
-    // found although nothing of it stands in the head.
+    // Each branch is read by the same rules (`lang.md` 2.4), and one puts the
+    // type to the left of an arrow.
     let mut b = Builder::new();
     let (nat_id, nat_ty, zero, succ) = nat(&mut b);
     let n = b.erased("n", nat_ty);
@@ -514,7 +515,7 @@ fn rule_7_self_in_a_branch_of_a_stuck_match_fails() {
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
     let error = only(&errors);
-    assert_eq!(rule(error), STUCK);
+    assert_eq!(rule(error), LEFT_OF_ARROW);
     assert_eq!(datum(error, "occurrence"), Some(&Datum::TypeCon(id)));
 }
 
@@ -856,7 +857,7 @@ fn a_bad_occurrence_that_needs_a_second_unfolding_is_found() {
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
     let error = only(&errors);
-    assert_eq!(rule(error), STUCK);
+    assert_eq!(rule(error), AGAIN);
     assert_eq!(datum(error, "occurrence"), Some(&Datum::TypeCon(id)));
 }
 

@@ -2153,10 +2153,28 @@ fn through_shell(
             let laid =
                 lus_core::layout::laid(ctx.cx(), lus_core::class::Locals::Types(&types), cell)?;
             let why = match laid {
-                Some(_) => format!(
-                    "`{shown}` is one word, and its tag is the address a field holds, which \
-                     the cut gave out"
-                ),
+                // The tag shape keeps the tag in bytes of its own, so the
+                // hint names the width that holds the constructors
+                // (`lang.md` 2.2, 5).
+                Some(lus_core::layout::Laid::Niche(records, ..)) => {
+                    let former = match ctx.force(cell)? {
+                        Value::TypeCon(id, _) => {
+                            ctx.cx().signature().type_con(id).map(|decl| decl.name)
+                        }
+                        _ => None,
+                    };
+                    let former = former.map_or_else(|| shown.clone(), |name| ctx.text_of(name));
+                    let width = match lus_core::layout::smallest_tag(records.len()) {
+                        1 => "u8",
+                        2 => "u16",
+                        4 => "u32",
+                        _ => "u64",
+                    };
+                    format!(
+                        "`{shown}` keeps its tag in a field; add `#[tagged({width})]` to `{former}`"
+                    )
+                }
+                Some(_) => format!("the layout of `{shown}` keeps no tag the shell holds"),
                 None => format!(
                     "the layout of `{shown}` is not known here, and may keep the tag in the \
                      address a field holds"

@@ -6,7 +6,7 @@
 //! and which constructor of one word holds the address.
 
 use lus_backend::layout::{Layouts, VariantLayout};
-use lus_backend::rir::{Lay, Program, Ty, VariantDef, VariantId};
+use lus_backend::rir::{CtorDef, Lay, Program, Ty, VariantDef, VariantId};
 use lus_core::check::CheckInfo;
 use lus_core::ids::TermId;
 use lus_core::nat::BigUint;
@@ -50,7 +50,7 @@ pub(crate) fn agree(laid: &Laid, lay: &Lay, program: &Program, layouts: &Layouts
     if !same_numbers(laid, numbers.size, numbers.align) {
         return false;
     }
-    let Some(theirs) = layouts.leaf_offsets(program, lay, MOST) else {
+    let Some(theirs) = layouts.leaf_places(program, lay, MOST) else {
         return false;
     };
     let mut ours = Vec::new();
@@ -65,8 +65,8 @@ fn same_numbers(laid: &Laid, size: u64, align: u64) -> bool {
 }
 
 /// The leaves of a layout from `base` on, each with its offset: a scalar is
-/// one, a type of several constructors is one, and what takes no byte has
-/// none. No more than [`MOST`] are listed.
+/// one, and so is a bounded one and a type of several constructors, and what
+/// takes no byte has none. No more than [`MOST`] are listed.
 fn leaves<'a>(laid: &'a Laid, base: &BigUint, out: &mut Vec<(BigUint, &'a Laid)>) {
     if out.len() >= MOST || laid.numbers().size == BigUint::ZERO {
         return;
@@ -88,30 +88,50 @@ fn leaves<'a>(laid: &'a Laid, base: &BigUint, out: &mut Vec<(BigUint, &'a Laid)>
                 leaves(field, &(base + offset), out);
             }
         }
-        Laid::Scalar(..) | Laid::Tagged(..) | Laid::Untagged(..) | Laid::OneWord { .. } => {
+        Laid::Scalar(..)
+        | Laid::Bounded { .. }
+        | Laid::Tagged { .. }
+        | Laid::Untagged(..)
+        | Laid::Niche { .. } => {
             out.push((base.clone(), laid));
         }
     }
 }
 
 /// Whether the leaves of the kernel and of the backend sit at the same
-/// offsets with the same sizes, a type of several constructors laid out
-/// alike on both sides.
+/// offsets with the same sizes, an integer bounded alike on both sides, and
+/// a type of several constructors laid out alike on both sides.
 fn same_leaves(
     ours: &[(BigUint, &Laid)],
-    theirs: &[(u64, Ty)],
+    theirs: &[(u64, &Lay)],
     program: &Program,
     layouts: &Layouts,
 ) -> bool {
+    let scalar = |laid: &Laid, ty: Ty| {
+        !matches!(ty, Ty::Variant(_))
+            && layouts
+                .of_ty(ty)
+                .is_some_and(|numbers| same_numbers(laid, numbers.size, numbers.align))
+    };
     ours.len() == theirs.len()
-        && ours.iter().zip(theirs).all(|((offset, laid), (at, ty))| {
+        && ours.iter().zip(theirs).all(|((offset, laid), (at, lay))| {
             *offset == BigUint::from(*at)
-                && match (laid, ty) {
-                    (Laid::Scalar(..), Ty::Variant(_)) => false,
-                    (Laid::Scalar(..), scalar) => layouts
-                        .of_ty(*scalar)
-                        .is_some_and(|numbers| same_numbers(laid, numbers.size, numbers.align)),
-                    (_, Ty::Variant(id)) => variant(laid, *id, program, layouts),
+                && match (laid, lay) {
+                    (Laid::Scalar(..), Lay::Leaf(ty)) => scalar(laid, *ty),
+                    (
+                        Laid::Bounded {
+                            scalar: inner,
+                            lo: low,
+                            hi: high,
+                        },
+                        Lay::Bounded { of, lo, hi },
+                    ) => {
+                        *low == BigUint::from(*lo)
+                            && *high == BigUint::from(*hi)
+                            && scalar(inner, *of)
+                    }
+                    (Laid::Scalar(..) | Laid::Bounded { .. }, _) => false,
+                    (_, Lay::Leaf(Ty::Variant(id))) => variant(laid, *id, program, layouts),
                     _ => false,
                 }
         })
@@ -127,14 +147,32 @@ fn variant(laid: &Laid, id: VariantId, program: &Program, layouts: &Layouts) -> 
         return false;
     }
     match laid {
-        Laid::OneWord { full, .. } => {
-            found.niche.and_then(|niche| usize::try_from(niche).ok()) == Some(*full)
+        // The niche shape: the constructor held, where its niche is and the
+        // values taken, and every record at offset 0.
+        Laid::Niche {
+            ctors,
+            held,
+            at,
+            width,
+            low,
+            ..
+        } => {
+            found.held.is_some_and(|found_held| {
+                usize::try_from(found_held.ctor).ok() == Some(*held)
+                    && BigUint::from(found_held.niche.at) == *at
+                    && found_held.niche.width == u64::from(*width)
+                    && BigUint::from(found_held.niche.lo) == *low
+            }) && found.payload_offset == 0
+                && same_records(ctors, found, def, program, layouts)
         }
-        Laid::Tagged(records, start, _) => {
-            found.niche.is_none()
+        Laid::Tagged {
+            ctors, tag, start, ..
+        } => {
+            found.held.is_none()
                 && !found.untagged
+                && found.tag_size == u64::from(*tag)
                 && *start == BigUint::from(found.payload_offset)
-                && same_records(records, found, def, program, layouts)
+                && same_records(ctors, found, def, program, layouts)
         }
         // With no tag every constructor starts at 0.
         Laid::Untagged(records, _) => {
@@ -163,31 +201,53 @@ fn same_records(
             .all(|(number, (record, ctor))| {
                 let mut ours = Vec::new();
                 leaves(record, &BigUint::ZERO, &mut ours);
-                let theirs = payload(found, number, &ctor.fields);
-                theirs.is_some_and(|theirs| same_leaves(&ours, &theirs, program, layouts))
+                let theirs = payload(found, number, ctor, program, layouts);
+                theirs.is_some_and(|theirs| {
+                    let theirs: Vec<(u64, &Lay)> =
+                        theirs.iter().map(|(at, lay)| (*at, lay)).collect();
+                    same_leaves(&ours, &theirs, program, layouts)
+                })
             })
 }
 
 /// The leaves of one constructor of a variant, each with its offset from
-/// the start of the payload. No more than [`MOST`] are listed, as on the
-/// side of the kernel.
-fn payload(found: &VariantLayout, number: usize, fields: &[Ty]) -> Option<Vec<(u64, Ty)>> {
+/// the start of the payload, and with its bound where it holds one in
+/// memory. No more than [`MOST`] are listed, as on the side of the kernel.
+fn payload(
+    found: &VariantLayout,
+    number: usize,
+    ctor: &CtorDef,
+    program: &Program,
+    layouts: &Layouts,
+) -> Option<Vec<(u64, Lay)>> {
     let offsets = &found.ctors.get(number)?.offsets;
-    (offsets.len() == fields.len()).then(|| {
-        offsets
+    let leaves: Vec<Lay> = match &ctor.memory {
+        Some(lays) => {
+            let mut all = Vec::with_capacity(ctor.fields.len());
+            for lay in lays {
+                let left = MOST.saturating_sub(all.len());
+                let places = layouts.leaf_places(program, lay, left)?;
+                all.extend(places.into_iter().map(|(_, leaf)| leaf.clone()));
+            }
+            all
+        }
+        None => ctor
+            .fields
             .iter()
             .copied()
-            .zip(fields.iter().copied())
             .take(MOST)
-            .collect()
-    })
+            .map(Lay::Leaf)
+            .collect(),
+    };
+    let listed = offsets.len().min(MOST);
+    (offsets.len() == ctor.fields.len() && leaves.len() == listed)
+        .then(|| offsets.iter().copied().zip(leaves).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use lus_backend::layout::Target;
-    use lus_backend::rir::CtorDef;
     use lus_backend::rir::build::Builder;
     use lus_kernel::size::{Layout, Scalar};
 
@@ -277,32 +337,117 @@ mod tests {
     }
 
     #[test]
-    fn a_tag_and_one_word_agree_and_their_mutants_do_not() {
+    fn a_tag_and_a_niche_agree_and_their_mutants_do_not() {
         let (program, _, tagged, word) = program();
         let layouts =
             Layouts::new(&program, Target::X8664Linux).unwrap_or_else(|why| panic!("{why}"));
         let none = Laid::Record(Vec::new(), numbers(0, 1));
         let some = Laid::Record(vec![at(0, scalar(Scalar::Number(false), 4))], numbers(4, 4));
-        let with_tag = |start: u32| {
-            Laid::Tagged(
-                vec![none.clone(), some.clone()],
-                BigUint::from(start),
+        // A tag of one byte, and the `u32` at 4 (`lang.md` 5).
+        let with_tag = |tag: u32, start: u32| Laid::Tagged {
+            ctors: vec![none.clone(), some.clone()],
+            tag,
+            start: BigUint::from(start),
+            numbers: numbers(8, 4),
+        };
+        assert!(agree(&with_tag(1, 4), &tagged, &program, &layouts));
+        assert!(!agree(&with_tag(1, 8), &tagged, &program, &layouts));
+        assert!(!agree(&with_tag(4, 4), &tagged, &program, &layouts));
+        let no_tag = Laid::Untagged(vec![none.clone(), some], numbers(8, 4));
+        assert!(!agree(&no_tag, &tagged, &program, &layouts));
+        // `.none` is the zero of the address the other holds.
+        let address = Laid::Record(vec![at(0, scalar(Scalar::Address, 8))], numbers(8, 8));
+        let niche = |held: usize, low: u32| Laid::Niche {
+            ctors: vec![none.clone(), address.clone()],
+            held,
+            at: BigUint::ZERO,
+            width: 8,
+            low: BigUint::from(low),
+            numbers: numbers(8, 8),
+        };
+        assert!(agree(&niche(1, 0), &word, &program, &layouts));
+        assert!(!agree(&niche(0, 0), &word, &program, &layouts));
+        assert!(!agree(&niche(1, 1), &word, &program, &layouts));
+    }
+
+    #[test]
+    fn a_bound_agrees_where_both_sides_bound_the_integer_alike() {
+        // `some` holds an integer that proofs leave `0 ..= 9`, so `none` is
+        // the value just below 0, wrapping (`lang.md` 5).
+        let mut b = Builder::new();
+        let bounded = |hi: u128| Lay::Bounded {
+            of: Ty::I64,
+            lo: 0,
+            hi,
+        };
+        let ctor = |name: &str, fields: Vec<Ty>, memory: Option<Vec<Lay>>| CtorDef {
+            name: name.to_string(),
+            fields,
+            memory,
+        };
+        let digit = b
+            .variant(
+                "digit",
+                vec![
+                    ctor("none", vec![], None),
+                    ctor("some", vec![Ty::I64], Some(vec![bounded(9)])),
+                ],
+            )
+            .unwrap_or_else(|why| panic!("{why:?}"));
+        let pair = b
+            .struct_layout("pair", &[Lay::Leaf(Ty::I8), bounded(9)])
+            .unwrap_or_else(|why| panic!("{why:?}"));
+        let program = b.finish().unwrap_or_else(|why| panic!("{why:?}"));
+        let layouts =
+            Layouts::new(&program, Target::X8664Linux).unwrap_or_else(|why| panic!("{why}"));
+        let word = scalar(Scalar::Number(false), 8);
+        let within = |hi: u32| Laid::Bounded {
+            scalar: Box::new(word.clone()),
+            lo: BigUint::ZERO,
+            hi: BigUint::from(hi),
+        };
+        let none = Laid::Record(Vec::new(), numbers(0, 1));
+        let some = |field: Laid| Laid::Record(vec![at(0, field)], numbers(8, 8));
+        let top = BigUint::from(u64::MAX);
+        let niche = |field: Laid, low: BigUint| Laid::Niche {
+            ctors: vec![none.clone(), some(field)],
+            held: 1,
+            at: BigUint::ZERO,
+            width: 8,
+            low,
+            numbers: numbers(8, 8),
+        };
+        let lay = Lay::Leaf(Ty::Variant(digit));
+        assert!(agree(
+            &niche(within(9), top.clone()),
+            &lay,
+            &program,
+            &layouts
+        ));
+        // Another bound, or none, is another layout.
+        assert!(!agree(
+            &niche(within(8), top.clone()),
+            &lay,
+            &program,
+            &layouts
+        ));
+        assert!(!agree(&niche(word.clone(), top), &lay, &program, &layouts));
+        assert!(!agree(
+            &niche(within(9), BigUint::ZERO),
+            &lay,
+            &program,
+            &layouts
+        ));
+        // A record keeps the bound of its field.
+        let record = |field: Laid| {
+            Laid::Record(
+                vec![at(0, scalar(Scalar::Number(false), 1)), at(8, field)],
                 numbers(16, 8),
             )
         };
-        assert!(agree(&with_tag(8), &tagged, &program, &layouts));
-        assert!(!agree(&with_tag(12), &tagged, &program, &layouts));
-        let no_tag = Laid::Untagged(vec![none.clone(), some], numbers(8, 8));
-        assert!(!agree(&no_tag, &tagged, &program, &layouts));
-        let address = Laid::Record(vec![at(0, scalar(Scalar::Address, 8))], numbers(8, 8));
-        let one_word = |full: usize| Laid::OneWord {
-            empty: 1 - full,
-            full,
-            none: Box::new(Laid::Record(Vec::new(), numbers(0, 1))),
-            held: Box::new(address.clone()),
-        };
-        assert!(agree(&one_word(1), &word, &program, &layouts));
-        assert!(!agree(&one_word(0), &word, &program, &layouts));
+        let pair = Lay::Struct(pair);
+        assert!(agree(&record(within(9)), &pair, &program, &layouts));
+        assert!(!agree(&record(word), &pair, &program, &layouts));
     }
 
     #[test]
@@ -332,7 +477,12 @@ mod tests {
         let no_tag = Laid::Untagged(vec![wide.clone(), narrow.clone()], numbers(16, 8));
         assert!(agree(&no_tag, &lay, &program, &layouts));
         // The same bytes read as a tag and a payload at 0 are another layout.
-        let with_tag = Laid::Tagged(vec![wide, narrow.clone()], BigUint::ZERO, numbers(16, 8));
+        let with_tag = Laid::Tagged {
+            ctors: vec![wide, narrow.clone()],
+            tag: 1,
+            start: BigUint::ZERO,
+            numbers: numbers(16, 8),
+        };
         assert!(!agree(&with_tag, &lay, &program, &layouts));
         // A constructor moved in the union is another layout too.
         let moved = Laid::Record(
@@ -366,12 +516,11 @@ mod tests {
         let word = scalar(Scalar::Number(false), 8);
         let words = Laid::Array(Box::new(word), BigUint::from(5000u32));
         let some = Laid::Record(vec![at(0, words)], numbers(40000, 8));
-        let tagged = |size: u32| {
-            Laid::Tagged(
-                vec![none.clone(), some.clone()],
-                BigUint::from(8u32),
-                numbers(size, 8),
-            )
+        let tagged = |size: u32| Laid::Tagged {
+            ctors: vec![none.clone(), some.clone()],
+            tag: 1,
+            start: BigUint::from(8u32),
+            numbers: numbers(size, 8),
         };
         let lay = Lay::Leaf(Ty::Variant(long));
         assert!(agree(&tagged(40008), &lay, &program, &layouts));
@@ -398,6 +547,14 @@ mod tests {
                 let bytes = BigUint::from(*bytes);
                 kinds && numbers(&bytes, &bytes, of)
             }
+            (
+                C::Bounded(bytes, lo, hi),
+                Laid::Bounded {
+                    scalar,
+                    lo: low,
+                    hi: high,
+                },
+            ) => lo == low && hi == high && same(&C::Scalar(Of::Number(false), *bytes), scalar),
             (C::Array(element, count), Laid::Array(other, number)) => {
                 count == number && same(element, other)
             }
@@ -413,21 +570,41 @@ mod tests {
                         _ => false,
                     })
             }
-            (C::Tagged(ctors, start, size, align), Laid::Tagged(others, other_start, of)) => {
-                start == other_start && numbers(size, align, of) && records(ctors, others)
+            (
+                C::Tagged(ctors, tag, start, size, align),
+                Laid::Tagged {
+                    ctors: others,
+                    tag: other_tag,
+                    start: other_start,
+                    numbers: of,
+                },
+            ) => {
+                tag == other_tag
+                    && start == other_start
+                    && numbers(size, align, of)
+                    && records(ctors, others)
             }
             (C::Untagged(ctors, size, align), Laid::Untagged(others, of)) => {
                 numbers(size, align, of) && records(ctors, others)
             }
             (
-                C::OneWord(empty, full, none, held),
-                Laid::OneWord {
-                    empty: e,
-                    full: f,
-                    none: n,
-                    held: h,
+                C::Niche(ctors, held, free, size, align),
+                Laid::Niche {
+                    ctors: others,
+                    held: other_held,
+                    at,
+                    width,
+                    low,
+                    numbers: of,
                 },
-            ) => empty == e && full == f && same(none, n) && same(held, h),
+            ) => {
+                held == other_held
+                    && free.at == *at
+                    && free.width == *width
+                    && free.lo == *low
+                    && numbers(size, align, of)
+                    && records(ctors, others)
+            }
             _ => false,
         }
     }

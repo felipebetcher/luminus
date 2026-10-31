@@ -1,6 +1,7 @@
 // The C side of variant_bytes.rir: the two variants of that program as the C
-// compiler of the target lays them out. A variant in memory is one word for
-// the tag and then the leaves of one constructor (lang.md 5), which is this
+// compiler of the target lays them out. A variant in memory is a tag of one
+// byte, which holds the number of either constructor, and then the leaves of
+// one constructor where their alignment puts them (lang.md 5), which is this
 // struct. What C writes here the program reads with `load`, and what the
 // program writes with `store` C reads here, so the two layouts have to be the
 // same byte for byte.
@@ -8,14 +9,14 @@
 #include <stdint.h>
 
 struct OptionI64 {
-    uint64_t tag;
+    uint8_t tag;
     union {
         uint64_t some;
     } payload;
 };
 
 struct Mixed {
-    uint64_t tag;
+    uint8_t tag;
     union {
         struct {
             uint64_t left;

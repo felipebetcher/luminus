@@ -43,13 +43,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::layout::{Layouts, Target};
+use crate::layout::{Held, Layouts, Target};
 use crate::llvm::EmitError;
 use crate::llvm::text::Names;
 use crate::llvm::ty::{scalar_types, tag_text, variant_def};
-use crate::llvm::variant::{
-    ADDRESS, BIT, BYTE, HALF, OCTET, SHORT, Slots, UNUSED, WORD, slots_of,
-};
+use crate::llvm::variant::{ADDRESS, BIT, BYTE, HALF, OCTET, SHORT, Slots, UNUSED, WORD, slots_of};
 use crate::rir::{Program, Ty, VariantId};
 
 /// Where a load or a store stands: the labels it makes up for the blocks it
@@ -312,7 +310,10 @@ impl<'a> Mem<'a> {
                 "a variant is read into no name at all".to_string(),
             ));
         };
-        self.load_tag(out, at, plan, &tag);
+        match plan.held {
+            Some(held) => self.load_niche(out, at, plan, held, &tag),
+            None => self.load_tag(out, at, plan, &tag),
+        }
         if plan.ctors.iter().all(|ctor| ctor.fields.is_empty()) {
             return Ok(step.here.to_string());
         }
@@ -406,7 +407,11 @@ impl<'a> Mem<'a> {
                 "a variant is written from no value at all".to_string(),
             ));
         };
-        self.store_tag(out, at, plan, &tag);
+        // The niche shape has no tag: a constructor other than the one held
+        // is written as its value in the niche, in its own arm below.
+        if plan.held.is_none() {
+            self.store_tag(out, at, plan, &tag);
+        }
         if plan.ctors.iter().all(|ctor| ctor.fields.is_empty()) {
             return Ok(step.here.to_string());
         }
@@ -447,6 +452,11 @@ impl<'a> Mem<'a> {
                     &held,
                 )?;
             }
+            if let Some(held) = plan.held
+                && let Some(value) = held.taken(ctor_number)
+            {
+                self.store_niche(out, at, plan, held, value);
+            }
             let _ = writeln!(out, "  br label %{path}.join");
         }
         let join = format!("{path}.join");
@@ -454,37 +464,127 @@ impl<'a> Mem<'a> {
         Ok(join)
     }
 
-    /// Reads the tag of a variant into `tag`: the word it is in memory, frozen,
-    /// and truncated when a variant of two constructors holds it in an `i1`.
+    /// Reads the tag of a variant of the tag shape into `tag`: the integer
+    /// of its width in memory, frozen, then widened to the word, or
+    /// truncated where a variant of two constructors holds it in an `i1`.
     fn load_tag(&mut self, out: &mut String, at: At<'_>, plan: &Plan, tag: &str) {
+        let memory = width_type(plan.tag_size);
         let address = self.address(out, at.at(plan.tag));
-        let word = self.names.take();
-        let (volatile, align) = (self.volatile, self.align(WORD));
+        let raw = self.names.take();
+        let (volatile, align) = (self.volatile, self.align(memory));
         let _ = writeln!(
             out,
-            "  {word} = load{volatile} {WORD}, ptr {address}{align}"
+            "  {raw} = load{volatile} {memory}, ptr {address}{align}"
         );
-        if plan.kind == BIT {
+        let frozen = self.names.take();
+        let _ = writeln!(out, "  {frozen} = freeze {memory} {raw}");
+        let kind = plan.kind;
+        let _ = match (kind == BIT, memory == WORD) {
+            (true, _) => writeln!(out, "  {tag} = trunc {memory} {frozen} to {BIT}"),
+            (false, true) => writeln!(out, "  {tag} = freeze {WORD} {frozen}"),
+            (false, false) => writeln!(out, "  {tag} = zext {memory} {frozen} to {kind}"),
+        };
+    }
+
+    /// Writes the tag of a variant of the tag shape as the integer of its
+    /// width in memory.
+    fn store_tag(&mut self, out: &mut String, at: At<'_>, plan: &Plan, tag: &str) {
+        let memory = width_type(plan.tag_size);
+        let kind = plan.kind;
+        let value = match (kind == BIT, memory == WORD) {
+            (false, true) => tag.to_string(),
+            (true, _) => {
+                let wide = self.names.take();
+                let _ = writeln!(out, "  {wide} = zext {BIT} {tag} to {memory}");
+                wide
+            }
+            (false, false) => {
+                let narrow = self.names.take();
+                let _ = writeln!(out, "  {narrow} = trunc {kind} {tag} to {memory}");
+                narrow
+            }
+        };
+        let address = self.address(out, at.at(plan.tag));
+        let (volatile, align) = (self.volatile, self.align(memory));
+        let _ = writeln!(
+            out,
+            "  store{volatile} {memory} {value}, ptr {address}{align}"
+        );
+    }
+
+    /// Reads which constructor a variant of the niche shape is into `tag`:
+    /// the scalar of its niche, frozen, then the constructor whose value it
+    /// is, or the one held for any other value (`lang.md` 5). An address
+    /// leaves out zero alone.
+    fn load_niche(&mut self, out: &mut String, at: At<'_>, plan: &Plan, held: Held, tag: &str) {
+        let place = at.at(plan.tag.saturating_add(held.niche.at));
+        let address = self.address(out, place);
+        let memory = match held.niche.address {
+            true => ADDRESS,
+            false => width_type(held.niche.width),
+        };
+        let raw = self.names.take();
+        let (volatile, align) = (self.volatile, self.align(memory));
+        let _ = writeln!(
+            out,
+            "  {raw} = load{volatile} {memory}, ptr {address}{align}"
+        );
+        let kind = plan.kind;
+        let number = |ctor: u32| match kind == BIT {
+            true => if ctor == 0 { "false" } else { "true" }.to_string(),
+            false => ctor.to_string(),
+        };
+        let others: Vec<u32> = (0..u32::try_from(plan.ctors.len()).unwrap_or(u32::MAX))
+            .filter(|ctor| *ctor != held.ctor)
+            .collect();
+        let mut chosen = number(held.ctor);
+        for (place, ctor) in others.iter().enumerate().rev() {
+            let Some(value) = held.taken(*ctor) else {
+                continue;
+            };
+            let test = self.names.take();
+            if held.niche.address {
+                let _ = writeln!(out, "  {test} = icmp eq ptr {raw}, null");
+            } else {
+                let _ = writeln!(
+                    out,
+                    "  {test} = icmp eq {memory} {raw}, {}",
+                    signed(value, held.niche.width)
+                );
+            }
             let frozen = self.names.take();
-            let _ = writeln!(out, "  {frozen} = freeze {WORD} {word}");
-            let _ = writeln!(out, "  {tag} = trunc {WORD} {frozen} to {BIT}");
-        } else {
-            let _ = writeln!(out, "  {tag} = freeze {WORD} {word}");
+            let _ = writeln!(out, "  {frozen} = freeze {BIT} {test}");
+            let name = if place == 0 {
+                tag.to_string()
+            } else {
+                self.names.take()
+            };
+            let _ = writeln!(
+                out,
+                "  {name} = select {BIT} {frozen}, {kind} {}, {kind} {chosen}",
+                number(*ctor)
+            );
+            chosen = name;
         }
     }
 
-    /// Writes the tag of a variant as the word it is in memory.
-    fn store_tag(&mut self, out: &mut String, at: At<'_>, plan: &Plan, tag: &str) {
-        let word = if plan.kind == BIT {
-            let wide = self.names.take();
-            let _ = writeln!(out, "  {wide} = zext {BIT} {tag} to {WORD}");
-            wide
-        } else {
-            tag.to_string()
+    /// Writes the value `value` in the niche of a variant of the niche
+    /// shape: a constructor that is not the one held.
+    fn store_niche(&mut self, out: &mut String, at: At<'_>, plan: &Plan, held: Held, value: u128) {
+        let place = at.at(plan.tag.saturating_add(held.niche.at));
+        let address = self.address(out, place);
+        let (memory, text) = match held.niche.address {
+            true => (ADDRESS, "null".to_string()),
+            false => (
+                width_type(held.niche.width),
+                signed(value, held.niche.width),
+            ),
         };
-        let address = self.address(out, at.at(plan.tag));
-        let (volatile, align) = (self.volatile, self.align(WORD));
-        let _ = writeln!(out, "  store{volatile} {WORD} {word}, ptr {address}{align}");
+        let (volatile, align) = (self.volatile, self.align(memory));
+        let _ = writeln!(
+            out,
+            "  store{volatile} {memory} {text}, ptr {address}{align}"
+        );
     }
 
     /// Reads the payload of a flat variant: one `load` for each slot, at the
@@ -739,8 +839,13 @@ impl<'a> Mem<'a> {
 struct Plan {
     /// The LLVM type of the tag in registers.
     kind: &'static str,
-    /// The offset of the tag.
+    /// The offset of the tag, or of the start of the variant where it has
+    /// the niche shape.
     tag: u64,
+    /// The bytes of the tag of the tag shape.
+    tag_size: u64,
+    /// The niche shape, where the variant has it.
+    held: Option<Held>,
     /// The slots of the variant.
     slots: Slots,
     /// Its constructors, in order.
@@ -830,7 +935,12 @@ fn plan_of(
         ctors.push(Ctor { fields });
     }
     let tag = base.checked_add(layout.tag_offset).ok_or_else(past)?;
-    let flat = flatten(&slots, &ctors);
+    // The niche shape moves in the branch form: which constructor it is
+    // decides whether the niche is written.
+    let flat = match layout.held {
+        Some(_) => None,
+        None => flatten(&slots, &ctors),
+    };
     // Counted from the start of the variant, which its own alignment
     // divides: a leaf below its alignment there is one a field at alignment
     // 1 holds (`lang.md` 2.10).
@@ -850,6 +960,8 @@ fn plan_of(
     Ok(Plan {
         kind: tag_text(def),
         tag,
+        tag_size: layout.tag_size,
+        held: layout.held,
         slots,
         ctors,
         flat,
@@ -888,6 +1000,27 @@ fn flatten(slots: &Slots, ctors: &[Ctor]) -> Option<Flat> {
         slots: by_slot,
         offsets: by_offset.into_values().collect(),
     })
+}
+
+/// The LLVM integer of `bytes` bytes.
+fn width_type(bytes: u64) -> &'static str {
+    match bytes {
+        1 => OCTET,
+        2 => SHORT,
+        4 => HALF,
+        _ => WORD,
+    }
+}
+
+/// A value of `bytes` bytes, as LLVM reads a literal of that integer type:
+/// signed, so the top half is written below zero.
+fn signed(value: u128, bytes: u64) -> String {
+    let bits = 8 * bytes.min(8);
+    let top = 1u128 << bits.saturating_sub(1);
+    match value >= top {
+        true => format!("-{}", (1u128 << bits) - value),
+        false => value.to_string(),
+    }
 }
 
 #[cfg(test)]

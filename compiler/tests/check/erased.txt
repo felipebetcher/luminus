@@ -126,7 +126,6 @@ std/prelude.lus
   rep_cells: erased
   AllFull: erased
   OnSide: erased
-  OnSome: erased
   FilledRep: erased
   Filled: erased
   Solid: erased
@@ -177,6 +176,8 @@ std/prelude.lus
   mend_cell: erased
   mend_update: erased
   mend_update_after: erased
+  mend_same: erased
+  updated_alike: erased
   update_same: erased
   update_update: erased
   array_eq: erased

@@ -98,6 +98,8 @@ const READ: &[Order] = &[Order::Relaxed, Order::Acquire, Order::Sequential];
 const WRITE: &[Order] = &[Order::Relaxed, Order::Release, Order::Sequential];
 /// What a fence admits: it orders something.
 const FENCE: &[Order] = &[Order::Acquire, Order::Release, Order::Sequential];
+/// What the store of a rising cell admits: it releases (`lang.md` 4.10).
+const RISE: &[Order] = &[Order::Release, Order::Sequential];
 
 /// The orders an instruction admits at one of its keys (`lang.md` 4.10), by
 /// the place of the instruction in `Builtins::instructions` (`load`,
@@ -115,9 +117,10 @@ const FENCE: &[Order] = &[Order::Acquire, Order::Release, Order::Sequential];
 /// [`Walk::call`], `lus_elab::call::orders_admitted`.
 pub fn admitted(instruction: usize, key: usize) -> Option<&'static [Order]> {
     match (instruction, key) {
-        (0, 0) | (2, 1) => Some(READ),
+        (0, 0) | (2, 1) | (5, 0) => Some(READ),
         (1, 0) => Some(WRITE),
         (4, 0) => Some(FENCE),
+        (6, 0) => Some(RISE),
         _ => None,
     }
 }
