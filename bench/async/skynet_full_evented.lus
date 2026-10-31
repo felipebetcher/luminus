@@ -1,9 +1,9 @@
-// Skynet with every task alive: the root places all hundred thousand nodes
-// as members of a group of a hundred thousand seats before it joins any, and
-// each node places its ten leaves in a group of its own; leaf (r, i) gives
-// r*10 + i, a node adds what its leaves give, and the root what its nodes
-// give. All 1,100,000 tasks are alive at once, more than the loop's default
-// of 2^20 seats, so the loop is opened for 2^21.
+// Skynet as the whole tree, every task alive: the root places its ten
+// children as members of a group of ten seats, and each node places its ten
+// in a group of its own before it joins any, down six levels to the
+// 1,000,000 leaves; leaf i gives i, a node adds what its children give.
+// 1,111,111 tasks, more than the loop's default of 2^20 seats, so the loop
+// is opened for 2^21.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Alloc) = std.memory;
@@ -13,8 +13,6 @@
 memory = std.memory;
 driver = std.driver;
 
-nodes: u64 = 100000;
-
 leaf = async function (base: u64) -> u64 {
     base
 };
@@ -23,8 +21,9 @@ Held_leaf = tracked type (gc: Ref(GroupCell(leaf, 10))) {
     Held(seated: List(Option(leaf.Args)), group: Group(gc, seated)),
 };
 
-// Spawns the ten leaves from `base` and adds what they give.
-mid = async function (base: u64) -> u64 {
+// Places its ten children, from `base` on at steps of 1, and adds what
+// they give.
+n1 = async function (base: u64) -> u64 {
     open_heap();
     .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(leaf, 10)).made else {
         .None {
@@ -102,57 +101,46 @@ mid = async function (base: u64) -> u64 {
     }
 };
 
-
-Held_mid = tracked type (gc: Ref(GroupCell(mid, 100000))) {
-    Held(seated: List(Option(mid.Args)), group: Group(gc, seated)),
+Held_n1 = tracked type (gc: Ref(GroupCell(n1, 10))) {
+    Held(seated: List(Option(n1.Args)), group: Group(gc, seated)),
 };
 
-// The root: places every node as a member of a group of a hundred thousand
-// seats, then takes each answer, adds what it gives and releases its seat.
-tree = async function () -> u64 {
+// Places its ten children, from `base` on at steps of 10, and adds what
+// they give.
+n2 = async function (base: u64) -> u64 {
     open_heap();
-    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(mid, 100000)).made else {
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(n1, 10)).made else {
         .None {
             close_heap();
             0
         }
     };
     close_heap();
-    (group = opened) = driver.open_group(at = gc, count = 100000, F = mid, n = 100000);
+    (group = opened) = driver.open_group(at = gc, count = 10, F = n1, n = 10);
     loop (
         item: u64 = 0,
-        live: u64 = 0,
         sum: u64 = 0,
         ran: List(Event) = .Nil,
-        held: Held_mid(gc) = .Held(seated = driver.empty_seats(100000, A = mid.Args), group = opened),
+        held: Held_n1(gc) = .Held(seated = driver.empty_seats(10, A = n1.Args), group = opened),
         cell_alloc: Alloc(gc) = owned,
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
-        go: u64 = match item < nodes {
+        match item < 10 {
             .Yes {
-                match live < nodes {
-                    .Yes { 1 }
-                    .No { 0 }
-                }
-            }
-            .No { 0 }
-        };
-        match go == 1 {
-            .Yes {
-                base = mul_wrap(a = item, b = 10).product;
-                (placed = got) = driver.place(at = gc, fut = mid(base), F = mid, n = 100000, group = group);
+                x = add_wrap(a = base, b = mul_wrap(a = item, b = 10).product).sum;
+                (placed = got) = driver.place(at = gc, fut = n1(base = x), F = n1, n = 10, group = group);
                 .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
                     .Error(reason = (fut = back, group = full)) {
                         .Future = back;
-                        self(item, live = nodes, sum, held = .Held(seated = seated, group = full))
+                        self(item = 10, sum, held = .Held(seated = seated, group = full))
                     }
                 };
                 .Spawn(key, held = promised) = driver.member_spawn(
                     cell = seat,
                     run,
                     step,
-                    F = mid,
+                    F = n1,
                     front = gc.front.ref,
                     ids = ids,
                     part = memory.part_half(kept),
@@ -166,35 +154,366 @@ tree = async function () -> u64 {
                     ender = ender,
                     waiter = waiter,
                 ).await;
-                (group = again) = driver.placed(at = gc, s, F = mid, n = 100000, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
-                self(item = add_wrap(a = item, b = 1).sum, live = add_wrap(a = live, b = 1).sum, sum, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (base))), group = again))
+                (group = again) = driver.placed(at = gc, s, F = n1, n = 10, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                self(item = item + 1, sum, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (base = x))), group = again))
             }
             .No {
                 (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
-                (next = answer) = driver.next(at = gc, F = mid, n = 100000, group = looked);
+                (next = answer) = driver.next(at = gc, F = n1, n = 10, group = looked);
                 match answer {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
-                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = mid.Output(got_args), access = finished);
-                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = mid, n = 100000, args = got_args, joining = joining, result = emptied);
-                        self(item, live = sub_wrap(a = live, b = 1).diff, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = n1.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = n1, n = 10, args = got_args, joining = joining, result = emptied);
+                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
                     }
-                    .NotYet(group = waiting) { self(item, live, sum, held = .Held(seated = seated, group = waiting)) }
+                    .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
                         .Join(held = joined) = driver.join(task, bound = driver.forever).await;
-                        (group = again) = driver.rejoined(F = mid, n = 100000, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
-                        self(item, live, sum, held = .Held(seated = seated, group = again))
+                        (group = again) = driver.rejoined(F = n1, n = 10, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(item, sum, held = .Held(seated = seated, group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
-                        match item < nodes {
-                            .Yes { self(item, live = 0, sum, held = .Held(seated = seated, group = empty_group)) }
-                            .No {
-                                driver.close_group(at = gc, F = mid, n = 100000, group = empty_group, empty = empty);
-                                open_heap();
-                                memory.free(at = gc, alloc = cell_alloc);
-                                close_heap();
-                                sum
-                            }
-                        }
+                        driver.close_group(at = gc, F = n1, n = 10, group = empty_group, empty = empty);
+                        open_heap();
+                        memory.free(at = gc, alloc = cell_alloc);
+                        close_heap();
+                        sum
+                    }
+                }
+            }
+        }
+    }
+};
+
+Held_n2 = tracked type (gc: Ref(GroupCell(n2, 10))) {
+    Held(seated: List(Option(n2.Args)), group: Group(gc, seated)),
+};
+
+// Places its ten children, from `base` on at steps of 100, and adds what
+// they give.
+n3 = async function (base: u64) -> u64 {
+    open_heap();
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(n2, 10)).made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    close_heap();
+    (group = opened) = driver.open_group(at = gc, count = 10, F = n2, n = 10);
+    loop (
+        item: u64 = 0,
+        sum: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held_n2(gc) = .Held(seated = driver.empty_seats(10, A = n2.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match item < 10 {
+            .Yes {
+                x = add_wrap(a = base, b = mul_wrap(a = item, b = 100).product).sum;
+                (placed = got) = driver.place(at = gc, fut = n2(base = x), F = n2, n = 10, group = group);
+                .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+                    .Error(reason = (fut = back, group = full)) {
+                        .Future = back;
+                        self(item = 10, sum, held = .Held(seated = seated, group = full))
+                    }
+                };
+                .Spawn(key, held = promised) = driver.member_spawn(
+                    cell = seat,
+                    run,
+                    step,
+                    F = n2,
+                    front = gc.front.ref,
+                    ids = ids,
+                    part = memory.part_half(kept),
+                    sid = sid,
+                    first = first,
+                    begun = begun,
+                    seen = seen,
+                    n = nm,
+                    stake = sealed,
+                    words = words,
+                    ender = ender,
+                    waiter = waiter,
+                ).await;
+                (group = again) = driver.placed(at = gc, s, F = n2, n = 10, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                self(item = item + 1, sum, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (base = x))), group = again))
+            }
+            .No {
+                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
+                (next = answer) = driver.next(at = gc, F = n2, n = 10, group = looked);
+                match answer {
+                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = n2.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = n2, n = 10, args = got_args, joining = joining, result = emptied);
+                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                    }
+                    .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
+                    .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                        .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                        (group = again) = driver.rejoined(F = n2, n = 10, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(item, sum, held = .Held(seated = seated, group = again))
+                    }
+                    .Drained(group = empty_group, empty = empty) {
+                        driver.close_group(at = gc, F = n2, n = 10, group = empty_group, empty = empty);
+                        open_heap();
+                        memory.free(at = gc, alloc = cell_alloc);
+                        close_heap();
+                        sum
+                    }
+                }
+            }
+        }
+    }
+};
+
+Held_n3 = tracked type (gc: Ref(GroupCell(n3, 10))) {
+    Held(seated: List(Option(n3.Args)), group: Group(gc, seated)),
+};
+
+// Places its ten children, from `base` on at steps of 1000, and adds what
+// they give.
+n4 = async function (base: u64) -> u64 {
+    open_heap();
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(n3, 10)).made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    close_heap();
+    (group = opened) = driver.open_group(at = gc, count = 10, F = n3, n = 10);
+    loop (
+        item: u64 = 0,
+        sum: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held_n3(gc) = .Held(seated = driver.empty_seats(10, A = n3.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match item < 10 {
+            .Yes {
+                x = add_wrap(a = base, b = mul_wrap(a = item, b = 1000).product).sum;
+                (placed = got) = driver.place(at = gc, fut = n3(base = x), F = n3, n = 10, group = group);
+                .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+                    .Error(reason = (fut = back, group = full)) {
+                        .Future = back;
+                        self(item = 10, sum, held = .Held(seated = seated, group = full))
+                    }
+                };
+                .Spawn(key, held = promised) = driver.member_spawn(
+                    cell = seat,
+                    run,
+                    step,
+                    F = n3,
+                    front = gc.front.ref,
+                    ids = ids,
+                    part = memory.part_half(kept),
+                    sid = sid,
+                    first = first,
+                    begun = begun,
+                    seen = seen,
+                    n = nm,
+                    stake = sealed,
+                    words = words,
+                    ender = ender,
+                    waiter = waiter,
+                ).await;
+                (group = again) = driver.placed(at = gc, s, F = n3, n = 10, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                self(item = item + 1, sum, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (base = x))), group = again))
+            }
+            .No {
+                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
+                (next = answer) = driver.next(at = gc, F = n3, n = 10, group = looked);
+                match answer {
+                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = n3.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = n3, n = 10, args = got_args, joining = joining, result = emptied);
+                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                    }
+                    .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
+                    .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                        .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                        (group = again) = driver.rejoined(F = n3, n = 10, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(item, sum, held = .Held(seated = seated, group = again))
+                    }
+                    .Drained(group = empty_group, empty = empty) {
+                        driver.close_group(at = gc, F = n3, n = 10, group = empty_group, empty = empty);
+                        open_heap();
+                        memory.free(at = gc, alloc = cell_alloc);
+                        close_heap();
+                        sum
+                    }
+                }
+            }
+        }
+    }
+};
+
+Held_n4 = tracked type (gc: Ref(GroupCell(n4, 10))) {
+    Held(seated: List(Option(n4.Args)), group: Group(gc, seated)),
+};
+
+// Places its ten children, from `base` on at steps of 10000, and adds what
+// they give.
+n5 = async function (base: u64) -> u64 {
+    open_heap();
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(n4, 10)).made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    close_heap();
+    (group = opened) = driver.open_group(at = gc, count = 10, F = n4, n = 10);
+    loop (
+        item: u64 = 0,
+        sum: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held_n4(gc) = .Held(seated = driver.empty_seats(10, A = n4.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match item < 10 {
+            .Yes {
+                x = add_wrap(a = base, b = mul_wrap(a = item, b = 10000).product).sum;
+                (placed = got) = driver.place(at = gc, fut = n4(base = x), F = n4, n = 10, group = group);
+                .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+                    .Error(reason = (fut = back, group = full)) {
+                        .Future = back;
+                        self(item = 10, sum, held = .Held(seated = seated, group = full))
+                    }
+                };
+                .Spawn(key, held = promised) = driver.member_spawn(
+                    cell = seat,
+                    run,
+                    step,
+                    F = n4,
+                    front = gc.front.ref,
+                    ids = ids,
+                    part = memory.part_half(kept),
+                    sid = sid,
+                    first = first,
+                    begun = begun,
+                    seen = seen,
+                    n = nm,
+                    stake = sealed,
+                    words = words,
+                    ender = ender,
+                    waiter = waiter,
+                ).await;
+                (group = again) = driver.placed(at = gc, s, F = n4, n = 10, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                self(item = item + 1, sum, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (base = x))), group = again))
+            }
+            .No {
+                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
+                (next = answer) = driver.next(at = gc, F = n4, n = 10, group = looked);
+                match answer {
+                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = n4.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = n4, n = 10, args = got_args, joining = joining, result = emptied);
+                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                    }
+                    .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
+                    .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                        .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                        (group = again) = driver.rejoined(F = n4, n = 10, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(item, sum, held = .Held(seated = seated, group = again))
+                    }
+                    .Drained(group = empty_group, empty = empty) {
+                        driver.close_group(at = gc, F = n4, n = 10, group = empty_group, empty = empty);
+                        open_heap();
+                        memory.free(at = gc, alloc = cell_alloc);
+                        close_heap();
+                        sum
+                    }
+                }
+            }
+        }
+    }
+};
+
+Held_n5 = tracked type (gc: Ref(GroupCell(n5, 10))) {
+    Held(seated: List(Option(n5.Args)), group: Group(gc, seated)),
+};
+
+// Places its ten children, from `base` on at steps of 100000, and adds what
+// they give.
+tree = async function (base: u64) -> u64 {
+    open_heap();
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(n5, 10)).made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    close_heap();
+    (group = opened) = driver.open_group(at = gc, count = 10, F = n5, n = 10);
+    loop (
+        item: u64 = 0,
+        sum: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held_n5(gc) = .Held(seated = driver.empty_seats(10, A = n5.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match item < 10 {
+            .Yes {
+                x = add_wrap(a = base, b = mul_wrap(a = item, b = 100000).product).sum;
+                (placed = got) = driver.place(at = gc, fut = n5(base = x), F = n5, n = 10, group = group);
+                .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+                    .Error(reason = (fut = back, group = full)) {
+                        .Future = back;
+                        self(item = 10, sum, held = .Held(seated = seated, group = full))
+                    }
+                };
+                .Spawn(key, held = promised) = driver.member_spawn(
+                    cell = seat,
+                    run,
+                    step,
+                    F = n5,
+                    front = gc.front.ref,
+                    ids = ids,
+                    part = memory.part_half(kept),
+                    sid = sid,
+                    first = first,
+                    begun = begun,
+                    seen = seen,
+                    n = nm,
+                    stake = sealed,
+                    words = words,
+                    ender = ender,
+                    waiter = waiter,
+                ).await;
+                (group = again) = driver.placed(at = gc, s, F = n5, n = 10, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                self(item = item + 1, sum, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (base = x))), group = again))
+            }
+            .No {
+                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
+                (next = answer) = driver.next(at = gc, F = n5, n = 10, group = looked);
+                match answer {
+                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = n5.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = n5, n = 10, args = got_args, joining = joining, result = emptied);
+                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                    }
+                    .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
+                    .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                        .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                        (group = again) = driver.rejoined(F = n5, n = 10, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(item, sum, held = .Held(seated = seated, group = again))
+                    }
+                    .Drained(group = empty_group, empty = empty) {
+                        driver.close_group(at = gc, F = n5, n = 10, group = empty_group, empty = empty);
+                        open_heap();
+                        memory.free(at = gc, alloc = cell_alloc);
+                        close_heap();
+                        sum
                     }
                 }
             }
@@ -205,10 +524,10 @@ tree = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = evented, tasks = 2097152).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(tree, .Args)).made else {
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(tree, (base = 0))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after)) = driver.block_on(fut = tree(), at = root, rt = here, D = evented) else {
+    .Ok(value = (rt = after)) = driver.block_on(fut = tree(base = 0), at = root, rt = here, D = evented) else {
         .Error(reason) { .Error(reason) }
     };
     total = root.result;
