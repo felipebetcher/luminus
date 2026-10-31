@@ -26,8 +26,11 @@
 //! A read that is not kept so, one through a definition or of a type or a
 //! value that holds an unknown, is kept with what it stood on: the
 //! definitions in force, the solutions and the store, each by a stamp that
-//! moves when it changes. It is read again once one moved. A read that made
-//! an unknown or changed a solution or the store is not kept.
+//! moves when it changes. It is read again once one moved. A read through
+//! definitions that, with the type and the value of the local, mention no
+//! unknown is kept with the definitions alone: what is solved elsewhere
+//! changes nothing it found. A read that made an unknown or changed a
+//! solution or the store is not kept.
 //!
 //! Whether the type of a local is a goal form (`lang.md` 3.1) is kept the
 //! same way: each hole asks it of each local in scope. So is the hypothesis
@@ -80,7 +83,7 @@ impl Walked {
     /// Whether a read now finds what this one found.
     fn holds(&self, ctx: &Ctx, now: Under) -> bool {
         match self.exactly {
-            Some(exactly) => exactly == Exactly::now(ctx),
+            Some(exactly) => exactly.holds(Exactly::now(ctx)),
             None => self.under == now,
         }
     }
@@ -89,21 +92,31 @@ impl Walked {
 /// What a read of a local that stood on more than the local stood on: the
 /// stack of definitions in force, and how many times a solution and a node
 /// of the store changed. A second read where none of the three moved finds
-/// the same.
+/// the same. A read through definitions that, with the local, mention no
+/// unknown stands on the definitions alone: no solution or overwrite
+/// changes what it found, and `solutions` and `store` are `None`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Exactly {
     defs: Option<lus_core::eval::DefStamp>,
-    solutions: u64,
-    store: u64,
+    solutions: Option<u64>,
+    store: Option<u64>,
 }
 
 impl Exactly {
     fn now(ctx: &Ctx) -> Exactly {
         Exactly {
             defs: ctx.cx().innermost_def(),
-            solutions: ctx.cx().metas().changes(),
-            store: ctx.cx().store().rewrites(),
+            solutions: Some(ctx.cx().metas().changes()),
+            store: Some(ctx.cx().store().rewrites()),
         }
+    }
+
+    /// Whether a read under this still finds what it found, where `now`
+    /// stands.
+    fn holds(self, now: Exactly) -> bool {
+        self.defs == now.defs
+            && self.solutions.is_none_or(|solutions| now.solutions == Some(solutions))
+            && self.store.is_none_or(|store| now.store == Some(store))
     }
 }
 
@@ -744,17 +757,43 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
         && crate::equal_types::is_known(ctx, &ty).unwrap_or(false)
         && (!defined || crate::equal_types::is_known(ctx, &value).unwrap_or(false));
     let left_as_found = (Exactly::now(ctx), ctx.cx().metas().count()) == before;
+    // A read through definitions stands on them alone where neither they
+    // nor the local mention an unknown.
+    let exactly = match known {
+        true => None,
+        false if through && settled(ctx, &ty, defined.then_some(&value)) => Some(Exactly {
+            defs: before.0.defs,
+            solutions: None,
+            store: None,
+        }),
+        false => Some(before.0),
+    };
     let walked = Rc::new(Walked {
         candidates: found.candidates,
         wholes: found.wholes,
         cut: found.cut,
         under: now,
-        exactly: (!known).then_some(before.0),
+        exactly,
     });
     if known || left_as_found {
         ctx.keep(at, pushed, |kept| kept.set(fact, Rc::clone(&walked)));
     }
     Ok(Some(walked))
+}
+
+/// Whether a type, the value of a local and every local definition in force
+/// mention no unknown: a read through those definitions finds the same while
+/// they stay in force, whatever is solved elsewhere.
+fn settled(ctx: &mut Ctx, ty: &Value, value: Option<&Value>) -> bool {
+    let known = |ctx: &mut Ctx, value: &Value| {
+        crate::equal_types::is_known(ctx, value).unwrap_or(false)
+    };
+    if !known(ctx, ty) || value.is_some_and(|value| !known(ctx, value)) {
+        return false;
+    }
+    let depth = ctx.depth();
+    let defs: Vec<Value> = ctx.cx().defs_below(depth).into_values().collect();
+    defs.iter().all(|def| known(ctx, def))
 }
 
 /// One read of a local and of the fields under it.
