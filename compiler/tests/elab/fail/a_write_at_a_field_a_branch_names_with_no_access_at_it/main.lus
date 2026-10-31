@@ -1,0 +1,16 @@
+// Under the branch `.A` of a `match` on a value of the type of the cell,
+// `at.m` names the cell of `m` of `.A`, whatever the cell holds. The address
+// grants nothing: the write asks an access cut at `.A`, and the access to
+// `at` states no constructor (lang.md 2.10).
+
+(Ref, Access) = std.memory;
+
+S = type { A(m: u64, n: u64), B(k: u64) };
+
+poke = function (at: Ref(S), state: 0 S, access: Access(at, .Init(state)), other: S)
+    -> (after: 0 S, access: Access(at, .Init(after))) {
+    match other {
+        .A { mut at.m = 1; }   //~ ERROR LUS4018
+        .B { }
+    }
+};

@@ -2713,9 +2713,10 @@ fn mended<S: Terms>(
 /// 2.6, `Why::Mismatch` else). The type of the scrutinee, `S`, is a `type`
 /// whose constructors refine no index: a variant or a record. `place.at`
 /// is an address in the program of type `Ref(S)`, and `place.access` is a
-/// token, at any part, of type `Access(S, at, .Init(scrutinee), part)`. The
-/// access stands erased: it is mentioned and not taken, and says which
-/// value the cell holds.
+/// token, at any part, of type `Access(S, at, .Init(scrutinee), part)`, or
+/// `Shell(S, at, .Init(scrutinee), part)` where [`shell_keeps_tag`] holds
+/// of `S` (`lang.md` 2.10). The token stands erased: it is mentioned and not
+/// taken, and says which value the cell holds.
 ///
 /// # Cost
 ///
@@ -2757,7 +2758,13 @@ pub(crate) fn check_place<S: Terms>(
         return Err(kernel.refuse_at(place.at, Why::Mismatch));
     }
     let access_ty = type_of(kernel, &cx.erased(), place.access)?;
-    let args = arguments(kernel, &access_ty, builtins.global(Known::MemoryAccess), 4)?;
+    let args = match arguments(kernel, &access_ty, builtins.global(Known::MemoryAccess), 4)? {
+        Some(args) => Some(args),
+        None => match arguments(kernel, &access_ty, builtins.global(Known::MemoryShell), 4)? {
+            Some(args) if shell_keeps_tag(kernel, cx, scrutinee_ty)? => Some(args),
+            _ => None,
+        },
+    };
     let Some([ty, cell, content, _]) = args.as_deref() else {
         return Err(kernel.refuse_at(place.access, Why::Mismatch));
     };
@@ -2771,6 +2778,37 @@ pub(crate) fn check_place<S: Terms>(
         return Err(kernel.refuse_at(place.access, Why::Mismatch));
     }
     Ok(())
+}
+
+/// True when the shell of a cut of a cell of `ty` holds the bytes a `match`
+/// on its address reads (`lang.md` 2.10): the layout of `ty` under the
+/// locals of `cx` is known, and is a tag word at offset 0 apart from every
+/// field, or has no tag and the `match` reads nothing. The one word of a
+/// type of that shape is the address a field holds, which the cut gave
+/// out, so its shell holds no byte of it.
+///
+/// # Cost
+///
+/// One [`crate::size::laid`] of `ty`.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::tokens::shell_keeps_tag`], what the shell of a variant
+/// keeps (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`check_place`].
+fn shell_keeps_tag<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<bool, Refusal> {
+    use crate::size::Laid;
+    Ok(matches!(
+        crate::size::laid(kernel, cx, ty)?,
+        Some(Laid::Tagged(..) | Laid::Record(..) | Laid::Untagged(..))
+    ))
 }
 
 // ---- `Splits` ---------------------------------------------------------------------

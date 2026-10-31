@@ -1,0 +1,14 @@
+// A shell gives the tag only where its content is `.Init(v)`: a content that
+// is no `.Init` states no constructor the cut was at, so the `match` on the
+// address has no access to read through (lang.md 2.10).
+
+(Ref, Shell) = std.memory;
+
+S = type { A(m: u64, n: u64), B(k: u64) };
+
+kind = function (at: Ref(S), c: Content(S), shell: Shell(at, c)) -> (k: u64, shell) {
+    match at {   //~ ERROR LUS4018
+        .A { (k = 1) }
+        .B { (k = 2) }
+    }
+};
