@@ -1,8 +1,8 @@
-error[LUS2002]: cannot infer: the checker cannot work out `?33`
+error[LUS2002]: cannot infer: the field `late` of `q`, where the record is asked whole: no hypothesis in scope is a `function (i: Nat, past: Le(7, i)) -> Eq(content_at(held.slots, i), Uninit)`; write the record with `late = ...`
   --> compiler/tests/elab/fail/a_mend_that_leaves_a_fact_of_the_record_open/main.lus:14:53
    |
 14 |     -> (after: 0 Q(T, n), access: Access(q, after)) {    //~ ERROR LUS2002
    |                                                     ^^^^^^^^^^^^^^^^^^^^^^
-   = type: Eq(content_at(held.slots, i), Uninit)
-   = unknown: ?33
+   = field: late
+   = type: function (i: Nat, past: Le(7, i)) -> Eq(content_at(held.slots, i), Uninit)
 1 error

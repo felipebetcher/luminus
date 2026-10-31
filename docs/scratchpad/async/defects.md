@@ -2079,8 +2079,9 @@ the record at the new `len` and left `late` an unknown: a proposition
 whose type holds no unknown is answered by a hypothesis in scope (2.3), and
 the one in scope speaks of the old `len`. The content went to the core with
 the unknown in it, and the core types no unknown: LUS9003. The mend now
-reports the open unknown where it is checked, LUS2002. The message names the
-unknown and its type, not the field. Was open. A record with a field `late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit)`, written at `len`, gives LUS9003 ("an id that this store does not hold") at the function, not a refusal: the mend cannot build the field as a hole, and should say so. `std/channel.lus` keeps such facts outside its record, in `Holds`.
+reports the field that stays open where the record is checked, LUS2002:
+"the field `late` of `q`, where the record is asked whole: no hypothesis in
+scope is a `function (i: Nat, past: Le(7, i)) -> ...`". Was open. A record with a field `late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit)`, written at `len`, gives LUS9003 ("an id that this store does not hold") at the function, not a refusal: the mend cannot build the field as a hole, and should say so. `std/channel.lus` keeps such facts outside its record, in `Holds`.
 
 ```lus
 (Ref, Access) = std.memory;

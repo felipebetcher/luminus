@@ -2198,6 +2198,32 @@ fn decided_now(ctx: &mut Ctx, given: &crate::call::Given, origin: Origin, place:
             }
         }
     }
+    // An erased field still open, at a type that holds no unknown, is a
+    // binder that no hypothesis in scope answered (`lang.md` 2.3).
+    for ((binder, value), ty) in given.binders.iter().zip(&given.values).zip(&given.types) {
+        let (term, ty_term) = (ctx.quote(value)?, ctx.quote(ty)?);
+        if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_none() {
+            continue;
+        }
+        if lus_core::zonk::has_unsolved_meta(ctx.cx(), ty_term).is_some() {
+            continue;
+        }
+        let field = ctx.text_of(binder.name);
+        let names = ctx.names();
+        let shown = ctx.show(ty, &names);
+        let loc = ctx.loc(origin);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::CANNOT_INFER,
+                loc,
+                format!(
+                    "the field `{field}` of `{place}`, where the record is asked whole: no hypothesis in scope is a `{shown}`; write the record with `{field} = ...`"
+                ),
+            )
+            .with_data("field", Data::str(field))
+            .with_data("type", Data::str(shown)),
+        ));
+    }
     Ok(())
 }
 
