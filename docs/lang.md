@@ -7060,7 +7060,11 @@ pub extern depth: function (P: Type) -> Nat;
   it was read to its end reaches nothing it did not reach there: its bounds
   come where it was first read. Parameters that name a binder inside the
   type, a field before it or a binder of a function type, name another
-  value at each place, and the `type` is read again there;
+  value at each place, and the `type` is read again there, but where it was
+  read to its end at parameters that differ only in which such binders they
+  name, the outermost first at both: there it reaches nothing more. A bound
+  of that first reading that names such a binder is never below a level
+  (below), and every other bound is the same at both places;
 - a `match` that does not reduce reaches what each of its branches reaches.
   Met again inside a branch, on all the same terms, it adds nothing, as
   `Self` does. Met again on a variable that one of its branches bound, a
@@ -11232,26 +11236,59 @@ where a driver made one, `.None` where it made none, as a union of section
 their end on its thread or each on a thread of its own, since `run` is
 made where the task is prepared, which names no driver.
 
-**Groups.** A group of at most 64 tasks of one machine lives in a cell
-the program gives, `GroupCell(F, n)`: a head, then `n` seats, each a
-`TaskCell(F = F)` at any arguments. Its bytes are 32 and `n` times the
-size of the seat.
+**Groups.** A group of tasks of one machine lives in a cell the program
+gives, `GroupCell(F, n)`, at `n` seats, one at least: a front, then `n`
+seats, each a `TaskCell(F = F)` at any arguments. The front is the head and
+two masks, `live` and `ended`, each `group_words(n)` words, ⌈n/64⌉: seat `s`
+is bit `s mod 64` of word `s / 64`. `ended` is followed by its marks,
+`mark_levels` words: levels of a word for each 64 words of the level below,
+up to a level of one word, so one word where the masks have 64 words or
+fewer. Its bytes are 24, 16 for each word of the masks, 8 for each word of
+marks, and `n` times the size of the seat: a front of 48 bytes for 64
+seats or fewer, and of 252,024 for a million. The program allocates the
+cell once, at the `n` it gives, and nothing allocates after.
 
 ```
-pub GroupHead = type { pub GroupHead(waiter: u64, ended: u64, live: u64, start: u32, count: u32) };
+pub GroupHead = type { pub GroupHead(waiter: u64, start: u32, count: u32, held: u32, low: u32) };
+pub GroupFront = type (n: Nat) {
+    pub GroupFront(head: GroupHead, live: Array(u64, group_words(n)), ended: Array(u64, end_words(n))),
+};
+pub GroupCell = type (F: Machine, n: Nat) {
+    pub GroupCell(front: GroupFront(n), seats: Array(TaskCell(F = F), n)),
+};
 ```
 
 `live` has a bit for each seat that holds a member, and is the truth: a
 ghost list of the seats, `members`, says what each holds and keeps the
-accesses of the free ones, and agrees with it. `ended` is a hint: a member
-sets its bit at its end with one `fetch_or` (section 4.10), but the answer
-comes from the seat's own end word, so a wrong bit costs one look. `start`
-is the seat the next look begins from, so answers go round the seats, and a
-member that ended is answered within `n` answers. `count` is the number of
-seats in use at run time, at most `n`. `waiter` is `sleeper`, `1`, where
-the program may sleep on the group, and `0` where no one does. `Group(F,
-n, at, members)` is a token; `n` is a key wherever a group is named, since
-the cell's layout reads it.
+accesses of the free ones, and each word of `live` is the mask of its 64
+seats in that list. `ended` is a hint: a member sets its bit at its end
+with one `fetch_or` on its word (section 4.10), but the answer comes from
+the seat's own end word, so a wrong bit costs one look. Bit `b` of word `k`
+of the first level of marks is set where word `64 k + b` of `ended` may
+have a bit set, and each level marks the one below it the same way. Where
+the word it set a bit in was zero, the member sets that word's mark, and
+goes up while the word it marked was zero; it does so before it reads
+`waiter`. A look clears a mark whose word reads zero, reads the word again,
+and sets the mark back where it is no longer zero. The marks are a hint as
+`ended` is, and nothing is proved of them. `start` is the seat
+the next look begins from, so answers go round the seats, and a member that
+ended is answered within `n` answers. `count` is the number of seats in use
+at run time, at most `n`; `held` is the number of members where the masks
+have more than one word, and stays 0 where they have one; `low` is the
+first word of `live` that may have a free seat. `waiter` is `sleeper`, `1`,
+where the program may sleep on the group, and `0` where no one does.
+`Group(F, n, at, members)` is a token; `n` is a key wherever a group is
+named, since the cell's layout reads it.
+
+A look reads words: `place` the words of `live` from `low`; `next` and
+`join_next` the word of `ended` and of `live` at `start`, then the marks
+from there round the words to the next word with a bit set, then that word.
+A group of 64 seats or fewer has one word, and each look is one word; for
+more, a look reads a few words of marks a level, about three levels for a
+million seats, and one that finds nothing reads every level once, never
+every word. Where the start's word has nothing, `join_next` takes whether a
+seat is live from the word of `live` where there is one, and from `held`
+where there are more.
 
 A group lives in plain functions and request builders, and the program
 writes each `await`, but for the wait for an end, `join_next` of
@@ -11260,41 +11297,64 @@ function of the library that awaits a `Future(F, args)` cannot be one,
 since its state would hold the future, which has no layout at a generic
 `F`.
 
-- `open_group(at)` takes the empty cell and gives the `Group`.
+- `open_group(at, count)` takes the empty cell and `count`, which is `n`,
+  and gives the `Group`. It writes the front, both masks at zero, and none
+  of the seats.
   `close_group(group)` asks `AllFree(members)`, no seat holding a member,
   and gives the cell back empty: a group closed with a live seat is
   refused.
-- `place(fut, group)` takes the lowest free seat, from `live` with `not`,
-  `ctz` and a compare with `count`, and prepares the member there; it gives
-  `.Error` with the future back where every seat is live. The program
-  awaits `member_spawn(...)`, the `.Spawn` request, and `placed` puts the
-  promise in the seat. The program proves nothing of the seat.
+- `place(fut, group)` takes the lowest free seat, from the words of `live`
+  with `not`, `ctz` and a compare with `count`, and prepares the member
+  there. Where every seat is live it gives `.Error` with the future and the
+  group back, and waits for nothing: a seat is free again only once the
+  program that holds the group has answered its member with `next` and
+  given it back with `release`, so a wait in `place` would wait on itself.
+  Nothing is prepared before a seat is found, so `place` is its own
+  question of room, as `room` is a loop's: the program that finds the
+  group full joins a member, releases its seat and places again. The
+  program awaits `member_spawn(...)`, the `.Spawn` request, and `placed`
+  puts the promise in the seat. The program proves nothing of the seat.
 - The program awaits `join_next(at, group, bound)`, which gives the group
   back and names no seat. It looks first, as `next` does, at `ended & live`
-  (`ended_mask`): where a member ended that `next` has not answered, or no
-  seat is live, it ends at once and asks nothing. Otherwise it sets
+  over the words (`ended_mask`): where a member ended that `next` has not
+  answered, or no seat is live, it ends at once and asks nothing. Otherwise it sets
   `waiter` to `sleeper` and looks again (`armed_mask`), each at seq_cst,
   and where that look finds none either it awaits `wait_next(head,
   bound)`, the `.JoinNext` request, which waits until a member may have
-  ended. So no order of the calls misses a member that ended: the program
+  ended. The request lends the driver the group's right to `waiter`
+  (`lend_waiter`, a `WaiterLoan`) and its reply gives it back
+  (`unlend_waiter`): a driver that steps the members on its own thread
+  writes its own key there as it parks the wait (`park_waiter`), where the
+  word still holds `sleeper`, and a member that ends reads it and hands it
+  to the driver in its last step (`Stepped.Ended`), which wakes that task
+  and no other. So no order of the calls misses a member that ended: the program
   may wait before it looks, or after `next` said `.NotYet`. Then
-  `next(group)` looks, clears the bit it answers with one `fetch_and`, and
-  gives one of four: `.Answered`, with the seat, its cell, the access to its
+  `next(group)` looks, clears the bit it answers with one `fetch_and` on
+  its word, and gives one of four: `.Answered`, with the seat, its cell, the access to its
   result at `.Init(value)` and the `Host` at `.Joined(did)` in front;
-  `.NotYet`, no member ended; `.Drained`, no seat is live, with
-  `AllFree`; `.Threaded`, a member that ran on a thread of its own, or
+  `.NotYet`, no member ended; `.Drained`, no seat is live, which a read of
+  every word of `live` at zero says, with `AllFree`; `.Threaded`, a member that ran on a thread of its own, or
   that set its bit there and has not written its end word yet, which
   the program joins with `driver.join(task, forever)` and gives back with
   `rejoined`.
 - `release(group, seat)` takes the seat back at `.Uninit`, once the caller
-  has moved the result out, and frees the seat.
+  has moved the result out, and frees the seat: its bit of `live` clears,
+  and `low` is at the seat's word at most.
 - `stop_all(group)` sets the stop bit of the end word of every live seat,
-  through the side of the word the group holds. The program then awaits
+  word by word of `live`, through the side of the word the group holds. The program then awaits
   `cancel_all(head)`, the `.CancelAll` request, so a driver wakes what the
   members have parked.
 
-A member holds a half of the group's remaining right, the `Stake` and the
-`Seen` of `ended` and `waiter`, and gives it back through its end. A group
+The words that members write, `waiter` and each word of `ended`, are
+sequential cells in two invariants of the group. The words of `ended` are
+as many as the words, a list `.Sequential(cells)` cannot spell, so their
+invariant's kind is `.Atomic` (section 4.8). `waiter` is in one of its
+own, `WaiterWord(head, wid)`, one cell of a shape that names no size, so a
+driver generic in the group opens it at a wait. A member holds the address
+of the group's front in its run word, which names no machine, and a half
+of the group's remaining right, the `Stake` of each invariant and the
+`Seen` of `waiter` and of each word of `ended`, and gives it back through
+its end. A group
 keeps no driver's key for a seat: `.Threaded` joins with key `0`. A member's
 machine stands in the type of the group's cell. Its `start` and its `step`
 take tokens, so it stands there whether its step ends or not (section 2.8):
@@ -11525,10 +11585,13 @@ A `.Yield` is answered at once, and its task goes to the back of the ring,
 after every task queued before it. `.Spawn` puts
 the child in a free seat; a `.Join` of a task that has not ended parks the
 joiner, whose key it writes in the end word, keeping the stop bit. A
-`.JoinNext` waits until any task of the loop ends, not only a member of
-that group, and is answered at once where no task is live; the program
-then looks with `next`. An end before it is seen by the look of
-`join_next`, since no task runs between the look and the wait. A stop reads the end word before each request; a
+`.JoinNext` writes its key in the group's `waiter` where that holds
+`sleeper`, and waits until a member of that group ends and hands the key
+back; it is answered at once where the word no longer holds `sleeper`, or
+where no task is live, and the program then looks with `next`. An end
+visits no other seat: only a spawn that waits for a seat is woken by any
+end. An end before the wait is seen by the look of `join_next`, since no
+task runs between the look and the wait. A stop reads the end word before each request; a
 request already parked is woken by `.Cancel`, which sets the bit and wakes
 the task at its key, or by `.CancelAll`, which wakes every stopped task
 parked, and ends `.Cancelled`.
@@ -12243,7 +12306,7 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`; the kind of each operation, `OpKind`, and its operation, reply and mail, `OpOf`, `ReplyOf`, `MailOf`, `Asking`, `ask`; a request by its kind where the code does not show it, `Kinded`, `kinded`, `ReplyKinded`, `split_request`, `reply_ref`, `reply_cast`, `reply_access`, `reply_emptied`; a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `armed_mask`, `sleeper`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`; the kind of each operation, `OpKind`, and its operation, reply and mail, `OpOf`, `ReplyOf`, `MailOf`, `Asking`, `ask`; a request by its kind where the code does not show it, `Kinded`, `kinded`, `ReplyKinded`, `split_request`, `reply_ref`, `reply_cast`, `reply_access`, `reply_emptied`; a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupFront`, `GroupCell`, `group_words`, `mark_levels`, `end_words`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `armed_mask`, `sleeper`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
 | `group.lus` | `join_next`, the wait of a group for the end of a member, which looks at the group first (section 4.11) |
 | `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
 | `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |

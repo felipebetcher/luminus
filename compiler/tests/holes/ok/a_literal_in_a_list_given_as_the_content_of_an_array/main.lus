@@ -1,0 +1,14 @@
+// A list given where the content of an array is asked owes its length
+// (lang.md 2.10). The `0` of its cells waits for its type until the call is
+// checked, and is typed before that length is asked. The read of the first
+// cell owes that it is inside the array, which a hole decides from the test.
+
+(Ref, Access) = std.memory;
+memory = std.memory;
+
+first = function (k: usize, base: Ref(Array(u64, nat(k))), access: Access(base, replicate(nat(k), Content.Init(0))))
+    -> (got: u64, access: Access(base, replicate(nat(k), Content.Init(0)))) {
+    .Yes = 0 < k else { .No { (got = 0, access = access) } };
+    (got = value, access = back) = memory.read_at(at = base, i = 0, access = access);
+    (got = value, access = back)
+};

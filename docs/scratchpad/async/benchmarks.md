@@ -733,3 +733,162 @@ address: the tokens have none. No message allocates.
   The 4 calls pingpong_long on `ring` gained are the doorbell's: `eventfd2`
   and `close` at `open` and `close`, and one `write` and one
   `io_uring_enter` at the end of the run.
+
+## Groups of any size, and every task alive (Linux)
+
+Branch `feat/wide-groups`, on the cloud machine (x86_64 Linux, 4 cores). A
+group's masks are ⌈n/64⌉ words in its cell, the size `n` the program's.
+Instructions are callgrind's, user space, glibc on its vector loops, minus
+the empty program, once each (deterministic). Peak is the median of three
+runs of GNU time's maximum resident set. Allocations from
+`count_alloc.so`. An op is a task of `many` (1,000,000) or a node or leaf of
+`skynet` (1,100,000). C over uring is not measured: liburing is not on the
+machine. Rust is the release build of `bench/async/rust`.
+
+Every task alive:
+
+| variant | ins/op | peak KB | allocs/op | bytes/op |
+|---|--:|--:|--:|--:|
+| many_all lus_all_evented | 1,229 | 267,196 | 0 | 280.9 |
+| many_all lus_all_ring | 1,351 | 275,112 | 0 | 289.2 |
+| many_all c_all_machine | 429 | 48,340 | 1.000 | 32.0 |
+| many_all c_all_evented | 433 | 48,340 | 1.000 | 32.0 |
+| many_all rs_all_futures | 2,376 | 322,336 | 4.000 | 322.3 |
+| many_all rs_all_tokio_ct | 2,603 | 393,564 | 1.000 | 280.8 |
+| skynet lus_full_evented, two levels | 1,148 | 146,624 | 0.091 | 438.2 |
+| skynet lus_full_ring, two levels | 1,308 | 148,268 | 0.091 | 453.4 |
+| skynet lus_full_evented, depth 6 | 793 | 71,932 | 0.100 | 222.3 |
+| skynet lus_full_ring, depth 6 | 987 | 72,836 | 0.100 | 237.3 |
+| skynet c_full_machine | 418 | 70,868 | 1.010 | 56.6 |
+| skynet c_full_evented | 422 | 70,868 | 1.010 | 56.6 |
+| skynet rs_full_futures | 2,347 | 615,712 | 4.040 | 554.9 |
+| skynet rs_full_tokio_ct | 2,539 | 427,456 | 1.010 | 273.9 |
+
+- `many_all`: a million tasks in one group of a million seats. A task costs
+  about what it costs with 64 alive (1,090 on `evented`): a look and a
+  place each read the word they reach first, and `low` and the rotating
+  start keep them there. The rows are with the marks (1,201 and 1,323
+  without).
+- The two-level rows are skynet's own tree with every task alive: the root
+  places all 100,000 nodes in one group before it joins any, each node its
+  ten leaves, 1,100,001 tasks. C's and Rust's are a tree of fan-out 10 and
+  depth 6 (1,111,111 tasks). `skynet_full` is now that tree too (the
+  depth-6 rows, branch `perf/group-wake`): it checks since the formation
+  walk reads a type once for the binders it names. Before the wake by key
+  98.8% of its instructions were `ends_wake`: at each end the loop visited
+  every seat it ever used and woke each task waiting on a group, 111,111
+  of them among 1.1 million seats, which no callgrind run finished. Now a
+  wait lends the driver the group's `waiter`, the driver writes its key
+  there, and the member that ends hands it back: an end wakes one task.
+- Bytes per op count the seat tables of the loop (2^20 seats, 2^21 for
+  `skynet_full`) and the group's cell spread over the operations; both are
+  one allocation, mapped as the seats are used.
+
+Peak memory against the tasks alive, a million tasks spawned and joined
+in a group of `n` seats, at most `n` alive (`many` on `evented`):
+
+| alive at once | peak KB | per live task over 64 alive |
+|--:|--:|--:|
+| 64 | 1,524 | |
+| 1,000 | 1,780 | 274 B |
+| 10,000 | 4,028 | 252 B |
+| 100,000 | 27,964 | 264 B |
+| 1,000,000 | 267,196 | 266 B |
+
+The pages follow the live count, not the seats reserved: the loop
+reserves 2^20 seats in every row. A live task is about 265 bytes, a seat of
+the loop's tables (176) and the rest its seat in the group, against
+47 for C (one `malloc` a task) and 280 to 390 for tokio.
+
+The cost at 64 seats or fewer (one word): before groups of any size (the
+library at `perf/evented-in-place`), the first version of them, and now
+(with the marks below):
+
+| program | before | first | now |
+|---|--:|--:|--:|
+| many, evented | 1,084 | 1,188 | 1,090 |
+| many, ring | 1,233 | 1,313 | 1,214 |
+| skynet, evented | 1,094 | 1,214 | 1,090 |
+| skynet, ring | 1,269 | 1,389 | 1,260 |
+
+Peak and allocations are unchanged. The first version cost `next` its
+inlining: LLVM's threshold is 225 and `next` cost 245. It is inlined
+again, at 185: the look of the first word is one `&` with the bits at and
+above the start or below it, one `ctz` and one seat, and what serves more
+than one word (`low`, `held`, the marks) is behind a test of the number of
+words, a constant of the cell's type, which folds. `join_next`'s look
+(`ended_mask`) names no seat and is inlined too.
+
+### One ended member among a million sleeping ones
+
+`sparse` (scratchpad program, not in `bench/async`): a group of a million
+seats; 999,999 members sleep until stopped; then 10,000 times the root
+places a member that yields once and ends, and waits for it alone with
+`join_next` and `next`. Per answer, the run with 10,000 rounds less the
+run with none, callgrind, on `evented`:
+
+| | ins/answer | of which the group's looks |
+|---|--:|--:|
+| 64 seats, 63 sleepers | 2,318 → 2,322 | |
+| a million seats, scan of the words | 400,029 | 343,068 |
+| a million seats, marks | 57,128 | about 300 |
+
+Each look without marks read every word of `ended` and of `live`, 15,625
+each, twice before each sleep. With marks it reads the start's word and a
+word or two a level, three levels at a million seats. The other 56,961
+instructions an answer are `evented`'s, the same with or without marks:
+the member's yield goes through the heap of a million sleeping deadlines
+(`swap_sleeper` 24,800, `wake_stopped` 11,600, `take_sleeper` 8,800,
+`give_up` 5,900, `settle` 3,904). That was the table of sleepers of
+`perf/evented-in-place` at `0651c63b`. On `3993d2aa`, where a parked
+request stays in its mail and the table is gone, the same program costs
+7,887 an answer, and 7,600 of them are not the answer's: the run with
+rounds stops a million parked sleepers at its end (999,999 calls of
+`give_up` from `wake_stopped`), where the run with none stops them before
+they park. A yield among a million sleepers costs about 300.
+
+Prior art: Linux's `sbitmap` scans its words from a per-CPU hint and has
+no level above them (it serves a queue's tags, a few thousand bits); Xen's
+2-level event channels put a selector word over the pending bits; Go's
+page allocator keeps a radix tree of summaries over every page. The marks
+are Go's and Xen's answer for a search among millions.
+
+With every task alive (dense), the marks cost little: `many_all` is 1,229
+on `evented` (1,201 without marks) and 1,351 on `ring` (1,323): a member
+sets a mark only where its word was zero, once each 64 ends here, and
+`next` at a million seats is a call of its own (cost 470).
+
+## Compiler performance: checking programs with large groups
+
+For the round that makes the compiler faster. Wall time of `lus check`
+on the cloud machine (4 vCPUs), `checked` profile, one run each.
+
+- The time does not depend on the size of a group. `many_all` checks in
+  43 to 46 s at 64 seats and at a million; `std/driver.lus` alone in 7 s.
+  The 7 s against 44 s first read as a cost of `n` were the library
+  against a whole program. The unfoldings counted at 64 and at a million
+  were the same, 9,536,020, and the library before groups of any size
+  checked the same program in 41 s. `group_words(n)` and `end_words(n)`
+  are computed on closed numbers in binary, so a `replicate` or a
+  `mark_levels` at a million costs what it costs at 64.
+- What takes the time is the program, not the group: each machine's
+  `place`, `placed`, `next` and `release` are checked at its own `F`, and
+  most of the 44 s is the elaborator and the core checker over the
+  member's tokens. The depth-6 `skynet_full` (six machines, five levels
+  of groups) checks in about 78 s, of which the kernel is 11 s.
+- The `2^64 - 1` trap. A closed `18446744073709551615` given where a `u64`
+  is a type's argument (the `narrow` of a look, written as a literal, and
+  so `nat(narrow)` in `pick_is: Eq(nat(pick), bitwise(.And, 64, ...))`)
+  made a build run for more than 20 minutes, in conversion, unfolding
+  `repeat_of` and `bitwise` on that number; it was stopped, not finished.
+  `pow2` at a closed width and the arithmetic are computed in binary; the
+  bit functions of the prelude are not, as far as this was seen. A `const
+  sub_wrap(a = 0, b = 1)`, which the checker computes, is the same number.
+  The library builds every such word at run time from a word it read
+  (`or(above, below)`, `or(word, not(word))`). To look at in the compiler
+  round: how many steps `bitwise` and `half` take on a closed number, and
+  whether they can be computed in binary as `add` and `div` are.
+- A type met again at the fields of each level of a recursive family
+  (`L0`..`L5`, ten constructors each) hit `MAX_FORMERS_READ` in the
+  formation walk (LUS9002) before the fix that reads it once for the
+  binders it names (`compiler/tests/holes/ok/a_type_named_again_at_the_fields_of_each_level`).
