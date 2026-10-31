@@ -10961,8 +10961,9 @@ of its seats at `open`, one allocation each for
 `tasks` seats, and writes a seat's cells only once a task first takes it: the
 system maps a page of a table once a task is placed in it, so the memory a
 loop holds follows the most tasks it ran at once, and not `tasks`. A seat
-takes 176 bytes of these tables on `evented` and 184 on `ring`, so the
-default reserves about 180 MB of address space for each loop. No request
+takes 72 bytes of these tables on `evented` and 184 on `ring`, so the
+default reserves about 75 MB of address space for each loop on `evented`,
+and 190 MB on `ring`. No request
 allocates, and no loop allocates after `open`. Where the system commits
 memory at the allocation, with no overcommit, the whole of `tasks` is
 committed at `open`, and the program gives the count it needs.
@@ -11005,9 +11006,10 @@ pub Answer = tracked type (box: Ref(Mail), want: Request, wake: Name, fill: Name
   `Parked` names for the driver.
 - The driver takes out of the mail what the operation needs: the bound of
   a yield, read where it lies, with `asked_yield`, which empties the mail
-  in place, and any other request whole, with `take_request`. Then
-  `driver.answer` writes the reply over it
-  and fills the answer with the access to the mail. The driver wakes the
+  in place; the tokens a call needs, out of a request it leaves in the
+  mail (below); or the whole request, with `take_request`, where it
+  performs it by value. Then `driver.answer` writes the reply over it and
+  fills the answer with the access to the mail. The driver wakes the
   step again with the half of the answer's `Stake` and the ticket of `wake`
   that `answer` gives. The step takes the access out of the answer and
   reads the reply in the mail, the reply to what the task asked.
@@ -11019,6 +11021,21 @@ pub Answer = tracked type (box: Ref(Mail), want: Request, wake: Name, fill: Name
 So a parked request keeps its tokens in the task's own mail, where the reply
 comes back with them: no byte of a buffer is copied, and nothing of the step
 is typed by a request.
+
+**A request that waits in the mail.** A driver that cannot answer a request
+at once may leave it in the mail and call the system again later through
+the mail's address. A `match` on the address of the request's operation
+reads its tag, the call reads the plain fields in their cells, and it takes
+out only the tokens it needs, which it gives back (sections 2.6, 2.10).
+After a call that would block, the request in the mail is the request
+asked, but a read: the call gives the buffer back at what it left in it, so
+the read is written back over its operation with the buffer's access at
+that content, `before` and `full` with it. `Laid(asked, now)` of
+`driver.lus` says that the operation `now` in the mail is the operation
+`asked` so: the same, or a read with the same descriptor, buffer and size
+whose buffer is at another content. The reply is to the request asked,
+built from the tokens of the one in the mail, and is written over the mail
+when it comes.
 
 An async body gives its child a cell of its frame, an `alloca` whose scope
 holds the join (above), or a cell from a `Heap` it opens from its `Host`, as
@@ -11304,22 +11321,23 @@ spawned while it runs on one thread, over epoll or kqueue, chosen by `match
 target`, edge-triggered, through `poller.lus`. Its `Loop` holds the
 poller's descriptor, the doorbell of the bells, and the tables of the
 loop, made once by `open`: the seats, and its registrations, indexed by
-descriptor, 4096. The seats are three arrays of `tasks` cells (Seats,
+descriptor, 4096. The seats are five arrays of `tasks` cells (Seats,
 above), written in order from the first and never wiped: the cells below
 the count of seats used hold seats and the rest are empty, so a run sets up
 nothing it does not use, and empties at its end only the cells it used. A
-seat holds what steps a task, its cell, its `run` and its header; what a
-task whose request waits keeps, what the request held as the call that
-would have blocked left it, the access to the task's mail, empty, and the
-answer it will read, is at the same index of a second array; and four
-arrays of words hold the seat's link on the ring of seats to visit, its
-mark, its deadline and an entry of the stack of freed seats. The loop's
+seat holds what steps a task, its cell, its step and its header, and,
+while the task's request waits, the address of the task's mail, where the
+request lies, the access to the mail and the answer the task will read;
+four arrays of words hold the seat's link on the ring of seats to visit,
+its mark, its deadline and an entry of the stack of freed seats. The loop's
 counts are in one cell, and its functions take that cell's address. A
 yield is answered where it lies in the task's mail, its bound read there
 and the mail emptied in place (`asked_yield` of `driver.lus`); any other
-request is moved out of the mail whole where it is begun (`take_request`),
-and its reply written there when it comes (`answer`). A spawned task
-sits in a seat and is stepped through its cell and its `run`; the key of a
+request is begun where it lies, and stays there while it waits: the loop
+calls the system again through the mail's address (A request that waits in
+the mail, above), and writes the reply over the request when it comes
+(`answer`). A spawned task sits in a seat and is stepped through its cell
+and its step; the key of a
 spawn is its seat, and `.Cancel` checks the header's address in the seat
 before it acts. The root is stepped through `step_machine`, with the mail
 of its `TaskCell`, whose requests and replies go the same way. When the root

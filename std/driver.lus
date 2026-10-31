@@ -2632,6 +2632,83 @@ pub asked_yield = function (want: 0 Request, box: Ref(Mail), access: Access(box,
     }
 };
 
+// ---- A request that waits in the mail ---------------------------------------
+// A driver that cannot answer a request at once may leave it in the mail and
+// call the system again later, through the mail's address. A call that would
+// block gives back the tokens it took, and the request holds them again: a
+// read's buffer at what the call left in it, any other request as it was
+// asked (lang.md 4.11). `Laid(asked, now)` says that the operation `now` in
+// the mail is the operation `asked` so: the reply is to `asked`, and it is
+// built from the tokens of `now`. It is erased.
+pub Laid = 0 type (asked: Op, now: Op) {
+    pub Asked(op: Op): Self(op, op),
+    pub Read(
+        file: Descriptor,
+        waits: Waits,
+        given: Open(file, waits),
+        free: Free(waits),
+        n: Nat,
+        buffer: Ref(Array(u8, n)),
+        before: Array(u8, n),
+        lent: Access(buffer, before),
+        size: usize,
+        whole: Eq(nat(size), n),
+        full: Filled(before),
+        open: Open(file, waits),
+        after: Array(u8, n),
+        access: Access(buffer, after),
+        still: Filled(after),
+    ): Self(
+        .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = before, access = lent, whole = whole, full = full),
+        .Read(file, buffer, size, waits = waits, open = open, free = free, n = n, before = after, access = access, whole = whole, full = still),
+    ),
+};
+
+// A read that lies in the mail, as it was asked: the same descriptor,
+// buffer and size, with the buffer at what it held then.
+pub laid_read = tracked function (
+    asked: 0 Op,
+    file: 0 Descriptor,
+    waits: Waits,
+    open: 0 Open(file, waits),
+    free: Free(waits),
+    n: Nat,
+    buffer: 0 Ref(Array(u8, n)),
+    before: 0 Array(u8, n),
+    access: 0 Access(buffer, before),
+    size: 0 usize,
+    whole: Eq(nat(size), n),
+    full: Filled(before),
+    laid: Laid(asked, .Read(file, buffer, size, waits = waits, open = open, free = free, n = n, before = before, access = access, whole = whole, full = full)),
+) -> (
+    first: 0 Array(u8, n),
+    given: 0 Open(file, waits),
+    lent: 0 Access(buffer, first),
+    filled: Filled(first),
+    was: Eq(asked, .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = first, access = lent, whole = whole, full = filled)),
+) {
+    match laid {
+        .Asked { (.Refl, first = before, given = open, lent = access, filled = full) }
+        .Read(given = g, before = b, lent = l, full = f) { (.Refl, first = b, given = g, lent = l, filled = f) }
+    }
+};
+
+// Whether an operation is a read.
+pub reads = function (op: 0 Op) -> Bool {
+    match op {
+        .Read { .Yes }
+        _ { .No }
+    }
+};
+
+// Any operation but a read lies in the mail as it was asked.
+pub laid_plain = tracked function (asked: 0 Op, now: 0 Op, laid: Laid(asked, now), plain: Eq(reads(now), .No)) -> Eq(asked, now) {
+    match laid {
+        .Asked { .Refl }
+        .Read { match plain { } }
+    }
+};
+
 // Performs the request that lies in the mail `mail`, as `perform` does, and
 // writes its reply over it there. The request is moved out whole, as
 // `perform` takes it.
