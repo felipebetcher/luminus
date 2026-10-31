@@ -198,20 +198,24 @@ by a function of a known value is the type it reduces to).
   with the erased request: `yield_now = function () -> (op: YieldOp, bound:
   Bound, want: 0 Request, same: Eq(want, .Request(kind = .Yield, op, bound)))`.
 
-### The step (machine.rs)
+### The step (machine.rs), as built
 
-- The mail of a stop is a field of that stop's variant of the state, typed
-  `MailOf(.K)` with the kind the await's request names: laid out at that
-  operation's size, overlapping the other stops' fields.
-- At the stop the step writes the state with `m = .Asked(op, bound)`, cuts
-  the mail's field out of the state's access, and hands up
-  `.Wait(kind, mail: Ref(MailOf(kind)), access)`; the shell stays in `Own`.
-- The driver answers in place: `.Replied(...)` over the field.
-- At the resume the field is mended into the state and the reply moves out
-  with it, or is read in place before the state is moved out.
-- A child's request lies in the child's state, in the parent's slot; the
-  parent hands up the child's kind and address as they are.
-- `TaskCell` loses `mail`.
+A mail inside the stop's own variant of the state needs two rule changes
+(lang.md 2.10: a tag read through a shell, a variant field's address named in
+a family; 2.4: a field of a type stuck on a kind in the cycle of `Stepped`),
+so it waits. What is built needs none:
+
+- The mail lies in the frame's `Slots`: one cell for each operation kind the
+  machine's own stops await, as a record field a family can name. A stop
+  whose operation the code does not show holds the mail of every kind.
+- `Awaiting(args, at, state)` gives an erased `Asking` (kind, operation,
+  bound and the mail's address), so `Wake.same` ties the driver's box to the
+  cell. `Stepped` and `Answer` have one constructor per kind.
+- At the stop the step writes `.Asked(op, bound)` into its kind's cell and
+  hands up `.Wait(kind, box, op, bound, access)`; at the resume it reads the
+  reply where it lies. A child's mail lies in the child's slots.
+- `TaskCell` has no mail: a task cell that only yields is 88 bytes (it was
+  112). The mail in the stop's variant would take it to about 48.
 
 ### The drivers
 
