@@ -634,23 +634,58 @@ reserves 2^20 seats in every row. A live task is about 265 bytes, a seat of
 the loop's tables (176) and the rest its seat in the group, against
 47 for C (one `malloc` a task) and 280 to 390 for tokio.
 
-The cost at 64 seats or fewer (one word), before (the library at
-`perf/evented-in-place`) → after:
+The cost at 64 seats or fewer (one word): before groups of any size (the
+library at `perf/evented-in-place`), the first version of them, and now
+(with the marks below):
 
-| program | before | after |
+| program | before | first | now |
+|---|--:|--:|--:|
+| many, evented | 1,084 | 1,188 | 1,090 |
+| many, ring | 1,233 | 1,313 | 1,214 |
+| skynet, evented | 1,094 | 1,214 | 1,090 |
+| skynet, ring | 1,269 | 1,389 | 1,260 |
+
+Peak and allocations are unchanged. The first version cost `next` its
+inlining: LLVM's threshold is 225 and `next` cost 245. It is inlined
+again, at 185: the look of the first word is one `&` with the bits at and
+above the start or below it, one `ctz` and one seat, and what serves more
+than one word (`low`, `held`, the marks) is behind a test of the number of
+words, a constant of the cell's type, which folds. `join_next`'s look
+(`ended_mask`) names no seat and is inlined too.
+
+### One ended member among a million sleeping ones
+
+`sparse` (scratchpad program, not in `bench/async`): a group of a million
+seats; 999,999 members sleep until stopped; then 10,000 times the root
+places a member that yields once and ends, and waits for it alone with
+`join_next` and `next`. Per answer, the run with 10,000 rounds less the
+run with none, callgrind, on `evented`:
+
+| | ins/answer | of which the group's looks |
 |---|--:|--:|
-| many, evented | 1,084 | 1,188 (+9.6%) |
-| many, ring | 1,233 | 1,313 (+6.5%) |
-| skynet, evented | 1,094 | 1,214 (+11.0%) |
-| skynet, ring | 1,269 | 1,389 (+9.5%) |
+| 64 seats, 63 sleepers | 2,318 → 2,322 | |
+| a million seats, scan of the words | 400,029 | 343,068 |
+| a million seats, marks | 57,128 | about 300 |
 
-Peak and allocations are unchanged. Before, `next` and the look of
-`join_next` were inlined into the program's loop; now they are calls of
-their own, about 70 instructions each per member answered: a look starts
-from the word of `start` and goes round the words, and an answer reads its
-word of `ended` through the index of the word. Taking the number of words
-from the cell's type, a constant (`words_of`), and not from `count` let
-the loops fold for one word and took 25 to 40 instructions off.
+Each look without marks read every word of `ended` and of `live`, 15,625
+each, twice before each sleep. With marks it reads the start's word and a
+word or two a level, three levels at a million seats. The other 56,961
+instructions an answer are `evented`'s, the same with or without marks:
+the member's yield goes through the heap of a million sleeping deadlines
+(`swap_sleeper` 24,800, `wake_stopped` 11,600, `take_sleeper` 8,800,
+`give_up` 5,900, `settle` 3,904). That is the cost of one yield of a task
+when a million others sleep, and is the sleeper region's to look at.
+
+Prior art: Linux's `sbitmap` scans its words from a per-CPU hint and has
+no level above them (it serves a queue's tags, a few thousand bits); Xen's
+2-level event channels put a selector word over the pending bits; Go's
+page allocator keeps a radix tree of summaries over every page. The marks
+are Go's and Xen's answer for a search among millions.
+
+With every task alive (dense), the marks cost little: `many_all` is 1,229
+on `evented` (1,201 without marks) and 1,351 on `ring` (1,323): a member
+sets a mark only where its word was zero, once each 64 ends here, and
+`next` at a million seats is a call of its own (cost 470).
 
 ## Compiler performance: checking programs with large groups
 
