@@ -3199,7 +3199,9 @@ checker does both, where a field or the whole is asked (section 4.6):
   field by field, by conversion and then by 3.2: a content that no constructor
   writes, a variable `held`, is given when its fields are those. Where none is
   asked, it is the constructor applied to the contents of the fields as they
-  are then, with its erased fields found or decided (section 2.3). The mend is
+  are then, with its erased fields found or decided (section 2.3); an erased
+  field that nothing else fixes is the one the shell keeps, where its type
+  at the content of the shell is the type it has now. The mend is
   checked in one go. The record may be invalid in between, and the error, if
   any, is where the whole is asked.
 - Where the content that is asked is known, it says which of the two mends is
@@ -3289,7 +3291,11 @@ its constructor, `.Init(.C(fields))`, the cell is the record of `.C`:
 - `p.f` is the cell of the field `f` of `.C`, and `p.f.ref` its address, a
   `Ref` of the type of that field. The constructor is the one the access in
   scope at `p` states where the path is written: in the branch `.C` of a
-  `match` on `p` (section 2.6), or after a write of `.C(...)` whole. A path
+  `match` on `p` (section 2.6), or after a write of `.C(...)` whole. In the
+  branch, an access whose content is `.Init(x)` states `.C` whatever `x`
+  is: a name, which the branch defines as `.C(fields)`, or any other value,
+  a path as `want.op`, which the hypothesis of the branch equates with it,
+  and the access is cast along that equation. A path
   to a field of a variant whose access states no constructor is LUS2011:
   "`p` holds a `Seat`, of several constructors: `match p` to reach a field".
 - The address of a field of `.C` is an address of its own, `p.f.ref`, which
@@ -8007,6 +8013,11 @@ them:
 - Where no candidate is proved the same, one whose address is neither proved
   the same nor proved apart stops the search with the counterexample of 3.1,
   "I do not know that `p` is `q`: `p = 16`, `q = 24`" (LUS4008).
+- A question about a candidate that a limit of 3.1 or 3.2 keeps from being
+  decided leaves that candidate neither proved nor apart: a limit says
+  nothing of the two addresses (section 8). Another candidate proved the
+  same still answers, and only where none does is the limit the error
+  (LUS9002).
 - Where every candidate is proved apart, there is no access (LUS4018).
 
 A request that fixes the content, as `access: Access(at, .Uninit)` of `free`

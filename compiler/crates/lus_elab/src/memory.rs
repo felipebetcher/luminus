@@ -4886,6 +4886,10 @@ pub struct Doubt {
     /// The question that was not decided: the equation of the two
     /// addresses, and the address of the candidate.
     pub question: (Value, Value),
+    /// The error of the limit that kept the question from being decided,
+    /// where one did: it says nothing of the two addresses (`lang.md`
+    /// section 8).
+    pub limit: Option<Box<Diagnostic>>,
 }
 
 /// Whether two addresses are apart by where their paths from one root part
@@ -5065,10 +5069,26 @@ pub fn same_address(
     let asked_inside = crate::address::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
     let held_inside = crate::address::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
     let goal = Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()]));
-    let failed = match ctx.ask_quietly(&goal, origin)? {
-        Asked::Proved(proof) => return Ok(Same::Proved(proof)),
-        Asked::Waits(_) => return Ok(Same::Waits),
-        Asked::Refuted(failed) => failed,
+    let names = ctx.names();
+    let question = (goal.clone(), held.clone());
+    let failed = match ctx.ask_quietly(&goal, origin) {
+        Ok(Asked::Proved(proof)) => return Ok(Same::Proved(proof)),
+        Ok(Asked::Waits(_)) => return Ok(Same::Waits),
+        Ok(Asked::Refuted(failed)) => failed,
+        // A limit kept the question from being decided: the candidate is
+        // in doubt, and another proved at the address answers whatever is
+        // known of it (`lang.md` 4.6). Where none does, the limit is the
+        // error.
+        Err(ElabError::Plain(limit)) if limit.code == codes::TERM_TOO_DEEP => {
+            return Ok(Same::NotKnown(Box::new(Doubt {
+                held: ctx.show(held, &names),
+                asked: ctx.show(asked, &names),
+                counterexample: None,
+                question,
+                limit: Some(limit),
+            })));
+        }
+        Err(error) => return Err(error),
     };
     if let Some(not) = builtins.global(Known::PreludeNot) {
         let apart = applied(ctx, not, vec![goal])?;
@@ -5087,15 +5107,12 @@ pub fn same_address(
             None
         }
     };
-    let names = ctx.names();
     Ok(Same::NotKnown(Box::new(Doubt {
         held: ctx.show(held, &names),
         asked: ctx.show(asked, &names),
         counterexample,
-        question: (
-            Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()])),
-            held.clone(),
-        ),
+        question,
+        limit: None,
     })))
 }
 
@@ -5345,8 +5362,12 @@ pub fn not_known(ctx: &Ctx, request: &Request, doubt: &Doubt) -> ElabError {
         held,
         asked,
         counterexample,
+        limit,
         ..
     } = doubt;
+    if let Some(limit) = limit {
+        return ElabError::Plain(limit.clone());
+    }
     let message = match counterexample {
         Some(found) => format!("I do not know that `{held}` is `{asked}`: {found}"),
         None => format!("I do not know that `{held}` is `{asked}`"),

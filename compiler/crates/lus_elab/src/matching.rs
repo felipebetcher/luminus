@@ -1861,7 +1861,9 @@ fn branch(
         let hypotheses = push_hypotheses(ctx, &owed, case.pat, refined)?;
         let body = with_as(ctx, as_name, (&shape.subject.ty, &applied), &mut |ctx| {
             open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
-                body_of(ctx, shape, (case, here), &expected, &mut *rest)
+                stated_in_branch(ctx, shape, &applied, &mut |ctx| {
+                    body_of(ctx, shape, (case, here), &expected, &mut *rest)
+                })
             })
         })?;
         Ok((opened.names, hypotheses, body))
@@ -2431,6 +2433,76 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
         ctx.cx_mut().push_def(level, applied);
     }
     Value::var(level)
+}
+
+/// The body of the branch `.C` of a `match` on an address, where the access
+/// at the address states `.C` (`lang.md` 2.10). A content `.Init(x)` whose
+/// `x` the branch defines as `.C(fields)` states it already. Any other, a
+/// path as `want.op`, is cast along what 3.2 reads of the hypothesis of the
+/// branch, `Eq(x, .C(fields))`: the two contents are equal, and the body has
+/// the access at `.Init(.C(fields))`.
+fn stated_in_branch(
+    ctx: &mut Ctx,
+    shape: &Shape<'_>,
+    applied: &Value,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let Some(placed) = &shape.subject.place else {
+        return body(ctx);
+    };
+    let origin = shape.subject.origin;
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(init), Some(content_ty), Some(eq)) = (
+        builtins.global(Known::MemoryAccess),
+        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.type_con(Known::PreludeContent),
+        builtins.type_con(Known::PreludeEq),
+    ) else {
+        return body(ctx);
+    };
+    let (path, _, ty) =
+        crate::tokens::at_path(ctx, placed.token.root, &placed.token.steps, origin)?;
+    let Some(args) = crate::memory::arguments_of(ctx, &ty, access, 4)? else {
+        return body(ctx);
+    };
+    let [cell, _, content, _] = args.as_slice() else {
+        return body(ctx);
+    };
+    if let Some(Some(_)) = lus_core::check::tokens::stated_arm(ctx.cx(), cell, content, 0)? {
+        return body(ctx);
+    }
+    let to = Value::Ctor(init, Rc::from(vec![cell.clone(), applied.clone()]));
+    let held = Value::TypeCon(content_ty, Rc::from(vec![cell.clone()]));
+    let goal = Value::TypeCon(eq, Rc::from(vec![held, content.clone(), to.clone()]));
+    let crate::holes::Asked::Proved(proof) = ctx.ask_quietly(&goal, origin)? else {
+        return body(ctx);
+    };
+    let Some((cast, cast_ty)) =
+        crate::equal_types::cast_along(ctx, origin, path, &ty, (2, &to), proof)?
+    else {
+        return body(ctx);
+    };
+    // The cast is a use of this branch, as what its body uses is.
+    let used = ctx.token_uses_len();
+    let loc = ctx.loc(origin);
+    crate::tokens::used_by(ctx, path, loc, "the match");
+    let place = shape.text.clone().unwrap_or_default();
+    let name = ctx.made_name(&format!("{place}.access"));
+    let ty_term = ctx.quote(&cast_ty)?;
+    let here = ctx.locals_len();
+    ctx.push_bound(None, name, cast_ty, None);
+    let rest = body(ctx);
+    ctx.truncate_locals(here);
+    ctx.leave_branch_uses(used);
+    Ok(crate::memory::binding(
+        ctx,
+        name,
+        ty_term,
+        lus_core::term::Written::None,
+        cast,
+        rest?,
+        origin,
+    ))
 }
 
 /// Whether the branch defines the scrutinee, a name no binding gave a value,

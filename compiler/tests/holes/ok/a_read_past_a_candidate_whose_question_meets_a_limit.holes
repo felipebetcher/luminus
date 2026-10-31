@@ -1,0 +1,5 @@
+hole compiler/tests/holes/ok/a_read_past_a_candidate_whose_question_meets_a_limit/main.lus:16:21
+  goal Eq(2, 2)
+  hypothesis q.deref.same: Eq(q.deref.got, 2)
+  hypothesis the `same` of `q.deref` at line 15: Eq(2, 2)
+  decided
