@@ -1953,11 +1953,19 @@ fn bound(cx: &Cx, term: crate::ids::TermId, place: usize) -> Option<(usize, Opti
     let crate::term::Term::App(head, args) = store.term(term)? else {
         return None;
     };
-    let le = |term: crate::ids::TermId| {
+    let former = |term: crate::ids::TermId| {
         matches!(store.term(term), Some(crate::term::Term::TypeCon(id))
             if Some(id) == builtins.type_con(Known::PreludeLe))
     };
-    // A name in the source stands for a global whose body is the type former.
+    // A name in the source stands for a global whose body is the type
+    // former applied to its parameters under a lambda.
+    let le = |term: crate::ids::TermId| match store.term(term) {
+        Some(crate::term::Term::Lam(_, body)) => match store.term(body) {
+            Some(crate::term::Term::App(head, _)) => former(head),
+            _ => false,
+        },
+        _ => former(term),
+    };
     let strict = match store.term(head)? {
         crate::term::Term::Global(id) if Some(id) == builtins.global(Known::PreludeLt) => true,
         crate::term::Term::Global(id) if cx.signature().global(id)?.body.is_some_and(le) => false,
