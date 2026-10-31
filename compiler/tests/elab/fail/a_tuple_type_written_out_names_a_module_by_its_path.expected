@@ -1,0 +1,8 @@
+error[LUS2002]: cannot infer: the tuple's fields give no type: `one` and `two` hold the same value, which the type of `access` names
+ --> compiler/tests/elab/fail/a_tuple_type_written_out_names_a_module_by_its_path/main.lus:8:12
+  |
+8 |     both = (one = content, two = content, access = access);   //~ ERROR LUS2002
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = reason: the tuple's fields give no type: `one` and `two` hold the same value, which the type of `access` names
+  = fix: write the type where the tuple is bound, `(one: 0 Array(u8, 4), two: 0 Array(u8, 4), access: std.memory.Access(room, one))`, with a field's name in a later field's type where that type depends on it
+1 error

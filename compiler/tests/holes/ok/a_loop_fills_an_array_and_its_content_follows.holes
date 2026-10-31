@@ -68,9 +68,9 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis the hypothesis of the branch `.Yes` at line 25: Eq(lt(a = i, b = count), Yes)
   hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
   hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
-  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(count)), values)
-  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = values)), 0))
-  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = values)), memory.size(Array(u64, nat(count)))), 18446744073709551616)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, nat(count)), values)
+  hypothesis placed(access).not_null: Not(Eq(nat(std.memory.address(at = values)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(std.memory.address(at = values)), std.memory.size(Array(u64, nat(count)))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:31:9
   goal Eq(length(cells), nat(count))
@@ -84,9 +84,9 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis the hypothesis of the branch `.Yes` at line 25: Eq(lt(a = i, b = count), Yes)
   hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
   hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
-  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(count)), values)
-  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = values)), 0))
-  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = values)), memory.size(Array(u64, nat(count)))), 18446744073709551616)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, nat(count)), values)
+  hypothesis placed(access).not_null: Not(Eq(nat(std.memory.address(at = values)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(std.memory.address(at = values)), std.memory.size(Array(u64, nat(count)))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:31:9
   goal Eq(content_at(update(cells, nat(i), Uninit), nat(i)), Uninit)
@@ -176,9 +176,9 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
   hypothesis grown: Eq(length(append(xs, Cons(value, Nil))), add(length(xs), length(Cons(value, Nil))))
   hypothesis filled: Eq(update(append(xs, replicate(sub(nat(count), nat(i)), Uninit)), length(xs), value), append(snoc(xs, value), replicate(sub(nat(count), nat(next)), Uninit)))
-  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(count)), values)
-  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = values)), 0))
-  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = values)), memory.size(Array(u64, nat(count)))), 18446744073709551616)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, nat(count)), values)
+  hypothesis placed(access).not_null: Not(Eq(nat(std.memory.address(at = values)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(std.memory.address(at = values)), std.memory.size(Array(u64, nat(count)))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
   goal Eq(update(cells, nat(i), value), append(snoc(xs, value), replicate(sub(nat(count), nat(next)), Uninit)))
@@ -201,9 +201,9 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis small: Lt(nat(count), 4294967296)
   hypothesis xs_ok: Eq(0, length(Nil))
   hypothesis i_ok: Le(0, nat(count))
-  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(count)), values)
-  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = values)), 0))
-  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = values)), memory.size(Array(u64, nat(count)))), 18446744073709551616)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, nat(count)), values)
+  hypothesis placed(access).not_null: Not(Eq(nat(std.memory.address(at = values)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(std.memory.address(at = values)), std.memory.size(Array(u64, nat(count)))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
   goal Lt(sub(nat(count), nat(next)), sub(nat(count), nat(i)))
@@ -221,9 +221,9 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
   hypothesis grown: Eq(length(append(xs, Cons(value, Nil))), add(length(xs), length(Cons(value, Nil))))
   hypothesis filled: Eq(update(append(xs, replicate(sub(nat(count), nat(i)), Uninit)), length(xs), value), append(snoc(xs, value), replicate(sub(nat(count), nat(next)), Uninit)))
-  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(count)), values)
-  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = values)), 0))
-  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = values)), memory.size(Array(u64, nat(count)))), 18446744073709551616)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, nat(count)), values)
+  hypothesis placed(access).not_null: Not(Eq(nat(std.memory.address(at = values)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(std.memory.address(at = values)), std.memory.size(Array(u64, nat(count)))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:27:17
   goal Eq(length(cells), nat(count))
@@ -236,7 +236,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis cells_ok: Eq(cells, append(xs, replicate(sub(nat(count), nat(i)), Uninit)))
   hypothesis the `refutation` that `.No` leaves out at line 26: Not(Less(i, count))
   hypothesis the hypothesis of the branch `.No` at line 26: Eq(lt(a = i, b = count), No)
-  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(count)), values)
-  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = values)), 0))
-  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = values)), memory.size(Array(u64, nat(count)))), 18446744073709551616)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, nat(count)), values)
+  hypothesis placed(access).not_null: Not(Eq(nat(std.memory.address(at = values)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(std.memory.address(at = values)), std.memory.size(Array(u64, nat(count)))), 18446744073709551616)
   decided

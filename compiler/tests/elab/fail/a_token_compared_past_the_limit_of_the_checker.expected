@@ -1,10 +1,10 @@
-error[LUS9002]: a term is too deep for the checker: no `memory.Access(memory.at_offset(block, 0), replicate(sub(nat(count), 0), Uninit))` is in scope for `tail`
+error[LUS9002]: a term is too deep for the checker: no `Access(at_offset(block, 0), replicate(sub(nat(count), 0), Uninit))` is in scope for `tail`
   --> compiler/tests/elab/fail/a_token_compared_past_the_limit_of_the_checker/main.lus:22:25
    |
 22 |     held: Tail(block) = .Tail(top = 0);   //~ ERROR LUS9002
    |                         ^^^^^^^^^^^^^^
    = binder: tail
-   = request: memory.Access(memory.at_offset(block, 0), replicate(sub(nat(count), 0), Uninit))
+   = request: Access(at_offset(block, 0), replicate(sub(nat(count), 0), Uninit))
 note: comparing a token in scope with the one asked went past a limit of the checker, an address of more than 512 steps or a term deeper than 10000, and stopped: a limit of the compiler
   --> compiler/tests/elab/fail/a_token_compared_past_the_limit_of_the_checker/main.lus:22:25
 1 error

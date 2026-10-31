@@ -12183,6 +12183,14 @@ program: it is a limit of the compiler. The table lists every code. It
 grows with the compiler, and the compiler has a test that reads it. A code
 that is retired keeps its row, marked retired, with what it was.
 
+An error writes a term so that it resolves where the error stands, and so
+that a type it writes out to declare checks where it is copied: a name the
+file binds from another module is written bare, a name of a module the file
+binds to a name is written behind that name, `memory.Access`, and any other
+name of another module is written behind the module's whole path,
+`std.memory.Access`, which every file reaches through its root (section
+2.9).
+
 | Code | Error | What it shows |
 |---|---|---|
 | LUS0001 | syntax error | The token that was found and the tokens that could come there. `(name)` in a value where no tuple type with a field `name` is expected is the grouping error under this code, "write `{ e }`": the checker reports it, where the expected type is known (section 2.13). |

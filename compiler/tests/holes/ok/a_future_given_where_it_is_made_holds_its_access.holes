@@ -130,6 +130,26 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   goal Filled(State(frame = Start(n = args#.n, values = args#.values, access = args#.access)))
   hypothesis args#.long: Eq(length(args#.items), nat(args#.n))
   decided
+hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:51:5
+  goal Eq(length(args#.items), nat(args#.n))
+  hypothesis args#.long: Eq(length(args#.items), nat(args#.n))
+  hypothesis f#3: Eq(length(args#.items), nat(args#.n))
+  hypothesis f#5: memory.Aligned(Array(u64, nat(args#.n)), args#.values)
+  hypothesis f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
+  hypothesis long: Eq(length(args#.items), nat(args#.n))
+  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(args#.n)), args#.values)
+  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = args#.values)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = args#.values)), memory.size(Array(u64, nat(args#.n)))), 18446744073709551616)
+  hypothesis placed(cell#).aligned: memory.Aligned(largest_later#State(args#), at#.state.ref)
+  hypothesis placed(cell#).not_null: Not(Eq(nat(memory.address(at = at#.state.ref)), 0))
+  hypothesis placed(cell#).inside: Lt(add(nat(memory.address(at = at#.state.ref)), memory.size(largest_later#State(args#))), 18446744073709551616)
+  hypothesis placed(slot#).aligned: memory.Aligned(largest_later#Output(args#), out#)
+  hypothesis placed(slot#).not_null: Not(Eq(nat(memory.address(at = out#)), 0))
+  hypothesis placed(slot#).inside: Lt(add(nat(memory.address(at = out#)), memory.size(largest_later#Output(args#))), 18446744073709551616)
+  hypothesis placed(kids#).aligned: memory.Aligned(largest_later#Children(args#), at#.slots.ref)
+  hypothesis placed(kids#).not_null: Not(Eq(nat(memory.address(at = at#.slots.ref)), 0))
+  hypothesis placed(kids#).inside: Lt(add(nat(memory.address(at = at#.slots.ref)), memory.size(largest_later#Children(args#))), 18446744073709551616)
+  decided
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:46:30
   goal memory.Aligned(Array(u64, nat(args#.n)), args#.values)
   hypothesis args#.long: Eq(length(args#.items), nat(args#.n))
@@ -215,8 +235,8 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = args#.values)), 0))
   hypothesis placed(access).inside: Lt(add(nat(memory.address(at = args#.values)), memory.size(Array(u64, nat(args#.n)))), 18446744073709551616)
   decided
-hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:51:5
-  goal Eq(length(args#.items), nat(args#.n))
+hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:46:30
+  goal memory.Aligned(Array(u64, nat(args#.n)), args#.values)
   hypothesis args#.long: Eq(length(args#.items), nat(args#.n))
   hypothesis state#.held.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
   hypothesis own#.filled: Filled(State(frame = Await1(f#0 = args#.n, f#1 = args#.values, f#4 = access'1)))
@@ -228,8 +248,8 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis held#.f#224: Eq((args#.n, args#.values), (args#.n, args#.values))
   hypothesis long: Eq(length(args#.items), nat(args#.n))
   hypothesis f#5: memory.Aligned(Array(u64, nat(args#.n)), args#.values)
-  hypothesis asked#: Eq(largest_later#Asks(State(frame = Await1(f#0 = args#.n, f#1 = args#.values, f#4 = access'1))), Some(value = Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No))))
   hypothesis the hypothesis of the branch at line 46: Eq(held#.f#224, Refl)
+  hypothesis asked#: Eq(largest_later#Asks(State(frame = Await1(f#0 = args#.n, f#1 = args#.values, f#4 = access'1))), Some(value = Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No))))
   hypothesis placed(cell0#).aligned: memory.Aligned(largest_later#State(args#), at#.state.ref)
   hypothesis placed(cell0#).not_null: Not(Eq(nat(memory.address(at = at#.state.ref)), 0))
   hypothesis placed(cell0#).inside: Lt(add(nat(memory.address(at = at#.state.ref)), memory.size(largest_later#State(args#))), 18446744073709551616)

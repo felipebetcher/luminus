@@ -1,11 +1,11 @@
-error[LUS2001]: type mismatch: expected `Exact`, found `function (done: List(effects.Event), host'1: effects.Host(done), text: memory.Ref(effects.Str), bytes: 0 effects.Str, part: memory.Part, read: memory.Access(text, bytes, part)) -> (_: 0 List(effects.Event), host'2: effects.Host(append(_, done)), read'1: memory.Access(text, bytes, part))`
+error[LUS2001]: type mismatch: expected `Exact`, found `function (done: List(Event), host'1: Host(done), text: Ref(Str), bytes: 0 Str, part: Part, read: Access(text, bytes, part)) -> (_: 0 List(Event), host'2: Host(append(_, done)), read'1: Access(text, bytes, part))`
   --> compiler/tests/elab/fail/a_found_trace_stands_where_its_events_are_asked/main.lus:22:20
    |
 22 |     say_with(say = shout);   //~ ERROR LUS2001
    |                    ^^^^^
    = expected: Exact
-   = found: function (done: List(effects.Event), host'1: effects.Host(done), text: memory.Ref(effects.Str), bytes: 0 effects.Str, part: memory.Part, read: memory.Access(text, bytes, part)) -> (_: 0 List(effects.Event), host'2: effects.Host(append(_, done)), read'1: memory.Access(text, bytes, part))
-   = difference: at = the result, expected = (host'2: effects.Host(Cons(Put(bytes), done)), read'1: memory.Access(text, bytes, part)), found = (_: 0 List(effects.Event), host'2: effects.Host(append(_, done)), read'1: memory.Access(text, bytes, part))
+   = found: function (done: List(Event), host'1: Host(done), text: Ref(Str), bytes: 0 Str, part: Part, read: Access(text, bytes, part)) -> (_: 0 List(Event), host'2: Host(append(_, done)), read'1: Access(text, bytes, part))
+   = difference: at = the result, expected = (host'2: Host(Cons(Put(bytes), done)), read'1: Access(text, bytes, part)), found = (_: 0 List(Event), host'2: Host(append(_, done)), read'1: Access(text, bytes, part))
 note: the events this function does are found in its body and are no part of its type: write the trace in its signature, as `puts` does, `host: Host(.Cons(.Put(bytes), done))`
   --> compiler/tests/elab/fail/a_found_trace_stands_where_its_events_are_asked/main.lus:22:20
 1 error

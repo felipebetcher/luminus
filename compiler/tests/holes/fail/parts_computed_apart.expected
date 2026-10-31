@@ -1,21 +1,21 @@
-error[LUS2001]: type mismatch: expected `Eq(memory.part_sum(1/2, 1/3), 1)`, found `Eq(memory.part_sum(1/2, 1/3), memory.part_sum(1/2, 1/3))`
+error[LUS2001]: type mismatch: expected `Eq(part_sum(1/2, 1/3), 1)`, found `Eq(part_sum(1/2, 1/3), part_sum(1/2, 1/3))`
  --> compiler/tests/holes/fail/parts_computed_apart/main.lus:7:52
   |
 7 | short = function () -> Eq(part_sum(1/2, 1/3), 1) { .Refl }; //~ ERROR LUS2001
   |                                                    ^^^^^
-  = expected: Eq(memory.part_sum(1/2, 1/3), 1)
-  = found: Eq(memory.part_sum(1/2, 1/3), memory.part_sum(1/2, 1/3))
-  = difference: at = argument 2, expected = 1, found = Frac(0, memory.above_of(6, 6, 5))
-note: the equation section 3.4 could not prove: `Eq(memory.part_sum(1/2, 1/3), 1)`
+  = expected: Eq(part_sum(1/2, 1/3), 1)
+  = found: Eq(part_sum(1/2, 1/3), part_sum(1/2, 1/3))
+  = difference: at = argument 2, expected = 1, found = Frac(0, std.memory.above_of(6, 6, 5))
+note: the equation section 3.4 could not prove: `Eq(part_sum(1/2, 1/3), 1)`
  --> compiler/tests/holes/fail/parts_computed_apart/main.lus:7:52
-note: this hole has to prove `Eq(memory.part_sum(1/2, 1/3), 1)`, which is false as it stands
+note: this hole has to prove `Eq(part_sum(1/2, 1/3), 1)`, which is false as it stands
  --> compiler/tests/holes/fail/parts_computed_apart/main.lus:7:52
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `memory.PartLt(1/5, memory.part_of(1/3, 1/2))`, which is false as it stands
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `PartLt(1/5, part_of(1/3, 1/2))`, which is false as it stands
  --> compiler/tests/holes/fail/parts_computed_apart/main.lus:8:57
   |
 8 | order = function () -> PartLt(1/5, part_of(1/3, 1/2)) { _ }; //~ ERROR LUS3001
   |                                                         ^
-  = goal: memory.PartLt(1/5, memory.part_of(1/3, 1/2))
+  = goal: PartLt(1/5, part_of(1/3, 1/2))
   = hypotheses: 
 2 errors

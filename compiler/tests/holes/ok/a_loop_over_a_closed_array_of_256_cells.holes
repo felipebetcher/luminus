@@ -1,9 +1,9 @@
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:18:33
   goal Filled(replicate(256, 0))
   hypothesis small: Le(nat(n), 15)
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:22:23
   goal IntLe(range_low(Unsigned, W8), int(i))
@@ -12,9 +12,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:22
   hypothesis p1_filled: Filled(p1)
   hypothesis the `proof` that `.Yes` leaves out at line 21: Less(i, n)
   hypothesis the hypothesis of the branch `.Yes` at line 21: Eq(lt(a = i, b = n), Yes)
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:22:23
   goal IntLt(int(i), range_high(Unsigned, W8))
@@ -23,9 +23,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:22
   hypothesis p1_filled: Filled(p1)
   hypothesis the `proof` that `.Yes` leaves out at line 21: Less(i, n)
   hypothesis the hypothesis of the branch `.Yes` at line 21: Eq(lt(a = i, b = n), Yes)
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:23:9
   goal Lt(nat(i), 256)
@@ -36,9 +36,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:23
   hypothesis the hypothesis of the branch `.Yes` at line 21: Eq(lt(a = i, b = n), Yes)
   hypothesis the `same` that `(to = item)` leaves out at line 22: Eq(int(item), int(i))
   hypothesis the hypothesis of the branch `(to = item)` at line 22: Eq(convert(x = i), (item))
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:23:9
   goal Lt(nat(i), 256)
@@ -49,9 +49,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:23
   hypothesis the hypothesis of the branch `.Yes` at line 21: Eq(lt(a = i, b = n), Yes)
   hypothesis the `same` that `(to = item)` leaves out at line 22: Eq(int(item), int(i))
   hypothesis the hypothesis of the branch `(to = item)` at line 22: Eq(convert(x = i), (item))
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:23:9
   goal Eq(length(update(p1, nat(i), Uninit)), 256)
@@ -62,9 +62,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:23
   hypothesis the hypothesis of the branch `.Yes` at line 21: Eq(lt(a = i, b = n), Yes)
   hypothesis the `same` that `(to = item)` leaves out at line 22: Eq(int(item), int(i))
   hypothesis the hypothesis of the branch `(to = item)` at line 22: Eq(convert(x = i), (item))
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:23:9
   goal Eq(length(p1), 256)
@@ -75,9 +75,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:23
   hypothesis the hypothesis of the branch `.Yes` at line 21: Eq(lt(a = i, b = n), Yes)
   hypothesis the `same` that `(to = item)` leaves out at line 22: Eq(int(item), int(i))
   hypothesis the hypothesis of the branch `(to = item)` at line 22: Eq(convert(x = i), (item))
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:23:9
   goal Eq(content_at(update(p1, nat(i), Uninit), nat(i)), Uninit)
@@ -88,9 +88,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:23
   hypothesis the hypothesis of the branch `.Yes` at line 21: Eq(lt(a = i, b = n), Yes)
   hypothesis the `same` that `(to = item)` leaves out at line 22: Eq(int(item), int(i))
   hypothesis the hypothesis of the branch `(to = item)` at line 22: Eq(convert(x = i), (item))
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:24:18
   goal Fits(Add, i, 1)
@@ -101,9 +101,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:24
   hypothesis the hypothesis of the branch `.Yes` at line 21: Eq(lt(a = i, b = n), Yes)
   hypothesis the `same` that `(to = item)` leaves out at line 22: Eq(int(item), int(i))
   hypothesis the hypothesis of the branch `(to = item)` at line 22: Eq(convert(x = i), (item))
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:24:9
   goal Eq(length(update(p1, nat(i), item)), 256)
@@ -115,9 +115,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:24
   hypothesis the `same` that `(to = item)` leaves out at line 22: Eq(int(item), int(i))
   hypothesis the hypothesis of the branch `(to = item)` at line 22: Eq(convert(x = i), (item))
   hypothesis the `same` of `i + 1` at line 24: Is(Add, sum, i, 1)
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:24:9
   goal Filled(update(p1, nat(i), item))
@@ -129,9 +129,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:24
   hypothesis the `same` that `(to = item)` leaves out at line 22: Eq(int(item), int(i))
   hypothesis the hypothesis of the branch `(to = item)` at line 22: Eq(convert(x = i), (item))
   hypothesis the `same` of `i + 1` at line 24: Is(Add, sum, i, 1)
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:21:35
   goal Eq(length(p1), 256)
@@ -140,9 +140,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:21
   hypothesis p1_filled: Filled(p1)
   hypothesis the `refutation` that `.No` leaves out at line 21: Not(Less(i, n))
   hypothesis the hypothesis of the branch `.No` at line 21: Eq(lt(a = i, b = n), No)
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:21:35
   goal Filled(p1)
@@ -151,9 +151,9 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:21
   hypothesis p1_filled: Filled(p1)
   hypothesis the `refutation` that `.No` leaves out at line 21: Not(Less(i, n))
   hypothesis the hypothesis of the branch `.No` at line 21: Eq(lt(a = i, b = n), No)
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:24:9
   goal Lt(sub(nat(n), nat(sum)), sub(nat(n), nat(i)))
@@ -165,7 +165,7 @@ hole compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus:24
   hypothesis the `same` that `(to = item)` leaves out at line 22: Eq(int(item), int(i))
   hypothesis the hypothesis of the branch `(to = item)` at line 22: Eq(convert(x = i), (item))
   hypothesis the `same` of `i + 1` at line 24: Is(Add, sum, i, 1)
-  hypothesis placed(perm1.access).aligned: memory.Aligned(Array(u8, 256), perm1'1.ref)
-  hypothesis placed(perm1.access).not_null: Not(Eq(nat(memory.address(at = perm1'1.ref)), 0))
-  hypothesis placed(perm1.access).inside: Lt(add(nat(memory.address(at = perm1'1.ref)), memory.size(Array(u8, 256))), 18446744073709551616)
+  hypothesis placed(perm1.access).aligned: std.memory.Aligned(Array(u8, 256), perm1'1.ref)
+  hypothesis placed(perm1.access).not_null: Not(Eq(nat(std.memory.address(at = perm1'1.ref)), 0))
+  hypothesis placed(perm1.access).inside: Lt(add(nat(std.memory.address(at = perm1'1.ref)), std.memory.size(Array(u8, 256))), 18446744073709551616)
   decided

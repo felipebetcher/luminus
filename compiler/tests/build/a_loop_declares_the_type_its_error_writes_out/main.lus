@@ -12,7 +12,7 @@ memory = std.memory;
 
 // Two fields hold `content`, and the type of `access` names it.
 twice = function (room: Ref(Array(u8, 4)), content: 0 Array(u8, 4), access: Access(room, content)) -> (access: Access(room, content)) {
-    both: (one: 0 Array(u8, 4), two: 0 Array(u8, 4), access: memory.Access(room, one)) = (one = content, two = content, access = access);
+    both: (one: 0 Array(u8, 4), two: 0 Array(u8, 4), access: Access(room, one)) = (one = content, two = content, access = access);
     (one = x, two = y, access = a) = both;
     (access = a)
 };

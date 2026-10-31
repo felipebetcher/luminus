@@ -96,23 +96,25 @@ struct NothingInferred;
 /// The module a definition of another module is written behind (`lang.md`
 /// 2.9). The core knows no module, so the caller says.
 pub trait ModulePaths {
-    /// The path written in front of a global, `vec` in `vec.push`, or
-    /// nothing when the global is written bare.
-    fn of_global(&self, id: GlobalId) -> Option<String>;
+    /// The path written in front of a global of another module, `vec` in
+    /// `vec.push`, given the name it is written with, or `None` for a global
+    /// of this module or of one whose names are in scope everywhere. An empty
+    /// path writes a global of another module bare.
+    fn of_global(&self, id: GlobalId, name: &str) -> Option<String>;
 
     /// The same for a type former, `vec` in `vec.Vec`.
-    fn of_type_con(&self, id: TypeConId) -> Option<String>;
+    fn of_type_con(&self, id: TypeConId, name: &str) -> Option<String>;
 }
 
 /// What a caller that knows no module says: every name is written bare.
 struct NoModules;
 
 impl ModulePaths for NoModules {
-    fn of_global(&self, _id: GlobalId) -> Option<String> {
+    fn of_global(&self, _id: GlobalId, _name: &str) -> Option<String> {
         None
     }
 
-    fn of_type_con(&self, _id: TypeConId) -> Option<String> {
+    fn of_type_con(&self, _id: TypeConId, _name: &str) -> Option<String> {
         None
     }
 }
@@ -1706,10 +1708,12 @@ impl<'a> Printer<'a> {
         };
         match self.signature.global(id) {
             Some(decl) => {
-                if let Some(module) = self.modules.of_global(id) {
+                let text = (self.names)(decl.name);
+                if let Some(module) = self.modules.of_global(id, &text)
+                    && !module.is_empty()
+                {
                     let _ = write!(self.out, "{module}.");
                 }
-                let text = (self.names)(decl.name);
                 self.out.push_str(&text);
             }
             None => {
@@ -1733,12 +1737,12 @@ impl<'a> Printer<'a> {
             };
             match self.store.term(body) {
                 Some(Term::Global(target))
-                    if target != at && self.modules.of_global(target).is_some() =>
+                    if target != at && self.modules.of_global(target, "").is_some() =>
                 {
                     found = Some(body);
                     at = target;
                 }
-                Some(Term::TypeCon(target)) if self.modules.of_type_con(target).is_some() => {
+                Some(Term::TypeCon(target)) if self.modules.of_type_con(target, "").is_some() => {
                     return Some(body);
                 }
                 _ => break,
@@ -1750,10 +1754,12 @@ impl<'a> Printer<'a> {
     fn type_con_name(&mut self, id: TypeConId) {
         match self.signature.type_con(id) {
             Some(decl) => {
-                if let Some(module) = self.modules.of_type_con(id) {
+                let text = (self.names)(decl.name);
+                if let Some(module) = self.modules.of_type_con(id, &text)
+                    && !module.is_empty()
+                {
                     let _ = write!(self.out, "{module}.");
                 }
-                let text = (self.names)(decl.name);
                 self.out.push_str(&text);
             }
             None => {

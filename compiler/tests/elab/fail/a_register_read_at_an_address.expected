@@ -1,8 +1,8 @@
-error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `memory.Ref(u64)`: the length of `bytes.numbers(values)` is no number, so the place of each byte past it is not known, and the type asks the eight pieces of one address
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `Ref(u64)`: the length of `std.bytes.numbers(values)` is no number, so the place of each byte past it is not known, and the type asks the eight pieces of one address
   --> compiler/tests/elab/fail/a_register_read_at_an_address/main.lus:15:10
    |
 15 |     at = device.read(at = POINTER).got;   //~ ERROR LUS3005
    |          ^^^^^^^^^^^^^^^^^^^^^^^^^
-   = type: memory.Ref(u64)
-   = bytes: bytes.numbers(values)
+   = type: Ref(u64)
+   = bytes: std.bytes.numbers(values)
 1 error
