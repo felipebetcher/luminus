@@ -11083,7 +11083,7 @@ pub Answer = tracked type (stop: Waiting, w: Name, f: Name) {
   a yield, read where it lies, with `asked_yield`, which empties the mail
   in place; the tokens a call needs, out of a request it leaves in the
   mail (below); or the whole request, with `take_request`, where it
-  performs it by value with the `perform` of its kind. Then
+  performs it by value with `perform` at its kind. Then
   `driver.answer` writes the reply over it and fills the answer with the
   access to the mail; a driver that wrote the reply there itself fills the
   answer with `answer_written`. The driver wakes the
@@ -11345,7 +11345,7 @@ copy. A receive moves the message out whole, so `try_recv` asks
 
 **`inline`.** `inline` of `inline.lus` performs every request at once, on
 the thread that asks, with the blocking call of `system.lus` and the
-thread's `Blocking`: the `perform` of each kind and the stepping loop
+thread's `Blocking`: `perform`, whose kind is a key, and the stepping loop
 `drive` are in `driver.lus`, and `inline`'s `block_on` is `drive_root` at
 `.Here`. At each `.Wait`, `drive` takes the request out of the mail the step
 handed up, performs it by its kind, and writes the reply over it there

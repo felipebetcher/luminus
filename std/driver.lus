@@ -3029,19 +3029,21 @@ wake_group = function (word: Ref(u64), thread: ThreadId, mask: Mask(thread, .Top
 };
 
 // Performs one request with the blocking call of system.lus, on the thread
-// that asks, and gives its reply: one function for each kind. A spawned task
-// runs to its end here, with this thread's Blocking, or on a thread of its
-// own, as `spawning` says; a join waits for that thread. The task's effects
-// are on its Host, and the driver's, the start and the join of a thread, on
-// the one set aside (lang.md 4.11). A stopped task's request that is not
-// shielded ends `.Cancelled` at once, with nothing done; a spawn and a cancel
-// are never stopped.
-pub perform_read = function (
+// that asks, and gives its reply. The kind is a key, so each kind is its own
+// code and nothing switches on it where it runs. A spawned task runs to its
+// end here, with this thread's Blocking, or on a thread of its own, as
+// `spawning` says; a join waits for that thread. The task's effects are on
+// its Host, and the driver's, the start and the join of a thread, on the one
+// set aside (lang.md 4.11). A stopped task's request that is not shielded
+// ends `.Cancelled` at once, with nothing done; a spawn and a cancel are never
+// stopped.
+pub perform = function (
+    kind: const OpKind,
+    op: OpOf(kind),
+    bound: Bound,
     thread: ThreadId,
     root: Mask(thread, .Top),
     may: Blocking,
-    op: ReadOp,
-    bound: Bound,
     spawning: Spawning,
     spent: List(Event),
     aside: Aside(spent),
@@ -3049,378 +3051,187 @@ pub perform_read = function (
     stopper: Stopper(stop),
     done: List(Event),
     host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: ReadReply(op, bound)), Exited) {
+) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: ReplyOf(kind, op, bound)), Exited) {
     (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Read(file, buffer, size, waits = waits, free = free, full = full) = op;
-    .Go = halted else { .Halt { .Ok(value = (reply = .ReadStopped(why = .Cancelled, still = full), stopper = looked)) } };
-    (result = found) = wait_ready(file, interest = .Readable, until = bound.until, waits = waits);
-    .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .ReadStopped(why, still = full))) } };
-    (may = clear) = unblocked(waits = waits, free = free);
-    (result, may = back, fresh = fresh) = system.read_bytes(file, buffer, size, waits = waits, may = clear);
-    reblocked(waits = waits, free = free, may = back);
-    .Ok(value = (reply = .Read(result, fresh = fresh)))
-};
-
-// A write gives its buffer back whether it ran or not, and an accept
-// holds none, so each runs first and waits only where it would block:
-// a descriptor that is ready costs no `poll` and no clock read.
-pub perform_write = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: WriteOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: WriteReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Write(file, buffer, count, waits = waits, free = free) = op;
-    .Go = halted else { .Halt { .Ok(value = (reply = .Write(result = .Error(reason = .Cancelled)), stopper = looked)) } };
-    (may = clear) = unblocked(waits = waits, free = free);
-    (result = first, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear);
-    reblocked(waits = waits, free = free, may = back);
-    .Error(reason = error) = first else { .Ok(value) { .Ok(value = (reply = .Write(result = .Ok(value)))) } };
-    .WouldBlock = error else { _ { .Ok(value = (reply = .Write(result = .Error(reason = .Failed(error))))) } };
-    (result = found) = wait_ready(file, interest = .Writable, until = bound.until, waits = waits);
-    .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Write(result = .Error(reason = why)))) } };
-    (may = again) = unblocked(waits = waits, free = free);
-    (result, may = after) = system.write_bytes(file, buffer, count, waits = waits, may = again);
-    reblocked(waits = waits, free = free, may = after);
-    .Ok(value = (reply = .Write(result = failed(got = result))))
-};
-
-pub perform_accept = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: AcceptOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: AcceptReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Accept(file) = op;
-    .Go = halted else { .Halt { .Ok(value = (reply = .Accept(result = .Error(reason = .Cancelled)), stopper = looked)) } };
-    (result = first) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
-    .Error(reason = error) = first else { .Ok(value) { .Ok(value = (reply = .Accept(result = .Ok(value)))) } };
-    .WouldBlock = error else { _ { .Ok(value = (reply = .Accept(result = .Error(reason = .Failed(error))))) } };
-    (result = found) = wait_ready(file, interest = .Readable, until = bound.until, waits = .NonBlocking);
-    .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Accept(result = .Error(reason = why)))) } };
-    (result) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
-    .Ok(value = (reply = .Accept(result = failed(got = result))))
-};
-
-pub perform_connect = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: ConnectOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: ConnectReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Connect(file, to) = op;
-    .Go = halted else { .Halt { .Ok(value = (reply = .Connect(result = .Error(reason = .Cancelled)), stopper = looked)) } };
-    (result = begun) = system.begin_connect(file, to);
-    .Ok(value = how) = begun else { .Error(reason) { .Ok(value = (reply = .Connect(result = .Error(reason = .Failed(error = reason))))) } };
-    .InProgress = how else { .Connected { .Ok(value = (reply = .Connect(result = .Ok(value = .Unit)))) } };
-    (result = found) = wait_ready(file, interest = .Writable, until = bound.until, waits = .NonBlocking);
-    .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Connect(result = .Error(reason = why)))) } };
-    (result = made) = system.pending_error(file, waits = .NonBlocking);
-    match made {
-        .Ok { .Ok(value = (reply = .Connect(result = .Ok(value = .Unit)))) }
-        .Error(reason) { .Ok(value = (reply = .Connect(result = .Error(reason = .Failed(error = reason))))) }
-    }
-};
-
-pub perform_ready = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: ReadyOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: ReadyReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Ready(file, interest, waits = waits) = op;
-    .Go = halted else { .Halt { .Ok(value = (reply = .Ready(result = .Error(reason = .Cancelled)), stopper = looked)) } };
-    (result) = wait_ready(file, interest, until = bound.until, waits = waits);
-    .Ok(value = (reply = .Ready(result)))
-};
-
-pub perform_notify = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: NotifyOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: NotifyReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Notify(ev) = op;
-    .Go = halted else { .Halt { .Ok(value = (reply = .Notify(result = .Error(reason = .Cancelled)), stopper = looked)) } };
-    (listen = heard, rung = rang) = wait_bell(ev);
-    .Ok(value = (reply = .Notify(result = .Ok(value = rang), listen = heard)))
-};
-
-pub perform_sleep = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: SleepOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: SleepReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Sleep = op;
-    .Go = halted else { .Halt { .Ok(value = (reply = .Sleep(result = .Error(reason = .Cancelled)), stopper = looked)) } };
-    (result) = system.sleep_until(until = bound.until);
-    match result {
-        .Ok { .Ok(value = (reply = .Sleep(result = .Ok(value = .Unit)))) }
-        .Error(reason) { .Ok(value = (reply = .Sleep(result = .Error(reason = .Failed(error = reason))))) }
-    }
-};
-
-pub perform_yield = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: YieldOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: YieldReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Yield = op;
-    .Go = halted else { .Halt { .Ok(value = (reply = .Yield(result = .Error(reason = .Cancelled)), stopper = looked)) } };
-    .Ok(value = (reply = .Yield(result = .Ok(value = .Unit))))
-};
-
-pub perform_spawn = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: SpawnOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: SpawnReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Spawn(cell, run, head, size = size, n = n, first = first, Done = Done, stake = whole, begun = begun, seen = seen, words = .Words, ender = ender, waiter = waiter) = op;
-    // The whole Seen of the link word says that this thread has seen
-    // its first write, under whose view the child's tokens wait; the
-    // word is plain and empty after, the driver's until the join,
-    // which lays the handle of the task's thread there.
-    (saw = saw) = atomic.whole_seen(at = head.link.ref, cell = begun, seen = seen);
-    (access = started) = atomic.unshare(at = head.link.ref);
-    (access = link) = memory.forget(at = head.link.ref, access = started);
-    match spawning {
-        .Here {
-            .Ok(value = (aside = back, ender = ends, task = ended_task)) =
-                run(at = cell, spawning, stop = head.waiter.ref, same = .Refl, thread = thread, saw = saw, stake = whole, aside = aside, ender = ender) else {
-                .Error(reason) { .Error(reason) }
-            };
-            // Nobody waits yet: the spawn has not been answered.
-            finish(word = head.waiter.ref, ender = ends, task = ended_task);
-            (link = laid) = no_thread(head, link = link);
-            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, waiter = waiter)), aside = back))
+    match kind {
+        .Read {
+            .Read(file, buffer, size, waits = waits, free = free, full = full) = op;
+            .Go = halted else { .Halt { .Ok(value = (reply = .ReadStopped(why = .Cancelled, still = full), stopper = looked)) } };
+            (result = found) = wait_ready(file, interest = .Readable, until = bound.until, waits = waits);
+            .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .ReadStopped(why, still = full))) } };
+            (may = clear) = unblocked(waits = waits, free = free);
+            (result, may = back, fresh = fresh) = system.read_bytes(file, buffer, size, waits = waits, may = clear);
+            reblocked(waits = waits, free = free, may = back);
+            .Ok(value = (reply = .Read(result, fresh = fresh)))
         }
-        .Apart {
-            job: Job = .Job(cell, run, head, size = size, n = n, v = view(first), Done = Done, stake = whole, saw = saw, ender = ender);
-            (host = mine) = take_back(aside = aside);
-            (running, host = after) = threads.start(
-                state = job,
-                run = function (given, thread = t, done = d, host = h, root = r, may = m) { work(job = given, thread = t, host = h, root = r, may = m) },
-                R = function (state) { Exits },
-                host = mine,
-            );
-            (aside = back) = put_back(done = spent, host = after);
-            match running {
-                .Started(thread = made) {
-                    (link = laid) = lay(head, handle = .Some(value = made), link = link);
-                    .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, waiter = waiter)), aside = back))
-                }
-                .Done(result = here) {
-                    // No thread could be made, and the task ran to its
-                    // end here, as `threads.start` does (lang.md 4.2).
-                    .Ok = here else { .Error(reason) { .Error(reason) } };
+        // A write gives its buffer back whether it ran or not, and an accept
+        // holds none, so each runs first and waits only where it would block:
+        // a descriptor that is ready costs no `poll` and no clock read.
+        .Write {
+            .Write(file, buffer, count, waits = waits, free = free) = op;
+            .Go = halted else { .Halt { .Ok(value = (reply = .Write(result = .Error(reason = .Cancelled)), stopper = looked)) } };
+            (may = clear) = unblocked(waits = waits, free = free);
+            (result = first, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear);
+            reblocked(waits = waits, free = free, may = back);
+            .Error(reason = error) = first else { .Ok(value) { .Ok(value = (reply = .Write(result = .Ok(value)))) } };
+            .WouldBlock = error else { _ { .Ok(value = (reply = .Write(result = .Error(reason = .Failed(error))))) } };
+            (result = found) = wait_ready(file, interest = .Writable, until = bound.until, waits = waits);
+            .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Write(result = .Error(reason = why)))) } };
+            (may = again) = unblocked(waits = waits, free = free);
+            (result, may = after) = system.write_bytes(file, buffer, count, waits = waits, may = again);
+            reblocked(waits = waits, free = free, may = after);
+            .Ok(value = (reply = .Write(result = failed(got = result))))
+        }
+        .Accept {
+            .Accept(file) = op;
+            .Go = halted else { .Halt { .Ok(value = (reply = .Accept(result = .Error(reason = .Cancelled)), stopper = looked)) } };
+            (result = first) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
+            .Error(reason = error) = first else { .Ok(value) { .Ok(value = (reply = .Accept(result = .Ok(value)))) } };
+            .WouldBlock = error else { _ { .Ok(value = (reply = .Accept(result = .Error(reason = .Failed(error))))) } };
+            (result = found) = wait_ready(file, interest = .Readable, until = bound.until, waits = .NonBlocking);
+            .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Accept(result = .Error(reason = why)))) } };
+            (result) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
+            .Ok(value = (reply = .Accept(result = failed(got = result))))
+        }
+        .Connect {
+            .Connect(file, to) = op;
+            .Go = halted else { .Halt { .Ok(value = (reply = .Connect(result = .Error(reason = .Cancelled)), stopper = looked)) } };
+            (result = begun) = system.begin_connect(file, to);
+            .Ok(value = how) = begun else { .Error(reason) { .Ok(value = (reply = .Connect(result = .Error(reason = .Failed(error = reason))))) } };
+            .InProgress = how else { .Connected { .Ok(value = (reply = .Connect(result = .Ok(value = .Unit)))) } };
+            (result = found) = wait_ready(file, interest = .Writable, until = bound.until, waits = .NonBlocking);
+            .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Connect(result = .Error(reason = why)))) } };
+            (result = made) = system.pending_error(file, waits = .NonBlocking);
+            match made {
+                .Ok { .Ok(value = (reply = .Connect(result = .Ok(value = .Unit)))) }
+                .Error(reason) { .Ok(value = (reply = .Connect(result = .Error(reason = .Failed(error = reason))))) }
+            }
+        }
+        .Ready {
+            .Ready(file, interest, waits = waits) = op;
+            .Go = halted else { .Halt { .Ok(value = (reply = .Ready(result = .Error(reason = .Cancelled)), stopper = looked)) } };
+            (result) = wait_ready(file, interest, until = bound.until, waits = waits);
+            .Ok(value = (reply = .Ready(result)))
+        }
+        .Notify {
+            .Notify(ev) = op;
+            .Go = halted else { .Halt { .Ok(value = (reply = .Notify(result = .Error(reason = .Cancelled)), stopper = looked)) } };
+            (listen = heard, rung = rang) = wait_bell(ev);
+            .Ok(value = (reply = .Notify(result = .Ok(value = rang), listen = heard)))
+        }
+        .Sleep {
+            .Sleep = op;
+            .Go = halted else { .Halt { .Ok(value = (reply = .Sleep(result = .Error(reason = .Cancelled)), stopper = looked)) } };
+            (result) = system.sleep_until(until = bound.until);
+            match result {
+                .Ok { .Ok(value = (reply = .Sleep(result = .Ok(value = .Unit)))) }
+                .Error(reason) { .Ok(value = (reply = .Sleep(result = .Error(reason = .Failed(error = reason))))) }
+            }
+        }
+        .Yield {
+            .Yield = op;
+            .Go = halted else { .Halt { .Ok(value = (reply = .Yield(result = .Error(reason = .Cancelled)), stopper = looked)) } };
+            .Ok(value = (reply = .Yield(result = .Ok(value = .Unit))))
+        }
+        .Spawn {
+            .Spawn(cell, run, head, size = size, n = n, first = first, Done = Done, stake = whole, begun = begun, seen = seen, words = .Words, ender = ender, waiter = waiter) = op;
+            // The whole Seen of the link word says that this thread has seen
+            // its first write, under whose view the child's tokens wait; the
+            // word is plain and empty after, the driver's until the join,
+            // which lays the handle of the task's thread there.
+            (saw = saw) = atomic.whole_seen(at = head.link.ref, cell = begun, seen = seen);
+            (access = started) = atomic.unshare(at = head.link.ref);
+            (access = link) = memory.forget(at = head.link.ref, access = started);
+            match spawning {
+                .Here {
+                    .Ok(value = (aside = back, ender = ends, task = ended_task)) =
+                        run(at = cell, spawning, stop = head.waiter.ref, same = .Refl, thread = thread, saw = saw, stake = whole, aside = aside, ender = ender) else {
+                        .Error(reason) { .Error(reason) }
+                    };
+                    // Nobody waits yet: the spawn has not been answered.
+                    finish(word = head.waiter.ref, ender = ends, task = ended_task);
                     (link = laid) = no_thread(head, link = link);
                     .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, waiter = waiter)), aside = back))
                 }
+                .Apart {
+                    job: Job = .Job(cell, run, head, size = size, n = n, v = view(first), Done = Done, stake = whole, saw = saw, ender = ender);
+                    (host = mine) = take_back(aside = aside);
+                    (running, host = after) = threads.start(
+                        state = job,
+                        run = function (given, thread = t, done = d, host = h, root = r, may = m) { work(job = given, thread = t, host = h, root = r, may = m) },
+                        R = function (state) { Exits },
+                        host = mine,
+                    );
+                    (aside = back) = put_back(done = spent, host = after);
+                    match running {
+                        .Started(thread = made) {
+                            (link = laid) = lay(head, handle = .Some(value = made), link = link);
+                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, waiter = waiter)), aside = back))
+                        }
+                        .Done(result = here) {
+                            // No thread could be made, and the task ran to its
+                            // end here, as `threads.start` does (lang.md 4.2).
+                            .Ok = here else { .Error(reason) { .Error(reason) } };
+                            (link = laid) = no_thread(head, link = link);
+                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, waiter = waiter)), aside = back))
+                        }
+                    }
+                }
             }
         }
-    }
-};
-
-pub perform_join = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: JoinOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: JoinReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Join(place, key, Done = Done, head = head, here = here, held = held) = op;
-    .Go = halted else {
-        .Halt {
-            (result = answer) = joining(bound, result = .Error(reason = .Cancelled));
-            .Ok(value = (reply = .Join(key, result = answer, held = held), stopper = looked))
-        }
-    };
-    (host = mine) = take_back(aside = aside);
-    .Ok(value = (result = joined, host = after, held = back)) = join_thread(place, until = bound.until, here = here, held = held, thread = thread, host = mine) else {
-        .Error(reason) { .Error(reason) }
-    };
-    (result = answer, host = later) = joining(bound, result = joined, host = after);
-    (aside = again) = put_back(done = spent, host = later);
-    .Ok(value = (reply = .Join(key, result = answer, held = back), aside = again))
-};
-
-pub perform_cancel = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: CancelOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: CancelReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Cancel(place, key, Done = Done, head = head, here = here, held = held) = op;
-    .Refl = here;
-    .Promised(lane = old, waiter = waits) = held;
-    (waiter = stopping) = halt(word = place.waiter.ref, waiter = waits);
-    .Ok(value = (reply = .Cancel(key, held = .Promised(lane = old, waiter = stopping)), stopper = looked))
-};
-
-pub perform_join_next = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: JoinNextOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: JoinNextReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .JoinNext(group) = op;
-    .Go = halted else { .Halt { .Ok(value = (reply = .JoinNext(result = .Error(reason = .Cancelled)), stopper = looked)) } };
-    match spawning {
-        // A member ends inside its spawn here, so there is nothing to
-        // wait for: the group is looked at again.
-        .Here { .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), stopper = looked)) }
-        // A member runs on a thread of its own: the driver sleeps on
-        // the group's `waiter` word, which `join_next` of group.lus set
-        // before its last look, until a member's end wakes it, and the
-        // program looks at the group again (`next`).
-        .Apart {
+        .Join {
+            .Join(place, key, Done = Done, head = head, here = here, held = held) = op;
+            .Go = halted else {
+                .Halt {
+                    (result = answer) = joining(bound, result = .Error(reason = .Cancelled));
+                    .Ok(value = (reply = .Join(key, result = answer, held = held), stopper = looked))
+                }
+            };
             (host = mine) = take_back(aside = aside);
-            (host = later) = sleep_on_group(word = group.waiter.ref, until = bound.until, host = mine);
+            .Ok(value = (result = joined, host = after, held = back)) = join_thread(place, until = bound.until, here = here, held = held, thread = thread, host = mine) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (result = answer, host = later) = joining(bound, result = joined, host = after);
             (aside = again) = put_back(done = spent, host = later);
-            .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), aside = again, stopper = looked))
+            .Ok(value = (reply = .Join(key, result = answer, held = back), aside = again))
+        }
+        .Cancel {
+            .Cancel(place, key, Done = Done, head = head, here = here, held = held) = op;
+            .Refl = here;
+            .Promised(lane = old, waiter = waits) = held;
+            (waiter = stopping) = halt(word = place.waiter.ref, waiter = waits);
+            .Ok(value = (reply = .Cancel(key, held = .Promised(lane = old, waiter = stopping)), stopper = looked))
+        }
+        .JoinNext {
+            .JoinNext(group) = op;
+            .Go = halted else { .Halt { .Ok(value = (reply = .JoinNext(result = .Error(reason = .Cancelled)), stopper = looked)) } };
+            match spawning {
+                // A member ends inside its spawn here, so there is nothing to
+                // wait for: the group is looked at again.
+                .Here { .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), stopper = looked)) }
+                // A member runs on a thread of its own: the driver sleeps on
+                // the group's `waiter` word, which `join_next` of group.lus set
+                // before its last look, until a member's end wakes it, and the
+                // program looks at the group again (`next`).
+                .Apart {
+                    (host = mine) = take_back(aside = aside);
+                    (host = later) = sleep_on_group(word = group.waiter.ref, until = bound.until, host = mine);
+                    (aside = again) = put_back(done = spent, host = later);
+                    .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), aside = again, stopper = looked))
+                }
+            }
+        }
+        .CancelAll {
+            .CancelAll(group) = op;
+            .Ok(value = (reply = .CancelAll(group = group), stopper = looked))
+        }
+        // A spawn here runs the child inside it, or on a thread of its own:
+        // it never waits for a seat.
+        .Room {
+            .Room = op;
+            .Ok(value = (reply = .Room(space = .Free), stopper = looked))
         }
     }
-};
-
-pub perform_cancel_all = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: CancelAllOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: CancelAllReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .CancelAll(group) = op;
-    .Ok(value = (reply = .CancelAll(group = group), stopper = looked))
-};
-
-// A spawn here runs the child inside it, or on a thread of its own:
-// it never waits for a seat.
-pub perform_room = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    op: RoomOp,
-    bound: Bound,
-    spawning: Spawning,
-    spent: List(Event),
-    aside: Aside(spent),
-    stop: Option(StopAt),
-    stopper: Stopper(stop),
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), reply: RoomReply(op, bound)), Exited) {
-    (found = halted, stopper = looked) = look(stop, shielded = bound.shielded, stopper = stopper);
-    .Room = op;
-    .Ok(value = (reply = .Room(space = .Free), stopper = looked))
 };
 
 // The request out of the mail of its kind, whole, for a driver that
@@ -3657,10 +3468,10 @@ pub reply_in = function (kind: const OpKind, op: 0 OpOf(kind), bound: 0 Bound, b
     }
 };
 
-// Performs the request that lies in the mail `box` of its kind, as the
-// `perform` of its kind does, and writes its reply over it there. The request
-// is moved out whole, as `perform` takes it. The kind is a word the step hands
-// up, and each kind is performed by its own code.
+// Performs the request that lies in the mail `box` of its kind, as `perform`
+// at that kind does, and writes its reply over it there. The request is moved
+// out whole, as `perform` takes it. The kind is a word the step hands up, and
+// each kind is performed by its own code.
 pub perform_in = function (
     thread: ThreadId,
     root: Mask(thread, .Top),
@@ -3695,7 +3506,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_read(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Read, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = ReadMail, access = empty);
@@ -3706,7 +3517,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_write(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Write, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = WriteMail, access = empty);
@@ -3717,7 +3528,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_accept(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Accept, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = AcceptMail, access = empty);
@@ -3728,7 +3539,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_connect(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Connect, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = ConnectMail, access = empty);
@@ -3739,7 +3550,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_ready(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Ready, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = ReadyMail, access = empty);
@@ -3750,7 +3561,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_notify(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Notify, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = NotifyMail, access = empty);
@@ -3761,7 +3572,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_sleep(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Sleep, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = SleepMail, access = empty);
@@ -3772,7 +3583,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_yield(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Yield, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = YieldMail, access = empty);
@@ -3783,7 +3594,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_spawn(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Spawn, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = SpawnMail, access = empty);
@@ -3794,7 +3605,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_join(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Join, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = JoinMail, access = empty);
@@ -3805,7 +3616,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_cancel(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Cancel, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = CancelMail, access = empty);
@@ -3816,7 +3627,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_join_next(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .JoinNext, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = JoinNextMail, access = empty);
@@ -3827,7 +3638,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_cancel_all(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .CancelAll, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = CancelAllMail, access = empty);
@@ -3838,7 +3649,7 @@ pub perform_in = function (
             .Asked(op = taken, bound = within) = asked else { .Replied { match was { } } };
             .Refl = was;
             .Ok(value = (reply, aside = back, stopper = looked)) =
-                perform_room(op = taken, bound = within, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                perform(op = taken, bound = within, spawning, stop, kind = .Room, thread = thread, aside = aside, stopper = stopper) else {
                 .Error(reason) { .Error(reason) }
             };
             (access = full) = memory.write(at = box, value = .Replied(reply, op = taken, bound = within), T = RoomMail, access = empty);
