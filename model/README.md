@@ -22,7 +22,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `heap.v` | The allocator, and the part of an `Alloc`. |
 | `frozen.v` | `Frozen`, with `freeze`, `thaw` and `below_frozen`. |
 | `builtin.v` | The cell of a local, the address of a field, the cut of a record by field with its shell, and its mend. |
-| `variant_cells.v` | The cut of the access to a variant in a cell at the constructor its content states, with its shell, and its mend. |
+| `variant_cells.v` | The cut of the access to a variant in a cell at the constructor its content states, with its shell, and its mend; the tag read through the shell. |
 | `adequacy.v` | Soundness: a program proved with the lemmas has no undefined behaviour. |
 | `memory_map.v` | The steps of the memory of ORC11 under a map on the words of its messages. |
 | `erasure.v` | Prophecies are erased: a safe program is safe with them taken out. `expose` and `from_exposed` are their own erasure. |
@@ -1851,6 +1851,7 @@ use.
 | the cut of a variant in a cell, at its constructor | `variant_cut_mend`, left to right | `variant_cells.v` | |
 | the mend of a variant, to the content of its shell | `variant_cut_mend`, right to left | `variant_cells.v` | |
 | the mend of a variant at part 1 | `variant_mend_whole`, `variant_uninit_mend_whole` | `variant_cells.v` | |
+| a `match` on the address of a variant, through the shell of its cut | `shell_reads_tag`, with `variant_shell_tag` | `variant_cells.v` | |
 | the cut of a variant with no tag, at its constructor | `untagged_cut_mend`, left to right | `variant_cells.v` | |
 | the mend of a variant with no tag, to the content of its shell | `untagged_cut_mend`, right to left | `variant_cells.v` | |
 | the mend of a variant with no tag at part 1 | `untagged_mend_whole`, `untagged_uninit_mend_whole` | `variant_cells.v` | |
