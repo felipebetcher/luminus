@@ -1,0 +1,40 @@
+variant Request_i64 { Sleep(i64); Yield; }
+variant untagged Reply_held { Slept(i64); Yielded(i64); }
+variant Mail_held { Asked(Request_i64); Replied(Reply_held); }
+variant Mail_tag { Asked; Replied; }
+symbol memcpy(ptr, const ptr, i64) -> ptr
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 42
+    v1 = slot Reply_held
+    v2 = const 0
+    v3 = elemaddr inbounds v1, byte, v2
+    store v3, v0
+    v4 = slot Mail_held
+    v5 = make Mail_tag.Replied()
+    store v4, v5
+    v6 = const 8
+    v7 = elemaddr inbounds v4, byte, v6
+    v8 = sizeof Reply_held
+    v9 = callsymbol memcpy(v7, v1, v8)
+    v13 = call main_dtake(v4)
+    callsymbol exit(v13)
+    unreachable
+}
+
+function main_dtake(v0: ptr noalias nonnull deref 24) -> (i64) total {
+b0(v0: ptr):
+    v1 = const 8
+    v2 = elemaddr inbounds v0, byte, v1
+    v3 = slot Reply_held
+    v4 = sizeof Reply_held
+    v5 = callsymbol memcpy(v3, v2, v4)
+    v6 = const 0
+    v7 = elemaddr inbounds v3, byte, v6
+    v8 = load v7 : i64
+    return v8
+}
+
+main = main_dmain
