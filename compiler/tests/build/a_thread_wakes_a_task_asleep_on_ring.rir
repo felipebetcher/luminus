@@ -48,6 +48,8 @@ variant Met_i64 { Waiting; Over; Other(i64); }
 variant Option_i64_i32 { None; Some(Completion); }
 variant Received_i64 { Got(i64); Empty; Busy; Ended; }
 variant Result_i64 { Ok(i64); Error; }
+variant Option_ptr_code_ptr_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_ptr_i64_Shielded_tag { None; Some; }
+variant Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_tag { Reading; Writing; Accepting; Connecting; Readying; Sleeping; Yielding; Notifying; Joining; Spawning; Cancelling; Grouping; Stopping; Rooming; }
 layout Bell = struct { i32, i32, i64 }
 layout Queue = struct { i64, i64, i64, i8, i8, i8, [i64; 1] }
 layout Channel = struct { i64, Bell, Bell, Queue }
@@ -3363,58 +3365,23 @@ b6():
     v23 = int addnuw i64 v12, v22
     jump b10(v23, v16, v14)
 b7():
-    v24, v25, v26, v27, v28, v29, v30, v31 = call std_dring_dtake__sleeper(v16, v12)
-    v32 = slot Sleeper
-    v33 = fieldaddr v32, Sleeper, 0
-    store v33, v25
-    v34 = fieldaddr v32, Sleeper, 1
-    store v34, v26
-    v35 = fieldaddr v32, Sleeper, 2
-    store v35, v27
-    v36 = fieldaddr v32, Sleeper, 3
-    store v36, v28
-    v37 = fieldaddr v32, Sleeper, 4
-    store v37, v29
-    v38 = fieldaddr v32, Sleeper, 5
-    v39 = fieldaddr v38, Bound, 0
-    store v39, v30
-    v40 = fieldaddr v32, Sleeper, 5
-    v41 = fieldaddr v40, Bound, 1
-    store v41, v31
-    v42 = call std_dring_dtouch__sleeper(v32, v1, v2)
-    v43 = fieldaddr v32, Sleeper, 0
-    v44 = load v43 : ptr
-    v45 = fieldaddr v32, Sleeper, 1
-    v46 = load v45 : code
-    v47 = fieldaddr v32, Sleeper, 2
-    v48 = load v47 : ptr
-    v49 = fieldaddr v32, Sleeper, 3
-    v50 = load v49 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded
-    v51 = fieldaddr v32, Sleeper, 4
-    v52 = load v51 : ptr
-    v53 = fieldaddr v32, Sleeper, 5
-    v54 = fieldaddr v53, Bound, 0
-    v55 = load v54 : i64
-    v56 = fieldaddr v32, Sleeper, 5
-    v57 = fieldaddr v56, Bound, 1
-    v58 = load v57 : Shielded
-    v59 = call std_dring_dput__sleeper(v24, v12, v44, v46, v48, v50, v52, v55, v58)
-    v60 = const 0
-    v61 = compare eq i64 v42, v60 : Dec
-    switch v61 { Yes => b8, No => b9 }
+    v24, v25 = call std_dring_dtouch__sleeper(v16, v12, v1, v2)
+    v26 = const 0
+    v27 = compare eq i64 v25, v26 : Dec
+    switch v27 { Yes => b8, No => b9 }
 b8():
-    v62 = const 1
-    v63 = int addnuw i64 v12, v62
-    jump b10(v63, v59, v14)
+    v28 = const 1
+    v29 = int addnuw i64 v12, v28
+    jump b10(v29, v24, v14)
 b9():
-    v67 = const 0
-    v68 = call std_dring_dqueue(v59, v12, v67)
-    v69 = const 1
-    v70 = int addnuw i64 v12, v69
-    v71 = const 1
-    jump b10(v70, v68, v71)
-b10(v64: i64, v65: ptr, v66: i64):
-    jump b3(v64, v65, v66)
+    v33 = const 0
+    v34 = call std_dring_dqueue(v24, v12, v33)
+    v35 = const 1
+    v36 = int addnuw i64 v12, v35
+    v37 = const 1
+    jump b10(v36, v34, v37)
+b10(v30: i64, v31: ptr, v32: i64):
+    jump b3(v30, v31, v32)
 }
 
 function std_dring_dturn(v0: i32, v1: ptr nonnull, v2: ptr nonnull, v3: i32, v4: i32, v5: i32, v6: ptr nonnull, v7: i64, v8: i64, v9: i64, v10: i64) -> (i32, i32, i32, ptr, i64, i64, i64) {
@@ -4898,45 +4865,20 @@ b0(v0: ptr):
     return v0, v4
 }
 
-function std_dring_dtouch__sleeper(v0: ptr nonnull deref 104, v1: i64, v2: i64) -> (i64) {
-b0(v0: ptr, v1: i64, v2: i64):
-    v3 = fieldaddr v0, Sleeper, 0
-    v4 = load v3 : ptr
-    v5 = fieldaddr v0, Sleeper, 1
-    v6 = load v5 : code
-    v7 = fieldaddr v0, Sleeper, 2
+function std_dring_dtouch__sleeper(v0: ptr nonnull, v1: i64, v2: i64, v3: i64) -> (ptr, i64) {
+b0(v0: ptr, v1: i64, v2: i64, v3: i64):
+    v4 = fieldaddr v0, Run, 12
+    v5 = load v4 : i64
+    v6 = compare ult i64 v1, v5 : Dec
+    switch v6 { Yes => b1, No => b2 }
+b1():
+    v7 = fieldaddr v0, Run, 1
     v8 = load v7 : ptr
-    v9 = fieldaddr v0, Sleeper, 3
-    v10 = load v9 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded
-    v11 = fieldaddr v0, Sleeper, 4
-    v12 = load v11 : ptr
-    v13 = fieldaddr v0, Sleeper, 5
-    v14 = fieldaddr v13, Bound, 0
-    v15 = load v14 : i64
-    v16 = fieldaddr v0, Sleeper, 5
-    v17 = fieldaddr v16, Bound, 1
-    v18 = load v17 : Shielded
-    v19 = slot Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded
-    store v19, v10
-    v20 = call std_dring_dtouch__bell(v19, v1, v2)
-    v21 = load v19 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded
-    v22 = fieldaddr v0, Sleeper, 0
-    store v22, v4
-    v23 = fieldaddr v0, Sleeper, 1
-    store v23, v6
-    v24 = fieldaddr v0, Sleeper, 2
-    store v24, v8
-    v25 = fieldaddr v0, Sleeper, 3
-    store v25, v21
-    v26 = fieldaddr v0, Sleeper, 4
-    store v26, v12
-    v27 = fieldaddr v0, Sleeper, 5
-    v28 = fieldaddr v27, Bound, 0
-    store v28, v15
-    v29 = fieldaddr v0, Sleeper, 5
-    v30 = fieldaddr v29, Bound, 1
-    store v30, v18
-    return v20
+    v9 = call std_dring_dtouch__sleeper__at(v8, v5, v1, v2, v3)
+    return v0, v9
+b2():
+    v10 = const 0
+    return v0, v10
 }
 
 function std_dring_dnearest(v0: ptr nonnull, v1: i64) -> (ptr, i64) total {
@@ -5188,7 +5130,7 @@ b0(v0: ptr, v1: i64):
 
 function std_ddriver_dstopped_d140(v0: ptr nonnull) -> (Stop) total {
 b0(v0: ptr):
-    v1 = call std_ddriver_dpeek_d170(v0)
+    v1 = call std_ddriver_dpeek_d171(v0)
     return v1
 }
 
@@ -5303,7 +5245,7 @@ b0(v0: ptr, v1: i64, v2: Option_ptr_code_ptr_Parked_i32_ptr_i64_i64_Shielded_i32
 b1():
     v6 = fieldaddr v0, Run, 1
     v7 = load v6 : ptr
-    v8 = call std_dring_dswap__cell_d171(v7, v4, v1, v2)
+    v8 = call std_dring_dswap__cell_d172(v7, v4, v1, v2)
     return v0, v8
 b2():
     return v0, v2
@@ -5528,7 +5470,7 @@ b3():
     v13 = compare eq i8 v11, v12 : Dec
     switch v13 { Yes => b5, No => b6 }
 b4():
-    v24 = call std_dchannel_dpop_d173(v5)
+    v24 = call std_dchannel_dpop_d174(v5)
     v25 = fieldaddr v5, Queue, 5
     v26 = load v25 : i8
     v27 = const i8 0
@@ -5637,6 +5579,13 @@ b0(v0: i32, v1: i16):
     return v4, v5, v2, v3, v6
 }
 
+function std_dring_dtouch__sleeper__at(v0: ptr nonnull, v1: i64, v2: i64, v3: i64, v4: i64) -> (i64) {
+b0(v0: ptr, v1: i64, v2: i64, v3: i64, v4: i64):
+    v5 = elemaddr inbounds v0, Option_ptr_code_ptr_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_ptr_i64_Shielded, v2
+    v6 = call std_dring_dtouch__slot(v5, v3, v4)
+    return v6
+}
+
 function std_dsystem_dclock__number(v0: Clock) -> (i32) total {
 b0(v0: Clock):
     switch v0 { Monotonic => b1, Calendar => b2 }
@@ -5667,7 +5616,7 @@ b0(v0: ptr, v1: i64):
     return v0
 }
 
-function std_ddriver_dpeek_d170(v0: ptr nonnull) -> (Stop) total {
+function std_ddriver_dpeek_d171(v0: ptr nonnull) -> (Stop) total {
 b0(v0: ptr):
     v1 = atomicload relaxed v0
     v2 = const 9223372036854775808
@@ -5683,7 +5632,7 @@ b2():
     return v7
 }
 
-function std_dring_dswap__cell_d171(v0: ptr nonnull, v1: i64, v2: i64, v3: Option_ptr_code_ptr_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_ptr_i64_Shielded) -> (Option_ptr_code_ptr_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_ptr_i64_Shielded) total {
+function std_dring_dswap__cell_d172(v0: ptr nonnull, v1: i64, v2: i64, v3: Option_ptr_code_ptr_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_ptr_i64_Shielded) -> (Option_ptr_code_ptr_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_ptr_i64_Shielded) total {
 b0(v0: ptr, v1: i64, v2: i64, v3: Option_ptr_code_ptr_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_ptr_i64_Shielded):
     v4 = elemaddr inbounds v0, Option_ptr_code_ptr_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_ptr_i64_Shielded, v2
     v5 = load v4 : Option_ptr_code_ptr_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_ptr_i64_Shielded
@@ -5713,7 +5662,7 @@ b5():
     return v10
 }
 
-function std_dchannel_dpop_d173(v0: ptr noalias nonnull deref 40) -> (i64) total {
+function std_dchannel_dpop_d174(v0: ptr noalias nonnull deref 40) -> (i64) total {
 b0(v0: ptr):
     v1 = fieldaddr v0, Queue, 1
     v2 = load v1 : i64
@@ -5773,6 +5722,52 @@ b2():
     v10 = const i32 4
     v11 = callsymbol fcntl(v0, v10, v9)
     return v11
+}
+
+function std_dring_dtouch__slot(v0: ptr nonnull, v1: i64, v2: i64) -> (i64) {
+b0(v0: ptr, v1: i64, v2: i64):
+    v3 = load v0 : Option_ptr_code_ptr_Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_ptr_i64_Shielded_tag
+    switch v3 { None => b1, Some => b2 }
+b1():
+    v4 = const 0
+    return v4
+b2():
+    v5 = const 8
+    v6 = elemaddr inbounds v0, byte, v5
+    v7 = fieldaddr v6, Sleeper, 3
+    v8 = call std_dring_dtouch__bell__at(v7, v1, v2)
+    return v8
+}
+
+function std_dring_dtouch__bell__at(v0: ptr nonnull, v1: i64, v2: i64) -> (i64) {
+b0(v0: ptr, v1: i64, v2: i64):
+    v3 = load v0 : Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i64_i64_Shielded_i32_i64_Shielded_i32_i32_i16_i64_Shielded_i32_Interest_i64_Shielded_i64_Shielded_i64_Shielded_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_code_code_ptr_i64_Shielded_ptr_i64_i64_Shielded_ptr_i64_Shielded_ptr_i64_Shielded_i64_Shielded_tag
+    switch v3 { Reading => b2, Writing => b2, Accepting => b2, Connecting => b2, Readying => b2, Sleeping => b2, Yielding => b2, Notifying => b1, Joining => b2, Spawning => b2, Cancelling => b2, Grouping => b2, Stopping => b2, Rooming => b2 }
+b1():
+    v4 = const 8
+    v5 = elemaddr inbounds v0, byte, v4
+    v6 = load v5 : ptr
+    v7 = const 0
+    v8 = compare eq i64 v1, v7 : Dec
+    switch v8 { Yes => b3, No => b4 }
+b2():
+    v15 = const 0
+    return v15
+b3():
+    v9 = callsymbol lus_bell_rang(v6)
+    jump b5(v9)
+b4():
+    v11 = const 1
+    v12 = compare eq i64 v1, v11 : Dec
+    switch v12 { Yes => b6, No => b7 }
+b5(v10: i64):
+    return v10
+b6():
+    v13 = callsymbol lus_arm_bell(v6, v2)
+    jump b5(v13)
+b7():
+    v14 = callsymbol lus_disarm_bell(v6)
+    jump b5(v14)
 }
 
 main = main_dmain
