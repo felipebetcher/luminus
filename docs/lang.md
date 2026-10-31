@@ -11002,9 +11002,9 @@ of its seats at `open`, one allocation each for
 `tasks` seats, and writes a seat's cells only once a task first takes it: the
 system maps a page of a table once a task is placed in it, so the memory a
 loop holds follows the most tasks it ran at once, and not `tasks`. A seat
-takes 72 bytes of these tables on `evented` and 80 on `ring`, so the
+takes 72 bytes of these tables on `evented` and 88 on `ring`, so the
 default reserves about 75 MB of address space for each loop on `evented`,
-and 84 MB on `ring`. No request
+and 92 MB on `ring`. No request
 allocates, and no loop allocates after `open`. Where the system commits
 memory at the allocation, with no overcommit, the whole of `tasks` is
 committed at `open`, and the program gives the count it needs.
