@@ -5303,6 +5303,15 @@ live_word = function (A: Type, cells: List(Content(u64)), l: List(Option(A)), ma
     live_word_at(_, word_at(i, masked, inside), a = add(i, 0), b = i)
 };
 
+// The number of words of the masks of a group of `n` seats. `n` is a key,
+// so it is a constant of the program, and a look over the words of a group
+// of 64 seats or fewer is one word, with no loop.
+words_of = function (n: const Nat, small: Lt(n, pow2(32))) -> (words: u64, whole: Eq(nat(words), group_words(n)), few: Lt(nat(words), pow2(32))) {
+    (n = bytes) = memory.size_word(T = Array(u64, group_words(n)));
+    words = bytes / 8;
+    (words)
+};
+
 // Loads word `j` of `ended`.
 load_ended = function (
     n: const Nat,
@@ -6550,7 +6559,7 @@ pub place = function (
     (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .W64);
     (to = from) = convert(x = at.front.head.low, sign = .Unsigned, width = .W64);
     counted_limit: Eq(nat(limit), n) = _;
-    nwords = { limit + 63 } / 64;
+    (words = nwords) = words_of(n = n);
     (found, live = looked) = find_free(place = at.front.live.ref, limit, words = nwords, from, masked = masked, long = trans(long, sym(counted_limit)), live = live);
     match found {
         .Nowhere {
@@ -7039,7 +7048,7 @@ pub next = function (
         }
         .No {
             (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .W64);
-            words = { limit + 63 } / 64;
+            (words) = words_of(n = n);
             (word = first, low, within = within, small = small) = start_of(start = at.front.head.start, limit);
             (found, right = looked, live = still) = find_ended(
                 at,
@@ -7447,7 +7456,7 @@ pub ended_mask = function (
     .Front(cells = cells, live = live, masked = masked, counted = counted, some = some, many = many) = front;
     (to = members_now) = convert(x = at.front.head.held, sign = .Unsigned, width = .W64);
     (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .W64);
-    words = { limit + 63 } / 64;
+    (words) = words_of(n = n);
     (word = first, low, within = within, small = small) = start_of(start = at.front.head.start, limit);
     (found, right = looked, live = still) = find_ended(
         at,
@@ -7563,7 +7572,7 @@ pub stop_all = function (
         .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = right, named = named, long = long, sum = sum, seats = seats) = group;
         .Front(cells = cells, live = live, masked = masked, counted = counted, some = some, many = many) = front;
         (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .W64);
-        words = { limit + 63 } / 64;
+        (words) = words_of(n = n);
         (found, live = still) = find_live(place = at.front.live.ref, words, from, masked = masked, live = live);
         front_back: Front(at, l, F = F, n = n) = .Front(cells = cells, live = still, masked = masked, counted = counted, some = some, many = many);
         .Seat(s, inside = inside, bit = live_one) = found else {
