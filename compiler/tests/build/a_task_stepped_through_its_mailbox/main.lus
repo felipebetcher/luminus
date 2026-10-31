@@ -162,7 +162,7 @@ by_hand = function (
     .Refl = was;
     .Refl = held;
     .Ok(value = (reply = r1, aside = back1, stopper = still1, host = performed)) =
-        driver.perform_sleep(op = taken, bound = within, spawning = .Here, stop = .None, thread = thread, aside = mine, stopper = .Unstopped, host = driving) else {
+        driver.perform(op = taken, bound = within, spawning = .Here, stop = .None, kind = .Sleep, thread = thread, aside = mine, stopper = .Unstopped, host = driving) else {
         .Error(reason) { .Error(reason) }
     };
     .Unstopped = still1;
@@ -178,7 +178,7 @@ by_hand = function (
     .Refl = was2;
     .Refl = held2;
     .Ok(value = (reply = r2, aside = back2, stopper = still2, host = performed2)) =
-        driver.perform_sleep(op = taken2, bound = within2, spawning = .Here, stop = .None, thread = thread, aside = back1, stopper = .Unstopped, host = performed) else {
+        driver.perform(op = taken2, bound = within2, spawning = .Here, stop = .None, kind = .Sleep, thread = thread, aside = back1, stopper = .Unstopped, host = performed) else {
         .Error(reason) { .Error(reason) }
     };
     .Unstopped = still2;
