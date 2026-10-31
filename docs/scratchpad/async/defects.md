@@ -2206,3 +2206,22 @@ g = function (T: 1 Type, x: T, solid: Solid(T)) -> T { x };
 
 h = function (b: Boxed) -> Boxed { g(x = b) };
 ```
+
+## 60. Two masks whose low bits agree hang the build
+
+Fixed, with `two_masks_that_agree_on_their_low_bits`. Found on `ring`, whose
+lowering never ended where `grouped_of` took `t.grouped & 4294967295`. The
+type of `x & m` names `bitwise(.And, bits(W64), pattern(x), pattern(m))`,
+and `bitwise` unfolds to `add(bit(..), add(rest, rest))` at each bit. Two
+such types whose masks agree on their low `k` bits compared the two `rest`
+twice at each of those bits, once by the arguments of `add` and once in what
+`add` unfolds to: `2^k` comparisons. The backend's keys of types compare
+every type it lays out against the keys before it, so `& 4294967295` beside
+`& 2147483647` never ended; 16 bits took 16 s. The checker hung on a
+mismatch of two such types, and the kernel refused a hole that read both
+facts with LUS9002. Conversion in the core now keeps, for one run, the
+pairs of shared calls it found different, while no solution changes; the
+kernel keeps what it found of each pair of calls, for one outermost `conv`,
+an `Equal` only where it found no equality of levels. The check of the
+library: unfoldings 13,382,054 to 13,382,052, peak 400 to 403 MB.
+
