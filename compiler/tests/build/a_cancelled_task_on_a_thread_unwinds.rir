@@ -1,6 +1,6 @@
 variant Option { None; Some; }
 variant niche Option_ptr { None; Some(ptr); }
-variant parent_x23_Frame_ptr_ptr_ptr_i64_ptr_ptr { Start; Await1(ptr); Await2(ptr, Child); Await3(ptr); Await4(ptr); }
+variant tagged(i8) parent_x23_Frame_ptr_ptr_ptr_i64_ptr_ptr { Start; Await1(ptr); Await2(ptr, Child); Await3(ptr); Await4(ptr); }
 variant Shielded { Yes; No; }
 variant CancelMail_ptr_i64_i64_Shielded_i64 { Asked(CancelOp, Bound); Replied(i64); }
 variant Error_i32 { NotPermitted; NotFound; Interrupted; InputOutput; BadDescriptor; WouldBlock; OutOfMemory; PermissionDenied; AlreadyExists; NotADirectory; IsADirectory; InvalidArgument; TooManyFilesInSystem; TooManyOpenFiles; NoSpaceLeft; ReadOnlyFileSystem; BrokenPipe; NameTooLong; SymbolicLinkLoop; InProgress; AddressInUse; AddressNotAvailable; NetworkUnreachable; ConnectionAborted; ConnectionReset; NotConnected; TimedOut; ConnectionRefused; HostUnreachable; Other(i32); }
@@ -31,7 +31,7 @@ variant JoinNextMail_ptr_i64_Shielded_Result_Stopped_Error_i32 { Asked(ptr, Boun
 variant CancelAllMail_ptr_i64_Shielded { Asked(ptr, Bound); Replied; }
 variant Space { Free; Full; }
 variant RoomMail_i64_Shielded_Space { Asked(Bound); Replied(Space); }
-variant ticks_x23_Frame_i64_i64 { Start; Await1(i64, i64); }
+variant tagged(i8) ticks_x23_Frame_i8_SleepMail_i64_Shielded_Result_Stopped_Error_i32_i64_i64 { Start(i8); Await1(SleepMail_i64_Shielded_Result_Stopped_Error_i32, i64, i64); }
 variant Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr { Read(i32, ptr, i64); Write(i32, ptr, i64); Accept(i32); Connect(i32, Endpoint); Ready(i32, Interest); Notify(ptr); Sleep; Yield; Spawn(ptr, code, code, ptr); Join(ptr, i64); Cancel(ptr, i64); JoinNext(ptr); CancelAll(ptr); Room; }
 variant Stop { Go; Halt; }
 variant Result_i32_i32_i16_Error_i32 { Ok(Accepted); Error(Error_i32); }
@@ -49,6 +49,7 @@ variant Result_Error_i32_i64 { Ok; Error(Woken); }
 variant Result_ptr_ptr_code_ptr { Ok(ptr); Error(tuple); }
 variant Probed { Ended; Running; }
 variant Met_i64 { Waiting; Over; Other(i64); }
+variant tagged(i8) ticks_x23_Frame_i8_SleepMail_i64_Shielded_Result_Stopped_Error_i32_i64_i64_tag { Start; Await1; }
 variant Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr { Ended(i64); WaitRead(ptr); WaitWrite(ptr); WaitAccept(ptr); WaitConnect(ptr); WaitReady(ptr); WaitNotify(ptr); WaitSleep(ptr); WaitYield(ptr); WaitSpawn(ptr); WaitJoin(ptr); WaitCancel(ptr); WaitJoinNext(ptr); WaitCancelAll(ptr); WaitRoom(ptr); }
 variant Woken_1 { First; Again; }
 variant Result_i64 { Ok(i64); Error; }
@@ -68,8 +69,7 @@ layout Endpoint = struct { i32, i16 }
 layout Accepted = struct { i32, Endpoint }
 layout ConnectOp = struct { i32, Endpoint }
 layout ReadyOp = struct { i32, Interest }
-layout Frame_1 = struct { ticks_x23_Frame_i64_i64, SleepMail_i64_Shielded_Result_Stopped_Error_i32 }
-layout TaskCell_1 = struct { Header, i64, Frame_1 }
+layout TaskCell_1 = struct { Header, i64, ticks_x23_Frame_i8_SleepMail_i64_Shielded_Result_Stopped_Error_i32_i64_i64 }
 layout GroupHead = struct { i64, i32, i32, i32, i32 }
 layout __ = struct { i8, i8, i16, i32, i64 }
 layout Woken = struct { Error_i32, i64 }
@@ -168,11 +168,7 @@ b0():
 function std_ddriver_dblock__on_d3(v0: ptr nonnull) -> () {
 b0(v0: ptr):
     v1 = fieldaddr v0, TaskCell, 2
-    v2 = fieldaddr v1, Frame, 1
-    v3 = call std_ddriver_dstart__at_d6(v2)
-    v4 = fieldaddr v0, TaskCell, 2
-    v5 = fieldaddr v4, Frame, 0
-    store v5, v3
+    call std_ddriver_dstart__at_d6(v1)
     call std_dworkers_dblock__on_d7(v0)
     return
 }
@@ -189,10 +185,10 @@ b0(v0: i64):
     return v1
 }
 
-function std_ddriver_dstart__at_d6(v0: ptr nonnull) -> (parent_x23_Frame_ptr_ptr_ptr_i64_ptr_ptr) total {
+function std_ddriver_dstart__at_d6(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
-    v1 = call main_dparent_x23_start(v0)
-    return v1
+    call main_dparent_x23_start(v0)
+    return
 }
 
 function std_dworkers_dblock__on_d7(v0: ptr nonnull) -> () {
@@ -207,10 +203,13 @@ b0():
     return
 }
 
-function main_dparent_x23_start(v0: ptr nonnull) -> (parent_x23_Frame_ptr_ptr_ptr_i64_ptr_ptr) total {
+function main_dparent_x23_start(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     v1 = make parent_x23_Frame_ptr_ptr_ptr_i64_ptr_ptr.Start()
-    return v1
+    v2 = fieldaddr v0, Frame, 0
+    store v2, v1
+    v3 = fieldaddr v0, Frame, 0
+    return
 }
 
 function std_ddriver_ddrive__root_d10(v0: ptr nonnull, v1: Spawning) -> () {
@@ -822,19 +821,13 @@ b0(v0: ptr, v1: i64, v2: i64, v3: Shielded, v4: Spawning, v5: Option_ptr):
     switch v6 { Go => b1, Halt => b2 }
 b1():
     v7 = call std_ddriver_djoin__thread_d52(v0, v2)
-    v8 = slot Result_Stopped_Error_i32
-    store v8, v7
-    call std_ddriver_djoining(v2, v3, v8)
-    v9 = load v8 : Result_Stopped_Error_i32
-    return v1, v9
+    v8 = call std_ddriver_djoining(v2, v3, v7)
+    return v1, v8
 b2():
-    v10 = make Stopped_Error_i32.Cancelled()
-    v11 = make Result_Stopped_Error_i32.Error(v10)
-    v12 = slot Result_Stopped_Error_i32
-    store v12, v11
-    call std_ddriver_djoining(v2, v3, v12)
-    v13 = load v12 : Result_Stopped_Error_i32
-    return v1, v13
+    v9 = make Stopped_Error_i32.Cancelled()
+    v10 = make Result_Stopped_Error_i32.Error(v9)
+    v11 = call std_ddriver_djoining(v2, v3, v10)
+    return v1, v11
 }
 
 function std_ddriver_dperform_d25(v0: ptr nonnull, v1: i64, v2: i64, v3: Shielded, v4: Spawning, v5: Option_ptr) -> (i64) {
@@ -886,35 +879,31 @@ b0():
 function std_ddriver_dprepare_d30(v0: ptr nonnull) -> (code, code) {
 b0(v0: ptr):
     v1 = fieldaddr v0, TaskCell_1, 2
-    v2 = fieldaddr v1, Frame_1, 1
-    v3 = call std_ddriver_dstart__at_d56(v2)
-    v4 = fieldaddr v0, TaskCell_1, 2
-    v5 = fieldaddr v4, Frame_1, 0
-    store v5, v3
-    v6 = fieldaddr v0, TaskCell_1, 0
-    v7 = fieldaddr v6, Header, 2
-    v8 = const 0
-    store v7, v8
-    v9 = fieldaddr v0, TaskCell_1, 0
-    v10 = fieldaddr v9, Header, 0
-    v11 = const 0
-    store v10, v11
+    call std_ddriver_dstart__at_d56(v1)
+    v2 = fieldaddr v0, TaskCell_1, 0
+    v3 = fieldaddr v2, Header, 2
+    v4 = const 0
+    store v3, v4
+    v5 = fieldaddr v0, TaskCell_1, 0
+    v6 = fieldaddr v5, Header, 0
+    v7 = const 0
+    store v6, v7
+    v8 = fieldaddr v0, TaskCell_1, 0
+    v9 = fieldaddr v8, Header, 1
+    v10 = fieldaddr v0, TaskCell_1, 0
+    v11 = fieldaddr v10, Header, 1
     v12 = fieldaddr v0, TaskCell_1, 0
     v13 = fieldaddr v12, Header, 1
     v14 = fieldaddr v0, TaskCell_1, 0
-    v15 = fieldaddr v14, Header, 1
+    v15 = fieldaddr v14, Header, 2
     v16 = fieldaddr v0, TaskCell_1, 0
-    v17 = fieldaddr v16, Header, 1
-    v18 = fieldaddr v0, TaskCell_1, 0
-    v19 = fieldaddr v18, Header, 2
-    v20 = fieldaddr v0, TaskCell_1, 0
-    v21 = fieldaddr v20, Header, 0
-    v22 = code main_dticks_x23_start
-    v23 = code main_dticks_x23_step
-    call std_ddriver_dseal(v22, v23)
-    v24 = call std_ddriver_dmake__run_d60()
-    v25 = call std_ddriver_dmake__step_d61()
-    return v24, v25
+    v17 = fieldaddr v16, Header, 0
+    v18 = code main_dticks_x23_start
+    v19 = code main_dticks_x23_step
+    call std_ddriver_dseal(v18, v19)
+    v20 = call std_ddriver_dmake__run_d60()
+    v21 = call std_ddriver_dmake__step_d61()
+    return v20, v21
 }
 
 function std_ddriver_dspawn_d31(v0: ptr nonnull, v1: code, v2: code) -> (Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, i64, Shielded) total {
@@ -1451,15 +1440,10 @@ b2():
     return v11
 }
 
-function std_ddriver_djoining(v0: i64, v1: Shielded, v2: ptr nonnull deref 32) -> () {
-b0(v0: i64, v1: Shielded, v2: ptr):
-    v3 = load v2 : Result_Stopped_Error_i32
-    v4 = slot Result_Stopped_Error_i32
-    store v4, v3
-    call std_ddriver_djoining__of(v1, v0, v4)
-    v5 = load v4 : Result_Stopped_Error_i32
-    store v2, v5
-    return
+function std_ddriver_djoining(v0: i64, v1: Shielded, v2: Result_Stopped_Error_i32) -> (Result_Stopped_Error_i32) {
+b0(v0: i64, v1: Shielded, v2: Result_Stopped_Error_i32):
+    v3 = call std_ddriver_djoining__of(v1, v0, v2)
+    return v3
 }
 
 function std_ddriver_dhalt_d54(v0: ptr nonnull) -> () {
@@ -1546,10 +1530,10 @@ b14(v22: i64):
     return
 }
 
-function std_ddriver_dstart__at_d56(v0: ptr nonnull) -> (ticks_x23_Frame_i64_i64) total {
+function std_ddriver_dstart__at_d56(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
-    v1 = call main_dticks_x23_start(v0)
-    return v1
+    call main_dticks_x23_start(v0)
+    return
 }
 
 function std_ddriver_dseal(v0: code, v1: code) -> () total {
@@ -1557,47 +1541,60 @@ b0(v0: code, v1: code):
     return
 }
 
-function main_dticks_x23_start(v0: ptr nonnull) -> (ticks_x23_Frame_i64_i64) total {
+function main_dticks_x23_start(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
-    v1 = make ticks_x23_Frame_i64_i64.Start()
-    return v1
+    v1 = const i8 0
+    v2 = make ticks_x23_Frame_i8_SleepMail_i64_Shielded_Result_Stopped_Error_i32_i64_i64.Start(v1)
+    store v0, v2
+    return
 }
 
 function main_dticks_x23_step(v0: ptr nonnull, v1: ptr nonnull, v2: Wake) -> (Step_OpKind_ptr) {
 b0(v0: ptr, v1: ptr, v2: Wake):
-    v3 = fieldaddr v0, Frame_1, 0
-    v4 = load v3 : ticks_x23_Frame_i64_i64
-    switch v4 { Start => b1, Await1 => b2 }
+    v3 = load v0 : ticks_x23_Frame_i8_SleepMail_i64_Shielded_Result_Stopped_Error_i32_i64_i64_tag
+    switch v3 { Start => b1, Await1 => b2 }
 b1():
-    switch v2 { Start => b3, Replied => b4 }
-b2(v5: i64, v6: i64):
+    v4 = load v0 : ticks_x23_Frame_i8_SleepMail_i64_Shielded_Result_Stopped_Error_i32_i64_i64
+    switch v4 { Start => b3, Await1 => b4 }
+b2():
+    switch v2 { Start => b7, Replied => b8 }
+b3(v5: i8):
     switch v2 { Start => b5, Replied => b6 }
-b3():
-    v7 = const 10000
-    v8 = call main_dticks_x23_loop0(v0, v1, v7)
-    return v8
-b4():
+b4(v6: SleepMail_i64_Shielded_Result_Stopped_Error_i32, v7: i64, v8: i64):
     unreachable
 b5():
-    unreachable
+    v9 = const 10000
+    v10 = call main_dticks_x23_loop0(v0, v1, v9)
+    return v10
 b6():
-    v9 = fieldaddr v0, Frame_1, 1
-    v10 = const 8
-    v11 = elemaddr inbounds v9, byte, v10
-    v12 = load v11 : Result_Stopped_Error_i32
-    v13 = call main_dticks_x23_after0(v0, v1, v5, v6, v12)
-    return v13
+    unreachable
+b7():
+    unreachable
+b8():
+    v11 = load v0 : ticks_x23_Frame_i8_SleepMail_i64_Shielded_Result_Stopped_Error_i32_i64_i64
+    switch v11 { Start => b9, Await1 => b10 }
+b9(v12: i8):
+    unreachable
+b10(v13: SleepMail_i64_Shielded_Result_Stopped_Error_i32, v14: i64, v15: i64):
+    switch v13 { Asked => b11, Replied => b12 }
+b11(v16: i64, v17: Shielded):
+    unreachable
+b12(v18: Result_Stopped_Error_i32):
+    v19 = call std_dprelude_dcast_d90(v18)
+    v20 = call std_dprelude_dcast_d89(v19)
+    v21 = call main_dticks_x23_after0(v0, v1, v14, v15, v20)
+    return v21
 }
 
 function std_ddriver_dmake__run_d60() -> (code) {
 b0():
-    v0 = code std_ddriver_drun__task_d89
+    v0 = code std_ddriver_drun__task_d91
     return v0
 }
 
 function std_ddriver_dmake__step_d61() -> (code) total {
 b0():
-    v0 = code std_ddriver_dstep__task_d90
+    v0 = code std_ddriver_dstep__task_d92
     return v0
 }
 
@@ -2130,7 +2127,7 @@ b1():
 b2():
     jump b3()
 b3():
-    v5 = call std_ddriver_dprobe_d102(v0)
+    v5 = call std_ddriver_dprobe_d104(v0)
     switch v5 { Ended => b4, Running => b5 }
 b4():
     v6 = make Probed.Ended()
@@ -2215,33 +2212,29 @@ b5(v11: i64):
     return v22
 }
 
-function std_ddriver_djoining__of(v0: Shielded, v1: i64, v2: ptr nonnull deref 32) -> () {
-b0(v0: Shielded, v1: i64, v2: ptr):
-    v3 = load v2 : Result_Stopped_Error_i32
-    switch v3 { Ok => b1, Error => b2 }
+function std_ddriver_djoining__of(v0: Shielded, v1: i64, v2: Result_Stopped_Error_i32) -> (Result_Stopped_Error_i32) {
+b0(v0: Shielded, v1: i64, v2: Result_Stopped_Error_i32):
+    switch v2 { Ok => b1, Error => b2 }
 b1():
-    v5 = make Result_Stopped_Error_i32.Ok()
-    store v2, v5
-    return
-b2(v4: Stopped_Error_i32):
+    v4 = make Result_Stopped_Error_i32.Ok()
+    return v4
+b2(v3: Stopped_Error_i32):
     switch v0 { Yes => b3, No => b4 }
 b3():
-    v6 = const 18446744073709551615
-    v7 = compare eq i64 v1, v6 : Dec
-    switch v7 { Yes => b5, No => b6 }
+    v5 = const 18446744073709551615
+    v6 = compare eq i64 v1, v5 : Dec
+    switch v6 { Yes => b5, No => b6 }
 b4():
-    v11 = make Result_Stopped_Error_i32.Error(v4)
-    store v2, v11
-    return
+    v10 = make Result_Stopped_Error_i32.Error(v3)
+    return v10
 b5():
     jump b7()
 b6():
-    v10 = make Result_Stopped_Error_i32.Error(v4)
-    store v2, v10
-    return
+    v9 = make Result_Stopped_Error_i32.Error(v3)
+    return v9
 b7():
-    v8 = const 18446744073709551615
-    v9 = call std_dsystem_dsleep__until(v8)
+    v7 = const 18446744073709551615
+    v8 = call std_dsystem_dsleep__until(v7)
     jump b7()
 }
 
@@ -2279,12 +2272,11 @@ b2():
     v8 = const 1000000
     v9 = call main_dwake__at(v8)
     v10, v11, v12 = call std_ddriver_dsleep__until(v9)
-    v13 = fieldaddr v0, Frame_1, 0
-    v14 = make ticks_x23_Frame_i64_i64.Await1(v3, v7)
-    store v13, v14
-    v15 = fieldaddr v0, Frame_1, 1
-    call std_ddriver_dask(v10, v11, v12, v15)
-    v16 = fieldaddr v0, Frame_1, 1
+    v13 = call std_ddriver_dasked_d105(v10, v11, v12)
+    v14 = make ticks_x23_Frame_i8_SleepMail_i64_Shielded_Result_Stopped_Error_i32_i64_i64.Await1(v13, v3, v7)
+    store v0, v14
+    v15 = const 8
+    v16 = elemaddr inbounds v0, byte, v15
     v17 = make OpKind.Sleep()
     v18 = make Step_OpKind_ptr.Wait(v17, v16)
     return v18
@@ -2318,25 +2310,35 @@ b6(v9: i64):
     return v12
 }
 
-function std_ddriver_drun__task_d89(v0: ptr nonnull, v1: Spawning, v2: ptr nonnull) -> () {
+function std_dprelude_dcast_d89(v0: Result_Stopped_Error_i32) -> (Result_Stopped_Error_i32) total {
+b0(v0: Result_Stopped_Error_i32):
+    return v0
+}
+
+function std_dprelude_dcast_d90(v0: Result_Stopped_Error_i32) -> (Result_Stopped_Error_i32) total {
+b0(v0: Result_Stopped_Error_i32):
+    return v0
+}
+
+function std_ddriver_drun__task_d91(v0: ptr nonnull, v1: Spawning, v2: ptr nonnull) -> () {
 b0(v0: ptr, v1: Spawning, v2: ptr):
     v3 = fieldaddr v0, TaskCell_1, 2
     v4 = fieldaddr v0, TaskCell_1, 1
     v5 = make Option_ptr.Some(v2)
-    call std_ddriver_ddrive_d103(v3, v4, v1, v5)
+    call std_ddriver_ddrive_d106(v3, v4, v1, v5)
     return
 }
 
-function std_ddriver_dstep__task_d90(v0: ptr nonnull, v1: Woken_1) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) {
+function std_ddriver_dstep__task_d92(v0: ptr nonnull, v1: Woken_1) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) {
 b0(v0: ptr, v1: Woken_1):
     switch v1 { First => b1, Again => b2 }
 b1():
     v2 = make Wake.Start()
-    v3 = call std_ddriver_dstepped__from_d104(v0, v2)
+    v3 = call std_ddriver_dstepped__from_d107(v0, v2)
     return v3
 b2():
     v4 = make Wake.Replied()
-    v5 = call std_ddriver_dstepped__from_d104(v0, v4)
+    v5 = call std_ddriver_dstepped__from_d107(v0, v4)
     return v5
 }
 
@@ -2558,7 +2560,7 @@ b0(v0: i64):
     return v3, v6
 }
 
-function std_ddriver_dprobe_d102(v0: ptr nonnull) -> (Probed) total {
+function std_ddriver_dprobe_d104(v0: ptr nonnull) -> (Probed) total {
 b0(v0: ptr):
     v1 = const 0
     v2 = const 2
@@ -2586,12 +2588,46 @@ b6(v8: i64):
     return v11
 }
 
-function std_ddriver_ddrive_d103(v0: ptr nonnull, v1: ptr nonnull, v2: Spawning, v3: Option_ptr) -> () {
+function std_ddriver_dasked_d105(v0: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v1: i64, v2: Shielded) -> (SleepMail_i64_Shielded_Result_Stopped_Error_i32) total {
+b0(v0: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v1: i64, v2: Shielded):
+    switch v0 { Read => b1, Write => b2, Accept => b3, Connect => b4, Ready => b5, Notify => b6, Sleep => b7, Yield => b8, Spawn => b9, Join => b10, Cancel => b11, JoinNext => b12, CancelAll => b13, Room => b14 }
+b1(v3: i32, v4: ptr, v5: i64):
+    unreachable
+b2(v6: i32, v7: ptr, v8: i64):
+    unreachable
+b3(v9: i32):
+    unreachable
+b4(v10: i32, v11: i32, v12: i16):
+    unreachable
+b5(v13: i32, v14: Interest):
+    unreachable
+b6(v15: ptr):
+    unreachable
+b7():
+    v26 = make SleepMail_i64_Shielded_Result_Stopped_Error_i32.Asked(v1, v2)
+    return v26
+b8():
+    unreachable
+b9(v16: ptr, v17: code, v18: code, v19: ptr):
+    unreachable
+b10(v20: ptr, v21: i64):
+    unreachable
+b11(v22: ptr, v23: i64):
+    unreachable
+b12(v24: ptr):
+    unreachable
+b13(v25: ptr):
+    unreachable
+b14():
+    unreachable
+}
+
+function std_ddriver_ddrive_d106(v0: ptr nonnull, v1: ptr nonnull, v2: Spawning, v3: Option_ptr) -> () {
 b0(v0: ptr, v1: ptr, v2: Spawning, v3: Option_ptr):
     v4 = make Wake.Start()
     jump b1(v4)
 b1(v5: Wake):
-    v6 = call std_ddriver_dstep__machine_d105(v0, v1, v5)
+    v6 = call std_ddriver_dstep__machine_d108(v0, v1, v5)
     switch v6 { Done => b2, Wait => b3 }
 b2():
     return
@@ -2601,28 +2637,28 @@ b3(v7: OpKind, v8: ptr):
     jump b1(v9)
 }
 
-function std_ddriver_dstepped__from_d104(v0: ptr nonnull, v1: Wake) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) {
+function std_ddriver_dstepped__from_d107(v0: ptr nonnull, v1: Wake) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) {
 b0(v0: ptr, v1: Wake):
     v2 = fieldaddr v0, TaskCell_1, 2
     v3 = fieldaddr v0, TaskCell_1, 1
-    v4 = call std_ddriver_dstep__machine_d105(v2, v3, v1)
+    v4 = call std_ddriver_dstep__machine_d108(v2, v3, v1)
     switch v4 { Done => b1, Wait => b2 }
 b1():
     v7 = const 0
     v8 = make Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr.Ended(v7)
     return v8
 b2(v5: OpKind, v6: ptr):
-    v9 = call std_ddriver_dstepped__at_d106(v5, v6)
+    v9 = call std_ddriver_dstepped__at_d109(v5, v6)
     return v9
 }
 
-function std_ddriver_dstep__machine_d105(v0: ptr nonnull, v1: ptr nonnull, v2: Wake) -> (Step_OpKind_ptr) {
+function std_ddriver_dstep__machine_d108(v0: ptr nonnull, v1: ptr nonnull, v2: Wake) -> (Step_OpKind_ptr) {
 b0(v0: ptr, v1: ptr, v2: Wake):
     v3 = call main_dticks_x23_step(v0, v1, v2)
     return v3
 }
 
-function std_ddriver_dstepped__at_d106(v0: OpKind, v1: ptr nonnull) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) total {
+function std_ddriver_dstepped__at_d109(v0: OpKind, v1: ptr nonnull) -> (Stepped_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr_ptr) total {
 b0(v0: OpKind, v1: ptr):
     switch v0 { Read => b1, Write => b2, Accept => b3, Connect => b4, Ready => b5, Notify => b6, Sleep => b7, Yield => b8, Spawn => b9, Join => b10, Cancel => b11, JoinNext => b12, CancelAll => b13, Room => b14 }
 b1():
