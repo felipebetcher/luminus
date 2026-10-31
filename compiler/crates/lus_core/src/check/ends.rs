@@ -25,6 +25,8 @@
 //! position a record is read as if that field held nothing. The table still
 //! counts it: what mentions the record may run it where code runs.
 
+use std::collections::HashSet;
+
 use crate::children::{children, running_parts};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
@@ -188,8 +190,8 @@ pub fn term_may_not_end(
 /// # Cost
 ///
 /// Walks the term once in written order, reading each node with [`children`]
-/// and stopping at the first hit. Nothing is memoized: a shared subterm is
-/// walked once for every path that reaches it. Recursion is bounded by
+/// and stopping at the first hit. Each distinct term is walked once, however
+/// many paths reach it: linear in the distinct terms. Recursion is bounded by
 /// `MAX_DEPTH`. Each global met is also asked [`holds_may_not_end`], each
 /// projection [`held_field`], and each call's head [`forms_a_type`]: each
 /// of those follows bodies of globals, at most `MAX_HELD` deep.
@@ -258,8 +260,27 @@ fn walk(
     rec: u32,
     fields: Fields,
 ) -> Result<Option<Origin>, CoreError> {
+    walk_in(store, signature, info, term, rec, fields, &mut HashSet::new())
+}
+
+/// [`walk`], with the terms already walked. A hit ends the whole walk, so a
+/// term met again was walked to no hit, and is not walked twice: a term
+/// shared along many paths, as the hypotheses each decided hole repeats from
+/// the ones before it, costs once.
+fn walk_in(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    term: TermId,
+    rec: u32,
+    fields: Fields,
+    seen: &mut HashSet<TermId>,
+) -> Result<Option<Origin>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
+    }
+    if !seen.insert(term) {
+        return Ok(None);
     }
     let next = rec.saturating_add(1);
     let node = store.term(term).ok_or(CoreError::BadId)?;
@@ -274,21 +295,21 @@ fn walk(
                 if matches!(store.term(arg), Some(Term::Global(_))) {
                     continue;
                 }
-                if let Some(origin) = walk(store, signature, info, arg, next, fields)? {
+                if let Some(origin) = walk_in(store, signature, info, arg, next, fields, seen)? {
                     return Ok(Some(origin));
                 }
             }
             return Ok(None);
         }
         Term::Tuple(ty, items) => {
-            if let Some(origin) = walk(store, signature, info, ty, next, fields)? {
+            if let Some(origin) = walk_in(store, signature, info, ty, next, fields, seen)? {
                 return Ok(Some(origin));
             }
             for &item in store.terms(items) {
                 if matches!(store.term(item), Some(Term::Global(_))) {
                     continue;
                 }
-                if let Some(origin) = walk(store, signature, info, item, next, fields)? {
+                if let Some(origin) = walk_in(store, signature, info, item, next, fields, seen)? {
                     return Ok(Some(origin));
                 }
             }
@@ -303,7 +324,7 @@ fn walk(
                 {
                     continue;
                 }
-                if let Some(origin) = walk(store, signature, info, arg, next, fields)? {
+                if let Some(origin) = walk_in(store, signature, info, arg, next, fields, seen)? {
                     return Ok(Some(origin));
                 }
             }
@@ -332,7 +353,7 @@ fn walk(
             let data = store.decided(id).ok_or(CoreError::BadId)?;
             let parts = std::iter::once(data.goal).chain(store.terms(data.hypotheses).iter().copied());
             for part in parts {
-                if let Some(origin) = walk(store, signature, info, part, next, fields)? {
+                if let Some(origin) = walk_in(store, signature, info, part, next, fields, seen)? {
                     return Ok(Some(origin));
                 }
             }
@@ -346,7 +367,7 @@ fn walk(
         if child.default {
             continue;
         }
-        if let Some(origin) = walk(store, signature, info, child.term, next, fields)? {
+        if let Some(origin) = walk_in(store, signature, info, child.term, next, fields, seen)? {
             return Ok(Some(origin));
         }
     }
