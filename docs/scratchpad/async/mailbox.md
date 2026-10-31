@@ -96,3 +96,79 @@ The lowering of the step (section 2.5):
   never coexists with the request.
 - `Mail(F)` sized by the machine's requests: it saves memory per task, not
   instructions; later (item 5).
+
+## Item 5: the mail sized by the machine's own requests
+
+Today every task cell holds a `Mail` of 64 bytes, the largest request and an
+8-byte tag, whatever the task asks. A task that only yields needs 3 words.
+
+### How Rust and C++ size the same thing
+
+- **Rust (`async fn`).** The future is an enum with a variant per suspension
+  point. Each variant holds the locals live across that `.await`, and the
+  awaited future by value. The layout pass overlaps fields of variants that
+  are never live together. An operation's data (its buffer, its result) lives
+  in the leaf future that performs it, inside the variant of the `.await` that
+  waits on it. No mailbox exists: the result comes back as the return value
+  of `poll`. A future that only yields holds nothing for I/O.
+- **C++20 coroutines.** The frame is sized by the compiler (LLVM's CoroSplit)
+  from the locals and temporaries live across each suspension. Among them is
+  the awaiter object of each `co_await`, which stays in the frame while
+  suspended; an I/O awaiter holds the operation's arguments and the result
+  the completion writes, and `await_resume` reads it. Allocas never live
+  together share frame bytes. A coroutine that awaits only a yield's awaiter
+  pays for that awaiter only.
+
+Both put the request and its reply *in the frame, at the suspension point
+that awaits it*. The frame is the largest of its points, with overlap.
+
+### The two ways here
+
+(a) **The mail in the frame's state, at the stop that awaits it.** The state
+    is already a sum over stops (lang.md 2.5). Each stop that awaits a
+    request holds its mail cell in its own variant, sized for that stop's
+    request and reply. The lowering knows each stop's operation from the
+    request's equation (`same: Eq(want, .Request(op = .Yield, ..))`). The
+    step hands up the cell's address with `.Wait`, as `Stepped.Asked`
+    already carries an address. The driver reads the tag and the fields of
+    the operation it finds, at the offsets of the general `Mail` layout,
+    and writes only the reply constructor's fields (the rule of section 5,
+    in since 0d6dea3f). A child awaited in place writes into its own frame,
+    and the parent hands up the child's address: nothing is copied. What it
+    needs:
+    - a layout rule (section 5): a cell whose content is known to be one
+      constructor of a sum may be laid out at that constructor's size, the
+      fields at the offsets of the whole sum's layout;
+    - the lowering to place a mail cell per stop in the state's variants.
+    The `TaskCell` loses its mail field: 64 bytes less per task cell. A
+    yield-only task's frame grows by 3 words at its stop, overlapping the
+    locals of its other stops.
+(b) **A layout rule over an erased index: `TaskCell(F).mail: MailOf(F)`.**
+    `MailOf(F)` has `Mail`'s layout, with every constructor's fields at the
+    same offsets, cut to the largest of the operations `F` and its children
+    can ask. The driver reads it through the general layout, never copies
+    it whole, and never learns `F`. What it needs:
+    - the set of operations of a machine, computed by the lowering over its
+      stops and its children, transitively;
+    - a layout rule: a sum indexed by an erased set of constructors is laid
+      out at the largest of the ones the set names.
+
+### Which, and why
+
+(a), for three reasons.
+- It is what Rust and C++ do: the request and the reply live where the
+  task waits on them. The frame is the largest of its stops and overlaps
+  what is never live together, so a task pays for one mail of its largest
+  live stop, not one mail per task beside its frame.
+- It needs no set of operations computed over a machine and its children,
+  and no index type on `TaskCell`. A child's requests lie in the child's
+  own slot, which the parent's frame already sizes.
+- It removes the mail field from `TaskCell`, and with it the 16 bytes that
+  item 2 added.
+(b) is simpler to lower, but it keeps one mail per task beside the frame,
+sized by the largest operation of the whole machine and its children: a
+task that reads once and yields often pays for the read at every yield.
+
+The layout rule (a) needs is the one section 5 already implies since a sum
+write writes only its constructor's fields: a cell known at one constructor
+is never read or written past that constructor's fields.
