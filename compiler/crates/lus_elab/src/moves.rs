@@ -2114,6 +2114,7 @@ fn constructed(
             let waiting = ctx.requests_len();
             let given = apply_binders(ctx, &binders, entries, origin, (&what, None))?;
             crate::tokens::settle_statement(ctx, waiting)?;
+            kept_by_the_shell(ctx, &given, kept, origin)?;
             decided_now(ctx, &given, origin, place)?;
             let mut whole: Vec<Value> = args.to_vec();
             whole.extend(given.values.iter().cloned());
@@ -2182,6 +2183,55 @@ fn constructed(
         }
         _ => Err(ElabError::Core(CoreError::Malformed)),
     }
+}
+
+/// An erased field of the record a mend builds that nothing fixed is the
+/// one the shell keeps, where its type there is the type the field has
+/// now (`lang.md` 2.10): the shell keeps the erased fields, and a field of
+/// the program that changed leaves the others as they were.
+fn kept_by_the_shell(
+    ctx: &mut Ctx,
+    given: &crate::call::Given,
+    kept: Option<&Value>,
+    origin: Origin,
+) -> Elab<()> {
+    let Some(kept) = kept else {
+        return Ok(());
+    };
+    let Value::Ctor(_, held) = ctx.force(kept)? else {
+        return Ok(());
+    };
+    // The parameters of the type come first, then the fields.
+    let Some(first) = held.len().checked_sub(given.binders.len()) else {
+        return Ok(());
+    };
+    for (at, ((binder, value), ty)) in given
+        .binders
+        .iter()
+        .zip(&given.values)
+        .zip(&given.types)
+        .enumerate()
+    {
+        let term = ctx.quote(value)?;
+        if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_none() {
+            continue;
+        }
+        if binder.written != Written::Ghost
+            && !matches!(crate::roles::class_here(ctx, ty), Ok(Class4::Zero))
+        {
+            continue;
+        }
+        let Some(was) = held.get(first.saturating_add(at)).cloned() else {
+            continue;
+        };
+        let before = held.get(..first.saturating_add(at)).unwrap_or_default();
+        let env = lus_core::value::Env::empty().extend(before.iter().cloned());
+        let was_ty = ctx.eval_in(&env, binder.ty)?;
+        if crate::call::converts_as_is(ctx, &was_ty, ty)? {
+            ctx.unify(origin, value, &was)?;
+        }
+    }
+    Ok(())
 }
 
 /// Decides each proof a mend leaves to the checker where the mend stands
