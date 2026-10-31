@@ -1926,3 +1926,65 @@ pub fn tagged(proved: u64) -> (Fm, GlobalId) {
     let id = fm.acting("tagged", &params, result, body);
     (fm, id)
 }
+
+/// ```text
+/// retagged = function (p: Ref(Tagged), access: Access(p, .Tagged(6, .Refl)))
+///     -> Access(p, .Tagged(5, .Refl)) {
+///     c = cut(access);
+///     f = forget(p.n, .Init(6), c.n);
+///     w = write(p.n, f.access, 5);
+///     mend(.Tagged(5, <a proof>), c.shell, w.access)
+/// };
+/// ```
+/// The shell holds `.Tagged(6, .Refl)`, and `n` is written 5. The erased
+/// field of the content is `.Refl` at `proved`: at 6 it is the proof the
+/// shell holds, of `Eq(6, 6)`, which is not the type of the field at the new
+/// `n`.
+pub fn retagged(proved: u64) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let ty = E::Con(fm.tagged);
+    let content = |fm: &Fm, n: u64, proof: E| {
+        fm.init(ty.clone(), call(E::Ctor(fm.tagged_of), &[lit(n), proof]))
+    };
+    let held = content(&fm, 6, fm.refl(u.clone(), lit(6)));
+    let at = field(v("p"), 0);
+    let pieces = tuple_ty(&[
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), held.clone(), whole()),
+        ),
+        (
+            "#n",
+            fm.access(u.clone(), at.clone(), fm.init(u.clone(), lit(6)), whole()),
+        ),
+    ]);
+    let bindings = [
+        ("c", pieces, cut(v("access"))),
+        (
+            "f",
+            fm.forgotten(u.clone(), at.clone()),
+            fm.forget(
+                u.clone(),
+                at.clone(),
+                fm.init(u.clone(), lit(6)),
+                of("c", 1),
+            ),
+        ),
+        (
+            "w",
+            fm.written(u.clone(), at.clone(), lit(5)),
+            fm.write(u.clone(), at, of("f", 0), lit(5)),
+        ),
+    ];
+    let params = [
+        plain("p", fm.ref_of(ty.clone())),
+        plain("access", fm.access(ty.clone(), v("p"), held, whole())),
+    ];
+    let stated = content(&fm, 5, fm.refl(u.clone(), lit(5)));
+    let result = fm.access(ty.clone(), v("p"), stated, whole());
+    let given = content(&fm, 5, here(fm.refl(u.clone(), lit(proved))));
+    let body = block(&bindings, mend(given, of("c", 0), &[of("w", 0)]));
+    let id = fm.acting("retagged", &params, result, body);
+    (fm, id)
+}

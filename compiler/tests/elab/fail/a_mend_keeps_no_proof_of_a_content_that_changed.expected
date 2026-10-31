@@ -1,0 +1,8 @@
+error[LUS2002]: cannot infer: the field `full` of `op`, where the record is asked whole: no hypothesis in scope is a `Filled(later)`; write the record with `full = ...`
+  --> compiler/tests/elab/fail/a_mend_keeps_no_proof_of_a_content_that_changed/main.lus:21:5
+   |
+21 |     (done = 0)    //~ ERROR LUS2002
+   |     ^^^^^^^^^^
+   = field: full
+   = type: Filled(later)
+1 error

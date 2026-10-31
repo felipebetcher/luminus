@@ -3220,9 +3220,12 @@ checker does both, where a field or the whole is asked (section 4.6):
   field by field, by conversion and then by 3.2: a content that no constructor
   writes, a variable `held`, is given when its fields are those. Where none is
   asked, it is the constructor applied to the contents of the fields as they
-  are then, with its erased fields found or decided (section 2.3); an erased
-  field that nothing else fixes is the one the shell keeps, where its type
-  at the content of the shell is the type it has now. The mend is
+  are then, with its erased fields found or decided (section 2.3). The shell
+  keeps an erased field whose type at the content of the shell is the type
+  it has now. Such a field that nothing else fixes is the one of the shell,
+  and so is such a field that is a proposition of the constructor (section
+  2.3), before any proof of it is decided. Any other erased field, and one
+  whose type changed, is found or decided at the new content. The mend is
   checked in one go. The record may be invalid in between, and the error, if
   any, is where the whole is asked.
 - Where the content that is asked is known, it says which of the two mends is

@@ -1,0 +1,39 @@
+// The buffer of a read is lent in a `match` on `op`, and comes back at a
+// content of its own. The mend of `op` builds `.Rd` at the new content. Its
+// proof `whole` has, at the content of the shell, the type it has now, so it
+// is the shell's (lang.md 2.10): `sized`, the proof the program names, and
+// not another proof of the same fact. So `Laid` holds of the two contents.
+
+(Ref, Access) = std.memory;
+
+Rd = type {
+    Rd(size: u64, n: Nat, whole: Eq(nat(size), n), buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), access: Access(buffer, before)),
+};
+
+// The read before, and the same read with its buffer at a new content.
+Laid = 0 type (was: Rd, now: Rd) {
+    Laid(size: u64, n: Nat, whole: Eq(nat(size), n), buffer: Ref(Array(u8, n)), before: Array(u8, n), access: 0 Access(buffer, before), after: Array(u8, n), got: 0 Access(buffer, after)):
+        Self(
+            .Rd(size, buffer, n = n, whole = whole, before = before, access = access),
+            .Rd(size, buffer, n = n, whole = whole, before = after, access = got),
+        ),
+};
+
+Lent = type (op: Ref(Rd), asked: Rd) {
+    Lent(now: 0 Rd, laid: Laid(asked, now), access: Access(op, .Init(now))),
+};
+
+lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), access: Access(buffer, before))
+    -> (after: 0 Array(u8, n), access: Access(buffer, after)) {
+    (after = before)
+};
+
+read_in = function (op: Ref(Rd), asked: 0 Rd, access: Access(op, .Init(asked))) -> (out: Lent(op, asked)) {
+    match op {
+        .Rd(size, n = n, whole = sized, before = before) {
+            buffer = op.buffer;
+            (after = later, access = got) = lend(buffer);
+            (out = .Lent(laid = .Laid(size = size, n = n, whole = sized, buffer = buffer, before = before, access = asked.access, after = later, got = got)))
+        }
+    }
+};

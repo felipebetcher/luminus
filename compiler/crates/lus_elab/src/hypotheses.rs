@@ -485,9 +485,9 @@ impl ScopeRead {
                     levels.iter().any(|level| level.0 as usize >= places)
                 })
             };
-            if let Some(kept) = kept.filter(|kept| {
-                !through && known && ctx.cx().work_left() > 0 && !past(ctx, kept)
-            }) {
+            if let Some(kept) = kept
+                .filter(|kept| !through && known && ctx.cx().work_left() > 0 && !past(ctx, kept))
+            {
                 crate::tokens::keep_fields(ctx, at, &local, &defs, places, kept);
             }
         }
