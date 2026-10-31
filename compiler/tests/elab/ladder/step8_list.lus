@@ -1389,11 +1389,12 @@ pub Scalar = 0 type {
 // A record is the chain of its fields in the order they are declared to
 // `.End`: each at its offset with its layout, or `.Erased`, with no bytes,
 // where it is held at `0` or tracked. A type of several constructors is the
-// chain of their records, `.Choice` to `.Last`. One that needs a tag has it as
-// one word at offset 0, and each record starts at `start`; one of the one-word
-// shape is the record `held` of its constructor `full`, and zero for `empty`;
-// one that needs no tag has each record at offset 0. A link of a chain has no
-// size of its own.
+// chain of their records, `.Choice` to `.Last`. One of the tag shape has its
+// tag in its first `tag` bytes, and each record starts at `start`. One of the
+// niche shape has each record at offset 0: the constructor at `held` is its
+// record, and the `j`-th other is the number `low + j` in the `width` bytes at
+// `at`, and no byte else. One that needs no tag has each record at offset 0.
+// A link of a chain has no size of its own (lang.md 2.10, 5).
 pub Layout = 0 type {
     pub Scalar(kind: Scalar, size: Nat, align: Nat),
     pub Array(element: Self, count: Nat),
@@ -1402,11 +1403,11 @@ pub Layout = 0 type {
     pub Field(offset: Nat, layout: Self, rest: Self),
     pub Erased(rest: Self),
     pub End,
-    pub Tagged(ctors: Self, start: Nat, size: Nat, align: Nat),
+    pub Tagged(ctors: Self, tag: Nat, start: Nat, size: Nat, align: Nat),
     pub Untagged(ctors: Self, size: Nat, align: Nat),
     pub Choice(record: Self, rest: Self),
     pub Last(record: Self),
-    pub OneWord(empty: Nat, full: Nat, none: Self, held: Self),
+    pub Niche(ctors: Self, held: Nat, at: Nat, width: Nat, low: Nat, size: Nat, align: Nat),
 };
 
 pub extern layout: function (T: Type) -> Layout;
@@ -1421,11 +1422,11 @@ pub size_of = function (layout: Layout) -> Nat {
         .Field(_, _, _) { 0 }
         .Erased(_) { 0 }
         .End { 0 }
-        .Tagged(_, _, size, _) { size }
+        .Tagged(_, _, _, size, _) { size }
         .Untagged(_, size, _) { size }
         .Choice(_, _) { 0 }
         .Last(_) { 0 }
-        .OneWord(_, _, _, _) { 8 }
+        .Niche(_, _, _, _, _, size, _) { size }
     }
 };
 
@@ -1438,11 +1439,11 @@ pub align_of = function (layout: Layout) -> Nat {
         .Field(_, _, _) { 1 }
         .Erased(_) { 1 }
         .End { 1 }
-        .Tagged(_, _, _, align) { align }
+        .Tagged(_, _, _, _, align) { align }
         .Untagged(_, _, align) { align }
         .Choice(_, _) { 1 }
         .Last(_) { 1 }
-        .OneWord(_, _, _, _) { 8 }
+        .Niche(_, _, _, _, _, _, align) { align }
     }
 };
 
@@ -1533,11 +1534,11 @@ pub Rep = function (layout: Layout) -> Type {
         .Field(_, layout, rest) { (head: self(layout), tail: self(rest)) }
         .Erased(rest) { self(rest) }
         .End { Unit }
-        .Tagged(ctors, _, _, _) { self(ctors) }
+        .Tagged(ctors, _, _, _, _) { self(ctors) }
         .Untagged(ctors, _, _) { self(ctors) }
         .Choice(record, rest) { Result(self(record), self(rest)) }
         .Last(record) { self(record) }
-        .OneWord(_, _, _, held) { Option(self(held)) }
+        .Niche(ctors, _, _, _, _, _, _) { self(ctors) }
     }
 };
 
@@ -1591,14 +1592,6 @@ pub OnSide = function (
     }
 };
 
-// `P` of the value of a `.Some`, and nothing of `.None`.
-pub OnSome = function (A: Type, P: function (value: A) -> 0 Type, option: Option(A)) -> 0 Type {
-    match option {
-        .None { Unit }
-        .Some(value) { P(value) }
-    }
-};
-
 // Every cell of every array of a value seen through a layout is full.
 pub FilledRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
     match layout {
@@ -1609,13 +1602,13 @@ pub FilledRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
         .Field(_, layout, rest) { (head: self(layout, value.head), tail: self(rest, value.tail)) }
         .Erased(rest) { self(rest, value) }
         .End { Unit }
-        .Tagged(ctors, _, _, _) { self(ctors, value) }
+        .Tagged(ctors, _, _, _, _) { self(ctors, value) }
         .Untagged(ctors, _, _) { self(ctors, value) }
         .Choice(record, rest) {
             OnSide(function (this) { self(record, this) }, function (other) { self(rest, other) }, value)
         }
         .Last(record) { self(record, value) }
-        .OneWord(_, _, _, held) { OnSome(function (this) { self(held, this) }, value) }
+        .Niche(ctors, _, _, _, _, _, _) { self(ctors, value) }
     }
 };
 
@@ -1970,11 +1963,11 @@ pub has_array = function (layout: Layout) -> Bool {
         .Field(_, layout, rest) { either(self(layout), self(rest)) }
         .Erased(rest) { self(rest) }
         .End { .No }
-        .Tagged(ctors, _, _, _) { self(ctors) }
+        .Tagged(ctors, _, _, _, _) { self(ctors) }
         .Untagged(ctors, _, _) { self(ctors) }
         .Choice(record, rest) { either(self(record), self(rest)) }
         .Last(record) { self(record) }
-        .OneWord(_, _, _, held) { self(held) }
+        .Niche(ctors, _, _, _, _, _, _) { self(ctors) }
     }
 };
 
@@ -1995,7 +1988,7 @@ pub filled_rep_no_array = function (
         }
         .Erased(rest) { self(rest, value, none) }
         .End { .Unit }
-        .Tagged(ctors, _, _, _) { self(ctors, value, none) }
+        .Tagged(ctors, _, _, _, _) { self(ctors, value, none) }
         .Untagged(ctors, _, _) { self(ctors, value, none) }
         .Choice(record, rest) {
             parts = neither(none);
@@ -2005,12 +1998,7 @@ pub filled_rep_no_array = function (
             }
         }
         .Last(record) { self(record, value, none) }
-        .OneWord(_, _, _, held) {
-            match value {
-                .None { .Unit }
-                .Some(value = this) { self(held, this, none) }
-            }
-        }
+        .Niche(ctors, _, _, _, _, _, _) { self(ctors, value, none) }
     }
 };
 

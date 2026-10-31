@@ -713,12 +713,12 @@ fn a_register_is_not_read_at_a_type_with_a_tag() {
     assert!(out.text.contains("the type asks a tag"), "{}", out.text);
 }
 
-/// The word of a type of one word is an address or zero, and the bits may
+/// The niche of `Option(Ref(u64))` is an address or zero, and the bits may
 /// be neither.
 #[test]
-fn a_register_is_not_read_at_a_type_of_one_word() {
+fn a_register_is_not_read_at_a_type_of_the_niche_shape() {
     let out = fails(
-        "a_register_is_not_read_at_a_type_of_one_word",
+        "a_register_is_not_read_at_a_type_of_the_niche_shape",
         "LUS3005",
         "pub extern LINK: Ref(Option(Ref(u64)));\n\
          pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
@@ -726,7 +726,7 @@ fn a_register_is_not_read_at_a_type_of_one_word() {
          };\n",
     );
     assert!(
-        out.text.contains("the word of a type of one word"),
+        out.text.contains("the niche of a type of the niche shape"),
         "{}",
         out.text
     );
