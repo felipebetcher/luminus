@@ -4486,8 +4486,9 @@ function gives back several things, a value, a fact about it and a token:
   of a loop with no expected type, a binding with no type. Each field is
   written by name, `name = e`, or as a bare local, `served`, which is the
   field of that name. A field's type is the type of its value; a field
-  whose value is a local held at `0` is declared `0`, and any other field
-  is unmarked. A state of a loop around the tuple is held at the class of
+  whose value is a local held at `0` is declared `0`, but where its type
+  is of class `0` already and the mark says nothing (section 1.2), and any
+  other field is unmarked. A state of a loop around the tuple is held at the class of
   its type, or at `0` where it is written so, since how the body holds it
   is found only once the body is read; a name bound to another local is
   held as that local is. Where a later field's type names a local that exactly one
@@ -4511,7 +4512,10 @@ function gives back several things, a value, a fact about it and a token:
   `(at = i, below = small)` makes `(at: u64, below: Less(at, 10))`, and the
   first exit meets it. When every exit is left out, the first one's error
   is given, LUS2002, with the type it makes written out, to declare where
-  the loop is bound.
+  the loop is bound. A type written out checks as it is written: a later
+  field's type names an earlier field where it names the value that field
+  holds, and a local bound inside the loop that no field holds is added to
+  the tuple, first, as a field of its own name, which the type then names.
 - **A default** on a field is the default of a parameter (section 2.3):
   `(count: u64, fuel: Acc(Lt, nat(count)) = wf_nat())`.
 - **Equality is structural**: the same types in the same order, with the same

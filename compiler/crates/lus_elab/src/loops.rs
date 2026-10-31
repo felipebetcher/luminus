@@ -252,8 +252,10 @@ fn elaborate_loop(
         return made;
     };
     let checkpoint = ctx.checkpoint();
+    let inside = ctx.depth();
     ctx.loop_types().push(LoopType {
         meta,
+        inside,
         skipped: None,
     });
     let made = loop_term(ctx, expr, &data, expected);
@@ -262,6 +264,7 @@ fn elaborate_loop(
     let Some(LoopType {
         meta: Some((_, unknown)),
         skipped: Some(skipped),
+        ..
     }) = frame
     else {
         return made;
@@ -292,17 +295,22 @@ fn elaborate_loop(
 pub struct LoopType {
     /// The unknown the loop's type is in the pass being read.
     pub(crate) meta: Option<(MetaId, Value)>,
+    /// The depth where the loop stands: a local at this level or deeper is
+    /// bound inside it.
+    pub(crate) inside: Lvl,
     /// The first exit left out, with why its type cannot be the loop's.
     pub(crate) skipped: Option<ElabError>,
 }
 
-/// Whether `meta` is the type of a loop whose exits make it: an exit whose
-/// type names a value bound inside that loop is then left out (`lang.md`
-/// 2.13).
-pub(crate) fn makes_a_loop_type(ctx: &mut Ctx, meta: MetaId) -> bool {
+/// Where the loop stands whose type is `meta`, when its exits make it: an
+/// exit whose type names a value bound inside that loop is then left out
+/// (`lang.md` 2.13).
+pub(crate) fn makes_a_loop_type(ctx: &mut Ctx, meta: MetaId) -> Option<Lvl> {
     ctx.loop_types()
         .iter()
-        .any(|frame| frame.meta.as_ref().is_some_and(|(id, _)| *id == meta))
+        .rev()
+        .find(|frame| frame.meta.as_ref().is_some_and(|(id, _)| *id == meta))
+        .map(|frame| frame.inside)
 }
 
 /// Notes an exit left out of the type of the loop whose type is `meta`.
