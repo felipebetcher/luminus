@@ -11,10 +11,10 @@
 use lus_core::store::Terms;
 use num_bigint::BigUint;
 
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalKind, Signature};
-use lus_core::term::{Binder, SortClass};
+use lus_core::term::{Binder, SortClass, Term};
 
 use crate::eval::{self, binders, eval, fresh, open, whnf};
 use crate::matching::{self, Unified};
@@ -287,6 +287,14 @@ pub enum Laid {
     },
     /// Each constructor as a record at offset 0.
     Untagged(Vec<Laid>, Layout),
+    /// A field of a record of an unsigned integer type that the proofs of
+    /// its record bound (`lang.md` section 5): the layout of the integer,
+    /// which holds `lo ..= hi` only.
+    Bounded {
+        scalar: Box<Laid>,
+        lo: BigUint,
+        hi: BigUint,
+    },
     /// The niche shape (`lang.md` section 5): the record of each
     /// constructor, in the order they are declared, at offset 0. The
     /// constructor at `held` is its record. The `j`-th other is the number
@@ -343,10 +351,12 @@ impl Niche {
 /// The niche of the layout `laid` (`lang.md` section 5). An address of a
 /// `Ref` or of a `Thread` is never 0. The tag of the tag shape holds no
 /// number past the last constructor. The scalar of the niche shape holds the
-/// values it took and those it held. A record has the niche of its field
-/// that leaves the most values out, the first of those that leave as many,
-/// and an `Unaligned` that of what it holds. An integer, a byte, a code
-/// address, an array and a type that needs no tag have none.
+/// values it took and those it held. An integer that the proofs of its
+/// record bound holds what they leave ([`proven`]). A record has the niche
+/// of its field that leaves the most values out, the first of those that
+/// leave as many, and an `Unaligned` that of what it holds. Any other
+/// integer, a byte, a code address, an array and a type that needs no tag
+/// have none.
 ///
 /// # Cost
 ///
@@ -376,6 +386,12 @@ pub fn niche(laid: &Laid) -> Option<Niche> {
             })
         }
         Laid::Scalar(..) | Laid::Array(..) | Laid::Untagged(..) => None,
+        Laid::Bounded { scalar, lo, hi } => Some(Niche {
+            at: BigUint::ZERO,
+            width: u32::try_from(&scalar.numbers().size).ok()?,
+            lo: lo.clone(),
+            hi: hi.clone(),
+        }),
         Laid::Unaligned(inner) => niche(inner),
         Laid::Record(fields, _) => {
             let mut best: Option<Niche> = None;
@@ -451,6 +467,7 @@ impl Laid {
                 size: inner.numbers().size,
                 align: BigUint::from(1u32),
             },
+            Laid::Bounded { scalar, .. } => scalar.numbers(),
         }
     }
 
@@ -1745,7 +1762,8 @@ fn array_layout<S: Terms>(
 /// to the largest alignment (`lang.md` section 5). A field held at `0` or
 /// tracked has no bytes, and a record of none takes no byte, at alignment
 /// one. A field of no size (3.3) takes no byte at alignment one, so it moves
-/// no other field.
+/// no other field. A field of an unsigned integer type that the proofs of the
+/// record bound is [`Laid::Bounded`].
 fn record_layout<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1758,7 +1776,7 @@ fn record_layout<S: Terms>(
     let mut end = BigUint::ZERO;
     let mut largest = BigUint::from(1u32);
     let mut fields = Vec::with_capacity(list.len());
-    for (binder, field) in list.iter().zip(types) {
+    for (place, (binder, field)) in list.iter().zip(types).enumerate() {
         let erased = is_erased(kernel, &inner, binder, field)?;
         inner = inner.push(Local {
             ty: field.clone(),
@@ -1768,10 +1786,21 @@ fn record_layout<S: Terms>(
             fields.push(None);
             continue;
         }
-        let Some(held) = lay(kernel, &inner, field, depth, left)? else {
+        let Some(mut held) = lay(kernel, &inner, field, depth, left)? else {
             return Ok(None);
         };
         let numbers = held.numbers();
+        if let Laid::Scalar(Scalar::Number(false), _) = held
+            && unsigned(kernel, field)?
+            && let Ok(bytes) = u32::try_from(&numbers.size)
+            && let Some((lo, hi)) = proven(kernel, list, place, 8 * bytes)
+        {
+            held = Laid::Bounded {
+                scalar: Box::new(held),
+                lo,
+                hi,
+            };
+        }
         let offset = rounded_up(&end, &numbers.align);
         end = &offset + numbers.size;
         largest = largest.max(numbers.align);
@@ -1784,6 +1813,158 @@ fn record_layout<S: Terms>(
             align: largest,
         },
     )))
+}
+
+/// Whether `ty` is an unsigned integer type, `Integer(.Unsigned, width)`.
+fn unsigned<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::Global(id, spine) = ty.kind() else {
+        return Ok(false);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(false);
+    };
+    if declared(kernel.signature, *id) != Some(Declared::Integer) {
+        return Ok(false);
+    }
+    let Some(sign) = args.first() else {
+        return Ok(false);
+    };
+    let sign = whnf(kernel, sign)?;
+    let unsigned = kernel
+        .signature
+        .builtins()
+        .ctor(Known::MachineSignCtorUnsigned);
+    Ok(matches!(sign.kind(), ValueKind::Ctor(ctor, _) if Some(*ctor) == unsigned))
+}
+
+/// The values that the field at `field` of the record whose fields are
+/// `list`, an unsigned integer of `bits` bits, holds by the proofs of the
+/// record (`lang.md` section 5): `lo ..= hi`, with no wrap. A field after it
+/// whose type is written in the declaration as `Lt(nat(f), c)`,
+/// `Le(nat(f), c)`, `Lt(c, nat(f))` or `Le(c, nat(f))`, `f` that field and `c`
+/// a numeral, leaves `0 ..= c - 1`, `0 ..= c`, `c + 1 ..= 2^bits - 1` or
+/// `c ..= 2^bits - 1`, and several leave what they all leave. `Lt` and `Le`
+/// are of class `0`, so such a field is held at `0`. `Lt` is its definition;
+/// `Le` is the type former, or the definition whose body is that former, the
+/// name a source `Le` is written by.
+///
+/// Only the declaration is read, as it is written: a bound that is a
+/// parameter of the type, or that only a value put in would make a numeral,
+/// says nothing, since a layout is the same at every value of what is
+/// erased. `None` where nothing bounds the field, where the bounds leave
+/// every value, or where they leave none: a record of no value has no niche
+/// to give.
+///
+/// # Cost
+///
+/// One look at the head of the declared type of each field after `field`,
+/// and at its two arguments: linear in the fields.
+///
+/// # Mirrors
+///
+/// `lus_core::layout::proven`, the values the proofs of a record leave an
+/// integer field (`lang.md` section 5).
+///
+/// # Called by
+///
+/// [`record_layout`].
+pub fn proven<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    list: &[Binder],
+    field: usize,
+    bits: u32,
+) -> Option<(BigUint, BigUint)> {
+    let top = (BigUint::from(1u32) << bits) - 1u32;
+    let (mut lo, mut hi) = (BigUint::ZERO, top.clone());
+    let mut bounded = false;
+    let mut empty = false;
+    for (place, binder) in list.iter().enumerate().skip(field + 1) {
+        // The field stands `place - 1 - field` binders out from the type of
+        // the field at `place`.
+        let Ok(ix) = u32::try_from(place - 1 - field) else {
+            break;
+        };
+        let Some(found) = bound(kernel, binder.ty, Ix(ix)) else {
+            continue;
+        };
+        bounded = true;
+        match found {
+            Bound::Below(c) => lo = lo.max(c),
+            Bound::Above(Some(c)) => hi = hi.min(c),
+            Bound::Above(None) => empty = true,
+        }
+    }
+    let full = lo == BigUint::ZERO && hi == top;
+    (bounded && !empty && !full && lo <= hi).then_some((lo, hi))
+}
+
+/// A bound a proof gives a field.
+enum Bound {
+    /// The field is at least this.
+    Below(BigUint),
+    /// The field is at most this; `None` where it is below 0.
+    Above(Option<BigUint>),
+}
+
+/// The bound the declared type `ty` gives the field `f` that stands at `ix`
+/// from it: `ty` is `Lt(nat(f), c)`, `Le(nat(f), c)`, `Lt(c, nat(f))` or
+/// `Le(c, nat(f))` as written, `c` a numeral (`lang.md` section 5). `None`
+/// where it is no such type.
+fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> {
+    let store = kernel.store;
+    let builtins = kernel.signature.builtins();
+    let Some(Term::App(head, args)) = store.term(ty) else {
+        return None;
+    };
+    let le = builtins.type_con(Known::PreludeLe);
+    let is_le = |term: Option<Term>| matches!(term, Some(Term::TypeCon(id)) if Some(id) == le);
+    let strict = match store.term(head)? {
+        Term::Global(id) if Some(id) == builtins.global(Known::PreludeLt) => true,
+        // `Le` is written by the name of the definition whose body is the
+        // type former, or as the former itself.
+        Term::Global(id)
+            if is_le(
+                kernel
+                    .signature
+                    .global(id)
+                    .and_then(|decl| decl.body)
+                    .and_then(|body| store.term(body)),
+            ) =>
+        {
+            false
+        }
+        term if is_le(Some(term)) => false,
+        _ => return None,
+    };
+    let [left, right] = store.terms(args) else {
+        return None;
+    };
+    let numeral = |term: TermId| match store.term(term) {
+        Some(Term::Nat(id)) => store.nat(id).cloned(),
+        _ => None,
+    };
+    // `nat(width, f)`, whatever the width the declaration gives.
+    let names_field = |term: TermId| {
+        let Some(Term::App(head, args)) = store.term(term) else {
+            return false;
+        };
+        let nat = builtins.global(Known::MachineNat);
+        matches!(store.term(head), Some(Term::Global(id)) if Some(id) == nat)
+            && matches!(store.terms(args), [_, x] if store.term(*x) == Some(Term::Var(ix)))
+    };
+    if names_field(*left) {
+        let c = numeral(*right)?;
+        return Some(Bound::Above(match strict {
+            true => (c > BigUint::ZERO).then(|| c - 1u32),
+            false => Some(c),
+        }));
+    }
+    if names_field(*right) {
+        let c = numeral(*left)?;
+        return Some(Bound::Below(c + u32::from(strict)));
+    }
+    None
 }
 
 /// The least multiple of `by` that is at least `offset`. An alignment is
@@ -1890,6 +2071,8 @@ impl Writer {
                 self.ctor(self.layouts[0], vec![kind, size, align])
             }
             Laid::Array(element, count) => self.array(self.write(element), self.number(count)),
+            // `Layout` has no form for a bound: the integer is written.
+            Laid::Bounded { scalar, .. } => self.write(scalar),
             Laid::Unaligned(inner) => self.unaligned(self.write(inner)),
             Laid::Record(fields, numbers) => {
                 let mut chain = self.ctor(self.layouts[6], Vec::new());

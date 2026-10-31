@@ -1863,3 +1863,358 @@ fn a_field_of_a_type_variable_leaves_whether_it_is_built_stuck() {
         Some((16, 8))
     );
 }
+
+// ---- the niche a proof gives an integer (`lang.md` section 5) ----------------------
+
+/// `extern nat: function (width: Width, x: Integer(.Unsigned, width)) ->
+/// Nat;` of `machine.lus`.
+fn with_nat() -> (Machine, GlobalId) {
+    let mut m = Machine::new();
+    let known = *m.fx.b.signature.builtins();
+    let width = known
+        .type_con(Known::MachineWidth)
+        .expect("the fixture declares `Width`");
+    let width_ty = m.fx.b.type_con(width);
+    let width = m.fx.many("width", width_ty);
+    let unsigned = m.fx.ctor(m.signs[0]);
+    let given = m.fx.var(0);
+    let integer = m.fx.call(m.integer, &[unsigned, given]);
+    let x = m.fx.many("x", integer);
+    let nat = m.fx.nat_ty();
+    let ty = m.fx.b.pi(&[width, x], nat);
+    let nat = m.fx.declare("nat", ty, None, GlobalKind::Extern, true);
+    m.fx.b
+        .signature
+        .builtins_mut()
+        .set(Known::MachineNat, Found::Global(nat));
+    (m, nat)
+}
+
+/// How a proof bounds a field, as its type is written.
+#[derive(Clone, Copy)]
+enum Shape {
+    /// `Lt(nat(f), c)`.
+    Below,
+    /// `Le(nat(f), c)`.
+    AtMost,
+    /// `Lt(c, nat(f))`.
+    Above,
+    /// `Le(c, nat(f))`.
+    AtLeast,
+}
+
+/// The type of a proof of `shape` over the field of width `width` that
+/// stands `ix` binders out, and the bound `c`.
+fn proof(m: &mut Machine, nat: GlobalId, shape: Shape, width: usize, ix: u32, c: TermId) -> TermId {
+    let width = m.fx.ctor(m.widths[width]);
+    let field = m.fx.var(ix);
+    let of = m.fx.call(nat, &[width, field]);
+    match shape {
+        Shape::Below => m.fx.lt_of(of, c),
+        Shape::AtMost => m.fx.le_of(of, c),
+        Shape::Above => m.fx.lt_of(c, of),
+        Shape::AtLeast => m.fx.le_of(c, of),
+    }
+}
+
+#[test]
+fn a_proof_beside_an_unsigned_integer_bounds_it_in_four_shapes() {
+    // `f: u8` beside a proof of each shape, `c` = 10 (`lang.md` section 5).
+    let (mut m, nat) = with_nat();
+    let byte = m.unsigned(0);
+    for (shape, range) in [
+        (Shape::Below, (0, 9)),
+        (Shape::AtMost, (0, 10)),
+        (Shape::Above, (11, 255)),
+        (Shape::AtLeast, (10, 255)),
+    ] {
+        let ten = m.fx.lit(10);
+        let ok = proof(&mut m, nat, shape, 0, 0, ten);
+        let ty = plain_type(
+            &mut m.fx,
+            "Kept",
+            &[&[(Mark::Many, byte), (Mark::Erased, ok)]],
+        );
+        let kept = m.fx.b.type_con(ty);
+        assert_eq!(m.laid(kept), Some((1, 1)));
+        assert_eq!(range_of(&m, kept), Some((0, 1, range.0, range.1)));
+        assert!(matches!(
+            &closed(&m, kept),
+            Laid::Record(fields, _) if matches!(fields.first(), Some(Some((_, Laid::Bounded { .. }))))
+        ));
+    }
+    // The field is named by its place: a `u16` at 4, after a `u32`, with a
+    // word between it and its proof. The niche is at its offset.
+    let (half, short, word) = (m.unsigned(2), m.unsigned(1), m.unsigned(3));
+    let three = m.fx.lit(3);
+    let ok = proof(&mut m, nat, Shape::Below, 1, 1, three);
+    let ty = plain_type(
+        &mut m.fx,
+        "Placed",
+        &[&[
+            (Mark::Many, half),
+            (Mark::Many, short),
+            (Mark::Many, word),
+            (Mark::Erased, ok),
+        ]],
+    );
+    let placed = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(placed), Some((16, 8)));
+    assert_eq!(range_of(&m, placed), Some((4, 2, 0, 2)));
+    // The same proof one binder further out names the `u64` before the
+    // `u16`: the niche is the word's, at 0.
+    let three = m.fx.lit(3);
+    let first = proof(&mut m, nat, Shape::Below, 3, 1, three);
+    let ty = plain_type(
+        &mut m.fx,
+        "First",
+        &[&[
+            (Mark::Many, word),
+            (Mark::Many, short),
+            (Mark::Erased, first),
+        ]],
+    );
+    let first = m.fx.b.type_con(ty);
+    assert_eq!(range_of(&m, first), Some((0, 8, 0, 2)));
+}
+
+#[test]
+fn proofs_that_leave_every_value_or_none_give_no_niche() {
+    let (mut m, nat) = with_nat();
+    let byte = m.unsigned(0);
+    // `f <= 255` of a `u8` leaves every value.
+    let top = m.fx.lit(255);
+    let every = proof(&mut m, nat, Shape::AtMost, 0, 0, top);
+    // `f < 0` leaves none: the record has no value, and no niche.
+    let zero = m.fx.lit(0);
+    let none = proof(&mut m, nat, Shape::Below, 0, 0, zero);
+    // `256 <= f` of a `u8` leaves none either.
+    let past = m.fx.lit(256);
+    let past = proof(&mut m, nat, Shape::AtLeast, 0, 0, past);
+    for (name, ok) in [("Every", every), ("NoValue", none), ("Past", past)] {
+        let ty = plain_type(
+            &mut m.fx,
+            name,
+            &[&[(Mark::Many, byte), (Mark::Erased, ok)]],
+        );
+        let ty = m.fx.b.type_con(ty);
+        assert_eq!(m.laid(ty), Some((1, 1)), "{name}");
+        assert_eq!(range_of(&m, ty), None, "{name}");
+    }
+}
+
+#[test]
+fn several_proofs_of_one_field_leave_what_they_all_leave() {
+    // `100 <= f`, `f < 200` and `f <= 250` of a `u16`: `100 ..= 199`.
+    let (mut m, nat) = with_nat();
+    let short = m.unsigned(1);
+    let hundred = m.fx.lit(100);
+    let first = proof(&mut m, nat, Shape::AtLeast, 1, 0, hundred);
+    let two_hundred = m.fx.lit(200);
+    let second = proof(&mut m, nat, Shape::Below, 1, 1, two_hundred);
+    let wide = m.fx.lit(250);
+    let third = proof(&mut m, nat, Shape::AtMost, 1, 2, wide);
+    let ty = plain_type(
+        &mut m.fx,
+        "Between",
+        &[&[
+            (Mark::Many, short),
+            (Mark::Erased, first),
+            (Mark::Erased, second),
+            (Mark::Erased, third),
+        ]],
+    );
+    let between = m.fx.b.type_con(ty);
+    assert_eq!(range_of(&m, between), Some((0, 2, 100, 199)));
+    // Two that leave nothing between them: no value, no niche.
+    let ten = m.fx.lit(10);
+    let low = proof(&mut m, nat, Shape::Below, 1, 0, ten);
+    let twenty = m.fx.lit(20);
+    let high = proof(&mut m, nat, Shape::AtLeast, 1, 1, twenty);
+    let ty = plain_type(
+        &mut m.fx,
+        "Apart",
+        &[&[
+            (Mark::Many, short),
+            (Mark::Erased, low),
+            (Mark::Erased, high),
+        ]],
+    );
+    let apart = m.fx.b.type_con(ty);
+    assert_eq!(range_of(&m, apart), None);
+}
+
+#[test]
+fn a_bound_that_is_no_numeral_where_the_type_is_declared_says_nothing() {
+    // `Small = type (c: Nat) { S(n: u64, ok: Lt(nat(n), c)) }`: at `c = 10`
+    // the bound is still the parameter as declared, so `Option(Small(10))`
+    // takes a tag (`lang.md` section 5).
+    let (mut m, nat) = with_nat();
+    let nat_ty = m.fx.nat_ty();
+    let c = m.fx.erased("c", nat_ty);
+    let small =
+        m.fx.b
+            .declare_type_of("Small", &[c], &[], Some(Class::Many));
+    let word = m.unsigned(3);
+    let n = m.fx.many("n", word);
+    let c = m.fx.var(1);
+    let ok = proof(&mut m, nat, Shape::Below, 3, 0, c);
+    let ok = m.fx.erased("ok", ok);
+    let _ = m.fx.b.declare_ctor(small, "S", &[n, ok], &[]);
+    let ten = m.fx.lit(10);
+    let at_ten = m.fx.type_app(small, &[ten]);
+    assert_eq!(range_of(&m, at_ten), None);
+    let ty = plain_type(&mut m.fx, "MaybeSmall", &[&[], &[(Mark::Many, at_ten)]]);
+    let maybe = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(maybe), Some((16, 8)));
+    assert_eq!(tag_of(&closed(&m, maybe)), (1, 8));
+    // Nor does a bound that computes to a numeral but is not written as
+    // one: `Lt(nat(n), .Succ(9))`.
+    let nine = m.fx.lit(9);
+    let ten = m.fx.succ_of(nine);
+    let ok = proof(&mut m, nat, Shape::Below, 3, 0, ten);
+    let ty = plain_type(
+        &mut m.fx,
+        "Computed",
+        &[&[(Mark::Many, word), (Mark::Erased, ok)]],
+    );
+    let computed = m.fx.b.type_con(ty);
+    assert_eq!(range_of(&m, computed), None);
+}
+
+/// `(n: u64, ok: Lt(nat(n), 10))`.
+fn below_ten(m: &mut Machine, nat: GlobalId) -> TermId {
+    let word = m.unsigned(3);
+    let n = m.fx.many("n", word);
+    let ten = m.fx.lit(10);
+    let ok = proof(m, nat, Shape::Below, 3, 0, ten);
+    let ok = m.fx.erased("ok", ok);
+    m.fx.b.tuple_ty(&[n, ok])
+}
+
+#[test]
+fn an_option_of_a_proven_integer_is_the_integer_with_none_below_its_lowest_value() {
+    // `Option((n: u64, ok: Lt(nat(n), 10)))` is 8 bytes, `.None` at
+    // `2^64 - 1`, just below 0 (`lang.md` section 5).
+    let (mut m, nat) = with_nat();
+    let option = option(&mut m);
+    let below = below_ten(&mut m, nat);
+    let maybe = m.fx.type_app(option, &[below]);
+    assert_eq!(m.laid(maybe), Some((8, 8)));
+    assert_eq!(niche_of(&closed(&m, maybe)), (1, 0, 8, u64::MAX));
+    // `Option((n: u8, ok: Le(10, nat(n))))` puts `.None` at 9.
+    let byte = m.unsigned(0);
+    let n = m.fx.many("n", byte);
+    let ten = m.fx.lit(10);
+    let ok = proof(&mut m, nat, Shape::AtLeast, 0, 0, ten);
+    let ok = m.fx.erased("ok", ok);
+    let tuple = m.fx.b.tuple_ty(&[n, ok]);
+    let maybe = m.fx.type_app(option, &[tuple]);
+    assert_eq!(m.laid(maybe), Some((1, 1)));
+    assert_eq!(niche_of(&closed(&m, maybe)), (1, 0, 1, 9));
+    // `layout` writes the integer, which `Layout` has no bound for, and
+    // `size` is 8.
+    let measured = m.fx.call(m.size, &[below]);
+    let eight = m.fx.lit(8);
+    assert!(converts(&mut m, &[], measured, eight));
+}
+
+#[test]
+fn a_proven_integer_inside_an_array_gives_no_niche() {
+    // An array has no niche, whatever its elements hold: `Option` of an
+    // array of one `(n: u64, ok: Lt(nat(n), 10))` takes a tag.
+    let (mut m, nat) = with_nat();
+    let option = option(&mut m);
+    let below = below_ten(&mut m, nat);
+    let row = m.array(below, 1);
+    assert_eq!(range_of(&m, row), None);
+    let maybe = m.fx.type_app(option, &[row]);
+    assert_eq!(m.laid(maybe), Some((16, 8)));
+    assert_eq!(tag_of(&closed(&m, maybe)), (1, 8));
+    // A record that holds the array has none either.
+    let held = m.record("HoldsRow", &[row]);
+    assert_eq!(range_of(&m, held), None);
+}
+
+#[test]
+fn a_proof_that_an_integer_is_above_zero_frees_zero() {
+    // `(n: u64, ok: Lt(0, nat(n)))` holds `1 ..= 2^64 - 1`, so `Option` of
+    // it is the integer, `.None` the zero (`lang.md` section 5).
+    let (mut m, nat) = with_nat();
+    let option = option(&mut m);
+    let word = m.unsigned(3);
+    let n = m.fx.many("n", word);
+    let zero = m.fx.lit(0);
+    let ok = proof(&mut m, nat, Shape::Above, 3, 0, zero);
+    let ok = m.fx.erased("ok", ok);
+    let nonzero = m.fx.b.tuple_ty(&[n, ok]);
+    assert_eq!(range_of(&m, nonzero), Some((0, 8, 1, u64::MAX)));
+    let maybe = m.fx.type_app(option, &[nonzero]);
+    assert_eq!(m.laid(maybe), Some((8, 8)));
+    assert_eq!(niche_of(&closed(&m, maybe)), (1, 0, 8, 0));
+    // `Le(1, nat(n))` of a `u8`, `Le` written as the type it is: `Option`
+    // of it is one byte, and takes the one value left out, so `Option` of
+    // that takes a tag, two bytes.
+    let byte = m.unsigned(0);
+    let n = m.fx.many("n", byte);
+    let one = m.fx.lit(1);
+    let ok = proof(&mut m, nat, Shape::AtLeast, 0, 0, one);
+    let ok = m.fx.erased("ok", ok);
+    let positive = m.fx.b.tuple_ty(&[n, ok]);
+    assert_eq!(range_of(&m, positive), Some((0, 1, 1, 255)));
+    let maybe = m.fx.type_app(option, &[positive]);
+    assert_eq!(m.laid(maybe), Some((1, 1)));
+    assert_eq!(niche_of(&closed(&m, maybe)), (1, 0, 1, 0));
+    assert_eq!(range_of(&m, maybe), Some((0, 1, 0, 255)));
+    let twice = m.fx.type_app(option, &[maybe]);
+    assert_eq!(m.laid(twice), Some((2, 1)));
+    assert_eq!(tag_of(&closed(&m, twice)), (1, 1));
+}
+
+#[test]
+fn le_is_read_by_the_name_of_its_definition_as_well_as_by_its_former() {
+    // A source `Le(a, b)` is the global `Le`, whose body is the type former,
+    // applied to `a` and `b`. `(n: u8, ok: Le(1, nat(n)))` written so holds
+    // `1 ..= 255` (`lang.md` section 5).
+    let (mut m, nat) = with_nat();
+    let nat_ty = m.fx.nat_ty();
+    let a = m.fx.erased("m", nat_ty);
+    let b = m.fx.erased("n", nat_ty);
+    let sort = m.fx.sort();
+    let ty = m.fx.b.pi(&[a, b], sort);
+    let former = m.fx.b.type_con(m.fx.le);
+    let named = m.fx.define("Le", ty, former, true);
+    let byte = m.unsigned(0);
+    let one = m.fx.lit(1);
+    let width = m.fx.ctor(m.widths[0]);
+    let field = m.fx.var(0);
+    let of = m.fx.call(nat, &[width, field]);
+    let ok = m.fx.call(named, &[one, of]);
+    let ty = plain_type(
+        &mut m.fx,
+        "Named",
+        &[&[(Mark::Many, byte), (Mark::Erased, ok)]],
+    );
+    let ty = m.fx.b.type_con(ty);
+    assert_eq!(range_of(&m, ty), Some((0, 1, 1, 255)));
+    // A global whose body is another former is no `Le`.
+    let other = plain_type(&mut m.fx, "NotLe", &[&[]]);
+    let other = m.fx.b.type_con(other);
+    let a = m.fx.erased("m", nat_ty);
+    let b = m.fx.erased("n", nat_ty);
+    let sort = m.fx.sort();
+    let ty = m.fx.b.pi(&[a, b], sort);
+    let unrelated = m.fx.define("Unrelated", ty, other, true);
+    let one = m.fx.lit(1);
+    let field = m.fx.var(0);
+    let width = m.fx.ctor(m.widths[0]);
+    let of = m.fx.call(nat, &[width, field]);
+    let ok = m.fx.call(unrelated, &[one, of]);
+    let ty = plain_type(
+        &mut m.fx,
+        "Unbounded",
+        &[&[(Mark::Many, byte), (Mark::Erased, ok)]],
+    );
+    let ty = m.fx.b.type_con(ty);
+    assert_eq!(range_of(&m, ty), None);
+}
