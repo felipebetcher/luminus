@@ -538,6 +538,31 @@ A park, on prodcons on `evented` with the channel's retry set to 0 (15,624 parks
 
 Memory: the task cell grows by 16 bytes with item 2 (`Mail`, 64 bytes, in place of `Letter`, 48); skynet allocates 15 bytes more an operation. A seat takes 72 bytes of the tables on `evented` and 80 on `ring`, against 176 and 184, so the default count reserves about 75 and 84 MB of address space. Peak RSS is unchanged.
 
+### The mail in the task's frame, one cell per kind (item 5)
+
+The `TaskCell` loses its 64-byte mail: a stop that awaits a request holds the mail of its own operation's kind in the frame's slots, one cell per kind the machine's own stops await. A task cell that only yields goes from 112 to 88 bytes (header 24, result 8, state 16, the yield's mail 40). Base: `91f53dc4d` with its own compiler; after: `perf/mail-by-kind`. One run each.
+
+| program | driver | bytes/op before → after | instructions/op before → after |
+|---|---|--:|--:|
+| skynet (a node or leaf) | inline | 97.5 → 39.3 | 346 → 268 |
+| skynet | evented | 166.2 → 115.6 | 830 → 739 |
+| skynet | ring | 173.7 → 123.2 | 994 → 909 |
+| skynet | workers | 287.6 → 230.8 | 3,766 → 3,482 |
+| many (a task) | inline | 0 → 0 | 378 → 230 |
+| many | evented | 75.6 → 84.0 | 796 → 693 |
+| many | ring | 83.9 → 92.3 | 947 → 852 |
+| yield_many (a yield) | inline | | 75 → 50 |
+| yield_many | evented | | 208 → 196 |
+| yield_many | ring | | 259 → 264 |
+| pingpong (a round) | inline | 120 → 96 | 832 → 642 |
+| pingpong | evented | 876 → 936 | 2,153 → 1,949 |
+| pingpong | ring | 959 → 1,019 | 2,547 → 2,310 |
+
+- skynet allocates a task cell per leaf: 58 bytes fewer per operation on every driver.
+- many's, yield_many's and pingpong's bytes per operation on `evented`/`ring` are the one allocation of the seat tables at `open`, spread over the operations: a seat grew from 72 to 80 bytes on `evented` (88 on `ring`) since it keeps the request's kind, so the reservation grew with it. Peak RSS is unchanged in every row (1,436 to 1,588 KB on one thread).
+- A stop that awaits a request whose operation the code does not show holds the mail of every kind (576 bytes on x86-64): only generic code reaches it.
+- Further, with a layout rule (lang.md 2.10, 2.4, with the user): the mail inside the stop's own variant, overlapping the other stops' locals, would take a yield-only task to about 48 bytes; tags sized by their count and nested sums sharing a tag (lang.md 5) would take a yield's reply from 32 bytes to 8.
+
 ## Producer-consumer and two long-lived tasks over a channel (Linux)
 
 Measured with `run.sh prodcons pingpong`, RUNS=3, on the cloud machine
