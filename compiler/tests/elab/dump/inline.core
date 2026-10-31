@@ -1,8 +1,8 @@
 Idle erased : Type
 Idle = Idle
-open : function (inst: Name, thread: ThreadId, root: Mask(thread, Top), may: Blocking, heap: Heap(heap_instance), done: List(Event), host: Host(done)) -> (root'1: Mask(thread, Top), may'1: Blocking, heap'1: Heap(heap_instance), _: 0 List(Event), host'1: Host(append(Event, _, done)), made: Option(Idle))
-roles open(inst implicit, thread implicit, root found, may found, heap found, done implicit, host found)
-open = function (inst: Name, thread: ThreadId, root: Mask(thread, Top), may: Blocking, heap: Heap(heap_instance), done: List(Event), host: Host(done)) { (root, may, heap, Nil(Event), cast(List(Event), done, append(Event, Nil(Event), done), function (done'1: List(Event)) { Host(done'1); }, host, append_nil_front(Event, done)), Some(Idle, Idle)); }
+open : function (inst: Name, thread: ThreadId, root: Mask(thread, Top), may: Blocking, heap: Heap(heap_instance), tasks: u64, done: List(Event), host: Host(done)) -> (root'1: Mask(thread, Top), may'1: Blocking, heap'1: Heap(heap_instance), _: 0 List(Event), host'1: Host(append(Event, _, done)), made: Option(Idle))
+roles open(inst implicit, thread implicit, root found, may found, heap found, tasks named, done implicit, host found)
+open = function (inst: Name, thread: ThreadId, root: Mask(thread, Top), may: Blocking, heap: Heap(heap_instance), tasks: u64, done: List(Event), host: Host(done)) { (root, may, heap, Nil(Event), cast(List(Event), done, append(Event, Nil(Event), done), function (done'1: List(Event)) { Host(done'1); }, host, append_nil_front(Event, done)), Some(Idle, Idle)); }
 close : function (inst: Name, thread: ThreadId, rt: Idle, heap: Heap(heap_instance), done: List(Event), host: Host(done)) -> (heap'1: Heap(heap_instance), _: 0 List(Event), host'1: Host(append(Event, _, done)))
 roles close(inst implicit, thread implicit, rt named, heap found, done implicit, host found)
 close = function (inst: Name, thread: ThreadId, rt: Idle, heap: Heap(heap_instance), done: List(Event), host: Host(done)) { match rt as _ return (heap'1: Heap(heap_instance), _'1: 0 List(Event), host'1: Host(append(Event, _'1, done))) { Idle with (_: 0 Eq(Idle, rt, Idle)) => (heap, Nil(Event), cast(List(Event), done, append(Event, Nil(Event), done), function (done'1: List(Event)) { Host(done'1); }, host, append_nil_front(Event, done))), }; }
