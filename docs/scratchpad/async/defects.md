@@ -2686,3 +2686,15 @@ Fixed in `18096b0e2`. `Option(Option(u8))` was refused as a layout not
 known; a former met again is another instance where that instance has a
 layout. `check/erased.txt` was also stale (`mend_same`, `updated_alike`),
 re-blessed in `c0e2c4804`.
+
+## 76. Open: the checker and the backend lay out a record with a `Result` apart
+
+Not fixed. Found on `feat/sum-niches` at e12a0325f alone, before any other
+change: `a_group_handler_takes_the_open_of_its_connection_on_evented` stops
+with LUS9003, "the checker and the backend give a type two layouts", at
+`(filled: usize, result: Result((line: usize, within: Le(nat(line),
+nat(filled))), io.Short), below: Le(nat(filled), 16), after: 0 Array(u8,
+16), full: Filled(after), open: system.Open(..), access: memory.Access(..))`
+(main.lus:298). The `Result` holds a record whose second field is a proof,
+so the niche shape and the narrow tag are where to look. Its `.rir`
+snapshot is not blessed.
