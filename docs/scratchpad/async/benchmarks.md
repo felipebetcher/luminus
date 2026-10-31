@@ -514,6 +514,30 @@ The task state's type names the count of seats in use, `Tasks(places, f)`; the r
 
 Peak RSS, allocations and system calls per operation unchanged. timers follows the clock: its wakes, calls and peak vary from run to run (`ring` 3,403 → 3,692 is that, not the change). A yield now costs less than before the seat count at `open` (293 at `a6057ac2`).
 
+### The request and the reply in the task's mail, and a cheap park
+
+Three changes, one run each, on Linux x86-64:
+- the backend rule of lang.md 5 (`0d6dea3f`, `c854ebcf`): a sum written to memory writes its tag and its constructor's fields only;
+- item 2: the step writes its request into the task's mail and reads its reply there; a yield is answered where it lies (`driver.asked_yield`);
+- the cheap park: a request that waits stays in the mail and the loop works on it in place; the sleeper table is gone, a parked seat holds `.Woke`'s fields and the mail's address.
+
+Instructions per operation:
+
+| program | driver | seat proof (`21a64f02`) | + sum-write rule (`d49bdfab`) | + item 2 (`8cf98370`) | + cheap park |
+|---|---|--:|--:|--:|--:|
+| yield_many (a yield) | evented | 271 | 242 | 205 | 209 |
+| yield_many | ring | 325 | 294 | 248 | 259 |
+| many (a task) | evented | 1,036 | 921 | 899 | |
+| many | ring | 1,189 | 1,079 | 1,047 | 954 |
+| pingpong (a round) | evented | 2,655 | 2,371 | 2,426 | 2,166 |
+| pingpong | ring | 3,124 | 2,872 | 2,943 | 2,579 |
+| yield_many | inline | 84 | 72 | 75 | |
+| pingpong | inline | | 893 | 832 | |
+
+A park, on prodcons on `evented` with the channel's retry set to 0 (15,624 parks in a million messages): 89.4 M instructions before the sum-write rule, 85.0 M after it, 86.0 M after item 2, 76.5 M after the cheap park, about 830 fewer a park in all. Finding the waiter (`take_ring`, `bell_rang`) was under 5% of a park; the rest was the request moved by value as the whole sum.
+
+Memory: the task cell grows by 16 bytes with item 2 (`Mail`, 64 bytes, in place of `Letter`, 48); skynet allocates 15 bytes more an operation. A seat takes 72 bytes of the tables on `evented` and 80 on `ring`, against 176 and 184, so the default count reserves about 75 and 84 MB of address space. Peak RSS is unchanged.
+
 ## Producer-consumer and two long-lived tasks over a channel (Linux)
 
 Measured with `run.sh prodcons pingpong`, RUNS=3, on the cloud machine
