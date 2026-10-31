@@ -2068,7 +2068,8 @@ T, token: P)`.
   (section 2.10). No request goes up by value. While the driver holds the
   mail, the task holds the shell of the state and the tokens of the other
   fields of the stop. Where the step resumes, it reads the tag through the
-  shell. At a stop that holds its mail, what woke the step gives the access
+  shell. So the frame keeps its tag apart from its fields, at the smallest
+  width that holds its constructors, as `#[tagged]` gives it (section 5). At a stop that holds its mail, what woke the step gives the access
   to the mail back at the reply. With the shell and the tokens of the other
   fields it mends the frame at the reply, and the step reads the frame
   whole, so the cell of the state is empty, takes the reply out of the mail
