@@ -378,17 +378,19 @@ Section instructions.
     iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0 Hw Hle Hacq").
   Qed.
 
-  (** [rise_store]: at [.Release], by the holder of the [Turn], who has
-      seen the last write, of a [u64] above the state. *)
-  Lemma rise_store_thread th b l γ z t V q (z' : Z) V0 E Φ :
+  (** [rise_store]: at [.Release] or [.Sequential], whose write is [AcqRel]
+      in the model, by the holder of the [Turn], who has seen the last
+      write, of a [u64] above the state. *)
+  Lemma rise_store_thread th b l γ z t V q (o : order) (z' : Z) V0 E Φ :
+    writes_at o = AcqRel →
     ↑histN ⊆ E → (0 ≤ z' < 2 ^ 64)%Z → (z < z')%Z → V ⊑ V0 →
     Mask th b -∗ rcell l γ z t V -∗ aseen l γ q -∗ turn l γ t -∗ ⊒V0 -∗
     (∀ t' V'',
       Mask th b -∗ rcell l γ z' t' V'' -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
       @{V''} turn l γ t' -∗ wrote l γ t' z' V'' -∗ ⌜V0 ⊑ V''⌝ -∗ Φ #☠) -∗
-    instr th E (StoreN 8 AcqRel #l #z') Φ.
+    instr th E (StoreN 8 (writes_at o) #l #z') Φ.
   Proof.
-    iIntros (????) "Hm Hcell Hsh Ht HV0 HΦ".
+    intros ->. iIntros (????) "Hm Hcell Hsh Ht HV0 HΦ".
     iApply (instr_mask with "Hm"); [done|].
     iApply (rcell_store with "[$Hcell $Hsh $Ht $HV0]"); [done..|].
     iIntros "!>" (t' V'') "(Hcell & HV'' & Hsh & Hturn & Hw & HV0) Hm".

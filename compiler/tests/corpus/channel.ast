@@ -62,6 +62,8 @@
 (let
   (tuple
     (field_pat
+      (name Order))
+    (field_pat
       (name Phase))
     (field_pat
       (name Write))
@@ -122,6 +124,13 @@
   (path
     (name std)
     driver))
+(let
+  (tuple
+    (field_pat
+      (name target)))
+  (path
+    (name std)
+    target))
 (def step_at
   (function
     (binder n
@@ -9016,6 +9025,21 @@
                               (name to_step))
                             (arg
                               (name moved))))))))))))))))
+(def publish
+  (type
+    (name Order))
+  (match
+    (name target)
+    (branch
+      (ctor X86_64Linux)
+      (block
+        (tail
+          (ctor Release))))
+    (branch
+      (ctor Arm64Apple)
+      (block
+        (tail
+          (ctor Sequential))))))
 (def full_fence
   (function
     (binder thread
@@ -10161,6 +10185,10 @@
             (binary /
               (number 1)
               (number 2))))))
+    (binder order
+      (type
+        (const
+          (name Order))))
     (binder thread
       (type
         (name ThreadId)))
@@ -10241,7 +10269,7 @@
                   (name at)
                   rx_waits)))
             (arg order
-              (ctor Relaxed))
+              (name order))
             (arg seen
               (name part))
             (arg saw
@@ -10910,6 +10938,10 @@
             (binary /
               (number 1)
               (number 2))))))
+    (binder order
+      (type
+        (const
+          (name Order))))
     (binder thread
       (type
         (name ThreadId)))
@@ -10990,7 +11022,7 @@
                   (name at)
                   tx_waits)))
             (arg order
-              (ctor Relaxed))
+              (name order))
             (arg seen
               (name part))
             (arg saw
@@ -11768,27 +11800,53 @@
                     (name done)))))))))
     (body
       (block
-        (expr
-          (call
-            (name full_fence)))
         (let
           (tuple
             (field_pat waits
               (name theirs))
             (field_pat part
               (name back)))
-          (call
-            (name look_rx_waits)
-            (arg
-              (name at))
-            (arg names
-              (name names))
-            (arg shared
-              (name shared))
-            (arg part
-              (name part))
-            (arg above
-              (name above))))
+          (match
+            (name target)
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (expr
+                  (call
+                    (name full_fence)))
+                (tail
+                  (call
+                    (name look_rx_waits)
+                    (arg
+                      (name at))
+                    (arg names
+                      (name names))
+                    (arg shared
+                      (name shared))
+                    (arg part
+                      (name part))
+                    (arg order
+                      (ctor Relaxed))
+                    (arg above
+                      (name above))))))
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (name look_rx_waits)
+                    (arg
+                      (name at))
+                    (arg names
+                      (name names))
+                    (arg shared
+                      (name shared))
+                    (arg part
+                      (name part))
+                    (arg order
+                      (ctor Sequential))
+                    (arg above
+                      (name above))))))))
         (tail
           (match
             (binary ==
@@ -12407,27 +12465,53 @@
                     (name done)))))))))
     (body
       (block
-        (expr
-          (call
-            (name full_fence)))
         (let
           (tuple
             (field_pat waits
               (name theirs))
             (field_pat part
               (name back)))
-          (call
-            (name look_tx_waits)
-            (arg
-              (name at))
-            (arg names
-              (name names))
-            (arg shared
-              (name shared))
-            (arg part
-              (name part))
-            (arg above
-              (name above))))
+          (match
+            (name target)
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (expr
+                  (call
+                    (name full_fence)))
+                (tail
+                  (call
+                    (name look_tx_waits)
+                    (arg
+                      (name at))
+                    (arg names
+                      (name names))
+                    (arg shared
+                      (name shared))
+                    (arg part
+                      (name part))
+                    (arg order
+                      (ctor Relaxed))
+                    (arg above
+                      (name above))))))
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (name look_tx_waits)
+                    (arg
+                      (name at))
+                    (arg names
+                      (name names))
+                    (arg shared
+                      (name shared))
+                    (arg part
+                      (name part))
+                    (arg order
+                      (ctor Sequential))
+                    (arg above
+                      (name above))))))))
         (tail
           (match
             (binary ==
@@ -15400,6 +15484,8 @@
                                   sent)))
                             (arg value
                               (name s1))
+                            (arg order
+                              (name publish))
                             (arg seen
                               (name p_sent))
                             (arg saw
@@ -19916,6 +20002,8 @@
                   got)))
             (arg value
               (name g1))
+            (arg order
+              (name publish))
             (arg seen
               (name p_got))
             (arg saw
@@ -23585,6 +23673,8 @@
                   shut)))
             (arg value
               (number 1))
+            (arg order
+              (name publish))
             (arg seen
               (name p_shut))
             (arg saw

@@ -261,6 +261,7 @@ fn instruction<S: Terms>(
     const READ: &[Order] = &[Order::Relaxed, Order::Acquire, Order::Sequential];
     const WRITE: &[Order] = &[Order::Relaxed, Order::Release, Order::Sequential];
     const FENCE: &[Order] = &[Order::Acquire, Order::Release, Order::Sequential];
+    const RISE: &[Order] = &[Order::Release, Order::Sequential];
     let at = kernel
         .signature
         .builtins()
@@ -269,13 +270,14 @@ fn instruction<S: Terms>(
         .position(|one| *one == Some(callee))?;
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
     // `rmw` (`op`, which is no order, then `order`), `fence`, `rise_load`,
-    // and `rise_store`, which has no key.
+    // and `rise_store`, which releases.
     Some(match at {
         0 | 5 => &[Some(READ)],
         1 => &[Some(WRITE)],
         2 => &[None, Some(READ)],
         3 => &[None, None],
         4 => &[Some(FENCE)],
+        6 => &[Some(RISE)],
         _ => &[],
     })
 }

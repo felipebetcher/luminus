@@ -246,8 +246,8 @@ pub enum Row {
     /// `seq_rmw(at, by, op, ..)` of `atomic.lus`: `AtomicRmw` at `seqcell`,
     /// by the operation the key `op` names.
     SeqRmw,
-    /// `rise_store(at, value, ..)` of `atomic.lus`: `AtomicStore` at
-    /// `release`, its one order.
+    /// `rise_store(at, value, order, ..)` of `atomic.lus`: `AtomicStore` at
+    /// `release` or `seqcst`, the orders it admits.
     RiseStore,
     /// `read(T, at, part, device, plain)` of `device.lus`: a volatile load of
     /// each leaf of `T`.
@@ -1032,8 +1032,9 @@ impl Externs {
                 op: ask.rmw_op()?,
                 order: Order::SequentialCell,
             },
-            Row::RiseStore => Kind::AtomicStore {
-                order: Order::Release,
+            Row::RiseStore => match ask.orders()?[..] {
+                [order @ (Order::Release | Order::Sequential)] => Kind::AtomicStore { order },
+                _ => return Err(ask.not_admitted()),
             },
             Row::Address => Kind::Address,
             Row::WithAddress => Kind::WithAddress,

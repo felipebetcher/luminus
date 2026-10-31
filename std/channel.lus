@@ -52,9 +52,10 @@ driver = std.driver;
 (Ref, Access, at_cell, at_offset) = std.memory;
 invariant = std.invariant;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
-(Phase, Write, View, ViewLe, In, Sees, At, Cell, RiseCell, Seen, Turn, Wrote, Exchanged, view, join, none) = std.atomic;
+(Order, Phase, Write, View, ViewLe, In, Sees, At, Cell, RiseCell, Seen, Turn, Wrote, Exchanged, view, join, none) = std.atomic;
 (Event, Host) = std.effects;
 (Bell, Listen, Ring, make_bell, end_bell, ring_bell) = std.driver;
+(target) = std.target;
 
 // ---- The slots of the ring -------------------------------------------------
 
@@ -1181,10 +1182,10 @@ next_slot = function (n: Nat, p: Nat, i: u64, c: u64, size: Eq(nat(c), n), insid
 // Each flag says that a side waits on its bell, and only that side writes it:
 // the eventcount of Folly's EventCount and of Vyukov. A side that is to sleep
 // sets its flag, fences at .Sequential and looks at the ring again; the other
-// side, after the store that publishes a message or the close, fences at
-// .Sequential and loads the flag, and rings where it is set. Of two fences at
-// .Sequential one comes first, so of the store before one and the load after
-// the other, one sees the other: no wake is lost. A side clears its own flag
+// side, after the store that publishes a message or the close, loads the flag
+// with that store and the load in the order of .Sequential (`publish`), and
+// rings where it is set. Of the two, one is first in that order, so one sees
+// the other: no wake is lost. A side clears its own flag
 // when it next receives or sends, so a message costs the other side a fence
 // and a load, and no update in place.
 //
@@ -1192,6 +1193,20 @@ next_slot = function (n: Nat, p: Nat, i: u64, c: u64, size: Eq(nat(c), n), insid
 // 0 by a compare and exchange, which gives it the Turn, and clears it by a
 // store of 0, which gives the Turn back. A plain word of the side says
 // whether it is set.
+
+// The order a side publishes a message or the close at. On arm64 a store
+// and then a load at .Sequential are `stlr` and `ldar`, which the machine
+// keeps in order with no barrier between them, so the side that sends needs
+// no fence: it stores its count at .Sequential and loads the other side's
+// flag at .Sequential. On x86_64 a store at .Sequential is an `xchg`, which
+// costs what the fence does, so the side stores at .Release, fences and
+// loads the flag at .Relaxed. The side that sleeps fences on both, before
+// its second look: a fence at .Sequential on one side and two accesses at
+// .Sequential on the other are in one order, as two fences are.
+publish: Order = match target {
+    .X86_64Linux { .Release }
+    .Arm64Apple { .Sequential }
+};
 
 // A fence at .Sequential that acquires nothing and releases nothing: it
 // orders the thread's store before it and its load after it.
@@ -1362,8 +1377,7 @@ clear_rx_waits = function (
     (part = back)
 };
 
-// The sender loads the receiver's flag, at .Relaxed: the fence before it
-// orders it.
+// The sender loads the receiver's flag, at the order `wake` says.
 look_rx_waits = function (
     T: 1 Type,
     n: const Nat,
@@ -1372,6 +1386,7 @@ look_rx_waits = function (
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
+    order: const Order,
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
@@ -1379,7 +1394,7 @@ look_rx_waits = function (
 ) -> (waits: u64, stake, part, mask) {
     (saw = start) = atomic.in_none();
     (inside = (behind = behind, ahead = ahead, received = received, sendable = sendable)) = invariant.open(handle = shared, above = above);
-    (got = waits, cell = flag, seen = lent, saw = here) = atomic.load(at = at.rx_waits.ref, order = .Relaxed, seen = part, saw = start);
+    (got = waits, cell = flag, seen = lent, saw = here) = atomic.load(at = at.rx_waits.ref, order = order, seen = part, saw = start);
     invariant.close(handle = shared, inside = (rxw = flag, behind = behind, ahead = ahead, received = received, sendable = sendable));
     (held = back) = atomic.at_elim(saw = here, kept = lent);
     (waits, part = back)
@@ -1468,8 +1483,7 @@ clear_tx_waits = function (
     (part = back)
 };
 
-// The receiver loads the sender's flag, at .Relaxed: the fence before it
-// orders it.
+// The receiver loads the sender's flag, at the order `wake` says.
 look_tx_waits = function (
     T: 1 Type,
     n: const Nat,
@@ -1478,6 +1492,7 @@ look_tx_waits = function (
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
+    order: const Order,
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
@@ -1485,7 +1500,7 @@ look_tx_waits = function (
 ) -> (waits: u64, stake, part, mask) {
     (saw = start) = atomic.in_none();
     (inside = (behind = behind, ahead = ahead, received = received, sendable = sendable)) = invariant.open(handle = shared, above = above);
-    (got = waits, cell = flag, seen = lent, saw = here) = atomic.load(at = at.tx_waits.ref, order = .Relaxed, seen = part, saw = start);
+    (got = waits, cell = flag, seen = lent, saw = here) = atomic.load(at = at.tx_waits.ref, order = order, seen = part, saw = start);
     invariant.close(handle = shared, inside = (txw = flag, behind = behind, ahead = ahead, received = received, sendable = sendable));
     (held = back) = atomic.at_elim(saw = here, kept = lent);
     (waits, part = back)
@@ -1595,8 +1610,13 @@ wake_rx = function (
     done: List(Event),
     host: Host(done),
 ) -> (part, ring, stake, mask, host: Host(append(_, done))) {
-    full_fence();
-    (waits = theirs, part = back) = look_rx_waits(at, names = names, shared = shared, part = part, above = above);
+    (waits = theirs, part = back) = match target {
+        .X86_64Linux {
+            full_fence();
+            look_rx_waits(at, names = names, shared = shared, part = part, order = .Relaxed, above = above)
+        }
+        .Arm64Apple { look_rx_waits(at, names = names, shared = shared, part = part, order = .Sequential, above = above) }
+    };
     match theirs == 0 {
         .Yes { (part = back, ring = ring) }
         .No {
@@ -1689,8 +1709,13 @@ wake_tx = function (
     done: List(Event),
     host: Host(done),
 ) -> (part, ring, stake, mask, host: Host(append(_, done))) {
-    full_fence();
-    (waits = theirs, part = back) = look_tx_waits(at, names = names, shared = shared, part = part, above = above);
+    (waits = theirs, part = back) = match target {
+        .X86_64Linux {
+            full_fence();
+            look_tx_waits(at, names = names, shared = shared, part = part, order = .Relaxed, above = above)
+        }
+        .Arm64Apple { look_tx_waits(at, names = names, shared = shared, part = part, order = .Sequential, above = above) }
+    };
     match theirs == 0 {
         .Yes { (part = back, ring = ring) }
         .No {
@@ -2053,7 +2078,7 @@ pub try_send = function (
                     (same = is_last, value = was) = atomic.rise_turn_last(at = at.sent.ref, turn = turn2, wrote = wrote);
                     .Refl = is_last;
                     (next = next, seen = lent_part, saw = here, turn = turn_next, wrote = wrote_next, after = grew_v, carries = carried, behind = behind_v) =
-                        atomic.rise_store(at = at.sent.ref, value = s1, seen = p_sent, saw = both, knows = atomic.le_join_right(a = v_m, b = view(mine)).le);
+                        atomic.rise_store(at = at.sent.ref, value = s1, order = publish, seen = p_sent, saw = both, knows = atomic.le_join_right(a = v_m, b = view(mine)).le);
                     (le = up) = atomic.le_trans(left = atomic.le_join_left(a = v_m, b = view(mine)).le, right = atomic.le_trans(left = grew_v, right = carried).le);
                     (kept = at_slot) = atomic.at_mono(le = up, kept = message_at);
                     (received = received2, full = full2, send = send3, ahead = ahead2, idle = idle_back) =
@@ -2565,7 +2590,7 @@ take_one = function (
     (same = is_last, value = was) = atomic.rise_turn_last(at = at.got.ref, turn = turn2, wrote = wrote);
     .Refl = is_last;
     (next = next, seen = lent_part, saw = here, turn = turn_next, wrote = wrote_next, after = grew_v, carries = carried, behind = behind_v) =
-        atomic.rise_store(at = at.got.ref, value = g1, seen = p_got, saw = both, knows = atomic.le_join_right(a = v_c, b = view(mine)).le);
+        atomic.rise_store(at = at.got.ref, value = g1, order = publish, seen = p_got, saw = both, knows = atomic.le_join_right(a = v_c, b = view(mine)).le);
     (le = up) = atomic.le_trans(left = atomic.le_join_left(a = v_c, b = view(mine)).le, right = atomic.le_trans(left = grew_v, right = carried).le);
     (kept = stamped) = atomic.at_mono(le = up, kept = cell_here);
     (recv = recv3, behind = behind2, sendable = sendable2, free = free3, idle = idle_back) =
@@ -3171,7 +3196,7 @@ pub close = function (
     (turn = turn_s, same = is_last_s, value = was_s) = atomic.rise_turn_last(at = at.sent.ref, turn = turn, wrote = wrote);
     .Refl = is_last_s;
     (next = next, seen = lent_part, saw = here, turn = turn_next, wrote = wrote_next, after = grew_v, carries = carried) =
-        atomic.rise_store(at = at.shut.ref, value = 1, seen = p_shut, saw = all, knows = knows);
+        atomic.rise_store(at = at.shut.ref, value = 1, order = publish, seen = p_shut, saw = all, knows = knows);
     (le = up) = atomic.le_trans(left = grew_v, right = carried);
     (le = k_up) = atomic.le_trans(left = atomic.le_join_left(a = v_k, b = v_f).le, right = atomic.le_join_left(a = halves_v, b = writes_v).le);
     (le = f_up) = atomic.le_trans(left = atomic.le_join_right(a = v_k, b = v_f).le, right = atomic.le_join_left(a = halves_v, b = writes_v).le);

@@ -140,7 +140,7 @@ std/atomic.v released_none_thread 3ff2bb70798e80d7
 std/atomic.v releases_in_thread ea42734895ad9225
 std/atomic.v releases_join_thread d75b6fb914c98c77
 std/atomic.v rise_load_thread b0a0bb34d0eb4682
-std/atomic.v rise_store_thread d0070cd7ba176332
+std/atomic.v rise_store_thread c5b3ac3157087488
 std/atomic.v rmw_thread 4633f6a507baf7ac
 std/atomic.v seq_compare_exchange_thread c7dbc514df9e9232
 std/atomic.v seq_load_thread bf66b48c486d11d9

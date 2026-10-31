@@ -10468,7 +10468,7 @@ pub extern rise_load: function (
       mask);
 
 pub extern rise_store: function (
-    at: Ref(u64), value: u64,
+    at: Ref(u64), value: u64, order: const Order,
     id: Name, old: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View,
     cell: RiseCell(at, id, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
     grows: Lt(nat(old), nat(value)), knows: ViewLe(view(w), before),
@@ -10498,8 +10498,11 @@ pub extern rise_store: function (
   state.
 - `rise_store` is the one write. It asks the `Turn` of the last write, a
   value above the state, `grows`, and that the thread has seen the view of
-  the last write, `knows`. It is at `.Release`, and takes no order: its view
-  is `now`, the view of the thread after it. It gives the `Turn` of the new
+  the last write, `knows`. Its order releases: `.Release` or `.Sequential`
+  (LUS4026 for another), and its view is `now`, the view of the thread after
+  it. `.Sequential` gives what `.Release` gives, as for a `Cell`; it is the
+  store of the machine at that order, which a load at `.Sequential` after it
+  in the thread does not pass (section 5). It gives the `Turn` of the new
   write, which is the last.
 - `rise_turn_last` says that a `Turn` is of the last write, and that the
   value its holder wrote there is the state.

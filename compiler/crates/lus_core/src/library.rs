@@ -1126,7 +1126,7 @@ table! {
     AtomicRiseLoad: "atomic" "rise_load" Global;
     ///
     /// `rise_store` of `atomic.lus`, the one write of a rising cell, a store
-    /// at `.Release` (`lang.md` 4.10).
+    /// at `.Release` or `.Sequential` (`lang.md` 4.10).
     AtomicRiseStore: "atomic" "rise_store" Global;
     ///
     /// `Seen` of `atomic.lus`, what a thread has seen of an atomic cell, a
@@ -1274,7 +1274,7 @@ impl Known {
     ];
 
     /// The atomic instructions of `lang.md` 4.10 over a `Cell` and a
-    /// `RiseCell`, and the fence: each but `rise_store` takes an order.
+    /// `RiseCell`, and the fence: each takes an order.
     pub const INSTRUCTIONS: [Known; 7] = [
         Known::AtomicLoad,
         Known::AtomicStore,

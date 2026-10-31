@@ -189,6 +189,7 @@ count = function (state: Counter, thread: ThreadId, done: List(Event), host: Hos
     (next = w1, seen = lent1, saw = here1, turn = turn1, wrote = wrote1, after = grew1, carries = carried1, behind = behind1) = atomic.rise_store(
         at = place,
         value = 1,
+        order = .Release,
         saw = both1,
         knows = atomic.le_join_right(a = v1, b = view(w0)).le,
     );
@@ -207,6 +208,7 @@ count = function (state: Counter, thread: ThreadId, done: List(Event), host: Hos
     (next = w2, seen = lent2, saw = here2, turn = turn2, wrote = wrote2, after = grew2, carries = carried2) = atomic.rise_store(
         at = place,
         value = 2,
+        order = .Release,
         saw = both2,
         knows = atomic.le_trans(left = behind1, right = atomic.le_join_right(a = v2).le).le,
     );

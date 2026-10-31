@@ -1230,12 +1230,15 @@ pub extern rise_load: function (
     mask,
 );
 
-// The one write: a store at .Release, by the holder of the Turn, who has seen
-// the last write, of a value above the state. Its view is the view of the
-// thread after it.
+// The one write: a store at .Release or .Sequential, by the holder of the
+// Turn, who has seen the last write, of a value above the state. Its view is
+// the view of the thread after it. .Sequential gives what .Release gives, and
+// the machine's order of a sequential store, which a load at .Sequential
+// after it in the thread does not pass.
 pub extern rise_store: function (
     at: Ref(u64),
     value: u64,
+    order: const Order,
     id: Name,
     old: 0 u64,
     w: Write,

@@ -5880,6 +5880,10 @@
       (binder value
         (type
           (name u64)))
+      (binder order
+        (type
+          (const
+            (name Order))))
       (binder id
         (type
           (name Name)))
