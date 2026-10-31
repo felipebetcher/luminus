@@ -2191,7 +2191,9 @@ LUS4001.
 (section 2.10). Any other `T` is LUS2013. The `match` reads the tag of the
 cell, and nothing else, through the access at `p`. It asks that access as a
 read does, at any part, with the content `.Init(v)` (section 2.10); a
-content that no step brings to `.Init` is opened first (section 4.6). It
+content that no step brings to `.Init` is opened first (section 4.6). With
+no access at `p`, it reads the tag through the shell a cut of the access
+left, where 2.10 says the shell holds it. It
 takes nothing: the access stays in scope, and the address is copied. The
 access is one that no statement before the `match` took on its path: one
 taken and given back is another token, and what the old one states of the
@@ -3319,12 +3321,31 @@ its constructor, `.Init(.C(fields))`, the cell is the record of `.C`:
   is: a name, which the branch defines as `.C(fields)`, or any other value,
   a path as `want.op`, which the hypothesis of the branch equates with it,
   and the access is cast along that equation. A path
-  to a field of a variant whose access states no constructor is LUS2011:
-  "`p` holds a `Seat`, of several constructors: `match p` to reach a field".
+  to a field of a variant whose access states no constructor, outside a
+  branch that names one (below), is LUS2011: "`p` holds a `Seat`, of
+  several constructors: `match p` to reach a field".
 - The address of a field of `.C` is an address of its own, `p.f.ref`, which
   names that field of that constructor whatever the cell holds. Two fields
   of two constructors may lie at one offset, and no law relates their
   addresses: only an access cut at `.C` is at the fields of `.C`.
+- Where no token at `p` states a constructor, `p.f` is at the constructor
+  of the innermost branch around the path of a `match` on a value of the
+  type of the cell: in the branch `.C` of `match state`, `state` of that
+  type, `p.f.ref` is the address of `f` of `.C`, the one the branch `.C`
+  of `match p` gives. Nothing ties `state` to the cell: the address names
+  that field whatever the cell holds, and grants nothing. A read or a
+  write of `p.f` there asks the access to the cell of `f`, which only a
+  cut at `.C` gives (LUS4018 where none is in scope). So a type names a
+  field of a variant in a cell by the state it is at:
+
+  ```
+  Lent = function (at: Ref(S), state: 0 S) -> tracked Type {
+      match state {
+          .A(m) { Access(at.m.ref, .Init(m)) }   // S = type { A(m: u64, n: u64), B(k: u64) }
+          .B(k) { Access(at.k.ref, .Init(k)) }
+      }
+  };
+  ```
 - The access is cut and mended as the access to a record is (above), with
   the fields of `.C`. The shell keeps the tag, and the erased fields of
   `.C`: the mend gives back `.C` and no other constructor. Below part 1 it
@@ -3344,6 +3365,17 @@ its constructor, `.Init(.C(fields))`, the cell is the record of `.C`:
   not put back, or whose access went to a callee, keeps the tag from being
   written: LUS4006 or LUS4018. Nothing writes the tag alone: a cell whose
   tag says `.D` and whose fields hold nothing is no content.
+- The shell keeps the tag, so a `match` on the address reads it through
+  `Shell(p, .Init(v))`, at any part, where no access at `p` is in scope.
+  The shell is only mentioned, as the access is (section 2.6), and stands
+  for it: the branches refine `v`, and nothing is mended. This holds where
+  the layout of the type is known there (section 5) and keeps the tag as
+  the word at offset 0, which no field covers, or keeps no tag, so the
+  `match` reads nothing. A type of one word keeps its tag in the address a
+  field holds, and the cut gave that field out; a layout not known may be
+  that one. There, and where the content of the shell is not `.Init(v)`,
+  the `match` finds no access: LUS4018, which says why the shell gives no
+  tag, "the shell `shell` holds no byte of the tag: `Slot` is one word".
 
 ```
 // seat: Ref(Seat), with Access(seat, old) in scope
