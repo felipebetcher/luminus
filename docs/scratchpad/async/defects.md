@@ -2643,3 +2643,46 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = { })
 };
 ```
+
+## 71. The walk for LUS5003 was exponential in decided holes
+
+Fixed in `6e835eec3`. `ends::walk` read a shared term once for each path to
+it, and a decided hole repeats the hypotheses of the holes before it
+(`1afdf9752` made the walk read them), so
+`elab_tokens_arrays::a_read_over_eight_writes_at_undecided_indices_is_split_eight_times`
+did not end in 20 minutes. The walk keeps the terms it read: a hit ends the
+whole walk, so a term met again had no hit. The test takes 10 s. Found by
+sampling the stack with gdb.
+
+## 72. Three tests of `lus_core` behind its rules
+
+Fixed in `6e835eec3`. `positivity::rule_7_self_in_a_branch_of_a_stuck_match_fails`
+and `positivity::a_bad_occurrence_that_needs_a_second_unfolding_is_found`
+expected "stuck" where `824096964` reads a stuck `match` branch by branch
+(lang.md 2.4): the reasons are "to the left of an arrow" and "a `match` that
+one of its own branches reaches again".
+`decided::a_decided_hole_that_holds_a_spinner_in_its_goal_still_ends`
+expected a decided hole to mention nothing, where `1afdf9752` has it mention
+what its goal mentions (lang.md 3.1).
+
+## 73. A global held bare named a field of a tuple that makes its type
+
+Fixed in `b76779264`. lang.md 2.13 names a bare field by the local it is;
+the elaborator took any name, so `(one, one)` with `one` a global made
+`(one: Nat, one'1: Nat)`. Three tests of `lus_elab` still expected LUS2002
+for named fields, from before `d4c13a068`; they now expect the type.
+
+## 74. Eight token snapshots of `lus_elab` behind the elaborator
+
+Re-blessed in the commit after `b76779264`: `elab_tokens_arrays` (3),
+`elab_tokens_cases` (3), `elab_tokens_records` (2). The core differs by
+`mend_same`/`updated_alike` for `cong` (`82535360e`), `u64` printed by its
+name, fewer `apart` steps and renumbered binders; both checks accept each
+program. They failed at `bf74acd0f` already.
+
+## 75. Valid read a former nested in itself as a type that holds itself
+
+Fixed in `18096b0e2`. `Option(Option(u8))` was refused as a layout not
+known; a former met again is another instance where that instance has a
+layout. `check/erased.txt` was also stale (`mend_same`, `updated_alike`),
+re-blessed in `c0e2c4804`.
