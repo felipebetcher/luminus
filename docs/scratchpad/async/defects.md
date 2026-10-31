@@ -2696,5 +2696,12 @@ with LUS9003, "the checker and the backend give a type two layouts", at
 nat(filled))), io.Short), below: Le(nat(filled), 16), after: 0 Array(u8,
 16), full: Filled(after), open: system.Open(..), access: memory.Access(..))`
 (main.lus:298). The `Result` holds a record whose second field is a proof,
-so the niche shape and the narrow tag are where to look. Its `.rir`
-snapshot is not blessed.
+so the niche shape and the narrow tag are where to look. The same error
+stops seven more programs, each at a record that holds a `Result` or a
+`Le` with a token beside it: `a_line_read_and_written_back_by_one_async_function`,
+`a_loop_hands_its_token_on_through_each_wait`,
+`a_loop_echoes_through_read_exact_and_write_all`,
+`a_proof_left_out_among_a_childs_arguments`,
+`an_echo_server_and_client_on_the_inline_driver`,
+`an_echo_server_in_two_seats_on_evented` and `_on_ring`. Their `.rir`
+snapshots are not blessed.
