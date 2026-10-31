@@ -500,6 +500,20 @@ Instructions per operation on `evented`, before → after:
 - Allocations per operation are unchanged; the bytes per operation are the one allocation of the tables (193 MB at the default, 184 B a seat) spread over the operations.
 - Lowering a mask of 2^32 - 1 (`grouped & 4294967295`) never ended once another mask's type was among the keys of the program (compiler defect, reported); both drivers take the low half by a conversion to 32 bits.
 
+### Seat indices proved below the seats in use
+
+The task state's type names the count of seats in use, `Tasks(places, f)`; the ring's links and the stack of spares hold only indices below it (`AllBelow`), and `front`/`tail` are below it while a seat is queued, so every access of a seat table on the path of a step needs no run-time check. A key from outside (a `.Cancel`, a wake's `who - 2`, a completion's key on `ring`) is checked once where it enters (`seat_below`); `give_seat` keeps its check of `spares`. "Before" is the branch at `c01e9207` (with the step lowering of `perf/step-linear`), one run each:
+
+| program | `evented` before → after | `ring` before → after |
+|---|--:|--:|
+| many (a task) | 1,084 → 1,036 | 1,233 → 1,189 |
+| skynet (a node or leaf) | 1,094 → 1,052 | 1,269 → 1,224 |
+| yield_many (a yield) | 291 → 271 | 344 → 325 |
+| pingpong (a round) | 2,746 → 2,655 | 3,232 → 3,124 |
+| timers (a timer) | 2,866 → 2,824 | 3,403 → 3,692 |
+
+Peak RSS, allocations and system calls per operation unchanged. timers follows the clock: its wakes, calls and peak vary from run to run (`ring` 3,403 → 3,692 is that, not the change). A yield now costs less than before the seat count at `open` (293 at `a6057ac2`).
+
 ## Producer-consumer and two long-lived tasks over a channel (Linux)
 
 Measured with `run.sh prodcons pingpong`, RUNS=3, on the cloud machine
