@@ -273,6 +273,23 @@ impl Defs {
         Defs { innermost }
     }
 
+    /// The lowest level at which the definitions in force differ from
+    /// `before`, as an earlier [`Defs`] held them: from there up, the
+    /// innermost definition at or below a level may be another one.
+    fn first_change(&self, before: &[(u32, u64)]) -> Option<u32> {
+        let same = self
+            .innermost
+            .iter()
+            .zip(before)
+            .take_while(|(now, was)| now == was)
+            .count();
+        match (self.innermost.get(same), before.get(same)) {
+            (Some((now, _)), Some((was, _))) => Some((*now).min(*was)),
+            (Some((level, _)), None) | (None, Some((level, _))) => Some(*level),
+            (None, None) => None,
+        }
+    }
+
     /// The number of the innermost definition of a variable at or below a
     /// level.
     fn at_or_below(&self, level: Lvl) -> Option<u64> {
@@ -335,6 +352,10 @@ pub(crate) struct Index {
 #[derive(Default)]
 struct Part {
     upto: usize,
+    /// The definitions in force where the part was last brought up, as
+    /// [`Defs`] holds them: a read of a local stands on those at or below
+    /// its level.
+    defs: Vec<(u32, u64)>,
     by_former: BTreeMap<Former, BTreeSet<usize>>,
     formers_of: BTreeMap<usize, Vec<Former>>,
     volatile: BTreeSet<usize>,
@@ -369,8 +390,18 @@ impl Part {
     }
 
     /// Reads into the part each local born since and each one changed in
-    /// place.
+    /// place, and each local at or above the lowest level whose definitions
+    /// in force changed since: a read of it may find another thing there.
     fn bring_up(&mut self, ctx: &mut Ctx, fact: bool, defs: &Defs) -> Elab<()> {
+        if let Some(level) = defs.first_change(&self.defs) {
+            let from = ctx
+                .locals()
+                .iter()
+                .position(|local| local.level.0 >= level)
+                .unwrap_or(ctx.locals_len());
+            self.upto = self.upto.min(from);
+            self.defs = defs.innermost.clone();
+        }
         let fresh: Vec<usize> = (self.upto..ctx.locals_len())
             .chain(std::mem::take(&mut self.pending))
             .collect();
