@@ -621,7 +621,9 @@ impl Leaves {
             })
             .collect();
         let name = self.free_name(&format!("{}_tag", def.name));
-        let tag = self.builder.variant(&name, tags)?;
+        // The tag of the variant has its width, so a load of this one reads
+        // all of it and nothing more.
+        let tag = self.declare_variant(&name, tags, def.tagged)?;
         self.tags.insert(id, tag);
         Ok(Some(tag))
     }
@@ -1279,9 +1281,10 @@ impl Leaves {
         }
         let name = self.free_name(&format!("{base}_held"));
         let (id, tag) = if tagged {
-            let id = self.builder.variant(&name, defs)?;
+            let width = tag_width(ask, former)?;
+            let id = self.declare_variant(&name, defs, width)?;
             let name = self.free_name(&format!("{base}_tag"));
-            (id, Some(self.builder.variant(&name, tags)?))
+            (id, Some(self.declare_variant(&name, tags, width)?))
         } else {
             (self.builder.untagged_variant(&name, defs)?, None)
         };
@@ -1359,9 +1362,24 @@ impl Leaves {
             }
         }
         let name = self.free_name(&base);
-        let id = self.builder.variant(&name, defs)?;
+        let width = tag_width(ask, former)?;
+        let id = self.declare_variant(&name, defs, width)?;
         self.variants.insert(entry, id);
         Ok(id)
+    }
+
+    /// Declares a variant, with a tag of the bytes `width` where its type
+    /// fixes them (`lang.md` 2.2, 5).
+    fn declare_variant(
+        &mut self,
+        name: &str,
+        ctors: Vec<CtorDef>,
+        width: Option<u32>,
+    ) -> Result<VariantId, LeafError> {
+        Ok(match width {
+            Some(width) => self.builder.tagged_variant(name, ctors, width)?,
+            None => self.builder.variant(name, ctors)?,
+        })
     }
 
     /// How a leaf is written in the name of a variant: as the text form
@@ -1981,6 +1999,17 @@ pub enum IntegerKey {
     Sign(bool),
     /// `.W8`, `.W16`, `.W32` or `.W64`: the runtime type of that width.
     Width(Ty),
+}
+
+/// The bytes of the tag the definition of a former fixes with
+/// `#[tagged(W)]` (`lang.md` 2.2, 5), or `None` where it fixes none.
+fn tag_width(ask: &Ask<'_>, former: TypeConId) -> Result<Option<u32>, LeafError> {
+    let decl = ask
+        .cx
+        .signature()
+        .type_con(former)
+        .ok_or(CoreError::BadId)?;
+    Ok(decl.tagged)
 }
 
 /// The key a value is, when it is a constructor of `Sign` or of `Width`

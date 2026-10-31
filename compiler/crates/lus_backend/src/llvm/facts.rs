@@ -240,6 +240,7 @@ mod tests {
                 },
             ],
             untagged: false,
+            tagged: None,
         }];
         program
     }

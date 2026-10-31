@@ -2039,7 +2039,8 @@ impl<'a> Machine<'a> {
                 // the one held (`lang.md` 5).
                 let (tag, ctor) = match layout.held {
                     Some(held) => {
-                        let value = self.read_number(address.wrapping_add(held.niche.at), held.niche.width)?;
+                        let value = self
+                            .read_number(address.wrapping_add(held.niche.at), held.niche.width)?;
                         let count = u32::try_from(def.ctors.len()).unwrap_or(u32::MAX);
                         let ctor = (0..count)
                             .find(|ctor| held.taken(*ctor) == Some(u128::from(value)))
@@ -2047,7 +2048,10 @@ impl<'a> Machine<'a> {
                         (value, Some(ctor))
                     }
                     None => {
-                        let tag = self.read_number(address.wrapping_add(layout.tag_offset), layout.tag_size)?;
+                        let tag = self.read_number(
+                            address.wrapping_add(layout.tag_offset),
+                            layout.tag_size,
+                        )?;
                         (tag, u32::try_from(tag).ok())
                     }
                 };
@@ -2134,13 +2138,16 @@ impl<'a> Machine<'a> {
                         if let Some(value) = held.taken(*ctor) {
                             let bytes = u64::try_from(value).unwrap_or(u64::MAX).to_le_bytes();
                             let width = usize::try_from(held.niche.width).unwrap_or(8).min(8);
-                            return self.memory.write(address.wrapping_add(held.niche.at), &bytes[..width]);
+                            return self
+                                .memory
+                                .write(address.wrapping_add(held.niche.at), &bytes[..width]);
                         }
                     }
                     None if !layout.untagged => {
                         let bytes = u64::from(*ctor).to_le_bytes();
                         let width = usize::try_from(layout.tag_size).unwrap_or(8).min(8);
-                        self.memory.write(address.wrapping_add(tag_offset), &bytes[..width])?;
+                        self.memory
+                            .write(address.wrapping_add(tag_offset), &bytes[..width])?;
                     }
                     None => {}
                 }

@@ -30,9 +30,12 @@ pub fn print_program(program: &Program) -> String {
     for def in &program.variants {
         out.push_str("variant ");
         // The word says what the layout is: the shape alone decides a niche,
-        // and a variant with no tag says so itself.
+        // and a variant with no tag, or with a tag of a width its type fixes,
+        // says so itself.
         if def.untagged {
             out.push_str("untagged ");
+        } else if let Some(width) = def.tagged {
+            let _ = write!(out, "tagged(i{}) ", u64::from(width).saturating_mul(8));
         } else if def.niche().is_some() {
             out.push_str("niche ");
         }
@@ -1055,6 +1058,7 @@ mod tests {
                 },
             ],
             untagged: false,
+            tagged: None,
         });
         assert_eq!(
             print_program(&program),

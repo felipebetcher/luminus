@@ -1,6 +1,7 @@
-// A type of one word keeps its tag in the address its field holds, and the
-// cut gave that field out: the shell holds no byte of the tag, so the
-// `match` on the address cannot read through it (lang.md 2.10, section 5).
+// `Slot` has the niche shape: one word, which keeps its tag in the address
+// its field holds, and the cut gave that field out. The shell holds no byte
+// of the tag, so the `match` on the address cannot read through it, and the
+// error says to add `#[tagged(u8)]` (lang.md 2.10, section 5).
 
 (Ref, Shell) = std.memory;
 

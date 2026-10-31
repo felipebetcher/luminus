@@ -1148,6 +1148,7 @@ fn decision() -> VariantDef {
             },
         ],
         untagged: false,
+        tagged: None,
     }
 }
 
@@ -1171,6 +1172,7 @@ fn a_variant_of_fewer_than_two_constructors_is_broken() {
             memory: None,
         }],
         untagged: false,
+        tagged: None,
     });
     let where_ = broken_place(&program);
     assert!(where_.contains("One"), "{where_}");
@@ -1193,6 +1195,7 @@ fn option() -> VariantDef {
             },
         ],
         untagged: false,
+        tagged: None,
     }
 }
 

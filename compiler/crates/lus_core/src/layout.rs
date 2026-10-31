@@ -238,7 +238,9 @@ impl Laid {
                 let mut best: Option<Free> = None;
                 for (offset, field) in fields.iter().flatten() {
                     if let Some(here) = field.free()
-                        && best.as_ref().is_none_or(|best| here.left_out() > best.left_out())
+                        && best
+                            .as_ref()
+                            .is_none_or(|best| here.left_out() > best.left_out())
                     {
                         best = Some(here.moved(offset));
                     }
@@ -1671,7 +1673,8 @@ impl Walk<'_> {
             Some(at) => self.inner.get(at as usize).cloned(),
         };
         let tagged = needs_tag(cx, Locals::Lookup(self.level(), &lookup), id, args)?;
-        Ok(Some(several(records, tagged)))
+        let width = cx.signature().type_con(id).and_then(|decl| decl.tagged);
+        Ok(Some(several(records, tagged, width)))
     }
 
     /// The fields of a record, laid out as a C struct: each field in the
@@ -1809,13 +1812,14 @@ pub fn built_alone(
 /// A type of several constructors whose fields are laid out as `records`
 /// (`lang.md` 3.3, section 5). One that needs no tag has each at offset 0.
 /// One that needs a tag takes the niche shape where it applies, which is
-/// always the smaller, and the tag shape everywhere else.
+/// always the smaller, and the tag shape everywhere else and wherever its
+/// definition says `#[tagged(W)]`, whose bytes are `width`.
 ///
 /// # Mirrors
 ///
 /// `lus_kernel::size::several` checks this again: the two shapes of a type
 /// that needs a tag and the choice between them (`lang.md` 5).
-fn several(records: Vec<Laid>, tagged: bool) -> Laid {
+fn several(records: Vec<Laid>, tagged: bool, width: Option<u32>) -> Laid {
     let among = records
         .iter()
         .map(Laid::align)
@@ -1830,34 +1834,49 @@ fn several(records: Vec<Laid>, tagged: bool) -> Laid {
         let size = round_up(&largest, &among);
         return Laid::Untagged(records, size, among);
     }
+    if let Some(width) = width {
+        return tag_shape(records, width, &among, &largest);
+    }
     // The niche shape is the smaller wherever it applies.
     match niche_shape(&records, &among) {
         Some(niche) => niche,
-        None => tag_shape(records, &among, &largest),
+        None => {
+            let smallest = smallest_tag(records.len());
+            tag_shape(records, smallest, &among, &largest)
+        }
     }
 }
 
-/// The tag shape: the smallest tag of 1, 2, 4 or 8 bytes that holds the
-/// number of the last constructor, and every record at the first offset
-/// after it that the largest alignment `among` divides. A type whose
-/// constructors have no field in the program is the tag alone.
-fn tag_shape(records: Vec<Laid>, among: &BigUint, largest: &BigUint) -> Laid {
-    let last = BigUint::from(records.len().saturating_sub(1));
-    let smallest = [1u32, 2, 4]
+/// The smallest of 1, 2, 4 and 8 bytes that holds the number of the last of
+/// `count` constructors (`lang.md` 5).
+///
+/// # Called by
+///
+/// [`several`], `lus_elab::items` for the width `#[tagged(W)]` has to hold,
+/// and `lus_elab::memory` for the width it names in a hint.
+pub fn smallest_tag(count: usize) -> u32 {
+    let last = BigUint::from(count.saturating_sub(1));
+    [1u32, 2, 4]
         .into_iter()
         .find(|bytes| last < BigUint::from(1u32) << (8 * *bytes as usize))
-        .unwrap_or(WORD);
-    let fieldless = records
-        .iter()
-        .all(|record| matches!(record, Laid::Record(fields, _, _) if fields.iter().all(Option::is_none)));
+        .unwrap_or(WORD)
+}
+
+/// The tag shape: a tag of `width` bytes, and every record at the first
+/// offset after it that the largest alignment `among` divides. A type whose
+/// constructors have no field in the program is the tag alone.
+fn tag_shape(records: Vec<Laid>, width: u32, among: &BigUint, largest: &BigUint) -> Laid {
+    let fieldless = records.iter().all(
+        |record| matches!(record, Laid::Record(fields, _, _) if fields.iter().all(Option::is_none)),
+    );
     if fieldless {
-        let bytes = BigUint::from(smallest);
-        return Laid::Tagged(records, smallest, bytes.clone(), bytes.clone(), bytes);
+        let bytes = BigUint::from(width);
+        return Laid::Tagged(records, width, bytes.clone(), bytes.clone(), bytes);
     }
-    let start = round_up(&BigUint::from(smallest), among);
-    let align = among.clone().max(BigUint::from(smallest));
+    let start = round_up(&BigUint::from(width), among);
+    let align = among.clone().max(BigUint::from(width));
     let size = round_up(&(&start + largest), &align);
-    Laid::Tagged(records, smallest, start, size, align)
+    Laid::Tagged(records, width, start, size, align)
 }
 
 /// The niche shape, where every record but one takes no byte and that one
@@ -1876,7 +1895,13 @@ fn niche_shape(records: &[Laid], among: &BigUint) -> Option<Laid> {
     }
     let free = record.free()?.take(records.len().saturating_sub(1))?;
     let size = round_up(&record.size(), among);
-    Some(Laid::Niche(records.to_vec(), held, free, size, among.clone()))
+    Some(Laid::Niche(
+        records.to_vec(),
+        held,
+        free,
+        size,
+        among.clone(),
+    ))
 }
 
 /// The fields of a constructor.
@@ -1947,7 +1972,11 @@ pub fn proven(
 /// The field a proof of the type `term`, held at `0` at `place` among the
 /// fields, bounds, and the lowest and the highest value it leaves it. The
 /// field is named by its index under the fields before `place`.
-fn bound(cx: &Cx, term: crate::ids::TermId, place: usize) -> Option<(usize, Option<BigUint>, Option<BigUint>)> {
+fn bound(
+    cx: &Cx,
+    term: crate::ids::TermId,
+    place: usize,
+) -> Option<(usize, Option<BigUint>, Option<BigUint>)> {
     let store = cx.store();
     let builtins = cx.signature().builtins();
     let crate::term::Term::App(head, args) = store.term(term)? else {

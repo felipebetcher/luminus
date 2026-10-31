@@ -1026,7 +1026,9 @@ impl Walk<'_> {
                 };
                 (shape, BigUint::ZERO)
             }
-            Some(crate::layout::Laid::Tagged(_, tag, start, _, _)) => (Shape::Tag(*tag), start.clone()),
+            Some(crate::layout::Laid::Tagged(_, tag, start, _, _)) => {
+                (Shape::Tag(*tag), start.clone())
+            }
             // Bytes with no tag tell no constructor (`lang.md` 3.5).
             Some(crate::layout::Laid::Untagged(..)) => return self.no(Why::NoTag),
             _ => return self.open(whole),
@@ -1656,7 +1658,9 @@ impl Judge<'_> {
                     let env = Env::empty().extend(given.iter().cloned());
                     let choice = match laid.runs.as_slice() {
                         [only] => match only.need {
-                            Need::Tag(choice) | Need::Niche(choice) => self.walk.choices.get(choice),
+                            Need::Tag(choice) | Need::Niche(choice) => {
+                                self.walk.choices.get(choice)
+                            }
                             _ => None,
                         },
                         _ => None,
@@ -2068,7 +2072,9 @@ impl Judge<'_> {
             // then read from where they stand. A value taken is closed
             // numbers; any other value of the scalar, and the pieces of an
             // address, are the constructor held.
-            if let Shape::Niche { at, width, address, .. } = choice.map(|choice| choice.shape).unwrap_or(Shape::Tag(0))
+            if let Shape::Niche {
+                at, width, address, ..
+            } = choice.map(|choice| choice.shape).unwrap_or(Shape::Tag(0))
                 && let Some(choice) = choice
             {
                 let mut ahead = Cursor {

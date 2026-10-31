@@ -1,0 +1,8 @@
+error[LUS1015]: an attribute that does not fit where it stands: `tagged` stands only before the definition of a `type` that needs a tag, and this is a `type` no two of whose constructors have result types that unify, which needs none
+ --> compiler/tests/elab/fail/tagged_before_a_type_that_needs_no_tag/main.lus:5:3
+  |
+5 | #[tagged(u8)]   //~ ERROR LUS1015
+  |   ^^^^^^^^^^
+  = attribute: tagged
+  = why: it stands before a `type` no two of whose constructors have result types that unify
+1 error

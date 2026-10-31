@@ -714,6 +714,11 @@ pub struct VariantDef {
     /// It is a layout of memory alone, which no value holds in registers,
     /// and only a constant of static data makes one.
     pub untagged: bool,
+    /// The bytes of its tag, 1, 2, 4 or 8, where the definition of its type
+    /// fixes them with `#[tagged(W)]`: it then has the tag shape at that
+    /// width, and is never a niche (`lang.md` 2.2, 5). `None` takes the
+    /// shape and the width `lang.md` 5 chooses.
+    pub tagged: Option<u32>,
 }
 
 /// One constructor of a variant and the leaves it holds.
@@ -2093,9 +2098,10 @@ impl VariantDef {
     /// niche: two constructors, one of which holds exactly one `ptr` and the
     /// other nothing. Such a variant is that one word, and the null address is
     /// the empty constructor, because an address the program holds is never
-    /// null. A variant with no tag is no niche, whatever its shape.
+    /// null. A variant with no tag, or with a tag its definition fixes, is
+    /// no niche, whatever its shape.
     pub fn niche(&self) -> Option<u32> {
-        if self.untagged {
+        if self.untagged || self.tagged.is_some() {
             return None;
         }
         let [first, second] = self.ctors.as_slice() else {
@@ -2439,6 +2445,7 @@ mod tests {
             name: "V".to_string(),
             ctors,
             untagged: false,
+            tagged: None,
         };
         let niche = |ctors: Vec<CtorDef>| def(ctors).niche();
         assert_eq!(

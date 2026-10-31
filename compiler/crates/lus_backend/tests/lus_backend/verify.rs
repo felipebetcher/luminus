@@ -449,6 +449,7 @@ fn with_ctors(ctors: Vec<CtorDef>) -> Program {
         name: "One".to_string(),
         ctors,
         untagged: false,
+        tagged: None,
     });
     built
 }

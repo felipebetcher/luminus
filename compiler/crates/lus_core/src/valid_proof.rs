@@ -436,7 +436,9 @@ impl Build<'_> {
         let forced = self.force(ty, Unfolding::Yes)?;
         match laid {
             Laid::Scalar(kind, size) => self.scalar(read, &forced, *kind, *size, at),
-            Laid::Bounded(size, _, _) => self.scalar(read, &forced, Scalar::Number(false), *size, at),
+            Laid::Bounded(size, _, _) => {
+                self.scalar(read, &forced, Scalar::Number(false), *size, at)
+            }
             Laid::Array(element, count) => {
                 let Some((elem_ty, _)) = self.array_of(&forced)? else {
                     return Ok(None);
@@ -504,7 +506,10 @@ impl Build<'_> {
                     return Ok(None);
                 };
                 let all = 1u128 << (8 * free.width.min(8));
-                let (Ok(low), Ok(others)) = (u128::try_from(&free.lo), u128::try_from(records.len().saturating_sub(1))) else {
+                let (Ok(low), Ok(others)) = (
+                    u128::try_from(&free.lo),
+                    u128::try_from(records.len().saturating_sub(1)),
+                ) else {
                     return Ok(None);
                 };
                 let which = match self.tag(read, at.saturating_add(niche_at), free.width)? {

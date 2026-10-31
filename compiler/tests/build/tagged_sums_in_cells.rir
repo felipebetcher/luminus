@@ -1,0 +1,169 @@
+variant tagged(i8) Slot8_ptr { Empty; Full(ptr); }
+variant Dec { Yes; No; }
+variant tagged(i16) Slot16_ptr { Empty; Full(ptr); }
+variant ptr_test { equal; differ; }
+variant tagged(i8) Slot8_ptr_tag { Empty; Full; }
+variant tagged(i16) Slot16_ptr_tag { Empty; Full; }
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 5
+    v1 = slot i64
+    store v1, v0
+    v2 = const 6
+    v3 = slot i64
+    store v3, v2
+    v4 = make Slot8_ptr.Full(v1)
+    v5 = slot Slot8_ptr
+    store v5, v4
+    v6 = const 8
+    v7 = elemaddr inbounds v5, byte, v6
+    store v7, v3
+    v8 = call main_dfull(v5)
+    v9 = const 1
+    v10 = compare eq i64 v8, v9 : Dec
+    switch v10 { Yes => b1, No => b2 }
+b1():
+    v11 = make Slot16_ptr.Full(v1)
+    v12 = slot Slot16_ptr
+    store v12, v11
+    v13 = call main_dwhich(v12)
+    v14 = const 1
+    v15 = compare eq i64 v13, v14 : Dec
+    switch v15 { Yes => b3, No => b4 }
+b2():
+    v71 = const 1
+    callsymbol exit(v71)
+    unreachable
+b3():
+    v16 = call std_dbytes_dbytes__of_d3(v12)
+    v17 = const 16
+    v19 = const 0
+    jump b5(v19)
+b4():
+    v70 = const 2
+    callsymbol exit(v70)
+    unreachable
+b5(v18: i64):
+    v20 = compare ult i64 v18, v17 : ptr_test
+    switch v20 { equal => b6, differ => b7 }
+b6():
+    v21 = elemaddr inbounds v16, byte, v18
+    v22 = load v21 : byte
+    v23 = freeze v22
+    store v21, v23
+    v24 = const 1
+    v25 = int addnuw i64 v18, v24
+    jump b5(v25)
+b7():
+    v26 = const 0
+    v27 = elemaddr inbounds v16, byte, v26
+    v28 = load v27 : byte
+    v29 = numberof v28
+    v30 = const i8 1
+    v31 = compare eq i8 v29, v30 : Dec
+    switch v31 { Yes => b8, No => b9 }
+b8():
+    v32 = const 1
+    v33 = elemaddr inbounds v16, byte, v32
+    v34 = load v33 : byte
+    v35 = numberof v34
+    v36 = const i8 0
+    v37 = compare eq i8 v35, v36 : Dec
+    switch v37 { Yes => b10, No => b11 }
+b9():
+    v69 = const 3
+    callsymbol exit(v69)
+    unreachable
+b10():
+    v38 = make Slot16_ptr.Empty()
+    store v12, v38
+    v39 = call main_dwhich(v12)
+    v40 = const 0
+    v41 = compare eq i64 v39, v40 : Dec
+    switch v41 { Yes => b12, No => b13 }
+b11():
+    v68 = const 4
+    callsymbol exit(v68)
+    unreachable
+b12():
+    v42 = call std_dbytes_dbytes__of_d3(v12)
+    v43 = const 16
+    v45 = const 0
+    jump b14(v45)
+b13():
+    v67 = const 5
+    callsymbol exit(v67)
+    unreachable
+b14(v44: i64):
+    v46 = compare ult i64 v44, v43 : ptr_test
+    switch v46 { equal => b15, differ => b16 }
+b15():
+    v47 = elemaddr inbounds v42, byte, v44
+    v48 = load v47 : byte
+    v49 = freeze v48
+    store v47, v49
+    v50 = const 1
+    v51 = int addnuw i64 v44, v50
+    jump b14(v51)
+b16():
+    v52 = const 0
+    v53 = elemaddr inbounds v42, byte, v52
+    v54 = load v53 : byte
+    v55 = numberof v54
+    v56 = const i8 0
+    v57 = compare eq i8 v55, v56 : Dec
+    switch v57 { Yes => b17, No => b18 }
+b17():
+    v58 = const 1
+    v59 = elemaddr inbounds v42, byte, v58
+    v60 = load v59 : byte
+    v61 = numberof v60
+    v62 = const i8 0
+    v63 = compare eq i8 v61, v62 : Dec
+    switch v63 { Yes => b19, No => b20 }
+b18():
+    v66 = const 6
+    callsymbol exit(v66)
+    unreachable
+b19():
+    v64 = const 0
+    callsymbol exit(v64)
+    unreachable
+b20():
+    v65 = const 7
+    callsymbol exit(v65)
+    unreachable
+}
+
+function main_dfull(v0: ptr noalias readonly nonnull) -> (i64) total {
+b0(v0: ptr):
+    v1 = load v0 : Slot8_ptr_tag
+    switch v1 { Empty => b1, Full => b2 }
+b1():
+    v2 = const 0
+    return v2
+b2():
+    v3 = const 1
+    return v3
+}
+
+function main_dwhich(v0: ptr noalias readonly nonnull deref 16) -> (i64) total {
+b0(v0: ptr):
+    v1 = load v0 : Slot16_ptr_tag
+    switch v1 { Empty => b1, Full => b2 }
+b1():
+    v2 = const 0
+    return v2
+b2():
+    v3 = const 1
+    return v3
+}
+
+function std_dbytes_dbytes__of_d3(v0: ptr nonnull) -> (ptr nonnull) total {
+b0(v0: ptr):
+    return v0
+}
+
+main = main_dmain

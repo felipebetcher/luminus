@@ -110,7 +110,9 @@ pub fn scalars_defined(program: &Program, ty: Ty) -> Result<Vec<bool>, EmitError
     for (number, ctor) in def.ctors.iter().enumerate() {
         let places = slots
             .ctor(u32::try_from(number).unwrap_or(u32::MAX))
-            .ok_or_else(|| EmitError::Broken(format!("`{}` has no constructor {number}", def.name)))?;
+            .ok_or_else(|| {
+                EmitError::Broken(format!("`{}` has no constructor {number}", def.name))
+            })?;
         let mut taken = vec![false; always.len()];
         for (field, place) in ctor.fields.iter().zip(places) {
             for (slot, defined) in place.iter().zip(scalars_defined(program, *field)?) {
@@ -422,11 +424,13 @@ mod tests {
                 name: "Dec".to_string(),
                 ctors: vec![bare("yes"), bare("no")],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "Colour".to_string(),
                 ctors: vec![bare("red"), bare("green"), bare("blue")],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "OptionI64".to_string(),
@@ -439,6 +443,7 @@ mod tests {
                     bare("none"),
                 ],
                 untagged: false,
+                tagged: None,
             },
         ];
         program
@@ -477,8 +482,14 @@ mod tests {
             Ok(vec![true])
         );
         assert_eq!(scalars_defined(&program, Ty::I64), Ok(vec![true]));
-        assert_eq!(results_defined(&program, &[Ty::I64, Ty::Variant(VariantId::new(1))]), Ok(true));
-        assert_eq!(results_defined(&program, &[Ty::Variant(VariantId::new(2))]), Ok(false));
+        assert_eq!(
+            results_defined(&program, &[Ty::I64, Ty::Variant(VariantId::new(1))]),
+            Ok(true)
+        );
+        assert_eq!(
+            results_defined(&program, &[Ty::Variant(VariantId::new(2))]),
+            Ok(false)
+        );
         // A slot that every constructor uses is always defined.
         program.variants.push(VariantDef {
             name: "EitherI64".to_string(),
@@ -490,6 +501,7 @@ mod tests {
                 })
                 .to_vec(),
             untagged: false,
+            tagged: None,
         });
         assert_eq!(
             scalars_defined(&program, Ty::Variant(VariantId::new(3))),
@@ -507,6 +519,7 @@ mod tests {
                 })
                 .to_vec(),
             untagged: false,
+            tagged: None,
         });
         assert_eq!(
             scalars_defined(&program, Ty::Variant(VariantId::new(4))),
@@ -535,11 +548,13 @@ mod tests {
                     memory: None,
                 }],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "None".to_string(),
                 ctors: Vec::new(),
                 untagged: false,
+                tagged: None,
             },
         ];
         for index in [0, 1] {

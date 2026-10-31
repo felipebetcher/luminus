@@ -1227,6 +1227,30 @@ impl Signature {
         Ok(())
     }
 
+    /// Gives a type former the width in bytes of its tag that `#[tagged(W)]`
+    /// fixes (`lang.md` 2.2, 5). The elaborator does this once its
+    /// constructors are in, before anything reads its layout.
+    ///
+    /// # Cost
+    ///
+    /// One lookup, and a clone of the declaration when it is older than the
+    /// last mark.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::inductive::type_body`.
+    pub fn set_type_con_tagged(&mut self, id: TypeConId, width: u32) -> Result<(), CoreError> {
+        let decl = self
+            .type_cons
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.type_cons {
+            self.undo.push(Undo::TypeCon(id, decl.clone()));
+        }
+        decl.tagged = Some(width);
+        Ok(())
+    }
+
     /// How many type formers the signature holds.
     pub fn type_con_count(&self) -> u32 {
         count(self.type_cons.len())

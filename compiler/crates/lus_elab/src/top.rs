@@ -16,7 +16,7 @@ use lus_core::class::{Class4, Locals};
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::library::{Found, Kind, Known};
-use lus_core::signature::{Compile, GlobalDecl, GlobalKind};
+use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_type_con};
@@ -538,16 +538,16 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
     {
         let session = run.ctx.session();
         let file = session.module(run.ctx.module()).map(|module| module.file);
-        let (compile, misfits) = match file {
+        let (asked, misfits) = match file {
             Some(file) => crate::items::read_attributes(session, ast, file, stmt),
-            None => (Compile::default(), Vec::new()),
+            None => (crate::items::Asked::default(), Vec::new()),
         };
         if misfits.is_empty()
             && let Err(error) = run
                 .ctx
                 .cx_mut()
                 .signature_mut()
-                .set_compile(global, compile)
+                .set_compile(global, asked.compile)
         {
             failed(run, item, &ElabError::Core(error), loc);
         }

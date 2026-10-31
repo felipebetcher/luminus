@@ -1,8 +1,8 @@
-error[LUS1014]: an unknown attribute: `hot` is no attribute; the attributes are `inline`, `noinline` and `cold`
+error[LUS1014]: an unknown attribute: `hot` is no attribute; the attributes are `inline`, `noinline`, `cold` and `tagged`
  --> compiler/tests/modules/fail/an_unknown_attribute/main.lus:6:11
   |
 6 | #[inline, hot]   //~ ERROR LUS1014
   |           ^^^
   = attribute: hot
-  = attributes: inline, noinline, cold
+  = attributes: inline, noinline, cold, tagged
 1 error

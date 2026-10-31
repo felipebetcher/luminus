@@ -5299,7 +5299,9 @@ impl<'a> Lowering<'a> {
         let niche = match lus_core::layout::laid(self.cx, locals, &cell)
             .map_err(|error| core_error(origin, error))?
         {
-            Some(lus_core::layout::Laid::Niche(records, held, free, _, _)) if def.niche().is_none() => {
+            Some(lus_core::layout::Laid::Niche(records, held, free, _, _))
+                if def.niche().is_none() =>
+            {
                 Some(
                     memory::NicheAt::of_free(records.len(), held, &free)
                         .ok_or_else(|| internal(origin, "a niche past a word"))?,
@@ -5474,7 +5476,10 @@ impl<'a> Lowering<'a> {
             origin,
         )?;
         let (value, ty) = match ty {
-            Ty::Ptr => (memory::one_of(w.one(Op::Address { of: value }, origin)?, origin)?, Ty::I64),
+            Ty::Ptr => (
+                memory::one_of(w.one(Op::Address { of: value }, origin)?, origin)?,
+                Ty::I64,
+            ),
             ty => (value, ty),
         };
         let dec = w

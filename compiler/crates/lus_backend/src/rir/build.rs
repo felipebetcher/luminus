@@ -35,6 +35,13 @@ pub enum BuildError {
         /// What the variant is called.
         name: String,
     },
+    /// A variant whose tag is given bytes that are not 1, 2, 4 or 8.
+    BadTagWidth {
+        /// What the variant is called.
+        name: String,
+        /// The bytes it was given.
+        width: u32,
+    },
     /// An id no definition has.
     Unknown {
         /// What the id names.
@@ -107,6 +114,12 @@ impl std::fmt::Display for BuildError {
             }
             BuildError::TooFewCtors { name } => {
                 write!(out, "the variant `{name}` has fewer than two constructors")
+            }
+            BuildError::BadTagWidth { name, width } => {
+                write!(
+                    out,
+                    "the tag of the variant `{name}` cannot be {width} bytes: it is 1, 2, 4 or 8"
+                )
             }
             BuildError::Unknown { what, number } => {
                 write!(out, "no {what} has the id {number}")
@@ -206,7 +219,25 @@ impl Builder {
 
     /// Declares a variant type and gives back its id.
     pub fn variant(&mut self, name: &str, ctors: Vec<CtorDef>) -> Result<VariantId, BuildError> {
-        self.declare_variant(name, ctors, false)
+        self.declare_variant(name, ctors, false, None)
+    }
+
+    /// Declares a variant whose tag has the bytes `width`, 1, 2, 4 or 8,
+    /// as `#[tagged(W)]` fixes them ([`VariantDef::tagged`]), and gives back
+    /// its id.
+    pub fn tagged_variant(
+        &mut self,
+        name: &str,
+        ctors: Vec<CtorDef>,
+        width: u32,
+    ) -> Result<VariantId, BuildError> {
+        if !matches!(width, 1 | 2 | 4 | 8) {
+            return Err(BuildError::BadTagWidth {
+                name: name.to_string(),
+                width,
+            });
+        }
+        self.declare_variant(name, ctors, false, Some(width))
     }
 
     /// Declares a variant with no tag, a layout of memory alone
@@ -216,7 +247,7 @@ impl Builder {
         name: &str,
         ctors: Vec<CtorDef>,
     ) -> Result<VariantId, BuildError> {
-        self.declare_variant(name, ctors, true)
+        self.declare_variant(name, ctors, true, None)
     }
 
     fn declare_variant(
@@ -224,6 +255,7 @@ impl Builder {
         name: &str,
         ctors: Vec<CtorDef>,
         untagged: bool,
+        tagged: Option<u32>,
     ) -> Result<VariantId, BuildError> {
         self.claim_type(name, "variant")?;
         if ctors.len() < 2 {
@@ -281,6 +313,7 @@ impl Builder {
             name: name.to_string(),
             ctors,
             untagged,
+            tagged,
         });
         Ok(id)
     }

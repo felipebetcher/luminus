@@ -934,6 +934,7 @@ mod tests {
                 name: "Dec".to_string(),
                 ctors: vec![bare("yes"), bare("no")],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "OptionI64".to_string(),
@@ -946,6 +947,7 @@ mod tests {
                     bare("none"),
                 ],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "Either".to_string(),
@@ -962,6 +964,7 @@ mod tests {
                     },
                 ],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "Swapped".to_string(),
@@ -978,6 +981,7 @@ mod tests {
                     },
                 ],
                 untagged: false,
+                tagged: None,
             },
         ];
         program.layouts = vec![
@@ -1405,6 +1409,7 @@ mod tests {
                 name: "Narrower".to_string(),
                 ctors: vec![ctor("small", vec![Ty::I8]), ctor("half", vec![Ty::I32])],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "Packed".to_string(),
@@ -1413,6 +1418,7 @@ mod tests {
                     ctor("short", vec![Ty::I16]),
                 ],
                 untagged: false,
+                tagged: None,
             },
         ];
         let ctype = match program.layouts.iter().position(|def| def.name == name) {

@@ -47,9 +47,7 @@ use crate::layout::{Held, Layouts, Target};
 use crate::llvm::EmitError;
 use crate::llvm::text::Names;
 use crate::llvm::ty::{scalar_types, tag_text, variant_def};
-use crate::llvm::variant::{
-    ADDRESS, BIT, BYTE, HALF, OCTET, SHORT, Slots, UNUSED, WORD, slots_of,
-};
+use crate::llvm::variant::{ADDRESS, BIT, BYTE, HALF, OCTET, SHORT, Slots, UNUSED, WORD, slots_of};
 use crate::rir::{Program, Ty, VariantId};
 
 /// Where a load or a store stands: the labels it makes up for the blocks it
@@ -508,7 +506,10 @@ impl<'a> Mem<'a> {
         };
         let address = self.address(out, at.at(plan.tag));
         let (volatile, align) = (self.volatile, self.align(memory));
-        let _ = writeln!(out, "  store{volatile} {memory} {value}, ptr {address}{align}");
+        let _ = writeln!(
+            out,
+            "  store{volatile} {memory} {value}, ptr {address}{align}"
+        );
     }
 
     /// Reads which constructor a variant of the niche shape is into `tag`:
@@ -545,7 +546,11 @@ impl<'a> Mem<'a> {
             if held.niche.address {
                 let _ = writeln!(out, "  {test} = icmp eq ptr {raw}, null");
             } else {
-                let _ = writeln!(out, "  {test} = icmp eq {memory} {raw}, {}", signed(value, held.niche.width));
+                let _ = writeln!(
+                    out,
+                    "  {test} = icmp eq {memory} {raw}, {}",
+                    signed(value, held.niche.width)
+                );
             }
             let frozen = self.names.take();
             let _ = writeln!(out, "  {frozen} = freeze {BIT} {test}");
@@ -570,10 +575,16 @@ impl<'a> Mem<'a> {
         let address = self.address(out, place);
         let (memory, text) = match held.niche.address {
             true => (ADDRESS, "null".to_string()),
-            false => (width_type(held.niche.width), signed(value, held.niche.width)),
+            false => (
+                width_type(held.niche.width),
+                signed(value, held.niche.width),
+            ),
         };
         let (volatile, align) = (self.volatile, self.align(memory));
-        let _ = writeln!(out, "  store{volatile} {memory} {text}, ptr {address}{align}");
+        let _ = writeln!(
+            out,
+            "  store{volatile} {memory} {text}, ptr {address}{align}"
+        );
     }
 
     /// Reads the payload of a flat variant: one `load` for each slot, at the

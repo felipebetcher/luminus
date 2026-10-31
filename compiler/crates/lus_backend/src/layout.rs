@@ -958,7 +958,8 @@ impl<'a> Walk<'a> {
 
     /// Lays out one variant (`lang.md` 5): with no tag, the largest payload
     /// at offset 0; with a tag, the niche shape where it applies, which is
-    /// always the smaller, and the tag shape everywhere else.
+    /// always the smaller, and the tag shape everywhere else and wherever
+    /// its type fixes the width of the tag with `#[tagged(W)]`.
     fn lay_out_variant(&mut self, index: usize) -> Result<(), LayoutError> {
         let id = variant_id(index);
         let def = self
@@ -986,11 +987,22 @@ impl<'a> Walk<'a> {
                 held: None,
                 untagged: true,
             }
+        } else if let Some(width) = def.tagged {
+            let payload = (payload_size, payload_align);
+            self.tag_shape(def, ctors, u64::from(width), payload)?
         } else {
             // The niche shape is the smaller wherever it applies.
             match self.niche_shape(def, &ctors, payload_align)? {
                 Some(niche) => niche,
-                None => self.tag_shape(def, ctors, payload_size, payload_align)?,
+                None => {
+                    let last = u64::try_from(ctors.len().saturating_sub(1)).unwrap_or(u64::MAX);
+                    let smallest = [1u64, 2, 4]
+                        .into_iter()
+                        .find(|bytes| u128::from(last) < 1u128 << (8 * bytes))
+                        .unwrap_or(8);
+                    let payload = (payload_size, payload_align);
+                    self.tag_shape(def, ctors, smallest, payload)?
+                }
             }
         };
         match self.variants.get_mut(index) {
@@ -1002,37 +1014,33 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The tag shape: the smallest tag of 1, 2, 4 or 8 bytes that holds the
-    /// number of the last constructor, and every payload at the first offset
-    /// after it that their largest alignment divides. A variant whose
-    /// constructors have no field is the tag alone. The variant of the same
-    /// constructors with no field has the same tag, so a load or a store of
-    /// it reads or writes the tag of this one.
+    /// The tag shape: a tag of `width` bytes, which is the smallest of 1, 2,
+    /// 4 and 8 that holds the number of the last constructor, or the width
+    /// its type fixes, and every payload at the first offset after it that
+    /// their largest alignment divides. A variant whose constructors have no
+    /// field is the tag alone. The variant of the same constructors with no
+    /// field has the same tag, so a load or a store of it reads or writes
+    /// the tag of this one.
     fn tag_shape(
         &self,
         def: &VariantDef,
         ctors: Vec<StructLayout>,
-        payload_size: u64,
-        payload_align: u64,
+        width: u64,
+        (payload_size, payload_align): (u64, u64),
     ) -> Result<VariantLayout, LayoutError> {
-        let last = u64::try_from(ctors.len().saturating_sub(1)).unwrap_or(u64::MAX);
-        let smallest = [1u64, 2, 4]
-            .into_iter()
-            .find(|bytes| u128::from(last) < 1u128 << (8 * bytes))
-            .unwrap_or(8);
         let fieldless = def
             .ctors
             .iter()
             .all(|ctor| ctor.fields.is_empty() && ctor.memory.as_ref().is_none_or(Vec::is_empty));
         let (tag_size, payload_offset, size, align) = if fieldless {
-            (smallest, smallest, smallest, smallest)
+            (width, width, width, width)
         } else {
-            let start = round_up(smallest, payload_align)?;
-            let align = smallest.max(payload_align);
+            let start = round_up(width, payload_align)?;
+            let align = width.max(payload_align);
             let end = start
                 .checked_add(payload_size)
                 .ok_or(LayoutError::Overflow)?;
-            (smallest, start, round_up(end, align)?, align)
+            (width, start, round_up(end, align)?, align)
         };
         Ok(VariantLayout {
             size,
@@ -1491,11 +1499,13 @@ mod tests {
             name: "Link".to_string(),
             ctors: vec![ctor("end", vec![]), ctor("next", vec![Ty::Ptr])],
             untagged: false,
+            tagged: None,
         });
         program.variants.push(VariantDef {
             name: "Word".to_string(),
             ctors: vec![ctor("some", vec![Ty::I64]), ctor("none", vec![])],
             untagged: false,
+            tagged: None,
         });
         let found = laid_out(&program);
         let link = found.of_variant(VariantId::new(0)).expect("the niche");

@@ -3746,7 +3746,9 @@ impl Decide<'_> {
                 let asks = match what {
                     Placed::Address => "the eight pieces of one address",
                     Placed::Tag => "a tag, read from closed numbers",
-                    Placed::Niche => "the niche of a type of the niche shape, read from closed numbers or the pieces of one address",
+                    Placed::Niche => {
+                        "the niche of a type of the niche shape, read from closed numbers or the pieces of one address"
+                    }
                 };
                 format!(
                     "the length of `{from}` is no number, so the place of each byte past it \
