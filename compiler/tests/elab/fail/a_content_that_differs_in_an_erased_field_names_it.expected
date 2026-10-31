@@ -1,0 +1,9 @@
+error[LUS3002]: an equality hole fails: `access` asks the cell to hold `Rd(size, buffer = asked.buffer, access = got)`, and `op.access` says it holds `Rd(size, buffer = asked.buffer, access = got)`: they differ in `whole`, which is not written, where it asks `again` and holds `sized`
+  --> compiler/tests/elab/fail/a_content_that_differs_in_an_erased_field_names_it/main.lus:34:20
+   |
+34 |             (out = .Lent(laid = .Laid(size = size, n = n, whole = sized, other = again, buffer = buffer, before = before, access = asked.access, after = later, got = got)))    //~ ERROR LUS3002
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = left: Rd(size, buffer = asked.buffer, access = got)
+   = right: Rd(size, buffer = asked.buffer, access = got)
+   = difference: field = whole, left = sized, right = again
+1 error

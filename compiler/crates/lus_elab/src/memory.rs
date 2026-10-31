@@ -5420,8 +5420,9 @@ pub enum Trouble {
     /// constructor: it is cut first, and mended to `.Uninit` from its
     /// fields, emptied or forgotten.
     Emptied,
-    /// The contents differ: the two, as a message writes them.
-    Content(String, String),
+    /// The contents differ: the two, as a message writes them, and where
+    /// the two are written the same, the field they differ in.
+    Content(String, String, Option<Differs>),
     /// A part is asked that is not the part held.
     Part,
     /// The cells of an array are asked and the array is `.Uninit`: it is
@@ -5606,7 +5607,74 @@ pub fn content_trouble(ctx: &mut Ctx, cell: &Value, asked: &Value, held: &Value)
             return Ok(Trouble::ForgetCells(shown.0, shown.1));
         }
     }
-    Ok(Trouble::Content(shown.0, shown.1))
+    // A message writes no erased field of a record, so two contents that
+    // differ in one alone are written the same: the field is named.
+    let differs = match shown.0 == shown.1 {
+        true => differing_field(ctx, held, asked)?,
+        false => None,
+    };
+    Ok(Trouble::Content(shown.0, shown.1, differs))
+}
+
+/// The field two contents of one constructor differ in, as a message
+/// names it.
+#[derive(Clone)]
+pub struct Differs {
+    /// The name of the field.
+    field: String,
+    /// What the cell holds in it.
+    held: String,
+    /// What is asked of it.
+    asked: String,
+}
+
+/// The first field, erased ones included, in which two contents `.Init`
+/// of one constructor differ, by conversion.
+fn differing_field(ctx: &mut Ctx, held: &Value, asked: &Value) -> Elab<Option<Differs>> {
+    let (Some(held), Some(asked)) = (held_value(ctx, held)?, held_value(ctx, asked)?) else {
+        return Ok(None);
+    };
+    let (Value::Ctor(one, held), Value::Ctor(other, asked)) =
+        (ctx.force(&held)?, ctx.force(&asked)?)
+    else {
+        return Ok(None);
+    };
+    if one != other {
+        return Ok(None);
+    }
+    let fields = ctx
+        .cx()
+        .signature()
+        .ctor(one)
+        .ok_or(CoreError::BadId)?
+        .fields;
+    let names: Vec<Name> = ctx
+        .cx()
+        .store()
+        .telescope(fields)
+        .ok_or(CoreError::BadId)?
+        .iter()
+        .map(|binder| binder.name)
+        .collect();
+    // The arguments of a constructor are the parameters of its type, then
+    // its fields.
+    let first = held.len().saturating_sub(names.len());
+    for ((name, left), right) in names
+        .iter()
+        .zip(held.iter().skip(first))
+        .zip(asked.iter().skip(first))
+    {
+        if crate::call::converts_as_is(ctx, left, right)? {
+            continue;
+        }
+        let shown = ctx.names();
+        return Ok(Some(Differs {
+            field: ctx.text_of(*name),
+            held: ctx.show(left, &shown),
+            asked: ctx.show(right, &shown),
+        }));
+    }
+    Ok(None)
 }
 
 /// `[.Uninit; n]` at the type of the cells of an array of `elem`.
@@ -5700,17 +5768,31 @@ pub fn in_the_way(
             .with_data("path", Data::str(text))
             .with_data("content", Data::str(held)),
         ),
-        Trouble::Content(held, asked) => ElabError::of(
-            Diagnostic::new(
-                codes::EQUALITY_HOLE_FAILS,
-                loc,
-                format!(
-                    "`{name}` asks the cell to hold `{asked}`, and `{text}` says it holds `{held}`"
-                ),
-            )
-            .with_data("left", Data::str(held))
-            .with_data("right", Data::str(asked)),
-        ),
+        Trouble::Content(held, asked, differs) => {
+            let mut message = format!(
+                "`{name}` asks the cell to hold `{asked}`, and `{text}` says it holds `{held}`"
+            );
+            if let Some(differs) = differs {
+                message.push_str(&format!(
+                    ": they differ in `{}`, which is not written, where it asks `{}` and holds `{}`",
+                    differs.field, differs.asked, differs.held
+                ));
+            }
+            let mut diagnostic = Diagnostic::new(codes::EQUALITY_HOLE_FAILS, loc, message)
+                .with_data("left", Data::str(held))
+                .with_data("right", Data::str(asked));
+            if let Some(differs) = differs {
+                diagnostic = diagnostic.with_data(
+                    "difference",
+                    Data::Map(vec![
+                        ("field".to_string(), Data::str(differs.field.clone())),
+                        ("left".to_string(), Data::str(differs.held.clone())),
+                        ("right".to_string(), Data::str(differs.asked.clone())),
+                    ]),
+                );
+            }
+            ElabError::of(diagnostic)
+        }
         Trouble::CannotDie(ty) => {
             let what = match request.callee.as_deref() {
                 Some(callee) if callee.contains("free") => "freed",
