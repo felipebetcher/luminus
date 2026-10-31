@@ -285,8 +285,15 @@ impl Scope {
         branch: &BranchData,
     ) -> Result<Option<Entered>, LowerError> {
         let origin = origin_of(cx, branch.body);
-        let holder =
-            held(cx, levels, self, data.scrutinee).map_err(|error| core_error(origin, error))?;
+        // The fields of a `match` on an address are those of the value in
+        // the cell, held at `0`: each is reached by its path from the
+        // address (`lang.md` 2.6).
+        let holder = match data.place {
+            Some(_) => Held::Erased,
+            None => {
+                held(cx, levels, self, data.scrutinee).map_err(|error| core_error(origin, error))?
+            }
+        };
         let entered = match enter_lowered_branch(cx, levels, &mut self.locals, *data, *branch, 0) {
             Ok(entered) => entered,
             Err(CoreError::Unreachable) => return Ok(None),
@@ -1058,7 +1065,9 @@ fn held_by_type(
 /// scrutinee's type: exactly one must, and that is `OneOf`. Any other answer
 /// is an error of the compiler, since the checker let the match stand only on
 /// that condition, except for a match of one arm on a value with nothing to
-/// read, which is lowered as `OneBranch` whatever the answer.
+/// read, which is lowered as `OneBranch` whatever the answer. A `match` on an
+/// address is judged as one on a value in the program: its cell holds the
+/// tag (`lang.md` 2.6).
 pub fn match_kind(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1072,10 +1081,16 @@ pub fn match_kind(
     }
     let ty = type_of_at(cx, levels, &mut scope.locals, data.scrutinee, 0).map_err(fail)?;
     let forced = force(cx, ty).map_err(fail)?;
+    // A `match` on an address reads the tag in the cell, which holds the
+    // value whatever class its scrutinee is held at: that value is erased,
+    // and taken apart whatever its constructors (`lang.md` 1.3 rule 5 and
+    // 2.6).
+    let in_cell = data.place.is_some();
     // A value held `tracked` is taken apart with no tag to read: the checker
     // let the match stand only where at most one constructor fits (`lang.md`
     // 1.3 rule 5).
-    let tracked = held(cx, levels, scope, data.scrutinee).map_err(fail)? == Held::Tracked;
+    let tracked =
+        !in_cell && held(cx, levels, scope, data.scrutinee).map_err(fail)? == Held::Tracked;
     // A scrutinee in an erased binding holds nothing to read. The checker
     // let the match stand only where at most one constructor fits its type
     // (`lang.md` 1.3 rule 5), whether or not the type has a size: a tuple
@@ -1084,7 +1099,7 @@ pub fn match_kind(
     // reads may be erased at one whose type argument is of class `0`: there
     // a type with a tag to read has several constructors that fit, and that
     // instance is refused (`lang.md` 5).
-    let erased = !tracked && erased_scrutinee(cx, scope, data.scrutinee);
+    let erased = !in_cell && !tracked && erased_scrutinee(cx, scope, data.scrutinee);
     let (id, args) = match &forced {
         Value::TupleTy(..) => return Ok(MatchKind::OneBranch),
         Value::TypeCon(id, args) => (*id, args.clone()),

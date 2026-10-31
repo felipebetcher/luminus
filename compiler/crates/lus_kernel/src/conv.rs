@@ -656,6 +656,15 @@ fn structural<S: Terms>(
             }
             compare(kernel, depth, one, other, mode)
         }
+        // The address of the field of a constructor is that field of that
+        // constructor in that cell; no law relates two constructors
+        // (`lang.md` 2.10).
+        (V::ArmAt(one, ctor, field), V::ArmAt(other, other_ctor, other_field)) => {
+            if ctor != other_ctor || field != other_field {
+                return Ok(Answer::Different);
+            }
+            compare(kernel, depth, one, other, mode)
+        }
         // Equal literals share one id in the store.
         (V::Bytes(one), V::Bytes(other)) | (V::FrozenStr(one), V::FrozenStr(other)) => {
             Ok(Answer::of(one == other))
@@ -858,7 +867,8 @@ fn envs<S: Terms>(
 
 /// The environments of two stuck values of one `match`, at what its terms
 /// read (`lang.md` 2.3): its motive, its branches and its catch-all, not its
-/// scrutinee, which is the value both wait on. A variable those terms read
+/// scrutinee, which is the value both wait on, nor the address and the
+/// access a `match` on an address names (2.6). A variable those terms read
 /// whole is compared whole, one they read only through fields is compared
 /// at each of those fields, and one they never name is not compared, since
 /// no branch can tell two values of it apart.
@@ -887,8 +897,14 @@ fn match_envs<S: Terms>(
     };
     let mut memo = BTreeMap::new();
     let mut read = BTreeMap::new();
-    // The first part is the scrutinee.
-    for part in parts.iter().skip(1) {
+    // The first part is the scrutinee, and the address and the access of a
+    // `match` on an address come last.
+    let place = match kernel.store.match_data(id).and_then(|data| data.place) {
+        Some(_) => 2,
+        None => 0,
+    };
+    let kept = parts.len().saturating_sub(place);
+    for part in parts.iter().take(kept).skip(1) {
         let Some(node) = kernel.store.term(part.term) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };

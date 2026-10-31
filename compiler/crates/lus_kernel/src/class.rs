@@ -1268,6 +1268,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             | ValueKind::Integer(..)
             | ValueKind::Str(_)
             | ValueKind::FieldAt(..)
+            | ValueKind::ArmAt(..)
             | ValueKind::Bytes(_)
             | ValueKind::FrozenStr(_)
             | ValueKind::ConstantAt(_)

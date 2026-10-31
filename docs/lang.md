@@ -455,7 +455,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
    is never built, as `Result((host: Host(_)), Exited)`, has nothing to tell
    apart: its value is that one, and the `match` is its branch (section 5).
    Any other `match` on a value in the program is a jump on its tag and a
-   use of it, whatever its constructors (section 2.6).
+   use of it, whatever its constructors (section 2.6). A `match` on an
+   address reads the tag in the cell: its scrutinee, the value the cell
+   holds, is erased, and is taken apart whatever its constructors (section
+   2.6).
 6. **An action is not a term.** A function type **takes or gives a value
    used once** when the function runs or is tracked and a binder or the
    result is declared of a type known to be used once (rule 2). A binder
@@ -1960,18 +1963,54 @@ T, token: P)`.
   whole, its tokens with it, so the fix is to name it after the `await`, or
   to take it apart before, `.Conn(socket = s, access = a) = conn;`. What the
   driver gives a step, or a value or a request whose type names it: the
-  `Host`, the trace `done`, the `Mask`, the thread. Each is LUS2044, and the
-  error names the value, the field, and the line of the `await`, once for
-  each cause.
-- **A loop.** A `loop` whose body holds an `await` is a loop of the step
-  where the code enters it. Where a stop inside it resumes, the step writes
-  it again before anything else, with the resumed turn as its first turn:
-  its states start from what the state kept, and that turn's `self` owes
-  the loop's measure as any turn does, proved from the kept facts (section
-  2.14). A state named as what the driver gives, `host`, starts from what
-  the driver gave the step, and a state the type of that one names, the
-  `ran` of `host: Host(append(ran, done))`, starts from its first value,
-  `.Nil`: what the turns before the stop did is in the trace the step
+  `Host`, the trace `done`, the `Mask`, the thread. A value with no name
+  that a request names: the state keeps what the request names by the name
+  that reaches it where the step resumes. A proof the checker finds for a
+  request reads the facts in scope, so a fact a pattern left out,
+  `.Yes = count < 33`, is named where it is bound, `.Yes(proof = below) =
+  count < 33`, and the argument that reads it is still left out. Each is
+  LUS2044, and the error names the value, the field, and the line of the
+  `await`, once for each cause.
+- **The parts of the step.** The code after each `await` is written once,
+  as a part of the step that takes what the state keeps and the value of
+  the `await`. The step calls it in tail position where it resumes the
+  stop, after the reply or the child's last step, and where a child ends at
+  its first step. A `loop` whose body holds an `await` is written once too,
+  as a part that runs the loop from given states, with the code after the
+  loop at each exit of it. The step calls that part where the code enters
+  the loop, and the part after an `await` in the loop calls it again where
+  the turn reaches `self`, with the values `self` gives. A part calls only
+  parts that stand later in the source: the loops around it, and the code
+  after a later `await` or loop. So no part calls itself, and each is
+  checked as any function. In a loop's part, a loop inside it and the code
+  after an `await` in it are written in place, as a loop and its body are.
+- **The mail.** The step takes the address of the task's mail beside the
+  frame's and the result's (section 4.11). An `await` of a request writes
+  `.Asked(want = <request>)` into the mail and hands up `.Wait` with the
+  access to it, so no request goes up by value. Where the step resumes the
+  stop, it moves the reply out of the mail where it lies, at the request the
+  access states, and calls the part after the `await` with it, so the mail
+  is empty in every part: each part takes the empty mail, of one type
+  whatever its stop asked, and a loop's part takes it empty at each turn,
+  since a stop leaves the loop. An `await` of a future gives the child the
+  parent's mail with its access, empty where the child starts and at the
+  reply where it resumes. The child's `.Wait` is the parent's, with the same
+  access, and its `.Done` gives the mail back empty. The address of the mail
+  is given at each step, as the frame's is, and no state keeps it.
+- **A loop.** The code after the loop is written at each exit of it, where
+  the names the loop binds stand for the loop's values. So that code names
+  nothing the loop binds, a state, a name a pattern of its body binds or a
+  binder of a function in it: a name bound again there, or a name outside
+  that a state hides, is LUS2044, and the fix is another name in the loop.
+  In the loop's part the loop is the loop as written: its measure is found
+  there, and each `self` owes it (section 2.14). A `self` that the part
+  after an `await` reaches calls the loop's part, which starts the loop
+  again from those states; the body as written, which the checker checks
+  first, owes the measure at that `self` as at any other. A state named as
+  what the driver gives, `host`, starts from the `Host` the step holds where
+  it calls the loop's part, and a state the type of that one names, the
+  `ran` of `host: Host(append(ran, done))`, starts from what the step did
+  before: what the turns before the stop did is in the trace the step
   starts at. So a loop state that is the `Host`, or that names what the
   driver gives, restarts where the body resumes, since the driver gives it
   again, and a loop that awaits starts where its body starts: after an
@@ -2123,6 +2162,45 @@ path is the last expression of a block, of a branch and of a branch after
 `else`, and an exit of a loop (section 2.14). An `Exited` anywhere else is
 a value used once like any other: `exit(status = 1);` drops it, which is
 LUS4001.
+
+**A `match` on an address.** A `match` whose scrutinee is an address,
+`match p { ... }` with `p: Ref(T)`, takes apart the value in the cell at
+`p` where it lies, as C switches on `p->tag` and Rust matches a `&mut`.
+`T` is a `type` whose constructors refine no index: a variant, or a record
+(section 2.10). Any other `T` is LUS2013. The `match` reads the tag of the
+cell, and nothing else, through the access at `p`. It asks that access as a
+read does, at any part, with the content `.Init(v)` (section 2.10); a
+content that no step brings to `.Init` is opened first (section 4.6). It
+takes nothing: the access stays in scope, and the address is copied. The
+access is one that no statement before the `match` took on its path: one
+taken and given back is another token, and what the old one states of the
+cell is what the cell held then.
+
+The scrutinee of the `match` is `v`, the value the cell holds, and it is
+erased: rule 5 of 1.3 does not apply, since the tag is read from the cell.
+Each branch refines `v` as any `match` refines its scrutinee, with the
+hypothesis `Eq(v, .C(fields))`, so in the branch `.C` the access states
+`.Init(.C(fields))`. A `v` that is a constructor already states it. A `v`
+that is neither a name, a path nor a constructor, a call that computes no
+further, is LUS2013: no branch could refine it, so no branch would know
+which constructor the cell holds. The fields a pattern binds are the fields of `v`, held at `0`: what the
+cell of each field holds. A field in the program is a cell, and is reached
+in the branch by its path from the address, `p.f`, which reads and writes
+it in place (section 2.10). A catch-all branch names the value in the
+cell, held at `0`, as a field is.
+
+```
+match seat {                          // seat: Ref(Seat), with its access in scope
+    .Woke {                           // the access states .Woke(..)
+        mut seat.ticks = seat.ticks + 1;  // one load and one store, at the offset of `ticks`
+    }
+    .Free { }
+}
+```
+
+The `match` is one load of the tag and a jump, and no value moves (section
+5). Where `T` has no tag, a record or a type of one constructor that is
+built, it is no instruction, as a `match` on a value of that type is.
 
 **Tokens.** The branches of a `match` leave the same tokens. A token leaves
 a branch in one of two ways: as a token of the scope outside the branch, one
@@ -3121,7 +3199,9 @@ checker does both, where a field or the whole is asked (section 4.6):
   field by field, by conversion and then by 3.2: a content that no constructor
   writes, a variable `held`, is given when its fields are those. Where none is
   asked, it is the constructor applied to the contents of the fields as they
-  are then, with its erased fields found or decided (section 2.3). The mend is
+  are then, with its erased fields found or decided (section 2.3); an erased
+  field that nothing else fixes is the one the shell keeps, where its type
+  at the content of the shell is the type it has now. The mend is
   checked in one go. The record may be invalid in between, and the error, if
   any, is where the whole is asked.
 - Where the content that is asked is known, it says which of the two mends is
@@ -3200,8 +3280,59 @@ given back the mend finds them and checks the three fields against each other.
 A read of the whole takes a record out of its cell, and a write of the whole
 puts one in: `.Vec(len, cap, buf) = vector.deref;` moves the `Vec` out, puts
 its tokens in scope and leaves the cell `.Uninit`, and `mut vector.deref =
-.Vec(len, cap, buf);` finds them back. A variant has a tag and is read and
-written whole.
+.Vec(len, cap, buf);` finds them back.
+
+**A variant in a cell.** A value of a `type` of several constructors, none
+of which refines an index, is a **variant**. In a cell it is its tag and
+the fields of one constructor, at the offsets of section 5: the cell of the
+field `f` of `.C` is `&p->u.c.f` in C. Where the access to the cell states
+its constructor, `.Init(.C(fields))`, the cell is the record of `.C`:
+
+- `p.f` is the cell of the field `f` of `.C`, and `p.f.ref` its address, a
+  `Ref` of the type of that field. The constructor is the one the access in
+  scope at `p` states where the path is written: in the branch `.C` of a
+  `match` on `p` (section 2.6), or after a write of `.C(...)` whole. In the
+  branch, an access whose content is `.Init(x)` states `.C` whatever `x`
+  is: a name, which the branch defines as `.C(fields)`, or any other value,
+  a path as `want.op`, which the hypothesis of the branch equates with it,
+  and the access is cast along that equation. A path
+  to a field of a variant whose access states no constructor is LUS2011:
+  "`p` holds a `Seat`, of several constructors: `match p` to reach a field".
+- The address of a field of `.C` is an address of its own, `p.f.ref`, which
+  names that field of that constructor whatever the cell holds. Two fields
+  of two constructors may lie at one offset, and no law relates their
+  addresses: only an access cut at `.C` is at the fields of `.C`.
+- The access is cut and mended as the access to a record is (above), with
+  the fields of `.C`. The shell keeps the tag, and the erased fields of
+  `.C`: the mend gives back `.C` and no other constructor. Below part 1 it
+  gives back the content of the shell. At part 1 it gives `.C` of what the
+  cells hold, or `.Uninit` where every field in the program is `.Uninit`, as
+  a record is mended to `.Uninit`: the tokens of the content came out at
+  the cut, and are the program's. A mend to another constructor is LUS3002:
+  "the cell is mended at the constructor its shell keeps".
+- A token in the content comes out at the cut, as a token of a record
+  does: as itself at part 1, and at its part scaled below it (section
+  4.6).
+- The tag is read by a `match` on the address, and written by a write of
+  the whole cell, `mut p.deref = .D(...);`, which stores the tag and the
+  fields of `.D`. It asks the whole access with a content `.Uninit` or of
+  class `*`, as every write does: the mend of the fields of `.C`, emptied
+  or of class `*` and forgotten. So a field of `.C` that is moved out and
+  not put back, or whose access went to a callee, keeps the tag from being
+  written: LUS4006 or LUS4018. Nothing writes the tag alone: a cell whose
+  tag says `.D` and whose fields hold nothing is no content.
+
+```
+// seat: Ref(Seat), with Access(seat, old) in scope
+match seat {
+    .Woke {
+        mut seat.ticks = seat.ticks + 1;  // the field of .Woke, in place: the access is mended to .Woke at the end of the branch
+    }
+    .Free {
+        mut seat.deref = .Woke(ticks = 0);  // a .Free has no field: the cell is written whole
+    }
+}
+```
 
 **Arrays.** `Array(T, n)` is a type: `n` values of `T` at consecutive
 addresses, `n: Nat`. It is a former of the prelude that the checker and the
@@ -4457,8 +4588,31 @@ function gives back several things, a value, a fact about it and a token:
   field declared `1` or `*` is named, a `tracked` field is found, and a field
   declared `0` is implicit. On a tuple type of class `0` the fields are
   positional, and the ones that occur later implicit. A tuple value takes its
-  type from the expected type, so it appears where one exists (a result, an
-  argument, a binding with a declared type).
+  type from the expected type where one exists (a result, an argument, a
+  binding with a declared type).
+- **A tuple with no type to take** makes its own from its fields: an exit
+  of a loop with no expected type, a binding with no type. Each field is
+  written by name, `name = e`, or as a bare local, `served`, which is the
+  field of that name. A field's type is the type of its value; a field
+  whose value is a local held at `0` is declared `0`, and any other field
+  is unmarked. A state of a loop around the tuple is held at the class of
+  its type, or at `0` where it is written so, since how the body holds it
+  is found only once the body is read; a name bound to another local is
+  held as that local is. Where a later field's type names a local that exactly one
+  field before it holds as that bare local, the mention is that field: in
+  `(after = now, access = a)` with `a: Access(room, now)`, the type is
+  `(after: 0 Array(u8, n), access: Access(room, after))`. A local bound to
+  a value is that value in a type, and holds no variable. This is the
+  pattern fragment of unification (section 2.3): nothing is guessed and
+  nothing waits. Two cases are refused, LUS2002 with the type the fields
+  would make written out, to declare where the tuple is bound: the same
+  local held bare by two fields, which a later type names, and a field
+  held as any other expression, its value named in a later type,
+  `(bytes = nat(n), cells = cells)` with `cells: Array(u8, nat(n))`. The
+  type the exit the checker reads first makes is the loop's type, and the
+  other exits are checked against it, which an exit whose fields are typed
+  by what its own branch defines, `Array(u8, reply.n)`, may not meet: such
+  a loop declares its type where it is bound.
 - **A default** on a field is the default of a parameter (section 2.3):
   `(count: u64, fuel: Acc(Lt, nat(count)) = wf_nat())`.
 - **Equality is structural**: the same types in the same order, with the same
@@ -6805,6 +6959,11 @@ pub extern depth: function (P: Type) -> Nat;
   n), other: Self(9))`, `Far(3)` reaches 3 and then 9. A reach that does
   not end, as with `other: Self(.Succ(n))`, stops at a limit of the
   compiler, and the hole is not decided (LUS9002);
+- a `type` met again at the same parameters, anywhere in the type, after
+  it was read to its end reaches nothing it did not reach there: its bounds
+  come where it was first read. Parameters that name a binder inside the
+  type, a field before it or a binder of a function type, name another
+  value at each place, and the `type` is read again there;
 - a `match` that does not reduce reaches what each of its branches reaches.
   Met again inside a branch, on all the same terms, it adds nothing, as
   `Self` does. Met again on a variable that one of its branches bound, a
@@ -7863,6 +8022,11 @@ them:
 - Where no candidate is proved the same, one whose address is neither proved
   the same nor proved apart stops the search with the counterexample of 3.1,
   "I do not know that `p` is `q`: `p = 16`, `q = 24`" (LUS4008).
+- A question about a candidate that a limit of 3.1 or 3.2 keeps from being
+  decided leaves that candidate neither proved nor apart: a limit says
+  nothing of the two addresses (section 8). Another candidate proved the
+  same still answers, and only where none does is the limit the error
+  (LUS9002).
 - Where every candidate is proved apart, there is no access (LUS4018).
 
 A request that fixes the content, as `access: Access(at, .Uninit)` of `free`
@@ -7964,7 +8128,11 @@ needs it, and nothing is written:
   access for each field in the program, at the same part, and the shell of
   the record (section 2.10). A request at the address of a field cuts the
   access to the record, and a request at the address of the record mends it
-  from its shell and its fields.
+  from its shell and its fields. An access to a variant whose content
+  states a visible constructor is cut the same way, into the fields of that
+  constructor, and mended to it (section 2.10). A request that asks such an
+  access `.Uninit` cuts it, forgets the fields of class `*`, and mends it
+  to `.Uninit` where every field in the program is then empty.
 - **By range and by cell.** An access to an array is cut at an index into
   the accesses to two ranges, and the access to one cell of it is taken as
   an access to a cell (section 2.10). The address of a range is
@@ -7995,8 +8163,8 @@ by field reads the fields of the value. The cut of an array gives the cell
 at `i` the content `content_at(cells, i)` (section 2.10), which is no
 constructor where nothing reduces it. The checker then **opens** the
 content, and nothing is written: it decides `Full` of it (section 3.1), by
-the steps of the contents with `Filled` of the value they reach, or as a
-cell of an array in hand, and takes the proof apart with `full_parts` of
+a fact `Full` of that content in scope, by the steps of the contents with
+`Filled` of the value they reach, or as a cell of an array in hand, and takes the proof apart with `full_parts` of
 the prelude:
 
 ```
@@ -10447,15 +10615,14 @@ same eight fields.
 **The frame and the cell of a task.** A task runs in a frame, its state and
 the slots of what it awaits. A task that is spawned runs in a `TaskCell`,
 the frame with the task's result, a header that the driver owns, and the
-mailbox where a driver that steps the task writes the reply to its request
-(below):
+task's mail, where its request and the reply to it lie (below):
 
 ```
 pub Frame = type (S: Type, C: Type) { pub Frame(state: S, slots: C) };
 pub NoSlots = * type { pub NoSlots };
 pub Header = type { pub Header(link: u64, run: u64, waiter: u64) };
 pub TaskCell = type (F: Machine, args: 0 F.Args) {
-    pub TaskCell(header: Header, mail: Letter, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
+    pub TaskCell(header: Header, mail: Mail, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
 };
 ```
 
@@ -10481,37 +10648,69 @@ the join: the driver and the system hold its address.
 
 **The type of a step.** `step` is a function of the address of the frame,
 `at: Ref(Frame(F.State(args), F.Slots(args)))`, the address of the empty
-result, `out: Ref(F.Output(args))`, the state erased, `state: 0
-F.State(args)`, what the task owns between two steps, `own: Own(F, args,
-at, out, state)`, what woke it, `got: Wake(F.Awaiting(args, state))`, the
-thread, `done`, `host: Host(done)` and `root`. `Own` is one tracked record
-of four tokens: the access to the state at `.Init(state)`, `Filled(state)`,
-the access to the empty result, and `F.SlotAccess(args, at.slots.ref,
-state)`. The step gives a `Result` of `host: Host(append(_, done))`, `next:
-Step`, the state after, `after: 0 F.State(args)`, what the task owns then,
-`own: After(F, args, at, out, next, after)`, and `root`, or `Exited`. At
-`.Wait(want)` that is `Own` at `after` with `Eq(F.Awaiting(args, after),
-.Some(value = want))`; at `.Done`, the empty state, the result at
-`.Init(value)` and the empty slots. The field of the record cannot name the
-record, so its type spells the two as `OwnOf` and `AfterOf` over the
-families, and `Own` and `After` are the same at a machine. A parent passes
-the result of the child's slot as `out`, and a driver passes the result of
+result, `out: Ref(F.Output(args))`, the address of the task's mail, `mail:
+Ref(Mail)`, the state erased, `state: 0 F.State(args)`, what the task owns
+between two steps, `own: Own(F, args, at, out, state)`, what woke it, `got:
+Wake(mail, F.Awaiting(args, state))`, the thread, `done`, `host: Host(done)`
+and `root`. `Own` is one tracked record of four tokens: the access to the
+state at `.Init(state)`, `Filled(state)`, the access to the empty result,
+and `F.SlotAccess(args, at.slots.ref, state)`. The step gives a `Result` of
+`host: Host(append(_, done))`, `next: Step(mail)`, the state after, `after:
+0 F.State(args)`, what the task owns then, `own: After(F, args, at, out,
+next, after)`, and `root`, or `Exited`. At `.Wait(want)` that is `Own` at
+`after` with `Eq(F.Awaiting(args, after), .Some(value = want))`; at
+`.Done`, the empty state, the result at `.Init(value)` and the empty slots.
+The field of the record cannot name the record, so its type spells the two
+as `OwnOf` and `AfterOf` over the families, and `Own` and `After` are the
+same at a machine. A parent passes the result of the child's slot as `out`
+and its own mail as `mail`, and a driver passes the result and the mail of
 the `TaskCell`.
 
-A step hands up a `Step`: `.Done`, `.Wait(want)`, or `.WaitShielded(want)`,
-the same wait for a request that a stop of the task does not reach (below).
+**The mail.** A task's mail is one cell of `Mail`, the request it asked or
+the reply to it, with the request erased:
 
 ```
-pub Wake = type (asked: Option(Request)) {
-    pub Start(none: Eq(asked, .None)),
-    pub Replied(want: 0 Request, reply: Reply(want), same: Eq(asked, .Some(value = want))),
+pub Mail = type {
+    pub Asked(want: Request),
+    pub Replied(want: 0 Request, reply: Reply(want)),
 };
 ```
 
-A step is woken with `.Start` before its first run, and with `.Replied`
-and the reply to what it asked last, with the equation to it, which refutes
-every other reply. At run time a step is a function of the address of its
-cell and a `Wake` at every machine: every token is erased.
+A step that waits writes its request into the mail and hands up no request
+by value. The driver reads the request where it lies, takes out what the
+operation needs, and writes its reply over it. The step reads the reply
+where it lies. A child awaited in place is given its parent's mail, so a
+parent hands up its child's request as it lies, and nothing is copied. The
+root of `block_on` has the mail of its `TaskCell`, as a spawned task does.
+
+The access to the mail comes in through what woke the step and goes out
+through what it hands up:
+
+```
+pub Wake = type (mail: Ref(Mail), asked: Option(Request)) {
+    pub Start(none: Eq(asked, .None), empty: Access(mail, .Uninit)),
+    pub Replied(
+        want: 0 Request,
+        reply: 0 Reply(want),
+        same: Eq(asked, .Some(value = want)),
+        access: Access(mail, .Init(.Replied(reply, want = want))),
+    ),
+};
+pub Step = type (mail: Ref(Mail)) {
+    pub Done(empty: Access(mail, .Uninit)),
+    pub Wait(want: 0 Request, access: Access(mail, .Init(.Asked(want)))),
+    pub WaitShielded(want: 0 Request, access: Access(mail, .Init(.Asked(want)))),
+};
+```
+
+A step is woken with `.Start` before its first run, the mail empty, and
+with `.Replied` and the mail at the reply to what it asked last, with the
+equation to it, which refutes every other reply. It hands up `.Done`, the
+mail empty, `.Wait(want)`, the mail at the request, or
+`.WaitShielded(want)`, the same wait for a request that a stop of the task
+does not reach (below). At run time a step is a function of three
+addresses and a `Wake`, and gives a `Step`, at every machine: every token
+and every request in them is erased, so each is a tag.
 
 **The state of a task.** A task's state is a value its frame owns, and may
 hold what is used once: a token among the arguments, or a value of class
@@ -10573,10 +10772,12 @@ the arguments the state keeps to them: where the parent resumes after a
 stop of the child, the child's result is at the values the parent passed,
 and a token it gives back is at the parent's own. A binding with no name
 is read through its value, and a name a pattern binds in the body of a
-loop around the `.await` as any other. Arguments that name a cell of the
-frame, a state of a loop around the `.await`, which the loop written again
-where the step resumes binds anew, or a value that no name and no binding
-reaches, have no such equation: the result is at the slot's arguments. A frame is laid out by
+loop around the `.await` as any other. So is a state of such a loop: the
+state keeps it as any local, at the value the turn passed, and the part
+after the `await` gives it to the loop's part where the turn goes on
+(section 2.5). Arguments that name a cell of the frame, or a value
+that no name and no binding reaches, have no such equation: the result is
+at the slot's arguments. A frame is laid out by
 `Slots`, which no driver reads and no program names, so the slots of
 different machines may share one area, whose size is that of the deepest
 path, with no change to any driver.
@@ -10608,7 +10809,8 @@ An `Op` is one of these, each with the tokens it needs:
 - `.Spawn`, `.Join`, `.JoinNext`, `.Cancel`, `.CancelAll`: the start, the
   join and the stop of a task or of a group (below). A `.Spawn` is never
   stopped: the child exists once the driver has it, and a stopped spawner
-  stops and joins it as any other.
+  stops and joins it as any other;
+- `.Room`: whether a `.Spawn` asked next would wait for a seat (below).
 
 The reply to a request is `Reply(want)`, one family indexed by the request,
 so it has one layout at every index (section 5): the tokens the operation
@@ -10640,7 +10842,7 @@ so a driver may try the read first and stop it after. A write that went in part 
 wrote, never `.Cancelled`, and an accept that the system finished before the
 stop ends `.Ok` with the connection, whose `Open` is a token. While a
 request is out no one holds its tokens but the request, which is in the
-task's state, which is in a cell that only a join gives back: no read, write
+task's mail, which is in a cell that only a join gives back: no read, write
 or free of the buffer checks, and no task is dropped with a request out.
 
 **The stop.** A task is stopped by `.Cancel`, a request of the task that
@@ -10687,8 +10889,9 @@ formers it chooses (section 4.7):
   `1`, which never leaves that thread;
 - `Send`, the fact it asks of the state of each task it runs (below);
 - `open`, which takes the thread's `Mask` at `.Top`, its `Blocking`, the
-  `Heap` and the `Host`, gives them back and gives a `Loop`, or `.None`
-  where it cannot make one;
+  `Heap`, the `Host` and `tasks`, the most tasks the loop runs at once
+  (below), gives them back and gives a `Loop`, or `.None` where it cannot
+  make one;
 - `close`, which takes the `Loop` back, with the `Host`: a loop may hold a
   descriptor of the system, the poller of `evented`, and closing it is a
   call;
@@ -10773,17 +10976,44 @@ bytes, and a function that runs it:
   back. A timeout of a task is a join with a deadline, then `cancel`, then a
   join at `forever`, which gives back what the child held.
 
+**Seats.** `driver.open` takes `tasks`, a key, the most spawned tasks the
+loop runs at once; where the program gives none it is `driver.default_tasks`,
+1048576. A driver that keeps a seat for each live task, `evented` and
+`ring`, takes fewer than 2^32 and gives `.None` at more; it makes the tables
+of its seats at `open`, one allocation each for
+`tasks` seats, and writes a seat's cells only once a task first takes it: the
+system maps a page of a table once a task is placed in it, so the memory a
+loop holds follows the most tasks it ran at once, and not `tasks`. A seat
+takes 72 bytes of these tables on `evented` and 80 on `ring`, so the
+default reserves about 75 MB of address space for each loop on `evented`,
+and 84 MB on `ring`. No request
+allocates, and no loop allocates after `open`. Where the system commits
+memory at the allocation, with no overcommit, the whole of `tasks` is
+committed at `open`, and the program gives the count it needs.
+
+A `.Spawn` on a loop whose every seat holds a task waits: the spawner is
+parked until a task of the loop ends, and then takes its seat. The request
+carries a task already prepared, so the driver cannot give the future back
+instead. A loop whose every task waits on the spawner never wakes it, as a
+full channel whose reader waits on the writer never wakes the writer, and
+the program hangs. `driver.room().await` answers `.Free`, a `.Spawn` asked
+next takes a seat at once, or `.Full`, it would wait: a program that must
+not wait asks it before it prepares the task, and keeps its future where the
+loop is full. On `evented` and `ring` the task answered `.Free` runs next,
+so no other task of the loop takes the seat first. `inline` and `workers`
+have no seats, and answer `.Free`.
+
 **Stepping a spawned task.** `prepare` also makes `step`, which `.Spawn`
 carries beside `run`: one step of the task, for a driver that returns to its
 loop between two steps. Its type names no request in a binder, where
 `Request` would stand to the left of an arrow in `Op` (section 2.4), so the
-request goes out in its result and the reply comes in through an invariant:
+access to the mail at the request goes out in its result and the access at
+the reply comes in through an invariant:
 
 ```
-pub Letter = type { pub Letter(want: 0 Request, reply: Reply(want)) };
-pub Answer = tracked type (box: Ref(Letter), want: Request, wake: Name, fill: Name) {
+pub Answer = tracked type (box: Ref(Mail), want: Request, wake: Name, fill: Name) {
     pub Pending(ticket: Tickets(wake, 1, 1)),
-    pub Answered(letter: 0 Letter, same: Eq(letter.want, want), access: Access(box, .Init(letter)),
+    pub Answered(reply: 0 Reply(want), access: Access(box, .Init(.Replied(reply, want = want))),
                  ticket: Tickets(fill, 1, 1)),
 };
 ```
@@ -10792,23 +11022,43 @@ pub Answer = tracked type (box: Ref(Letter), want: Request, wake: Name, fill: Na
   `whole_seen` gave and the `Stake` of the task's tokens, or `.Again`, with
   what the last step left.
 - The step gives `Stepped`: `.Ended`, with what `finish` takes, or `.Asked`,
-  with the request by value and its tokens, the empty `mail` cell, and an
+  with the address of the mail, the access to it at `.Asked(want)`, and an
   invariant of the thread at the request, which the step made, so its index
   is the request the task asked. It holds an `Answer`, `.Pending`; the step
   keeps the rest of the task in an invariant of the thread, which the family
   `Parked` names for the driver.
-- `driver.answer` writes the reply into `mail` as a `Letter`, and fills the
-  answer. The driver wakes the step again with the half of the answer's
-  `Stake` and the ticket of `wake` that `answer` gives. The step takes the
-  letter out, and the reply is the reply to what the task asked.
+- The driver takes out of the mail what the operation needs: the bound of
+  a yield, read where it lies, with `asked_yield`, which empties the mail
+  in place; the tokens a call needs, out of a request it leaves in the
+  mail (below); or the whole request, with `take_request`, where it
+  performs it by value. Then `driver.answer` writes the reply over it and
+  fills the answer with the access to the mail. The driver wakes the
+  step again with the half of the answer's `Stake` and the ticket of `wake`
+  that `answer` gives. The step takes the access out of the answer and
+  reads the reply in the mail, the reply to what the task asked.
 - A value held `tracked` has no tag, so the two tickets of ghost state say
   which content the answer has: the driver holds the ticket of `fill` until
   it fills it, and the step the ticket of `wake` from then on, and each one
   finds the content that the ticket it holds says.
 
-So a parked request keeps its tokens where the driver keeps the request, and
-the reply comes back with them through the task's own cell: no byte of a
-buffer is copied, and nothing of the step is typed by a request.
+So a parked request keeps its tokens in the task's own mail, where the reply
+comes back with them: no byte of a buffer is copied, and nothing of the step
+is typed by a request.
+
+**A request that waits in the mail.** A driver that cannot answer a request
+at once may leave it in the mail and call the system again later through
+the mail's address. A `match` on the address of the request's operation
+reads its tag, the call reads the plain fields in their cells, and it takes
+out only the tokens it needs, which it gives back (sections 2.6, 2.10).
+After a call that would block, the request in the mail is the request
+asked, but a read: the call gives the buffer back at what it left in it, so
+the read is written back over its operation with the buffer's access at
+that content, `before` and `full` with it. `Laid(asked, now)` of
+`driver.lus` says that the operation `now` in the mail is the operation
+`asked` so: the same, or a read with the same descriptor, buffer and size
+whose buffer is at another content. The reply is to the request asked,
+built from the tokens of the one in the mail, and is written over the mail
+when it comes.
 
 An async body gives its child a cell of its frame, an `alloca` whose scope
 holds the join (above), or a cell from a `Heap` it opens from its `Host`, as
@@ -11041,7 +11291,9 @@ copy. A receive moves the message out whole, so `try_recv` asks
 **`inline`.** `inline` of `inline.lus` performs every request at once, on
 the thread that asks, with the blocking call of `system.lus` and the
 thread's `Blocking`: `perform` and the stepping loop `drive` are in
-`driver.lus`, and `inline`'s `block_on` is `drive_root` at `.Here`. A read
+`driver.lus`, and `inline`'s `block_on` is `drive_root` at `.Here`. At each
+`.Wait`, `drive` takes the request out of the task's mail, performs it, and
+writes the reply over it there (`perform_in`). A read
 waits with `wait_until` up to its deadline before it runs; a write and an
 accept run first and wait so only where they fail with `.WouldBlock`, then
 run again. Reaching the deadline ends the request `.TimedOut`. Its `Loop` is `Idle`, a `* type` of one
@@ -11091,19 +11343,27 @@ word there. A member that ran on a thread of its own is joined with
 spawned while it runs on one thread, over epoll or kqueue, chosen by `match
 target`, edge-triggered, through `poller.lus`. Its `Loop` holds the
 poller's descriptor, the doorbell of the bells, and the tables of the
-loop, made once by `open`: the ring of seats to visit, the mark, deadline
-and spare entry of each seat, and its registrations, indexed by
-descriptor, 4096. Its seats, one for each live task, 256, are an array on
-the stack of `block_on`, written in order and never wiped: the cells below
+loop, made once by `open`: the seats, and its registrations, indexed by
+descriptor, 4096. The seats are five arrays of `tasks` cells (Seats,
+above), written in order from the first and never wiped: the cells below
 the count of seats used hold seats and the rest are empty, so a run sets up
-nothing it does not use and no request allocates. A seat holds what steps a
-task, its cell, its `run` and its header; what a task whose request waits
-keeps, the request with the answer it will read, is at the same index of a
-second such array. The loop's counts are in one cell, and its functions
-take that cell's address. A spawned task
-sits in a seat and is stepped through its cell and its `run`; the key of a
+nothing it does not use, and empties at its end only the cells it used. A
+seat holds what steps a task, its cell, its step and its header, and,
+while the task's request waits, the address of the task's mail, where the
+request lies, the access to the mail and the answer the task will read;
+four arrays of words hold the seat's link on the ring of seats to visit,
+its mark, its deadline and an entry of the stack of freed seats. The loop's
+counts are in one cell, and its functions take that cell's address. A
+yield is answered where it lies in the task's mail, its bound read there
+and the mail emptied in place (`asked_yield` of `driver.lus`); any other
+request is begun where it lies, and stays there while it waits: the loop
+calls the system again through the mail's address (A request that waits in
+the mail, above), and writes the reply over the request when it comes
+(`answer`). A spawned task sits in a seat and is stepped through its cell
+and its step; the key of a
 spawn is its seat, and `.Cancel` checks the header's address in the seat
-before it acts. The root is stepped through `step_machine`. When the root
+before it acts. The root is stepped through `step_machine`, with the mail
+of its `TaskCell`, whose requests and replies go the same way. When the root
 ends, the tasks still live are stepped to their ends before `block_on`
 returns: a member of a group the root did not join is collected from the
 group by a later root.
@@ -11130,8 +11390,9 @@ at a time, each that was queued when the pass began, then the root where it
 can run. At the end of a pass it waits on the poller, until the nearest
 deadline, only where no task is queued and the root cannot run; it looks at
 the poller without waiting where a request waits on it or on a deadline and
-61 tasks were stepped since its last look; and it makes no call otherwise. A `.Yield` is answered at once, and its task
-goes to the back of the ring, after every task queued before it. `.Spawn` puts
+61 tasks were stepped since its last look; and it makes no call otherwise.
+A `.Yield` is answered at once, and its task goes to the back of the ring,
+after every task queued before it. `.Spawn` puts
 the child in a free seat; a `.Join` of a task that has not ended parks the
 joiner, whose key it writes in the end word, keeping the stop bit. A
 `.JoinNext` waits until any task of the loop ends, not only a member of
@@ -11148,13 +11409,19 @@ while it runs on one thread over io_uring, Linux only, through
 library. Its `open` gives `.None` on macOS and on a kernel before 6.1. Its
 `Loop` holds the ring, the counts of its two queues and the right to its
 regions. Its seats, their tables and its deadlines are those of `evented`,
-with no registration. A read and a write are each an entry of the ring, and
+with no registration, and one more word of each seat, in a table of its
+own: its flight, what the kernel holds of the seat's request. A read and a write are each an entry of the ring, and
 a `.Ready` a poll of the descriptor; the key of an entry is who asks, `1`
 for the root and the seat and `2` for a spawned task. An accept and a
 connect make their call first, as on `evented`, and where it would block
 wait for readiness by a poll, then call again, so the connection is made by
-the call of `system.lus`. A request in the kernel keeps its tokens, the
-`Access` of its buffer included, and only its own completion answers it.
+the call of `system.lus`. A request in the kernel stays in the task's mail
+with its tokens, the `Access` of its buffer included, from the entry to its
+completion, and only that completion answers it: the loop reads the fields
+an entry needs and the result of a completion through the mail's address,
+as `evented` does (A request that waits in the mail, above). No call before
+the completion gives a buffer back, so a request on `ring` waits as it was
+asked.
 A stop or a deadline of it writes an entry that cancels it by its key; its
 completion then answers it, with `-ECANCELED` as `.Cancelled` or
 `.TimedOut`, a read as stopped with its buffer as the kernel left it, or
@@ -11343,7 +11610,13 @@ definition and every tracked function. After that:
   start after a tag. A difference is a fault of the compiler (LUS9003), and
   nothing is built: a proof would speak of another layout than the one that
   runs;
-- `match` is a jump on the tag. A `match` on a key compiles to the branch
+- `match` is a jump on the tag. A `match` on an address loads the tag from
+  the cell, the word at offset 0, or the one word of a type of that shape,
+  and jumps (section 2.6); its fields are not read. The address of the
+  field of a constructor in a cell, `p.f.ref` in the branch of that
+  constructor, is the address of the cell plus the offset where the records
+  of the constructors start and the offset of the field in the record of
+  its constructor (section 2.10). A `match` on a key compiles to the branch
   taken, since the key is closed in the instance. A `match` that rule 5 of
   1.3 allows on a value that is not in the program compiles to its branch,
   and one with no branch is unreachable code;
@@ -11370,6 +11643,18 @@ definition and every tracked function. After that:
   2.10). A field step is
   a constant offset, and `index` and `slice` are an addition. A step through
   a `Ref` that is held in memory is a load of that word first;
+- a value of a type of several constructors is its tag and the leaves of
+  its constructor. A write of one stores those and no other byte: the rest
+  of its size is padding, as the bytes of a member of a C union that was not
+  the one assigned are. A read of one from a cell reads the tag, then the
+  leaves of the constructor it names, or every leaf that any constructor
+  keeps, where those of another constructor are bytes that hold nothing. In
+  registers such a value has a slot for each leaf that some constructor
+  keeps, and a slot that its constructor leaves alone holds nothing, LLVM's
+  `poison`, which a store writes as nothing. So a parameter, an argument or
+  a result is not said `noundef` at such a slot; it is at the tag and at a
+  slot that every constructor uses. A type of one word is the address or
+  zero, and is defined whole;
 - a local is a register, or a slot of the frame from its binding when it is
   a local with an address (section 2.10): `x.ref` is the address of the
   slot. The slot is dead after the `}` of its local. Its address is still a
@@ -12154,7 +12439,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1012 | a label is never mentioned | The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
 | LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
 | LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
-| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). |
+| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). A tuple whose fields give no type: "`one` and `two` hold the same value, which the type of `access` names", or "`bytes` holds an expression that a later field's type names", with the tuple type the fields would make, to declare (section 2.13). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. When no constructor of the type fits there at all, that the `match` takes no branch. |
 | LUS2004 | retired | Was "ambiguous constructor". A constructor is `.name` in the type the place expects, or `Type.name` (section 2.3). |
 | LUS2005 | retired | Was "cannot decide whether a constructor fits". An index equation that no rule decides is a hypothesis of the branch (section 2.6). |
@@ -12163,9 +12448,9 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2008 | wrong number of arguments | The explicit parameters, by name, and how many arguments came. The same for the parameters of a lambda, the fields of a tuple value, the arguments of a `type` with parameters, and the fields a pattern takes by position. |
 | LUS2009 | no binder of that name | The name, and the binders of what is called: "`name` is not a binder of `f`". In a pattern, the fields of the constructor or of the tuple: "`name` is not a field of `.Some`". A name that the binders of a lambda or the entries of a pattern give twice is the same error. |
 | LUS2010 | a value that is not a function is called | Its type. |
-| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `pub` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.deref` before a field or an index is "write `p.x`: the step goes through the address", and `.deref` on what is no `Ref` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. |
+| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `pub` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.deref` before a field or an index is "write `p.x`: the step goes through the address", and `.deref` on what is no `Ref` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). |
 | LUS2012 | a block has no value, and one is expected here | The block, the `;` or the binding it ends with, and the type that is expected. The fix is to drop the `;` of the last expression, or to add an expression. Where a tuple type of class `tracked` is expected a block with no value is accepted: no field of it is named, and its fields are found (section 2.7). |
-| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern`, or what it is when it is not a declared type: a function type, `Type`. |
+| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
 | LUS2016 | an operator cannot be used here | The reason: an erased position with no statement of its own to put the operator in front of, such as a type or an erased argument. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
@@ -12196,7 +12481,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2041 | a mention of `main` | Where `main` is named: a call of it, `self` inside it, or its name as a value or in a type. Nothing names `main` but its definition (section 4.2). |
 | LUS2042 | a `match` on an `Exited` | The scrutinee: "an `Exited` is never taken apart: give it back, in the result of the function, up to `main`" (section 4.2). |
 | LUS2043 | an `await` where no async body stops | One text for each cause, with the line of the `await`, then why and the fix as code: outside an async function, "`await` outside an async function: `name` is not `async`", fix "write `name = async function (...) -> T { ... }`, or await in an async function that calls it"; inside an expression, "the task stops here, and what is evaluated before it would be kept with no name", fix "bind it first: `x = e.await;` in front of the statement, and read `x` where the `await` stood"; in a lambda or a local function, "a lambda is a code address with no state of its own, so it cannot stop", fix "await before the lambda and pass the value in"; in the start value of a loop's state, "the loop has not begun, so no turn of it can stop", fix "bind it before the loop: `first = e.await; loop (x: T = first) { ... }`"; an async function that awaits itself, "`ping` awaits itself, through `pong`: its frame would hold a slot for its own frame, which has no size", fix "write the recursion as a loop over an explicit stack of the work left" (section 2.5). A part of the function not checked because another part failed is not listed, and a failed build of the parts is reported once. |
-| LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes" (section 2.5). |
+| LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes"; code after a loop that awaits that names what the loop binds, "the code after the loop at line 6 names `count`, which the loop binds", fix "give the `count` of the loop another name"; a request that names a fact a pattern left out, "this request names the `proof` that `.Yes` leaves out at line 18, which has no name", fix "name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out" (section 2.5). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lex` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
@@ -12254,7 +12539,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6014 | a declared C function is used as a function value | The mention and the `extern`: "call it, or wrap the call in a function of the program" (section 5). |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all, a `type` read again at the same parameters not counted. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit that stopped it: 10,000,000 steps, 2,000 calls nested that are not in tail position, 2^24 cells and elements in the checker's memory, or a depth of 10,000. |

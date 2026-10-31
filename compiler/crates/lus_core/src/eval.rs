@@ -1347,6 +1347,7 @@ fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, C
             eval_at(cx, env, access, depth)?,
         ),
         Form::Field(at, field, name) => FormValue::Field(eval_at(cx, env, at, depth)?, field, name),
+        Form::Arm(at, ctor, field) => FormValue::Arm(eval_at(cx, env, at, depth)?, ctor, field),
         // Read by `eval_at`, which gives the address itself.
         Form::View(..) => return Err(CoreError::Malformed),
         Form::Cut(access) => FormValue::Cut(eval_at(cx, env, access, depth)?),

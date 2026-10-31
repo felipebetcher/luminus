@@ -1,0 +1,43 @@
+// A proof the checker finds for a request reads the facts in scope (lang.md
+// 2.5). The `within` of the write is left out in both functions, and found
+// from `count < 33`. In `unnamed` the pattern leaves that proof out, so it
+// has no name, and the state, which keeps what a request names by its name,
+// cannot keep it. In `named` the pattern names it, and the function checks.
+
+(Event, Host) = std.effects;
+(Ref, Access) = std.memory;
+(Request) = std.driver;
+(Descriptor, Open) = std.system;
+driver = std.driver;
+
+unnamed = async function (file: Descriptor, room: Ref(Array(u8, 32)), content: 0 Array(u8, 32), full: Filled(content), open: Open(file, .NonBlocking), access: Access(room, content))
+    -> (n: u64, after: 0 Array(u8, 32), open: Open(file, .NonBlocking), access: Access(room, after)) {
+    asked: Request = .Request(op = .Read(file, buffer = room, size = 32, waits = .NonBlocking, open = open, free = .Unit, n = 32, before = content, access = access, whole = .Refl, full = full), bound = driver.no_bound);
+    reply = asked.await;
+    .Read(result = came, open = read_open, after = now, access = read_access, still = still) = reply else {
+        .ReadStopped(open = back, after = left_at, access = given) { (n = 0, after = left_at, open = back, access = given) }
+    };
+    .Ok(value = .Came(count)) = came else { .Error { (n = 0, after = now, open = read_open, access = read_access) } };
+    .Yes = count < 33 else { .No { (n = 0, after = now, open = read_open, access = read_access) } };
+    wanted: Request = .Request(op = .Write(file, buffer = room, count, waits = .NonBlocking, open = read_open, free = .Unit, n = 32, cells = now, access = read_access, full = still), bound = driver.no_bound);
+    answer = wanted.await;   //~ ERROR LUS2044
+    .Write(open = wrote_open, access = wrote_access) = answer;
+    (n = 1, after = now, open = wrote_open, access = wrote_access)
+};
+
+
+named = async function (file: Descriptor, room: Ref(Array(u8, 32)), content: 0 Array(u8, 32), full: Filled(content), open: Open(file, .NonBlocking), access: Access(room, content))
+    -> (n: u64, after: 0 Array(u8, 32), open: Open(file, .NonBlocking), access: Access(room, after)) {
+    asked: Request = .Request(op = .Read(file, buffer = room, size = 32, waits = .NonBlocking, open = open, free = .Unit, n = 32, before = content, access = access, whole = .Refl, full = full), bound = driver.no_bound);
+    reply = asked.await;
+    .Read(result = came, open = read_open, after = now, access = read_access, still = still) = reply else {
+        .ReadStopped(open = back, after = left_at, access = given) { (n = 0, after = left_at, open = back, access = given) }
+    };
+    .Ok(value = .Came(count)) = came else { .Error { (n = 0, after = now, open = read_open, access = read_access) } };
+    .Yes(proof = below) = count < 33 else { .No { (n = 0, after = now, open = read_open, access = read_access) } };
+    wanted: Request = .Request(op = .Write(file, buffer = room, count, waits = .NonBlocking, open = read_open, free = .Unit, n = 32, cells = now, access = read_access, full = still), bound = driver.no_bound);
+    answer = wanted.await;
+    .Write(open = wrote_open, access = wrote_access) = answer;
+    (n = 1, after = now, open = wrote_open, access = wrote_access)
+};
+

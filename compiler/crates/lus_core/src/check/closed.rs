@@ -391,9 +391,11 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
                 Some(crate::term::Form::ConstantRef(_) | crate::term::Form::ValueRef(..)) => {
                     return true;
                 }
-                Some(crate::term::Form::Field(base, ..) | crate::term::Form::View(base, _)) => {
-                    at = base
-                }
+                Some(
+                    crate::term::Form::Field(base, ..)
+                    | crate::term::Form::Arm(base, ..)
+                    | crate::term::Form::View(base, _),
+                ) => at = base,
                 _ => return false,
             },
             Some(Term::App(head, args)) => {
@@ -459,7 +461,7 @@ pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool,
             }
             Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
                 FormValue::ConstantRef(_) | FormValue::ValueRef(..) => return Ok(true),
-                FormValue::Field(base, ..) => base.clone(),
+                FormValue::Field(base, ..) | FormValue::Arm(base, ..) => base.clone(),
                 _ => return Ok(false),
             },
             Value::Rigid(Head::Global(id), spine)

@@ -1,15 +1,15 @@
 // A spawned task stepped by hand, as a driver that returns to its loop
 // between two steps does. The first wake takes the task's tokens out with
 // the `In` that the whole Seen of the header's link word gives. Each step
-// hands up its request by value with an answer at that request; the
-// request is performed, its reply written into the task's mailbox with
-// `answer`, and the task woken again, until it ends and its end is handed
-// to `finish` (lang.md 4.11).
+// writes its request into the task's mail and hands up the access to it,
+// with an answer at that request; the request is taken out and performed,
+// its reply written over it with `answer`, and the task woken again, until
+// it ends and its end is handed to `finish` (lang.md 4.11).
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Heap) = std.memory;
 (ThreadId, Mask) = std.invariant;
-(Machine, Request, Step, Wake, Frame, NoSlots, AfterOf, TaskCell, Future) = std.driver;
+(Machine, Request, Reply, Mail, Step, Wake, Frame, NoSlots, AfterOf, TaskCell, Future) = std.driver;
 (fork_host, join_host, set_aside, take_back) = std.effects;
 atomic = std.atomic;
 (inline) = std.inline;
@@ -53,9 +53,10 @@ naps_step = function (
     args: 0 Times,
     at: Ref(Frame(Nap, NoSlots)),
     out: Ref(u64),
+    mail: Ref(Mail),
     state: 0 Nap,
     own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: Access(at.slots.ref, .Uninit)),
-    got: Wake(naps_awaiting(args, state)),
+    got: Wake(mail, naps_awaiting(args, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -63,7 +64,7 @@ naps_step = function (
 ) -> Result(
     (
         host: Host(append(_, done)),
-        next: Step,
+        next: Step(mail),
         after: 0 Nap,
         own: AfterOf(naps_state, naps_output, naps_awaiting, naps_slots, naps_access, args, at, out, next, after),
         root: Mask(thread, .Top),
@@ -75,26 +76,30 @@ naps_step = function (
     match phase {
         .Fresh(first, second) {
             .Refl = read;
-            .Start = got else { .Replied(same = same) { match same { } } };
+            .Start(empty = empty) = got else { .Replied(same = same) { match same { } } };
             mut at.state = .Once(asked = first, second);
-            .Ok(value = (next = .Wait(want = .Request(op = .Sleep, bound = .Bound(until = first, shielded = .No))), after = .Once(asked = first, second)))
+            (access = asking) = memory.write(at = mail, value = .Asked(want = .Request(op = .Sleep, bound = .Bound(until = first, shielded = .No))), access = empty);
+            .Ok(value = (next = .Wait(access = asking), after = .Once(asked = first, second)))
         }
         .Once(asked, second) {
             .Refl = read;
-            .Replied(reply = answer, same = told) = got else { .Start(none = none) { match none { } } };
+            .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
             .Refl = told;
+            (got = answer) = memory.move_out(at = mail.reply.ref);
             .Sleep(result = slept) = answer;
             match slept {
                 .Ok { puts(text = "slept once"); }
                 .Error { puts(text = "the first sleep failed"); }
             };
             mut at.state = .Twice(asked = second);
-            .Ok(value = (next = .Wait(want = .Request(op = .Sleep, bound = .Bound(until = second, shielded = .No))), after = .Twice(asked = second)))
+            (access = asking) = memory.write(at = mail, value = .Asked(want = .Request(op = .Sleep, bound = .Bound(until = second, shielded = .No))));
+            .Ok(value = (next = .Wait(access = asking), after = .Twice(asked = second)))
         }
         .Twice(asked) {
             .Refl = read;
-            .Replied(reply = answer, same = told) = got else { .Start(none = none) { match none { } } };
+            .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
             .Refl = told;
+            (got = answer) = memory.move_out(at = mail.reply.ref);
             .Sleep(result = slept) = answer;
             match slept {
                 .Ok { puts(text = "slept twice"); }
@@ -138,11 +143,13 @@ by_hand = function (
     .Ok(value = (stepped = one)) = step(at = word, woken = .First(saw = saw, stake = whole), same = .Refl, thread = thread) else {
         .Error(reason) { .Error(reason) }
     };
-    .Asked(want, box, s = s, wake = wake, fill = fill, answer = a1, half = h1, ticket = t1, empty = e1, m = m, parked = p1, stake = k1) = one else {
+    .Asked(box, want = want, access = asked, s = s, wake = wake, fill = fill, answer = a1, half = h1, ticket = t1, m = m, parked = p1, stake = k1) = one else {
         .Ended { .Error(reason = exit(status = 1)) }
     };
+    (request, same = was, empty = e1) = driver.take_request(box, want = want, access = asked);
+    .Refl = was;
     .Ok(value = (reply = r1, aside = back1, stopper = still1, host = performed)) =
-        driver.perform(want, spawning = .Here, stop = .None, thread = thread, aside = mine, stopper = .Unstopped, host = driving) else {
+        driver.perform(want = request, spawning = .Here, stop = .None, thread = thread, aside = mine, stopper = .Unstopped, host = driving) else {
         .Error(reason) { .Error(reason) }
     };
     .Unstopped = still1;
@@ -151,11 +158,13 @@ by_hand = function (
     .Ok(value = (stepped = two)) = step(at = word, woken = .Again(s = s, wake = wake, half = g1, ticket = w1, m = m, parked = p1, stake = k1), same = .Refl, thread = thread) else {
         .Error(reason) { .Error(reason) }
     };
-    .Asked(want = want2, box = box2, s = s2, wake = wake2, fill = fill2, answer = a2, half = h2, ticket = t2, empty = e2, m = m2, parked = p2, stake = k2) = two else {
+    .Asked(box = box2, want = want2, access = asked2, s = s2, wake = wake2, fill = fill2, answer = a2, half = h2, ticket = t2, m = m2, parked = p2, stake = k2) = two else {
         .Ended { .Error(reason = exit(status = 1)) }
     };
+    (request = request2, same = was2, empty = e2) = driver.take_request(box = box2, want = want2, access = asked2);
+    .Refl = was2;
     .Ok(value = (reply = r2, aside = back2, stopper = still2, host = performed2)) =
-        driver.perform(want = want2, spawning = .Here, stop = .None, thread = thread, aside = back1, stopper = .Unstopped, host = performed) else {
+        driver.perform(want = request2, spawning = .Here, stop = .None, thread = thread, aside = back1, stopper = .Unstopped, host = performed) else {
         .Error(reason) { .Error(reason) }
     };
     .Unstopped = still2;

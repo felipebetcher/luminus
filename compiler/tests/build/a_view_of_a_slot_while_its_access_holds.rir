@@ -1,17 +1,24 @@
 variant niche Option_ptr { None; Some(ptr); }
+variant Interest { Readable; Writable; }
 variant Error_i32 { NotPermitted; NotFound; Interrupted; InputOutput; BadDescriptor; WouldBlock; OutOfMemory; PermissionDenied; AlreadyExists; NotADirectory; IsADirectory; InvalidArgument; TooManyFilesInSystem; TooManyOpenFiles; NoSpaceLeft; ReadOnlyFileSystem; BrokenPipe; NameTooLong; SymbolicLinkLoop; InProgress; AddressInUse; AddressNotAvailable; NetworkUnreachable; ConnectionAborted; ConnectionReset; NotConnected; TimedOut; ConnectionRefused; HostUnreachable; Other(i32); }
 variant Stopped_Error_i32 { Failed(Error_i32); Cancelled; TimedOut; }
 variant Result_i64_Error_i32 { Ok(i64); Error(Error_i32); }
 variant Result_i64_Stopped_Error_i32 { Ok(i64); Error(Stopped_Error_i32); }
 variant Result_i32_i32_i16_Stopped_Error_i32 { Ok(Accepted); Error(Stopped_Error_i32); }
 variant Result_Stopped_Error_i32 { Ok; Error(Stopped_Error_i32); }
-variant Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32 { Read(Result_i64_Error_i32); ReadStopped(Stopped_Error_i32); Write(Result_i64_Stopped_Error_i32); Accept(Result_i32_i32_i16_Stopped_Error_i32); Connect(Result_Stopped_Error_i32); Ready(Result_Stopped_Error_i32); Notify(Result_Stopped_Error_i32); Sleep(Result_Stopped_Error_i32); Yield(Result_Stopped_Error_i32); Spawn(i64); Join(i64, Result_Stopped_Error_i32); Cancel(i64); JoinNext(Result_Stopped_Error_i32); CancelAll; }
+variant Space { Free; Full; }
+variant Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr { Read(i32, ptr, i64); Write(i32, ptr, i64); Accept(i32); Connect(i32, Endpoint); Ready(i32, Interest); Notify(ptr); Sleep; Yield; Spawn(ptr, code, code, ptr); Join(ptr, i64); Cancel(ptr, i64); JoinNext(ptr); CancelAll(ptr); Room; }
+variant Shielded { Yes; No; }
+variant Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Space { Read(Result_i64_Error_i32); ReadStopped(Stopped_Error_i32); Write(Result_i64_Stopped_Error_i32); Accept(Result_i32_i32_i16_Stopped_Error_i32); Connect(Result_Stopped_Error_i32); Ready(Result_Stopped_Error_i32); Notify(Result_Stopped_Error_i32); Sleep(Result_Stopped_Error_i32); Yield(Result_Stopped_Error_i32); Spawn(i64); Join(i64, Result_Stopped_Error_i32); Cancel(i64); JoinNext(Result_Stopped_Error_i32); CancelAll; Room(Space); }
+variant Mail_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Space { Asked(Request); Replied(Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Space); }
 variant ptr_test { equal; differ; }
 variant Dec { Yes; No; }
 layout Endpoint = struct { i32, i16 }
 layout Accepted = struct { i32, Endpoint }
+layout Bound = struct { i64, Shielded }
+layout Request = struct { Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, Bound }
 layout Header = struct { i64, i64, i64 }
-layout TaskCell = struct { Header, Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32, i64, i64 }
+layout TaskCell = struct { Header, Mail_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Space, i64, i64 }
 layout tuple = struct { TaskCell }
 layout Parent = struct { i64, tuple }
 symbol malloc(i64) -> ptr
@@ -48,98 +55,107 @@ b5(v7: ptr):
     v12 = const 0
     v13 = const 0
     v14 = make Result_Stopped_Error_i32.Ok()
-    v15 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Yield(v14)
-    v16 = const 0
-    v17 = const 7
-    v18 = fieldaddr v7, Parent, 1
-    v19 = fieldaddr v18, tuple, 0
-    v20 = fieldaddr v19, TaskCell, 0
-    v21 = fieldaddr v20, Header, 0
-    store v21, v11
-    v22 = fieldaddr v18, tuple, 0
-    v23 = fieldaddr v22, TaskCell, 0
-    v24 = fieldaddr v23, Header, 1
-    store v24, v12
-    v25 = fieldaddr v18, tuple, 0
-    v26 = fieldaddr v25, TaskCell, 0
-    v27 = fieldaddr v26, Header, 2
-    store v27, v13
-    v28 = fieldaddr v18, tuple, 0
-    v29 = fieldaddr v28, TaskCell, 1
-    store v29, v15
-    v30 = fieldaddr v18, tuple, 0
-    v31 = fieldaddr v30, TaskCell, 2
-    store v31, v16
-    v32 = fieldaddr v18, tuple, 0
-    v33 = fieldaddr v32, TaskCell, 3
-    store v33, v17
-    v34 = fieldaddr v7, Parent, 1
-    v35 = call main_dstate__of(v34)
-    v36 = const 7
-    v37 = compare eq i64 v35, v36 : Dec
-    switch v37 { Yes => b6, No => b7 }
+    v15 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Space.Yield(v14)
+    v16 = make Mail_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Space.Replied(v15)
+    v17 = const 0
+    v18 = const 7
+    v19 = fieldaddr v7, Parent, 1
+    v20 = fieldaddr v19, tuple, 0
+    v21 = fieldaddr v20, TaskCell, 0
+    v22 = fieldaddr v21, Header, 0
+    store v22, v11
+    v23 = fieldaddr v19, tuple, 0
+    v24 = fieldaddr v23, TaskCell, 0
+    v25 = fieldaddr v24, Header, 1
+    store v25, v12
+    v26 = fieldaddr v19, tuple, 0
+    v27 = fieldaddr v26, TaskCell, 0
+    v28 = fieldaddr v27, Header, 2
+    store v28, v13
+    v29 = fieldaddr v19, tuple, 0
+    v30 = fieldaddr v29, TaskCell, 1
+    store v30, v16
+    v31 = fieldaddr v19, tuple, 0
+    v32 = fieldaddr v31, TaskCell, 2
+    store v32, v17
+    v33 = fieldaddr v19, tuple, 0
+    v34 = fieldaddr v33, TaskCell, 3
+    store v34, v18
+    v35 = fieldaddr v7, Parent, 1
+    v36 = call main_dstate__of(v35)
+    v37 = const 7
+    v38 = compare eq i64 v36, v37 : Dec
+    switch v38 { Yes => b6, No => b7 }
 b6():
-    v38 = string s0
-    v39 = callsymbol puts(v38)
+    v39 = string s0
+    v40 = callsymbol puts(v39)
     jump b8()
 b7():
-    v40 = string s1
-    v41 = callsymbol puts(v40)
+    v41 = string s1
+    v42 = callsymbol puts(v41)
     jump b8()
 b8():
-    v42 = fieldaddr v7, Parent, 1
-    v43 = fieldaddr v42, TaskCell, 0
-    v44 = fieldaddr v43, Header, 0
-    v45 = load v44 : i64
-    v46 = fieldaddr v43, Header, 1
-    v47 = load v46 : i64
-    v48 = fieldaddr v43, Header, 2
-    v49 = load v48 : i64
-    v50 = fieldaddr v7, Parent, 1
-    v51 = fieldaddr v50, TaskCell, 1
-    v52 = load v51 : Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32
-    switch v52 { Read => b11, ReadStopped => b12, Write => b13, Accept => b14, Connect => b15, Ready => b16, Notify => b17, Sleep => b18, Yield => b9, Spawn => b19, Join => b20, Cancel => b21, JoinNext => b22, CancelAll => b23 }
-b9(v53: Result_Stopped_Error_i32):
-    v67 = fieldaddr v7, Parent, 1
-    v68 = fieldaddr v67, TaskCell, 2
-    v69 = load v68 : i64
-    v70 = fieldaddr v7, Parent, 1
-    v71 = fieldaddr v70, TaskCell, 3
-    v72 = load v71 : i64
-    v73 = fieldaddr v7, Parent, 1
-    v74 = fieldaddr v73, TaskCell, 3
+    v43 = fieldaddr v7, Parent, 1
+    v44 = fieldaddr v43, TaskCell, 0
+    v45 = fieldaddr v44, Header, 0
+    v46 = load v45 : i64
+    v47 = fieldaddr v44, Header, 1
+    v48 = load v47 : i64
+    v49 = fieldaddr v44, Header, 2
+    v50 = load v49 : i64
+    v51 = fieldaddr v7, Parent, 1
+    v52 = fieldaddr v51, TaskCell, 1
+    v53 = load v52 : Mail_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Space
+    switch v53 { Asked => b9, Replied => b10 }
+b9(v54: Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr, v55: i64, v56: Shielded):
+    v58 = const 1
+    callsymbol exit(v58)
+    unreachable
+b10(v57: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32_Space):
+    switch v57 { Read => b13, ReadStopped => b14, Write => b15, Accept => b16, Connect => b17, Ready => b18, Notify => b19, Sleep => b20, Yield => b11, Spawn => b21, Join => b22, Cancel => b23, JoinNext => b24, CancelAll => b25, Room => b26 }
+b11(v59: Result_Stopped_Error_i32):
+    v74 = fieldaddr v7, Parent, 1
+    v75 = fieldaddr v74, TaskCell, 2
+    v76 = load v75 : i64
+    v77 = fieldaddr v7, Parent, 1
+    v78 = fieldaddr v77, TaskCell, 3
+    v79 = load v78 : i64
+    v80 = fieldaddr v7, Parent, 1
+    v81 = fieldaddr v80, TaskCell, 3
     callsymbol free(v7)
     return
-b10():
-    v75 = const 1
-    callsymbol exit(v75)
+b12():
+    v82 = const 1
+    callsymbol exit(v82)
     unreachable
-b11(v54: Result_i64_Error_i32):
-    jump b10()
-b12(v55: Stopped_Error_i32):
-    jump b10()
-b13(v56: Result_i64_Stopped_Error_i32):
-    jump b10()
-b14(v57: Result_i32_i32_i16_Stopped_Error_i32):
-    jump b10()
-b15(v58: Result_Stopped_Error_i32):
-    jump b10()
-b16(v59: Result_Stopped_Error_i32):
-    jump b10()
-b17(v60: Result_Stopped_Error_i32):
-    jump b10()
-b18(v61: Result_Stopped_Error_i32):
-    jump b10()
-b19(v62: i64):
-    jump b10()
-b20(v63: i64, v64: Result_Stopped_Error_i32):
-    jump b10()
-b21(v65: i64):
-    jump b10()
-b22(v66: Result_Stopped_Error_i32):
-    jump b10()
-b23():
-    jump b10()
+b13(v60: Result_i64_Error_i32):
+    jump b12()
+b14(v61: Stopped_Error_i32):
+    jump b12()
+b15(v62: Result_i64_Stopped_Error_i32):
+    jump b12()
+b16(v63: Result_i32_i32_i16_Stopped_Error_i32):
+    jump b12()
+b17(v64: Result_Stopped_Error_i32):
+    jump b12()
+b18(v65: Result_Stopped_Error_i32):
+    jump b12()
+b19(v66: Result_Stopped_Error_i32):
+    jump b12()
+b20(v67: Result_Stopped_Error_i32):
+    jump b12()
+b21(v68: i64):
+    jump b12()
+b22(v69: i64, v70: Result_Stopped_Error_i32):
+    jump b12()
+b23(v71: i64):
+    jump b12()
+b24(v72: Result_Stopped_Error_i32):
+    jump b12()
+b25():
+    jump b12()
+b26(v73: Space):
+    jump b12()
 }
 
 function main_dstate__of(v0: ptr noalias readonly nonnull) -> (i64) total {

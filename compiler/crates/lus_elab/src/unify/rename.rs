@@ -400,6 +400,7 @@ impl Rename {
             FormValue::Frame(_) => Form::Frame(TermId::new(0)),
             FormValue::End(..) => Form::End(TermId::new(0), TermId::new(0)),
             FormValue::Field(_, field, name) => Form::Field(TermId::new(0), *field, *name),
+            FormValue::Arm(_, ctor, field) => Form::Arm(TermId::new(0), *ctor, *field),
             FormValue::Cut(_) => Form::Cut(TermId::new(0)),
             FormValue::ValueRef(..) => Form::ValueRef(TermId::new(0), TermId::new(0)),
             FormValue::ValueFrozen(..) => Form::ValueFrozen(TermId::new(0), TermId::new(0)),
@@ -691,6 +692,17 @@ impl Rename {
             }
             None => None,
         };
+        let place = match data.place {
+            Some(place) => {
+                let at = eval_at(cx, made_in, place.at, rec)?;
+                let access = eval_at(cx, made_in, place.access, rec)?;
+                Some(lus_core::term::InPlace {
+                    at: self.value(cx, depth, &at, next)?,
+                    access: self.value(cx, depth, &access, next)?,
+                })
+            }
+            None => None,
+        };
         let made = cx.store_mut().add_match(MatchData {
             scrutinee,
             type_con: data.type_con,
@@ -698,6 +710,7 @@ impl Rename {
             motive,
             branches: range,
             default,
+            place,
         });
         Ok(add(cx, Term::Match(made)))
     }

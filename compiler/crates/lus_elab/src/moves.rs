@@ -935,8 +935,26 @@ fn address_text(ctx: &mut Ctx, at: &Value) -> String {
 /// The one constructor of the record a cell of this type holds, and whether
 /// it is visible here. A tuple is always open, and a value with parameters
 /// of its type left out is the record its value is (`lang.md` 2.3 and
-/// 2.10). `None` for a cell that holds no record.
-fn record_ctor(ctx: &mut Ctx, cell: &Value) -> Elab<Option<Option<(CtorId, bool)>>> {
+/// 2.10). A variant is the record of the constructor its content states.
+/// `None` for a cell that holds no record.
+fn record_ctor(
+    ctx: &mut Ctx,
+    cell: &Value,
+    content: Option<&Value>,
+) -> Elab<Option<Option<(CtorId, bool)>>> {
+    if let Some(content) = content
+        && lus_core::check::tokens::variant(ctx.cx(), cell, 0)?
+    {
+        let Some(Some(ctor)) = lus_core::check::tokens::stated_arm(ctx.cx(), cell, content, 0)?
+        else {
+            return Ok(None);
+        };
+        let Value::TypeCon(type_con, _) = ctx.force(cell)? else {
+            return Ok(None);
+        };
+        let visible = ctx.ctor_is_visible(type_con, ctor);
+        return Ok(Some(Some((ctor, visible))));
+    }
     let mut current = cell.clone();
     for _ in 0..crate::path::MAX_PATH {
         match ctx.force(&current)? {
@@ -1023,7 +1041,7 @@ pub fn field_outside(
     (place, field): (&str, lus_syntax::ast::Ident),
     otherwise: ElabError,
 ) -> ElabError {
-    let Ok(Some(Some((_, false)))) = record_ctor(ctx, cell) else {
+    let Ok(Some(Some((_, false)))) = record_ctor(ctx, cell, None) else {
         return otherwise;
     };
     let names = ctx.names();
@@ -1108,7 +1126,7 @@ fn cut(
     let Some(record) = at_record(ctx, &ty)? else {
         return Err(made.error());
     };
-    match record_ctor(ctx, &record.cell)? {
+    match record_ctor(ctx, &record.cell, record.content.as_ref())? {
         None => return Err(made.error()),
         Some(Some((_, false))) => {
             let asked = to.unwrap_or(&record.at);
@@ -1568,7 +1586,7 @@ fn mend(
         }
     };
     let place = address_text(ctx, &at);
-    let ctor = match record_ctor(ctx, &cell)? {
+    let ctor = match record_ctor(ctx, &cell, shell.as_ref().map(|(_, held)| held))? {
         None => return Err(made.error()),
         Some(Some((_, false))) => {
             return Err(not_visible(ctx, made, (taken, &cell), &at, "whole"));
@@ -2096,6 +2114,7 @@ fn constructed(
             let waiting = ctx.requests_len();
             let given = apply_binders(ctx, &binders, entries, origin, (&what, None))?;
             crate::tokens::settle_statement(ctx, waiting)?;
+            kept_by_the_shell(ctx, &given, kept, origin)?;
             decided_now(ctx, &given, origin, place)?;
             let mut whole: Vec<Value> = args.to_vec();
             whole.extend(given.values.iter().cloned());
@@ -2164,6 +2183,55 @@ fn constructed(
         }
         _ => Err(ElabError::Core(CoreError::Malformed)),
     }
+}
+
+/// An erased field of the record a mend builds that nothing fixed is the
+/// one the shell keeps, where its type there is the type the field has
+/// now (`lang.md` 2.10): the shell keeps the erased fields, and a field of
+/// the program that changed leaves the others as they were.
+fn kept_by_the_shell(
+    ctx: &mut Ctx,
+    given: &crate::call::Given,
+    kept: Option<&Value>,
+    origin: Origin,
+) -> Elab<()> {
+    let Some(kept) = kept else {
+        return Ok(());
+    };
+    let Value::Ctor(_, held) = ctx.force(kept)? else {
+        return Ok(());
+    };
+    // The parameters of the type come first, then the fields.
+    let Some(first) = held.len().checked_sub(given.binders.len()) else {
+        return Ok(());
+    };
+    for (at, ((binder, value), ty)) in given
+        .binders
+        .iter()
+        .zip(&given.values)
+        .zip(&given.types)
+        .enumerate()
+    {
+        let term = ctx.quote(value)?;
+        if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_none() {
+            continue;
+        }
+        if binder.written != Written::Ghost
+            && !matches!(crate::roles::class_here(ctx, ty), Ok(Class4::Zero))
+        {
+            continue;
+        }
+        let Some(was) = held.get(first.saturating_add(at)).cloned() else {
+            continue;
+        };
+        let before = held.get(..first.saturating_add(at)).unwrap_or_default();
+        let env = lus_core::value::Env::empty().extend(before.iter().cloned());
+        let was_ty = ctx.eval_in(&env, binder.ty)?;
+        if crate::call::converts_as_is(ctx, &was_ty, ty)? {
+            ctx.unify(origin, value, &was)?;
+        }
+    }
+    Ok(())
 }
 
 /// Decides each proof a mend leaves to the checker where the mend stands
@@ -4952,9 +5020,10 @@ fn spelling(
     Ok(None)
 }
 
-/// `cong` of the prelude over `function (x) { update(x, index, value) }`:
-/// from a proof of `Eq(from, to)`, one of `Eq(update(from, index, value),
-/// update(to, index, value))`.
+/// `updated_alike` of the prelude: from a proof of `Eq(from, to)`, one of
+/// `Eq(update(from, index, value), update(to, index, value))`. A lemma and
+/// no `cong`: a function over the list would capture `value`, which may
+/// hold facts of one thread (`lang.md` 2.5).
 fn under_update(
     ctx: &mut Ctx,
     origin: Origin,
@@ -4963,95 +5032,52 @@ fn under_update(
     (index, value): (&Value, &Value),
     proof: TermId,
 ) -> Elab<TermId> {
-    let builtins = *ctx.cx().signature().builtins();
-    let (Some(update), Some(cong)) = (
-        builtins.global(Known::PreludeUpdate),
-        builtins.global(Known::PreludeCong),
-    ) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let (_, cells_ty) = cells_types(ctx, elem)?;
-    let list_term = ctx.quote(&cells_ty)?;
-    let here = ctx.locals_len();
-    let name = ctx.no_name();
-    let level = ctx.push_bound(
-        None,
-        name,
-        cells_ty.clone(),
-        Some(lus_core::ids::Mark::Erased),
-    );
-    let at = applied(
-        ctx,
-        update,
-        vec![
-            elem.clone(),
-            Value::var(level),
-            index.clone(),
-            value.clone(),
-        ],
-    );
-    let body = at.and_then(|at| ctx.quote(&at));
-    ctx.truncate_locals(here);
-    let body = body?;
-    let telescope = ctx
-        .cx_mut()
-        .store_mut()
-        .add_telescope(&[lus_core::term::Binder::new(
-            name,
-            list_term,
-            Written::None,
-            false,
-        )]);
-    let family = ctx.add(Term::Lam(telescope, body), origin);
-    let from = ctx.quote(from)?;
-    let to = ctx.quote(to)?;
-    crate::bundled::cong_call(
-        ctx,
-        cong,
-        [list_term, list_term, family, from, to, proof],
-        origin,
-    )
+    let lemma = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeUpdatedAlike)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let mut terms = Vec::with_capacity(6);
+    for value in [elem, from, to, index, value] {
+        terms.push(ctx.quote(value)?);
+    }
+    terms.push(proof);
+    Ok(lemma_call(ctx, lemma, &terms, origin))
 }
 
-/// `cong` of the prelude over the cell of a list of pieces: from a proof of
-/// `Eq(from, to)` between two contents, one of `Eq(pieces(from),
-/// pieces(to))`.
+/// A call of a lemma of the prelude, with every argument.
+fn lemma_call(ctx: &mut Ctx, lemma: GlobalId, args: &[TermId], origin: Origin) -> TermId {
+    let head = ctx.add(Term::Global(lemma), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(args);
+    ctx.add(Term::App(head, range), origin)
+}
+
+/// `mend_same` of the prelude: from a proof of `Eq(from, to)` between two
+/// contents, one of `Eq(append(front, .Cons(from, tail)), append(front,
+/// .Cons(to, tail)))`, the pieces around a cell. A lemma and no `cong`: a
+/// function over the cell would capture the list, whose contents may hold
+/// facts of one thread (`lang.md` 2.5).
 fn over_cell(
     ctx: &mut Ctx,
     origin: Origin,
-    (held, cells_ty): (&Value, &Value),
+    elem: &Value,
+    (front, tail): (&Value, &Value),
     (from, to): (&Value, &Value),
-    pieces: &dyn Fn(&mut Ctx, &Value) -> Elab<Value>,
     proof: TermId,
 ) -> Elab<TermId> {
-    let cong = ctx.cx().signature().builtins().global(Known::PreludeCong);
-    let cong = cong.ok_or(ElabError::Core(CoreError::BadId))?;
-    let held_term = ctx.quote(held)?;
-    let list_term = ctx.quote(cells_ty)?;
-    let here = ctx.locals_len();
-    let name = ctx.no_name();
-    let level = ctx.push_bound(None, name, held.clone(), Some(lus_core::ids::Mark::Erased));
-    let body = pieces(ctx, &Value::var(level)).and_then(|at| ctx.quote(&at));
-    ctx.truncate_locals(here);
-    let body = body?;
-    let telescope = ctx
-        .cx_mut()
-        .store_mut()
-        .add_telescope(&[lus_core::term::Binder::new(
-            name,
-            held_term,
-            Written::None,
-            false,
-        )]);
-    let family = ctx.add(Term::Lam(telescope, body), origin);
-    let from = ctx.quote(from)?;
-    let to = ctx.quote(to)?;
-    crate::bundled::cong_call(
-        ctx,
-        cong,
-        [held_term, list_term, family, from, to, proof],
-        origin,
-    )
+    let lemma = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeMendSame)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let mut terms = Vec::with_capacity(6);
+    for value in [elem, front, from, to, tail] {
+        terms.push(ctx.quote(value)?);
+    }
+    terms.push(proof);
+    Ok(lemma_call(ctx, lemma, &terms, origin))
 }
 
 /// `trans` of the prelude between two proofs over lists of contents:
@@ -5212,14 +5238,8 @@ fn around_cell(
         };
         let found = pieces(ctx, value)?;
         let cut = pieces(ctx, &as_cut)?;
-        let along = over_cell(
-            ctx,
-            origin,
-            (&held, &cells_ty),
-            (value, &as_cut),
-            &pieces,
-            back,
-        )?;
+        let front = applied(ctx, take, vec![held.clone(), k.clone(), cells.clone()])?;
+        let along = over_cell(ctx, origin, elem, (&front, &tail), (value, &as_cut), back)?;
         let proof = joined(ctx, origin, elem, (&found, &cut, &to), along, lemma.term)?;
         return Ok(proof.map(|proof| (proof, to)));
     }

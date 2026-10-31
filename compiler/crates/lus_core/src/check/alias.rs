@@ -365,7 +365,7 @@ fn made_from(store: &TermStore, builtins: &Builtins, term: TermId, ix: u32, rec:
     match store.term(term) {
         Some(Term::Var(Ix(found))) => found == ix,
         Some(Term::Form(id)) => match store.form(id) {
-            Some(Form::Field(base, ..) | Form::View(base, _)) => {
+            Some(Form::Field(base, ..) | Form::Arm(base, ..) | Form::View(base, _)) => {
                 made_from(store, builtins, base, ix, next)
             }
             _ => false,
@@ -440,6 +440,9 @@ fn same_address(store: &TermStore, left: TermId, right: TermId, shift: u32, rec:
         (Term::Form(one), Term::Form(other)) => match (store.form(one), store.form(other)) {
             (Some(Form::Field(one, number, _)), Some(Form::Field(other, same, _))) => {
                 number == same && same_address(store, one, other, shift, next)
+            }
+            (Some(Form::Arm(one, ctor, number)), Some(Form::Arm(other, arm, same))) => {
+                ctor == arm && number == same && same_address(store, one, other, shift, next)
             }
             _ => false,
         },
@@ -686,7 +689,7 @@ impl Walk<'_> {
             }
             // A view is the address it views.
             Form::View(base, _) => self.abs(base, rec),
-            Form::Field(base, ..) => match self.abs(base, rec) {
+            Form::Field(base, ..) | Form::Arm(base, ..) => match self.abs(base, rec) {
                 Abs::Clean => Abs::Clean,
                 Abs::Addr => Abs::Addr,
                 Abs::Mention => Abs::Mention,
@@ -747,7 +750,7 @@ impl Walk<'_> {
             let of_record = token_address(self.store, &self.builtins, binder.ty)
                 .and_then(|(at, _)| match self.store.term(at)? {
                     Term::Form(id) => match self.store.form(id)? {
-                        Form::Field(base, ..) => Some(base),
+                        Form::Field(base, ..) | Form::Arm(base, ..) => Some(base),
                         _ => None,
                     },
                     _ => None,

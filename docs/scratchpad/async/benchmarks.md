@@ -29,7 +29,7 @@ Luminus task B: the seat of a task in its group (`many`, `yield_many`, `timers`:
 | program | what one operation is | N (thread per task) |
 |---|---|---|
 | many | a task spawned, yielded once, joined; at most 64 alive (`_all_`: 1,000,000 alive) | 1,000,000 (20,000) |
-| skynet | a task: 100,000 nodes run one after another, each the root of its own `block_on`, each spawning 10 leaves that give r*10+i; an op is a node or a leaf (`_full_`: the tree of 10^6 leaves, all spawned) | 1,100,000 (22,000) |
+| skynet | a task: in Luminus a tree, the root placing 100,000 nodes as members of a group of 10 seats and each node its 10 leaves in a group of its own, leaf (r, i) giving r*10+i, at most 110 tasks alive; in the macOS rows below, 100,000 nodes one after another, each the root of its own `block_on`; an op is a node or a leaf (`_full_`: the tree of 10^6 leaves, all spawned) | 1,100,000 (22,000) |
 | yield_many | a yield: 64 tasks each yield 10,000 times | 640,000 |
 | pingpong | a round, the root of its own `block_on`: make a one-shot signal, spawn a partner that waits on it, signal, join (`_long_`: two long-lived tasks wake each other) | 100,000 (20,000) |
 | prodcons | a value sent from a producer task to a consumer over a channel of 64 | 1,000,000 |
@@ -81,6 +81,20 @@ Luminus builds each from what `std` has: groups of `std/driver.lus` for many, sk
 | rs_tokio_ct | 2834 | 771 | 1296 | 0.91 | 116.4 | 788 | 16 | 1190 |
 | rs_tokio_mt | 6495 | 3833 | 1440 | 0.91 | 116.4 | 788 | 16 | 780 |
 
+
+The rows above are macOS, with each node the root of its own `block_on`. The tree, measured on Linux x86_64 (the cloud virtual machine, instructions by callgrind as `linux.sh` counts them, the start of the process taken out), beside the one-level program it replaced and C on the same machine:
+
+| variant | ins/op | peak KB | allocs/op | bytes/op | bin KB |
+|---|--:|--:|--:|--:|--:|
+| lus_inline, tree | 373 | 1380 | 0.09 | 97.5 | 33 |
+| lus_evented, tree | 2518 | 1536 | 0.09 | 97.5 | 62 |
+| lus_ring, tree | 2623 | 1616 | 0.09 | 97.5 | 78 |
+| lus_inline, `block_on` per node | 237 | 1368 | 0.18 | 117.8 | 21 |
+| lus_evented, `block_on` per node | 7560 | 1528 | 0.18 | 117.8 | 53 |
+| c_machine | 169 | 1364 | 0.91 | 36.4 | 16 |
+| c_evented | 172 | 1364 | 0.91 | 36.4 | 16 |
+
+A leaf's seat is 104 bytes, as before (`GroupCell(leaf, 10)` is 1,072, one allocation a node); the root's `GroupCell(mid, 10)` and its `TaskCell` are 6,592 bytes together, allocated once. On `evented` the tree costs a third of the one-level program, which set the loop up at each node's `block_on`. On `inline` it costs 136 instructions an op more: a node is now a member, placed, spawned, waited on with `join_next` and released, where a `block_on` on `inline` cost 31. The check of `skynet_inline.lus` peaks at 304 MB: 188 MB is `std/driver.lus` (its `next` alone adds 84 MB), and the steps of `mid` and `tree` add 82 and 35 MB, which grow with the code the step lowering writes again at each child's `await` (defects.md 60).
 ### yield_many
 
 | variant | ins/op | cyc/op | peak KB | allocs/op | bytes/op | bin KB | task B | wall ms |
@@ -166,7 +180,7 @@ Luminus builds each from what `std` has: groups of `std/driver.lus` for many, sk
 
 **`evented` costs about what tokio's current_thread costs, and 5 to 40 times what C over kqueue costs.** Per task: 2,668 against tokio 2,918 and C 290; per yield 1,507 against tokio 854 and C 37; per skynet task 1,811 against 2,834 and 256. A sample of a long yield_many and the IR show where it goes: each yield moves the task's 112-byte `Seat` out of the seat array and back (`swap_seat`, `put_seat`), copies `Parked` and `Reply` values of 136 bytes, and parks the task as `.Yielding` with a deadline of 0, so a round of yields is woken by a `turn`: a `kevent` with a timeout of 0, a read of the clock, and `expire`, which reads the deadline of every seat ever used (`expire` in `std/evented.lus` loops over `fresh`). C keeps a yielded task on its run queue. `evented` also waits in the poller only when its ring is empty and the root is not woken; C now follows that rule, and on Linux `evented` makes one `epoll_wait` per 64 tasks of many.
 
-**A `block_on` on `evented` sets the loop up each time.** `run_loop` allocates its arrays on the stack (256 seats of 112 bytes, five tables of 256 words, a watch table of 8,192 words, about 100 KB) and wipes the seats at each call. A `block_on` of a root that yields once costs 7,700 instructions on `evented` and 31 on `inline` (100,000 of them, measured apart). skynet and pingpong call it once per node and per round: it is three quarters of pingpong's 10,445 instructions a round (C 726; tokio 16,226, which builds no loop but parks and unparks its thread) and about a third of a skynet node's 20,000.
+**A `block_on` on `evented` sets the loop up each time.** `run_loop` allocates its arrays on the stack (256 seats of 112 bytes, five tables of 256 words, a watch table of 8,192 words, about 100 KB) and wipes the seats at each call. A `block_on` of a root that yields once costs 7,700 instructions on `evented` and 31 on `inline` (100,000 of them, measured apart). skynet and pingpong call it once per node and per round: it is three quarters of pingpong's 10,445 instructions a round (C 726; tokio 16,226, which builds no loop but parks and unparks its thread) and about a third of a skynet node's 20,000. skynet no longer does on Linux: it is a tree under one `block_on` (above).
 
 **Timers cost one wait each.** The deadlines are 10 µs apart. Luminus (`inline` 6,901, `evented` 15,289) and C (`machine` 4,628, `evented` 12,719) wait for each one in the system; tokio's wheel has a resolution of 1 ms, so it fires about a hundred per wake-up (3,937). On `evented` each fire also reads every seat's deadline.
 
@@ -178,7 +192,7 @@ Luminus builds each from what `std` has: groups of `std/driver.lus` for many, sk
 
 **Echo.** The Luminus server on `evented` has the lowest tail of the six (p99 24 µs, p999 53 µs) at 20,000 requests a second, and spends 59,500 instructions a request against 37,600 for C over kqueue and 55,600 for tokio current_thread. Most of a request's instructions are the kernel's (a read, a write and the waits); how many system calls each server makes is for the Linux rows (strace). The thread-per-connection C server has a p999 of 15 ms: 50 threads woken in turn. The Luminus handler echoes what each read gives with `.Read` and `.Write` requests, since `io.read_exact` and `io.write_all` in a loop are refused (defects.md 48).
 
-**Where the comparison is not like for like.** skynet and pingpong run one `block_on` per node or round in every language, because Luminus cannot spawn a task that opens a group nor await a child that spawns (defects.md 45, 46); this adds the cost of `block_on` to each, which on `evented` is large. pingpong signals once a round and joins, because two long-lived tasks cannot signal each other (defects.md 50); `_long_` is the real two-way ping-pong in C and Rust. The C pool's `block_on` hands each root to a worker through a condition variable, which makes `c_pool` slow on skynet and pingpong (8,542 and 79,574); tokio's `block_on` runs the root on the calling thread. The Rust window of 64 is a `VecDeque` of handles, awaited oldest first, which was cheaper than `JoinSet` here.
+**Where the comparison is not like for like.** In the macOS rows skynet and pingpong run one `block_on` per node or round in every language, because Luminus could not spawn a task that opens a group nor await a child that spawns (defects.md 45, 46, both fixed; skynet is a tree in the Linux rows); this adds the cost of `block_on` to each, which on `evented` is large. pingpong signals once a round and joins, because two long-lived tasks cannot signal each other (defects.md 50); `_long_` is the real two-way ping-pong in C and Rust. The C pool's `block_on` hands each root to a worker through a condition variable, which makes `c_pool` slow on skynet and pingpong (8,542 and 79,574); tokio's `block_on` runs the root on the calling thread. The Rust window of 64 is a `VecDeque` of handles, awaited oldest first, which was cheaper than `JoinSet` here.
 
 ## Defects met
 
@@ -389,6 +403,141 @@ No defect of the checker or the library blocked a Linux program: every `ring` va
 - Cycles per operation: no counter here.
 - pingpong and skynet in their new shape (one `block_on`, rounds and nodes as children): measured on the branch that changed them, not here.
 
+## After the drivers were made cheaper (branch `perf/evented-in-place`)
+
+Linux x86-64, the same machine and the same measures as "Results, Linux x86-64" above (`linux.sh` with glibc on its vector loops; callgrind, user space only, minus the empty program; peak RSS of GNU time; `count_alloc.so`; `strace -f -c`). The "before" columns are the library at `c13d8b36`, measured here, and agree with the tables above to the instruction. The programs are those of `bench/async` at `c13d8b36`: pingpong and skynet still run one `block_on` a round and a node.
+
+### What changed
+
+| | before | after |
+|---|--:|--:|
+| `Header` (`link`, `run`, `waiter`) | 40 B, 5 words | 24 B, 3 words |
+| `TaskCell(one)` (a task of many, yield_many) | 112 B | 96 B |
+| `GroupCell(one, 64)` | 7,200 B | 6,176 B |
+| seat of `evented` / `ring` (a task to step) | 112 B | 32 B |
+| what a task whose request waits keeps beside its seat (`Sleeper`) | in the seat | 112 B, touched only by a request that waits |
+| the loop's state passed to each of its functions | 18 words by value, in and out | 1 word, the address of a 112-byte cell |
+| `block_on` set-up on `evented` | 64 KB watch table and 4 tables of 2 KB zeroed, 256 seats written and read | counts reset; tables made once by `open`; seats never wiped |
+| mailbox `Letter`, `Request`, `Step`, `Bound`, `Op` | 48, 56, 64, 16, 40 B | unchanged |
+
+- `evented`, `ring`: the tables live on the heap from `open` to `close`; the seats are written in order on the stack, and their type says the cells below the count used are seats and the rest empty, so a run empties only what it used. The loop's counts are in one cell whose address its functions take, with the tokens of its arrays beside it. A seat is the three words that step a task; a parked request sits at the same index of a second array. A yield is answered where the step is taken in and the task goes to the back of the ring. The loop visits its ring a pass at a time and asks the poller (or `io_uring_enter`) at the end of a pass only where nothing is queued and the root cannot run, or, without waiting, where a request waits on it or on a deadline and 61 tasks ran since the last look (`ring`: where an entry is to be sent or the kernel holds a request).
+- `evented`: a registration is modified first and added only where the poller does not hold it; `poller.lus` waits with `epoll_pwait2`, to the nanosecond (an `ENOSYS` kernel falls back to `epoll_wait`).
+- `workers`: a group's wait sleeps on the futex of the group's `waiter` word, which the next member to end wakes, instead of a tick of 1 ms.
+- The task cell: `flags` is gone (nothing read it at run time) and `start` is folded into `link`.
+
+### Results
+
+Instructions per operation, before → after. Peak RSS, allocations and bytes per operation are within 10% of before for every row (peak 1.3 to 1.6 MB on one thread, 1.6 to 2.1 MB on `workers`; skynet and pingpong allocate 16 and 32 bytes fewer per operation, the smaller `TaskCell`).
+
+| program | `evented` | `ring` | `workers` | `inline` | C over epoll | tokio ct |
+|---|--:|--:|--:|--:|--:|--:|
+| many (a task) | 3,025 → 993 | 3,244 → 1,142 | 2,898 → 2,915 | 384 → 404 | 243 | 1,933 |
+| skynet (a node or leaf) | 1,928 → 692 | 1,665 → 791 | 2,862 → 2,772 | 237 → 221 | 172 | 1,520 |
+| yield_many (a yield) | 1,553 → 275 | 1,725 → 328 | 83 → 83 | 83 → 83 | 22 | 513 |
+| pingpong (a round) | 9,190 → 2,275 | 5,911 → 2,697 | 3,326 → 3,329 | 892 → 892 | 512 | 3,796 |
+| timers (a timer) | 3,705 → 2,652 | 3,757 → 3,263 | 3,016 → 3,027 | 466 → 478 | 477 | 2,252 |
+
+System calls per operation, before → after: many and yield_many on `evented` 0.016 → 0 (15,625 and 10,000 `epoll_wait` with a timeout of 0 → none); every other `evented` and `ring` row of many, skynet, yield_many and pingpong is 0 → 0. timers on `evented`: 0.028 → 0.097 calls a timer, since a wait now ends at its deadline to the nanosecond and fires fewer timers late, as `ring` (0.116 → 0.135) and C with a timerfd (0.151) do. skynet on `workers`: 2,031 `clock_nanosleep` of a millisecond → none, and 234 → 313 `futex` calls; its instructions do not change, since the time went to sleeping.
+
+Echo, 50 connections (ins/req and calls/req from the slow counted run, as above):
+
+| server | ins/req | calls/req |
+|---|--:|--:|
+| lus_evented | 3,762 → 2,441 | 6.93 → 5.98 |
+| lus_ring | 4,924 → 4,132 | 1.96 → 1.97 |
+| lus_workers | 919 → 839 | 3.90 → 3.95 |
+| c_evented, c_uring | 178, 316 | 4.00, 1.98 |
+| tokio ct, tokio-uring | 2,460, 8,369 | 4.02, 5.86 |
+
+On `evented` a request is now one `epoll_ctl` (two before, one of them failing), two `read`s (the second `EAGAIN`), a `write` and about two waits.
+
+### Where the rest goes
+
+A yield on `evented` is 275 instructions against 22 in C. A profile: the `Request` and the `Stepped` the task's step returns, by value, through `step_task`, `settle` and `begin` (a `Request` is 56 bytes and a `Step` 64, the largest kind of request whatever the task asks); the root's loop, whose state holds the root's parked request; and the task's own step, which makes the invariants of its mailbox. What is left needs the request written where the driver reads it, and the reply where the task reads it, which changes the `Machine` contract and its lowering in the compiler; and a mailbox sized by the requests a machine can make, which needs either the reply in the frame's state at the stop that awaits it, or a layout rule for a family over an erased index limited to values known where the program is built.
+
+### The seat count at `open`, and a spawn on a full loop that waits
+
+`driver.open` takes `tasks` (default `default_tasks` = 2^20). `evented` allocates its seat tables once for that count and writes a cell only once a task first takes its seat. Same measures as above. "Before" is the library at `a6057ac2` (`feat/channel`, which holds the cheaper drivers); the programs are those of `bench/async` there (pingpong and skynet are one `block_on`, with rounds and nodes as children).
+
+Address space against memory touched (`many_evented`, 64 tasks live at most, a million spawned):
+
+| `tasks` | mapped by `mmap` | peak RSS |
+|---|--:|--:|
+| 2^20 (default) | 178.1 MB | 1,576 KB |
+| 64 | 2.1 MB | 1,576 KB |
+
+The 176 MB of the default (32 B seat + 112 B sleeper + 4 words, 176 B a seat) are reserved and not touched: peak RSS is the same to the kilobyte. The bytes per operation below count that one allocation spread over the operations (184 B a task of many is 178 MB over a million); the number of allocations per operation is unchanged.
+
+Instructions per operation on `evented`, before → after:
+
+| program | before | rows of words, cycle | word tables, cycle | word tables, front and tail (kept) |
+|---|--:|--:|--:|--:|
+| many (a task) | 1,030 | 1,234 | 1,176 | 1,049 |
+| skynet (a node or leaf) | 780 | 936 | 901 | 790 |
+| yield_many (a yield) | 293 | 339 | 315 | 300 |
+| pingpong (a round) | 2,625 | 3,140 | | 2,755 |
+| timers (a timer) | 2,892 | 3,141 | | 2,577 |
+
+- Rows: one table of `(next, mark, until, spare)` rows was read and written whole at each change of one word: +20%.
+- Cycle: a ring with only its tail in the loop's cell (to keep the cell at eight words of one type, the most the checker states facts between) cost a read and a write more per queue and unqueue. Packing the poller and bell counts into one word gave the room for `front` back.
+- `perform` called from the retry paths too was no longer inlined into `begin`: +110 a spawn. A key `again` gives `begin` a copy of its own.
+- What is left, 1 to 5%: the check `i < fresh` at each word of a seat table, where the tables were 256 cells and the check `i < 256`; and in pingpong the root's retry path, which can now seat a spawn that waited. The check stays: the index comes from the ring, a mark or a key, and no proof here says it is below `fresh`; a ghost list of the ring with that fact would erase it at the cost of a proof at each queue.
+- timers falls by 11%: its `epoll_pwait2` calls vary from run to run with the clock (11.2 k to 11.7 k for 100 k timers), and so does the work of a wake.
+- Peak RSS and allocations per operation are unchanged in every row.
+
+`ring`, the same change (five word tables, a seat's flight the fifth), one run each (valgrind's count does not vary):
+
+| program | before | after | peak KB before → after | system calls/op |
+|---|--:|--:|--:|--:|
+| many (a task) | 1,166 | 1,179 | 1,520 → 1,572 | 0 → 0 |
+| skynet (a node or leaf) | 878 | 901 | 1,516 → 1,568 | 0 → 0 |
+| yield_many (a yield) | 337 | 343 | 1,520 → 1,572 | 0 → 0 |
+| pingpong (a round) | 3,154 | 3,240 | 1,516 → 1,568 | 0.0002 → 0.0003 |
+| timers (a timer) | 3,044 | 3,033 | 1,516 → 1,544 | 0.121 → 0.127 |
+
+- +1 to +3% instructions, from the check `i < fresh` at each word of a seat table, as on `evented`.
+- Peak RSS +52 KB: the first page of each of the seven seat tables, touched by the first task, and the allocator's bookkeeping of seven large blocks. It does not grow with `tasks`.
+- Allocations per operation are unchanged; the bytes per operation are the one allocation of the tables (193 MB at the default, 184 B a seat) spread over the operations.
+- Lowering a mask of 2^32 - 1 (`grouped & 4294967295`) never ended once another mask's type was among the keys of the program (compiler defect, reported); both drivers take the low half by a conversion to 32 bits.
+
+### Seat indices proved below the seats in use
+
+The task state's type names the count of seats in use, `Tasks(places, f)`; the ring's links and the stack of spares hold only indices below it (`AllBelow`), and `front`/`tail` are below it while a seat is queued, so every access of a seat table on the path of a step needs no run-time check. A key from outside (a `.Cancel`, a wake's `who - 2`, a completion's key on `ring`) is checked once where it enters (`seat_below`); `give_seat` keeps its check of `spares`. "Before" is the branch at `c01e9207` (with the step lowering of `perf/step-linear`), one run each:
+
+| program | `evented` before → after | `ring` before → after |
+|---|--:|--:|
+| many (a task) | 1,084 → 1,036 | 1,233 → 1,189 |
+| skynet (a node or leaf) | 1,094 → 1,052 | 1,269 → 1,224 |
+| yield_many (a yield) | 291 → 271 | 344 → 325 |
+| pingpong (a round) | 2,746 → 2,655 | 3,232 → 3,124 |
+| timers (a timer) | 2,866 → 2,824 | 3,403 → 3,692 |
+
+Peak RSS, allocations and system calls per operation unchanged. timers follows the clock: its wakes, calls and peak vary from run to run (`ring` 3,403 → 3,692 is that, not the change). A yield now costs less than before the seat count at `open` (293 at `a6057ac2`).
+
+### The request and the reply in the task's mail, and a cheap park
+
+Three changes, one run each, on Linux x86-64:
+- the backend rule of lang.md 5 (`0d6dea3f`, `c854ebcf`): a sum written to memory writes its tag and its constructor's fields only;
+- item 2: the step writes its request into the task's mail and reads its reply there; a yield is answered where it lies (`driver.asked_yield`);
+- the cheap park: a request that waits stays in the mail and the loop works on it in place; the sleeper table is gone, a parked seat holds `.Woke`'s fields and the mail's address.
+
+Instructions per operation:
+
+| program | driver | seat proof (`21a64f02`) | + sum-write rule (`d49bdfab`) | + item 2 (`8cf98370`) | + cheap park |
+|---|---|--:|--:|--:|--:|
+| yield_many (a yield) | evented | 271 | 242 | 205 | 209 |
+| yield_many | ring | 325 | 294 | 248 | 259 |
+| many (a task) | evented | 1,036 | 921 | 899 | |
+| many | ring | 1,189 | 1,079 | 1,047 | 954 |
+| pingpong (a round) | evented | 2,655 | 2,371 | 2,426 | 2,166 |
+| pingpong | ring | 3,124 | 2,872 | 2,943 | 2,579 |
+| yield_many | inline | 84 | 72 | 75 | |
+| pingpong | inline | | 893 | 832 | |
+
+A park, on prodcons on `evented` with the channel's retry set to 0 (15,624 parks in a million messages): 89.4 M instructions before the sum-write rule, 85.0 M after it, 86.0 M after item 2, 76.5 M after the cheap park, about 830 fewer a park in all. Finding the waiter (`take_ring`, `bell_rang`) was under 5% of a park; the rest was the request moved by value as the whole sum.
+
+Memory: the task cell grows by 16 bytes with item 2 (`Mail`, 64 bytes, in place of `Letter`, 48); skynet allocates 15 bytes more an operation. A seat takes 72 bytes of the tables on `evented` and 80 on `ring`, against 176 and 184, so the default count reserves about 75 and 84 MB of address space. Peak RSS is unchanged.
+
 ## Producer-consumer and two long-lived tasks over a channel (Linux)
 
 Measured with `run.sh prodcons pingpong`, RUNS=3, on the cloud machine
@@ -464,6 +613,7 @@ Findings:
   ring only after a batch, is the fix; tokio's multi-thread runtime shows the
   same count.
 - `inline`'s peak is the ring of a million cells, 8 MB.
+
 
 ## After the drivers were made cheaper (branch `perf/evented-in-place`)
 

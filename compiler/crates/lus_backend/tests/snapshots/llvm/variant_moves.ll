@@ -46,7 +46,7 @@ b0:
 }
 
 ; function show
-define internal fastcc void @f.show(i64 noundef %v0.0, i64 noundef %v0.1) nounwind {
+define internal fastcc void @f.show(i64 noundef %v0.0, i64 %v0.1) nounwind {
 b0:
   switch i64 %v0.0, label %b0.missing [
     i64 0, label %b0.arm0
@@ -68,7 +68,7 @@ b2:
 }
 
 ; function down
-define internal tailcc noundef { i64, i64 } @f.down(i64 noundef %v0.0, i64 noundef %v0.1, i64 noundef %v1) nounwind {
+define internal tailcc { i64, i64 } @f.down(i64 noundef %v0.0, i64 %v0.1, i64 noundef %v1) nounwind {
 b0:
   %v3 = icmp ne i64 %v1, 0
   br i1 %v3, label %b2, label %b1
@@ -78,14 +78,14 @@ b1:
   ret { i64, i64 } %t.1
 b2:
   %v5 = sub nuw i64 %v1, 1
-  %t.2 = musttail call tailcc noundef { i64, i64 } @f.up(i64 noundef %v0.0, i64 noundef %v0.1, i64 noundef %v5)
+  %t.2 = musttail call tailcc { i64, i64 } @f.up(i64 noundef %v0.0, i64 %v0.1, i64 noundef %v5)
   ret { i64, i64 } %t.2
 }
 
 ; function up
-define internal tailcc noundef { i64, i64 } @f.up(i64 noundef %v0.0, i64 noundef %v0.1, i64 noundef %v1) nounwind {
+define internal tailcc { i64, i64 } @f.up(i64 noundef %v0.0, i64 %v0.1, i64 noundef %v1) nounwind {
 b0:
-  %t.0 = musttail call tailcc noundef { i64, i64 } @f.down(i64 noundef %v0.0, i64 noundef %v0.1, i64 noundef %v1)
+  %t.0 = musttail call tailcc { i64, i64 } @f.down(i64 noundef %v0.0, i64 %v0.1, i64 noundef %v1)
   ret { i64, i64 } %t.0
 }
 
@@ -102,7 +102,7 @@ b1:
   %t.2 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %ret, i32 0, i32 2
   store i64 1, ptr %t.2, align 8
   %t.3 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %ret, i32 0, i32 3
-  store i64 0, ptr %t.3, align 8
+  store i64 poison, ptr %t.3, align 8
   ret void
 b2:
   %v7 = sub nuw i64 %v0, 1
@@ -118,7 +118,7 @@ b0:
 }
 
 ; function spread
-define internal fastcc noundef { i64, i64, i64 } @f.spread(i64 noundef %v0) nounwind {
+define internal fastcc { i64, i64, i64 } @f.spread(i64 noundef %v0) nounwind {
 b0:
   %v3 = add nuw i64 %v0, 1
   %t.0 = insertvalue { i64, i64, i64 } poison, i64 %v3, 0
@@ -156,8 +156,8 @@ b2:
   br label %b3
 b3:
   %v5.0 = phi i64 [ 1, %b1 ], [ 0, %b2 ]
-  %v5.1 = phi i64 [ 0, %b1 ], [ %v0, %b2 ]
-  call fastcc void @f.show(i64 noundef %v5.0, i64 noundef %v5.1)
+  %v5.1 = phi i64 [ poison, %b1 ], [ %v0, %b2 ]
+  call fastcc void @f.show(i64 noundef %v5.0, i64 %v5.1)
   ret void
 }
 
@@ -165,10 +165,10 @@ b3:
 define internal fastcc void @f.start() nounwind {
 b0:
   %t.0 = alloca { i64, i64, i64, i64 }
-  %t.1 = call tailcc noundef { i64, i64 } @f.down(i64 noundef 0, i64 noundef 5, i64 noundef 4)
+  %t.1 = call tailcc { i64, i64 } @f.down(i64 noundef 0, i64 5, i64 noundef 4)
   %v3.0 = extractvalue { i64, i64 } %t.1, 0
   %v3.1 = extractvalue { i64, i64 } %t.1, 1
-  call fastcc void @f.show(i64 noundef %v3.0, i64 noundef %v3.1)
+  call fastcc void @f.show(i64 noundef %v3.0, i64 %v3.1)
   call tailcc void @f.wide_down(ptr noundef %t.0, i64 noundef 3)
   %t.2 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %t.0, i32 0, i32 0
   %v5.0 = load i64, ptr %t.2, align 8
@@ -178,14 +178,14 @@ b0:
   %v6.0 = load i64, ptr %t.4, align 8
   %t.5 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %t.0, i32 0, i32 3
   %v6.1 = load i64, ptr %t.5, align 8
-  call fastcc void @f.show(i64 noundef %v5.0, i64 noundef %v5.1)
-  call fastcc void @f.show(i64 noundef %v6.0, i64 noundef %v6.1)
-  %t.6 = call fastcc noundef { i64, i64, i64 } @f.spread(i64 noundef 7)
+  call fastcc void @f.show(i64 noundef %v5.0, i64 %v5.1)
+  call fastcc void @f.show(i64 noundef %v6.0, i64 %v6.1)
+  %t.6 = call fastcc { i64, i64, i64 } @f.spread(i64 noundef 7)
   %v8 = extractvalue { i64, i64, i64 } %t.6, 0
   %v9.0 = extractvalue { i64, i64, i64 } %t.6, 1
   %v9.1 = extractvalue { i64, i64, i64 } %t.6, 2
   call fastcc void @f.print_line(i64 noundef %v8)
-  call fastcc void @f.show(i64 noundef %v9.0, i64 noundef %v9.1)
+  call fastcc void @f.show(i64 noundef %v9.0, i64 %v9.1)
   %v12 = call fastcc noundef i64 @f.pick(i64 noundef 1, i64 noundef 1)
   call fastcc void @f.print_line(i64 noundef %v12)
   %v15 = call fastcc noundef i64 @f.pick(i64 noundef 0, i64 noundef 2)

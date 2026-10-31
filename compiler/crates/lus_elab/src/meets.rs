@@ -645,6 +645,10 @@ fn end_of_probed_path(ctx: &mut Ctx, at: usize) -> Elab<()> {
         return Ok(());
     };
     let (depth, from, branch) = (probe.depth, probe.from, probe.branch);
+    mend_variants(ctx, depth, Origin::CHECKER)?;
+    let Some(Meet::Probe(probe)) = ctx.meets().get(at) else {
+        return Ok(());
+    };
     let trace = probe.trace.clone();
     // A token that a path holds with another content than the first path
     // left is the same token, and the content is what differs
@@ -1271,6 +1275,7 @@ fn match_of_contents(
             ty,
             origin,
             from_field: false,
+            place: None,
         };
         let (term, _) = crate::matching::run(
             ctx,
@@ -1529,6 +1534,11 @@ fn end_of_branch(ctx: &mut Ctx, at: usize, origin: Origin) -> Elab<Vec<TermId>> 
     let Some(Meet::Branches(branches)) = ctx.meets().get(at) else {
         return Ok(Vec::new());
     };
+    let depth = branches.depth;
+    mend_variants(ctx, depth, origin)?;
+    let Some(Meet::Branches(branches)) = ctx.meets().get(at) else {
+        return Ok(Vec::new());
+    };
     let (depth, from) = (branches.depth, branches.from);
     let leaving = branches.found.leaving.clone();
     let used = branches.found.used.clone();
@@ -1568,6 +1578,66 @@ fn end_of_branch(ctx: &mut Ctx, at: usize, origin: Origin) -> Elab<Vec<TermId>> 
         }
     }
     Ok(terms)
+}
+
+/// The variants cut in a branch are mended at its end: the pieces of such a
+/// cut hold the fields of the constructor the branch refined, which name
+/// what only the branch has, so none of them could leave it (`lang.md`
+/// 2.6, 2.10). The shell keeps the content the cell had where it was cut,
+/// which names the scope around the branch. The mend is asked as any
+/// request at the address of the cell asks it, and is written in front of
+/// the end of the branch.
+fn mend_variants(ctx: &mut Ctx, depth: Lvl, origin: Origin) -> Elab<()> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(shell), Some(access), Some(part_ty)) = (
+        builtins.global(Known::MemoryShell),
+        builtins.global(Known::MemoryAccess),
+        builtins.type_con(Known::MemoryPart),
+    ) else {
+        return Ok(());
+    };
+    for token in tokens::unused(ctx)? {
+        if token.root < depth {
+            continue;
+        }
+        let Some(args) = crate::memory::arguments_of(ctx, &token.ty, shell, 4)? else {
+            continue;
+        };
+        let [cell, at, _, _] = args.as_slice() else {
+            continue;
+        };
+        if !lus_core::check::tokens::variant(ctx.cx(), cell, 0)?
+            || crate::block::settled(ctx, at, depth, 0)?.is_none()
+        {
+            continue;
+        }
+        let content_ty = Value::TypeCon(
+            builtins
+                .type_con(Known::PreludeContent)
+                .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?,
+            std::rc::Rc::from(vec![cell.clone()]),
+        );
+        let checkpoint = ctx.checkpoint();
+        let (_, content) = ctx.fresh_meta(&content_ty, origin)?;
+        let part = Value::TypeCon(part_ty, std::rc::Rc::from(Vec::new()));
+        let (_, part) = ctx.fresh_meta(&part, origin)?;
+        let asked =
+            crate::memory::applied(ctx, access, vec![cell.clone(), at.clone(), content, part])?;
+        let request = tokens::request_here(ctx, "the end of the branch", &asked, &[], origin)?;
+        let held = tokens::unused(ctx)?;
+        let loc = ctx.loc(origin);
+        let otherwise = Diagnostic::new(
+            codes::NO_ACCESS_HERE,
+            loc,
+            "a cell cut in this branch is not mended at its end".to_string(),
+        );
+        let moved = crate::memory::pieces(ctx, &request, &asked, &held, &otherwise);
+        ctx.rewind(checkpoint);
+        if let Err(error @ ElabError::Move(_)) = moved {
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 /// An exit of a loop: a captured token that the value of the loop did not

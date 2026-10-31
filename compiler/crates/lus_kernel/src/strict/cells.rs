@@ -541,7 +541,10 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// [`Machine::cut_record`].
     pub(super) fn place_of(&self, value: &Value) -> Option<(Lvl, Vec<Step>)> {
         match value.kind() {
-            ValueKind::FieldAt(base, field) => {
+            // The field of a constructor in a cell is that field of the
+            // value the cell holds: only an access cut at that constructor
+            // reaches it (`lang.md` 2.10).
+            ValueKind::FieldAt(base, field) | ValueKind::ArmAt(base, _, field) => {
                 let (cell, mut path) = self.place_of(base)?;
                 path.push(Step::Field(usize::try_from(*field).ok()?));
                 Some((cell, path))

@@ -9268,6 +9268,7 @@ impl Decide<'_> {
                 motive,
                 branches,
                 default: None,
+                place: None,
             });
             let term = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             found.push((
@@ -9378,6 +9379,7 @@ impl Decide<'_> {
                 motive,
                 branches,
                 default,
+                place: None,
             });
             let taken = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             let telescope =
@@ -9477,6 +9479,7 @@ fn no_branch(
         motive,
         branches,
         default: None,
+        place: None,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }

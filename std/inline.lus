@@ -1,8 +1,9 @@
 // inline.lus
 // The driver that performs every request at once, on the thread that asks.
 //
-// `block_on` steps the root task, and performs each request it hands up with
-// the blocking call of system.lus and the thread's Blocking (driver.perform).
+// `block_on` steps the root task, and performs each request it writes into
+// its mail with the blocking call of system.lus and the thread's Blocking,
+// and writes the reply over it there (driver.perform_in).
 // A `.Spawn` runs the child to its end inside its perform, so the task that
 // spawns waits for it there, and a `.Join` finds it ended. Nothing runs at
 // once with anything else: a program whose tasks must wait on each other at
@@ -21,7 +22,7 @@ driver = std.driver;
 
 pub Idle = * type { pub Idle };
 
-open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
+open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, tasks: u64, done: List(Event), host: Host(done))
     -> (root, may, heap, host: Host(append(_, done)), made: Option(Idle)) {
     (made = .Some(value = .Idle))
 };

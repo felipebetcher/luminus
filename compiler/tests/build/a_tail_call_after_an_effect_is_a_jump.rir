@@ -28,7 +28,7 @@ b3():
     return
 }
 
-function main_dcount(v0: ptr, v1: i64) -> () cycle 525 {
+function main_dcount(v0: ptr, v1: i64) -> () cycle 527 {
 b0(v0: ptr, v1: i64):
     v2 = slot [i64; 5000]
     v3 = sizeof [i64; 5000]

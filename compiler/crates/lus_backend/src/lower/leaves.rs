@@ -285,6 +285,9 @@ pub struct Leaves {
     /// has a tag and what it is made of, and what each is.
     memory: BTreeMap<(bool, VariantEntry), VariantId>,
     in_memory: BTreeMap<VariantId, MemoryVariant>,
+    /// The variant of the tag alone of each variant in registers that a
+    /// `match` on an address reads (`lang.md` 2.6), once made.
+    tags: BTreeMap<VariantId, VariantId>,
     /// Every struct made, by what it is made of.
     structs: BTreeMap<StructEntry, LayoutId>,
     /// The records and variants whose leaves are being computed, outermost
@@ -527,6 +530,93 @@ impl Leaves {
             }
         };
         Ok(table.get(field as usize).copied().flatten())
+    }
+
+    /// Where field `field` of the constructor `ctor` sits in a place of a
+    /// type of several constructors under `depth` variables (`lang.md`
+    /// 2.10): the number of the constructor in its variant, and the number
+    /// of the field among the fields of that constructor that take part in
+    /// memory, `None` for one that does not. `Ok(None)` when the type is laid
+    /// out as a record, as a type that only builds one constructor is
+    /// (`lang.md` 5): [`Leaves::field_index`] numbers its fields.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ctor_field_index(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        names: &dyn Fn(Name) -> String,
+        depth: Lvl,
+        ty: &Value,
+        ctor: CtorId,
+        field: u32,
+    ) -> Result<Option<(u32, Option<u32>)>, LeafError> {
+        let mut ask = Ask { cx, levels, names };
+        self.stack.clear();
+        let forced = force(ask.cx, ty.clone())?;
+        let Shape::Variant {
+            former,
+            args,
+            ctors,
+            ..
+        } = self.shape(&mut ask, depth, &forced)?
+        else {
+            return Ok(None);
+        };
+        // The variant of the type is made by its layout.
+        self.walk::<AskLay>(&mut ask, depth, ty)?;
+        let key = self.key_of(&mut ask, depth, &forced)?;
+        let (number, fields) = ctors
+            .into_iter()
+            .enumerate()
+            .find(|(_, (one, _))| *one == ctor)
+            .map(|(number, (_, fields))| (number, fields))
+            .ok_or(LeafError::Internal("a constructor of another type"))?;
+        self.enter(&ask, Some(former), key, args)?;
+        let members = self.members::<AskLay>(&mut ask, depth, &fields);
+        self.stack.pop();
+        let table = numbered(&members?);
+        let number = u32::try_from(number)
+            .map_err(|_| LeafError::Internal("a constructor past what a variant numbers"))?;
+        Ok(Some((number, table.get(field as usize).copied().flatten())))
+    }
+
+    /// The variant a load of which at the address of a place of the variant
+    /// `id` reads the word at its start and nothing else, which tells the
+    /// constructor (`lang.md` 5): a switch on it is a switch on `id`. A
+    /// variant none of whose constructors holds a leaf is that word, and so
+    /// is a niche, whose one address is null for the constructor that holds
+    /// nothing. A variant held whole has its tag made beside it, and one with
+    /// no tag has none. Any other tagged variant gets a variant of the same
+    /// constructors with no field, made the first time it is asked for.
+    pub fn tag_variant(&mut self, id: VariantId) -> Result<Option<VariantId>, LeafError> {
+        if let Some(found) = self.in_memory.get(&id) {
+            return Ok(found.tag);
+        }
+        if let Some(found) = self.tags.get(&id) {
+            return Ok(Some(*found));
+        }
+        let def = self
+            .builder
+            .program()
+            .variant(id)
+            .cloned()
+            .ok_or(LeafError::Internal("a variant the program does not hold"))?;
+        if def.niche().is_some() || def.ctors.iter().all(|ctor| ctor.fields.is_empty()) {
+            return Ok(Some(id));
+        }
+        let tags = def
+            .ctors
+            .iter()
+            .map(|ctor| CtorDef {
+                name: ctor.name.clone(),
+                fields: Vec::new(),
+                memory: None,
+            })
+            .collect();
+        let name = self.free_name(&format!("{}_tag", def.name));
+        let tag = self.builder.variant(&name, tags)?;
+        self.tags.insert(id, tag);
+        Ok(Some(tag))
     }
 
     /// What each leaf of a type under `depth` variables is as an address

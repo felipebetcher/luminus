@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `(served'2: u64, after: 0 Array(u8, 32), open: system.Open(file, NonBlocking), access: memory.Access(room, after), alloc: memory.Alloc(room))`, found `(served'2: u64, after: 0 Array(u8, reply.n), open: system.Open(answer.file, answer.waits), access: memory.Access(answer.buffer, answer.cells), alloc: memory.Alloc(room))`
+  --> compiler/tests/elab/fail/a_definition_after_one_that_failed_before_its_keys_were_checked/main.lus:77:46
+   |
+77 |         .Yes = written == count else { .No { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };   //~ ERROR LUS2001
+   |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = expected: (served'2: u64, after: 0 Array(u8, 32), open: system.Open(file, NonBlocking), access: memory.Access(room, after), alloc: memory.Alloc(room))
+   = found: (served'2: u64, after: 0 Array(u8, reply.n), open: system.Open(answer.file, answer.waits), access: memory.Access(answer.buffer, answer.cells), alloc: memory.Alloc(room))
+   = difference: at = binder 3, argument 2, argument 1, expected = after, found = now
+1 error

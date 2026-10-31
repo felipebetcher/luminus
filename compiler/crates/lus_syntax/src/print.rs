@@ -293,7 +293,7 @@ impl<'a> Printer<'a> {
             Expr::InFrame(inner) => self.wrap(level, "in_frame", inner),
             Expr::Machine { part, .. } => {
                 self.open("machine");
-                self.word(part.suffix());
+                self.word(&part.suffix());
                 self.close();
             }
             Expr::Core(number) => {

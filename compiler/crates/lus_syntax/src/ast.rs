@@ -365,6 +365,16 @@ pub enum MachinePart {
     Start,
     /// The step.
     Step,
+    /// What runs after the `await` of that number, in the order of the
+    /// source: a function of what the state of its stop keeps and of the
+    /// value of the `await`, which the step calls where the `await` gives its
+    /// value.
+    After(u16),
+    /// The `loop` of that number among those that hold an `await`, in the
+    /// order of the source: a function that runs it from given states, and
+    /// the code after it, which the step calls where it enters the loop and
+    /// where a turn that a stop cut goes on to the next.
+    Loop(u16),
     /// What a call of the function is: the future of its arguments, which
     /// runs nothing. It names the record, so it stands after it.
     Future,
@@ -515,6 +525,18 @@ pub const MACHINE_NAMES: &[&str] = &[
     "slot0#",
     "emptied",
     "cells#",
+    "ran#",
+    "slots#",
+    "mask#",
+    "Mail",
+    "Asked",
+    "mail",
+    "mail#",
+    "post#",
+    "wanted#",
+    "asking#",
+    "empty#",
+    "write",
 ];
 
 impl MachinePart {
@@ -525,9 +547,10 @@ impl MachinePart {
     /// `c#0`, the child's arguments `a#0` and state `s#0`, the arguments the
     /// state read holds `ra#0`, and the names the
     /// step gives what it takes apart there, `loop#0` for the label of a
-    /// loop the step writes, at the depth of the loops around it, and `t#0`
-    /// for what a loop written where a stop resumes hands its first turn, and
-    /// `h#0` for a fact a stop decides again; for a local whose cell is in
+    /// loop the step writes, at the depth of the loops around it, `t#0` for
+    /// a state of a loop where the loop's part takes it, `r#0` for the value
+    /// of an `await` where the part after it takes it, and `h#0` for a fact
+    /// a stop decides again; for a local whose cell is in
     /// the task's frame, `l#0` for the cell, `fv#0` and `ff#0` for what a
     /// state keeps of it and that it is filled, `hf#0` for that fact where
     /// a stop decides it, `fc#0` and `ffc#0` for the same two as states of
@@ -592,24 +615,107 @@ impl MachinePart {
     /// The parts that stand after the definition the program wrote.
     pub const AFTER: [MachinePart; 1] = [MachinePart::Future];
 
+    /// The parts that stand before the definition the program wrote, for
+    /// the async function whose `async` node is `function`: [`Self::ALL`],
+    /// with an [`MachinePart::After`] for each `await` of its body and a
+    /// [`MachinePart::Loop`] for each `loop` of it that holds one, before the
+    /// step. Each of those calls only parts whose place in the source is
+    /// later: the code after an `await` runs into later `await`s and into
+    /// the loops around it, and a loop's exit into what follows it. So they
+    /// stand latest first, an `await` by where it starts and a loop by where
+    /// it ends, and each is defined before every part that calls it.
+    pub fn of_async(ast: &Ast, function: ExprId) -> Vec<MachinePart> {
+        let mut later: Vec<(u32, MachinePart)> = Vec::new();
+        if let Some(body) = async_body(ast, function) {
+            for (at, node) in async_awaits(ast, body).iter().enumerate() {
+                let at = u16::try_from(at).unwrap_or(u16::MAX);
+                later.push((ast.expr_span(*node).start, MachinePart::After(at)));
+            }
+            for (at, node) in async_loops(ast, body).iter().enumerate() {
+                let at = u16::try_from(at).unwrap_or(u16::MAX);
+                later.push((ast.expr_span(*node).end, MachinePart::Loop(at)));
+            }
+        }
+        later.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let mut parts: Vec<MachinePart> = Self::ALL
+            .iter()
+            .copied()
+            .filter(|part| *part != MachinePart::Step)
+            .collect();
+        parts.extend(later.into_iter().map(|(_, part)| part));
+        parts.push(MachinePart::Step);
+        parts
+    }
+
     /// The end of the name of the definition: `name#plain` for `name`. A
     /// name of the source holds no `#`, so none is taken.
-    pub fn suffix(self) -> &'static str {
+    pub fn suffix(self) -> String {
         match self {
-            MachinePart::Plain => "#plain",
-            MachinePart::Args => "#Args",
-            MachinePart::Frame => "#Frame",
-            MachinePart::Held => "#Held",
-            MachinePart::State => "#State",
-            MachinePart::Output => "#Output",
-            MachinePart::Children => "#Children",
-            MachinePart::Kids => "#Kids",
-            MachinePart::Asks => "#Asks",
-            MachinePart::Start => "#start",
-            MachinePart::Step => "#step",
-            MachinePart::Future => "#future",
+            MachinePart::Plain => "#plain".to_string(),
+            MachinePart::Args => "#Args".to_string(),
+            MachinePart::Frame => "#Frame".to_string(),
+            MachinePart::Held => "#Held".to_string(),
+            MachinePart::State => "#State".to_string(),
+            MachinePart::Output => "#Output".to_string(),
+            MachinePart::Children => "#Children".to_string(),
+            MachinePart::Kids => "#Kids".to_string(),
+            MachinePart::Asks => "#Asks".to_string(),
+            MachinePart::Start => "#start".to_string(),
+            MachinePart::Step => "#step".to_string(),
+            MachinePart::After(at) => format!("#after{at}"),
+            MachinePart::Loop(at) => format!("#loop{at}"),
+            MachinePart::Future => "#future".to_string(),
         }
     }
+}
+
+/// The body of the function an `async` node stands before.
+pub fn async_body(ast: &Ast, function: ExprId) -> Option<ExprId> {
+    let Expr::Async(inner) = *ast.expr(function) else {
+        return None;
+    };
+    match *ast.expr(inner) {
+        Expr::Function(id) => ast.function(id).and_then(|data| data.body),
+        _ => None,
+    }
+}
+
+/// The `await`s under `body`, in the order of the source: the number of each
+/// is its place here. A walk that takes the first child first meets them in
+/// that order.
+pub fn async_awaits(ast: &Ast, body: ExprId) -> Vec<ExprId> {
+    let mut found = Vec::new();
+    let mut todo = vec![NodeId::Expr(body)];
+    while let Some(node) = todo.pop() {
+        if let NodeId::Expr(id) = node
+            && matches!(ast.expr(id), Expr::Await(_))
+        {
+            found.push(id);
+        }
+        let mut kids: Vec<_> = ast.children(node).collect();
+        kids.reverse();
+        todo.extend(kids);
+    }
+    found
+}
+
+/// The `loop`s under `body` that hold an `await`, in the order of the
+/// source: the number of each is its place here.
+pub fn async_loops(ast: &Ast, body: ExprId) -> Vec<ExprId> {
+    let mut found = Vec::new();
+    let mut todo = vec![NodeId::Expr(body)];
+    while let Some(node) = todo.pop() {
+        if let NodeId::Expr(id) = node
+            && matches!(ast.expr(id), Expr::Loop(_))
+            && !async_awaits(ast, id).is_empty()
+        {
+            found.push(id);
+        }
+        let mut kids: Vec<_> = ast.children(node).collect();
+        kids.reverse();
+        todo.extend(kids);
+    }
+    found
 }
 
 /// One argument of a call, or one element of a tuple value. The name is there

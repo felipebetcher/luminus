@@ -1,0 +1,17 @@
+// A field of a variant in a cell nested in another, reached under a `match`
+// on its address: the access holds `.Init(want.op)`, which the branch does
+// not define, and the hypothesis of the branch makes it state `.Read`
+// (lang.md 2.10).
+
+(Ref, Access) = std.memory;
+(Request, Mail) = std.driver;
+
+file_of = function (box: Ref(Mail), want: 0 Request, access: Access(box, .Init(.Asked(want)))) -> (access) {
+    match box.want.op.ref {
+        .Read {
+            file = box.want.op.file;
+            again: Eq(file, file) = _;
+        }
+        _ { }
+    }
+};

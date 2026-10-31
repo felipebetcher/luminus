@@ -1846,6 +1846,7 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     ValueKind::Array(..)
                     | ValueKind::Frame(_)
                     | ValueKind::FieldAt(..)
+                    | ValueKind::ArmAt(..)
                     | ValueKind::ValueAt(..)
                     | ValueKind::FrozenValue(..) => {
                         stack.extend(value.memory_parts().into_iter().map(Item::Value));

@@ -1,0 +1,15 @@
+// A request is not the record of its fields: no rule makes `want` equal to
+// `.Request(op = want.op, bound = want.bound)` (lang.md 2.10). A pattern
+// binding, `.Request(op, bound) = want;`, is what says it.
+
+(Ref, Access) = std.memory;
+(Request, Mail, Op) = std.driver;
+driver = std.driver;
+
+takes = function (box: Ref(Mail), op: 0 Op, bound: 0 driver.Bound, access: Access(box, .Init(.Asked(want = .Request(op, bound))))) -> (access) {
+    (access)
+};
+
+gives = function (box: Ref(Mail), want: 0 Request, access: Access(box, .Init(.Asked(want)))) -> (access: Access(box, .Init(.Asked(want = .Request(op = want.op, bound = want.bound))))) {
+    takes(box, op = want.op, bound = want.bound)    //~ ERROR LUS3002
+};

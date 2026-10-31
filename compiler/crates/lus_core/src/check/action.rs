@@ -602,7 +602,12 @@ pub(crate) fn running_parts_under(
         }
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
-            let mut parts = vec![(data.scrutinee, false, 0)];
+            // A `match` on an address runs the address, and its scrutinee is
+            // the erased value in the cell (`lang.md` 2.6).
+            let mut parts = match data.place {
+                Some(place) => vec![(place.at, false, 0)],
+                None => vec![(data.scrutinee, false, 0)],
+            };
             for branch in store.branches(data.branches) {
                 let fields = branch_fields(store, signature, branch)?;
                 let under = fields.saturating_add(store.telescope_len(branch.hypotheses));

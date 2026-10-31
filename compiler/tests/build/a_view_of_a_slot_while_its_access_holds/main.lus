@@ -8,7 +8,7 @@
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access) = std.memory;
 (ThreadId, Mask) = std.invariant;
-(Machine, Request, Step, Wake, Frame, NoSlots, AfterOf, TaskCell, no_bound) = std.driver;
+(Machine, Request, Mail, Step, Wake, Frame, NoSlots, AfterOf, TaskCell, no_bound) = std.driver;
 memory = std.memory;
 
 // ---- A task that gives its state --------------------------------------------
@@ -30,9 +30,10 @@ echo_step = function (
     args: 0 u64,
     at: Ref(Frame(u64, NoSlots)),
     out: Ref(u64),
+    mail: Ref(Mail),
     state: 0 u64,
     own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: Access(at.slots.ref, .Uninit)),
-    got: Wake(echo_awaiting(args, state)),
+    got: Wake(mail, echo_awaiting(args, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -40,7 +41,7 @@ echo_step = function (
 ) -> Result(
     (
         host: Host(append(_, done)),
-        next: Step,
+        next: Step(mail),
         after: 0 u64,
         own: AfterOf(echo_state, echo_output, echo_awaiting, echo_slots, echo_access, args, at, out, next, after),
         root: Mask(thread, .Top),
@@ -48,10 +49,10 @@ echo_step = function (
     Exited,
 ) {
     (access = cell, filled = full, result = slot, slots = kids) = own;
-    .Start = got else { .Replied(same = same) { match same { } } };
+    .Start(empty = empty) = got else { .Replied(same = same) { match same { } } };
     (got = value) = memory.move_out(at = at.state.ref);
     mut out.deref = value;
-    .Ok(value = (next = .Done, after = state))
+    .Ok(value = (next = .Done(empty = empty), after = state))
 };
 
 echo: Machine = .Machine(start = echo_start, step = echo_step, Args = u64, Output = echo_output, State = echo_state, Awaiting = echo_awaiting, Slots = echo_slots, SlotAccess = echo_access);
@@ -75,7 +76,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     mut parent.count = 1;
     task: TaskCell(echo, 7) = .TaskCell(
         header = .Header(link = 0, run = 0, waiter = 0),
-        mail = .Letter(reply = .Yield(result = .Ok(value = .Unit)), want = .Request(op = .Yield, bound = no_bound)),
+        mail = .Replied(reply = .Yield(result = .Ok(value = .Unit)), want = .Request(op = .Yield, bound = no_bound)),
         result = 0,
         frame = .Frame(state = 7, slots = .NoSlots),
     );
@@ -88,10 +89,10 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     // The slot is emptied before the record is freed: its access is whole
     // again once the fields the call took are mended.
     memory.move_out(at = parent.slot.header.ref);
-    // The mailbox held the letter written above, a yield's reply: nothing
-    // else is in it.
+    // The mail held the reply written above, a yield's: nothing else is in
+    // it.
     (got = letter) = memory.move_out(at = parent.slot.mail.ref);
-    .Letter(reply = answered) = letter;
+    .Replied(reply = answered) = letter else { .Asked { .Error(reason = exit(status = 1)) } };
     .Yield(result = yielded) = answered else { _ { .Error(reason = exit(status = 1)) } };
     memory.move_out(at = parent.slot.result.ref);
     memory.move_out(at = parent.slot.frame.state.ref);

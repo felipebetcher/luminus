@@ -8,7 +8,7 @@
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Heap) = std.memory;
 (ThreadId, Mask) = std.invariant;
-(Machine, Request, Step, Wake, Frame, NoSlots, AfterOf, TaskCell, Future) = std.driver;
+(Machine, Request, Reply, Mail, Step, Wake, Frame, NoSlots, AfterOf, TaskCell, Future) = std.driver;
 (inline) = std.inline;
 (Instant) = std.system;
 memory = std.memory;
@@ -50,9 +50,10 @@ naps_step = function (
     args: 0 Times,
     at: Ref(Frame(Nap, NoSlots)),
     out: Ref(u64),
+    mail: Ref(Mail),
     state: 0 Nap,
     own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: Access(at.slots.ref, .Uninit)),
-    got: Wake(naps_awaiting(args, state)),
+    got: Wake(mail, naps_awaiting(args, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -60,7 +61,7 @@ naps_step = function (
 ) -> Result(
     (
         host: Host(append(_, done)),
-        next: Step,
+        next: Step(mail),
         after: 0 Nap,
         own: AfterOf(naps_state, naps_output, naps_awaiting, naps_slots, naps_access, args, at, out, next, after),
         root: Mask(thread, .Top),
@@ -72,26 +73,30 @@ naps_step = function (
     match phase {
         .Fresh(first, second) {
             .Refl = read;
-            .Start = got else { .Replied(same = same) { match same { } } };
+            .Start(empty = empty) = got else { .Replied(same = same) { match same { } } };
             mut at.state = .Once(asked = first, second);
-            .Ok(value = (next = .Wait(want = .Request(op = .Sleep, bound = .Bound(until = first, shielded = .No))), after = .Once(asked = first, second)))
+            (access = asking) = memory.write(at = mail, value = .Asked(want = .Request(op = .Sleep, bound = .Bound(until = first, shielded = .No))), access = empty);
+            .Ok(value = (next = .Wait(access = asking), after = .Once(asked = first, second)))
         }
         .Once(asked, second) {
             .Refl = read;
-            .Replied(reply = answer, same = told) = got else { .Start(none = none) { match none { } } };
+            .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
             .Refl = told;
+            (got = answer) = memory.move_out(at = mail.reply.ref);
             .Sleep(result = slept) = answer;
             match slept {
                 .Ok { puts(text = "slept once"); }
                 .Error { puts(text = "the first sleep failed"); }
             };
             mut at.state = .Twice(asked = second);
-            .Ok(value = (next = .Wait(want = .Request(op = .Sleep, bound = .Bound(until = second, shielded = .No))), after = .Twice(asked = second)))
+            (access = asking) = memory.write(at = mail, value = .Asked(want = .Request(op = .Sleep, bound = .Bound(until = second, shielded = .No))));
+            .Ok(value = (next = .Wait(access = asking), after = .Twice(asked = second)))
         }
         .Twice(asked) {
             .Refl = read;
-            .Replied(reply = answer, same = told) = got else { .Start(none = none) { match none { } } };
+            .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
             .Refl = told;
+            (got = answer) = memory.move_out(at = mail.reply.ref);
             .Sleep(result = slept) = answer;
             match slept {
                 .Ok { puts(text = "slept twice"); }
