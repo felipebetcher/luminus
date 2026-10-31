@@ -46,14 +46,14 @@ computed = async function (count: u64) -> u64 {
     count % 1000 + half % 1000
 };
 
-// 24 bytes of header, 8 of result, 8 of the tag of the state, then the stop:
-// 40 of the mail of a yield, its tag and the larger of its request and its
-// reply, and the words held.
-literal_size: Eq(memory.size(TaskCell(literal, (count = 10))), 88) = .Refl;
-alias_size: Eq(memory.size(TaskCell(alias, (count = 10))), 88) = .Refl;
-field_size: Eq(memory.size(TaskCell(field, (pair = .Pair(a = 3, b = 4)))), 96) = .Refl;
-address_size = function (place: Ref(Pair)) -> Eq(memory.size(TaskCell(address, (place))), 88) { .Refl };
-computed_size: Eq(memory.size(TaskCell(computed, (count = 10))), 96) = .Refl;
+// 24 bytes of header, 8 of result, 8 of the tag of the state, one byte and
+// its padding, then the stop: 24 of the mail of a yield, its tag and the
+// larger of its request and its reply, and the words held.
+literal_size: Eq(memory.size(TaskCell(literal, (count = 10))), 72) = .Refl;
+alias_size: Eq(memory.size(TaskCell(alias, (count = 10))), 72) = .Refl;
+field_size: Eq(memory.size(TaskCell(field, (pair = .Pair(a = 3, b = 4)))), 80) = .Refl;
+address_size = function (place: Ref(Pair)) -> Eq(memory.size(TaskCell(address, (place))), 72) { .Refl };
+computed_size: Eq(memory.size(TaskCell(computed, (count = 10))), 80) = .Refl;
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();

@@ -440,6 +440,27 @@ fn tagged(ctx: &mut Ctx, item: Option<ItemRef>, type_con: TypeConId, kept: usize
     ) else {
         return Ok(());
     };
+    // The frame of an async function keeps its tag apart, at the smallest
+    // width that holds its stops: the step reads the tag through the shell
+    // of the frame where a stop's mail is lent (`lang.md` 2.5, 2.10).
+    let frame = lus_syntax::ast::MachinePart::Frame.suffix();
+    if session.interner.get(entry.name.sym).ends_with(&frame) && ctx.lowered().is_some() {
+        let count = ctx
+            .cx()
+            .signature()
+            .type_con(type_con)
+            .map_or(0, |decl| decl.ctors.len());
+        let depth = Lvl(u32::try_from(kept).unwrap_or(u32::MAX));
+        let params: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+        let lookup = |_: Lvl| None;
+        let seen = lus_core::class::Locals::Lookup(depth, &lookup);
+        if lus_core::class::needs_tag(ctx.cx(), seen, type_con, &params)? {
+            ctx.cx_mut()
+                .signature_mut()
+                .set_type_con_tagged(type_con, lus_core::layout::smallest_tag(count))?;
+        }
+        return Ok(());
+    }
     let (asked, misfits) =
         crate::items::read_attributes(session, ast, module.file, entry.definition);
     let Some((width, span)) = asked.tagged.filter(|_| misfits.is_empty()) else {
