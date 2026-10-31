@@ -591,29 +591,38 @@ Every task alive:
 
 | variant | ins/op | peak KB | allocs/op | bytes/op |
 |---|--:|--:|--:|--:|
-| many_all lus_all_evented | 1,201 | 267,196 | 0 | 280.9 |
-| many_all lus_all_ring | 1,323 | 275,112 | 0 | 289.2 |
+| many_all lus_all_evented | 1,229 | 267,196 | 0 | 280.9 |
+| many_all lus_all_ring | 1,351 | 275,112 | 0 | 289.2 |
 | many_all c_all_machine | 429 | 48,340 | 1.000 | 32.0 |
 | many_all c_all_evented | 433 | 48,340 | 1.000 | 32.0 |
 | many_all rs_all_futures | 2,376 | 322,336 | 4.000 | 322.3 |
 | many_all rs_all_tokio_ct | 2,603 | 393,564 | 1.000 | 280.8 |
-| skynet lus_full_evented | 1,148 | 146,624 | 0.091 | 438.2 |
-| skynet lus_full_ring | 1,308 | 148,268 | 0.091 | 453.4 |
+| skynet lus_full_evented, two levels | 1,148 | 146,624 | 0.091 | 438.2 |
+| skynet lus_full_ring, two levels | 1,308 | 148,268 | 0.091 | 453.4 |
 | skynet c_full_machine | 418 | 70,868 | 1.010 | 56.6 |
 | skynet c_full_evented | 422 | 70,868 | 1.010 | 56.6 |
 | skynet rs_full_futures | 2,347 | 615,712 | 4.040 | 554.9 |
 | skynet rs_full_tokio_ct | 2,539 | 427,456 | 1.010 | 273.9 |
 
 - `many_all`: a million tasks in one group of a million seats. A task costs
-  what it costs with 64 alive (1,188 on `evented`): a look and a place
-  each read the word they reach first, and `low` and the rotating start
-  keep them there.
-- `skynet_full` in Luminus is skynet's own tree with every task alive: the
-  root places all 100,000 nodes in one group before it joins any, each node
-  its ten leaves, 1,100,001 tasks. C's and Rust's are a tree of fan-out 10
-  and depth 6 (1,111,111 tasks). A Luminus tree of that depth does not
-  check: a machine four levels of groups deep is "too deep for the checker"
-  (LUS9002), on the library before this change as after.
+  about what it costs with 64 alive (1,090 on `evented`): a look and a
+  place each read the word they reach first, and `low` and the rotating
+  start keep them there. The rows are with the marks (1,201 and 1,323
+  without).
+- The two-level rows are skynet's own tree with every task alive: the root
+  places all 100,000 nodes in one group before it joins any, each node its
+  ten leaves, 1,100,001 tasks. C's and Rust's are a tree of fan-out 10 and
+  depth 6 (1,111,111 tasks). `skynet_full` is now that tree too: it checks
+  since the formation walk reads a type once for the binders it names, and
+  it gives the right sum. It is not measured: it runs 2 minutes on
+  `evented`, where the two-level tree runs in under a second. 98.8% of its
+  instructions are `ends_wake` of `evented.lus`: at each task's end the
+  loop visits every seat it ever used and wakes each task waiting on a
+  group, since it keeps no map from a task to its group (lang.md 4.11).
+  The depth-6 tree has 111,111 nodes waiting on groups among 1.1 million
+  seats, so that is quadratic; `ring.lus` has the same `ends_wake`. The
+  fix is the driver's: a group's `waiter` could hold the seat of the task
+  that sleeps on it, so an end wakes that one task.
 - Bytes per op count the seat tables of the loop (2^20 seats, 2^21 for
   `skynet_full`) and the group's cell spread over the operations; both are
   one allocation, mapped as the seats are used.
