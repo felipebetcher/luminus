@@ -568,6 +568,16 @@ pub const MACHINE_NAMES: &[&str] = &[
     "m#JoinNext",
     "m#CancelAll",
     "m#Room",
+    "OpKind",
+    "OpOf",
+    "Bound",
+    "Kinded",
+    "kinded",
+    "reply_ref",
+    "ReplyOf",
+    "reply_access",
+    "reply_emptied",
+    "split_request",
 ];
 
 impl MachinePart {
@@ -586,7 +596,12 @@ impl MachinePart {
     /// state keeps of it and that it is filled, `hf#0` for that fact where
     /// a stop decides it, `fc#0` and `ffc#0` for the same two as states of
     /// a loop the step writes, `la#0` for the address of the cell, and
-    /// `kf#0` for a fact of it the slots keep; each to `MACHINE_LIMIT`.
+    /// `kf#0` for a fact of it the slots keep; for an `await` on a request
+    /// whose operation the code does not show, `fk#0`, `fo#0`, `fb#0` and
+    /// `fq#0` for what its state keeps of the request by its kind, `ob#0`
+    /// for the bound where the stop takes the request apart, and `o#0` for
+    /// a field of the operation there, by its number; each to
+    /// `MACHINE_LIMIT`.
     pub fn numbered() -> impl Iterator<Item = String> {
         (0..MACHINE_LIMIT).flat_map(|at| {
             [
@@ -632,6 +647,12 @@ impl MachinePart {
                 format!("w#{at}"),
                 format!("ka#{at}"),
                 format!("gw#{at}"),
+                format!("fk#{at}"),
+                format!("fo#{at}"),
+                format!("fb#{at}"),
+                format!("fq#{at}"),
+                format!("ob#{at}"),
+                format!("o#{at}"),
             ]
         })
     }

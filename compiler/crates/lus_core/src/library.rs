@@ -1163,6 +1163,11 @@ table! {
     /// `Future` of `driver.lus`, what a call of an async function gives: an
     /// `await` on a value of it runs the machine it names (`lang.md` 2.5).
     DriverFuture: "driver" "Future" Type;
+    ///
+    /// `Op` of `driver.lus`, the operation of a request: an `await` on a
+    /// request whose operation it cannot see switches on its constructors
+    /// (`lang.md` 2.5).
+    DriverOp: "driver" "Op" Type;
 }
 
 impl Known {

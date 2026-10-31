@@ -2742,6 +2742,11 @@ struct Stop {
     /// in the frame, by their level, with the cell's number: the step binds
     /// them to that address again where it resumes.
     frame_addresses: Vec<(u32, Symbol, usize)>,
+    /// Whether the stop awaits a request whose operation the code does not
+    /// show: the state keeps its kind in the program, `fk#k`, its operation
+    /// and its bound erased by that kind, `fo#k` and `fb#k`, and `fq#k`, the
+    /// equation of the request to them (`lang.md` 2.5).
+    unseen: bool,
 }
 
 /// The arguments of the child of an `await` on a future, as the state names
@@ -2781,6 +2786,11 @@ fn erased_fields(tree: &Gen, at: usize, stop: &Stop) -> BTreeSet<Symbol> {
     }
     if stop.args.is_some() {
         out.insert(tree.sym(&format!("fg#{at}")));
+    }
+    if stop.unseen {
+        for part in ["fo", "fb", "fq"] {
+            out.insert(tree.sym(&format!("{part}#{at}")));
+        }
     }
     out
 }
@@ -2907,6 +2917,16 @@ struct Lowering<'g, 'a, 'c, 's> {
     /// The kinds the function awaits a request of, each the mail of the
     /// record of slots that its stops write their requests into.
     mails: BTreeSet<String>,
+    /// The numbers of the `await`s on a request whose operation the code
+    /// does not show where it stands: each stop switches on the operation
+    /// when it runs (`lang.md` 2.5).
+    unseen: BTreeSet<usize>,
+    /// The constructors of `std.driver.Op`, each a kind, with the names of
+    /// its fields, once an `await` of the function needs them.
+    ops: Vec<(String, Vec<Symbol>)>,
+    /// The branch of such a stop being written: what its state keeps of the
+    /// request.
+    asked: Option<Asked>,
     /// Whether the types of the frame name the parameters the state keeps
     /// as the arguments they equal: where the type of a cell in the frame
     /// names a parameter, the parts over the arguments state facts of the
@@ -2915,6 +2935,18 @@ struct Lowering<'g, 'a, 'c, 's> {
     /// fields' types name a parameter is decided by the layout, which no
     /// variable of the arguments may leave open (`lang.md` 5).
     by_args: bool,
+}
+
+/// The branch of the stop of an `await` on a request whose operation the code
+/// does not show, for the operation of one kind: the kind, the fields of the
+/// operation, each by its name and the local the branch binds it to, and the
+/// local of the bound.
+#[derive(Clone)]
+struct Asked {
+    at: usize,
+    kind: String,
+    fields: Vec<(Symbol, Symbol)>,
+    bound: Symbol,
 }
 
 /// A local with an address whose scope holds an `await`: its cell is a
@@ -3211,6 +3243,9 @@ fn build_parts<'s>(
         frame_stmts,
         kinds: BTreeMap::new(),
         mails: BTreeSet::new(),
+        unseen: BTreeSet::new(),
+        ops: Vec::new(),
+        asked: None,
     };
     lowering.find_kinds(&awaits)?;
     let defs = lowering.parts(&name_text, &data, body, result)?;
@@ -4612,11 +4647,99 @@ impl Lowering<'_, '_, '_, '_> {
             .tree
             .request_value(at, request, out)
             .map_err(|Misplaced(at)| misplaced(self.ctx, at))?;
+        if stop.unseen {
+            let tail = self.ask_unseen(at, &stop, value, out)?;
+            self.tree.span = span;
+            return Ok(tail);
+        }
         let after = self.write_state(at, &stop, out)?;
         let next = self.ask(at, value, out)?;
         let tail = self.ok_step(next, after);
         self.tree.span = span;
         Ok(tail)
+    }
+
+    /// The stop of an `await` on a request whose operation the code does
+    /// not show: the request taken apart with the equation of its kind to
+    /// its parts, then a `match` on its operation, with a branch for each
+    /// kind. The match makes the operation its constructor in the whole
+    /// branch, so the equation is the one the state keeps there. Each
+    /// branch writes the state with the kind, writes the request into the
+    /// mail of that kind, and hands up its wait (`lang.md` 2.5, 2.6).
+    ///
+    /// ```text
+    /// (op = fo#k, bound = ob#k, same = fq#k) = std.driver.split_request(want = <request>);
+    /// match fo#k {
+    ///     .K(f = o#0, ...) {
+    ///         mut at#.state = .State(frame = .AwaitN(..., fk#k = .K, fo#k = .K(f = o#0, ...), fb#k = ob#k, fq#k = fq#k), ...);
+    ///         (access = asking#) = std.driver.ask(want = .Request(op = .K(f = o#0, ...), bound = ob#k), box = at#.slots.m#K.ref);
+    ///         .Ok(value = (next = .Wait(kind = .K, box = at#.slots.m#K.ref, access = asking#), after = ...))
+    ///     }
+    ///     ...
+    /// }
+    /// ```
+    fn ask_unseen(
+        &mut self,
+        at: usize,
+        stop: &Stop,
+        request: ExprId,
+        out: &mut Vec<StmtId>,
+    ) -> Elab<ExprId> {
+        let op_name = format!("fo#{at}");
+        let bound_name = format!("ob#{at}");
+        let same_name = format!("fq#{at}");
+        let bound = self.tree.sym(&bound_name);
+        let split = self.tree.path(&["std", "driver", "split_request"]);
+        let arg = self.tree.arg(Some("want"), request);
+        let call = self.tree.call(split, &[arg]);
+        let labels = [
+            ("op", &op_name),
+            ("bound", &bound_name),
+            ("same", &same_name),
+        ];
+        let parts: Vec<(Option<Symbol>, PatId)> = labels
+            .iter()
+            .map(|(label, name)| (Some(self.tree.sym(label)), self.tree.pat_named(name)))
+            .collect();
+        let pat = self.tree.pat_tuple(&parts);
+        out.push(self.tree.let_stmt(pat, None, call, None));
+        let mut arms = Vec::new();
+        for (kind, labels) in self.ops.clone() {
+            let fields: Vec<(Symbol, Symbol)> = labels
+                .iter()
+                .enumerate()
+                .map(|(number, label)| (*label, self.tree.sym(&format!("o#{number}"))))
+                .collect();
+            let parts: Vec<(Symbol, PatId)> = fields
+                .iter()
+                .map(|(label, local)| (*label, self.tree.pat_name(*local)))
+                .collect();
+            let pat = self.tree.pat_ctor(&kind, &parts);
+            let asked = Asked {
+                at,
+                kind: kind.clone(),
+                fields,
+                bound,
+            };
+            self.asked = Some(asked.clone());
+            let mut out = Vec::new();
+            let after = self.write_state(at, stop, &mut out);
+            self.asked = None;
+            let after = after?;
+            let op = self.op_value(&asked);
+            let bound = self.tree.name_of(bound);
+            let list = [
+                self.tree.arg(Some("op"), op),
+                self.tree.arg(Some("bound"), bound),
+            ];
+            let ctor = self.tree.ctor("Request");
+            let value = self.tree.call(ctor, &list);
+            let next = self.ask_kind(&kind, value, &mut out)?;
+            let tail = self.ok_step(next, after);
+            arms.push((pat, self.tree.block(&out, Some(tail))));
+        }
+        let op = self.tree.name(&op_name);
+        Ok(self.tree.matching(op, &arms))
     }
 
     /// The request of the `await` numbered `at` written into the empty mail
@@ -4632,6 +4755,12 @@ impl Lowering<'_, '_, '_, '_> {
     /// The empty access is cut from the record of slots, where it is found.
     fn ask(&mut self, at: usize, request: ExprId, out: &mut Vec<StmtId>) -> Elab<ExprId> {
         let kind = self.kind_at(at)?;
+        self.ask_kind(&kind, request, out)
+    }
+
+    /// The same, for a request of the kind `kind`.
+    fn ask_kind(&mut self, kind: &str, request: ExprId, out: &mut Vec<StmtId>) -> Elab<ExprId> {
+        let kind = kind.to_string();
         let ask = self.tree.path(&["std", "driver", "ask"]);
         let mail = self.mail_address(&kind);
         // A bare name of the entry's own name fills it by that name
@@ -4891,7 +5020,55 @@ impl Lowering<'_, '_, '_, '_> {
                 erased.push(self.tree.arg(Some(&format!("fw#{at}")), value));
             }
         }
+        // The request by the kind the branch of the stop matched, and the
+        // equation to it, which the match makes hold by computation.
+        if let Some(at) = at.filter(|_| stop.unseen && !parts) {
+            let asked = self.asked.clone();
+            if let Some(asked) = asked.filter(|asked| asked.at == at) {
+                let kind = self.tree.ctor(&asked.kind);
+                first.push(self.tree.arg(Some(&format!("fk#{at}")), kind));
+                let op = self.op_value(&asked);
+                erased.push(self.tree.arg(Some(&format!("fo#{at}")), op));
+                let bound = self.tree.name_of(asked.bound);
+                erased.push(self.tree.arg(Some(&format!("fb#{at}")), bound));
+                let same = self.tree.name(&format!("fq#{at}"));
+                erased.push(self.tree.arg(Some(&format!("fq#{at}")), same));
+            }
+        }
         (first, erased)
+    }
+
+    /// `fk#k`, ... of the state of the `await` numbered `at`, each bound by
+    /// its own name.
+    fn kinded_pats(&mut self, at: usize, parts: &[&str]) -> Vec<(Symbol, PatId)> {
+        parts
+            .iter()
+            .map(|part| {
+                let name = self.tree.sym(&format!("{part}#{at}"));
+                (name, self.tree.pat_name(name))
+            })
+            .collect()
+    }
+
+    /// `.K(f = o#0, ...)`: the operation the branch of the stop took apart,
+    /// written again from its fields.
+    fn op_value(&mut self, asked: &Asked) -> ExprId {
+        let ctor = self.tree.ctor(&asked.kind);
+        if asked.fields.is_empty() {
+            return ctor;
+        }
+        let list: Vec<Arg> = asked
+            .fields
+            .iter()
+            .map(|(label, local)| {
+                let value = self.tree.name_of(*local);
+                Arg {
+                    name: Some(Ident::new(*label, self.tree.span)),
+                    value,
+                }
+            })
+            .collect();
+        self.tree.call(ctor, &list)
     }
 
     // ---- the parts after an `await` and of a loop ---------------------------------
@@ -5191,6 +5368,61 @@ impl Lowering<'_, '_, '_, '_> {
                 fields.push(self.tree.binder_of(name, asking));
             }
         }
+        // The request of an `await` whose operation the code does not show,
+        // by its kind: the kind in the program, which the step reads where it
+        // resumes, and the rest erased, with the equation to the request. A
+        // part after the `await` takes the reply at the request, and none of
+        // these (`lang.md` 2.5).
+        if let Some(at) = at.filter(|_| stop.unseen && !parts) {
+            fields.extend(self.kinded_binders(at, stop, &reach)?);
+        }
+        Ok(fields)
+    }
+
+    /// `fk#k: OpKind, fo#k: 0 OpOf(fk#k), fb#k: 0 Bound,
+    /// fq#k: Eq(.Kinded(fk#k, fo#k, fb#k), kinded(<request>))`: the fields of
+    /// the state of the `await` numbered `at` on a request whose operation
+    /// the code does not show.
+    fn kinded_binders(
+        &mut self,
+        at: usize,
+        stop: &Stop,
+        reach: &Rc<BTreeMap<u32, Reach>>,
+    ) -> Elab<Vec<Binder>> {
+        let kind = format!("fk#{at}");
+        let op = format!("fo#{at}");
+        let bound = format!("fb#{at}");
+        let mut fields = Vec::new();
+        let ty = self.tree.path(&["std", "driver", "OpKind"]);
+        fields.push(self.tree.binder(&kind, ty));
+        let op_of = self.tree.path(&["std", "driver", "OpOf"]);
+        let arg = self.tree.name(&kind);
+        let arg = self.tree.arg(None, arg);
+        let ty = self.tree.call(op_of, &[arg]);
+        let ty = self.tree.marked(Mark::Zero, ty);
+        fields.push(self.tree.binder(&op, ty));
+        let ty = self.tree.path(&["std", "driver", "Bound"]);
+        let ty = self.tree.marked(Mark::Zero, ty);
+        fields.push(self.tree.binder(&bound, ty));
+        let want = stop.want.ok_or(ElabError::Core(CoreError::BadId))?;
+        let want = self.core_of(want, stop.want_level, reach.clone());
+        let kinded = self.tree.path(&["std", "driver", "kinded"]);
+        let arg = self.tree.arg(None, want);
+        let left = self.tree.call(kinded, &[arg]);
+        // A constructor takes its arguments by position.
+        let list: Vec<Arg> = [&kind, &op, &bound]
+            .into_iter()
+            .map(|name| {
+                let value = self.tree.name(name);
+                self.tree.arg(None, value)
+            })
+            .collect();
+        let ctor = self.tree.ctor("Kinded");
+        let right = self.tree.call(ctor, &list);
+        let head = self.tree.name("Eq");
+        let list = [self.tree.arg(None, right), self.tree.arg(None, left)];
+        let ty = self.tree.call(head, &list);
+        fields.push(self.tree.binder(&format!("fq#{at}"), ty));
         Ok(fields)
     }
 
@@ -5648,6 +5880,9 @@ impl Lowering<'_, '_, '_, '_> {
                 fields.push((field, self.tree.pat_name(field)));
             }
         }
+        if stop.unseen {
+            fields.extend(self.kinded_pats(at, &["fk", "fo", "fb", "fq"]));
+        }
         let pat = self.tree.pat_ctor_with(
             &format!("Await{}", at + 1),
             &fields,
@@ -5686,58 +5921,147 @@ impl Lowering<'_, '_, '_, '_> {
         };
         let tail = match stop.child {
             Some(machine) => self.step_child(at, machine, false, &cont, &mut out)?,
+            None if stop.unseen => {
+                // The kind the state keeps says which mail holds the reply.
+                let mut arms = Vec::new();
+                for (kind, _) in self.ops.clone() {
+                    let mut arm = Vec::new();
+                    let reply = self.take_reply(at, &kind, true, &mut arm);
+                    let tail = self.call_after(at, &stop, reply, &mut arm)?;
+                    let pat = self.tree.pat_ctor(&kind, &[]);
+                    arms.push((pat, self.tree.block(&arm, Some(tail))));
+                }
+                let kind = self.tree.name(&format!("fk#{at}"));
+                self.tree.matching(kind, &arms)
+            }
             None => {
-                // `.Replied(want = wanted#, same = asked#, access = post#) = got# else {
-                // .Start(none = none#) { match none# { } } };`
-                let reply_name = format!("reply#{at}");
-                let wanted = self.tree.pat_named("wanted#");
-                let asked = self.tree.pat_named("asked#");
-                let post = self.tree.pat_named(POST);
-                let want_sym = self.tree.sym("want");
-                let same_sym = self.tree.sym("same");
-                let access_sym = self.tree.sym("access");
-                let replied = self.tree.pat_ctor(
-                    "Replied",
-                    &[(want_sym, wanted), (same_sym, asked), (access_sym, post)],
-                );
-                let none = self.tree.pat_named("none#");
-                let none_sym = self.tree.sym("none");
-                let start = self.tree.pat_ctor("Start", &[(none_sym, none)]);
-                let refuted = self.refuted("none#");
-                let exits = self.tree.out.add_branches(&[Branch {
-                    pat: start,
-                    body: refuted,
-                }]);
-                let got = self.tree.name("got#");
-                out.push(self.tree.let_stmt(replied, None, got, Some(exits)));
-                out.push(self.refl("asked#"));
-                // `(got = reply#k) = std.memory.move_out(at = at#.slots.m#K.reply.ref);`:
-                // the reply is taken out of the mail of its kind where it
-                // lies, at the request the access states, and the mail is
-                // left empty for the part after, which takes it so at every
-                // stop (`lang.md` 2.10, 4.11).
-                let move_out = self.tree.path(&["std", "memory", "move_out"]);
                 let kind = self.kind_at(at)?;
-                let mail = {
-                    let at = self.tree.name("at#");
-                    let slots = self.tree.field(at, "slots");
-                    self.tree.field(slots, &mail_field(&kind))
-                };
-                let field = self.tree.field(mail, "reply");
-                let address = self.tree.expr(Expr::AddressOf(field));
-                let list = [self.tree.arg(Some("at"), address)];
-                let call = self.tree.call(move_out, &list);
-                let got_sym = self.tree.sym("got");
-                let reply = self.tree.pat_named(&reply_name);
-                let pat = self.tree.pat_tuple(&[(Some(got_sym), reply)]);
-                out.push(self.tree.let_stmt(pat, None, call, None));
-                let reply = self.tree.name(&reply_name);
+                let reply = self.take_reply(at, &kind, false, &mut out);
                 self.call_after(at, &stop, reply, &mut out)?
             }
         };
         let body = self.tree.block(&out, Some(tail));
         self.tree.span = span;
         Ok((pat, body))
+    }
+
+    /// The reply to the request of the `await` numbered `at`, of the kind
+    /// `kind`, taken out of the mail of that kind where it lies:
+    ///
+    /// ```text
+    /// .Replied(want = wanted#, same = asked#, access = post#) = got# else {
+    ///     .Start(none = none#) { match none# { } } };
+    /// .Refl = asked#;
+    /// (got = reply#k) = std.memory.move_out(at = at#.slots.m#K.reply.ref);
+    /// ```
+    ///
+    /// The reply is read at the request the access states, and the mail is
+    /// left empty for the part after, which takes it so at every stop
+    /// (`lang.md` 2.10, 4.11).
+    ///
+    /// Where the code does not show the kind (`unseen`), the reply is read at
+    /// the request the stop awaited, through the same address moved along
+    /// `fq#k`, the equation the state keeps; the address is one word at every
+    /// kind, so each instance of the step reads the reply at the type of its
+    /// own request:
+    ///
+    /// ```text
+    /// ra#k: std.memory.Ref(std.driver.ReplyOf(.K, fo#k, fb#k)) = at#.slots.m#K.reply.ref;
+    /// std.driver.reply_access(at = ra#k, same = fq#k);
+    /// (got = reply#k) = std.memory.move_out(at = std.driver.reply_ref(at = ra#k, same = fq#k));
+    /// std.driver.reply_emptied(at = ra#k, same = fq#k);
+    /// ```
+    fn take_reply(&mut self, at: usize, kind: &str, unseen: bool, out: &mut Vec<StmtId>) -> ExprId {
+        let reply_name = format!("reply#{at}");
+        let wanted = self.tree.pat_named("wanted#");
+        let asked = self.tree.pat_named("asked#");
+        let post = self.tree.pat_named(POST);
+        let want_sym = self.tree.sym("want");
+        let same_sym = self.tree.sym("same");
+        let access_sym = self.tree.sym("access");
+        let replied = self.tree.pat_ctor(
+            "Replied",
+            &[(want_sym, wanted), (same_sym, asked), (access_sym, post)],
+        );
+        let none = self.tree.pat_named("none#");
+        let none_sym = self.tree.sym("none");
+        let start = self.tree.pat_ctor("Start", &[(none_sym, none)]);
+        let refuted = self.refuted("none#");
+        let exits = self.tree.out.add_branches(&[Branch {
+            pat: start,
+            body: refuted,
+        }]);
+        let got = self.tree.name("got#");
+        out.push(self.tree.let_stmt(replied, None, got, Some(exits)));
+        out.push(self.refl("asked#"));
+        let move_out = self.tree.path(&["std", "memory", "move_out"]);
+        let mut address = self.reply_address(kind);
+        let place = format!("ra#{at}");
+        if unseen {
+            // The address is viewed at the request the access to the mail
+            // states (`lang.md` 2.10).
+            let ty = {
+                let kind = self.tree.ctor(kind);
+                let op = self.tree.name(&format!("fo#{at}"));
+                let bound = self.tree.name(&format!("fb#{at}"));
+                let list = [
+                    self.tree.arg(None, kind),
+                    self.tree.arg(None, op),
+                    self.tree.arg(None, bound),
+                ];
+                let head = self.tree.path(&["std", "driver", "ReplyOf"]);
+                let reply = self.tree.call(head, &list);
+                let arg = self.tree.arg(None, reply);
+                let head = self.tree.path(&["std", "memory", "Ref"]);
+                self.tree.call(head, &[arg])
+            };
+            let pat = self.tree.pat_named(&place);
+            out.push(self.tree.let_stmt(pat, Some(ty), address, None));
+            out.push(self.kinded_move(at, "reply_access", &place));
+            let reply_ref = self.tree.path(&["std", "driver", "reply_ref"]);
+            let same = self.tree.name(&format!("fq#{at}"));
+            let at_value = self.tree.name(&place);
+            let list = [
+                self.tree.arg(Some("at"), at_value),
+                self.tree.arg(Some("same"), same),
+            ];
+            address = self.tree.call(reply_ref, &list);
+        }
+        let list = [self.tree.arg(Some("at"), address)];
+        let call = self.tree.call(move_out, &list);
+        let got_sym = self.tree.sym("got");
+        let reply = self.tree.pat_named(&reply_name);
+        let pat = self.tree.pat_tuple(&[(Some(got_sym), reply)]);
+        out.push(self.tree.let_stmt(pat, None, call, None));
+        if unseen {
+            out.push(self.kinded_move(at, "reply_emptied", &place));
+        }
+        self.tree.name(&reply_name)
+    }
+
+    /// `at#.slots.m#K.reply.ref`: the address of the reply in the mail of
+    /// the kind `kind`.
+    fn reply_address(&mut self, kind: &str) -> ExprId {
+        let at = self.tree.name("at#");
+        let slots = self.tree.field(at, "slots");
+        let mail = self.tree.field(slots, &mail_field(kind));
+        let field = self.tree.field(mail, "reply");
+        self.tree.expr(Expr::AddressOf(field))
+    }
+
+    /// `std.driver.<name>(at = ra#k, same = fq#k);`: the access to the
+    /// reply moved along the equation the state of the `await` numbered
+    /// `at` keeps.
+    fn kinded_move(&mut self, at: usize, name: &str, place: &str) -> StmtId {
+        let head = self.tree.path(&["std", "driver", name]);
+        let place = self.tree.name(place);
+        let same = self.tree.name(&format!("fq#{at}"));
+        let list = [
+            self.tree.arg(Some("at"), place),
+            self.tree.arg(Some("same"), same),
+        ];
+        let call = self.tree.call(head, &list);
+        self.tree.expr_stmt(call)
     }
 
     /// Each linked local of a stop bound again to its definition, read off
@@ -6445,7 +6769,9 @@ impl Lowering<'_, '_, '_, '_> {
             .filter_map(|frame| frame.looped)
             .flat_map(|(looped, _)| bound_in(self.tree.src, looped))
             .collect();
-        self.stop_with(Some(at), node, seen, named, looped, BTreeSet::new())
+        let mut stop = self.stop_with(Some(at), node, seen, named, looped, BTreeSet::new())?;
+        stop.unseen = self.unseen.contains(&at);
+        Ok(stop)
     }
 
     /// What the part of the loop numbered `number` takes where the step
@@ -7025,6 +7351,7 @@ impl Lowering<'_, '_, '_, '_> {
             want_level,
             child,
             args,
+            unseen: false,
         })
     }
 
@@ -7581,16 +7908,56 @@ impl Lowering<'_, '_, '_, '_> {
             };
             let (want, level) = self.through_equation(&seen, at, want, level);
             let Some(kind) = self.request_kind(&seen, want, level) else {
-                return Err(never(
-                    self.ctx,
-                    *node,
-                    "an `await` on a request whose operation is not one constructor of `Op`",
-                ));
+                // The operation is known only when the step runs: the stop
+                // has the mail of every kind, and switches on it.
+                if self.ops.is_empty() {
+                    self.ops = self.op_ctors(*node)?;
+                }
+                for (kind, _) in &self.ops {
+                    self.mails.insert(kind.clone());
+                }
+                self.unseen.insert(at);
+                continue;
             };
             self.mails.insert(kind.clone());
             self.kinds.insert(at, kind);
         }
         Ok(())
+    }
+
+    /// The constructors of `std.driver.Op`, each the name of a kind, with the
+    /// names of its fields: those given by name or position first, then the
+    /// others, as a pattern and a call write them (`lang.md` 2.3, 2.6).
+    fn op_ctors(&self, node: ExprId) -> Elab<Vec<(String, Vec<Symbol>)>> {
+        let cx = self.ctx.cx();
+        let signature = cx.signature();
+        let missing = || never(self.ctx, node, "an `await` with no `Op` of `std.driver`");
+        let op = signature
+            .builtins()
+            .type_con(lus_core::library::Known::DriverOp)
+            .and_then(|op| signature.type_con(op))
+            .ok_or_else(missing)?;
+        let mut out = Vec::with_capacity(op.ctors.len());
+        for ctor in &op.ctors {
+            let decl = signature.ctor(*ctor).ok_or_else(missing)?;
+            let mut binders = cx
+                .store()
+                .telescope(decl.fields)
+                .unwrap_or_default()
+                .to_vec();
+            binders.sort_by_key(|binder| {
+                !matches!(
+                    binder.role,
+                    lus_core::term::Role::Named | lus_core::term::Role::Positional
+                )
+            });
+            let fields = binders
+                .iter()
+                .map(|binder| self.tree.sym(&self.ctx.text_of(binder.name)))
+                .collect();
+            out.push((self.ctx.text_of(decl.name), fields));
+        }
+        Ok(out)
     }
 
     /// The name of the constructor of the operation of a request, a term
@@ -8656,6 +9023,41 @@ impl Lowering<'_, '_, '_, '_> {
                 branches.push((pat, self.tree.block(&[], Some(value))));
                 continue;
             }
+            if stop.unseen {
+                // The request by its kind, in the mail of that kind.
+                fields.extend(self.kinded_pats(at, &["fk", "fo", "fb"]));
+                let pat =
+                    self.tree
+                        .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
+                let mut arms = Vec::new();
+                for (kind, _) in self.ops.clone() {
+                    let mail = {
+                        let slots = self.tree.name(SLOTS);
+                        let mail = self.tree.field(slots, &mail_field(&kind));
+                        self.tree.expr(Expr::AddressOf(mail))
+                    };
+                    let kind_value = self.tree.ctor(&kind);
+                    let op = self.tree.name(&format!("fo#{at}"));
+                    let bound = self.tree.name(&format!("fb#{at}"));
+                    let list = [
+                        self.tree.arg(None, kind_value),
+                        self.tree.arg(None, op),
+                        self.tree.arg(None, bound),
+                        self.tree.arg(None, mail),
+                    ];
+                    let asking = self.tree.ctor("Asking");
+                    let asked = self.tree.call(asking, &list);
+                    let some = self.tree.ctor("Some");
+                    let arg = self.tree.arg(Some("value"), asked);
+                    let value = self.tree.call(some, &[arg]);
+                    let pat = self.tree.pat_ctor(&kind, &[]);
+                    arms.push((pat, self.tree.block(&[], Some(value))));
+                }
+                let kind = self.tree.name(&format!("fk#{at}"));
+                let value = self.tree.matching(kind, &arms);
+                branches.push((pat, self.tree.block(&[], Some(value))));
+                continue;
+            }
             let pat = self
                 .tree
                 .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
@@ -9325,13 +9727,31 @@ impl Lowering<'_, '_, '_, '_> {
                 .map(|field| (field.field, self.tree.pat_name(field.field)))
                 .collect();
             let Some(machine) = stop.child else {
+                if stop.unseen {
+                    fields.extend(self.kinded_pats(at, &["fk"]));
+                }
                 let pat =
                     self.tree
                         .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
                 // The mail of the stop's kind is the driver's: it holds the
-                // request (`lang.md` 4.11).
-                let kind = self.kind_at(at)?;
-                let held = self.frame_tokens(&stop, &slots, Some(&kind))?;
+                // request (`lang.md` 4.11). Where the code does not show the
+                // kind, it is the one the state keeps.
+                let held = match stop.unseen {
+                    true => {
+                        let mut arms = Vec::new();
+                        for (kind, _) in self.ops.clone() {
+                            let held = self.frame_tokens(&stop, &slots, Some(&kind))?;
+                            let pat = self.tree.pat_ctor(&kind, &[]);
+                            arms.push((pat, self.tree.block(&[], Some(held))));
+                        }
+                        let kind = self.tree.name(&format!("fk#{at}"));
+                        self.tree.matching(kind, &arms)
+                    }
+                    false => {
+                        let kind = self.kind_at(at)?;
+                        self.frame_tokens(&stop, &slots, Some(&kind))?
+                    }
+                };
                 let stmts = self.frame_addresses_in_kids();
                 branches.push((pat, self.tree.block(&stmts, Some(held))));
                 continue;
