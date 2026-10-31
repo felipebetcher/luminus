@@ -2582,6 +2582,56 @@ pub take_request = function (want: 0 Request, box: Ref(Mail), access: Access(box
     (request, same = .Refl, empty = empty)
 };
 
+// An operation known to be a yield, which holds nothing, ended.
+yielded = function (op: Op, is: Eq(op, .Yield)) {
+    match op {
+        .Yield { }
+        .Read { match is { } }
+        .Write { match is { } }
+        .Accept { match is { } }
+        .Connect { match is { } }
+        .Ready { match is { } }
+        .Notify { match is { } }
+        .Sleep { match is { } }
+        .Spawn { match is { } }
+        .Join { match is { } }
+        .Cancel { match is { } }
+        .JoinNext { match is { } }
+        .CancelAll { match is { } }
+        .Room { match is { } }
+    }
+};
+
+// The access to a cell, as it is: a cell cut by field is mended where it is
+// asked whole.
+kept = tracked function (T: Type, at: Ref(T), content: 0 Content(T), access: Access(at, content)) -> (access: Access(at, content)) {
+    (access)
+};
+
+// A yield read where it lies in the mail: its bound, with the mail emptied
+// in place, where the task asked one, and the access back where it asked
+// anything else. A yield holds no token, so nothing of it is copied but its
+// bound (lang.md 2.6, 2.10).
+pub asked_yield = function (want: 0 Request, box: Ref(Mail), access: Access(box, .Init(.Asked(want))))
+    -> Result(
+        (bound: Bound, same: Eq(want, .Request(op = .Yield, bound)), empty: Access(box, .Uninit)),
+        (access: Access(box, .Init(.Asked(want)))),
+    ) {
+    match box.want.op.ref {
+        .Yield {
+            bound = box.want.bound;
+            memory.forget(at = box.want.bound.ref);
+            (got = gone, same = was) = memory.move_out(at = box.want.op.ref);
+            yielded(op = gone, is = sym(inited(was)));
+            .Ok(value = (bound, same = .Refl))
+        }
+        _ {
+            (access = whole) = kept(at = box);
+            .Error(reason = (access = whole))
+        }
+    }
+};
+
 // Performs the request that lies in the mail `mail`, as `perform` does, and
 // writes its reply over it there. The request is moved out whole, as
 // `perform` takes it.

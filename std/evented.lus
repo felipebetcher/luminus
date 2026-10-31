@@ -26,7 +26,7 @@ bytes = std.bytes;
 (Name) = std.ghost;
 (View, Write, Cell, Seen, view) = std.atomic;
 atomic = std.atomic;
-(Driver, Machine, TaskCell, Fresh, Ended, Request, Reply, Wake, Free, Own, Header, Promised, Words, Ender, Waiter, RunOf, StepOf, Joinable, GroupHead) = std.driver;
+(Driver, Machine, TaskCell, Fresh, Ended, Request, Reply, Mail, Wake, Free, Own, Header, Promised, Words, Ender, Waiter, RunOf, StepOf, Joinable, GroupHead) = std.driver;
 driver = std.driver;
 (Descriptor, Waits, Open, May, Stopped, Instant, never, Interest, descriptor_number) = std.system;
 system = std.system;
@@ -659,10 +659,10 @@ Seat = type (thread: ThreadId) {
 
 // What a task whose request waits keeps, in the loop's array of sleepers at
 // its seat's index, while its seat is `.Asleep`: its request as the call that
-// would have blocked left it, at the index of the request, the answer its
-// step will read, and what its step left. Only a request that waits reaches
-// this array, so a task that runs and yields moves its few words and no
-// request.
+// would have blocked left it, at the index of the request, the task's mail,
+// empty since the request was taken out of it, the answer its step will
+// read, and what its step left. Only a request that waits reaches this
+// array, so a task that runs and yields moves its few words and no request.
 Sleeper = type (thread: ThreadId) {
     Sleeper(
         size: Nat,
@@ -676,7 +676,7 @@ Sleeper = type (thread: ThreadId) {
         ender: Ender(Done, head.waiter.ref),
         want: 0 Request,
         waiting: Parked(want),
-        box: Ref(driver.Letter),
+        box: Ref(Mail),
         s: Name,
         wake: Name,
         fill: Name,
@@ -2230,7 +2230,7 @@ settle = function (
     (host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, g: 0 u64, grew: Le(nat(f), nat(g)), tasks: Tasks(places, g), over: u64, joiner: u64),
     Exited,
 ) {
-    .Asked(want, box, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) = stepped else {
+    .Asked(box, want = want, access = asked, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, m = m, parked = parked, stake = stake) = stepped else {
         .Ended(task = task) {
             (old) = driver.finish(word = head.waiter.ref, ender = ender, task = task);
             (tasks = freed) = give_seat(tasks, i);
@@ -2240,17 +2240,19 @@ settle = function (
     // The stop is the high bit of the task's end word, read before its
     // request (lang.md 4.11).
     (stop, ender = looked) = driver.stopped(word = head.waiter.ref, ender = ender);
-    // A yield is answered here, as `begin` would answer it: the task is
-    // queued at the back of the ring with its answer.
-    .Request(op, bound) = want;
-    .Yield = op else {
-        _ {
-            .Ok(value = (tasks = begun, tried, bound = kept, until, group)) = begin(held, tasks, want = .Request(op, bound), who = who_of(i), stop) else {
+    // A yield is answered here, as `begin` would answer it, where it lies in
+    // the mail: the task is queued at the back of the ring with its answer.
+    // Any other request is taken out of the mail and begun.
+    .Ok(value = (bound, same = yielding, empty = empty)) = driver.asked_yield(box, want = want, access = asked) else {
+        .Error(reason = (access = other)) {
+            (request, same = was, empty = empty) = driver.take_request(box, want = want, access = other);
+            .Refl = was;
+            .Ok(value = (tasks = begun, tried, bound = kept, until, group)) = begin(held, tasks, want = request, who = who_of(i), stop) else {
                 .Error(reason) { .Error(reason) }
             };
             match tried {
                 .Answered(reply) {
-                    (half = back_half, waking = waking) = driver.answer(box, reply, want = .Request(op, bound), s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
+                    (half = back_half, waking = waking) = driver.answer(box, reply, want = request, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
                     .Ok(value = (tasks = placed)) = put_seat(
                         tasks = begun,
                         i,
@@ -2271,7 +2273,7 @@ settle = function (
                     .Ok(value = (tasks = placed)) = put_sleeper(
                         tasks = asleep,
                         i,
-                        sleeper = .Sleeper(cell, step, head, waiting, box, bound = kept, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, want = .Request(op, bound), s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
+                        sleeper = .Sleeper(cell, step, head, waiting, box, bound = kept, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, want = request, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
                     ) else {
                         .Error(reason) { .Error(reason) }
                     };
@@ -2282,6 +2284,7 @@ settle = function (
             }
         }
     };
+    .Refl = yielding;
     halted: driver.Stop = match bound.shielded {
         .Yes { .Go }
         .No { stop }
@@ -2290,7 +2293,7 @@ settle = function (
         .Go { .Yield(result = .Ok(value = .Unit)) }
         .Halt { .Yield(result = .Error(reason = .Cancelled)) }
     };
-    (half = back_half, waking = waking) = driver.answer(box, reply, want = .Request(op = .Yield, bound), s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
+    (half = back_half, waking = waking) = driver.answer(box, reply, want = want, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
     .Ok(value = (tasks = placed)) = put_seat(
         tasks,
         i,
@@ -2329,7 +2332,7 @@ resume = function (
     ender: Ender(Done, head.waiter.ref),
     want: 0 Request,
     tried: Tried(want),
-    box: Ref(driver.Letter),
+    box: Ref(Mail),
     s: Name,
     wake: Name,
     fill: Name,
@@ -2850,11 +2853,12 @@ look_out = function (
 
 // Where the root stands: it runs, with what wakes it; it was answered and
 // runs at the end of the pass, after the tasks queued before it, as a yield
-// does; or its request waits.
-Rooted = type (asked: Option(Request)) {
-    Running(got: Wake(asked)),
-    Queued(got: Wake(asked)),
-    Sleeping(want: 0 Request, waiting: Parked(want), same: Eq(asked, .Some(value = want))),
+// does; or its request waits, taken out of its mail, which is empty until
+// the reply is written there.
+Rooted = type (mail: Ref(Mail), asked: Option(Request)) {
+    Running(got: Wake(mail, asked)),
+    Queued(got: Wake(mail, asked)),
+    Sleeping(want: 0 Request, waiting: Parked(want), same: Eq(asked, .Some(value = want)), empty: Access(mail, .Uninit)),
 };
 
 // Empties the seats a run used, at its end. A task joined before its parent
@@ -3043,9 +3047,11 @@ run_loop = function (
     args: 0 F.Args,
     at: Ref(driver.Frame(F.State(args), F.Slots(args))),
     out: Ref(F.Output(args)),
+    mail: Ref(Mail),
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
     fresh: Eq(F.Awaiting(args, state), .None),
+    empty: Access(mail, .Uninit),
     thread: ThreadId,
     places: 0 Places(thread),
     f: 0 u64,
@@ -3075,7 +3081,8 @@ run_loop = function (
         access: Access(events, after),
         still: Filled(after),
         host: Host(append(_, done)),
-        own: driver.After(F, args, at, out, .Done, state),
+        empty: Access(mail, .Uninit),
+        own: (access: Access(at.state.ref, .Uninit), value: 0 F.Output(args), result: Access(out, .Init(value)), slots: Access(at.slots.ref, .Uninit)),
     ),
     Exited,
 ) {
@@ -3083,7 +3090,7 @@ run_loop = function (
     loop (
         current: 0 F.State(args) = state,
         own: Own(F, args, at, out, current) = own,
-        rooted: Rooted(F.Awaiting(args, current)) = .Running(got = .Start(none = fresh)),
+        rooted: Rooted(mail, F.Awaiting(args, current)) = .Running(got = .Start(none = fresh, empty = empty)),
         g: 0 u64 = f,
         tasks: Tasks(places, g) = tasks,
         now: Instant = 0,
@@ -3104,43 +3111,61 @@ run_loop = function (
     ) unbounded {
         match rooted {
             .Running(got) {
-                .Ok(value = (next, after = after, own = left)) = driver.step_machine(at, out, got, F = F, args = args, state = current, own = own) else {
+                .Ok(value = (next, after = after, own = left)) = driver.step_machine(at, out, mail, got, F = F, args = args, state = current, own = own) else {
                     .Error(reason) { .Error(reason) }
                 };
-                .Wait(want) = next else {
-                    .Done {
+                .Wait(want = want, access = asked) = next else {
+                    .Done(empty = gone) {
                         .Ok(value = (tasks = drained, still = kept)) = drain(held, tasks, now, events, slots, door, full = full) else {
                             .Error(reason) { .Error(reason) }
                         };
-                        .Ok(value = (tasks = drained, still = kept, own = left))
+                        .Ok(value = (tasks = drained, still = kept, empty = gone, own = left))
                     }
                 };
                 (access = a, filled = fl, result = r, slots = s, asks = told) = left;
-                .Ok(value = (tasks = begun, tried, until, group)) = begin(held, tasks, want, who = root_who, stop = .Go) else {
-                    .Error(reason) { .Error(reason) }
-                };
-                match tried {
-                    .Answered(reply) {
-                        match group & yielded == 0 {
-                            .Yes {
-                                self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = begun, now, root_until, root_bits, root_group, pass, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                // The root's yield is answered where it lies in its mail, as
+                // `begin` answers one; any other request is taken out of the
+                // mail and begun, and its reply written there.
+                .Ok(value = (bound, same = yielding, empty = cleared)) = driver.asked_yield(box = mail, want = want, access = asked) else {
+                    .Error(reason = (access = other)) {
+                        (request, same = was, empty = cleared) = driver.take_request(box = mail, want = want, access = other);
+                        .Refl = was;
+                        .Ok(value = (tasks = begun, tried, until, group)) = begin(held, tasks, want = request, who = root_who, stop = .Go) else {
+                            .Error(reason) { .Error(reason) }
+                        };
+                        match tried {
+                            .Answered(reply) {
+                                (access = replied) = memory.write(at = mail, value = .Replied(reply, want = request), access = cleared);
+                                match group & yielded == 0 {
+                                    .Yes {
+                                        self(rooted = .Running(got = .Replied(same = told, access = replied)), tasks = begun, now, root_until, root_bits, root_group, pass, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                                    }
+                                    .No {
+                                        (tasks = counted, queued) = queued_of(tasks = begun);
+                                        started: u64 = match pass == 0 {
+                                            .Yes { queued }
+                                            .No { pass }
+                                        };
+                                        self(rooted = .Queued(got = .Replied(same = told, access = replied)), tasks = counted, now, root_until, root_bits, root_group, pass = started, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                                    }
+                                }
                             }
-                            .No {
-                                // Where no pass is under way, the one after
-                                // which the root runs is over what is queued.
-                                (tasks = counted, queued) = queued_of(tasks = begun);
-                                started: u64 = match pass == 0 {
-                                    .Yes { queued }
-                                    .No { pass }
-                                };
-                                self(rooted = .Queued(got = .Replied(reply, want = want, same = told)), tasks = counted, now, root_until, root_bits, root_group, pass = started, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                            .Waiting(parked = waiting) {
+                                self(rooted = .Sleeping(waiting, want = request, same = told, empty = cleared), tasks = begun, now, root_until = until, root_bits = 0, root_group = group, pass, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
                             }
                         }
                     }
-                    .Waiting(parked = waiting) {
-                        self(rooted = .Sleeping(waiting, want = want, same = told), tasks = begun, now, root_until = until, root_bits = 0, root_group = group, pass, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
-                    }
-                }
+                };
+                .Refl = yielding;
+                (access = replied) = memory.write(at = mail, value = .Replied(reply = .Yield(result = .Ok(value = .Unit)), want = want), access = cleared);
+                // Where no pass is under way, the one after which the root
+                // runs is over what is queued.
+                (tasks = counted, queued) = queued_of(tasks);
+                started: u64 = match pass == 0 {
+                    .Yes { queued }
+                    .No { pass }
+                };
+                self(rooted = .Queued(got = .Replied(same = told, access = replied)), tasks = counted, now, root_until, root_bits, root_group, pass = started, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
             }
             .Queued(got) {
                 match pass == 0 {
@@ -3252,7 +3277,8 @@ run_loop = function (
                                         (tried) = give_up(parked = waiting, why = .TimedOut, mine, want = want, low = low);
                                         match tried {
                                             .Answered(reply) {
-                                                self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = counted, now, root_until = never, root_bits = 0, root_group = 0, pass = queued, looked = 0, since)
+                                                (access = replied) = memory.write(at = mail, value = .Replied(reply, want = want));
+                                                self(rooted = .Running(got = .Replied(same = told, access = replied)), tasks = counted, now, root_until = never, root_bits = 0, root_group = 0, pass = queued, looked = 0, since)
                                             }
                                             .Waiting(parked = kept) {
                                                 self(rooted = .Sleeping(waiting = kept, want = want, same = told), tasks = counted, now, root_until, root_bits = 0, root_group, pass = queued, looked = 0, since)
@@ -3264,7 +3290,8 @@ run_loop = function (
                                         .Ok(value = (tasks = performed, tried)) = perform(tasks = counted, tried = first, want = want, again = .Yes) else { .Error(reason) { .Error(reason) } };
                                         match tried {
                                             .Answered(reply) {
-                                                self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = performed, now, root_until = never, root_bits = 0, root_group = 0, pass = queued, looked = 0, since)
+                                                (access = replied) = memory.write(at = mail, value = .Replied(reply, want = want));
+                                                self(rooted = .Running(got = .Replied(same = told, access = replied)), tasks = performed, now, root_until = never, root_bits = 0, root_group = 0, pass = queued, looked = 0, since)
                                             }
                                             .Waiting(parked = kept) {
                                                 self(rooted = .Sleeping(waiting = kept, want = want, same = told), tasks = performed, now, root_until, root_bits = 0, root_group, pass = queued, looked = 0, since)
@@ -3356,7 +3383,7 @@ block_on = function (
     done: List(Event),
     host: Host(done),
 ) -> Result((rt: Polling(thread), root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
-    .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
+    .Fresh(shell = sh, header = hd, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
     .Polling(poller = held, tables = kept, door = bell, polls = right, rings = rings, clears = clears) = rt;
     // A ring of a bell armed before the loop sleeps rings the doorbell: its
     // descriptor and 1, so never 0 (driver.lus).
@@ -3420,9 +3447,10 @@ block_on = function (
         slept = no_seat_used(at = sleepers, access = sleepers_blank, alloc = sleepers_owned).seated,
         in_use = .InUse(_, _, _),
     );
-    .Ok(value = (tasks = left, polls = back, still = kept_full, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) = run_loop(
+    .Ok(value = (tasks = left, polls = back, still = kept_full, host = ran, empty = ml_back, own = (access = gone, value = got, result = filled, slots = empty))) = run_loop(
         at = at.frame.ref,
         out = at.result.ref,
+        mail = at.mail.ref,
         held,
         tasks,
         events,
@@ -3433,6 +3461,7 @@ block_on = function (
         state = first,
         own = tokens,
         fresh = none,
+        empty = ml,
         polls = right,
         access = caught,
         full = caught_full,
@@ -3482,7 +3511,7 @@ block_on = function (
     .Ok(value = (
         rt = .Polling(poller = held, tables, door = bell, polls = back, rings = rings, clears = clears),
         host = woken,
-        ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
+        ended = .Ended(shell = sh, header = hd, mail = ml_back, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
     ))
 };
 

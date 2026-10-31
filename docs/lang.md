@@ -11003,8 +11003,10 @@ pub Answer = tracked type (box: Ref(Mail), want: Request, wake: Name, fill: Name
   is the request the task asked. It holds an `Answer`, `.Pending`; the step
   keeps the rest of the task in an invariant of the thread, which the family
   `Parked` names for the driver.
-- The driver takes out of the mail what the operation needs, the whole
-  request with `take_request`, and `driver.answer` writes the reply over it
+- The driver takes out of the mail what the operation needs: the bound of
+  a yield, read where it lies, with `asked_yield`, which empties the mail
+  in place, and any other request whole, with `take_request`. Then
+  `driver.answer` writes the reply over it
   and fills the answer with the access to the mail. The driver wakes the
   step again with the half of the answer's `Stake` and the ticket of `wake`
   that `answer` gives. The step takes the access out of the answer and
@@ -11307,14 +11309,20 @@ above), written in order from the first and never wiped: the cells below
 the count of seats used hold seats and the rest are empty, so a run sets up
 nothing it does not use, and empties at its end only the cells it used. A
 seat holds what steps a task, its cell, its `run` and its header; what a
-task whose request waits keeps, the request with the answer it will read,
-is at the same index of a second array; and four arrays of words hold the
-seat's link on the ring of seats to visit, its mark, its deadline and an
-entry of the stack of freed seats. The loop's counts are in one cell, and its functions
-take that cell's address. A spawned task
+task whose request waits keeps, what the request held as the call that
+would have blocked left it, the access to the task's mail, empty, and the
+answer it will read, is at the same index of a second array; and four
+arrays of words hold the seat's link on the ring of seats to visit, its
+mark, its deadline and an entry of the stack of freed seats. The loop's
+counts are in one cell, and its functions take that cell's address. A
+yield is answered where it lies in the task's mail, its bound read there
+and the mail emptied in place (`asked_yield` of `driver.lus`); any other
+request is moved out of the mail whole where it is begun (`take_request`),
+and its reply written there when it comes (`answer`). A spawned task
 sits in a seat and is stepped through its cell and its `run`; the key of a
 spawn is its seat, and `.Cancel` checks the header's address in the seat
-before it acts. The root is stepped through `step_machine`. When the root
+before it acts. The root is stepped through `step_machine`, with the mail
+of its `TaskCell`, whose requests and replies go the same way. When the root
 ends, the tasks still live are stepped to their ends before `block_on`
 returns: a member of a group the root did not join is collected from the
 group by a later root.
