@@ -1,0 +1,78 @@
+variant S_i64_i64_i64 { A(i64, i64); B(i64); }
+variant Dec { Yes; No; }
+variant S_i64_i64_i64_tag { A; B; }
+symbol puts(const ptr) -> int
+string s0 = "the shell read .A"
+string s1 = "the shell read another constructor"
+string s2 = "the cell was mended at .A"
+string s3 = "the field holds another number"
+string s4 = "the cell holds .B"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 5
+    v1 = const 6
+    v2 = make S_i64_i64_i64.A(v0, v1)
+    v3 = slot S_i64_i64_i64
+    store v3, v2
+    v4 = const 8
+    v5 = elemaddr inbounds v3, byte, v4
+    v6 = const 7
+    store v5, v6
+    v7 = call main_dkind(v3)
+    v8 = const 1
+    v9 = compare eq i64 v7, v8 : Dec
+    switch v9 { Yes => b1, No => b2 }
+b1():
+    v10 = string s0
+    v11 = callsymbol puts(v10)
+    jump b3()
+b2():
+    v12 = string s1
+    v13 = callsymbol puts(v12)
+    jump b3()
+b3():
+    v14 = const 5
+    v15 = const 6
+    v16 = make S_i64_i64_i64.A(v14, v15)
+    v17 = load v3 : S_i64_i64_i64_tag
+    switch v17 { A => b4, B => b5 }
+b4():
+    v18 = const 8
+    v19 = elemaddr inbounds v3, byte, v18
+    v20 = load v19 : i64
+    v21 = const 7
+    v22 = compare eq i64 v20, v21 : Dec
+    switch v22 { Yes => b6, No => b7 }
+b5():
+    v28 = string s4
+    v29 = callsymbol puts(v28)
+    jump b9()
+b6():
+    v23 = string s2
+    v24 = callsymbol puts(v23)
+    jump b8()
+b7():
+    v25 = string s3
+    v26 = callsymbol puts(v25)
+    jump b8()
+b8():
+    v27 = load v3 : S_i64_i64_i64
+    jump b9()
+b9():
+    return
+}
+
+function main_dkind(v0: ptr noalias readonly nonnull) -> (i64) total {
+b0(v0: ptr):
+    v1 = load v0 : S_i64_i64_i64_tag
+    switch v1 { A => b1, B => b2 }
+b1():
+    v2 = const 1
+    return v2
+b2():
+    v3 = const 2
+    return v3
+}
+
+main = main_dmain
