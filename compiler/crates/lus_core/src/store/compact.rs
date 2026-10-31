@@ -12,7 +12,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, NatId, Origin};
 use crate::ids::{TelescopeId, TermId};
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
+    Binder, BranchData, DecidedData, FixData, Form, InPlace, LetData, MatchData, Range, Term,
 };
 
 /// What the store held from a mark on, read off before the store goes back
@@ -335,11 +335,19 @@ impl Tail {
             Some(default) => Some(self.term_at(store, default, rec)?),
             None => None,
         };
+        let place = match data.place {
+            Some(place) => Some(InPlace {
+                at: self.term_at(store, place.at, rec)?,
+                access: self.term_at(store, place.access, rec)?,
+            }),
+            None => None,
+        };
         let made = MatchData {
             scrutinee: self.term_at(store, data.scrutinee, rec)?,
             motive: self.term_at(store, data.motive, rec)?,
             branches: store.add_branches(&branches),
             default,
+            place,
             ..data
         };
         Ok(store.add_match(made))

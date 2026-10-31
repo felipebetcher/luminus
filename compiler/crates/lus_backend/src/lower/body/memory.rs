@@ -4,7 +4,8 @@
 //! **An address is a value** (`lang.md` 2.10 and 5). The cell of a local
 //! with an address is a slot of the frame, and what the binding names is its
 //! address: the access to it and its frame mark are tokens. The address of a
-//! field is the address of its record plus a constant offset. The end of a
+//! field is the address of its record plus a constant offset, and so is the
+//! address of a field of a constructor in a cell. The end of a
 //! cell, the cut of an access by field and its mend take tokens and give
 //! tokens, so they are nothing. A read and a write through an address are
 //! calls of the library, lowered with the other instructions of the table
@@ -41,7 +42,7 @@ use std::rc::Rc;
 use lus_core::check::tokens::is_some_type;
 use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{FormId, Lvl, Origin, TermId};
+use lus_core::ids::{CtorId, FormId, Lvl, Origin, TermId};
 use lus_core::integer::Width;
 use lus_core::library::Known;
 use lus_core::term::{Binder, Form, Term};
@@ -196,6 +197,16 @@ impl Fields<'_> {
             Fields::InBlock(_, block) => block.len(),
         }
     }
+}
+
+/// Where the cell of a field of a constructor sits in the cell of its type
+/// (`lang.md` 2.10).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ArmPlace {
+    /// A field of the struct of a type laid out as one constructor.
+    Field(LayoutId, u32),
+    /// That many bytes from the start of the cell.
+    Byte(u64),
 }
 
 /// One step from the address of what a cell holds to one of its leaves.
@@ -399,6 +410,24 @@ impl Lowering<'_> {
                     None => vec![one_of(base, origin)?],
                 }
             }
+            // The field of a constructor in a cell is at a constant offset
+            // from the cell, as the field of a record is (`lang.md` 2.10
+            // and 5).
+            Form::Arm(at, ctor, field) => {
+                let found = self.arm_in(w.leaves, at, ctor, field, origin)?;
+                let base = self.lower(w, at, Tail::No, rec)?;
+                if !w.live {
+                    return Ok(Vec::new());
+                }
+                let base = one_of(base, origin)?;
+                match found {
+                    ArmPlace::Field(of, field) => {
+                        w.one(Op::FieldAddr { base, of, field }, origin)?
+                    }
+                    ArmPlace::Byte(0) => vec![base],
+                    ArmPlace::Byte(offset) => vec![at_byte(w, base, offset, origin)?],
+                }
+            }
             // The address of a constant is the address of a data symbol
             // that holds its value, read-only (`lang.md` 2.15 and 5).
             Form::ConstantRef(global) => {
@@ -577,6 +606,60 @@ impl Lowering<'_> {
             Lay::Leaf(_) | Lay::Array { .. } => Ok(None),
             Lay::Unaligned(_) => Err(unaligned_record(origin)),
         }
+    }
+
+    /// Where the cell of field `field` of the constructor `ctor` sits in the
+    /// cell of a type of several constructors the address `at` points to
+    /// (`lang.md` 2.10). The offsets are those of the backend's own layout
+    /// of that type, the one the checker's is compared with (`lang.md` 5):
+    /// where the records of the constructors start, after the tag or at 0
+    /// with none, plus where the field sits in the record of `ctor`. A type
+    /// laid out as the one constructor it builds is that record, and its
+    /// field is found as the field of a record is.
+    fn arm_in(
+        &mut self,
+        leaves: &mut Leaves,
+        at: TermId,
+        ctor: CtorId,
+        field: u32,
+        origin: Origin,
+    ) -> Result<ArmPlace, LowerError> {
+        let ty = self.type_here(at, origin)?;
+        let cell = ref_pointee(self.cx, &ty).ok_or_else(|| {
+            internal(
+                origin,
+                "the address of a field of a constructor of what is no address",
+            )
+        })?;
+        let depth = self.scope.depth();
+        let cell = self.close_erased(depth, &cell, origin)?;
+        let found = leaves
+            .ctor_field_index(self.cx, self.levels, self.names, depth, &cell, ctor, field)
+            .map_err(|error| self.leaf_error(error, origin, depth, &cell))?;
+        let Some((number, index)) = found else {
+            return Ok(match self.field_in(leaves, at, field, origin)? {
+                Some((of, field)) => ArmPlace::Field(of, field),
+                None => ArmPlace::Byte(0),
+            });
+        };
+        let Lay::Leaf(Ty::Variant(variant)) = self.lay_here(leaves, depth, &cell, origin)? else {
+            return Err(internal(
+                origin,
+                "a cell of several constructors that holds no variant",
+            ));
+        };
+        // A field of no byte has no place in the record of its constructor:
+        // its address is where that record starts.
+        crate::layout::arm_offset(
+            leaves.builder().program(),
+            self.target,
+            variant,
+            number,
+            index,
+        )
+        .map_err(|_| internal(origin, "a variant with no layout on its target"))?
+        .map(ArmPlace::Byte)
+        .ok_or_else(|| internal(origin, "a field past the record of its constructor"))
     }
 
     // ---- array literals -------------------------------------------------------

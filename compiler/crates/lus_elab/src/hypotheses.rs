@@ -471,7 +471,23 @@ impl ScopeRead {
             };
             let known = crate::equal_types::is_known(ctx, &local.ty).unwrap_or(false)
                 && own.is_none_or(|own| crate::equal_types::is_known(ctx, &own).unwrap_or(false));
-            if let Some(kept) = kept.filter(|_| !through && known && ctx.cx().work_left() > 0) {
+            // A read that names a name the checker gave after the local
+            // reads what that level holds here, which a later hole may hold
+            // another local at: it is not kept (`lang.md` 4.2). The facts
+            // stand under the binders of the hole, of which `places` are at
+            // or below the local.
+            let past = |ctx: &mut Ctx, (facts, _): &(Vec<(String, Value, Value)>, Vec<String>)| {
+                let values: Vec<Value> = facts
+                    .iter()
+                    .flat_map(|(_, value, ty)| [value.clone(), ty.clone()])
+                    .collect();
+                crate::facts::levels_of(ctx, &values).map_or(true, |levels| {
+                    levels.iter().any(|level| level.0 as usize >= places)
+                })
+            };
+            if let Some(kept) = kept.filter(|kept| {
+                !through && known && ctx.cx().work_left() > 0 && !past(ctx, kept)
+            }) {
                 crate::tokens::keep_fields(ctx, at, &local, &defs, places, kept);
             }
         }
@@ -1083,6 +1099,9 @@ fn fields_again_are(
     let mark = ctx.cx().store().mark();
     let mut now = InScope::default();
     let mut read = Some((Vec::new(), Vec::new()));
+    // What was kept names no name the checker gave after it, so the scope
+    // is read again with every value written out (`lang.md` 4.2).
+    ctx.cx().names_off();
     if let Some((term, value)) = root_of(ctx, site, local) {
         let text = ctx.text_of(local.name);
         let root = Root::of(false, at, local, defs);
@@ -1096,6 +1115,7 @@ fn fields_again_are(
             &mut read,
         );
     }
+    ctx.cx().names_back_on();
     let cut = ctx.cx().work_left() == 0;
     let names = |name: Name| name.0.to_string();
     let text = |ctx: &mut Ctx, value: &Value| {

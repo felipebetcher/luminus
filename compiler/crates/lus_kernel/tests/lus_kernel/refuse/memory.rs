@@ -5,7 +5,8 @@
 use lus_core::ids::GlobalId;
 use lus_core::library::{Found, Known};
 use lus_core::store::Evidence;
-use lus_core::term::{PiClass, Written};
+use lus_core::term::{InPlace, MatchData, PiClass, Term, Written};
+use lus_core::testing::{Arm, Scope};
 use lus_kernel::Why;
 
 use crate::forms::{
@@ -976,4 +977,115 @@ fn the_address_of_a_field_is_taken_only_where_its_constructor_is_visible() {
             fm.refused_for(id, Why::Hidden);
         }
     }
+}
+
+// ---- a `match` on an address -------------------------------------------------------
+
+/// ```text
+/// woken = function (p: Ref(Seat), old: 0 Seat, access: Access(p, .Init(old)))
+///     -> Access(p, .Init(old)) {
+///     r = read(p, access);
+///     match p {          // the tag read through r.access
+///         .Woke(ticks) { r.access }
+///         .Free { r.access }
+///     }
+/// };
+/// ```
+/// `Seat = type { Woke(ticks: u64), Free }`. The `match` takes apart `old`,
+/// the value the access states the cell holds, and reads the tag through the
+/// access it names: `access`, which the read took, when `stale` says so.
+fn woken(stale: bool) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let word = fm.c.u64_ty;
+    let ticks = fm.c.b.written(Written::None, "ticks", word);
+    let seat = fm.c.b.declare_type("Seat", &[], &[]);
+    let woke = fm.c.b.declare_ctor(seat, "Woke", &[ticks], &[]);
+    let free = fm.c.b.declare_ctor(seat, "Free", &[], &[]);
+    let ty = E::Con(seat);
+    let old = fm.init(ty.clone(), v("old"));
+    let result = fm.access(ty.clone(), v("p"), old, whole());
+    let params = [
+        plain("p", fm.ref_of(ty.clone())),
+        ghost("old", ty.clone()),
+        plain("access", result.clone()),
+    ];
+    let given = of("r", 2);
+    let named = match stale {
+        true => v("access"),
+        false => given.clone(),
+    };
+
+    // The `match` stands under the parameters and `r`. Each branch has the
+    // hypothesis `Eq(Seat, old, .C(fields))` (`lang.md` 2.6).
+    let mut scope = Scope::new();
+    scope.push_all(&["p", "old", "access", "r"]);
+    let depth = scope.len();
+    let scrutinee = fm.term(&mut scope, &v("old"));
+    scope.push("#scrutinee");
+    let motive = fm.term(&mut scope, &result);
+    scope.truncate(depth);
+    let ctors: [(_, &[&str]); 2] = [(woke, &["ticks"]), (free, &[])];
+    let mut bodies = Vec::with_capacity(ctors.len());
+    let mut facts = Vec::with_capacity(ctors.len());
+    for (ctor, names) in ctors {
+        scope.push_all(names);
+        let taken = match names {
+            [] => E::Ctor(ctor),
+            _ => call(
+                E::Ctor(ctor),
+                &names.iter().map(|name| v(name)).collect::<Vec<_>>(),
+            ),
+        };
+        let fact = fm.eq(ty.clone(), v("old"), taken);
+        facts.push(fm.term(&mut scope, &fact));
+        scope.push("#same");
+        bodies.push(fm.term(&mut scope, &given));
+        scope.truncate(depth);
+    }
+    let arms: Vec<Arm> = ctors
+        .iter()
+        .zip(&bodies)
+        .map(|(&(ctor, names), &body)| Arm {
+            ctor: Some(ctor),
+            names,
+            body,
+        })
+        .collect();
+    let mut matched =
+        fm.c.b
+            .match_full(scrutinee, Some(seat), "#scrutinee", motive, &arms, None);
+    for (number, fact) in facts.into_iter().enumerate() {
+        let same = fm.c.b.erased("#same", fact);
+        matched = fm.c.b.with_hypotheses(matched, number, &[same]);
+    }
+    let at = fm.term(&mut scope, &v("p"));
+    let access = fm.term(&mut scope, &here(named));
+    let Some(Term::Match(made)) = fm.c.b.store.term(matched) else {
+        panic!("match_full makes a match");
+    };
+    let Some(data) = fm.c.b.store.match_data(made) else {
+        panic!("the store does not hold that match");
+    };
+    let place = Some(InPlace { at, access });
+    let made = fm.c.b.store.add_match(MatchData { place, ..data });
+    let matched = fm.c.b.add(Term::Match(made));
+
+    let read = fm.read(ty.clone(), v("p"), v("old"), whole(), v("access"));
+    let read_gives = fm.read_gives(ty, v("p"), v("old"), whole());
+    let body = block(&[("r", read_gives, read)], E::Closed(matched));
+    let id = fm.acting("woken", &params, result, body);
+    (fm, id)
+}
+
+#[test]
+fn a_match_on_an_address_through_an_access_a_read_took_is_refused() {
+    // `lang.md` 2.6: the read took `access` and gave another token back.
+    // What `access` states is what the cell held before the read.
+    let (fm, id) = woken(true);
+    fm.refused(id, Why::Marks);
+}
+
+#[test]
+fn a_match_on_an_address_through_the_access_the_read_gave_back_passes() {
+    woken(false).0.accepted();
 }

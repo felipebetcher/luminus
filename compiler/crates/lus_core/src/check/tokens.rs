@@ -127,6 +127,10 @@ pub enum Refused {
     /// A cut or a mend of a record whose constructor the definition does not
     /// see (`lang.md` 2.9 and 2.10).
     NotVisible,
+    /// A mend of a variant to another constructor than its shell keeps:
+    /// another constructor is written whole, into the empty cell (`lang.md`
+    /// 2.10).
+    AnotherArm,
 }
 
 impl Refused {
@@ -143,7 +147,9 @@ impl Refused {
             }
             Refused::CannotDie => CheckCode::CellCannotDie,
             Refused::ContentNotKnown => CheckCode::CellNotFull,
-            Refused::AnotherContent(_) | Refused::AnotherToken(_) => CheckCode::ContentDiffers,
+            Refused::AnotherContent(_) | Refused::AnotherToken(_) | Refused::AnotherArm => {
+                CheckCode::ContentDiffers
+            }
             Refused::NotVisible => CheckCode::OpenedOutsideItsModule,
         }
     }
@@ -189,6 +195,10 @@ impl Refused {
             Refused::NotVisible => {
                 "the constructor of the record is not visible here, so its access is not cut \
                  into its fields, nor mended from them"
+            }
+            Refused::AnotherArm => {
+                "the cell is mended at the constructor its shell keeps: another constructor is \
+                 written whole, into the empty cell"
             }
         }
     }
@@ -421,6 +431,94 @@ fn held(cx: &Cx, names: &Names, content: &Value, rec: u32) -> Result<Held, CoreE
     })
 }
 
+/// Whether a value is the constructor `ctor` applied, in weak head normal
+/// form.
+fn is_ctor(cx: &Cx, value: &Value, ctor: CtorId, rec: u32) -> Result<bool, CoreError> {
+    Ok(matches!(force_at(cx, value.clone(), rec)?, Value::Ctor(id, _) if id == ctor))
+}
+
+/// Whether a cell of this type holds a `type` of several constructors, none
+/// of which refines an index: a variant, whose fields are those of the
+/// constructor it holds (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// One [`force_at`] of the type, and one lookup of each of its constructors.
+///
+/// # Called by
+///
+/// [`arm_of`], [`cut_pieces`], `lus_elab::memory::with_place`,
+/// `lus_elab::matching::in_place`.
+pub fn variant(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    let Value::TypeCon(id, _) = force_at(cx, ty.clone(), rec)? else {
+        return Ok(false);
+    };
+    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    if decl.ctors.len() < 2 {
+        return Ok(false);
+    }
+    for ctor in &decl.ctors {
+        let ctor = cx.signature().ctor(*ctor).ok_or(CoreError::BadId)?;
+        if !ctor.result_indices.is_empty() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Which record a cell of `ty` holding `content` is the cells of: `Some(None)`
+/// for a record, `Some(Some(ctor))` for a variant whose content is `.Init`
+/// of that constructor applied, and `None` for a variant whose content
+/// states no constructor and for any other type (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// [`variant`], then one [`force_at`] of the content and of its value.
+///
+/// # Called by
+///
+/// `At::pieces`, [`cut_pieces`], `lus_elab::moves::record_ctor`.
+fn arm_of(
+    cx: &Cx,
+    names: &Names,
+    ty: &Value,
+    content: &Value,
+    rec: u32,
+) -> Result<Option<Option<CtorId>>, CoreError> {
+    if !variant(cx, ty, rec)? {
+        return Ok(Some(None));
+    }
+    let Held::Full(value) = held(cx, names, content, rec)? else {
+        return Ok(None);
+    };
+    let Value::Ctor(ctor, _) = force_at(cx, value, rec)? else {
+        return Ok(None);
+    };
+    Ok(Some(Some(ctor)))
+}
+
+/// The constructor the content of a cell of `ty` states, where the cell
+/// holds a variant (`lang.md` 2.10): `Some(None)` for a cell of a record,
+/// `Some(Some(ctor))` for a variant whose content is `.Init` of `ctor`
+/// applied, and `None` where the content states no constructor.
+///
+/// # Cost
+///
+/// As [`arm_of`].
+///
+/// # Called by
+///
+/// `lus_elab::memory::with_place`, `lus_elab::moves::record_ctor`.
+pub fn stated_arm(
+    cx: &Cx,
+    ty: &Value,
+    content: &Value,
+    rec: u32,
+) -> Result<Option<Option<CtorId>>, CoreError> {
+    let names = Names::of(cx)?;
+    arm_of(cx, &names, ty, content, rec)
+}
+
 /// Whether two values at `depth` convert, with nothing unknown solved by the
 /// question.
 fn same(
@@ -573,7 +671,16 @@ pub fn record_ctor(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<CtorId>, Core
 }
 
 /// The record a cell of this type holds, or `None` when it holds none.
-fn record_of(cx: &Cx, ty: &Value, under: Under<'_>, rec: u32) -> Result<Option<Record>, CoreError> {
+/// `arm` is the constructor of a type of several whose fields are meant: a
+/// cell of such a type holds the record of the constructor its content
+/// states (`lang.md` 2.10). `None` asks a record of one constructor.
+fn record_of(
+    cx: &Cx,
+    ty: &Value,
+    under: Under<'_>,
+    arm: Option<CtorId>,
+    rec: u32,
+) -> Result<Option<Record>, CoreError> {
     let telescope = |id| cx.store().telescope(id).map(<[Binder]>::to_vec);
     let mut entries: Vec<Entry> = Vec::new();
     let mut current = ty.clone();
@@ -610,11 +717,13 @@ fn record_of(cx: &Cx, ty: &Value, under: Under<'_>, rec: u32) -> Result<Option<R
             }
             Value::TypeCon(id, args) => {
                 let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-                let [only] = decl.ctors.as_slice() else {
-                    return Ok(None);
+                let chosen = match (arm, decl.ctors.as_slice()) {
+                    (None, [only]) => *only,
+                    (Some(arm), ctors) if ctors.len() > 1 && ctors.contains(&arm) => arm,
+                    _ => return Ok(None),
                 };
                 let params = cx.store().telescope_len(decl.params) as usize;
-                let ctor = *cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
+                let ctor = *cx.signature().ctor(chosen).ok_or(CoreError::BadId)?;
                 let Some(given) = args.get(..params) else {
                     return Ok(None);
                 };
@@ -750,14 +859,15 @@ fn cell_of(
     depth: Lvl,
     cell: &Value,
     field: usize,
+    arm: Option<CtorId>,
     rec: u32,
 ) -> Result<CellType, CoreError> {
-    let fresh = record_of(cx, cell, Under::Fresh(depth), rec)?.ok_or(CoreError::Malformed)?;
+    let fresh = record_of(cx, cell, Under::Fresh(depth), arm, rec)?.ok_or(CoreError::Malformed)?;
     let left_out = fresh.left_out(cx, depth, field, rec)?;
     // The types again, with what the cell leaves out standing at the place
     // it has among the binders of the tuple type.
-    let named =
-        record_of(cx, cell, Under::Among(depth, &left_out), rec)?.ok_or(CoreError::Malformed)?;
+    let named = record_of(cx, cell, Under::Among(depth, &left_out), arm, rec)?
+        .ok_or(CoreError::Malformed)?;
     let own = named.params.saturating_add(field);
     if left_out.is_empty() {
         let ty = named.field(field)?.ty.clone();
@@ -849,9 +959,13 @@ impl At<'_> {
         class_of(self.cx, class::Locals::Lookup(depth, &lookup), ty)
     }
 
-    /// The address of a field of the record at `at`.
-    fn field_at(at: &Value, field: usize, name: Name) -> Value {
-        form_value(FormValue::Field(at.clone(), count(field), name))
+    /// The address of a field of the record at `at`, or of the constructor
+    /// `arm` in the cell there.
+    fn field_at(at: &Value, arm: Option<CtorId>, field: usize, name: Name) -> Value {
+        match arm {
+            Some(ctor) => form_value(FormValue::Arm(at.clone(), ctor, count(field))),
+            None => form_value(FormValue::Field(at.clone(), count(field), name)),
+        }
     }
 
     /// A value written out as a type names it (`lang.md` 2.10): an array
@@ -1015,21 +1129,52 @@ impl At<'_> {
         stated: &Value,
     ) -> Result<Result<Vec<Piece>, Refused>, CoreError> {
         let depth = self.depth();
-        let fresh = record_of(self.cx, &whole.ty, Under::Fresh(depth), self.rec)?
+        // A cell of a type of several constructors is the record of the one
+        // `stated` holds (`lang.md` 2.10).
+        let Some(arm) = arm_of(self.cx, &self.names, &whole.ty, stated, self.rec)? else {
+            return Ok(Err(Refused::ContentNotKnown));
+        };
+        if let Some(ctor) = arm
+            && !self.cx.sees(ctor)
+        {
+            return Ok(Err(Refused::NotVisible));
+        }
+        let fresh = record_of(self.cx, &whole.ty, Under::Fresh(depth), arm, self.rec)?
             .ok_or(CoreError::Malformed)?;
         let full = match held(self.cx, &self.names, &whole.content, self.rec)? {
             Held::Stuck => return Ok(Err(Refused::ContentNotKnown)),
             Held::Empty => None,
-            Held::Full(value) => Some(
-                record_of(self.cx, &whole.ty, Under::Value(&value), self.rec)?
-                    .ok_or(CoreError::Malformed)?,
-            ),
+            Held::Full(value) => {
+                // The content of a variant is of the constructor that is
+                // cut: the shell keeps its tag (`lang.md` 2.10). Its fields
+                // are read off that constructor, not projected from the
+                // name it is written as.
+                let value = match arm {
+                    Some(ctor) => {
+                        if !is_ctor(self.cx, &value, ctor, self.rec)? {
+                            return Ok(Err(Refused::AnotherArm));
+                        }
+                        force_at(self.cx, value, self.rec)?
+                    }
+                    None => value,
+                };
+                Some(
+                    record_of(self.cx, &whole.ty, Under::Value(&value), arm, self.rec)?
+                        .ok_or(CoreError::Malformed)?,
+                )
+            }
         };
         let fixed = match held(self.cx, &self.names, stated, self.rec)? {
-            Held::Full(value) => Some(
-                record_of(self.cx, &whole.ty, Under::Value(&value), self.rec)?
-                    .ok_or(CoreError::Malformed)?,
-            ),
+            Held::Full(value) => {
+                let value = match arm {
+                    Some(_) => force_at(self.cx, value, self.rec)?,
+                    None => value,
+                };
+                Some(
+                    record_of(self.cx, &whole.ty, Under::Value(&value), arm, self.rec)?
+                        .ok_or(CoreError::Malformed)?,
+                )
+            }
             Held::Empty | Held::Stuck => None,
         };
         let classes = fresh.classes(self.cx, self.locals)?;
@@ -1045,7 +1190,7 @@ impl At<'_> {
             let name = fresh.field(field)?.name;
             match (class, &full) {
                 (Class::One | Class::Many, _) => {
-                    let cell = cell_of(self.cx, depth, &whole.ty, field, self.rec)?;
+                    let cell = cell_of(self.cx, depth, &whole.ty, field, arm, self.rec)?;
                     let names_erased_only = !cell.left_out.is_empty()
                         && cell
                             .left_out
@@ -1060,7 +1205,7 @@ impl At<'_> {
                             field,
                             name,
                             ty: fixed.field(field)?.ty.clone(),
-                            at: Self::field_at(&whole.at, field, name),
+                            at: Self::field_at(&whole.at, arm, field, name),
                             holds,
                             left_out: 0,
                         });
@@ -1082,7 +1227,7 @@ impl At<'_> {
                         field,
                         name,
                         ty: cell.ty,
-                        at: Self::field_at(&whole.at, field, name),
+                        at: Self::field_at(&whole.at, arm, field, name),
                         holds,
                         left_out: cell.left_out.len(),
                     });
@@ -1320,15 +1465,37 @@ impl At<'_> {
     fn field(&mut self, at: TermId, field: u32) -> Result<Judged, CoreError> {
         let ty = self.type_of(at)?;
         let pointed = pointee(self.cx, &ty, self.rec)?.ok_or(CoreError::Malformed)?;
+        self.field_of(&pointed, None, field)
+    }
+
+    /// `Arm(at, ctor, i)`: the address of the cell of a field in the
+    /// program of the constructor `ctor`, in a cell of a type of several
+    /// constructors (`lang.md` 2.10). The address names the field whatever
+    /// the cell holds: only an access cut at that constructor is at it.
+    fn arm(&mut self, at: TermId, ctor: CtorId, field: u32) -> Result<Judged, CoreError> {
+        let ty = self.type_of(at)?;
+        let pointed = pointee(self.cx, &ty, self.rec)?.ok_or(CoreError::Malformed)?;
+        self.field_of(&pointed, Some(ctor), field)
+    }
+
+    /// The type of the address of a field in the program of the record a
+    /// cell of `pointed` holds, of the constructor `arm` where it is a type
+    /// of several.
+    fn field_of(
+        &mut self,
+        pointed: &Value,
+        arm: Option<CtorId>,
+        field: u32,
+    ) -> Result<Judged, CoreError> {
         let depth = self.depth();
-        let record = record_of(self.cx, &pointed, Under::Fresh(depth), self.rec)?
+        let record = record_of(self.cx, pointed, Under::Fresh(depth), arm, self.rec)?
             .ok_or(CoreError::Malformed)?;
         let classes = record.classes(self.cx, self.locals)?;
         let class = classes.get(field as usize).ok_or(CoreError::Malformed)?;
         if !class.in_program() {
             return Ok(Err(Refused::NoCell(field)));
         }
-        let cell = cell_of(self.cx, depth, &pointed, field as usize, self.rec)?;
+        let cell = cell_of(self.cx, depth, pointed, field as usize, arm, self.rec)?;
         ref_of(self.cx, cell.ty, self.rec).map(Ok)
     }
 
@@ -1606,8 +1773,8 @@ impl At<'_> {
             .type_con(Known::DeviceDevice)
             .ok_or(CoreError::BadId)?;
         let depth = self.depth();
-        let fresh =
-            record_of(self.cx, ty, Under::Fresh(depth), self.rec)?.ok_or(CoreError::Malformed)?;
+        let fresh = record_of(self.cx, ty, Under::Fresh(depth), None, self.rec)?
+            .ok_or(CoreError::Malformed)?;
         let classes = fresh.classes(self.cx, self.locals)?;
         let mut pieces = Vec::new();
         for (field, class) in classes.into_iter().enumerate() {
@@ -1615,8 +1782,8 @@ impl At<'_> {
                 continue;
             }
             let name = fresh.field(field)?.name;
-            let cell = cell_of(self.cx, depth, ty, field, self.rec)?;
-            let args = vec![cell.ty, Self::field_at(at, field, name), part.clone()];
+            let cell = cell_of(self.cx, depth, ty, field, None, self.rec)?;
+            let args = vec![cell.ty, Self::field_at(at, None, field, name), part.clone()];
             pieces.push((field, name, applied(self.cx, device, args, self.rec)?));
         }
         if pieces.is_empty() {
@@ -1888,6 +2055,7 @@ pub fn form_type(
         Form::Frame(place) => at.frame(place),
         Form::End(frame, access) => at.end(frame, access),
         Form::Field(place, field, _) => at.field(place, field),
+        Form::Arm(place, ctor, field) => at.arm(place, ctor, field),
         Form::View(place, access) => at.view(place, access),
         Form::Cut(access) => at.cut(access),
         Form::Mend(content, parts) => {
@@ -1907,6 +2075,57 @@ pub fn form_type(
         Form::Sized(..) => return Err(CoreError::Malformed),
     }?;
     Ok(judged)
+}
+
+/// Whether the cell a `match` on an address reads its tag from fits its
+/// scrutinee (`lang.md` 2.6): the address is a `Ref` of the type of the
+/// scrutinee, and the access, of any part, is at that address and states
+/// `.Init` of the scrutinee. The access is only mentioned.
+///
+/// # Cost
+///
+/// The types of the address and of the access, and three conversions.
+///
+/// # Mirrors
+///
+/// `lus_kernel::typing::match_type` checks this again (`lang.md` 2.6).
+///
+/// # Called by
+///
+/// [`crate::check::typing::type_of_at`].
+pub fn place_fits(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    place: crate::term::InPlace,
+    (scrutinee, scrutinee_ty): (TermId, &Value),
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let names = Names::of(cx)?;
+    let mut at = At {
+        cx,
+        levels,
+        locals,
+        names,
+        rec: rec.saturating_add(1),
+    };
+    let address_ty = at.type_of(place.at)?;
+    let Some(pointed) = pointee(at.cx, &address_ty, at.rec)? else {
+        return Ok(false);
+    };
+    if !at.same(&pointed, scrutinee_ty)? {
+        return Ok(false);
+    }
+    let found = at.type_of(place.access)?;
+    let Ok(held) = token(at.cx, &found, names.access, at.rec) else {
+        return Ok(false);
+    };
+    let address = at.value(place.at)?;
+    let value = at.value(scrutinee)?;
+    let content = at.content(&pointed, Some(&value));
+    Ok(at.same(&held.ty, &pointed)?
+        && at.same(&held.at, &address)?
+        && at.same(&held.content, &content)?)
 }
 
 /// One piece of the cut of an access to a record by field.
@@ -1962,10 +2181,17 @@ pub fn cut_pieces(
         rec: rec.saturating_add(1),
     };
     let whole = token(at.cx, access, names.access, at.rec)?;
-    if record_of(at.cx, &whole.ty, Under::Fresh(at.depth()), at.rec)?.is_none() {
+    let stated = stated.cloned().unwrap_or_else(|| whole.content.clone());
+    // A type of several constructors is a record where `stated` holds one.
+    let Some(arm) = arm_of(at.cx, &names, &whole.ty, &stated, at.rec)? else {
+        return match variant(at.cx, &whole.ty, at.rec)? {
+            true => Ok(Err(Refused::ContentNotKnown)),
+            false => Err(CoreError::Malformed),
+        };
+    };
+    if record_of(at.cx, &whole.ty, Under::Fresh(at.depth()), arm, at.rec)?.is_none() {
         return Err(CoreError::Malformed);
     }
-    let stated = stated.cloned().unwrap_or_else(|| whole.content.clone());
     let pieces = match at.pieces(&whole, &stated)? {
         Ok(pieces) => pieces,
         Err(refused) => return Ok(Err(refused)),
@@ -2052,15 +2278,16 @@ pub fn cell_type(
     depth: Lvl,
     cell: &Value,
     field: u32,
+    arm: Option<CtorId>,
     rec: u32,
 ) -> Result<Option<Value>, CoreError> {
-    let Some(record) = record_of(cx, cell, Under::Fresh(depth), rec)? else {
+    let Some(record) = record_of(cx, cell, Under::Fresh(depth), arm, rec)? else {
         return Ok(None);
     };
     if record.fields() <= field as usize {
         return Ok(None);
     }
-    cell_of(cx, depth, cell, field as usize, rec).map(|cell| Some(cell.ty))
+    cell_of(cx, depth, cell, field as usize, arm, rec).map(|cell| Some(cell.ty))
 }
 
 /// Whether the cell of a field of the record a cell of type `cell` holds
@@ -2083,15 +2310,54 @@ pub fn names_others(
     depth: Lvl,
     cell: &Value,
     field: u32,
+    arm: Option<CtorId>,
     rec: u32,
 ) -> Result<bool, CoreError> {
-    let Some(record) = record_of(cx, cell, Under::Fresh(depth), rec)? else {
+    let Some(record) = record_of(cx, cell, Under::Fresh(depth), arm, rec)? else {
         return Ok(false);
     };
     if record.fields() <= field as usize {
         return Ok(false);
     }
     Ok(!record.left_out(cx, depth, field as usize, rec)?.is_empty())
+}
+
+/// Whether the type of a field of the record a cell of type `cell` holds
+/// names erased entries only, parameters left out of the type of the record
+/// or fields of class `0`, and names at least one (`lang.md` 2.10). Such a
+/// field is at the values an access or a shell that states the content has
+/// there: the cut of the access gives its cell at that type.
+/// `false` when the cell holds no record, or one with no such field.
+///
+/// # Cost
+///
+/// The record read once under fresh variables, the class of each field once,
+/// and then the entries the type of the field names, as [`names_others`].
+///
+/// # Called by
+///
+/// `lus_elab::memory::stated_field`.
+pub fn names_erased_only(
+    cx: &mut Cx,
+    locals: &Locals,
+    cell: &Value,
+    field: u32,
+    arm: Option<CtorId>,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let depth = locals.depth();
+    let Some(record) = record_of(cx, cell, Under::Fresh(depth), arm, rec)? else {
+        return Ok(false);
+    };
+    if record.fields() <= field as usize {
+        return Ok(false);
+    }
+    let classes = record.classes(cx, locals)?;
+    let left_out = record.left_out(cx, depth, field as usize, rec)?;
+    let erased = |at: usize| {
+        at < record.params || classes.get(at.saturating_sub(record.params)) == Some(&Class::Zero)
+    };
+    Ok(!left_out.is_empty() && left_out.into_iter().all(erased))
 }
 
 /// Whether a path names the frame mark of a cell: the field a `Cell` gives

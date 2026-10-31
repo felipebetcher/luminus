@@ -48,7 +48,7 @@ b0:
 }
 
 ; function search
-define internal fastcc noundef { i64, i64 } @f.search(ptr noundef noalias readonly %v0, i64 noundef %v1, i64 noundef %v2) mustprogress willreturn nounwind {
+define internal fastcc { i64, i64 } @f.search(ptr noundef noalias readonly %v0, i64 noundef %v1, i64 noundef %v2) mustprogress willreturn nounwind {
 b0:
   br label %b1
 b1:
@@ -66,7 +66,7 @@ b2:
   br i1 %v13, label %b5, label %b4
 b3:
   %t.0 = insertvalue { i64, i64 } poison, i64 1, 0
-  %t.1 = insertvalue { i64, i64 } %t.0, i64 0, 1
+  %t.1 = insertvalue { i64, i64 } %t.0, i64 poison, 1
   ret { i64, i64 } %t.1
 b4:
   %t.2 = insertvalue { i64, i64 } poison, i64 0, 0
@@ -83,7 +83,7 @@ b7:
 }
 
 ; function report
-define internal fastcc void @f.report(i64 noundef %v0.0, i64 noundef %v0.1) nounwind {
+define internal fastcc void @f.report(i64 noundef %v0.0, i64 %v0.1) nounwind {
 b0:
   switch i64 %v0.0, label %b0.missing [
     i64 0, label %b0.arm0
@@ -123,22 +123,22 @@ b2:
   %v13 = add nuw i64 %v7, 7
   br label %b1
 b3:
-  %t.1 = call fastcc noundef { i64, i64 } @f.search(ptr noundef %v3, i64 noundef 45, i64 noundef 10)
+  %t.1 = call fastcc { i64, i64 } @f.search(ptr noundef %v3, i64 noundef 45, i64 noundef 10)
   %v15.0 = extractvalue { i64, i64 } %t.1, 0
   %v15.1 = extractvalue { i64, i64 } %t.1, 1
-  call fastcc void @f.report(i64 noundef %v15.0, i64 noundef %v15.1)
-  %t.2 = call fastcc noundef { i64, i64 } @f.search(ptr noundef %v3, i64 noundef 50, i64 noundef 10)
+  call fastcc void @f.report(i64 noundef %v15.0, i64 %v15.1)
+  %t.2 = call fastcc { i64, i64 } @f.search(ptr noundef %v3, i64 noundef 50, i64 noundef 10)
   %v17.0 = extractvalue { i64, i64 } %t.2, 0
   %v17.1 = extractvalue { i64, i64 } %t.2, 1
-  call fastcc void @f.report(i64 noundef %v17.0, i64 noundef %v17.1)
-  %t.3 = call fastcc noundef { i64, i64 } @f.search(ptr noundef %v3, i64 noundef 3, i64 noundef 10)
+  call fastcc void @f.report(i64 noundef %v17.0, i64 %v17.1)
+  %t.3 = call fastcc { i64, i64 } @f.search(ptr noundef %v3, i64 noundef 3, i64 noundef 10)
   %v19.0 = extractvalue { i64, i64 } %t.3, 0
   %v19.1 = extractvalue { i64, i64 } %t.3, 1
-  call fastcc void @f.report(i64 noundef %v19.0, i64 noundef %v19.1)
-  %t.4 = call fastcc noundef { i64, i64 } @f.search(ptr noundef %v3, i64 noundef 66, i64 noundef 10)
+  call fastcc void @f.report(i64 noundef %v19.0, i64 %v19.1)
+  %t.4 = call fastcc { i64, i64 } @f.search(ptr noundef %v3, i64 noundef 66, i64 noundef 10)
   %v21.0 = extractvalue { i64, i64 } %t.4, 0
   %v21.1 = extractvalue { i64, i64 } %t.4, 1
-  call fastcc void @f.report(i64 noundef %v21.0, i64 noundef %v21.1)
+  call fastcc void @f.report(i64 noundef %v21.0, i64 %v21.1)
   call void @free(ptr noundef %v3)
   ret void
 }

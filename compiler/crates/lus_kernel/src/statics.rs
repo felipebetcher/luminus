@@ -63,7 +63,11 @@ pub fn is_address_form<S: Terms>(
             Some(lus_core::term::Form::ConstantRef(_) | lus_core::term::Form::ValueRef(..)) => {
                 Ok(true)
             }
-            Some(lus_core::term::Form::Field(record, ..)) => is_address_form(kernel, record),
+            // The field of a constructor in a cell is at a constant offset
+            // too, whatever the cell holds (`lang.md` 2.10).
+            Some(
+                lus_core::term::Form::Field(record, ..) | lus_core::term::Form::Arm(record, ..),
+            ) => is_address_form(kernel, record),
             _ => Ok(false),
         },
         Some(Term::App(head, args)) => {
@@ -126,7 +130,7 @@ pub fn is_address_value<S: Terms>(
     loop {
         let next = match at.kind() {
             ValueKind::ConstantAt(_) | ValueKind::ValueAt(..) => return Ok(true),
-            ValueKind::FieldAt(record, _) => record.clone(),
+            ValueKind::FieldAt(record, _) | ValueKind::ArmAt(record, ..) => record.clone(),
             ValueKind::Global(id, spine) if spine.is_empty() => {
                 let declared = kernel
                     .signature

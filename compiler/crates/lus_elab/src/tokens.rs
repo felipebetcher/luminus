@@ -3154,6 +3154,7 @@ fn stopped_trace(ctx: &mut Ctx, request: &Request, stopped: (Lvl, TypeConId)) ->
         motive,
         branches,
         default: None,
+        place: None,
     });
     let term = ctx.add(Term::Match(id), request.origin);
     let value = ctx.eval(term)?;
@@ -3188,6 +3189,7 @@ fn stopped_answers(
             motive,
             branches,
             default: None,
+            place: None,
         });
         Ok(Term::Match(id))
     };

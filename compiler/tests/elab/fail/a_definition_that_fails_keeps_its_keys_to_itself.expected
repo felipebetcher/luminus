@@ -1,0 +1,9 @@
+error[LUS1004]: unknown name: `nope` is not a name in scope
+ --> compiler/tests/elab/fail/a_definition_that_fails_keeps_its_keys_to_itself/main.lus:9:5
+  |
+9 |     nope    //~ ERROR LUS1004
+  |     ^^^^
+  = name: nope
+  = where: case.main
+  = closest: not
+1 error

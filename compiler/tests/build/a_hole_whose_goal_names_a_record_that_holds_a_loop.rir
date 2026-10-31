@@ -1,0 +1,10 @@
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 42
+    callsymbol exit(v0)
+    unreachable
+}
+
+main = main_dmain

@@ -292,6 +292,7 @@ fn by_case(
         motive,
         branches,
         default: None,
+        place: None,
     });
     Ok(ctx.add(Term::Match(id), origin))
 }

@@ -810,12 +810,29 @@ fn reading(ctx: &mut Ctx, left: &Held, right: &Held) -> Elab<Option<Reading>> {
     if !converts_as_is(ctx, &left.cell, &right.cell)? {
         return Ok(None);
     }
+    // Inside two fields of one record the two are apart by their paths, as
+    // the search reads them (`lang.md` 3.2): no fact is stated of them.
+    if crate::memory::apart_by_fields(ctx, &left.at, &right.at)? {
+        return Ok(None);
+    }
     Ok(Some((
         PairFact::Apart,
         vec![left.at.clone(), right.at.clone()],
         vec![left.at.clone()],
         vec![right.at.clone()],
     )))
+}
+
+/// The values of a fact of two tokens, with the two tokens the other way
+/// round.
+fn turned(fact: PairFact, of: &[Value]) -> Vec<Value> {
+    let mut turned = of.to_vec();
+    match (fact, turned.as_mut_slice()) {
+        (PairFact::Apart | PairFact::ApartRanges, [left, right]) => std::mem::swap(left, right),
+        (PairFact::Agree, [_, left, right]) => std::mem::swap(left, right),
+        _ => {}
+    }
+    turned
 }
 
 /// Whether an address is the address of a field, `p.f.ref`.
@@ -930,7 +947,14 @@ pub fn pairs_read(
             let Some(function) = fact.function(ctx.cx().signature().builtins()) else {
                 continue;
             };
-            if declined(ctx, function, &of)? || in_scope(ctx, function, &of)? {
+            // `apart`, `apart_ranges` and `agree` say the same of their
+            // two tokens in either order.
+            let turned = turned(fact, &of);
+            if declined(ctx, function, &of)?
+                || in_scope(ctx, function, &of)?
+                || declined(ctx, function, &turned)?
+                || in_scope(ctx, function, &turned)?
+            {
                 continue;
             }
             let mut asked = levels_of(ctx, &first)?;

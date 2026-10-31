@@ -1,0 +1,61 @@
+// A state machine whose states lie in an array, each stepped where it lies:
+// a `match` on the address of a cell reads its tag, a branch reaches the
+// fields of its constructor by their paths and keeps the constructor, or
+// writes another one whole (lang.md 2.6, 2.10). No state is moved out.
+
+(Host, puts) = std.effects;
+(Ref, Access) = std.memory;
+
+State = type { Idle, Counting(count: u64, step: u64), Done(total: u64) };
+
+// One step of the state at `at`: `.Idle` starts counting, `.Counting` adds
+// its step until the count reaches 4 and then is done, `.Done` stays.
+step = function (at: Ref(State), old: 0 State, access: Access(at, old)) -> (now: 0 State, access: Access(at, now)) {
+    match at {
+        .Idle {
+            mut at.deref = .Counting(count = 0, step = 2);
+        }
+        .Counting {
+            count = at.count;
+            .Yes = count < 4 else {
+                .No { mut at.deref = .Done(total = count); }
+            };
+            step = at.step;
+            .Yes = step < 4 else {
+                .No { mut at.deref = .Done(total = count); }
+            };
+            mut at.count = count + step;
+        }
+        .Done { }
+    }
+};
+
+// The total of a state that is done, or 0.
+total = function (at: Ref(State), old: 0 State, access: Access(at, old, part = _)) -> (total: u64, access) {
+    match at {
+        .Done { (total = at.total) }
+        _ { (total = 0) }
+    }
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    states: Array(State, 2) = [.Idle, .Counting(count = 1, step = 1)];
+    step(at = states[0].ref);
+    step(at = states[1].ref);
+    step(at = states[0].ref);
+    step(at = states[1].ref);
+    step(at = states[0].ref);
+    step(at = states[1].ref);
+    step(at = states[0].ref);
+    step(at = states[1].ref);
+    (total = first) = total(at = states[0].ref);
+    (total = second) = total(at = states[1].ref);
+    match first == 4 {
+        .Yes { puts(text = "first done at 4"); }
+        .No { puts(text = "first wrong"); }
+    };
+    match second == 4 {
+        .Yes { puts(text = "second done at 4"); }
+        .No { puts(text = "second wrong"); }
+    };
+};

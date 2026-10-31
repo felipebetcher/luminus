@@ -380,7 +380,7 @@ fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
             ValueKind::Global(cell, spine) if spine.is_empty() => {
                 return Ok(kernel.signature.static_cell(*cell).is_some());
             }
-            ValueKind::FieldAt(record, _) => record.clone(),
+            ValueKind::FieldAt(record, _) | ValueKind::ArmAt(record, ..) => record.clone(),
             // A cell, a range, or the same address at another type
             // (`lang.md` 2.10): each names its base third.
             ValueKind::Global(step, spine)

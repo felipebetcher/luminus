@@ -2,7 +2,7 @@
     for each of them, "Closed under the global context": nothing is
     assumed, and no proof is left open. *)
 
-From luminus Require Import instructions heap frozen builtin adequacy example.
+From luminus Require Import instructions heap frozen builtin variant_cells adequacy example.
 
 (** The reads and the writes. *)
 Print Assumptions read.
@@ -80,6 +80,15 @@ Print Assumptions record_cut_mend.
 Print Assumptions record_uninit_cut_mend.
 Print Assumptions record_mend_whole.
 Print Assumptions record_uninit_mend_whole.
+Print Assumptions variant_cut_mend.
+Print Assumptions variant_mend_whole.
+Print Assumptions variant_uninit_mend_whole.
+Print Assumptions untagged_cut_mend.
+Print Assumptions untagged_mend_whole.
+Print Assumptions untagged_uninit_mend_whole.
+Print Assumptions one_word_cut_mend.
+Print Assumptions one_word_mend_whole.
+Print Assumptions one_word_uninit_mend_whole.
 Print Assumptions shell_split.
 Print Assumptions shell_agree.
 Print Assumptions token_out.

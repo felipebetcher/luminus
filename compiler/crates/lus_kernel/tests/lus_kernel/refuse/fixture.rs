@@ -919,6 +919,9 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
                 Form::Field(at, field, name) => {
                     Form::Field(shift_from(b, at, by, cutoff), field, name)
                 }
+                Form::Arm(at, ctor, field) => {
+                    Form::Arm(shift_from(b, at, by, cutoff), ctor, field)
+                }
                 Form::Cut(access) => Form::Cut(shift_from(b, access, by, cutoff)),
                 Form::View(place, access) => Form::View(
                     shift_from(b, place, by, cutoff),
@@ -1004,6 +1007,10 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
             data.default = data
                 .default
                 .map(|default| shift_from(b, default, by, cutoff));
+            if let Some(place) = &mut data.place {
+                place.at = shift_from(b, place.at, by, cutoff);
+                place.access = shift_from(b, place.access, by, cutoff);
+            }
             Term::Match(b.store.add_match(data))
         }
         Term::Fix(id) => {

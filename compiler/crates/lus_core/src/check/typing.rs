@@ -396,6 +396,12 @@ pub fn type_of_at(
             let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
             let scrutinee_ty = type_of_at(cx, levels, locals, data.scrutinee, next)?;
             check_scrutinee(cx, &data, &scrutinee_ty, next)?;
+            if let Some(place) = data.place {
+                let scrutinee = (data.scrutinee, &scrutinee_ty);
+                if !super::tokens::place_fits(cx, levels, locals, place, scrutinee, next)? {
+                    return Err(CoreError::Malformed);
+                }
+            }
             let env = locals.env().clone();
             let scrutinee = eval_at(cx, &env, data.scrutinee, next)?;
             eval_at(cx, &env.push(scrutinee), data.motive, next)

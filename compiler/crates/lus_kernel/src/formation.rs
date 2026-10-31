@@ -123,6 +123,11 @@ pub(crate) struct Walk<'f> {
     endless: bool,
     /// How many types the walk has read.
     reads: u32,
+    /// True once a fact in scope said the judgment of a part.
+    answered: bool,
+    /// True once a `match` was taken as `Self` on a piece where other terms
+    /// it closes over differ too ([`on_a_piece`]).
+    assumed: bool,
     /// The depth of the context the walk was asked in: a variable at or
     /// above it is one the walk opened.
     start: Option<Lvl>,
@@ -196,14 +201,19 @@ fn stuck_on_variable(value: &Value) -> Option<(Lvl, MatchId, Env)> {
     }
 }
 
-/// True when `key` is the `match` `held` again, taking apart a piece of what
-/// `held` takes apart: a variable that a branch of `held` bound, under the
-/// context of depth `opened` that `held` was opened in, with the rest of its
-/// environment the same. That is a recursive definition called on a piece of
-/// its argument, as `AllFull` of the prelude calls itself on the tail of its
-/// list: what it gives there is what it gives on the whole, by induction on
-/// the value taken apart, so it is `Self` and adds nothing, as a `type` met
-/// again at the same parameters does (`lang.md` 3.6).
+/// `Some` when `key` is the `match` `held` again, taking apart a piece of
+/// what `held` takes apart: a variable that a branch of `held` bound, under
+/// the context of depth `opened` that `held` was opened in, with the rest of
+/// its environment the same. That is a recursive definition called on a
+/// piece of its argument, as `AllFull` of the prelude calls itself on the
+/// tail of its list: what it gives there is what it gives on the whole, by
+/// induction on the value taken apart, so it is `Self` and adds nothing, as a
+/// `type` met again at the same parameters does (`lang.md` 3.6).
+///
+/// With `past` true, another value of the environment may differ too, where
+/// it reduces on neither side: read where no fact compares it with anything,
+/// the branches read the same whichever value it is. The answer is then
+/// `Some(true)`, and a fact that answers after it stops the walk.
 ///
 /// # Cost
 ///
@@ -229,19 +239,21 @@ fn on_a_piece<S: Terms>(
     held: &Value,
     opened: Lvl,
     key: &Value,
-) -> Result<bool, Refusal> {
+    past: bool,
+) -> Result<Option<bool>, Refusal> {
     let (Some((whole, id, before)), Some((piece, again, after))) =
         (stuck_on_variable(held), stuck_on_variable(key))
     else {
-        return Ok(false);
+        return Ok(None);
     };
     if id != again || piece.0 < opened.0 || before.len() != after.len() {
-        return Ok(false);
+        return Ok(None);
     }
     let whole = Value::var(whole);
+    let mut differs = false;
     for at in 0..before.len() {
         let (Some(one), Some(other)) = (before.get(Ix(at)), after.get(Ix(at))) else {
-            return Ok(false);
+            return Ok(None);
         };
         if conv(kernel, cx.depth(), one, other)? {
             continue;
@@ -249,11 +261,26 @@ fn on_a_piece<S: Terms>(
         // Where the two differ, `held` has the whole and `key` a variable
         // bound inside the walk of `held`.
         let inside = matches!(other.kind(), ValueKind::Var(lvl, spine) if spine.is_empty() && lvl.0 >= opened.0);
-        if !inside || !conv(kernel, cx.depth(), one, &whole)? {
-            return Ok(false);
+        if inside && conv(kernel, cx.depth(), one, &whole)? {
+            continue;
         }
+        if !past || !neutral(kernel, one)? || !neutral(kernel, other)? {
+            return Ok(None);
+        }
+        differs = true;
     }
-    Ok(true)
+    Ok(Some(differs))
+}
+
+/// True when `value` reduces no further: in weak head normal form it is a
+/// variable, a global that does not unfold, a local function waiting or a
+/// decided hole, each with what waits on it.
+fn neutral<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<bool, Refusal> {
+    let normal = whnf(kernel, value)?;
+    Ok(matches!(
+        normal.kind(),
+        ValueKind::Var(..) | ValueKind::Global(..) | ValueKind::Fix(..) | ValueKind::Decided(..)
+    ))
 }
 
 impl<'f> Walk<'f> {
@@ -269,6 +296,8 @@ impl<'f> Walk<'f> {
             reading: Vec::new(),
             endless: false,
             reads: 0,
+            answered: false,
+            assumed: false,
             start: None,
             read_through: Vec::new(),
         }
@@ -363,6 +392,12 @@ impl<'f> Walk<'f> {
         // A fact in scope decides any part it holds at, the whole type
         // included, before the rules look at it (`lang.md` 3).
         if self.said_here(kernel, cx, ty, &normal)? {
+            // A fact reads the terms of the part, which an induction past
+            // terms that differ takes to be read by nothing (3.6).
+            if self.assumed {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+            }
+            self.answered = true;
             return Ok(true);
         }
         // A `match` that does not reduce is clear when each of its branches
@@ -541,7 +576,10 @@ impl<'f> Walk<'f> {
             if !apart(kernel, held, &key)? && conv(kernel, cx.depth(), held, &key)? {
                 return Ok(true);
             }
-            if matches!(head, Head::Match(_)) && on_a_piece(kernel, cx, held, *opened, &key)? {
+            if matches!(head, Head::Match(_))
+                && let Some(past) = on_a_piece(kernel, cx, held, *opened, &key, !self.answered)?
+            {
+                self.assumed |= past;
                 return Ok(true);
             }
             open += 1;

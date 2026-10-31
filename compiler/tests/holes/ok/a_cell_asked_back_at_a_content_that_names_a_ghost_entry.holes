@@ -1,0 +1,5 @@
+hole compiler/tests/holes/ok/a_cell_asked_back_at_a_content_that_names_a_ghost_entry/main.lus:22:38
+  goal Le(0, nat(asked.n))
+  hypothesis box.op.n.same: Eq(box.op.n.got, asked.n)
+  hypothesis the `same` of `box.op.n` at line 21: Eq(asked.n, asked.n)
+  decided

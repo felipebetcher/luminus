@@ -2275,6 +2275,7 @@ fn no_branch_on(
         motive,
         branches,
         default: None,
+        place: None,
     });
     Ok(ctx.add(Term::Match(id), origin))
 }

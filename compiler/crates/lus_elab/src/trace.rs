@@ -679,6 +679,7 @@ fn cases(
         motive: list_motive,
         branches: range,
         default: None,
+        place: None,
     });
     let list = ctx.add(Term::Match(list), at.origin);
     let did = ctx.eval_in(&at.env, list)?;
@@ -721,6 +722,7 @@ fn cases(
         motive: proof_motive,
         branches: range,
         default: None,
+        place: None,
     });
     let proof = ctx.add(Term::Match(proof), at.origin);
     Ok(Some((did, Some(proof))))

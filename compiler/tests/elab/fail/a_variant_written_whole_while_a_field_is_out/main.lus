@@ -1,0 +1,18 @@
+// The tag is written by a write of the whole cell, which asks the access to
+// each field of the constructor back. Here the access to `count` was frozen,
+// so it never comes back and the cell is not written (lang.md 2.10).
+
+(Ref, Access) = std.memory;
+memory = std.memory;
+
+State = type { Idle, Counting(count: u64) };
+
+stop = function (at: Ref(State), old: 0 State, access: Access(at, old)) -> (now: 0 State, access: Access(at, now)) {
+    match at {
+        .Counting {
+            pinned = memory.freeze(at = at.count.ref);
+            mut at.deref = .Idle;   //~ ERROR LUS4018
+        }
+        .Idle { }
+    }
+};
