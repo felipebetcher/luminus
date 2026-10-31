@@ -2491,3 +2491,42 @@ shell is its type now is the shell's (lang.md 2.10). The kernel refuses a
 hand-built mend that keeps the shell's proof after the field its type names
 was written (`a_mend_keeps_the_proof_of_its_shell_only_where_the_type_is_the_same`).
 `channel.core` names `held.size` and `held.small` where it named `_`.
+
+## 67. Open proposal: two proofs of one fact are the same value
+
+Not done; a proposal for a later round. It changes conversion in the
+kernel.
+
+The case is `a_content_that_differs_in_an_erased_field_names_it` (elab
+fail, LUS3002). After a lend, the mend of `op` keeps `sized`, the proof of
+`whole: Eq(nat(size), n)` its shell holds. `Laid` asks the cell to hold the
+same read with `whole = again`, another proof of the same fact. The checker
+refuses it: `again` and `sized` are two variables, and conversion compares
+them as values. The program cannot do better than name the proof the shell
+holds, which it often cannot reach.
+
+The rule proposed: two values of one type that is a proposition are equal
+by conversion, whatever they are. lang.md calls a proposition an inductive
+type whose values are proofs, and a proof is erased. Nothing that runs
+reads which proof stands, and no type can tell two proofs of one fact
+apart except by naming them, which is what this refuses. The 2.10 rule
+that a mend keeps the shell's proof of a proposition is then a special
+case, and the LUS3002 above is accepted.
+
+The precedent is Lean 4, whose kernel has definitional proof irrelevance:
+any two proofs of a `Prop` are definitionally equal. Coq has the same for
+`SProp`, its sort of strict propositions. What to settle first:
+
+- Which types are propositions for conversion. 2.3 decides a proposition
+  of a call by its binder; conversion needs it of a type alone. `Nat` is of
+  class `0` and is data, so class `0` is not enough. Lean uses the sort of
+  the type; here it would be a flag on the declared type, checked by the
+  kernel from lang.md.
+- Its cost in conversion: one look at the type of each side before the
+  values are compared, where the type is known.
+- What it does to normalization and to transitivity of conversion. Lean's
+  definitional equality is not transitive in some corner cases of proof
+  irrelevance with subsingleton elimination, and Abel and Coquand showed
+  that proof-irrelevant equality with an impredicative sort fails to
+  normalize. Luminus has no impredicative sort, but its elimination of
+  propositions has to be checked against both.
