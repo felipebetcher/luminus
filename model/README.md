@@ -22,6 +22,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `heap.v` | The allocator, and the part of an `Alloc`. |
 | `frozen.v` | `Frozen`, with `freeze`, `thaw` and `below_frozen`. |
 | `builtin.v` | The cell of a local, the address of a field, the cut of a record by field with its shell, and its mend. |
+| `variant_cells.v` | The cut of the access to a variant in a cell at the constructor its content states, with its shell, and its mend. |
 | `adequacy.v` | Soundness: a program proved with the lemmas has no undefined behaviour. |
 | `memory_map.v` | The steps of the memory of ORC11 under a map on the words of its messages. |
 | `erasure.v` | Prophecies are erased: a safe program is safe with them taken out. `expose` and `from_exposed` are their own erasure. |
@@ -1847,6 +1848,9 @@ use.
 | the tokens of a record, at its cut | `accesses_token`, `accesses_whole_token`, `accesses_erased` | `builtin.v` | |
 | the mend, where each field holds what it was cut with | `record_cut_mend`, `record_uninit_cut_mend`, right to left | `builtin.v` | |
 | the mend at part 1 | `record_mend_whole`, `record_uninit_mend_whole` | `builtin.v` | |
+| the cut of a variant in a cell, at its constructor | `variant_cut_mend`, left to right | `variant_cells.v` | |
+| the mend of a variant, to the content of its shell | `variant_cut_mend`, right to left | `variant_cells.v` | |
+| the mend of a variant at part 1 | `variant_mend_whole`, `variant_uninit_mend_whole` | `variant_cells.v` | |
 | a token inside a content | `token_out`, `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
 | a piece of an array | `piece`, `piece_same`, `cell_piece` | `access.v` | |
 
