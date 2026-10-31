@@ -11090,17 +11090,17 @@ an `Asking`, and the answer has one answered constructor for each kind:
 ```
 pub Answer = tracked type (stop: Waiting, w: Name, f: Name) {
     pub Pending(asked: 0 Waiting, wake: Name, fill: Name, ticket: Tickets(wake, 1, 1)): Self(asked, wake, fill),
-    pub Yield(
-        op: 0 YieldOp,
+    pub Read(
+        op: 0 ReadOp,
         bound: 0 Bound,
-        box: Ref(YieldMail),
-        reply: 0 YieldReply(op, bound),
+        box: Ref(ReadMail),
+        reply: 0 ReadReply(op, bound),
         access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
         wake: Name,
         fill: Name,
         ticket: Tickets(fill, 1, 1),
-    ): Self(.Yield(op, bound, box), wake, fill),
-    // ... one for each kind
+    ): Self(.Read(op, bound, box), wake, fill),
+    ...    // one for each kind, in the order of `Waiting`
 };
 ```
 
