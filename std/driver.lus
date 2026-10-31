@@ -5870,6 +5870,47 @@ find_ended = function (
     (found = seat_found(j = first, ended_now = ended_first, current = current_first, ready = ready_first, narrow = narrow_first, pick = pick_first, l = l, inside = within, worth = first_word, ready_is = ready_first_is, pick_is = first_is, some = some_first), right = looked, live = still)
 };
 
+// Whether a member ended that `next` has not answered: `ended & live` of
+// the start's word, and where that is zero, of the next word with a bit by
+// the marks. It names no seat.
+any_ended = function (
+    F: const Machine,
+    n: const Nat,
+    at: Ref(GroupCell(F, n)),
+    l: 0 List(Option(Member(F.Args))),
+    cells: 0 Array(u64, group_words(n)),
+    masked: Masked(l, cells, 0),
+    ids: GroupIds,
+    part: Part,
+    words: u64,
+    whole: Eq(nat(words), group_words(n)),
+    few: Lt(nat(words), pow2(32)),
+    ends: u64,
+    ends_whole: Eq(nat(ends), end_words(n)),
+    first: u64,
+    within: Lt(nat(first), group_words(n)),
+    shared: WordsFact(at.front.ref, ids),
+    right: Right(at.front.ref, ids, part),
+    live: Access(at.front.live.ref, cells),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (ready: u64, root: Mask(thread, .Top), right: Right(at.front.ref, ids, part), live: Access(at.front.live.ref, cells)) {
+    (got = ended_first, right = loaded) = load_ended(front = at.front.ref, j = first, ids = ids, part = part, words = shared, right = right);
+    .LiveWord(is_first, worth_first, m = m_first) = live_word(masked, _, i = nat(first));
+    (got = current_first, access = live_first) = memory.read_at(at = at.front.live.ref, i = first, inside = within, access = live);
+    (result = ready_first) = and(a = ended_first, b = current_first);
+    // Every bit, built from a word read here: a closed `2^64 - 1` in a type
+    // unfolds bit by bit in the checker.
+    (result = flipped) = not(a = current_first);
+    (result = every) = or(a = current_first, b = flipped);
+    (picked = other, right = looked, live = still) = pick_others(at, words, ends, first, every, above = ready_first, F = F, l = l, cells = cells, masked = masked, ids = ids, part = part, within = within, shared = shared, right = loaded, live = live_first);
+    ready: u64 = match other {
+        .Picked(pick) { pick }
+        .NotPicked { ready_first }
+    };
+    (ready, right = looked, live = still)
+};
+
 // Whether no seat holds a member: every word of `live` read zero, with the
 // proof of it, or one that is not. It reads the words in order and stops at
 // the first that is not zero, so it reads every word only where the group
@@ -7834,13 +7875,12 @@ pub ended_mask = function (
     .Front(cells = cells, live = live, masked = masked, counted = counted, some = some) = front;
     (words) = words_of(n = n);
     (ends) = ends_of(n = n);
-    (word = first, low, within = within, small = small) = start_of(start = at.front.head.start, words);
-    (found, right = looked, live = looked_live) = find_ended(
+    (word = first, within = within) = start_of(start = at.front.head.start, words);
+    (ready = mask, right = looked, live = looked_live) = any_ended(
         at,
         words,
         ends,
         first,
-        low,
         F = F,
         l = l,
         cells = cells,
@@ -7848,15 +7888,10 @@ pub ended_mask = function (
         ids = ids,
         part = kept,
         within = within,
-        small = small,
         shared = shared,
         right = right,
         live = live,
     );
-    mask: u64 = match found {
-        .Seat { 1 }
-        .Nowhere { 0 }
-    };
     // Whether a seat holds a member: the one word of `live`, or the count.
     .LiveWord(is_zero, worth_zero, m = m_zero) = live_word(masked, _, i = 0);
     (got = word_zero, access = still) = memory.read_at(at = at.front.live.ref, i = 0, access = looked_live);
