@@ -10961,9 +10961,9 @@ of its seats at `open`, one allocation each for
 `tasks` seats, and writes a seat's cells only once a task first takes it: the
 system maps a page of a table once a task is placed in it, so the memory a
 loop holds follows the most tasks it ran at once, and not `tasks`. A seat
-takes 72 bytes of these tables on `evented` and 184 on `ring`, so the
+takes 72 bytes of these tables on `evented` and 80 on `ring`, so the
 default reserves about 75 MB of address space for each loop on `evented`,
-and 190 MB on `ring`. No request
+and 84 MB on `ring`. No request
 allocates, and no loop allocates after `open`. Where the system commits
 memory at the allocation, with no overcommit, the whole of `tasks` is
 committed at `open`, and the program gives the count it needs.
@@ -11392,8 +11392,13 @@ a `.Ready` a poll of the descriptor; the key of an entry is who asks, `1`
 for the root and the seat and `2` for a spawned task. An accept and a
 connect make their call first, as on `evented`, and where it would block
 wait for readiness by a poll, then call again, so the connection is made by
-the call of `system.lus`. A request in the kernel keeps its tokens, the
-`Access` of its buffer included, and only its own completion answers it.
+the call of `system.lus`. A request in the kernel stays in the task's mail
+with its tokens, the `Access` of its buffer included, from the entry to its
+completion, and only that completion answers it: the loop reads the fields
+an entry needs and the result of a completion through the mail's address,
+as `evented` does (A request that waits in the mail, above). No call before
+the completion gives a buffer back, so a request on `ring` waits as it was
+asked.
 A stop or a deadline of it writes an entry that cancels it by its key; its
 completion then answers it, with `-ECANCELED` as `.Cancelled` or
 `.TimedOut`, a read as stopped with its buffer as the kernel left it, or
