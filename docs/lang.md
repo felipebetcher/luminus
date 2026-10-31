@@ -6286,7 +6286,9 @@ addresses are **apart** when
 the closure holds `Not(Eq(p, q))`, which the facts the checker states of the
 tokens in scope give (section 4.6): `apart` of two accesses is stated where
 the question names the address of each, in itself or through a hypothesis;
-or when they are two cells of one array at
+or when they are inside two fields of one record, read along their paths
+from one address before any cell of an array, which are two cells; or when
+they are two cells of one array at
 indices 3.1 decides different, or two ranges of one array that 3.1 decides do
 not overlap; or when they are the names of two cells of static memory (section
 2.2), or addresses inside two of them, which the checker states of the two
@@ -8264,13 +8266,16 @@ where the problem names what the fact speaks of in each token.
   pair: no fact of two tokens changes what it is. `Empty` mentions no
   variable and reads every pair it names, since only a contradiction
   decides it.
-- `apart` is read where the problem names the address of each access.
+- `apart` is read where the problem names the address of each access. It is
+  not read of two accesses inside two fields of one record: they are apart
+  by their paths (section 3.2), and a record of `n` fields would read
+  `n(n - 1)/2` of them wherever a problem names the record.
   `apart_ranges` is read where it names the start and the count of each
   range, or the array where both are numbers written out. `agree` is read
   where it names the content of each of two accesses at one address whose
   contents are not one already.
-- The pair is stated once, in front of the statement where it is first
-  read, as a call that takes both tokens and gives both back under their
+- The pair is stated once, in either order, in front of the statement where
+  it is first read, as a call that takes both tokens and gives both back under their
   names, with the fact. It is not stated where what the call asks is not
   decided there: the parts summing above 1, and the cell having a size.
 

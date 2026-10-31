@@ -2139,7 +2139,20 @@ main = function () -> u8 { 0 };
 
 ## 55. One more field in `ring`'s `Run` is past the checker's eight states
 
-Open. `ring.lus` with `door: u64` added after `flying` in `Run`, and
+Fixed, with `a_goal_that_names_a_record_whose_twelve_fields_are_held`
+(holes/ok); the same fix is the one for the ninth word of one type in a
+loop's record. The LUS9006 was the 64 moves in front of one statement, not
+the eight builds. A problem names an address by its variables, and
+`t.front.ref` names only `t`: a goal that named `t` read `apart` of every
+two cut fields of one cell type, `n(n - 1)/2` of them, each a move; and a
+pair stated as `(a, b)` was read again as `(b, a)` when the scope turned
+them around. Two fields of one record are apart by their paths, which the
+search reads already, so no fact of them is stated (3.2, 4.6), and a fact
+counts in either order. `ring` with `door` checks; moves of `ring.lus`
+1654 to 113. The check of the library: moves 3518 to 456, goals asked
+14477 to 2203, unfoldings 13.38 M to 10.38 M, peak 400 to 277 MB; the
+stated `apart` in the dumps: evented 8490 to 0, ring 9096 to 0. Was open.
+`ring.lus` with `door: u64` added after `flying` in `Run`, and
 `door = 0` where `block_on` writes the record, gives LUS9006 ("a goal or a
 request taken apart or built more than eight times: the facts of the tokens
 in scope are more than the checker states in front of one statement") at
