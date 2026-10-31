@@ -2720,16 +2720,12 @@ touch_sleeper_at = function (
     (rang, seated = .Seated(used = cells, long = long, room = room, full = filled, alloc = owned))
 };
 
-// The same, on the sleeper of the seat `i` of the loop: `rang` is 0 where
-// `i` is past the seats in use.
-touch_sleeper = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64, how: u64, door: u64)
-    -> (tasks: Tasks(places), rang: u64) {
+// The same, on the sleeper of the seat `i` of the loop.
+touch_sleeper = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks: Tasks(places, f), i: u64, below: Lt(nat(i), nat(f)), how: u64, door: u64)
+    -> (tasks: Tasks(places, f), rang: u64) {
     .Tasks(t, run = run, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd, slept = sl) = tasks;
     fresh = t.fresh;
-    .Yes(proof = below) = i < fresh else {
-        .No { (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd, slept = sl), rang = 0) }
-    };
-    (rang, seated = after) = touch_sleeper_at(at = t.sleepers, fresh, i, how, door, seated = sl, below = below);
+    (rang, seated = after) = touch_sleeper_at(at = t.sleepers, fresh, i, how, door, seated = sl);
     (tasks = .Tasks(t, ring = ring, marks = marks, untils = untils, spare = spare, watch = watch, seated = sd, slept = after), rang)
 };
 
