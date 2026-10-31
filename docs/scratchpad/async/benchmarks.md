@@ -563,6 +563,41 @@ The `TaskCell` loses its 64-byte mail: a stop that awaits a request holds the ma
 - A stop that awaits a request whose operation the code does not show holds the mail of every kind (576 bytes on x86-64): only generic code reaches it.
 - Further, with a layout rule (lang.md 2.10, 2.4, with the user): the mail inside the stop's own variant, overlapping the other stops' locals, would take a yield-only task to about 48 bytes; tags sized by their count and nested sums sharing a tag (lang.md 5) would take a yield's reply from 32 bytes to 8.
 
+### The mail in its stop's constructor of the state (item 5 (b))
+
+A stop that awaits a request holds its mail in its own constructor of the
+state, where no token is live across the `await` and the function has no
+erased parameter; elsewhere the mail stays in the slots. The frame keeps its
+tag apart at the smallest width (`#[tagged]`), and sums have narrow tags
+(`feat/sum-niches`, merged here). Base: `bf74acd0f` with its own compiler;
+after: `08fa9ab29`. One run each.
+
+Task cells, from the size cases (bytes):
+
+| task | before (b) | (b), word tags | (b), narrow tags |
+|---|--:|--:|--:|
+| only yields | 88 | 88 | 72 |
+| yields, then reads 64 bytes (erased parameter: mails in the slots) | 160 | 160 | 144 |
+
+The benchmarks, instructions per operation, base → after:
+
+| program | inline | evented | ring | workers |
+|---|--:|--:|--:|--:|
+| many | 234 → 237 | 707 → 709 | 868 → 868 | 2,677 → 2,685 |
+| skynet | 275 → 275 | 754 → 759 | 931 → 935 | 3,506 → 3,479 |
+| yield_many | 50 → 50 | 202 → 198 | 271 → 266 | 50 → 50 |
+| pingpong | 642 → 650 | 1,958 → 1,965 | 2,325 → 2,330 | 3,082 → 3,153 |
+| timers | 379 → 381 | 2,247 → 2,051 | 2,599 → 2,357 | 2,893 → 2,907 |
+
+- Bytes and allocations per operation are the same in every row on one
+  thread: skynet's leaves await nothing, so they hold no mail, and the
+  yielding tasks of yield_many live in group seats made once. Peak RSS
+  moves by one page or less, but timers on `evented` (1,388 → 1,560 KB).
+- timers is 9% cheaper on `evented` and `ring`; the narrow tags are in the
+  same build, so the share of each is not measured. The rest is within 1%,
+  but pingpong on `workers` (+2%, a run on threads).
+- The base benchmarks link today's `bell.c`, which changed since `bf74acd0f`.
+
 ## Producer-consumer and two long-lived tasks over a channel (Linux)
 
 Measured with `run.sh prodcons pingpong`, RUNS=3, on the cloud machine
