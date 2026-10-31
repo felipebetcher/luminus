@@ -2391,7 +2391,13 @@ call of its part, 10 to 40 instructions.
 Left:
 
 - The loop's part still grows faster than its children: 0.74 M, 2.29 M,
-  4.26 M for 1, 2, 3 children a turn. Each goal of decided arithmetic
+  4.26 M for 1, 2, 3 children a turn. `3817d97b` keeps a token read
+  through settled definitions past other solutions: 0.39 M, 1.26 M, 2.40 M,
+  and the whole check of 3 children a turn 80.2 G to 75.4 G instructions
+  (token reads 11.6 G to 6.9 G, `class_here` 8.2 G to 4.5 G). What grows
+  after it is `Decide::decide` (16.4 G), the scope read again at each new
+  site (`read_site`, 5.3 G) and the closure over every equation in scope
+  (6.4 G). Before that change the cause read so: Each goal of decided arithmetic
   reads every hypothesis in scope (lang.md 3.1), and a turn holds the
   facts of each child before it: hypotheses read per goal go 46, 136,
   239. That is the cost of a statement, not copies; an index of the
