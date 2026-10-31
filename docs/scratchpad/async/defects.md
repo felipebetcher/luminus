@@ -503,7 +503,13 @@ main = function () -> u8 { 0 };
 
 ## 24. A member's arguments that hold a token do not survive the spawn's `await`
 
-Open. Not the cause of 8: there the fact was dropped; here the state keeps a copy of the descriptor and the `Open` in the arguments names the binder, as in 15. Not reached by this round's programs, which spawn their long-lived tasks one by one, not in a group.
+Fixed before this was looked at again, with
+`a_group_handler_takes_the_open_of_its_connection_on_evented`: the echo
+server in two seats, with its handler taking `file` and `open: Open(file,
+.NonBlocking)` as two arguments in place of a `Socket`, checks at
+`feat/channel` (fe783ecd) and builds and runs; so do a member whose token is
+typed by a record value a call gave, and by the result of an awaited child.
+Which earlier fix closed it was not looked for. Was open. Not the cause of 8: there the fact was dropped; here the state keeps a copy of the descriptor and the `Open` in the arguments names the binder, as in 15. Not reached by this round's programs, which spawn their long-lived tasks one by one, not in a group.
 
 A server loop accepts a connection `(file = c, open = co)` and places `handle(file = c, open = co)` in a group. After `member_spawn(...).await`, `placed` gives `Group(gc, reseat(seated, nat(s), .Some(value = args)))`, and the loop's next state is refused (LUS2001): `expected Open(file, NonBlocking), found Open(f#11, NonBlocking)`. The state keeps a copy of `c` (`f#11`), and the `Open` in the arguments still names the binder. This looks like 15 above. Until it is fixed, a group cannot serve connections whose handler holds the connection's `Open`.
 
@@ -2179,7 +2185,22 @@ main = function () -> u8 { 0 };
 
 ## 53. A lambda that captures a fact about a value of a generic type runs the checker too deep
 
-Open. In a function generic in `T: 1 Type`, a lambda for a field of type
+Fixed, with `a_generic_lambda_captures_that_its_value_is_filled` (holes/ok).
+What a lambda captures is read by 3.8 held at 0. `Filled(item)` is
+`FilledRep(layout(T), rep(item))`, a `match` stuck on the layout whose
+branches call it again on a piece of the layout and on `value.head`: on
+other terms, so the walk read it again on a fresh variable at each level
+until the limit, in the core and in the kernel. The rule of 3.6 is now
+written and extended: a `match` met again on a piece of what it takes apart
+adds nothing, and its other terms may differ where they reduce on neither
+side and no fact in scope answered a part (a fact after that is the limit).
+The program needs `Capturable(T)` for `slots`, as 2.5 says. Two lambdas
+that each capture `filled` check in one function; the test holds both.
+`std/channel.lus` has nothing of the workaround left to drop: since its
+facts are lists it has no lambda over a cell's index, no `Objective(T)` on a
+lambda and no function per fact. Its `Held`, made `Full` by `Solid(T)` at a
+read, stays: `Holds` keeps the messages as a list of values with no
+`Filled` of each, and a read owes `Full` (3.1). Was open. In a function generic in `T: 1 Type`, a lambda for a field of type
 `function (i: Nat, ...) -> ...` that captures `filled: Filled(item)`, or
 calls a lemma whose type names `add(k, add(head, len1))`, gives LUS9002 at
 the function, where the same call outside the lambda checks; two lambdas
@@ -2215,7 +2236,20 @@ main = function () -> u8 { 0 };
 
 ## 55. One more field in `ring`'s `Run` is past the checker's eight states
 
-Open. `ring.lus` with `door: u64` added after `flying` in `Run`, and
+Fixed, with `a_goal_that_names_a_record_whose_twelve_fields_are_held`
+(holes/ok); the same fix is the one for the ninth word of one type in a
+loop's record. The LUS9006 was the 64 moves in front of one statement, not
+the eight builds. A problem names an address by its variables, and
+`t.front.ref` names only `t`: a goal that named `t` read `apart` of every
+two cut fields of one cell type, `n(n - 1)/2` of them, each a move; and a
+pair stated as `(a, b)` was read again as `(b, a)` when the scope turned
+them around. Two fields of one record are apart by their paths, which the
+search reads already, so no fact of them is stated (3.2, 4.6), and a fact
+counts in either order. `ring` with `door` checks; moves of `ring.lus`
+1654 to 113. The check of the library: moves 3518 to 456, goals asked
+14477 to 2203, unfoldings 13.38 M to 10.38 M, peak 400 to 277 MB; the
+stated `apart` in the dumps: evented 8490 to 0, ring 9096 to 0. Was open.
+`ring.lus` with `door: u64` added after `flying` in `Run`, and
 `door = 0` where `block_on` writes the record, gives LUS9006 ("a goal or a
 request taken apart or built more than eight times: the facts of the tokens
 in scope are more than the checker states in front of one statement") at
@@ -2256,7 +2290,14 @@ hold = async function (item: Boxed) -> Option(Boxed) {
 
 ## 57. An error in one function is an internal error in the next
 
-Open. In `bench/async/prodcons_workers.lus`, a `self` of `produce` that
+Fixed, with `a_definition_that_fails_keeps_its_keys_to_itself`. The `const`s
+of a definition and the arguments of its keys are run and checked at its
+end, and the tables of them were not emptied where a definition begins, as
+its class checks are. A definition that failed before its end left them to
+the next one, which checked them at its own end: a key given a variable
+before the error was a LUS2030 at the next function, and in
+`prodcons_workers` a site whose terms were gone was the LUS9003. Both
+tables are emptied where a definition begins. Was open. In `bench/async/prodcons_workers.lus`, a `self` of `produce` that
 leaves out the loop's `spins` gives the LUS2020 it should, then LUS9003
 ("an id that this store does not hold") at `receive`, the async function
 after it, which is correct. The second error is not the program's: the
@@ -2266,7 +2307,11 @@ it, so it takes a function that names the module's types.
 
 ## 58. The LUS9002 of a big loop, not reproduced
 
-Open, and not reproduced. While `ring` got its doorbell, one more variable
+Still not reproduced: one more `u64` state, first among the states and
+named in each of the 18 `self` of `ring`'s `run_loop` and the 15 of
+`evented`'s, checks at `fix/checker-defects`. 55's moves grew with the
+tokens in scope of `run_loop` too, which may be what it was. Closed as not
+reproduced. While `ring` got its doorbell, one more variable
 of `run_loop` gave LUS9002 at the function. At `27fdc4f1`, one more `u64`
 variable threaded through every `self` of the `run_loop` of `ring` and of
 `evented` checks. Kept so that the next time it shows, its program is
@@ -2403,3 +2448,22 @@ Left:
   step would save the call and its arguments.
 - A `match` whose branches each await still writes the code after the
   `match` in each branch that goes on.
+
+## 61. Two masks whose low bits agree hang the build
+
+Fixed, with `two_masks_that_agree_on_their_low_bits`. Found on `ring`, whose
+lowering never ended where `grouped_of` took `t.grouped & 4294967295`. The
+type of `x & m` names `bitwise(.And, bits(W64), pattern(x), pattern(m))`,
+and `bitwise` unfolds to `add(bit(..), add(rest, rest))` at each bit. Two
+such types whose masks agree on their low `k` bits compared the two `rest`
+twice at each of those bits, once by the arguments of `add` and once in what
+`add` unfolds to: `2^k` comparisons. The backend's keys of types compare
+every type it lays out against the keys before it, so `& 4294967295` beside
+`& 2147483647` never ended; 16 bits took 16 s. The checker hung on a
+mismatch of two such types, and the kernel refused a hole that read both
+facts with LUS9002. Conversion in the core now keeps, for one run, the
+pairs of shared calls it found different, while no solution changes; the
+kernel keeps what it found of each pair of calls, for one outermost `conv`,
+an `Equal` only where it found no equality of levels. The check of the
+library: unfoldings 13,382,054 to 13,382,052, peak 400 to 403 MB.
+

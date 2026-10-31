@@ -138,6 +138,11 @@ pub struct Cache {
     /// True while conversion compares what two calls of one head unfold
     /// to, after their arguments were found to differ.
     pub(crate) arguments_differ: bool,
+    /// What the outermost conversion running found of each pair of calls it
+    /// compared, by the addresses of the two values and the depth, with the
+    /// two values kept so that no other value takes an address while the
+    /// conversion runs.
+    pub(crate) kept: FxMap<(usize, usize, u32), (crate::conv::Answer, (Value, Value))>,
     /// The place that asked for the conversion running, which the level
     /// constraints it finds name.
     pub(crate) place: Origin,
@@ -160,7 +165,8 @@ impl Cache {
     ///
     /// # Cost
     ///
-    /// Drops the entries of the two value maps and the pending level equalities, so
+    /// Drops the entries of the two value maps, the pairs conversion kept and the
+    /// pending level equalities, so
     /// linear in what the check of the global kept; the counters are reset in
     /// constant time. `heights` and `held` stay.
     ///
@@ -179,6 +185,7 @@ impl Cache {
         self.levels.clear();
         self.conv_nesting = 0;
         self.arguments_differ = false;
+        self.kept.clear();
         self.place = Origin::CHECKER;
     }
 

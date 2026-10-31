@@ -6347,8 +6347,10 @@ impl<'s> Ctx<'s> {
         // its loop.
         self.searches.clear();
         self.class_checks.clear();
-        // So is an argument given to a key, checked where its definition
-        // ends: one that failed before leaves it with unknowns that are gone.
+        // So are its `const`s and the arguments of its keys, which it runs
+        // and checks at its end: one that failed before its end never did,
+        // and they read terms of its own (`lang.md` 2.15, section 8).
+        self.const_sites.clear();
         self.key_sites.clear();
         self.first_hole_site = self.hole_sites.len();
         self.holes_decided = false;

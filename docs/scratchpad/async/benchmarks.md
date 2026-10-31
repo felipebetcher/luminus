@@ -613,3 +613,98 @@ Findings:
   ring only after a batch, is the fix; tokio's multi-thread runtime shows the
   same count.
 - `inline`'s peak is the ring of a million cells, 8 MB.
+
+
+## After the drivers were made cheaper (branch `perf/evented-in-place`)
+
+Linux x86-64, the same machine and the same measures as "Results, Linux x86-64" above (`linux.sh` with glibc on its vector loops; callgrind, user space only, minus the empty program; peak RSS of GNU time; `count_alloc.so`; `strace -f -c`). The "before" columns are the library at `c13d8b36`, measured here, and agree with the tables above to the instruction. The programs are those of `bench/async` at `c13d8b36`: pingpong and skynet still run one `block_on` a round and a node.
+
+### What changed
+
+| | before | after |
+|---|--:|--:|
+| `Header` (`link`, `run`, `waiter`) | 40 B, 5 words | 24 B, 3 words |
+| `TaskCell(one)` (a task of many, yield_many) | 112 B | 96 B |
+| `GroupCell(one, 64)` | 7,200 B | 6,176 B |
+| seat of `evented` / `ring` (a task to step) | 112 B | 32 B |
+| what a task whose request waits keeps beside its seat (`Sleeper`) | in the seat | 112 B, touched only by a request that waits |
+| the loop's state passed to each of its functions | 18 words by value, in and out | 1 word, the address of a 112-byte cell |
+| `block_on` set-up on `evented` | 64 KB watch table and 4 tables of 2 KB zeroed, 256 seats written and read | counts reset; tables made once by `open`; seats never wiped |
+| mailbox `Letter`, `Request`, `Step`, `Bound`, `Op` | 48, 56, 64, 16, 40 B | unchanged |
+
+- `evented`, `ring`: the tables live on the heap from `open` to `close`; the seats are written in order on the stack, and their type says the cells below the count used are seats and the rest empty, so a run empties only what it used. The loop's counts are in one cell whose address its functions take, with the tokens of its arrays beside it. A seat is the three words that step a task; a parked request sits at the same index of a second array. A yield is answered where the step is taken in and the task goes to the back of the ring. The loop visits its ring a pass at a time and asks the poller (or `io_uring_enter`) at the end of a pass only where nothing is queued and the root cannot run, or, without waiting, where a request waits on it or on a deadline and 61 tasks ran since the last look (`ring`: where an entry is to be sent or the kernel holds a request).
+- `evented`: a registration is modified first and added only where the poller does not hold it; `poller.lus` waits with `epoll_pwait2`, to the nanosecond (an `ENOSYS` kernel falls back to `epoll_wait`).
+- `workers`: a group's wait sleeps on the futex of the group's `waiter` word, which the next member to end wakes, instead of a tick of 1 ms.
+- The task cell: `flags` is gone (nothing read it at run time) and `start` is folded into `link`.
+
+### Results
+
+Instructions per operation, before → after. Peak RSS, allocations and bytes per operation are within 10% of before for every row (peak 1.3 to 1.6 MB on one thread, 1.6 to 2.1 MB on `workers`; skynet and pingpong allocate 16 and 32 bytes fewer per operation, the smaller `TaskCell`).
+
+| program | `evented` | `ring` | `workers` | `inline` | C over epoll | tokio ct |
+|---|--:|--:|--:|--:|--:|--:|
+| many (a task) | 3,025 → 993 | 3,244 → 1,142 | 2,898 → 2,915 | 384 → 404 | 243 | 1,933 |
+| skynet (a node or leaf) | 1,928 → 692 | 1,665 → 791 | 2,862 → 2,772 | 237 → 221 | 172 | 1,520 |
+| yield_many (a yield) | 1,553 → 275 | 1,725 → 328 | 83 → 83 | 83 → 83 | 22 | 513 |
+| pingpong (a round) | 9,190 → 2,275 | 5,911 → 2,697 | 3,326 → 3,329 | 892 → 892 | 512 | 3,796 |
+| timers (a timer) | 3,705 → 2,652 | 3,757 → 3,263 | 3,016 → 3,027 | 466 → 478 | 477 | 2,252 |
+
+System calls per operation, before → after: many and yield_many on `evented` 0.016 → 0 (15,625 and 10,000 `epoll_wait` with a timeout of 0 → none); every other `evented` and `ring` row of many, skynet, yield_many and pingpong is 0 → 0. timers on `evented`: 0.028 → 0.097 calls a timer, since a wait now ends at its deadline to the nanosecond and fires fewer timers late, as `ring` (0.116 → 0.135) and C with a timerfd (0.151) do. skynet on `workers`: 2,031 `clock_nanosleep` of a millisecond → none, and 234 → 313 `futex` calls; its instructions do not change, since the time went to sleeping.
+
+Echo, 50 connections (ins/req and calls/req from the slow counted run, as above):
+
+| server | ins/req | calls/req |
+|---|--:|--:|
+| lus_evented | 3,762 → 2,441 | 6.93 → 5.98 |
+| lus_ring | 4,924 → 4,132 | 1.96 → 1.97 |
+| lus_workers | 919 → 839 | 3.90 → 3.95 |
+| c_evented, c_uring | 178, 316 | 4.00, 1.98 |
+| tokio ct, tokio-uring | 2,460, 8,369 | 4.02, 5.86 |
+
+On `evented` a request is now one `epoll_ctl` (two before, one of them failing), two `read`s (the second `EAGAIN`), a `write` and about two waits.
+
+### Where the rest goes
+
+A yield on `evented` is 275 instructions against 22 in C. A profile: the `Request` and the `Stepped` the task's step returns, by value, through `step_task`, `settle` and `begin` (a `Request` is 56 bytes and a `Step` 64, the largest kind of request whatever the task asks); the root's loop, whose state holds the root's parked request; and the task's own step, which makes the invariants of its mailbox. What is left needs the request written where the driver reads it, and the reply where the task reads it, which changes the `Machine` contract and its lowering in the compiler; and a mailbox sized by the requests a machine can make, which needs either the reply in the frame's state at the stop that awaits it, or a layout rule for a family over an erased index limited to values known where the program is built.
+
+## The channel after the spin, `ring`'s doorbell and the cheaper loops (Linux)
+
+`run.sh prodcons pingpong`, RUNS=3, the same machine as the channel tables
+above, at `feat/channel` `a6057ac2`: the channel side spins 32 tries before
+it sleeps, `ring` keeps an eventfd read in its ring, and the loops of
+`perf/evented-in-place` (`61d4b994`) are merged. Instructions are
+callgrind's, user space; system calls from one run under `strace -c -f`.
+
+| variant | ins/op before | ins/op after | peak KB | allocs/op | syscalls before | syscalls after |
+|---|--:|--:|--:|--:|--:|--:|
+| prodcons lus_inline | 51 | 51 | 8996 | 0 | 37 | 37 |
+| prodcons lus_evented | 98 | 67 | 1524 | 0 | 40 | 40 |
+| prodcons lus_workers | 59 | 253 | 1628 | 0 | 1,025,588 | 46,696 |
+| pingpong_long lus_long_evented | 5070 | 1552 | 1520 | 0 | 40 | 40 |
+| pingpong_long lus_long_ring | 5546 | 1691 | 1584 | 0 | 41 | 45 |
+| pingpong_long lus_long_workers | 997 | 17,272 | 1628 | 0 | 203,160 | 17,061 |
+| pingpong_long rs_long_tokio_ct | 1562 | 1562 | 2736 | 0 | 3,361 | 3,361 |
+
+Sizes: `Channel(u64, n)` is 72 bytes and `n` cells of 8, as before. A
+message that is a heap cell with its `Access` and `Alloc` is 8 bytes, the
+address: the tokens have none. No message allocates.
+
+- `workers`: a message cost a futex wait and a wake, one system call each
+  way. With the spin, prodcons makes 0.047 calls a message, 22 times fewer,
+  and pingpong_long 0.17 a round, against 2.03. Its instruction counts rose,
+  and are not the machine's: valgrind runs one thread at a time, so a side
+  that spins spins its 32 tries while the other is not scheduled, which on
+  four cores runs at once. The per-message numbers on `workers` to read are
+  the system calls.
+- `evented` and `ring` on one thread: a spin is a yield, so the other side
+  runs between two tries and a side rarely parks. With the cheaper loops of
+  `perf/evented-in-place`, pingpong_long costs 1552 and 1691 instructions a
+  round, tokio's current-thread runtime 1562. prodcons on `evented` costs 67
+  a message, 4 times C's state machine and a seventh of tokio's.
+- `ring`, a ring from another thread: a thread that sends five numbers 10 ms
+  apart to a task asleep on the loop (`a_thread_wakes_a_task_asleep_on_ring`)
+  makes 6 calls of `io_uring_enter`, one per wake and one at the end, where
+  the tick of 1 ms made 44 that timed out; and each wake comes at the ring.
+  The 4 calls pingpong_long on `ring` gained are the doorbell's: `eventfd2`
+  and `close` at `open` and `close`, and one `write` and one
+  `io_uring_enter` at the end of the run.

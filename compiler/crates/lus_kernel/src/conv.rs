@@ -1,7 +1,9 @@
 //! Conversion: whether two values are equal by the rules of the core. It
 //! compares weak head normal forms, with eta for functions and none for
 //! tuples (`lang.md` 2.10: no rule makes a value equal to its projections),
-//! and unfolds when the heads differ. It keeps no cache.
+//! and unfolds when the heads differ. The only thing it keeps is what it
+//! found of the pairs of calls it compared, for the length of one outermost
+//! `conv`.
 //!
 //! Heads are unfolded lazily, as Coq and Lean do. Two calls of one
 //! transparent global or of one `Fix` are compared by their arguments
@@ -41,8 +43,11 @@ use crate::{Kernel, Refusal, Why};
 /// # Cost
 ///
 /// Costs what the two values are: it compares them part by part, and stops at
-/// once where the two share one allocation. It keeps no table of pairs it found
-/// equal or different, so a part that stands twice in a value is compared twice.
+/// once where the two share one allocation. What it found of a pair of calls,
+/// or of values waiting on eliminations, is kept until the outermost call
+/// ends, so a call that a body holds twice, as `bitwise` holds `rest` in
+/// `add(rest, rest)`, is compared once against the other side's: compared
+/// again at each level of its unfolding, its cost would double at each level.
 /// Two calls of one function are compared by their arguments, first in a mode that
 /// unfolds nothing and, where that cannot tell, in full; the call itself is
 /// unfolded only when that does not show them equal, and then the head of greater
@@ -83,6 +88,9 @@ pub fn conv<S: Terms>(
     let answer = same(kernel, depth, left, right);
     end(kernel);
     kernel.cache.conv_nesting = kernel.cache.conv_nesting.saturating_sub(1);
+    if outermost {
+        kernel.cache.kept.clear();
+    }
     let keep = matches!(answer, Ok(true));
     if !keep {
         kernel.cache.levels.truncate(mark);
@@ -112,7 +120,7 @@ enum Mode {
 
 /// What a comparison found.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Answer {
+pub(crate) enum Answer {
     Equal,
     Different,
     /// Only unfolding could tell. A comparison that unfolds does not give it.
@@ -149,11 +157,41 @@ fn compare<S: Terms>(
 ) -> Result<Answer, Refusal> {
     enter(kernel, Origin::CHECKER)?;
     let answer = match eval::step(kernel, Origin::CHECKER) {
-        Ok(()) => compare_values(kernel, depth, left, right, mode),
+        Ok(()) => compare_kept(kernel, depth, left, right, mode),
         Err(refusal) => Err(refusal),
     };
     leave(kernel);
     answer
+}
+
+/// [`compare_values`], where two values of which one is a call, or waits
+/// on eliminations, are asked once: the answer found by unfolding is kept,
+/// and stands while the conversion runs, since a value never changes. An
+/// answer `Equal` that found an equality of levels is not kept, since the
+/// equality has to be found again where the pair is asked again.
+fn compare_kept<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    if mode != Mode::Unfold || (!waits(left) && !waits(right)) {
+        return compare_values(kernel, depth, left, right, mode);
+    }
+    let pair = (left.address(), right.address(), depth.0);
+    if let Some((answer, _)) = kernel.cache.kept.get(&pair) {
+        return Ok(*answer);
+    }
+    let levels = kernel.cache.levels.len();
+    let answer = compare_values(kernel, depth, left, right, mode)?;
+    if answer != Answer::Equal || kernel.cache.levels.len() == levels {
+        kernel
+            .cache
+            .kept
+            .insert(pair, (answer, (left.clone(), right.clone())));
+    }
+    Ok(answer)
 }
 
 fn compare_values<S: Terms>(
@@ -216,6 +254,17 @@ fn compare_values<S: Terms>(
             kernel.cache.arguments_differ = before;
             answer
         }
+    }
+}
+
+/// True when `value` is a call, or a variable or a decided hole with
+/// eliminations waiting on it: what a body that holds it twice makes
+/// conversion compare again.
+fn waits(value: &Value) -> bool {
+    match value.kind() {
+        ValueKind::Global(..) | ValueKind::Fix(..) => true,
+        ValueKind::Var(_, spine) | ValueKind::Decided(_, spine) => !spine.is_empty(),
+        _ => false,
     }
 }
 

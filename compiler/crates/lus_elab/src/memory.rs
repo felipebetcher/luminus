@@ -4922,6 +4922,29 @@ fn apart_by_path(ctx: &mut Ctx, asked: &Value, held: &Value, origin: Origin) -> 
     Ok(false)
 }
 
+/// Whether two addresses are inside two fields of one record, read along
+/// their paths from one root before any run of an array: two cells, so
+/// apart, with no question of 3.1 ([`apart_by_path`]).
+pub(crate) fn apart_by_fields(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
+    use crate::address::Part;
+    let (first_root, first) = crate::address::path(ctx, one)?;
+    let (second_root, second) = crate::address::path(ctx, other)?;
+    if !crate::call::converts_as_is(ctx, &first_root, &second_root)? {
+        return Ok(false);
+    }
+    let (first, second) = (crate::address::parts(first), crate::address::parts(second));
+    for (part, other_part) in first.iter().zip(&second) {
+        match (part, other_part) {
+            // Two constructors of one variant may lie at one offset.
+            (Part::Field(_, one), Part::Field(_, other)) if one != other => return Ok(false),
+            (Part::Field(one, _), Part::Field(other, _)) if one != other => return Ok(true),
+            (Part::Field(..), Part::Field(..)) | (Part::Bytes, Part::Bytes) => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
 /// Whether two runs of one array are apart: `Some(true)` where they cover
 /// no cell in common, `None` where they are one run and the paths go on
 /// inside it, `Some(false)` where nothing is known. Each run is brought to

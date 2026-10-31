@@ -44,7 +44,7 @@
 //! attempt, and the work is at most twice the work of comparing the unfolded
 //! forms. This is the scheme of smalltt.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::children::branch_fields;
@@ -63,7 +63,7 @@ use crate::nat::{self, BigUint};
 use crate::term::BranchData;
 use crate::value::UnfoldHead;
 use crate::value::Value;
-use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Spine};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Identity, Spine};
 
 /// What a comparison says about two values.
 #[derive(Clone, Debug)]
@@ -405,6 +405,8 @@ pub fn convert_at(
         path: Vec::new(),
         under: Vec::new(),
         pending: Vec::new(),
+        asked: 0,
+        apart: HashMap::new(),
     };
     let answer = run.values(At::of(at, rec), left, right)?;
     if answer.is_equal() {
@@ -490,6 +492,27 @@ struct Conversion<'a> {
     /// The `a = b` that `Sort` against `Sort` met, in order, and the use that
     /// made each. They reach the graph only through `flush`.
     pending: Vec<(LevelId, LevelId, Origin)>,
+    /// How many times the handler was asked.
+    asked: u64,
+    /// The pairs of shared calls this run found different, each with what it
+    /// found (`Seen`).
+    apart: HashMap<Pair, Seen>,
+}
+
+/// Two shared values compared at one depth, in one mode.
+type Pair = (Identity, Identity, Lvl, ConvMode);
+
+/// What one comparison of a [`Pair`] found: a difference below it, at the
+/// steps and under the binders taken from it. The two values compared are
+/// kept, so that no other value takes their identity while the run lasts.
+struct Seen {
+    _compared: (Value, Value),
+    left: Value,
+    right: Value,
+    path: Vec<Step>,
+    under: Vec<Name>,
+    /// The count of changes to the solutions when it was found.
+    changes: u64,
 }
 
 impl Conversion<'_> {
@@ -619,6 +642,70 @@ impl Conversion<'_> {
         {
             return self.values(at, &values, &items);
         }
+        if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
+            return self.calls(at, left, right);
+        }
+        self.shapes(at, left, right)
+    }
+
+    /// Two values of which one at least is a call that may unfold, compared
+    /// once in a run.
+    ///
+    /// A body may hold one call twice, as `bitwise` holds `rest` in
+    /// `add(rest, rest)`: comparing two such bodies compares the two `rest`
+    /// in the walk of the arguments and again in what `add` unfolds to, at
+    /// every level, and that is `2^w` comparisons for `w` levels. So a pair
+    /// of shared values found different is kept, and asked again it gives
+    /// the same difference. It is kept only where the handler was not asked
+    /// on the way, and read only while no solution has changed since: then
+    /// the comparison reads nothing that could answer otherwise.
+    fn calls(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        let pair = match (left.identity(), right.identity()) {
+            (Some(one), Some(other)) => Some((one, other, at.depth, at.mode)),
+            _ => None,
+        };
+        let changes = self.cx.metas().changes();
+        if let Some(seen) = pair.and_then(|pair| self.apart.get(&pair))
+            && seen.changes == changes
+        {
+            let mut path = self.path.clone();
+            path.extend_from_slice(&seen.path);
+            let mut under = self.under.clone();
+            under.extend_from_slice(&seen.under);
+            return Ok(Conv::Different {
+                left: seen.left.clone(),
+                right: seen.right.clone(),
+                path,
+                under,
+            });
+        }
+        let (asked, steps, binders) = (self.asked, self.path.len(), self.under.len());
+        let answer = self.unfolding(at, left, right)?;
+        if let Some(pair) = pair
+            && self.asked == asked
+            && let Conv::Different {
+                left: found_left,
+                right: found_right,
+                path,
+                under,
+            } = &answer
+        {
+            let seen = Seen {
+                _compared: (left.clone(), right.clone()),
+                left: found_left.clone(),
+                right: found_right.clone(),
+                path: path.get(steps..).unwrap_or_default().to_vec(),
+                under: under.get(binders..).unwrap_or_default().to_vec(),
+                changes,
+            };
+            self.apart.insert(pair, seen);
+        }
+        Ok(answer)
+    }
+
+    /// [`Conversion::calls`], with nothing kept: the two calls of one head
+    /// by their arguments, and otherwise unfolded.
+    fn unfolding(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
         if let (Value::Unfold(left_head, left_spine, _), Value::Unfold(right_head, right_spine, _)) =
             (left, right)
             && same_head(left_head, right_head)
@@ -661,13 +748,10 @@ impl Conversion<'_> {
             }
             return self.unfolded(at, left, right);
         }
-        if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
-            if at.mode == ConvMode::Rigid {
-                return Ok(self.different(left, right));
-            }
-            return self.unfolded(at, left, right);
+        if at.mode == ConvMode::Rigid {
+            return Ok(self.different(left, right));
         }
-        self.shapes(at, left, right)
+        self.unfolded(at, left, right)
     }
 
     /// The list `contents` is called with, when the value is that call and
@@ -961,11 +1045,13 @@ impl Conversion<'_> {
             }
             // One equation, one call: the handler hears about this meta once,
             // so that this pending attempt is reported once.
+            self.asked = self.asked.saturating_add(1);
             let answer = self
                 .flex
                 .flex(self.cx, at.outer(), (*left_meta, left_spine), right)?;
             return Ok(answer.unwrap_or(Conv::Stuck(*left_meta)));
         }
+        self.asked = self.asked.saturating_add(1);
         if let Value::Flex(meta, spine) = left
             && let Some(answer) = self.flex.flex(self.cx, at.outer(), (*meta, spine), right)?
         {

@@ -1,0 +1,28 @@
+hole compiler/tests/holes/ok/a_generic_lambda_captures_that_its_value_is_filled/main.lus:22:63
+  goal Lt(t, length(slots))
+  hypothesis filled: Filled(item)
+  hypothesis within: Lt(t, n)
+  hypothesis capturable: Capturable(T)
+  hypothesis lt: Lt(t, n)
+  hypothesis same: Eq(t, t)
+  hypothesis the hypothesis of the branch `.Yes(proof = same)` at line 20: Eq(eq_nat(a = t, b = t), Yes)
+  decided
+hole compiler/tests/holes/ok/a_generic_lambda_captures_that_its_value_is_filled/main.lus:35:63
+  goal Lt(t, length(slots))
+  hypothesis filled: Filled(item)
+  hypothesis within: Lt(t, n)
+  hypothesis capturable: Capturable(T)
+  hypothesis lt: Lt(t, n)
+  hypothesis same: Eq(t, t)
+  hypothesis the hypothesis of the branch `.Yes(proof = same)` at line 33: Eq(eq_nat(a = t, b = t), Yes)
+  decided
+hole compiler/tests/holes/ok/a_generic_lambda_captures_that_its_value_is_filled/main.lus:16:105
+  goal Eq(length(slots), n)
+  hypothesis filled: Filled(item)
+  decided
+hole compiler/tests/holes/ok/a_generic_lambda_captures_that_its_value_is_filled/main.lus:16:167
+  goal Eq(length(update(slots, t, item)), n)
+  hypothesis filled: Filled(item)
+  hypothesis within: Lt(t, n)
+  hypothesis capturable: Capturable(T)
+  decided

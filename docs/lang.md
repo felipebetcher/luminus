@@ -6440,7 +6440,9 @@ addresses are **apart** when
 the closure holds `Not(Eq(p, q))`, which the facts the checker states of the
 tokens in scope give (section 4.6): `apart` of two accesses is stated where
 the question names the address of each, in itself or through a hypothesis;
-or when they are two cells of one array at
+or when they are inside two fields of one record, read along their paths
+from one address before any cell of an array, which are two cells; or when
+they are two cells of one array at
 indices 3.1 decides different, or two ranges of one array that 3.1 decides do
 not overlap; or when they are the names of two cells of static memory (section
 2.2), or addresses inside two of them, which the checker states of the two
@@ -6964,9 +6966,16 @@ pub extern depth: function (P: Type) -> Nat;
   value at each place, and the `type` is read again there;
 - a `match` that does not reduce reaches what each of its branches reaches.
   Met again inside a branch, on all the same terms, it adds nothing, as
-  `Self` does; on other terms it is read again, and a reach that does not end
-  stops at the limit, as a `type`'s does. A call of a definition that does
-  not reduce is not read: it is an atom (below);
+  `Self` does. Met again on a variable that one of its branches bound, a
+  piece of what it takes apart, with its other terms the same, it adds
+  nothing either: a definition that calls itself on a piece gives there what
+  it gives on the whole, by induction. Its other terms may differ too, where
+  each reduces on neither side and no fact in scope has answered a part of
+  the type: read on terms that do not reduce, its branches read the same
+  whichever they are. `FilledRep` calls itself so, on a piece of the layout
+  and on `value.head`. On any other terms it is read again, and a reach that
+  does not end stops at the limit, as a `type`'s does. A call of a
+  definition that does not reduce is not read: it is an atom (below);
 - a function type that is erased or tracked reaches what the types of its
   binders and its result reach;
 - a `Trade(Give, Get, bound)` reaches what `Give` and `Get` reach, and
@@ -8425,13 +8434,16 @@ where the problem names what the fact speaks of in each token.
   pair: no fact of two tokens changes what it is. `Empty` mentions no
   variable and reads every pair it names, since only a contradiction
   decides it.
-- `apart` is read where the problem names the address of each access.
+- `apart` is read where the problem names the address of each access. It is
+  not read of two accesses inside two fields of one record: they are apart
+  by their paths (section 3.2), and a record of `n` fields would read
+  `n(n - 1)/2` of them wherever a problem names the record.
   `apart_ranges` is read where it names the start and the count of each
   range, or the array where both are numbers written out. `agree` is read
   where it names the content of each of two accesses at one address whose
   contents are not one already.
-- The pair is stated once, in front of the statement where it is first
-  read, as a call that takes both tokens and gives both back under their
+- The pair is stated once, in either order, in front of the statement where
+  it is first read, as a call that takes both tokens and gives both back under their
   names, with the fact. It is not stated where what the call asks is not
   decided there: the parts summing above 1, and the cell having a size.
 

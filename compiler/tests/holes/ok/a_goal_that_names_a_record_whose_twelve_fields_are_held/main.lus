@@ -1,0 +1,35 @@
+// Twelve accesses, one to each field of one record, and a goal that names
+// the record's address. Two fields of one record are apart by their paths
+// (lang.md 3.2), so no fact `apart` of two of them is stated in front of
+// the statement (4.6): 66 such pairs were more than the moves the checker
+// writes in front of one statement.
+
+(Ref, Access) = std.memory;
+
+Words = type {
+    Words(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64, l: u64)
+};
+
+same = function (x: Ref(Words), y: Ref(Words), is: Eq(x, y)) -> u64 { 0 };
+
+look = function (
+    t: Ref(Words),
+    u: Ref(Words),
+    is: Eq(u, t),
+    v: 0 Words,
+    a: Access(t.a.ref, .Init(v.a)),
+    b: Access(t.b.ref, .Init(v.b)),
+    c: Access(t.c.ref, .Init(v.c)),
+    d: Access(t.d.ref, .Init(v.d)),
+    e: Access(t.e.ref, .Init(v.e)),
+    f: Access(t.f.ref, .Init(v.f)),
+    g: Access(t.g.ref, .Init(v.g)),
+    h: Access(t.h.ref, .Init(v.h)),
+    i: Access(t.i.ref, .Init(v.i)),
+    j: Access(t.j.ref, .Init(v.j)),
+    k: Access(t.k.ref, .Init(v.k)),
+    l: Access(t.l.ref, .Init(v.l)),
+) -> (n: u64, a: Access(t.a.ref, .Init(v.a)), b: Access(t.b.ref, .Init(v.b)), c: Access(t.c.ref, .Init(v.c)), d: Access(t.d.ref, .Init(v.d)), e: Access(t.e.ref, .Init(v.e)), f: Access(t.f.ref, .Init(v.f)), g: Access(t.g.ref, .Init(v.g)), h: Access(t.h.ref, .Init(v.h)), i: Access(t.i.ref, .Init(v.i)), j: Access(t.j.ref, .Init(v.j)), k: Access(t.k.ref, .Init(v.k)), l: Access(t.l.ref, .Init(v.l))) {
+    n = same(x = t, y = u);
+    (n)
+};
