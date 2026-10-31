@@ -298,6 +298,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
         level,
         class: None,
         ctors: Vec::new(),
+        tagged: None,
     });
     let ctors = ["zero", "succ"].map(|text| {
         let name = ctx.made_name(text);
@@ -377,6 +378,7 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
         level,
         class: None,
         ctors: Vec::new(),
+        tagged: None,
     });
     let ctor_name = ctx.made_name("unit");
     let ctor = ctx

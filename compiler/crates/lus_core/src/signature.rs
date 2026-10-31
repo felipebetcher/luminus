@@ -109,6 +109,10 @@ pub struct TypeConDecl {
     pub class: Option<Class>,
     /// Its constructors, in declaration order. `add_ctor` fills this.
     pub ctors: Vec<CtorId>,
+    /// The width in bytes of its tag when its definition says
+    /// `#[tagged(W)]`: it then has the tag shape at that width, never the
+    /// niche shape (`lang.md` 2.2, 5).
+    pub tagged: Option<u32>,
 }
 
 /// One constructor of one type former.
@@ -1703,6 +1707,7 @@ mod tests {
             level: LevelId::new(0),
             class: None,
             ctors: Vec::new(),
+            tagged: None,
         })
     }
 

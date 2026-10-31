@@ -774,6 +774,7 @@ impl Builder {
             level,
             class,
             ctors: Vec::new(),
+            tagged: None,
         })
     }
 

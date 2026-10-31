@@ -733,6 +733,7 @@ fn declare(
         level,
         class,
         ctors: Vec::new(),
+        tagged: None,
     })
 }
 
