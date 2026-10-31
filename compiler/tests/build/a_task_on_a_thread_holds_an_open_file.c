@@ -10,10 +10,16 @@
    where one is there, and before it sleeps in its poller it marks the word
    2 with its doorbell in `waiter`, so that a ring that finds 2 and a
    `waiter` rings the doorbell, and one that finds 2 and no `waiter` wakes
-   the futex. A thread that finds no ring spins first, as Rust's futex
-   mutex does: up to 100 loads of the word, with the processor's spin hint
-   between two, and takes a ring that comes in that time with no system
-   call on either side. */
+   the futex.
+
+   A wait does not spin before it sleeps. A bell is a park, not a lock: the
+   holder of a lock lets go soon, so Rust's futex mutex, parking_lot and
+   Go's runtime lock spin first, but a channel stays empty or full for long
+   stretches, so Rust's `thread::park` and its mpmc channel, Go's channel and
+   crossbeam since it dropped its spin park at once. A spin here kept a fast
+   producer and its consumer in lockstep, each burning its core. A quick
+   handoff is the driver's: a loop of one thread wakes a task with no system
+   call. */
 #include <stdatomic.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -38,20 +44,6 @@ extern int __ulock_wake(uint32_t operation, void *address, uint64_t wake_value);
 #include <unistd.h>
 #endif
 
-/* The hint that the thread spins: `pause` on x86, which lets the other
-   thread of the core run, and `isb` on arm64, which Rust's `spin_loop` uses
-   there since `yield` does nothing on most cores. */
-static void spin_hint(void) {
-#if defined(__aarch64__)
-    __builtin_arm_isb(15);
-#else
-    __builtin_ia32_pause();
-#endif
-}
-
-/* How many loads a thread spins on the word before it sleeps: Rust's. */
-#define SPINS 100
-
 static void sleep_while_two(_Atomic uint32_t *word) {
 #if defined(__APPLE__)
     __ulock_wait(COMPARE_AND_WAIT, (void *)word, 2, 0);
@@ -70,15 +62,6 @@ static void wake_all(_Atomic uint32_t *word) {
 
 void lus_wait_bell(struct bell *ev) {
     uint32_t seen = 1;
-    if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 0, memory_order_acquire, memory_order_acquire)) {
-        return;
-    }
-    /* A load spins where a compare and exchange would take the line of the
-       cache from the thread that rings. */
-    for (int spins = 0; spins < SPINS && atomic_load_explicit(&ev->state, memory_order_relaxed) == 0; spins++) {
-        spin_hint();
-    }
-    seen = 1;
     if (atomic_compare_exchange_strong_explicit(&ev->state, &seen, 0, memory_order_acquire, memory_order_acquire)) {
         return;
     }
