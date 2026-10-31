@@ -1,0 +1,7 @@
+// `hot` is no attribute (lang.md 2.2): the error names it and the attributes
+// there are. `inline` beside it fits and gives no error.
+
+Flag = type { Yes, No };
+
+#[inline, hot]   //~ ERROR LUS1014
+fast = function (x: Flag) -> Flag { x };

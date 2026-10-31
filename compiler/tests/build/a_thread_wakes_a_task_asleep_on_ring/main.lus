@@ -34,10 +34,8 @@ produce = function (state: Given, thread: ThreadId, done: List(Event), host: Hos
     loop (i: u64 = 0, sender: Sender(at, names) = sender, space: Listen(at.tx.ref) = space, ran: List(Event) = .Nil, host: Host(append(ran, done)), root: Mask(thread, .Top), may: Blocking) unbounded {
         match i < count {
             .No {
-                match channel.close(at, sender = sender, mask = root).result {
-                    .Done(closed = shut) { (result = (closed = shut, space = space)) }
-                    .Busy(sender = back) { self(i, sender = back) }
-                }
+                (closed = shut) = channel.close(at, sender = sender, mask = root);
+                (result = (closed = shut, space = space))
             }
             .Yes {
                 system.sleep(duration = 10000000);
@@ -48,8 +46,6 @@ produce = function (state: Given, thread: ThreadId, done: List(Event), host: Hos
                         (listen = heard) = driver.wait_bell(ev = at.tx.ref, listen = space);
                         self(i, sender = kept, space = heard)
                     }
-                    .Busy(item) { self(i, sender = kept) }
-                    .Closed(item) { self(i, sender = kept) }
                 }
             }
         }
@@ -69,10 +65,6 @@ receive = async function (at: Ref(One), names: Names, receiver: Receiver(at, nam
             .Empty(receiver = kept) {
                 .Notify(listen = heard) = driver.notify(ev = at.rx.ref, bound = driver.no_bound, listen = items).await;
                 self(sum, receiver = kept, items = heard)
-            }
-            .Busy(receiver = kept) {
-                .Yield = driver.yield_now().await;
-                self(sum, receiver = kept)
             }
             .Ended(drained = all) { (sum, drained = all, items = items) }
         }

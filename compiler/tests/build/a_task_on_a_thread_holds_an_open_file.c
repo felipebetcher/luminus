@@ -10,7 +10,16 @@
    where one is there, and before it sleeps in its poller it marks the word
    2 with its doorbell in `waiter`, so that a ring that finds 2 and a
    `waiter` rings the doorbell, and one that finds 2 and no `waiter` wakes
-   the futex. */
+   the futex.
+
+   A wait does not spin before it sleeps. A bell is a park, not a lock: the
+   holder of a lock lets go soon, so Rust's futex mutex, parking_lot and
+   Go's runtime lock spin first, but a channel stays empty or full for long
+   stretches, so Rust's `thread::park` and its mpmc channel, Go's channel and
+   crossbeam since it dropped its spin park at once. A spin here kept a fast
+   producer and its consumer in lockstep, each burning its core. A quick
+   handoff is the driver's: a loop of one thread wakes a task with no system
+   call. */
 #include <stdatomic.h>
 #include <stdint.h>
 #include <sys/types.h>

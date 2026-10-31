@@ -1408,6 +1408,7 @@ impl<'a> Lowering<'a> {
             kinds: &declared.kinds,
             results: &declared.results,
             result_kinds: &declared.result_kinds,
+            compile: self.cx.signature().compile(instance.global),
         });
         self.sized
             .extend(sized.into_iter().map(|(param, lay)| Sized {

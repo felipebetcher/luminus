@@ -111,8 +111,6 @@ move = function (
                                     (wait, spins = later) = idle(waiting, sleep = .Room, spins);
                                     (moved = .Go(round = r, next = phase, spins = later, outs = .Open(sender = kept), ins = side, wait))
                                 }
-                                .Busy(item) { (moved = .Go(round = r, next = phase, spins, outs = .Open(sender = kept), ins = side, wait = .Turn)) }
-                                .Closed(item) { (moved = .Go(round = r, next = 2, spins, outs = .Open(sender = kept), ins = side, wait = .Now)) }
                             }
                         }
                     }
@@ -135,7 +133,6 @@ move = function (
                                     (wait, spins = later) = idle(waiting, sleep = .Item, spins);
                                     (moved = .Go(round = r, next = phase, spins = later, outs = sending, ins = .Live(receiver = kept), wait))
                                 }
-                                .Busy(receiver = kept) { (moved = .Go(round = r, next = phase, spins, outs = sending, ins = .Live(receiver = kept), wait = .Turn)) }
                                 .Ended(drained = all) { (moved = .Go(round = r, next = 2, spins, outs = sending, ins = .Gone(drained = all), wait = .Now)) }
                             }
                         }
@@ -146,10 +143,8 @@ move = function (
         .No {
             match sending {
                 .Open(sender = open) {
-                    match channel.close(at = out, sender = open).result {
-                        .Done(closed = shut_out) { (moved = .Go(round = r, next = 3, spins, outs = .Shut(closed = shut_out), ins = side, wait = .Now)) }
-                        .Busy(sender = still) { (moved = .Go(round = r, next = phase, spins, outs = .Open(sender = still), ins = side, wait = .Turn)) }
-                    }
+                    (closed = shut_out) = channel.close(at = out, sender = open);
+                    (moved = .Go(round = r, next = 3, spins, outs = .Shut(closed = shut_out), ins = side, wait = .Now))
                 }
                 .Shut(closed = shut_out) {
                     match side {
@@ -161,7 +156,6 @@ move = function (
                                     (wait, spins = later) = idle(waiting, sleep = .Item, spins);
                                     (moved = .Go(round = r, next = phase, spins = later, outs = .Shut(closed = shut_out), ins = .Live(receiver = kept), wait))
                                 }
-                                .Busy(receiver = kept) { (moved = .Go(round = r, next = phase, spins, outs = .Shut(closed = shut_out), ins = .Live(receiver = kept), wait = .Turn)) }
                                 .Ended(drained = all) { (moved = .Over(played = r, closed = shut_out, drained = all)) }
                             }
                         }

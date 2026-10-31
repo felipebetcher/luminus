@@ -37,10 +37,13 @@ use lus_core::check::CheckInfo;
 use lus_core::eval::Cx;
 use lus_core::ids::{GlobalId, Lvl};
 use lus_core::library::Known;
+use lus_core::signature::{self, Compile};
 use lus_core::value::{Elim, Head, UnfoldHead, Value};
 
 use crate::layout::{Layouts, Target};
-use crate::rir::{End, FuncId, Function, FunctionFacts, Lay, Op, ParamFacts, Program, Ty};
+use crate::rir::{
+    End, FuncId, Function, FunctionFacts, Inlining, Lay, Op, ParamFacts, Program, Ty,
+};
 
 /// What the type of one leaf of a parameter says of it.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -82,6 +85,9 @@ pub struct FactsOf<'a> {
     pub results: &'a [Ty],
     /// What each of those is, in the same order, or nothing.
     pub result_kinds: &'a [LeafFact],
+    /// How the definition is compiled, as its attributes ask (`lang.md`
+    /// 2.2): every instance of it is.
+    pub compile: Compile,
 }
 
 /// A `dereferenceable` fact that waits for the layouts of the target: the
@@ -106,7 +112,8 @@ pub fn total(info: &CheckInfo, global: GlobalId) -> bool {
 /// The facts of the function of one instance: where `total` starts,
 /// `nonnull` on each address its types give, and `noalias` and `readonly`
 /// on each the body reaches its cells through alone; with the sizes of the cells
-/// behind them that wait for the target, by the number of the parameter.
+/// behind them that wait for the target, by the number of the parameter. What
+/// the attributes of the definition ask is carried along.
 pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
     let width: usize = of.params.iter().map(Vec::len).sum();
     let mut params = vec![ParamFacts::default(); width];
@@ -155,6 +162,12 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
         total: total(of.info, of.global),
         params,
         nonnull_result,
+        inline: match of.compile.inline {
+            signature::Inlining::Default => Inlining::Default,
+            signature::Inlining::Always => Inlining::Always,
+            signature::Inlining::Never => Inlining::Never,
+        },
+        cold: of.compile.cold,
     };
     (facts, sized)
 }
@@ -367,6 +380,7 @@ mod tests {
             kinds: &kinds,
             results: &[],
             result_kinds: &[],
+            compile: Compile::default(),
         });
         let plain = ParamFacts {
             nonnull: true,
@@ -402,6 +416,7 @@ mod tests {
                 kinds: &[],
                 results,
                 result_kinds,
+                compile: Compile::default(),
             })
             .0
             .nonnull_result
