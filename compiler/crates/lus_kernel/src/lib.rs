@@ -246,6 +246,10 @@ pub enum Why {
     /// is not visible, or a constructor makes a value there (`lang.md` 2.9,
     /// 2.10, 4.1, LUS4022).
     Hidden,
+    /// The tag width a `type` fixes by `#[tagged(W)]` is no width of a tag,
+    /// or does not hold the number of its last constructor (`lang.md` 2.2,
+    /// section 5, LUS1015).
+    Tagged,
 }
 
 impl fmt::Display for Why {
@@ -309,6 +313,9 @@ impl fmt::Display for Why {
             Why::Subjective => "a lambda captures a fact that is not objective",
             Why::Hidden => {
                 "a record is opened, or a value is made, where its constructor is not visible"
+            }
+            Why::Tagged => {
+                "the tag width a type fixes is no width of a tag or does not hold its constructors"
             }
         };
         out.write_str(text)
@@ -1275,6 +1282,7 @@ mod tests {
             Why::Stored,
             Why::Subjective,
             Why::Hidden,
+            Why::Tagged,
         ];
         let mut counted = 0;
         for why in &all {
@@ -1322,10 +1330,11 @@ mod tests {
                 | Why::Table
                 | Why::Stored
                 | Why::Subjective
-                | Why::Hidden => 1,
+                | Why::Hidden
+                | Why::Tagged => 1,
             };
         }
-        assert_eq!(counted, 44);
+        assert_eq!(counted, 45);
         all
     }
 

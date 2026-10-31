@@ -3892,7 +3892,9 @@ fn check_global_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Res
 /// Checks one type former: its parameters and indices are telescopes of
 /// types, its level is at least the level of every field of every
 /// constructor (`lang.md` 1.4), and the class written in front of it fits
-/// its fields (2.4). The parameters do not count toward the level.
+/// its fields (2.4). The parameters do not count toward the level. A tag
+/// width its definition fixes holds the number of its last constructor
+/// (2.2).
 ///
 /// # Cost
 ///
@@ -3921,6 +3923,13 @@ fn check_type_con_parts<S: Terms>(
     };
     let (params, indices, level) = (decl.params, decl.indices, decl.level);
     let ctors = decl.ctors.clone();
+    // A width `#[tagged(W)]` fixes holds the number of the last constructor
+    // (`lang.md` 2.2, section 5).
+    if let Some(width) = decl.tagged
+        && !crate::size::tag_holds(width, ctors.len())
+    {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Tagged));
+    }
     let cx = Context::new().erased();
     let (after_params, _) = open_telescope(
         kernel,

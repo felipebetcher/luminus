@@ -1164,7 +1164,10 @@ fn lay<S: Terms>(
                     let (list, types) = ctor_types(kernel, cx, &params, *ctor)?;
                     record_layout(kernel, cx, &list, &types, depth, left)
                 }
-                _ => several(kernel, cx, &params, &ctors, depth, left),
+                _ => {
+                    let fixed = kernel.signature.type_con(*id).and_then(|decl| decl.tagged);
+                    several(kernel, cx, &params, &ctors, fixed, depth, left)
+                }
             }
         }
         _ => Ok(None),
@@ -1587,14 +1590,18 @@ fn arguments(spine: &[Elim]) -> Option<Vec<Value>> {
 /// constructors that are built whatever the variables. Where one constructor
 /// only is built, the type is that one alone, a record. One whose
 /// constructors' result types do not unify needs no tag: each constructor is
-/// a record at offset 0. Every other one takes the smaller of the tag shape
-/// ([`tag_shape`]) and the niche shape ([`niche_shape`]): the tag shape where
-/// the two are of one size, or where the niche shape does not apply.
+/// a record at offset 0. Every other one has the niche shape
+/// ([`niche_shape`]) where it applies, which is always the smaller, and the
+/// tag shape ([`tag_shape`]) everywhere else. A type whose definition fixes
+/// the width of its tag, `fixed`, by `#[tagged(W)]`, has the tag shape at
+/// that width; a width that does not hold the number of its last
+/// constructor is refused (`lang.md` 2.2).
 fn several<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     params: &[Value],
     ctors: &[CtorId],
+    fixed: Option<u32>,
     depth: u32,
     left: &mut u32,
 ) -> Result<Option<Laid>, Refusal> {
@@ -1636,13 +1643,18 @@ fn several<S: Terms>(
         let size = rounded_up(&largest, &among);
         return Ok(Some(Laid::Untagged(records, Layout { size, align: among })));
     }
+    if let Some(width) = fixed
+        && !tag_holds(width, records.len())
+    {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Tagged));
+    }
     // No tag of 8 bytes holds the number of the last constructor: no
     // declaration has that many.
-    let Some((tag, start, tagged)) = tag_shape(records.len(), &among, &largest) else {
+    let Some((tag, start, tagged)) = tag_shape(records.len(), &among, &largest, fixed) else {
         return Ok(None);
     };
-    if let Some((held, niche, low, numbers)) = niche_shape(&records, &among)
-        && numbers.size < tagged.size
+    if fixed.is_none()
+        && let Some((held, niche, low, numbers)) = niche_shape(&records, &among)
     {
         return Ok(Some(Laid::Niche {
             ctors: records,
@@ -1664,14 +1676,31 @@ fn several<S: Terms>(
 /// The widths a tag may have, in bytes, the smallest first.
 const TAG_WIDTHS: [u32; 4] = [1, 2, 4, 8];
 
+/// Whether a tag of `width` bytes, one of the widths a tag may have, holds
+/// the number of the last of `count` constructors, `count - 1` (`lang.md`
+/// section 5).
+///
+/// # Cost
+///
+/// One shift and one comparison of numbers: constant time.
+///
+/// # Called by
+///
+/// [`several`], [`tag_shape`], [`crate::typing::check_type_con`].
+pub(crate) fn tag_holds(width: u32, count: usize) -> bool {
+    let last = BigUint::from(count.saturating_sub(1));
+    TAG_WIDTHS.contains(&width) && last < (BigUint::from(1u32) << (8 * width))
+}
+
 /// The tag shape of a type of `count` constructors whose records have the
 /// largest alignment `among` and the largest size `largest` (`lang.md`
 /// section 5): the width of its tag, the offset where every record starts,
 /// and its size and alignment. `None` where no tag of 8 bytes holds the
 /// number of the last constructor.
 ///
-/// The tag is the smallest width that holds the number of the last
-/// constructor, and the records start at the first offset after it that
+/// The tag is `fixed`, the width `#[tagged(W)]` gives, which the caller has
+/// found to hold the number of the last constructor; else the smallest
+/// width that holds it. The records start at the first offset after it that
 /// `among` divides; the bytes between are padding. Where no record has a
 /// field in the program, each is of no byte at alignment 1: the records
 /// start right after the tag, and the type is the tag alone.
@@ -1683,11 +1712,18 @@ const TAG_WIDTHS: [u32; 4] = [1, 2, 4, 8];
 /// # Called by
 ///
 /// [`several`].
-fn tag_shape(count: usize, among: &BigUint, largest: &BigUint) -> Option<(u32, BigUint, Layout)> {
-    let last = BigUint::from(count.checked_sub(1)?);
-    let tag = TAG_WIDTHS
-        .into_iter()
-        .find(|&width| last < (BigUint::from(1u32) << (8 * width)))?;
+fn tag_shape(
+    count: usize,
+    among: &BigUint,
+    largest: &BigUint,
+    fixed: Option<u32>,
+) -> Option<(u32, BigUint, Layout)> {
+    let tag = match fixed {
+        Some(width) => width,
+        None => TAG_WIDTHS
+            .into_iter()
+            .find(|&width| tag_holds(width, count))?,
+    };
     let start = rounded_up(&BigUint::from(tag), among);
     let align = among.clone().max(BigUint::from(tag));
     let size = rounded_up(&(&start + largest), &align);

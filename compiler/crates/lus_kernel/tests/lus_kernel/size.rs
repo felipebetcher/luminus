@@ -7,7 +7,7 @@ use fixture::Fx;
 use lus_core::arith::problem::Problem;
 use lus_core::ids::{Class, CtorId, GlobalId, Mark, TermId, TypeConId};
 use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
+use lus_core::signature::{GlobalKind, TypeConDecl};
 use lus_core::term::{SortClass, Unfold};
 use lus_decide::omega::{Decision, decide};
 use lus_kernel::arith::problem_of;
@@ -2318,5 +2318,150 @@ fn the_library_s_le_bounds_a_byte_and_its_option_is_one_byte() {
     assert_eq!(
         kernel_refuses("small", SMALL, &["one", "twice"]),
         Vec::new()
+    );
+}
+
+// ---- a tag width the definition fixes (`lang.md` 2.2, section 5) ----------------
+
+/// A `* type` of no parameter whose definition says `#[tagged(W)]`, `W` of
+/// `width` bytes, with the constructors `ctors` lists.
+fn tagged_type(m: &mut Machine, name: &str, width: u32, ctors: &[&[(Mark, TermId)]]) -> TermId {
+    let fx = &mut m.fx;
+    let name = fx.b.name(name);
+    let empty = fx.b.telescope(&[]);
+    let level = fx.b.level();
+    let ty = fx.b.signature.add_type_con(TypeConDecl {
+        name,
+        params: empty,
+        indices: empty,
+        level,
+        class: Some(Class::Many),
+        ctors: Vec::new(),
+        tagged: Some(width),
+    });
+    for (number, fields) in ctors.iter().enumerate() {
+        let binders: Vec<_> = fields
+            .iter()
+            .enumerate()
+            .map(|(at, &(mark, field))| fx.marked(mark, &format!("f{at}"), field))
+            .collect();
+        let _ = fx.b.declare_ctor(ty, &format!("c{number}"), &binders, &[]);
+    }
+    fx.b.type_con(ty)
+}
+
+/// Why the kernel refuses to lay out the closed type `ty`, if it does.
+fn refused_layout(m: &Machine, ty: TermId) -> Option<lus_kernel::Why> {
+    let info = m.fx.info();
+    let mut kernel = Kernel::new(&m.fx.b.store, &m.fx.b.signature, &info);
+    eval(&mut kernel, &Env::new(), ty)
+        .and_then(|ty| laid(&mut kernel, &Context::new(), &ty))
+        .err()
+        .map(|refusal| refusal.why)
+}
+
+#[test]
+fn a_tagged_type_has_the_tag_shape_at_its_width_where_the_niche_shape_would_apply() {
+    // `Slot = type { Empty, Full(at: Ref(u64)) }` is one word, `.Empty` the
+    // zero; under `#[tagged(W)]` it is a tag of `W` and the address at 8, 16
+    // bytes, at each width (`lang.md` section 5).
+    let mut m = Machine::new();
+    let word = m.unsigned(3);
+    let at = m.reference(word);
+    let ty = plain_type(&mut m.fx, "Slot", &[&[], &[(Mark::Many, at)]]);
+    let slot = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(slot), Some((8, 8)));
+    for width in [1, 2, 4, 8] {
+        let tagged = tagged_type(&mut m, "Slot", width, &[&[], &[(Mark::Many, at)]]);
+        assert_eq!(m.laid(tagged), Some((16, 8)), "{width}");
+        assert_eq!(tag_of(&closed(&m, tagged)), (width, 8), "{width}");
+    }
+    // Where the record held is one byte, the width moves the record and
+    // sets the alignment: 2, 4, 8 and 16 bytes against 1 at the niche shape.
+    let ty = shown_type(&mut m.fx, "Tri", &[&[], &[], &[]]);
+    let tri = m.fx.b.type_con(ty);
+    let ty = plain_type(&mut m.fx, "Small", &[&[], &[(Mark::Many, tri)]]);
+    let small = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(small), Some((1, 1)));
+    for (width, numbers) in [(1, (2, 1)), (2, (4, 2)), (4, (8, 4)), (8, (16, 8))] {
+        let tagged = tagged_type(&mut m, "Small", width, &[&[], &[(Mark::Many, tri)]]);
+        assert_eq!(m.laid(tagged), Some(numbers), "{width}");
+        assert_eq!(
+            tag_of(&closed(&m, tagged)),
+            (width, numbers.0 / 2),
+            "{width}"
+        );
+    }
+    // The tag of a tagged type is a niche of its width for a type that holds
+    // it: `Option` of `Tri` tagged at 2 bytes takes `2^16 - 1`.
+    let wide = tagged_type(&mut m, "WideTri", 2, &[&[], &[], &[]]);
+    assert_eq!(range_of(&m, wide), Some((0, 2, 0, 2)));
+    let ty = plain_type(&mut m.fx, "MaybeWide", &[&[], &[(Mark::Many, wide)]]);
+    let maybe = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(maybe), Some((2, 2)));
+    assert_eq!(niche_of(&closed(&m, maybe)), (1, 0, 2, (1 << 16) - 1));
+}
+
+#[test]
+fn a_wider_tag_moves_the_records_to_the_first_offset_after_it() {
+    // Three constructors of one `u32`: 8 bytes with a tag of 1 byte or of
+    // 4, the `u32` at 4; 16 with a tag of 8, the `u32` at 8 (`lang.md`
+    // section 5).
+    let mut m = Machine::new();
+    let half = m.unsigned(2);
+    let ctors: [&[(Mark, TermId)]; 3] = [
+        &[(Mark::Many, half)],
+        &[(Mark::Many, half)],
+        &[(Mark::Many, half)],
+    ];
+    for (width, numbers, start) in [
+        (1, (8, 4), 4),
+        (2, (8, 4), 4),
+        (4, (8, 4), 4),
+        (8, (16, 8), 8),
+    ] {
+        let tagged = tagged_type(&mut m, "Thirds", width, &ctors);
+        assert_eq!(m.laid(tagged), Some(numbers), "{width}");
+        assert_eq!(tag_of(&closed(&m, tagged)), (width, start), "{width}");
+    }
+}
+
+#[test]
+fn a_tag_width_that_does_not_hold_the_last_constructor_is_refused() {
+    // `#[tagged(u8)]` on 257 constructors, and a width that is no width of a
+    // tag: the kernel refuses the layout and the declaration, whatever the
+    // elaborator said (`lang.md` 2.2).
+    let mut m = Machine::new();
+    let none: Vec<&[(Mark, TermId)]> = vec![&[]; 257];
+    let narrow = tagged_type(&mut m, "Narrow", 1, &none);
+    assert_eq!(refused_layout(&m, narrow), Some(lus_kernel::Why::Tagged));
+    let fits = tagged_type(&mut m, "Fits", 2, &none);
+    assert_eq!(m.laid(fits), Some((2, 2)));
+    let odd = tagged_type(&mut m, "Odd", 3, &[&[], &[]]);
+    assert_eq!(refused_layout(&m, odd), Some(lus_kernel::Why::Tagged));
+    let info = m.fx.info();
+    let known = m.fx.b.signature.type_con_count();
+    let mut kernel = Kernel::new(&m.fx.b.store, &m.fx.b.signature, &info);
+    let checked: Vec<Option<lus_kernel::Why>> = (0..known)
+        .map(TypeConId::new)
+        .filter(|&id| {
+            m.fx.b
+                .signature
+                .type_con(id)
+                .is_some_and(|decl| decl.tagged.is_some())
+        })
+        .map(|id| {
+            lus_kernel::typing::check_type_con(&mut kernel, id)
+                .err()
+                .map(|refusal| refusal.why)
+        })
+        .collect();
+    assert_eq!(
+        checked,
+        vec![
+            Some(lus_kernel::Why::Tagged),
+            None,
+            Some(lus_kernel::Why::Tagged)
+        ]
     );
 }

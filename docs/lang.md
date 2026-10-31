@@ -11941,7 +11941,8 @@ definition and every tracked function. After that:
   way, as the `State` of an `async` function is by its step (section
   4.11). `Slot = type { Empty, Full(at: Ref(u64)) }` is one word, `.Empty` the
   zero; under `#[tagged(u8)]` it is a tag of one byte and the address at
-  8, 16 bytes;
+  8, 16 bytes. Where a type is laid out with no tag, one constructor alone
+  or no tag at an instance (below), `#[tagged(W)]` adds none;
 - the niche of a scalar is the values its type never holds, as a range of
   valid values `lo ..= hi` that may wrap: an address of a `Ref` or a
   `Thread` is never 0 (`1 ..= 2^64 - 1`), and the tag of the tag shape never
