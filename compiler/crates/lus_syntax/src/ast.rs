@@ -528,6 +528,15 @@ pub const MACHINE_NAMES: &[&str] = &[
     "ran#",
     "slots#",
     "mask#",
+    "Mail",
+    "Asked",
+    "mail",
+    "mail#",
+    "post#",
+    "wanted#",
+    "asking#",
+    "empty#",
+    "write",
 ];
 
 impl MachinePart {
