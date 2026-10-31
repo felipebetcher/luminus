@@ -70,10 +70,14 @@ impl Depth {
     }
 }
 
+/// What conversion found of a pair of values, and the two values.
+pub(crate) type Compared = (crate::conv::Answer, (Value, Value));
+
 /// What `whnf` and `eval` have computed, by term and environment identity,
 /// and the counters of the limits. It lives for the check of one global, but
 /// for the count of variables of closures, and keeps no answer of
-/// conversion: a cache of conversion could close a relation that is not
+/// conversion past the outermost conversion that found it: a cache of
+/// conversion across conversions could close a relation that is not
 /// transitive.
 ///
 /// # Invariants
@@ -83,8 +87,9 @@ impl Depth {
 /// entry lives. The count of variables of closures is never reset, not by
 /// [`Cache::clear`] either, so two closures never share a variable. `heights`
 /// and `held` are kept across globals, since the top level and the goal of a
-/// hole do not change during a check. Conversion never stores its answers
-/// here.
+/// hole do not change during a check. `kept` holds the answers of one
+/// outermost conversion, by the addresses of the two values, and is emptied
+/// when it ends.
 #[derive(Debug, Default)]
 pub struct Cache {
     /// The weak head normal form of a term under an environment, keyed by
@@ -142,7 +147,7 @@ pub struct Cache {
     /// compared, by the addresses of the two values and the depth, with the
     /// two values kept so that no other value takes an address while the
     /// conversion runs.
-    pub(crate) kept: FxMap<(usize, usize, u32), (crate::conv::Answer, (Value, Value))>,
+    pub(crate) kept: FxMap<(usize, usize, u32), Compared>,
     /// The place that asked for the conversion running, which the level
     /// constraints it finds name.
     pub(crate) place: Origin,
