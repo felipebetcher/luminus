@@ -3535,7 +3535,7 @@ run_loop = function (
     out: Ref(F.Output(args)),
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
-    fresh: Eq(F.Awaiting(args, at.slots.ref, state), .None),
+    fresh: Eq(F.Awaiting(args, at, state), .None),
     thread: ThreadId,
     places: 0 Places(thread),
     f: 0 u64,
@@ -3573,7 +3573,7 @@ run_loop = function (
     loop (
         current: 0 F.State(args) = state,
         own: Own(F, args, at, out, current) = own,
-        rooted: Rooted(F.Awaiting(args, at.slots.ref, current)) = .Running(got = .Start(none = fresh)),
+        rooted: Rooted(F.Awaiting(args, at, current)) = .Running(got = .Start(none = fresh)),
         g: 0 u64 = f,
         tasks: Tasks(places, g) = tasks,
         now: Instant = 0,
@@ -3605,7 +3605,7 @@ run_loop = function (
                         .Ok(value = (tasks = drained, still = kept, own = left))
                     }
                 };
-                (access = a, filled = fl, result = r, slots = s, asks = told) = left;
+                (filled = fl, result = r, slots = s, asks = told) = left;
                 match kind {
                     // The root's yield is answered where it lies in its mail,
                     // as a seat's is (`settle`), and the root runs at the end
@@ -3633,7 +3633,7 @@ run_loop = function (
                             looked,
                             since,
                             current = after,
-                            own = (access = a, filled = fl, result = r, slots = s),
+                            own = (filled = fl, result = r, slots = s),
                         )
                     }
                     // Any other request is begun where it lies, and its reply
@@ -3646,10 +3646,10 @@ run_loop = function (
                         };
                         match tried {
                             .Answered(reply = reply, access = replied) {
-                                woke: Wake(F.Awaiting(args, at.slots.ref, after)) = .Replied(want = .Asking(kind, op, limit, box), reply = reply, same = told, access = replied);
+                                woke: Wake(F.Awaiting(args, at, after)) = .Replied(want = .Asking(kind, op, limit, box), reply = reply, same = told, access = replied);
                                 match group & yielded == 0 {
                                     .Yes {
-                                        self(rooted = .Running(got = woke), tasks = begun, now, root_until, root_bits, root_group, pass, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                                        self(rooted = .Running(got = woke), tasks = begun, now, root_until, root_bits, root_group, pass, looked, since, current = after, own = (filled = fl, result = r, slots = s))
                                     }
                                     .No {
                                         (tasks = counted, queued) = queued_of(tasks = begun);
@@ -3657,7 +3657,7 @@ run_loop = function (
                                             .Yes { queued }
                                             .No { pass }
                                         };
-                                        self(rooted = .Queued(got = woke), tasks = counted, now, root_until, root_bits, root_group, pass = started, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                                        self(rooted = .Queued(got = woke), tasks = counted, now, root_until, root_bits, root_group, pass = started, looked, since, current = after, own = (filled = fl, result = r, slots = s))
                                     }
                                 }
                             }
@@ -3673,7 +3673,7 @@ run_loop = function (
                                     looked,
                                     since,
                                     current = after,
-                                    own = (access = a, filled = fl, result = r, slots = s),
+                                    own = (filled = fl, result = r, slots = s),
                                 )
                             }
                         }

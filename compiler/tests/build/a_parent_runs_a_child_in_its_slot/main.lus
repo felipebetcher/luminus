@@ -56,7 +56,7 @@ Kids0 = type { Kids0(c0: Slot(F = naps)) };
 PState = * type { PStart, PAwait(s: 0 naps.State(.Args), w: Asking) };
 
 // What the parent waits on: what naps waits on in the state it is in.
-parent_awaiting = function (args: 0 PArgs, at: Ref(Kids0), state: 0 PState) -> Option(Asking) {
+parent_awaiting = function (args: 0 PArgs, at: Ref(Frame(PState, Kids0)), state: 0 PState) -> Option(Asking) {
     match state {
         .PStart { .None }
         .PAwait(w = w) { .Some(value = w) }
@@ -67,29 +67,33 @@ parent_output = function (args: 0 PArgs) -> Type { u64 };
 parent_state = function (args: 0 PArgs) -> Type { PState };
 parent_slots = function (args: 0 PArgs) -> Type { Kids0 };
 
-// What the parent holds of its slots: the empty record at the start; while
-// naps runs, what the cut of the slot leaves at naps' state, and that naps
+// What the parent holds of its frame: the cell of its state, and of its
+// slots the empty record at the start; while naps runs, what the cut of the
+// slot leaves, what naps holds of its own frame at its state, and that naps
 // waits on what the state keeps.
-parent_access = function (args: 0 PArgs, at: Ref(Kids0), state: 0 PState) -> tracked Type {
-    match state {
-        .PStart { Access(at, .Uninit) }
-        .PAwait(s = s, w = w) {
-            (
-                record: Shell(at, .Uninit),
-                slot: Shell(at.c0.ref, .Uninit, T = Slot(naps, .Args)),
-                frame: Shell(at.c0.frame.ref, .Uninit, T = Frame(naps.State(.Args), naps.Slots(.Args))),
-                state: Access(at.c0.frame.state.ref, .Init(s), T = naps.State(.Args)),
-                result: Access(at.c0.result.ref, .Uninit, T = naps.Output(.Args)),
-                kids: naps.SlotAccess(.Args, at.c0.frame.slots.ref, s),
-                asks: Eq(naps.Awaiting(.Args, at.c0.frame.slots.ref, s), .Some(value = w)),
-            )
-        }
-    }
+parent_access = function (args: 0 PArgs, at: Ref(Frame(PState, Kids0)), state: 0 PState) -> tracked Type {
+    (
+        cell: Access(at.state.ref, .Init(state)),
+        slots: match state {
+            .PStart { Access(at.slots.ref, .Uninit) }
+            .PAwait(s = s, w = w) {
+                (
+                    record: Shell(at.slots.ref, .Uninit),
+                    slot: Shell(at.slots.c0.ref, .Uninit, T = Slot(naps, .Args)),
+                    frame: Shell(at.slots.c0.frame.ref, .Uninit, T = Frame(naps.State(.Args), naps.Slots(.Args))),
+                    result: Access(at.slots.c0.result.ref, .Uninit, T = naps.Output(.Args)),
+                    kids: naps.SlotAccess(.Args, at.slots.c0.frame.ref, s),
+                    asks: Eq(naps.Awaiting(.Args, at.slots.c0.frame.ref, s), .Some(value = w)),
+                )
+            }
+        },
+    )
 };
 
-parent_start = function (args: PArgs, at: Ref(Kids0), empty: Access(at, .Uninit))
-    -> (state: PState, filled: Filled(state), fresh: Eq(parent_awaiting(args, at, state), .None), slots: parent_access(args, at, state)) {
-    (state = .PStart, fresh = .Refl, slots = empty)
+parent_start = function (args: PArgs, at: Ref(Frame(PState, Kids0)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
+    -> (state: 0 PState, filled: Filled(state), fresh: Eq(parent_awaiting(args, at, state), .None), slots: parent_access(args, at, state)) {
+    (access = written) = memory.write(at = at.state.ref, value = .PStart);
+    (state = .PStart, fresh = .Refl, slots = (cell = written, slots = empty))
 };
 
 parent_step = function (
@@ -97,8 +101,8 @@ parent_step = function (
     at: Ref(Frame(PState, Kids0)),
     out: Ref(u64),
     state: 0 PState,
-    own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: parent_access(args, at.slots.ref, state)),
-    got: Wake(parent_awaiting(args, at.slots.ref, state)),
+    own: (filled: Filled(state), result: Access(out, .Uninit), slots: parent_access(args, at, state)),
+    got: Wake(parent_awaiting(args, at, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -113,15 +117,14 @@ parent_step = function (
     ),
     Exited,
 ) {
-    (access = cell, filled = full, result = slot, slots = kids) = own;
+    (filled = full, result = slot, slots = (cell = cell, slots = kids)) = own;
     (got = phase, same = read) = memory.read(at = at.state.ref);
     match phase {
         .PStart {
             .Refl = read;
             .Start = got else { .Replied(same = same) { match same { } } };
             child: Ref(Slot(naps, .Args)) = at.slots.c0.ref;
-            (state = first, filled = whole, fresh = none, slots = held) = driver.start_machine(args = .Args, at = child.frame.slots.ref, F = naps);
-            mut child.frame.state = first;
+            (state = first, filled = whole, fresh = none, slots = held) = driver.start_machine(args = .Args, at = child.frame.ref, F = naps);
             .Ok(value = (next, after = a, own = left)) = driver.step_machine(
                 at = child.frame.ref,
                 out = child.result.ref,
@@ -150,7 +153,7 @@ parent_step = function (
         .PAwait(s = s, w = w) {
             .Refl = read;
             child: Ref(Slot(naps, .Args)) = at.slots.c0.ref;
-            (record = r_shell, slot = s_shell, frame = f_shell, state = c_state, result = c_result, kids = c_kids, asks = c_asks) = kids;
+            (record = r_shell, slot = s_shell, frame = f_shell, result = c_result, kids = c_kids, asks = c_asks) = kids;
             (got = woke) = driver.woken_as(got, same = c_asks);
             .Ok(value = (next, after = a, own = left)) = driver.step_machine(
                 at = child.frame.ref,
@@ -159,7 +162,7 @@ parent_step = function (
                 F = naps,
                 args = .Args,
                 state = s,
-                own = (access = c_state, result = c_result, slots = c_kids),
+                own = (result = c_result, slots = c_kids),
             ) else {
                 .Error(reason) { .Error(reason) }
             };

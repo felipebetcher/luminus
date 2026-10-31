@@ -46,8 +46,9 @@ computed = async function (count: u64) -> u64 {
     count % 1000 + half % 1000
 };
 
-// 24 bytes of header, 8 of result, 8 of tag, the words held, then 40 of the
-// mail of a yield, its tag and the larger of its request and its reply.
+// 24 bytes of header, 8 of result, 8 of the tag of the state, then the stop:
+// 40 of the mail of a yield, its tag and the larger of its request and its
+// reply, and the words held.
 literal_size: Eq(memory.size(TaskCell(literal, (count = 10))), 88) = .Refl;
 alias_size: Eq(memory.size(TaskCell(alias, (count = 10))), 88) = .Refl;
 field_size: Eq(memory.size(TaskCell(field, (pair = .Pair(a = 3, b = 4)))), 96) = .Refl;

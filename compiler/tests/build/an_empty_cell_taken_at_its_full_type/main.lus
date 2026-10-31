@@ -18,13 +18,16 @@ driver = std.driver;
 
 echo_output = function (args: 0 u64) -> Type { u64 };
 echo_state = function (args: 0 u64) -> Type { u64 };
-echo_awaiting = function (args: 0 u64, at: Ref(NoSlots), state: 0 u64) -> Option(Asking) { .None };
+echo_awaiting = function (args: 0 u64, at: Ref(Frame(u64, NoSlots)), state: 0 u64) -> Option(Asking) { .None };
 echo_slots = function (args: 0 u64) -> Type { NoSlots };
-echo_access = function (args: 0 u64, at: Ref(NoSlots), state: 0 u64) -> tracked Type { Access(at, .Uninit) };
+echo_access = function (args: 0 u64, at: Ref(Frame(u64, NoSlots)), state: 0 u64) -> tracked Type {
+    (cell: Access(at.state.ref, .Init(state)), slots: Access(at.slots.ref, .Uninit))
+};
 
-echo_start = function (args: u64, at: Ref(NoSlots), empty: Access(at, .Uninit))
-    -> (state: u64, filled: Filled(state), fresh: Eq(echo_awaiting(args, at, state), .None), slots: Access(at, .Uninit)) {
-    (state = args, fresh = .Refl, slots = empty)
+echo_start = function (args: u64, at: Ref(Frame(u64, NoSlots)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
+    -> (state: 0 u64, filled: Filled(state), fresh: Eq(echo_awaiting(args, at, state), .None), slots: echo_access(args, at, state)) {
+    mut at.state = args;
+    (state = args, fresh = .Refl)
 };
 
 echo_step = function (
@@ -32,8 +35,8 @@ echo_step = function (
     at: Ref(Frame(u64, NoSlots)),
     out: Ref(u64),
     state: 0 u64,
-    own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: Access(at.slots.ref, .Uninit)),
-    got: Wake(echo_awaiting(args, at.slots.ref, state)),
+    own: (filled: Filled(state), result: Access(out, .Uninit), slots: echo_access(args, at, state)),
+    got: Wake(echo_awaiting(args, at, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -48,7 +51,7 @@ echo_step = function (
     ),
     Exited,
 ) {
-    (access = cell, filled = full, result = slot, slots = kids) = own;
+    (filled = full, result = slot, slots = (cell = cell, slots = kids)) = own;
     .Start = got else { .Replied(same = same) { match same { } } };
     (got = value) = memory.move_out(at = at.state.ref);
     mut out.deref = value;

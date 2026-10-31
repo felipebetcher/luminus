@@ -2016,40 +2016,52 @@ T, token: P)`.
   after a later `await` or loop. So no part calls itself, and each is
   checked as any function. In a loop's part, a loop inside it and the code
   after an `await` in it are written in place, as a loop and its body are.
-- **The mail.** The record of slots holds a mail for each kind of request
-  the body awaits, `MailOf(.K)` of `driver.lus` (section 4.11), and every
-  `await` of a request of that kind writes its request there. The kind is
-  the constructor of `Op` the request names, which its equation or its
-  constructor shows where the `await` stands. An `await` of a request takes
-  the request apart and writes its operation and its bound into the empty
-  mail of its kind, `ask`, and hands up `.Wait` with the kind, the mail's
-  address and the access to it, so no request goes up by value. Where the
-  step resumes the stop, it moves the reply out of the mail where it lies,
-  at the request the access states, and calls the part after the `await`
-  with it, so every mail is empty in every part: each part takes the slots
-  with every mail empty, whatever its stop asked, and a loop's part takes
-  them so at each turn, since a stop leaves the loop. An `await` of a
-  future steps the child in its slot, whose own mails hold its requests.
-  The child's `.Wait` is the parent's, with the same mail and access, and
-  the parent's state keeps what the child waits on, erased, with its
-  equation to the child's family in what the parent holds of the slot.
+- **The mail.** A stop's request and its reply lie in the stop's own
+  constructor of the state, in a field `MailOf(.K)` of `driver.lus` (section
+  4.11) beside what the stop keeps. The kind `.K` is the constructor of `Op`
+  the request names, which its equation or its constructor shows where the
+  `await` stands. Two stops are never live at once, so the mail of a stop
+  overlaps the mails and the locals of the other stops, and a task is as
+  large as its largest stop. An `await` of a request takes the request apart
+  and makes the mail of its kind at the request, `asked`, writes the state
+  whole with it, and hands up `.Wait` with the kind, the address of the
+  mail's field and the access to it, cut from the access to the state
+  (section 2.10). No request goes up by value. While the driver holds the
+  mail, the task holds the shell of the state and the tokens of the other
+  fields of the stop. Where the step resumes, it reads the tag through the
+  shell. At a stop that holds its mail, what woke the step gives the access
+  to the mail back at the reply: the step moves the reply out where it
+  lies, at the request the access states, reads each other field out of its
+  cell, so the cell of the state is empty, and calls the part after the
+  `await` with them. Every part takes the cell of the state empty. An
+  `await` of a future steps the child in its slot, and the child's mail
+  lies in the child's state in that slot. The child's `.Wait` is the
+  parent's, with the same mail and access, and the parent's state keeps
+  what the child waits on, erased, with its equation to the child's family
+  in what the parent holds of the slot. An async function with keys keeps
+  its mails in the record of slots instead, one for each kind its body
+  awaits: its frame may have no layout where the step is checked, and a tag
+  is read through a shell only where the layout is known (section 2.10).
+  A mail in the record of slots is empty in every part, whatever its stop
+  asked, and a loop's part takes it so at each turn, since a stop leaves
+  the loop.
 - **An operation the code does not show.** Where neither the equation nor
   the constructor of the request shows its operation, as where a key picks
   it, the stop takes the request apart where it runs, `split_request`, and
   switches on the operation: each branch writes the mail of its kind and
-  hands up the `.Wait` of that kind. So the record of slots holds a mail of
-  every kind, and the state of that stop keeps the kind in the program, and
-  the request by its kind erased, `Kinded`, with the equation to the
-  request. Where the step resumes the stop, it switches on that kind and
-  reads the reply out of the mail of that kind at the request it awaited,
-  through the same address, `reply_ref`. The reply is a value of the
-  program, so at each instance of the machine the kind of the request is
-  known (section 5): an `await` whose reply has no layout there is
-  LUS6002. The stop costs a jump on the operation where it writes the mail,
-  a jump on the kind where it resumes, a byte of the state, and the mails
-  of the kinds the body awaits no other way, 576 bytes for all fourteen on
-  `x86_64-linux`. An `await` whose operation the code shows costs none of
-  it.
+  hands up the `.Wait` of that kind. Its mail cannot lie in its constructor
+  of the state, whose fields have one type each, so the record of slots
+  holds a mail of every kind for it. The state of that stop keeps the kind
+  in the program, and the request by its kind erased, `Kinded`, with the
+  equation to the request. Where the step resumes the stop, it switches on
+  that kind and reads the reply out of the mail of that kind at the request
+  it awaited, through the same address, `reply_ref`. The reply is a value
+  of the program, so at each instance of the machine the kind of the
+  request is known (section 5): an `await` whose reply has no layout there
+  is LUS6002. The stop costs a jump on the operation where it writes the
+  mail, a jump on the kind where it resumes, a byte of the state, and the
+  mails of every kind, 576 bytes on `x86_64-linux`. An `await` whose
+  operation the code shows costs none of it.
 - **A loop.** The code after the loop is written at each exit of it, where
   the names the loop binds stand for the loop's values. So that code names
   nothing the loop binds, a state, a name a pattern of its body binds or a
@@ -10683,16 +10695,19 @@ eight fields:
 - `Args`, its parameters as one type, what a future holds;
 - `Output(args)`, the type of its result, fixed by the arguments;
 - `State(args)`, its states, over the arguments it started with;
-- `Slots(args)`, the slots of the machines it awaits and its mails (below);
+- `Slots(args)`, the slots of the machines it awaits, and the mails that
+  do not lie in its state (below);
 - `Awaiting(args, at, state)`, an erased family, what it waits on in each
-  state and in which mail, `at` the address of the slots, `.None` before its
-  first step;
-- `SlotAccess(args, at, state)`, the tokens it holds of its slots in each
-  state;
-- `start(args, at, empty)`, which builds the first state from the
-  arguments and takes the empty cell of the slots, and gives `Filled` of the
-  state, the fact that it awaits nothing, `Eq(Awaiting(args, at, state),
-  .None)`, and what it holds of the slots at that state;
+  state and in which mail, `at` the address of the frame, `.None` before
+  its first step;
+- `SlotAccess(args, at, state)`, the tokens it holds of its frame in each
+  state: the cell of its state, whole or cut but for the mail of the stop
+  (below), and its slots;
+- `start(args, at, cell, empty)`, which writes the first state, built from
+  the arguments, into the empty cell of the state and takes the empty cell
+  of the slots, and gives `Filled` of the state, the fact that it awaits
+  nothing, `Eq(Awaiting(args, at, state), .None)`, and what it holds of the
+  frame at that state;
 - `step`, a function over the families above and the arguments (below).
 
 Every family over the state or the arguments takes them erased: it reads
@@ -10705,8 +10720,9 @@ it is compiled once for each machine. A machine written by hand fills the
 same eight fields.
 
 **The frame and the cell of a task.** A task runs in a frame, its state and
-its slots: the slots of what it awaits, and the mails where its requests
-and the replies to them lie (below). A task that is spawned runs in a
+its slots. The state holds what the stop keeps and the mail where the
+stop's request and the reply to it lie; the slots hold what the task
+awaits (below). A task that is spawned runs in a
 `TaskCell`, the frame with the task's result and a header that the driver
 owns:
 
@@ -10743,16 +10759,18 @@ the join: the driver and the system hold its address.
 `at: Ref(Frame(F.State(args), F.Slots(args)))`, the address of the empty
 result, `out: Ref(F.Output(args))`, the state erased, `state: 0
 F.State(args)`, what the task owns between two steps, `own: Own(F, args, at,
-out, state)`, what woke it, `got: Wake(F.Awaiting(args, at.slots.ref,
-state))`, the thread, `done`, `host: Host(done)` and `root`. `Own` is one
-tracked record of four tokens: the access to the state at `.Init(state)`,
-`Filled(state)`, the access to the empty result, and `F.SlotAccess(args,
-at.slots.ref, state)`. The step gives a `Result` of `host: Host(append(_,
+out, state)`, what woke it, `got: Wake(F.Awaiting(args, at, state))`, the
+thread, `done`, `host: Host(done)` and `root`. `Own` is one tracked record
+of three tokens: `Filled(state)`, the access to the empty result, and
+`F.SlotAccess(args, at, state)`, which holds the cell of the state at
+`.Init(state)`. A machine whose stop holds its mail holds that cell cut
+(section 2.10): the shell and the tokens of the fields, but the mail, which
+the driver holds. The step gives a `Result` of `host: Host(append(_,
 done))`, `next: Step`, the state after, `after: 0 F.State(args)`, what the
 task owns then, `own: After(F, args, at, out, next, after)`, and `root`, or
 `Exited`. At `.Wait(kind, box)` that is `Own` at `after` with
-`Eq(F.Awaiting(args, at.slots.ref, after), .Some(value = .Asking(kind, op,
-bound, box)))`; at `.Done`, the empty state, the result at `.Init(value)`
+`Eq(F.Awaiting(args, at, after), .Some(value = .Asking(kind, op, bound,
+box)))`; at `.Done`, the empty state, the result at `.Init(value)`
 and the empty slots. The field of the record cannot name the record, so its
 type spells the two as `OwnOf` and `AfterOf` over the families, and `Own`
 and `After` are the same at a machine. A parent passes the frame and the
@@ -10773,19 +10791,19 @@ pub YieldMail = type {
 
 `OpOf(kind)`, `ReplyOf(kind, op, bound)` and `MailOf(kind)` reach them by
 the kind, and `AskedOf` and `RepliedOf` are the content of a mail at the
-request and at the reply. The slots of a task hold one mail for each kind
-of request its body awaits, `MailOf(.K)`, so a mail is as large as the
-largest of its own request and its reply, and a task that only yields holds
-a yield's. `Asking(kind, op, bound, box)` is what a task waits on, erased,
+request and at the reply. A stop holds the mail of its kind in its own
+constructor of the state, `MailOf(.K)` (section 2.5), so a mail is as large
+as the larger of its own request and its reply, the mails of two stops
+overlap, and a task that only yields holds a yield's. `Asking(kind, op, bound, box)` is what a task waits on, erased,
 with `box` the address of the mail it lies in.
 
-A step that waits writes its request into the mail of its kind and hands up
+A step that waits writes its request into the mail of its stop and hands up
 no request by value. The driver reads the request where it lies, takes out
 what the operation needs, and writes its reply over it. The step reads the
 reply where it lies. A child awaited in place writes its requests into its
-own mails, in its slot of the parent's frame, so a parent hands up its
+own state, in its slot of the parent's frame, so a parent hands up its
 child's request as it lies, and nothing is copied. The root of `block_on`
-has its mails in its frame, as a spawned task does.
+has its mail in its frame, as a spawned task does.
 
 The access to the mail comes in through what woke the step and goes out
 through what it hands up:
@@ -10816,9 +10834,15 @@ kind and an address.
 
 **The state of a task.** A task's state is a value its frame owns, and may
 hold what is used once: a token among the arguments, or a value of class
-`1` kept across an `await`. The step moves the state out of its cell where
-it starts, `move_out`, and writes the next state back at each stop, so the
-cell is `.Uninit` while the step runs and at the end. A stop that keeps a
+`1` kept across an `await`. Between two steps an async function holds the
+cell of the state cut: its shell, which keeps the tag, and the tokens of
+its fields, but the mail's, which goes out with the wait. The step reads the
+tag through the shell where it starts (section 2.10). At a stop that holds
+its mail, it takes the mail back from what woke it and moves each field
+out where it lies; at any other, it moves the state out whole, `move_out`,
+which mends the cell first. The step writes the next state back whole at
+each stop, and cuts it there, `stated`, to hand out the mail. So the cell
+is `.Uninit` while the step runs and at the end. A stop that keeps a
 token or a value used once binds the state once: the write takes what it
 holds, and the state after names the same value.
 
@@ -11485,7 +11509,7 @@ calls the system again through the mail's address (A request that waits in
 the mail, above), and writes the reply over the request when it comes
 (`reply_in`, `answer_written`). A spawned task sits in a seat and is
 stepped through its cell and its step; the key of a spawn is its seat, and `.Cancel` checks the header's address in the seat
-before it acts. The root is stepped through `step_machine`, its mails in
+before it acts. The root is stepped through `step_machine`, its mail in
 its frame, and its requests and replies go the same way. When the root
 ends, the tasks still live are stepped to their ends before `block_on`
 returns: a member of a group the root did not join is collected from the
@@ -12198,7 +12222,7 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`; the kind of each operation, `OpKind`, and its operation, reply and mail, `OpOf`, `ReplyOf`, `MailOf`, `Asking`, `ask`; a request by its kind where the code does not show it, `Kinded`, `kinded`, `ReplyKinded`, `split_request`, `reply_ref`, `reply_cast`, `reply_access`, `reply_emptied`; a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `armed_mask`, `sleeper`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`; the kind of each operation, `OpKind`, and its operation, reply and mail, `OpOf`, `ReplyOf`, `MailOf`, `Asking`, `ask`; the mail of a stop that holds it in its state, `asked`, `op_at`, and the cut of the state, `stated`; a request by its kind where the code does not show it, `Kinded`, `kinded`, `ReplyKinded`, `split_request`, `reply_ref`, `reply_cast`, `reply_access`, `reply_emptied`; a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `armed_mask`, `sleeper`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
 | `group.lus` | `join_next`, the wait of a group for the end of a member, which looks at the group first (section 4.11) |
 | `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
 | `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |

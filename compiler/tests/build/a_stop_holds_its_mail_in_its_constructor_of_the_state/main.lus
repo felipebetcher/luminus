@@ -1,0 +1,81 @@
+// Each stop holds the mail of its request in its own constructor of the
+// state, so the mails of two stops overlap, and a task is as large as its
+// largest stop (lang.md 2.5, 4.11). The size of each cell is a fact the
+// checker decides.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell, Bound, Free) = std.driver;
+(Ref, Access) = std.memory;
+(Descriptor, Waits, Open) = std.system;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+yielder = async function (count: u64) -> u64 {
+    .Yield(result = slept) = driver.yield_now().await;
+    count % 1000 + 2
+};
+
+// A yield, then a read of 64 bytes: the stop of the yield holds a mail of 40
+// bytes, the stop of the read one of 48, and the two lie at one offset.
+reader = async function (
+    file: Descriptor,
+    waits: Waits,
+    open: Open(file, waits),
+    free: Free(waits),
+    buffer: Ref(Array(u8, 64)),
+    before: 0 Array(u8, 64),
+    access: Access(buffer, before),
+    full: Filled(before),
+    bound: Bound,
+) -> (count: u64, open: Open(file, waits), after: 0 Array(u8, 64), access: Access(buffer, after)) {
+    .Yield(result = slept) = driver.yield_now().await;
+    asked: driver.Request = .Request(
+        op = .Read(file, buffer, size = 64, waits = waits, open = open, free = free, n = 64, before = before, access = access, whole = .Refl, full = full),
+        bound,
+    );
+    reply = asked.await;
+    .Read(open = back, after = got, access = given) = reply else {
+        .ReadStopped(open = back, after = got, access = given) { (count = 0, open = back, after = got, access = given) }
+    };
+    (count = 1, open = back, after = got, access = given)
+};
+
+// 24 bytes of header, 8 of result, 8 of the tag of the state, then the
+// largest stop: the mail of a yield, 40 bytes, and the word the stop keeps.
+yielder_size: Eq(memory.size(TaskCell(yielder, (count = 10))), 88) = .Refl;
+
+// The same header, a result of 8 bytes and a tag, then the stop of the read:
+// its mail of 48 bytes and what it keeps.
+reader_size = function (
+    file: Descriptor,
+    waits: Waits,
+    open: 0 Open(file, waits),
+    free: Free(waits),
+    buffer: Ref(Array(u8, 64)),
+    before: 0 Array(u8, 64),
+    access: 0 Access(buffer, before),
+    full: Filled(before),
+    bound: Bound,
+) -> Eq(memory.size(TaskCell(reader, (file, buffer, bound, waits = waits, open = open, free = free, before = before, access = access, full = full))), 112) {
+    .Refl
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = start)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = one)) = memory.alloc(T = TaskCell(yielder, (count = 10))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after_one)) = driver.block_on(fut = yielder(count = 10), at = one, rt = start, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match one.result == 12 {
+        .Yes { puts(text = "the task read its count after the yield"); }
+        .No { puts(text = "the count changed across the yield"); }
+    };
+    memory.free(at = one);
+    driver.close(rt = after_one);
+    close_heap();
+    .Ok(value = { })
+};

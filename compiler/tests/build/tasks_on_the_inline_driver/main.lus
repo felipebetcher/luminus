@@ -31,11 +31,11 @@ Naps = type { Naps(mail: SleepMail) };
 
 nap_until = function (until: Instant, at: Ref(Naps)) -> Asking { .Asking(.Sleep, .Sleep, .Bound(until, shielded = .No), at.mail.ref) };
 
-naps_awaiting = function (args: 0 Times, at: Ref(Naps), state: 0 Nap) -> Option(Asking) {
+naps_awaiting = function (args: 0 Times, at: Ref(Frame(Nap, Naps)), state: 0 Nap) -> Option(Asking) {
     match state {
         .Fresh { .None }
-        .Once(asked) { .Some(value = nap_until(asked, at)) }
-        .Twice(asked) { .Some(value = nap_until(asked, at)) }
+        .Once(asked) { .Some(value = nap_until(asked, at.slots.ref)) }
+        .Twice(asked) { .Some(value = nap_until(asked, at.slots.ref)) }
     }
 };
 
@@ -43,20 +43,25 @@ naps_output = function (args: 0 Times) -> Type { u64 };
 naps_state = function (args: 0 Times) -> Type { Nap };
 naps_slots = function (args: 0 Times) -> Type { Naps };
 
-// What the task holds of its slots: all of them before it asks; the shell
-// while the mail holds its request, which is the driver's.
-naps_access = function (args: 0 Times, at: Ref(Naps), state: 0 Nap) -> tracked Type {
-    match state {
-        .Fresh { Access(at, .Uninit) }
-        .Once { (record: Shell(at, .Uninit)) }
-        .Twice { (record: Shell(at, .Uninit)) }
-    }
+// What the task holds of its frame: the cell of its state, and of its slots
+// all of them before it asks; the shell while the mail holds its request,
+// which is the driver's.
+naps_access = function (args: 0 Times, at: Ref(Frame(Nap, Naps)), state: 0 Nap) -> tracked Type {
+    (
+        cell: Access(at.state.ref, .Init(state)),
+        slots: match state {
+            .Fresh { Access(at.slots.ref, .Uninit) }
+            .Once { (record: Shell(at.slots.ref, .Uninit)) }
+            .Twice { (record: Shell(at.slots.ref, .Uninit)) }
+        },
+    )
 };
 
-naps_start = function (args: Times, at: Ref(Naps), empty: Access(at, .Uninit))
-    -> (state: Nap, filled: Filled(state), fresh: Eq(naps_awaiting(args, at, state), .None), slots: naps_access(args, at, state)) {
+naps_start = function (args: Times, at: Ref(Frame(Nap, Naps)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
+    -> (state: 0 Nap, filled: Filled(state), fresh: Eq(naps_awaiting(args, at, state), .None), slots: naps_access(args, at, state)) {
     .Times(first, second) = args;
-    (state = .Fresh(first, second), fresh = .Refl, slots = empty)
+    (access = written) = memory.write(at = at.state.ref, value = .Fresh(first, second));
+    (state = .Fresh(first, second), fresh = .Refl, slots = (cell = written, slots = empty))
 };
 
 naps_step = function (
@@ -64,8 +69,8 @@ naps_step = function (
     at: Ref(Frame(Nap, Naps)),
     out: Ref(u64),
     state: 0 Nap,
-    own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: naps_access(args, at.slots.ref, state)),
-    got: Wake(naps_awaiting(args, at.slots.ref, state)),
+    own: (filled: Filled(state), result: Access(out, .Uninit), slots: naps_access(args, at, state)),
+    got: Wake(naps_awaiting(args, at, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -80,7 +85,7 @@ naps_step = function (
     ),
     Exited,
 ) {
-    (access = cell, filled = full, result = slot, slots = kids) = own;
+    (filled = full, result = slot, slots = (cell = cell, slots = kids)) = own;
     (got = phase, same = read) = memory.read(at = at.state.ref);
     match phase {
         .Fresh(first, second) {

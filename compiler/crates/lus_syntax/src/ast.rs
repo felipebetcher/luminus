@@ -461,6 +461,7 @@ pub const MACHINE_NAMES: &[&str] = &[
     "Slot",
     "step_machine",
     "move_out",
+    "forget",
     "init_same",
     "cast",
     "sym",
@@ -578,6 +579,22 @@ pub const MACHINE_NAMES: &[&str] = &[
     "reply_access",
     "reply_emptied",
     "split_request",
+    "asked",
+    "Asked",
+    "mail",
+    "K",
+    "stated",
+    "u8",
+    "0",
+    "fields",
+    "fm#",
+    "z#",
+    "fr#",
+    "f0#",
+    "h0#",
+    "own1#",
+    "frame0#",
+    "fields0#",
 ];
 
 impl MachinePart {
@@ -600,7 +617,11 @@ impl MachinePart {
     /// whose operation the code does not show, `fk#0`, `fo#0`, `fb#0` and
     /// `fq#0` for what its state keeps of the request by its kind, `ob#0`
     /// for the bound where the stop takes the request apart, and `o#0` for
-    /// a field of the operation there, by its number; each to
+    /// a field of the operation there, by its number; for an `await` whose
+    /// mail lies in its constructor of the frame, `mail#0` and `ms#0` for
+    /// the mail as the stop builds it and its equation to the request, `k#0`
+    /// for a token of a field where the frame is held cut, and `fx#0` for
+    /// the content of a field where the step reads it in place; each to
     /// `MACHINE_LIMIT`.
     pub fn numbered() -> impl Iterator<Item = String> {
         (0..MACHINE_LIMIT).flat_map(|at| {
@@ -653,6 +674,10 @@ impl MachinePart {
                 format!("fq#{at}"),
                 format!("ob#{at}"),
                 format!("o#{at}"),
+                format!("mail#{at}"),
+                format!("ms#{at}"),
+                format!("k#{at}"),
+                format!("fx#{at}"),
             ]
         })
     }
