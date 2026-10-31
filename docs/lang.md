@@ -9676,7 +9676,6 @@ pub extern sees_intro: tracked function (v: View, saw: In(v)) -> (sees: Sees(v))
 pub extern sees_elim: tracked function (v: View, sees: Sees(v)) -> (sees, saw: In(v));
 pub extern sees_forget: tracked function (v: View, sees: Sees(v));
 
-
 pub extern at_intro: tracked function (P: tracked Type, held: P) -> (v: View, saw: In(v), kept: At(P, v));
 pub extern at_elim: tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v)) -> (held: P);
 pub extern at_mono: tracked function (P: tracked Type, a: View, b: View, le: ViewLe(a, b), kept: At(P, a))
@@ -11075,74 +11074,103 @@ condition looks at it after it is woken, as a channel does (below).
 `wait_bell` and `ring_bell` are externs, written in C.
 
 **Channels.** A channel of `channel.lus` carries messages of a type `T`
-from one sender to one receiver, across tasks, threads and drivers. It is a
-ring of `n` cells under a mutex (section 4.10), and a bell for each side.
-The program allocates it as any cell, `Channel(T, n)`, and `make` gives
-the two sides, each a token used once, and the `Listen` of each bell:
+from one sender to one receiver, across tasks, threads and drivers. It is
+Lamport's ring of `n` cells with a count on each side, each a rising cell
+(section 4.10), and a bell for each side. The program allocates it as any
+cell, `Channel(T, n)`, and `make` gives the two sides, each a token used
+once, and the `Listen` of each bell:
 
 ```
-pub Channel = type (T: 1 Type, n: Nat) { pub Channel(lock: u64, rx: Bell, tx: Bell, queue: Queue(T, n)) };
+pub Channel = type (T: 1 Type, n: Nat) {
+    pub Channel(
+        sent: u64, shut: u64, rx_waits: u64, count: u64, tail: u64, last: u64, tx_cap: u64,
+        tx_pad: Array(u64, 16),
+        got: u64, tx_waits: u64, taken: u64, head: u64, closing: u64, limit: u64, rx_cap: u64,
+        rx_pad: Array(u64, 16),
+        rx: Bell, tx: Bell, slots: Array(T, n),
+    ),
+};
 ```
 
 - `n` is the capacity, which the caller chooses. It is a key wherever a
   function's code reaches the cell, `n: const Nat`, since the cell's layout
   reads it (section 2.15); `make` takes it at run time too, as `cap` with
-  `Eq(nat(cap), n)`, `Lt(0, n)`, and `Lt(add(n, n), pow2(64))`, so the sum
-  of the head and the length, where the next cell is computed, does not
-  overflow. The cell is the lock, two
-  bells of 16 bytes, the head, the length and the capacity, three bytes of
-  flags, and `n` cells of `T`: nothing is allocated per message, and a
-  message is written once and moved out once.
-- `try_send(at, item, waiting, sender)` gives `.Sent`, or the item back: `.Full`,
-  where the ring is, `.Busy`, where the other side holds the mutex on
-  another thread, or `.Closed`, which no sender meets. `try_recv(at,
-  waiting, receiver)` gives `.Got` with the message, `.Empty`, `.Busy`, or `.Ended`
-  where the channel is closed and empty, which ends the receiver. Each is a
-  plain function: a `try_lock` of the mutex, which waits on nothing, so a
-  step calls it, then the queue, then `unlock`. On one thread no side holds
-  the mutex while the other runs, so `.Busy` is met only across threads.
+  `Eq(nat(cap), n)` and `Lt(0, n)`. The first seven words are the
+  sender's: its count `sent`; `shut`, which it writes from `0` to `1` at
+  the close; the receiver's flag `rx_waits`; its own copy of its count, its
+  place in the ring, `last`, the count it closed at, and its copy of the
+  capacity. The next seven are the receiver's, the same way: `got`, the
+  sender's flag `tx_waits`, its copy of `got`, its place, `closing`, whether
+  it found the close, `limit`, its copy of `last`, and its copy of the
+  capacity. 128 bytes that nothing uses keep the words of the two sides on
+  cache lines of their own. Then come two bells of 16 bytes and the `n`
+  cells: nothing is allocated per message, and a message is written once
+  and moved out once.
+- `try_send(at, item, waiting, sender)` gives `.Sent`, or the item back,
+  `.Full`, where the ring is. `try_recv(at, waiting, receiver)` gives `.Got`
+  with the message, `.Empty`, or `.Ended` where the channel is closed and
+  every message was received, which ends the receiver. Each is a plain
+  function that waits on nothing. A send loads `got` at `.Acquire`, writes
+  the cell after the last message with a plain store, and publishes it by
+  a store of `sent` at `.Release`; a receive loads `sent` at `.Acquire`,
+  moves the message out with a plain load, and frees its cell by a store
+  of `got` at `.Release`. On x86_64 and arm64 none of these is a locked
+  instruction.
 - `waiting` says what a side does where it finds the ring full or empty:
   `.Spins(next)`, it tries again after a yield, with `next` its count of
   tries; `.Sleeps`, it waits on its bell. `waiting_after(spins)` gives
   `.Spins` while `spins` is below `spin_turns`, 32, then `.Sleeps`, and a
-  side counts from `0` again after a message. A side that sleeps sets a flag
-  under the mutex, `rx_waits` or `tx_waits`, in the same call, and awaits
-  its bell, `.Notify`: the receiver on `at.rx`, the sender on `at.tx`. The
-  other side rings that bell after its next receive or send, and only where
-  the flag is set, so a channel whose sides do not sleep makes no ring. A
-  ring before the wait is taken by the wait (above), so no wake is lost,
-  and a side that is woken tries again.
+  side counts from `0` again after a message. A side that sleeps sets its
+  flag, `rx_waits` or `tx_waits`, by an `rmw` `.Or` of `1` at
+  `.AcquireRelease`, looks at the ring again in the same call, and awaits
+  its bell, `.Notify`: the receiver on `at.rx`, the sender on `at.tx`.
+  After each send, each receive and the close, the other side clears that
+  flag by an `rmw` `.And` of `0` at `.AcquireRelease`, and rings the bell
+  where the flag was set. Two updates of one word are in one order and each
+  reads the one before, so either the second look of the side that sleeps
+  finds the message or the other side finds the flag: no wake is lost. A
+  ring before the wait is taken by the wait (above), and a side that is
+  woken tries again. A channel whose sides do not sleep makes no ring.
 - `close(at, sender)` takes the sender and gives `Closed`, the right to end
-  the channel from its side: no message is sent after the close. `end` takes
-  `Closed`, `Drained`, which only `.Ended` gives, and the two `Listen`, and
-  gives the cell back `.Uninit`.
+  the channel from its side: it writes its count in `last` and publishes
+  the close by a store of `1` in `shut` at `.Release`. No message is sent
+  after it. `end` takes `Closed`, `Drained`, which only `.Ended` gives, and
+  the two `Listen`, and gives the cell back `.Uninit`.
 
-What the proofs say: the mutex guards the queue with `Holds`, which says what
-the cells hold as lists, by the shape of the queue in the ring. `.Straight`:
-`head` empty cells, the `len` messages in order, and empty cells to the
-last. `.Wrapped`: the newer messages from the first cell, then empty cells,
-then the older ones from `head` to the last. A send writes the empty cell
-after the last message, and a receive moves the message at `head` out; each
-is a lemma over `append`, `replicate`, `contents` and `update`, and a push
-that reaches the last cell turns a straight queue into a wrapped one, and a
-pop that leaves it turns it back. A stage beside the queue says whether
-it is open, shut, or drained, with two marks of ghost state (section 4.9):
-the receiver's `Drained` holds the mark the mutex held until it found the
-channel closed and empty, so `end` finds the stage drained and the length
-`0`, and gives every cell back empty: no message is lost, and a message of
-class `1` left in the channel cannot be. `abandon` ends a channel whose two
-sides one holder has, where the task that was to take one could not be
-made: with both halves of the mutex it holds every ticket, cancels it with
-no lock, and lets what is left go, for a `T` of class `*`. `reclaim` does the
-same from `Closed` and a `Receiver` that stopped before it found the channel
-empty.
+What the proofs say: an `.Atomic` invariant holds the three rising cells,
+the two flags, and two chains of cells. The messages, from the receiver's
+count to the count sent, each in the cell of its slot, under the stamp of
+the write of `sent` that published it. The free cells, from the count sent
+to `n` past the receiver's count, each under the stamp of the write of
+`got` that freed it. A side that read the other's count has seen every
+write of a value up to it (`risen`, section 4.10), so it takes the cell of
+its next position out of its chain, writes or moves it with plain
+instructions, and adds it to the end of the other chain under the stamp
+of its own store. The slot of a position is `slot_of(n, p)`, a step that
+wraps to `0` at `n`, with no division. While a side holds a cell, tickets
+of ghost state say so (section 4.9), so the other side never takes it. The
+close publishes the count sent as two halves of the access to `last`: the
+receiver takes one once it read `shut`, and once its count reaches it,
+takes the other from the stage, and the two agree, so the counts are
+equal. A stage beside the cells says whether the channel is open, shut,
+seen or drained, with two marks: the receiver's `Drained` holds the mark
+the stage held until the drain, so `end` finds the counts equal, no
+message left and every cell free, and gives the array back empty: no
+message is lost, and a message of class `1` left in the channel cannot
+be. `abandon` ends a channel whose two sides one holder has, where the
+task that was to take one could not be made: with both halves of each part
+it cancels the invariant, lets the messages left go, for a `T` of class
+`*`, and gives the cell back. `reclaim` does the same from `Closed` and a
+`Receiver` that stopped before it found the channel drained. A side keeps
+what its thread has seen of its own last write as a `Sees` (section 4.10),
+so a task may take it as an argument.
 
 A message is of a type that holds no mask, whose depth is below the level
-of the mutex: `make` asks `NoMask(T)` and `Lt(depth(T), 1)`, which the
+of the invariant: `make` asks `NoMask(T)` and `Lt(depth(T), 1)`, which the
 checker decides where `T` is known (sections 3.8, 4.8). A number, an
 address, a record of them is one, and so is an `Access` with its address: a
-receiver that took the message holds the access, under the view the mutex
-gave it, so a buffer goes from one task to another, on any thread, with no
+receiver that took the message holds the access, under the view of the
+sender's store of `sent`, which its load acquired, so a buffer goes from one task to another, on any thread, with no
 copy. A receive moves the message out whole, so `try_recv` asks
 `Solid(T)`, which the checker decides where `T` holds no array (section
 3.1).

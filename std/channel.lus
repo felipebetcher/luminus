@@ -52,7 +52,7 @@ driver = std.driver;
 (Ref, Access, at_cell, at_offset) = std.memory;
 invariant = std.invariant;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
-(Phase, Write, View, ViewLe, In, At, Cell, RiseCell, Seen, Turn, Wrote, view, join) = std.atomic;
+(Phase, Write, View, ViewLe, In, Sees, At, Cell, RiseCell, Seen, Turn, Wrote, view, join) = std.atomic;
 (Event, Host) = std.effects;
 (Bell, Listen, Ring, make_bell, end_bell, ring_bell) = std.driver;
 
@@ -548,6 +548,14 @@ full_of = function (T: Type, content: Content(T), held: Held(content), solid: So
 // The sender's words first, then the receiver's: each side writes its own
 // count and its own place in the ring, and reads the other's count. `last` is
 // the count the sender closed at, and `limit` the receiver's copy of it.
+//
+// 128 bytes that nothing uses stand between the sender's words and the
+// receiver's, and between those and the bells and the ring. It is the false
+// sharing that Folly's ProducerConsumerQueue and rtrb's `CachePadded` avoid:
+// two threads that each write a word of one cache line take the line from
+// each other at every message. A line is 128 bytes on arm64-apple, and on
+// x86_64 the prefetcher loads lines two by two, so 128 bytes keep the words
+// of the two sides apart wherever the cell starts.
 pub Channel = type (T: 1 Type, n: Nat) {
     pub Channel(
         sent: u64,
@@ -557,6 +565,7 @@ pub Channel = type (T: 1 Type, n: Nat) {
         tail: u64,
         last: u64,
         tx_cap: u64,
+        tx_pad: Array(u64, 16),
         got: u64,
         tx_waits: u64,
         taken: u64,
@@ -564,6 +573,7 @@ pub Channel = type (T: 1 Type, n: Nat) {
         closing: u64,
         limit: u64,
         rx_cap: u64,
+        rx_pad: Array(u64, 16),
         rx: Bell,
         tx: Bell,
         slots: Array(T, n),
@@ -721,11 +731,11 @@ pub Sender = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
         sw: Write,
         wrote: Wrote(names.ids.sent, sw, s),
         turn: Turn(at.sent.ref, names.ids.sent, sw),
-        saw: In(view(sw)),
+        saw: Sees(view(sw)),
         hw: Write,
         shut_wrote: Wrote(names.ids.shut, hw, 0),
         shut_turn: Turn(at.shut.ref, names.ids.shut, hw),
-        shut_saw: In(view(hw)),
+        shut_saw: Sees(view(hw)),
         count: Access(at.count.ref, s),
         i: 0 u64,
         tail: Access(at.tail.ref, i),
@@ -734,6 +744,8 @@ pub Sender = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
         cap: Access(at.tx_cap.ref, c),
         size: Eq(nat(c), n),
         last: Access(at.last.ref, .Uninit),
+        tx_pad: Access(at.tx_pad.ref, .Uninit),
+        rx_pad: Access(at.rx_pad.ref, .Uninit),
         idle: Ticket(names.ids.idle_tx),
         ring: Ring(at.rx.ref),
     ),
@@ -754,7 +766,7 @@ pub Learnt = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
         hv: 0 u64,
         wrote_h: Wrote(names.ids.shut, hw, hv),
         one_h: Eq(nat(hv), 1),
-        saw_h: In(view(hw)),
+        saw_h: Sees(view(hw)),
         sw: Write,
         wrote_s: Wrote(names.ids.sent, sw, final),
         behind: ViewLe(view(sw), view(hw)),
@@ -773,7 +785,7 @@ pub Receiver = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: N
         gw: Write,
         wrote: Wrote(names.ids.got, gw, g),
         turn: Turn(at.got.ref, names.ids.got, gw),
-        saw: In(view(gw)),
+        saw: Sees(view(gw)),
         taken: Access(at.taken.ref, g),
         j: 0 u64,
         head: Access(at.head.ref, j),
@@ -810,6 +822,8 @@ pub Closed = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Nam
         tail: Access(at.tail.ref, i),
         c: 0 u64,
         cap: Access(at.tx_cap.ref, c),
+        tx_pad: Access(at.tx_pad.ref, .Uninit),
+        rx_pad: Access(at.rx_pad.ref, .Uninit),
         idle: Ticket(names.ids.idle_tx),
         ring: Ring(at.rx.ref),
     ),
@@ -1058,6 +1072,9 @@ pub make = function (
     );
     (name = name, shared = shared, stake = whole) = share_inside(at, ids = ids, shallow = shallow, plain = plain, above = above, inside = content, mask = mask);
     names: Names = .Names(name, ids);
+    (sees = sent_sees) = atomic.sees_intro(saw = sent_saw);
+    (sees = shut_sees) = atomic.sees_intro(saw = shut_saw);
+    (sees = got_sees) = atomic.sees_intro(saw = got_saw);
     (listen = items, ring = rx_ring) = make_bell(ev = at.rx.ref);
     (listen = space, ring = tx_ring) = make_bell(ev = at.tx.ref);
     (left = s_stake, right = r_stake) = invariant.split_stake(p = 1/2, q = 1/2, stake = whole);
@@ -1076,11 +1093,11 @@ pub make = function (
             sw = sw,
             wrote = sent_wrote,
             turn = sent_turn,
-            saw = sent_saw,
+            saw = sent_sees,
             hw = hw,
             shut_wrote = shut_wrote,
             shut_turn = shut_turn,
-            shut_saw = shut_saw,
+            shut_saw = shut_sees,
             i = 0,
             slot = .Refl,
             c = cap,
@@ -1097,7 +1114,7 @@ pub make = function (
             gw = gw,
             wrote = got_wrote,
             turn = got_turn,
-            saw = got_saw,
+            saw = got_sees,
             j = 0,
             slot = .Refl,
             c = cap,
@@ -1528,6 +1545,8 @@ pub try_send = function (
         cap = cap,
         size = size,
         last = last,
+        tx_pad = tx_pad,
+        rx_pad = rx_pad,
         idle = idle,
         ring = ring,
     ) = sender;
@@ -1603,7 +1622,9 @@ pub try_send = function (
                     // of the count carries.
                     (v = v_m, saw = shown, kept = message_here) = atomic.at_intro(P = Message(at.slots.ref, nat(i_now)), held = message);
                     message_at = cast(value = message_here, Family = function (k) { At(Message(at.slots.ref, k), v_m) }, eq = slot);
-                    (saw = both) = atomic.in_join(left = shown, right = saw);
+                    (sees = old_sees, saw = seen_mine) = atomic.sees_elim(sees = saw);
+                    atomic.sees_forget(sees = old_sees);
+                    (saw = both) = atomic.in_join(left = shown, right = seen_mine);
                     s1 = sent_now + 1;
                     (inside = (sv = sv1, gv = gv1, behind = behind1, ahead = ahead1, received = received1, fv = fv1, sendable = sendable1)) =
                         invariant.open(handle = shared, above = above);
@@ -1625,6 +1646,7 @@ pub try_send = function (
                     (held = p_sent_back) = atomic.at_elim(saw = here, kept = lent_part);
                     (held = turn_now) = atomic.at_elim(saw = here, kept = turn_next);
                     (saw = saw_next) = atomic.in_mono(le = behind_v, saw = here);
+                    (sees = sees_next) = atomic.sees_intro(saw = saw_next);
                     // The sender's own count and place.
                     mut at.count = s1;
                     (next = i1, slot = slot1) = next_slot(i = i_now, c = cap_now, n = n, p = nat(s), size = size, inside = inside_i, slot = slot);
@@ -1639,7 +1661,7 @@ pub try_send = function (
                     };
                     (
                         result = .Sent,
-                        sender = .Sender(shared = shared, parts = .Parts(sent = p_sent_back, got = p_got1, shut = p_shut, rxw = p_rxw1, txw = p_txw1), s = s1, sw = next, wrote = wrote_next, turn = turn_now, saw = saw_next, hw = hw, shut_wrote = shut_wrote, shut_turn = shut_turn2, shut_saw = shut_saw, i = i1, slot = slot2, c = c, size = size, last = last, idle = idle_back, ring = rung),
+                        sender = .Sender(shared = shared, parts = .Parts(sent = p_sent_back, got = p_got1, shut = p_shut, rxw = p_rxw1, txw = p_txw1), s = s1, sw = next, wrote = wrote_next, turn = turn_now, saw = sees_next, hw = hw, shut_wrote = shut_wrote, shut_turn = shut_turn2, shut_saw = shut_saw, i = i1, slot = slot2, c = c, size = size, last = last, idle = idle_back, ring = rung),
                     )
                 }
             }
@@ -2057,7 +2079,7 @@ take_one = function (
     mine: Write,
     wrote: Wrote(names.ids.got, mine, g),
     turn: Turn(at.got.ref, names.ids.got, mine),
-    saw: In(view(mine)),
+    saw: Sees(view(mine)),
     taken: Access(at.taken.ref, g),
     j: 0 u64,
     head: Access(at.head.ref, j),
@@ -2106,7 +2128,9 @@ take_one = function (
     // The cell goes under the view the thread has seen, joined with the view
     // of its last write, which the store of the count carries.
     (v = v_c, saw = shown, kept = cell_here) = atomic.at_intro(P = Access(at_cell(at.slots.ref, slot_of(n, nat(g))), .Uninit, T = T), held = empty);
-    (saw = both) = atomic.in_join(left = shown, right = saw);
+    (sees = old_sees, saw = seen_mine) = atomic.sees_elim(sees = saw);
+    atomic.sees_forget(sees = old_sees);
+    (saw = both) = atomic.in_join(left = shown, right = seen_mine);
     g1 = g_now + 1;
     (inside = (sv = sv1, gv = gv1, behind = behind1, ahead = ahead1, received = received1, fv = fv1, sendable = sendable1)) =
         invariant.open(handle = shared, above = above);
@@ -2127,6 +2151,7 @@ take_one = function (
     (held = p_got_back) = atomic.at_elim(saw = here, kept = lent_part);
     (held = turn_now) = atomic.at_elim(saw = here, kept = turn_next);
     (saw = saw_next) = atomic.in_mono(le = behind_v, saw = here);
+    (sees = sees_next) = atomic.sees_intro(saw = saw_next);
     // The receiver's own count and place.
     mut at.taken = g1;
     (next = j1, slot = slot1) = next_slot(i = j_now, c = cap_now, n = n, p = nat(g), size = size, inside = inside_j, slot = slot);
@@ -2148,7 +2173,7 @@ take_one = function (
             gw = next,
             wrote = wrote_next,
             turn = turn_now,
-            saw = saw_next,
+            saw = sees_next,
             j = j1,
             slot = slot2,
             c = c,
@@ -2186,7 +2211,7 @@ closing_step = function (
     mine: Write,
     wrote: Wrote(names.ids.got, mine, g),
     turn: Turn(at.got.ref, names.ids.got, mine),
-    saw: In(view(mine)),
+    saw: Sees(view(mine)),
     taken: Access(at.taken.ref, g),
     j: 0 u64,
     head: Access(at.head.ref, j),
@@ -2205,7 +2230,7 @@ closing_step = function (
     hv: 0 u64,
     wrote_h: Wrote(names.ids.shut, hw, hv),
     one_h: Eq(nat(hv), 1),
-    saw_h: In(view(hw)),
+    saw_h: Sees(view(hw)),
     sw: Write,
     wrote_s: Wrote(names.ids.sent, sw, final),
     behind: ViewLe(view(sw), view(hw)),
@@ -2226,7 +2251,8 @@ closing_step = function (
     lim = at.limit;
     match g_now < lim {
         .Yes(proof = more) {
-            (saw = seen_s) = atomic.in_mono(le = behind, saw = saw_h);
+            (sees = sees_h, saw = seen_h) = atomic.sees_elim(sees = saw_h);
+            (saw = seen_s) = atomic.in_mono(le = behind, saw = seen_h);
             (value, receiver = receiver) = take_one(
                 at,
                 names = names,
@@ -2238,7 +2264,7 @@ closing_step = function (
                 slot = slot,
                 size = size,
                 f = f,
-                learnt = .Closing(one = one, final = final, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = closing),
+                learnt = .Closing(one = one, final = final, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = sees_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = closing),
                 r = sw,
                 wrote_s = wrote_s,
                 seen_s = seen_s,
@@ -2248,6 +2274,9 @@ closing_step = function (
             (result = .Got(value, receiver = receiver))
         }
         .No(refutation = stop) {
+            (sees = sees_h, saw = seen_h) = atomic.sees_elim(sees = saw_h);
+            atomic.sees_forget(sees = sees_h);
+            atomic.sees_forget(sees = saw);
             (inside = (behind = behind0, ahead = ahead0, received = received0, sendable = sendable0)) = invariant.open(handle = shared, above = above);
             (turn = turn2, closing = closing2, mark = mark, last = last) = drain(
                 at,
@@ -2257,7 +2286,7 @@ closing_step = function (
                 stop = stop,
                 wrote_hr = wrote_h,
                 one = one_h,
-                saw_h = saw_h,
+                saw_h = seen_h,
                 turn = turn,
                 closing = closing,
                 alive = alive,
@@ -2317,7 +2346,7 @@ closing_parts = tracked function (
     hv: 0 u64,
     wrote_h: Wrote(names.ids.shut, hw, hv),
     one_h: Eq(nat(hv), 1),
-    saw_h: In(view(hw)),
+    saw_h: Sees(view(hw)),
     sw: Write,
     wrote_s: Wrote(names.ids.sent, sw, final),
     behind: ViewLe(view(sw), view(hw)),
@@ -2487,7 +2516,8 @@ pub try_recv = function (
                             (stage = stage1, closing = t_closing, final = final, fresh = fresh, wrote_h = wrote_hc, one = one_h, saw_h = saw_hc, wrote_s = wrote_sc, behind = behind_c) =
                                 discover(at, ids = names.ids, wrote_r = wrote_hr, saw = seen_h, some = some_h, reading = t_reading);
                             invariant.close(handle = shared, inside = (behind = behind0, ahead = ahead0, received = received0, sendable = sendable0, stage = stage1));
-                            fin = at.last;
+                            (sees = sees_hc) = atomic.sees_intro(saw = saw_hc);
+                    fin = at.last;
                             mut at.limit = fin;
                             mut at.closing = 1;
                             closing_step(
@@ -2505,7 +2535,7 @@ pub try_recv = function (
                                 hv = hv0,
                                 wrote_h = wrote_hc,
                                 one_h = one_h,
-                                saw_h = saw_hc,
+                                saw_h = sees_hc,
                                 sw = sw0,
                                 wrote_s = wrote_sc,
                                 behind = behind_c,
@@ -2596,6 +2626,8 @@ pub close = function (
         cap = cap,
         size = size,
         last = last,
+        tx_pad = tx_pad,
+        rx_pad = rx_pad,
         idle = idle,
         ring = ring,
     ) = sender;
@@ -2607,7 +2639,11 @@ pub close = function (
     (v = v_k, saw = shown_k, kept = kept_here) = atomic.at_intro(P = Access(at.last.ref, s, 1/2), held = kept_half);
     (v = v_f, saw = shown_f, kept = fresh_here) = atomic.at_intro(P = Access(at.last.ref, s, 1/2), held = fresh_half);
     (saw = halves) = atomic.in_join(left = shown_k, right = shown_f);
-    (saw = writes) = atomic.in_join(left = saw, right = shut_saw);
+    (sees = sent_sees, saw = sent_saw) = atomic.sees_elim(sees = saw);
+    (sees = shut_sees, saw = shut_seen) = atomic.sees_elim(sees = shut_saw);
+    atomic.sees_forget(sees = sent_sees);
+    atomic.sees_forget(sees = shut_sees);
+    (saw = writes) = atomic.in_join(left = sent_saw, right = shut_seen);
     (saw = all) = atomic.in_join(left = halves, right = writes);
     halves_v = join(v_k, v_f);
     writes_v = join(view(mine), view(hw));
@@ -2905,6 +2941,8 @@ pub end = function (
         tail = tail,
         c = c_s,
         cap = tx_cap,
+        tx_pad = tx_pad,
+        rx_pad = rx_pad,
         idle = s_idle,
         ring = rx_ring,
     ) = closed;
@@ -3090,7 +3128,8 @@ closed_left = tracked function (
             (held = left) = atomic.at_elim(saw = saw, kept = kept);
             match learnt {
                 .Reading(turn = other) { match clash(left = reading, right = other) { } }
-                .Closing(limit = limit, fresh = fresh, turn = closing) {
+                .Closing(limit = limit, fresh = fresh, saw_h = sees_h, turn = closing) {
+                    atomic.sees_forget(sees = sees_h);
                     (left = mine, right = theirs, fact = agreed) = memory.agree(at = at.last.ref, left = fresh, right = left);
                     .Refl = agreed;
                     (access = whole) = memory.join_part(at = at.last.ref, left = mine, right = theirs);
@@ -3194,18 +3233,24 @@ pub abandon = function (
         sw = s_w,
         wrote = s_wrote,
         turn = s_turn,
+        saw = s_sees,
         hw = h_w,
         shut_wrote = h_wrote,
         shut_turn = h_turn,
+        shut_saw = h_sees,
         count = count,
         i = i,
         tail = tail,
         c = c_s,
         cap = tx_cap,
         last = last,
+        tx_pad = tx_pad,
+        rx_pad = rx_pad,
         idle = s_idle,
         ring = rx_ring,
     ) = sender;
+    atomic.sees_forget(sees = s_sees);
+    atomic.sees_forget(sees = h_sees);
     .Receiver(
         stake = r_stake,
         parts = .Parts(sent = r_sent, got = r_got, shut = r_shut, rxw = r_rxw, txw = r_txw),
@@ -3213,6 +3258,7 @@ pub abandon = function (
         gw = g_w,
         wrote = g_wrote,
         turn = g_turn,
+        saw = r_sees,
         taken = taken,
         j = j,
         head = head,
@@ -3227,6 +3273,7 @@ pub abandon = function (
         ring = tx_ring,
         shell = shell,
     ) = receiver;
+    atomic.sees_forget(sees = r_sees);
     (stake = whole) = invariant.join_stake(left = s_stake, right = r_stake);
     (inside = content) = invariant.cancel(handle = shared, above = above, stake = whole);
     (
@@ -3340,6 +3387,8 @@ pub reclaim = function (
         tail = tail,
         c = c_s,
         cap = tx_cap,
+        tx_pad = tx_pad,
+        rx_pad = rx_pad,
         idle = s_idle,
         ring = rx_ring,
     ) = closed;
@@ -3350,6 +3399,7 @@ pub reclaim = function (
         gw = g_w,
         wrote = g_wrote,
         turn = g_turn,
+        saw = r_sees,
         taken = taken,
         j = j,
         head = head,
@@ -3364,6 +3414,7 @@ pub reclaim = function (
         ring = tx_ring,
         shell = shell,
     ) = receiver;
+    atomic.sees_forget(sees = r_sees);
     (stake = whole) = invariant.join_stake(left = s_stake, right = r_stake);
     (inside = content) = invariant.cancel(handle = shared, above = above, stake = whole);
     (
