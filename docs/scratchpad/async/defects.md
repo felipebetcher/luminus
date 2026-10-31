@@ -2163,7 +2163,14 @@ hold = async function (item: Boxed) -> Option(Boxed) {
 
 ## 57. An error in one function is an internal error in the next
 
-Open. In `bench/async/prodcons_workers.lus`, a `self` of `produce` that
+Fixed, with `a_definition_that_fails_keeps_its_keys_to_itself`. The `const`s
+of a definition and the arguments of its keys are run and checked at its
+end, and the tables of them were not emptied where a definition begins, as
+its class checks are. A definition that failed before its end left them to
+the next one, which checked them at its own end: a key given a variable
+before the error was a LUS2030 at the next function, and in
+`prodcons_workers` a key site whose terms were gone was the LUS9003. Both
+tables are emptied where a definition begins. Was open. In `bench/async/prodcons_workers.lus`, a `self` of `produce` that
 leaves out the loop's `spins` gives the LUS2020 it should, then LUS9003
 ("an id that this store does not hold") at `receive`, the async function
 after it, which is correct. The second error is not the program's: the
