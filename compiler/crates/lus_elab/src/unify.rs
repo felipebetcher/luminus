@@ -96,6 +96,8 @@ pub struct Mismatch {
     pub found: Option<Found>,
     /// The local definitions the values are to be forced and printed under.
     pub defs: SavedDefs,
+    /// What the place the equation stands at adds to the error.
+    pub notes: Vec<String>,
 }
 
 impl Mismatch {
@@ -117,6 +119,7 @@ impl Mismatch {
             right,
             found: None,
             defs,
+            notes: Vec::new(),
         }
     }
 }
@@ -264,6 +267,7 @@ impl Postponed {
             right: self.right.clone(),
             found,
             defs: self.defs.clone(),
+            notes: Vec::new(),
         })
     }
 }

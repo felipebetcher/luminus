@@ -1,0 +1,14 @@
+// The write of `tag` cuts `access` by field and mends the access to `op`
+// where it is asked (lang.md 2.10). The name `access` still has the type
+// the token had before the write, so the error says where the token went,
+// and that the access the mend gives is found with the name left out.
+
+(Ref, Access) = std.memory;
+
+Rd = type { Rd(size: u64, tag: u64) };
+
+retag = function (op: Ref(Rd), asked: 0 Rd, access: Access(op, .Init(asked)), t: u64)
+    -> (access: Access(op, .Init(.Rd(size = asked.size, tag = t)))) {
+    mut op.tag = t;
+    (access)    //~ ERROR LUS2001
+};
