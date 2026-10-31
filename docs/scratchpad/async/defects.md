@@ -2581,10 +2581,10 @@ found them are gone. `k: u64 = match at {…}` on an address gives LUS4023
 `lent(at, .A(5, 6))` gives LUS4018 in the branch `.B`, and on a local cell
 known at `.A` the field of `.B` is LUS2011. None is LUS9003 or LUS7001.
 
-## 70. Open: a stale snapshot
+## 70. Fixed: a stale snapshot
 
-`check/fail/a_view_of_a_cell_whose_content_is_gone` quotes lines 46 and 52;
-the file now gives 45 and 50.
+`check/fail/a_view_of_a_cell_whose_content_is_gone` quoted lines 46 and 52;
+the file gives 45 and 50. Blessed again.
 
 ## 62. A task cannot prove it runs on the thread of a `.Local` channel
 

@@ -8115,14 +8115,22 @@ impl Lowering<'_, '_, '_, '_> {
             // The frame of a machine with keys may have no layout where the
             // step is checked, and a tag is read through a shell only where
             // it has one (`lang.md` 2.10): its mails stay in the slots.
-            // So do the mails of a stop where a token is live, and of a
-            // function with an erased parameter: the cut that lends the mail
-            // gives each token out by a name of its own, and the mend at the
-            // reply rebuilds the state of those names and of the erased
-            // fields the shell keeps, which the equations of the parameters
-            // to the arguments do not name.
-            let params_kept = (0..self.params.len())
-                .all(|index| self.param_runs(index) || self.param_is_token(index));
+            // So do the mails of a stop where a token is live: the cut that
+            // lends the mail gives each token out by a name of its own, and
+            // the mend at the reply builds the state of those names, which
+            // the facts the state keeps of its fields do not name. So do
+            // the mails of a stop in a loop of a function with an erased
+            // parameter: the loop's part takes the equations of the
+            // parameters to the arguments, which the erased fields of the
+            // frame read at the reply do not meet.
+            let span = self.tree.src.expr_span(*node);
+            let in_loop = self.loops.keys().any(|looped| {
+                let around = self.tree.src.expr_span(*looped);
+                around.start <= span.start && span.end <= around.end
+            });
+            let params_kept = !in_loop
+                || (0..self.params.len())
+                    .all(|index| self.param_runs(index) || self.param_is_token(index));
             match self.keys.is_empty() && seen.unused.is_empty() && params_kept {
                 true => {
                     // The stop builds the mail from the fields of the
