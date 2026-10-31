@@ -802,25 +802,38 @@ the top level only; a pattern binding and an expression statement are for
 blocks only, but for a pattern on a module (section 2.9).
 
 **Attributes.** `#[name, ...]` before a definition at the top level says how
-it is compiled, and never what it means: the checker reads nothing of it,
-and a program with its attributes taken out is the same program, checked the
-same way. An attribute is a name, and may take arguments in parentheses. The
+it is compiled, or how the values of the type it defines are laid out, and
+nothing else. The checker reads nothing of an attribute of compilation: a
+program with those taken out is the same program, checked the same way. An
+attribute of layout fixes the layout of the type (section 5), and the
+checker reads that layout as it reads any other, so it may change which
+reads of memory are accepted, and nothing else: no type, no value and no
+proof. An attribute is a name, and may take arguments in parentheses. The
 attributes are:
 
 - `inline`: every call of the function is inlined;
 - `noinline`: no call of it is;
 - `cold`: it is called rarely, so its code is laid out away from the rest
-  and calls of it are taken to be unlikely.
+  and calls of it are taken to be unlikely;
+- `tagged(W)`, of layout, `W` one of `u8`, `u16`, `u32` and `u64`: the type
+  has the tag shape, with a tag of `W`, where the niche shape would apply
+  (section 5).
 
-Each stands before a definition whose value is a `function` with a body
-that runs: not `tracked` or `0`, and not `async`. A mark that leaves the
-function running, `1` or `*`, does not change that. None takes arguments,
-and `inline` and `noinline` do not stand together. A name that is no attribute
-is LUS1014; an attribute before anything else, with arguments, twice, or
-beside its opposite, or an empty list, is LUS1015. They apply to the code
-of each instance of the definition (section 2.15), and not to the lambdas
-written inside it, which are functions of their own: a lambda is compiled
-as the optimizer decides. Section 5 says what the backend writes for them.
+`inline`, `noinline` and `cold` each stand before a definition whose value
+is a `function` with a body that runs: not `tracked` or `0`, and not
+`async`. A mark that leaves the function running, `1` or `*`, does not
+change that. None of them takes arguments, and `inline` and `noinline` do
+not stand together. `tagged` stands before the definition of a `type` that
+needs a tag (section 3.3) and is not declared `0` or `tracked`, and takes
+one argument, a `W` that holds the number of the last constructor. A name
+that is no attribute is LUS1014; an attribute before anything else, with
+arguments it does not take or without the one it takes, with a `W` that is
+no width or is too small, twice, beside its opposite, or an empty list, is
+LUS1015. The attributes of a function apply to the code of each instance of
+the definition (section 2.15), and not to the lambdas written inside it,
+which are functions of their own: a lambda is compiled as the optimizer
+decides. `tagged` applies to every instance of the type. Section 5 says
+what the backend writes for them.
 
 **Declarations.** `extern name: T;` declares a name with a type and no body.
 The type is what the checker assumes, so every `extern` is the trust
@@ -3430,13 +3443,15 @@ its constructor, `.Init(.C(fields))`, the cell is the record of `.C`:
   `Shell(p, .Init(v))`, at any part, where no access at `p` is in scope.
   The shell is only mentioned, as the access is (section 2.6), and stands
   for it: the branches refine `v`, and nothing is mended. This holds where
-  the layout of the type is known there (section 5) and keeps the tag as
-  the word at offset 0, which no field covers, or keeps no tag, so the
-  `match` reads nothing. A type of one word keeps its tag in the address a
-  field holds, and the cut gave that field out; a layout not known may be
-  that one. There, and where the content of the shell is not `.Init(v)`,
-  the `match` finds no access: LUS4018, which says why the shell gives no
-  tag, "the shell `shell` holds no byte of the tag: `Slot` is one word".
+  the layout of the type is known there (section 5) and is the tag shape,
+  whose tag is bytes of its own at offset 0 that no field covers, or keeps
+  no tag, so the `match` reads nothing. A type of the niche shape keeps its
+  tag in a field of `held`, and the cut gave that field out; a layout not
+  known may be that one. There, and where the content of the shell is not
+  `.Init(v)`, the `match` finds no access: LUS4018, which says why the
+  shell gives no tag, "the shell `shell` holds no byte of the tag: `Slot`
+  keeps its tag in a field; add `#[tagged(u8)]` to `Slot`", with the
+  smallest width that holds its constructors (section 2.2).
 
 ```
 // seat: Ref(Seat), with Access(seat, old) in scope
@@ -11906,19 +11921,27 @@ definition and every tracked function. After that:
   the branch of a `match` that takes it;
 - a type that needs a tag (section 3.3) has one of two shapes: the niche
   shape where it applies, which is always the smaller, and the tag shape
-  everywhere else;
+  everywhere else, and wherever its definition says `#[tagged(W)]`
+  (section 2.2);
 - the tag shape has its tag at offset 0: the number of the constructor, its
   place in the declaration counted from 0, as an unsigned integer. The
   fields in the program of each constructor are laid out as a struct of
   their own. The tag is the smallest of 1, 2, 4 and 8 bytes that holds the
-  number of the last constructor, and every struct starts at the same
-  offset, `start`: the first after the tag that the largest alignment among
-  them divides. The bytes between the tag and `start` are padding. The
+  number of the last constructor, or `W` under `#[tagged(W)]`, and every
+  struct starts at the same offset, `start`: the first after the tag that
+  the largest alignment among them divides. The bytes between the tag and `start` are padding. The
   alignment of the type is the largest of the tag's and theirs, and its size
   is `start` plus the largest of their sizes, rounded up to the alignment. A
   type whose constructors have no field in the program is the tag alone.
   `Dec(P)` is one byte; a type of three constructors of one `u32` each is a
-  tag of one byte and the `u32` at 4, 8 bytes;
+  tag of one byte and the `u32` at 4, 8 bytes. The tag shape keeps the tag
+  in bytes no field covers, so a `match` on an address reads it through the
+  shell of a cut (section 2.10), where the niche shape keeps it in a field
+  the cut gave out: `#[tagged(W)]` is for a type whose tag is read that
+  way, as the `State` of an `async` function is by its step (section
+  4.11). `Slot = type { Empty, Full(at: Ref(u64)) }` is one word, `.Empty` the
+  zero; under `#[tagged(u8)]` it is a tag of one byte and the address at
+  8, 16 bytes;
 - the niche of a scalar is the values its type never holds, as a range of
   valid values `lo ..= hi` that may wrap: an address of a `Ref` or a
   `Thread` is never 0 (`1 ..= 2^64 - 1`), and the tag of the tag shape never
@@ -11929,7 +11952,8 @@ definition and every tracked function. After that:
   declaration as `Lt(nat(f), c)`, `Le(nat(f), c)`, `Lt(c, nat(f))` or
   `Le(c, nat(f))`, `c` a numeral, holds only the values those fields leave,
   `0 ..= c - 1`, `0 ..= c`, `c + 1 ..= 2^b - 1` or `c ..= 2^b - 1` of its `b`
-  bits, and those of several such fields at once. Nothing else is read: a
+  bits, and those of several such fields at once, and none where they
+  leave no value. Nothing else is read: a
   bound that is no numeral where the type is declared, as a parameter of
   the type, says nothing, since a layout is the same at every value of what
   is erased. The niche of a layout is the
@@ -12454,7 +12478,8 @@ program means. `lus build --no-attributes` drops them.
 The attributes a definition is written with (section 2.2) are written on
 the definition of each of its functions: `inline` as `alwaysinline`,
 `noinline` as `noinline`, `cold` as `cold`. They come from the source and
-not from a proof, so `--no-attributes` keeps them.
+not from a proof, so `--no-attributes` keeps them. `tagged(W)` is no
+attribute of LLVM: it is the layout of the type, above.
 
 ## 6. System library
 
@@ -12865,8 +12890,8 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1011 | a `pub` signature mentions a private name | The `pub` definition or constructor, and the private definition its type mentions: "`make` is `pub` and its type mentions `Secret`, which is not". |
 | LUS1012 | a label is never mentioned | The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
 | LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
-| LUS1014 | an unknown attribute | The name, and the attributes there are: `inline`, `noinline`, `cold` (section 2.2). |
-| LUS1015 | an attribute that does not fit where it stands | The attribute, and why: it stands before what is not a definition of a `function` that runs, it takes no arguments, it is written twice, `inline` stands beside `noinline`, or the list `#[]` is empty. |
+| LUS1014 | an unknown attribute | The name, and the attributes there are: `inline`, `noinline`, `cold`, `tagged` (section 2.2). |
+| LUS1015 | an attribute that does not fit where it stands | The attribute, and why: it stands before what is not a definition of a `function` that runs, it takes no arguments, it is written twice, `inline` stands beside `noinline`, or the list `#[]` is empty; `tagged` stands before what is not the definition of a `type` that needs a tag, has no argument, has one that is not `u8`, `u16`, `u32` or `u64`, or has a width that does not hold the number of the last constructor. |
 | LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
 | LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). A tuple whose fields give no type: "`one` and `two` hold the same value, which the type of `access` names", or "`bytes` holds an expression that a later field's type names", with the tuple type the fields would make, to declare (section 2.13). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. When no constructor of the type fits there at all, that the `match` takes no branch. |
