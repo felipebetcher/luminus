@@ -1242,9 +1242,10 @@ pub RunOf = function (size: Nat, cell: Ref(Array(u8, size)), n: Name, v: View, D
 };
 
 // The head of a group's cell: whether the program may sleep on the group,
-// the seat the next answer looks from, the number of seats, and the first
-// word of `live` that may have a free seat (`GroupCell`, below).
-pub GroupHead = type { pub GroupHead(waiter: u64, start: u32, count: u32, low: u32) };
+// the seat the next answer looks from, the number of seats, the number of
+// members where the masks have more than one word, and the first word of
+// `live` that may have a free seat (`GroupCell`, below).
+pub GroupHead = type { pub GroupHead(waiter: u64, start: u32, count: u32, held: u32, low: u32) };
 
 // What `room` gives: a seat is free, so a spawn asked next does not wait;
 // or every seat holds a task.
@@ -3750,6 +3751,27 @@ pub group_words = function (n: Nat) -> Nat {
     div(add(n, 63), 64)
 };
 
+// The number of words of the marks above `w` words: a level of a word for
+// each 64 words of the level below, up to a level of one word. `k` bounds
+// the levels, and `w` levels are more than any `w` needs.
+pub mark_levels = function (w: Nat, k: Nat) -> Nat {
+    match k {
+        .Zero { 0 }
+        .Succ(k1) {
+            match sub(w, 64) {
+                .Zero { 1 }
+                .Succ(_) { add(group_words(w), self(group_words(w), k1)) }
+            }
+        }
+    }
+};
+
+// The words of `ended` of a group of `n` seats: a word for each 64 seats,
+// then their marks.
+pub end_words = function (n: Nat) -> Nat {
+    add(group_words(n), mark_levels(group_words(n), group_words(n)))
+};
+
 // The seats of word `j`.
 pub chunk = function (A: Type, l: List(Option(A)), j: Nat) -> List(Option(A)) {
     take(64, drop(mul(j, 64), l))
@@ -4133,10 +4155,11 @@ masked_set = function (
 };
 
 // The front of a group's cell: its head and its two masks, a word for each
-// 64 seats. It names no machine, so a member holds its address and what it
-// holds of its words whatever the type of its own result (lang.md 4.11).
+// 64 seats, `ended` followed by its marks. It names no machine, so a member
+// holds its address and what it holds of its words whatever the type of its
+// own result (lang.md 4.11).
 pub GroupFront = type (n: Nat) {
-    pub GroupFront(head: GroupHead, live: Array(u64, group_words(n)), ended: Array(u64, group_words(n))),
+    pub GroupFront(head: GroupHead, live: Array(u64, group_words(n)), ended: Array(u64, end_words(n))),
 };
 
 pub GroupCell = type (F: Machine, n: Nat) {
@@ -4675,17 +4698,18 @@ gather_ends = tracked function (k: Nat, base: 0 Ref(Array(u64, k)), eids: List(N
 
 // ---- Groups ----------------------------------------------------------------
 // A group of `n` tasks of one machine is a cell the program gives: a front,
-// its head and two masks of a word for each 64 seats, then `n` seats, each a
-// TaskCell at any arguments (lang.md 4.11). `ended` has bit `i` set where
-// the task of seat `i` ended and was not answered yet; `live` has bit `i` set
-// where seat `i` holds a task; `waiter` is `sleeper` where the program may
-// sleep on the group, and 0 where no one does (`sleep_on_group`); `start` is
-// the seat the next answer looks from, `count` the number of seats, which
-// the program gives at the open, `held` the number of members, and `low`
+// its head and two masks of a word for each 64 seats, `ended` followed by
+// its marks, then `n` seats, each a TaskCell at any arguments (lang.md
+// 4.11). `ended` has bit `i` set where the task of seat `i` ended and was not
+// answered yet; `live` has bit `i` set where seat `i` holds a task; `waiter`
+// is `sleeper` where the program may sleep on the group, and 0 where no one
+// does (`sleep_on_group`); `start` is the seat the next answer looks from,
+// `count` the number of seats, which the program gives at the open, `held`
+// the number of members where the masks have more than one word, and `low`
 // the first word of `live` that may have a free seat. A member sets its bit
-// of `ended` as it ends, with one instruction, so the next of `n` costs a
-// load of two words and a `ctz` for each word a look passes, never a scan of
-// the seats.
+// of `ended` as it ends, with one instruction, and a mark where its word was
+// zero, so a look reads the word of its start and then a few words of marks
+// a level, never a scan of the seats.
 //
 // `waiter` and the words of `ended` are written by the members, on any
 // thread, and are sequential cells in an invariant; `live` and the rest of
@@ -4697,7 +4721,7 @@ gather_ends = tracked function (k: Nat, base: 0 Ref(Array(u64, k)), eids: List(N
 // each word of `ended` and `waiter`, a list the kind of an invariant cannot
 // spell, so the kind is `.Atomic` (lang.md 4.8).
 pub GroupWords = function (n: Nat, front: Ref(GroupFront(n)), eids: List(Name), wid: Name) -> tracked Type {
-    (x: 0 u64, waiter: SeqCell(front.head.waiter.ref, wid, x), ended: EndWords(front.ended.ref, eids, w = group_words(n)))
+    (x: 0 u64, waiter: SeqCell(front.head.waiter.ref, wid, x), ended: EndWords(front.ended.ref, eids, w = end_words(n)))
 };
 
 pub words_level: Nat = 1;
@@ -4709,7 +4733,7 @@ pub WordsFact = function (n: Nat, front: Ref(GroupFront(n)), ids: GroupIds) -> 0
 // A part of the right to the cells: of the Stake of the invariant and of the
 // Seen of each cell.
 pub Right = function (n: Nat, front: Ref(GroupFront(n)), ids: GroupIds, part: Part) -> tracked Type {
-    (stake: Stake(ids.g, part), ended: EndSeen(part, front.ended.ref, ids.eids, w = group_words(n)), waiter: Seen(front.head.waiter.ref, ids.wid, part))
+    (stake: Stake(ids.g, part), ended: EndSeen(part, front.ended.ref, ids.eids, w = end_words(n)), waiter: Seen(front.head.waiter.ref, ids.wid, part))
 };
 
 // The run word of a member's header, as a cell of the address of its group's
@@ -5080,6 +5104,8 @@ pub Front = tracked type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), slots: L
         count: Access(at.front.head.count.ref, .Init(c)),
         counted: Eq(nat(c), n),
         some: Lt(0, n),
+        hv: 0 u32,
+        tally: Access(at.front.head.held.ref, .Init(hv)),
         lw: 0 u32,
         low: Access(at.front.head.low.ref, .Init(lw)),
     ),
@@ -5115,6 +5141,13 @@ pub group_at = tracked function (
 ) -> (group: Group(b, members)) {
     .Refl = same;
     (group)
+};
+
+// The number of words of `ended`, with its marks.
+ends_of = function (n: const Nat) -> (ends: u64, ends_whole: Eq(nat(ends), end_words(n))) {
+    (n = bytes) = memory.size_word(T = Array(u64, end_words(n)));
+    ends = bytes / 8;
+    (ends)
 };
 
 // `count` words of an array, each 0.
@@ -5157,19 +5190,21 @@ pub open_group = function (
     mut at.front.head.waiter = 0;
     mut at.front.head.start = 0;
     mut at.front.head.count = count;
+    mut at.front.head.held = 0;
     mut at.front.head.low = 0;
     (to = seats) = convert(x = count, sign = .Unsigned, width = .W64);
     words = { seats + 63 } / 64;
     (access = blank) = memory.spread(at = at.front.live.ref);
     (access = live) = fill_words(place = at.front.live.ref, count = words, access = blank);
+    (ends = ended_count) = ends_of(n = n);
     (access = blank_ended) = memory.spread(at = at.front.ended.ref);
-    (access = zeros) = fill_words(place = at.front.ended.ref, count = words, access = blank_ended);
-    (eids = eids, ends = ends, seens = seens) = share_ends(k = group_words(n), base = at.front.ended.ref, access = zeros);
+    (access = zeros) = fill_words(place = at.front.ended.ref, count = ended_count, access = blank_ended);
+    (eids = eids, ends = ends, seens = seens) = share_ends(k = end_words(n), base = at.front.ended.ref, access = zeros);
     (id = wid, cell = waiter, seen = waiting) = atomic.seq_share(at = at.front.head.waiter.ref);
     (name = g, handle = shared, left = whole) = invariant.create(
         P = function (name) { GroupWords(at.front.ref, eids, wid) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (waiter: SeqCell(at.front.head.waiter.ref, wid, 0), ended: EndWords(at.front.ended.ref, eids, w = group_words(n))),
+        Kept = (waiter: SeqCell(at.front.head.waiter.ref, wid, 0), ended: EndWords(at.front.ended.ref, eids, w = end_words(n))),
         kind = .Atomic,
         level = words_level,
         fill = function () { },
@@ -5221,11 +5256,12 @@ pub close_group = function (
     (inside = content) = invariant.cancel(handle = shared, stake = whole);
     (waiter = word, ended = ends) = content;
     atomic.seq_unshare(at = at.front.head.waiter.ref, cell = word, seen = waiting);
-    (access = blank) = gather_ends(k = group_words(n), base = at.front.ended.ref, eids = ids.eids, ends = ends, seens = seens);
+    (access = blank) = gather_ends(k = end_words(n), base = at.front.ended.ref, eids = ids.eids, ends = ends, seens = seens);
     memory.gather(at = at.front.ended.ref, access = blank);
     memory.forget(at = at.front.head.waiter.ref);
     memory.forget(at = at.front.head.start.ref);
     memory.forget(at = at.front.head.count.ref);
+    memory.forget(at = at.front.head.held.ref);
     memory.forget(at = at.front.head.low.ref);
     memory.forget(at = at.front.live.ref, access = live);
     gather_seats(F, front = at.front.ref, ids = ids, len = n, base = at.seats.ref, l = slots, empty = free, seats = seats);
@@ -5259,7 +5295,7 @@ load_ended = function (
     ids: GroupIds,
     part: Part,
     j: u64,
-    inside: Lt(nat(j), group_words(n)),
+    inside: Lt(nat(j), end_words(n)),
     words: WordsFact(front, ids),
     right: Right(front, ids, part),
     thread: ThreadId,
@@ -5267,53 +5303,55 @@ load_ended = function (
 ) -> (got: u64, root: Mask(thread, .Top), right: Right(front, ids, part)) {
     (stake = whole, ended = seens, waiter = waiting) = right;
     (cell = place, same = at_word) = memory.index(at = front.ended.ref, i = j);
-    (seen = mine, rest = others) = take_seen(k = group_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), seens = seens);
+    (seen = mine, rest = others) = take_seen(k = end_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), seens = seens);
     (seen = here) = seen_moved(a = memory.at_cell(front.ended.ref, nat(j)), b = place, same = sym(at_word), seen = mine);
     (saw = nothing) = atomic.in_none();
     (inside = (ended = flags), stake = back) = invariant.open(handle = words, stake = whole);
-    (v = v, cell = taken, rest = left) = take_end(k = group_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), ends = flags);
+    (v = v, cell = taken, rest = left) = take_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), ends = flags);
     (cell = moved_cell) = cell_moved(a = memory.at_cell(front.ended.ref, nat(j)), b = place, same = sym(at_word), cell = taken);
     (got = value, cell = after, seen = lent, saw = loaded) = atomic.seq_load(at = place, cell = moved_cell, seen = here, saw = nothing);
     (cell = again) = cell_moved(a = place, b = memory.at_cell(front.ended.ref, nat(j)), same = at_word, cell = after);
-    (ends = flags_back) = put_end(k = group_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), rest = left, cell = again);
+    (ends = flags_back) = put_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), rest = left, cell = again);
     invariant.close(handle = words);
     (held = seen_back) = atomic.at_elim(saw = loaded, kept = lent);
     (seen = home) = seen_moved(a = place, b = memory.at_cell(front.ended.ref, nat(j)), same = at_word, seen = seen_back);
-    (seens = all) = put_seen(k = group_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), rest = others, seen = home);
+    (seens = all) = put_seen(k = end_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), rest = others, seen = home);
     (got = value, right = (stake = back, ended = all, waiter = waiting))
 };
 
-// Clears the bits of word `j` of `ended` that `keep` does not keep, with one
-// `fetch_and`.
-clear_ended = function (
+// Updates word `j` of `ended` by `op` with `by`, one `fetch_and` or
+// `fetch_or`, and gives what it held.
+update_ended = function (
     n: const Nat,
     front: Ref(GroupFront(n)),
     ids: GroupIds,
     part: Part,
     j: u64,
-    inside: Lt(nat(j), group_words(n)),
-    keep: u64,
+    inside: Lt(nat(j), end_words(n)),
+    by: u64,
+    op: const atomic.Rmw,
+    fits: function (v: Nat) -> atomic.RmwFits(op, v, nat(by)),
     words: WordsFact(front, ids),
     right: Right(front, ids, part),
     thread: ThreadId,
     root: Mask(thread, .Top),
-) -> (root: Mask(thread, .Top), right: Right(front, ids, part)) {
+) -> (old: u64, root: Mask(thread, .Top), right: Right(front, ids, part)) {
     (stake = whole, ended = seens, waiter = waiting) = right;
     (cell = place, same = at_word) = memory.index(at = front.ended.ref, i = j);
-    (seen = mine, rest = others) = take_seen(k = group_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), seens = seens);
+    (seen = mine, rest = others) = take_seen(k = end_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), seens = seens);
     (seen = here) = seen_moved(a = memory.at_cell(front.ended.ref, nat(j)), b = place, same = sym(at_word), seen = mine);
     (saw = nothing) = atomic.in_none();
     (inside = (ended = flags), stake = back) = invariant.open(handle = words, stake = whole);
-    (v = v, cell = taken, rest = left) = take_end(k = group_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), ends = flags);
+    (v = v, cell = taken, rest = left) = take_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), ends = flags);
     (cell = moved_cell) = cell_moved(a = memory.at_cell(front.ended.ref, nat(j)), b = place, same = sym(at_word), cell = taken);
-    (cell = after, seen = lent, saw = done) = atomic.seq_rmw(at = place, by = keep, op = .And, cell = moved_cell, seen = here, saw = nothing);
+    (old, cell = after, seen = lent, saw = done) = atomic.seq_rmw(at = place, by, op = op, fits = fits(nat(v)), cell = moved_cell, seen = here, saw = nothing);
     (cell = again) = cell_moved(a = place, b = memory.at_cell(front.ended.ref, nat(j)), same = at_word, cell = after);
-    (ends = flags_back) = put_end(k = group_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), rest = left, cell = again);
+    (ends = flags_back) = put_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = nat(j), rest = left, cell = again);
     invariant.close(handle = words);
     (held = seen_back) = atomic.at_elim(saw = done, kept = lent);
     (seen = home) = seen_moved(a = place, b = memory.at_cell(front.ended.ref, nat(j)), same = at_word, seen = seen_back);
-    (seens = all) = put_seen(k = group_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), rest = others, seen = home);
-    (right = (stake = back, ended = all, waiter = waiting))
+    (seens = all) = put_seen(k = end_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = nat(j), rest = others, seen = home);
+    (old, right = (stake = back, ended = all, waiter = waiting))
 };
 
 // A seat that a look found: its word `j`, its bit `b`, and what its bit of
@@ -5468,10 +5506,318 @@ Picked = type (A: Type, w: Nat, l: List(Option(A))) {
     NotPicked,
 };
 
+// ---- The marks of `ended` ---------------------------------------------------
+// Above the words of `ended` are levels of marks, in the same array after
+// them: bit `b` of word `k` of level 1 is set where word 64 k + b of `ended`
+// may have a bit set, and each level marks the words of the level below in
+// the same way, up to a level of one word. A member that sets a bit in a
+// word that was zero sets the word's mark, and up while the word it marks
+// was zero, and only then reads `waiter`; a look climbs the marks and goes
+// down by their set bits, so a look over a large group reads a few words a
+// level, not every word. A mark whose word is zero is stale: the look
+// clears it, reads the word again, and sets it back where a member set a bit
+// since. So a member that ends before a look is found by it, and one that
+// ends after reads `waiter` after it (lang.md 4.11). The marks are a hint
+// as `ended` is, and nothing is proved of them.
+
+// Sets the marks above word `j` of `ended`, which held `was` before the
+// member set its bit: a level's bit where the word below it was zero. Where
+// it was not, the member that set its first bit sets the mark, or a look
+// read the word since.
+mark_up = function (
+    n: const Nat,
+    front: Ref(GroupFront(n)),
+    ids: GroupIds,
+    part: Part,
+    words: u64,
+    ends: u64,
+    ends_whole: Eq(nat(ends), end_words(n)),
+    j: u64,
+    was: u64,
+    shared: WordsFact(front, ids),
+    right: Right(front, ids, part),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (root: Mask(thread, .Top), right: Right(front, ids, part)) {
+    loop (
+        levels: u64 = 8,
+        child: u64 = j,
+        was: u64 = was,
+        below: u64 = words,
+        base: u64 = words,
+        right: Right(front, ids, part) = right,
+        root: Mask(thread, .Top),
+    ) {
+        .Yes = 0 < levels else { .No { (right) } };
+        .Yes = was == 0 else { .No { (right) } };
+        .Yes = 1 < below else { .No { (right) } };
+        size = add_wrap(a = below, b = 63).sum / 64;
+        mark = add_wrap(a = base, b = child / 64).sum;
+        .Yes = mark < ends else { .No { (right) } };
+        bit = 1 << { child % 64 };
+        (old, right = marked) = update_ended(front, j = mark, by = bit, ids = ids, part = part, op = .Or, fits = function (v) { .Unit }, words = shared, right = right);
+        self(levels = levels - 1, child = child / 64, was = old, below = size, base = add_wrap(a = base, b = size).sum, right = marked)
+    }
+};
+
+// The first word of `ended` from `from` on and below `limit` whose mark is
+// set, as `word`, with `any` at 1; `any` is 0 where there is none. It climbs
+// from the mark of `from` while a level has no set bit at or after its
+// place, then goes down by the lowest set bit of each word. Level `l` has
+// a word for each 64 of the level below, so its bit `b` of word `k` covers
+// `span`, 64 to the `l - 1`, words of `ended` from (64 k + b) `span`. Where
+// it runs out of turns it gives `from` itself, which the caller reads.
+marked_from = function (
+    n: const Nat,
+    front: Ref(GroupFront(n)),
+    ids: GroupIds,
+    part: Part,
+    words: u64,
+    ends: u64,
+    ends_whole: Eq(nat(ends), end_words(n)),
+    from: u64,
+    limit: u64,
+    shared: WordsFact(front, ids),
+    right: Right(front, ids, part),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (any: u64, word: u64, root: Mask(thread, .Top), right: Right(front, ids, part)) {
+    loop (
+        turns: u64 = 256,
+        down: u64 = 0,
+        pos: u64 = from,
+        base: u64 = words,
+        size: u64 = add_wrap(a = words, b = 63).sum / 64,
+        span: u64 = 1,
+        right: Right(front, ids, part) = right,
+        root: Mask(thread, .Top),
+    ) {
+        .Yes = 0 < turns else { .No { (any = 1, word = from, right = right) } };
+        // The first word of `ended` that `pos` covers.
+        leaf = mul_wrap(a = pos, b = span).product;
+        .Yes = leaf < limit else { .No { (any = 0, word = 0, right = right) } };
+        match down == 0 {
+            .Yes {
+                // Up: the set bits of this level at `pos` and after, in its word.
+                k = pos / 64;
+                .Yes = k < size else { .No { (any = 0, word = 0, right = right) } };
+                mark = add_wrap(a = base, b = k).sum;
+                .Yes = mark < ends else { .No { (any = 1, word = from, right = right) } };
+                (got = w, right = read) = load_ended(front, j = mark, ids = ids, part = part, words = shared, right = right);
+                (diff = above) = sub_wrap(a = 0, b = 1 << { pos % 64 });
+                (result = here) = and(a = w, b = above);
+                match here == 0 {
+                    .No {
+                        (count = b) = ctz(a = here);
+                        self(turns = turns - 1, down = 1, pos = add_wrap(a = mul_wrap(a = k, b = 64).product, b).sum, base, size, span, right = read)
+                    }
+                    .Yes {
+                        .No = size == 1 else { .Yes { (any = 0, word = 0, right = read) } };
+                        self(
+                            turns = turns - 1,
+                            down,
+                            pos = add_wrap(a = k, b = 1).sum,
+                            base = add_wrap(a = base, b = size).sum,
+                            size = add_wrap(a = size, b = 63).sum / 64,
+                            span = mul_wrap(a = span, b = 64).product,
+                            right = read,
+                        )
+                    }
+                }
+            }
+            .No {
+                // Down: bit `pos` of this level is set.
+                .No = span == 1 else { .Yes { (any = 1, word = pos, right = right) } };
+                .Ok(value = (quotient = below_size)) = div_checked(a = add_wrap(a = words, b = sub_wrap(a = span, b = 1).diff).sum, b = span) else {
+                    .Error { (any = 1, word = from, right = right) }
+                };
+                below_base = sub_wrap(a = base, b = below_size).diff;
+                child = add_wrap(a = below_base, b = pos).sum;
+                .Yes = child < ends else { .No { (any = 1, word = from, right = right) } };
+                (got = v, right = read) = load_ended(front, j = child, ids = ids, part = part, words = shared, right = right);
+                match v == 0 {
+                    .No {
+                        (count = b) = ctz(a = v);
+                        self(
+                            turns = turns - 1,
+                            down,
+                            pos = add_wrap(a = mul_wrap(a = pos, b = 64).product, b).sum,
+                            base = below_base,
+                            size = below_size,
+                            span = span / 64,
+                            right = read,
+                        )
+                    }
+                    .Yes {
+                        // A stale mark: cleared, and the word read again.
+                        mark = add_wrap(a = base, b = pos / 64).sum;
+                        .Yes = mark < ends else { .No { (any = 1, word = from, right = read) } };
+                        bit = 1 << { pos % 64 };
+                        (result = keep) = not(a = bit);
+                        (right = cleared) = update_ended(front, j = mark, by = keep, ids = ids, part = part, op = .And, fits = function (v) { .Unit }, words = shared, right = read);
+                        (got = again, right = reread) = load_ended(front, j = child, ids = ids, part = part, words = shared, right = cleared);
+                        match again == 0 {
+                            .Yes { self(turns = turns - 1, down = 0, pos = add_wrap(a = pos, b = 1).sum, base, size, span, right = reread) }
+                            .No {
+                                (right = back) = update_ended(front, j = mark, by = bit, ids = ids, part = part, op = .Or, fits = function (v) { .Unit }, words = shared, right = reread);
+                                (count = b) = ctz(a = again);
+                                self(
+                                    turns = turns - 1,
+                                    down,
+                                    pos = add_wrap(a = mul_wrap(a = pos, b = 64).product, b).sum,
+                                    base = below_base,
+                                    size = below_size,
+                                    span = span / 64,
+                                    right = back,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The first word from `from` on and below `limit` whose `ended & live &
+// narrow` is not zero, by the marks. A word whose mark is set and that
+// reads zero has its mark cleared, as a stale one above it does, and is
+// read again.
+pick_marked = function (
+    F: const Machine,
+    n: const Nat,
+    at: Ref(GroupCell(F, n)),
+    l: 0 List(Option(Member(F.Args))),
+    cells: 0 Array(u64, group_words(n)),
+    masked: Masked(l, cells, 0),
+    ids: GroupIds,
+    part: Part,
+    words: u64,
+    whole: Eq(nat(words), group_words(n)),
+    few: Lt(nat(words), pow2(32)),
+    ends: u64,
+    ends_whole: Eq(nat(ends), end_words(n)),
+    from: u64,
+    limit: u64,
+    narrow: u64,
+    shared: WordsFact(at.front.ref, ids),
+    right: Right(at.front.ref, ids, part),
+    live: Access(at.front.live.ref, cells),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (picked: Picked(group_words(n), l, A = Member(F.Args)), root: Mask(thread, .Top), right: Right(at.front.ref, ids, part), live: Access(at.front.live.ref, cells)) {
+    loop (p: u64 = from, right: Right(at.front.ref, ids, part) = right, live: Access(at.front.live.ref, cells) = live, root: Mask(thread, .Top)) {
+        .Yes = p < limit else { .No { (picked = .NotPicked, right = right, live = live) } };
+        (any, word = j, right = climbed) = marked_from(front = at.front.ref, words, ends, from = p, limit, ids = ids, part = part, shared = shared, right = right);
+        .Yes = any == 1 else { .No { (picked = .NotPicked, right = climbed, live = live) } };
+        .Yes = j < words else { .No { (picked = .NotPicked, right = climbed, live = live) } };
+        inside: Lt(nat(j), group_words(n)) = _;
+        (got = first_read, right = loaded) = load_ended(front = at.front.ref, j, ids = ids, part = part, words = shared, right = climbed);
+        (ended_now, right = settled) = match first_read == 0 {
+            .No { (ended_now = first_read, right = loaded) }
+            .Yes {
+                mark = add_wrap(a = words, b = j / 64).sum;
+                .Yes = mark < ends else { .No { (ended_now = first_read, right = loaded) } };
+                bit = 1 << { j % 64 };
+                (result = keep) = not(a = bit);
+                (right = cleared) = update_ended(front = at.front.ref, j = mark, by = keep, ids = ids, part = part, op = .And, fits = function (v) { .Unit }, words = shared, right = loaded);
+                (got = again, right = reread) = load_ended(front = at.front.ref, j, ids = ids, part = part, words = shared, right = cleared);
+                match again == 0 {
+                    .Yes { (ended_now = again, right = reread) }
+                    .No {
+                        (right = back) = update_ended(front = at.front.ref, j = mark, by = bit, ids = ids, part = part, op = .Or, fits = function (v) { .Unit }, words = shared, right = reread);
+                        (ended_now = again, right = back)
+                    }
+                }
+            }
+        };
+        .LiveWord(is, worth, m = m) = live_word(masked, _, i = nat(j));
+        (got = current, same = got_is, access = live_back) = memory.read_at(at = at.front.live.ref, i = j, inside = inside, access = live);
+        (result = ready, same = ready_is) = and(a = ended_now, b = current);
+        (result = pick, same = pick_is) = and(a = ready, b = narrow);
+        .Yes = pick == 0 else {
+            .No(refutation = some_pick) {
+                (
+                    picked = .Picked(j, ended_now, current, ready, narrow, pick, inside = inside, worth = trans(read_is(got_is, is), worth), ready_is = ready_is, pick_is = pick_is, some = some_pick),
+                    right = settled,
+                    live = live_back,
+                )
+            }
+        };
+        .No = j < p else { .Yes { (picked = .NotPicked, right = settled, live = live_back) } };
+        self(p = j + 1, right = settled, live = live_back)
+    }
+};
+
+// The words after `first` and then those before it, by their marks, in a
+// group of more than one word.
+pick_round = function (
+    F: const Machine,
+    n: const Nat,
+    at: Ref(GroupCell(F, n)),
+    l: 0 List(Option(Member(F.Args))),
+    cells: 0 Array(u64, group_words(n)),
+    masked: Masked(l, cells, 0),
+    ids: GroupIds,
+    part: Part,
+    words: u64,
+    whole: Eq(nat(words), group_words(n)),
+    few: Lt(nat(words), pow2(32)),
+    ends: u64,
+    ends_whole: Eq(nat(ends), end_words(n)),
+    first: u64,
+    within: Lt(nat(first), group_words(n)),
+    every: u64,
+    shared: WordsFact(at.front.ref, ids),
+    right: Right(at.front.ref, ids, part),
+    live: Access(at.front.live.ref, cells),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (picked: Picked(group_words(n), l, A = Member(F.Args)), root: Mask(thread, .Top), right: Right(at.front.ref, ids, part), live: Access(at.front.live.ref, cells)) {
+    (picked = later, right = later_right, live = later_live) = pick_marked(at, words, ends, from = first + 1, limit = words, narrow = every, F = F, l = l, cells = cells, masked = masked, ids = ids, part = part, shared = shared, right = right, live = live);
+    .NotPicked = later else {
+        .Picked(j, ended_now, current, ready, narrow, pick, inside = inside, worth = worth, ready_is = ready_is, pick_is = pick_is, some = some_pick) {
+            (picked = .Picked(j, ended_now, current, ready, narrow, pick, inside = inside, worth = worth, ready_is = ready_is, pick_is = pick_is, some = some_pick), right = later_right, live = later_live)
+        }
+    };
+    pick_marked(at, words, ends, from = 0, limit = first, narrow = every, F = F, l = l, cells = cells, masked = masked, ids = ids, part = part, shared = shared, right = later_right, live = later_live)
+};
+
+// The words other than `first`, by their marks: none where the group has
+// one word, or where word `first` has a bit at `low` or above, `above`.
+pick_others = function (
+    F: const Machine,
+    n: const Nat,
+    at: Ref(GroupCell(F, n)),
+    l: 0 List(Option(Member(F.Args))),
+    cells: 0 Array(u64, group_words(n)),
+    masked: Masked(l, cells, 0),
+    ids: GroupIds,
+    part: Part,
+    words: u64,
+    whole: Eq(nat(words), group_words(n)),
+    few: Lt(nat(words), pow2(32)),
+    ends: u64,
+    ends_whole: Eq(nat(ends), end_words(n)),
+    first: u64,
+    within: Lt(nat(first), group_words(n)),
+    every: u64,
+    above: u64,
+    shared: WordsFact(at.front.ref, ids),
+    right: Right(at.front.ref, ids, part),
+    live: Access(at.front.live.ref, cells),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (picked: Picked(group_words(n), l, A = Member(F.Args)), root: Mask(thread, .Top), right: Right(at.front.ref, ids, part), live: Access(at.front.live.ref, cells)) {
+    .No = words == 1 else { .Yes { (picked = .NotPicked, right = right, live = live) } };
+    .Yes = above == 0 else { .No { (picked = .NotPicked, right = right, live = live) } };
+    pick_round(at, words, ends, first, every, F = F, l = l, cells = cells, masked = masked, ids = ids, part = part, within = within, shared = shared, right = right, live = live)
+};
+
 // The seat after `from` whose bit is set in `ended & live`, going round the
 // words: word `first` at bit `low` and above, then the words after it and
-// the words before it, then word `first` below bit `low`, from the word it
-// read first. A group of one word reads it once.
+// the words before it by their marks, then word `first` below bit `low`,
+// from the word it read first. A group of one word reads it once.
 find_ended = function (
     F: const Machine,
     n: const Nat,
@@ -5485,6 +5831,8 @@ find_ended = function (
     whole: Eq(nat(words), group_words(n)),
     few: Lt(nat(words), pow2(32)),
     some: Lt(0, nat(words)),
+    ends: u64,
+    ends_whole: Eq(nat(ends), end_words(n)),
     first: u64,
     within: Lt(nat(first), group_words(n)),
     low: u64,
@@ -5499,95 +5847,27 @@ find_ended = function (
     (diff = above) = sub_wrap(a = 0, b = from_low);
     (diff = below) = sub_wrap(a = from_low, b = 1);
     (result = every) = or(a = above, b = below);
-    (got = ended_first, right = loaded) = load_ended(front = at.front.ref, j = first, ids = ids, part = part, inside = within, words = shared, right = right);
+    (got = ended_first, right = loaded) = load_ended(front = at.front.ref, j = first, ids = ids, part = part, words = shared, right = right);
     .LiveWord(is_first, worth_first, m = m_first) = live_word(masked, _, i = nat(first));
     (got = current_first, same = got_first, access = live_first) = memory.read_at(at = at.front.live.ref, i = first, inside = within, access = live);
     first_word = trans(read_is(got_first, is_first), worth_first);
     (result = ready_first, same = ready_first_is) = and(a = ended_first, b = current_first);
-    (result = pick_above, same = above_is) = and(a = ready_first, b = above);
-    (picked, right = looked, live = still) = match pick_above == 0 {
-        .No(refutation = some_above) {
-            (
-                picked = Picked.Picked(j = first, ended_now = ended_first, current = current_first, ready = ready_first, narrow = above, pick = pick_above, inside = within, worth = first_word, ready_is = ready_first_is, pick_is = above_is, some = some_above),
-                right = loaded,
-                live = live_first,
-            )
-        }
-        .Yes {
-            loop (k: u64 = 1, right: Right(at.front.ref, ids, part) = loaded, live: Access(at.front.live.ref, cells) = live_first, root: Mask(thread, .Top)) {
-                .Yes = k < words else {
-                    .No {
-                        (result = pick_below, same = below_is) = and(a = ready_first, b = below);
-                        .No(refutation = some_below) = pick_below == 0 else { .Yes { (picked = Picked.NotPicked, right = right, live = live) } };
-                        (
-                            picked = Picked.Picked(j = first, ended_now = ended_first, current = current_first, ready = ready_first, narrow = below, pick = pick_below, inside = within, worth = first_word, ready_is = ready_first_is, pick_is = below_is, some = some_below),
-                            right = right,
-                            live = live,
-                        )
-                    }
-                };
-                (value = j, inside = turned_in) = wrapped(i = first + k, words);
-                inside: Lt(nat(j), group_words(n)) = _;
-                (got = ended_now, right = again) = load_ended(front = at.front.ref, j, ids = ids, part = part, inside = inside, words = shared, right = right);
-                .LiveWord(is, worth, m = m) = live_word(masked, _, i = nat(j));
-                (got = current, same = got_is, access = live_back) = memory.read_at(at = at.front.live.ref, i = j, inside = inside, access = live);
-                (result = ready, same = ready_is) = and(a = ended_now, b = current);
-                (result = pick, same = pick_is) = and(a = ready, b = every);
-                .Yes = pick == 0 else {
-                    .No(refutation = some_pick) {
-                        (
-                            picked = Picked.Picked(j, ended_now, current, ready, narrow = every, pick, inside = inside, worth = trans(read_is(got_is, is), worth), ready_is = ready_is, pick_is = pick_is, some = some_pick),
-                            right = again,
-                            live = live_back,
-                        )
-                    }
-                };
-                self(k = k + 1, right = again, live = live_back)
-            }
+    (result = pick_above) = and(a = ready_first, b = above);
+    (picked = other, right = looked, live = still) = pick_others(at, words, ends, first, every, above = pick_above, F = F, l = l, cells = cells, masked = masked, ids = ids, part = part, within = within, shared = shared, right = loaded, live = live_first);
+    .NotPicked = other else {
+        .Picked(j, ended_now, current, ready, narrow, pick, inside = inside, worth = worth, ready_is = ready_is, pick_is = pick_is, some = some_pick) {
+            (found = seat_found(j, ended_now, current, ready, narrow, pick, l = l, inside = inside, worth = worth, ready_is = ready_is, pick_is = pick_is, some = some_pick), right = looked, live = still)
         }
     };
-    .Picked(j, ended_now, current, ready, narrow, pick, inside = inside, worth = worth, ready_is = ready_is, pick_is = pick_is, some = some_pick) = picked else {
-        .NotPicked { (found = .Nowhere, right = looked, live = still) }
+    // Word `first`: at bit `low` and above where that has a bit, and below
+    // it where no other word had one.
+    narrow_first: u64 = match pick_above == 0 {
+        .Yes { below }
+        .No { above }
     };
-    (found = seat_found(j, ended_now, current, ready, narrow, pick, l = l, inside = inside, worth = worth, ready_is = ready_is, pick_is = pick_is, some = some_pick), right = looked, live = still)
-};
-
-// Whether a member ended that `next` has not answered: a word of
-// `ended & live` that is not zero, from word `first` on, round the words;
-// and, where none is, whether a seat holds a member, the `|` of the words of
-// `live`. It reads one word for a group of one word.
-any_ended = function (
-    F: const Machine,
-    n: const Nat,
-    at: Ref(GroupCell(F, n)),
-    l: 0 List(Option(Member(F.Args))),
-    cells: 0 Array(u64, group_words(n)),
-    masked: Masked(l, cells, 0),
-    ids: GroupIds,
-    part: Part,
-    words: u64,
-    whole: Eq(nat(words), group_words(n)),
-    few: Lt(nat(words), pow2(32)),
-    first: u64,
-    within: Lt(nat(first), group_words(n)),
-    shared: WordsFact(at.front.ref, ids),
-    right: Right(at.front.ref, ids, part),
-    live: Access(at.front.live.ref, cells),
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-) -> (ready: u64, seated: u64, root: Mask(thread, .Top), right: Right(at.front.ref, ids, part), live: Access(at.front.live.ref, cells)) {
-    loop (k: u64 = 0, seated: u64 = 0, right: Right(at.front.ref, ids, part) = right, live: Access(at.front.live.ref, cells) = live, root: Mask(thread, .Top)) {
-        .Yes = k < words else { .No { (ready = 0, seated, right = right, live = live) } };
-        (value = j, inside = turned_in) = wrapped(i = first + k, words);
-        inside: Lt(nat(j), group_words(n)) = _;
-        (got = ended_now, right = loaded) = load_ended(front = at.front.ref, j, ids = ids, part = part, inside = inside, words = shared, right = right);
-        .LiveWord(is, worth, m = m) = live_word(masked, _, i = nat(j));
-        (got = current, access = live_back) = memory.read_at(at = at.front.live.ref, i = j, inside = inside, access = live);
-        (result = ready) = and(a = ended_now, b = current);
-        (result = any) = or(a = seated, b = current);
-        .Yes = ready == 0 else { .No { (ready, seated = any, right = loaded, live = live_back) } };
-        self(k = k + 1, seated = any, right = loaded, live = live_back)
-    }
+    (result = pick_first, same = first_is) = and(a = ready_first, b = narrow_first);
+    .No(refutation = some_first) = pick_first == 0 else { .Yes { (found = .Nowhere, right = looked, live = still) } };
+    (found = seat_found(j = first, ended_now = ended_first, current = current_first, ready = ready_first, narrow = narrow_first, pick = pick_first, l = l, inside = within, worth = first_word, ready_is = ready_first_is, pick_is = first_is, some = some_first), right = looked, live = still)
 };
 
 // Whether no seat holds a member: every word of `live` read zero, with the
@@ -5780,32 +6060,58 @@ member_end = function (
     );
     (stake = moved_stake, ended = moved_ended, waiter = moved_waiter) = moved_right;
     (saw = nothing) = atomic.in_none();
-    ended_back: EndSeen(part, group.ended.ref, ids.eids, w = group_words(cap)) = match index < seats {
-        .No { moved_ended }
+    some_bit: u64 = 1;
+    ended_word = index / 64;
+    ended_and_was: (was: u64, ended: EndSeen(part, group.ended.ref, ids.eids, w = end_words(cap))) = match index < seats {
+        .No { (was = some_bit, ended = moved_ended) }
         .Yes {
             word = index / 64;
             low = index % 64;
             bit = 1 << low;
-            inside: Lt(nat(word), group_words(cap)) = _;
+            inside: Lt(nat(word), end_words(cap)) = _;
             (cell = place, same = at_word) = memory.index(at = group.ended.ref, i = word);
-            (seen = mine, rest = others) = take_seen(k = group_words(cap), base = group.ended.ref, eids = ids.eids, part = part, j = nat(word), seens = moved_ended);
+            (seen = mine, rest = others) = take_seen(k = end_words(cap), base = group.ended.ref, eids = ids.eids, part = part, j = nat(word), seens = moved_ended);
             (seen = here) = seen_moved(a = memory.at_cell(group.ended.ref, nat(word)), b = place, same = sym(at_word), seen = mine);
             (inside = (ended = flags)) = invariant.open(handle = there);
-            (v = v, cell = taken, rest = left) = take_end(k = group_words(cap), base = group.ended.ref, eids = ids.eids, j = nat(word), ends = flags);
+            (v = v, cell = taken, rest = left) = take_end(k = end_words(cap), base = group.ended.ref, eids = ids.eids, j = nat(word), ends = flags);
             (cell = moved_cell) = cell_moved(a = memory.at_cell(group.ended.ref, nat(word)), b = place, same = sym(at_word), cell = taken);
-            (cell = after, seen = lent, saw = done) = atomic.seq_rmw(at = place, by = bit, op = .Or, cell = moved_cell, seen = here, saw = nothing);
+            (old, cell = after, seen = lent, saw = done) = atomic.seq_rmw(at = place, by = bit, op = .Or, cell = moved_cell, seen = here, saw = nothing);
             (cell = back) = cell_moved(a = place, b = memory.at_cell(group.ended.ref, nat(word)), same = at_word, cell = after);
-            (ends = flags_back) = put_end(k = group_words(cap), base = group.ended.ref, eids = ids.eids, j = nat(word), rest = left, cell = back);
+            (ends = flags_back) = put_end(k = end_words(cap), base = group.ended.ref, eids = ids.eids, j = nat(word), rest = left, cell = back);
             invariant.close(handle = there);
             (held = seen_back) = atomic.at_elim(saw = done, kept = lent);
             (seen = home) = seen_moved(a = place, b = memory.at_cell(group.ended.ref, nat(word)), same = at_word, seen = seen_back);
-            (seens = all) = put_seen(k = group_words(cap), base = group.ended.ref, eids = ids.eids, part = part, j = nat(word), rest = others, seen = home);
-            all
+            (seens = all) = put_seen(k = end_words(cap), base = group.ended.ref, eids = ids.eids, part = part, j = nat(word), rest = others, seen = home);
+            (was = old, ended = all)
         }
     };
+    (was = ended_was, ended = ended_back) = ended_and_was;
+    // The marks above the word, before `waiter` is read: a look that set
+    // `sleeper` before this read finds the end by them.
+    (n = word_bytes) = memory.size_word(T = Array(u64, group_words(cap)));
+    count = word_bytes / 8;
+    (ends) = ends_of(n = cap);
+    marked: Right(group, ids, part) = match count == 1 {
+        .Yes { (ended = ended_back, waiter = moved_waiter) }
+        .No {
+            (right = climbed) = mark_up(
+                front = group,
+                words = count,
+                ends,
+                j = ended_word,
+                was = ended_was,
+                ids = ids,
+                part = part,
+                shared = there,
+                right = (ended = ended_back, waiter = moved_waiter),
+            );
+            climbed
+        }
+    };
+    (ended = marked_ended, waiter = marked_waiter) = marked;
     (saw = later) = atomic.in_none();
     (inside = (waiter = word_waiter)) = invariant.open(handle = there);
-    (got = found, seen = lent_w, saw = here_w) = atomic.seq_load(at = group.head.waiter.ref, cell = word_waiter, seen = moved_waiter, saw = later);
+    (got = found, seen = lent_w, saw = here_w) = atomic.seq_load(at = group.head.waiter.ref, cell = word_waiter, seen = marked_waiter, saw = later);
     invariant.close(handle = there);
     (held = waiter_read) = atomic.at_elim(saw = here_w, kept = lent_w);
     // Only the member whose swap takes `sleeper` wakes, so a sleep costs one
@@ -5835,7 +6141,7 @@ member_end = function (
         b = front,
         same = sym(is_cell),
         words = there,
-        right = (ended = ended_back, waiter = waiter_back),
+        right = (ended = marked_ended, waiter = waiter_back),
     );
     (words = shared_back, right = right_back)
 };
@@ -6686,7 +6992,7 @@ pub place = function (
             (access = taken) = moved(a = memory.at_cell(at.seats.ref, nat(s)), b = cell, same = sym(at_seat), access = empty);
             half = part_half(kept);
             (left = mine, right = theirs) = invariant.split_stake(p = half, q = half, stake = whole);
-            (left = ended_mine, right = ended_theirs) = split_seens(k = group_words(n), base = at.front.ended.ref, eids = ids.eids, p = half, q = half, seens = seen_ended);
+            (left = ended_mine, right = ended_theirs) = split_seens(k = end_words(n), base = at.front.ended.ref, eids = ids.eids, p = half, q = half, seens = seen_ended);
             (left = waiter_mine, right = waiter_theirs) = atomic.split_seen(at = at.front.head.waiter.ref, p = half, q = half, seen = seen_waiter);
             (run, step, sid = sid, first = first, begun = begun, seen = seen, n = name, stake = sealed, words = words, ender = ender, waiter = waiter) = member_prepare(
                 fut,
@@ -6804,6 +7110,16 @@ pub placed = function (
     fresh = current + bit;
     new_worth: Eq(nat(fresh), lmask(chunk(reseat(l, nat(s), .Some(value = joined)), nat(j)))) = _;
     mut at.front.live[j] = fresh;
+    // Where the masks have more than one word the members are counted, so a
+    // look that finds none ended says whether a seat is live without reading
+    // every word of `live`.
+    (words = nwords) = words_of(n = n);
+    members_now = at.front.head.held;
+    members_next: u32 = match nwords == 1 {
+        .Yes { members_now }
+        .No { add_wrap(a = members_now, b = 1).sum }
+    };
+    mut at.front.head.held = members_next;
     more_parts = total_insert(half, l, nat(s), joined, inside, none);
     shifted = total_shift(half, half, l);
     whole_back: Eq(total(part_sum(half, half), l), total(kept, l)) = cong(function (p) { total(p, l) }, halves(k = kept));
@@ -7097,11 +7413,12 @@ start_of = function (start: u32, words: u64, some: Lt(0, nat(words)))
 };
 
 // Answers with the first ended member from the rotating start, or says that
-// no seat is live, or that none ended yet. It counts its members first, and
-// then loads a word of `ended` and of `live` for each word it passes, takes
-// an `&` and a `ctz`, and meets the member's end word once: for a group of
-// 64 seats or fewer, constant work for each member answered, and no scan of
-// the seats.
+// no seat is live, or that none ended yet. It loads the word of `ended` and
+// of `live` at the start, then the marks to the next word with a bit set,
+// takes an `&` and a `ctz`, and meets the member's end word once: constant
+// work for each member answered in a group of 64 seats or fewer, and a few
+// words a level of marks in a larger one. Only `.Drained` reads every word
+// of `live`, to prove the group empty.
 pub next = function (
     F: const Machine,
     n: const Nat,
@@ -7116,10 +7433,12 @@ pub next = function (
     .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = right, named = named, long = long, sum = sum, seats = seats) = group;
     .Front(cells = cells, live = live, masked = masked, counted = counted, some = some) = front;
     (words) = words_of(n = n);
+    (ends) = ends_of(n = n);
     (word = first, low, within = within, small = small) = start_of(start = at.front.head.start, words);
     (found, right = looked, live = still) = find_ended(
         at,
         words,
+        ends,
         first,
         low,
         F = F,
@@ -7352,14 +7671,14 @@ pub next = function (
             // the seat after it.
             (bit) = seat_bit(s = b, below = bit_small);
             (result = others_bits) = not(a = bit);
-            (right = cleared) = clear_ended(front = at.front.ref, j, keep = others_bits, ids = ids, inside = word_within, words = shared, right = looked);
+            (right = cleared) = update_ended(front = at.front.ref, j, by = others_bits, ids = ids, op = .And, fits = function (v) { .Unit }, words = shared, right = looked);
             after_seat = s + 1;
             (to = next_start) = convert(x = after_seat, sign = .Unsigned, width = .W32);
             mut at.front.head.start = next_start;
             // The member's part of the right comes back.
             (stake = kept_stake, ended = kept_ended, waiter = kept_waiter) = cleared;
             (stake = joined_stake) = invariant.join_stake(left = part_stake, right = kept_stake);
-            (seens = joined_ended) = join_seens(k = group_words(n), base = at.front.ended.ref, eids = ids.eids, p = m.part, q = kept, left = part_ended, right = kept_ended);
+            (seens = joined_ended) = join_seens(k = end_words(n), base = at.front.ended.ref, eids = ids.eids, p = m.part, q = kept, left = part_ended, right = kept_ended);
             (seen = joined_waiter) = atomic.join_seen(at = at.front.head.waiter.ref, left = part_waiter, right = kept_waiter);
             .Refl = named;
             there = trans(args_seat(l, nat(s)), cong(function (x) { opt_args(x) }, is));
@@ -7469,6 +7788,12 @@ pub release = function (
         .No { old_low }
     };
     mut at.front.head.low = low_next;
+    members_now = at.front.head.held;
+    members_next: u32 = match nwords == 1 {
+        .Yes { members_now }
+        .No { sub_wrap(a = members_now, b = 1).diff }
+    };
+    mut at.front.head.held = members_next;
     gone = total_remove(old, l, nat(s), is);
     shifted = total_shift(m.part, old, reseat(l, nat(s), .None));
     (
@@ -7507,13 +7832,15 @@ pub ended_mask = function (
 ) -> (mask: u64, live: u64, root: Mask(thread, .Top), group: Group(at, members)) {
     .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = right, named = named, long = long, sum = sum, seats = seats) = group;
     .Front(cells = cells, live = live, masked = masked, counted = counted, some = some) = front;
-    (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .W64);
     (words) = words_of(n = n);
+    (ends) = ends_of(n = n);
     (word = first, low, within = within, small = small) = start_of(start = at.front.head.start, words);
-    (ready = mask, seated = members_now, right = looked, live = still) = any_ended(
+    (found, right = looked, live = looked_live) = find_ended(
         at,
         words,
+        ends,
         first,
+        low,
         F = F,
         l = l,
         cells = cells,
@@ -7521,10 +7848,23 @@ pub ended_mask = function (
         ids = ids,
         part = kept,
         within = within,
+        small = small,
         shared = shared,
         right = right,
         live = live,
     );
+    mask: u64 = match found {
+        .Seat { 1 }
+        .Nowhere { 0 }
+    };
+    // Whether a seat holds a member: the one word of `live`, or the count.
+    .LiveWord(is_zero, worth_zero, m = m_zero) = live_word(masked, _, i = 0);
+    (got = word_zero, access = still) = memory.read_at(at = at.front.live.ref, i = 0, access = looked_live);
+    (to = counted_members) = convert(x = at.front.head.held, sign = .Unsigned, width = .W64);
+    members_now: u64 = match words == 1 {
+        .Yes { word_zero }
+        .No { counted_members }
+    };
     (
         mask,
         live = members_now,
