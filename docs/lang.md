@@ -10931,7 +10931,7 @@ the masks, and `n` times the size of the seat. The program allocates the
 cell once, at the `n` it gives, and nothing allocates after.
 
 ```
-pub GroupHead = type { pub GroupHead(waiter: u64, start: u32, count: u32, held: u32, low: u32) };
+pub GroupHead = type { pub GroupHead(waiter: u64, start: u32, count: u32, low: u32) };
 pub GroupFront = type (n: Nat) {
     pub GroupFront(head: GroupHead, live: Array(u64, group_words(n)), ended: Array(u64, group_words(n))),
 };
@@ -10948,8 +10948,8 @@ with one `fetch_or` on its word (section 4.10), but the answer comes from
 the seat's own end word, so a wrong bit costs one look. `start` is the seat
 the next look begins from, so answers go round the seats, and a member that
 ended is answered within `n` answers. `count` is the number of seats in use
-at run time, at most `n`; `held` is the number of members; `low` is the
-first word of `live` that may have a free seat. `waiter` is `sleeper`, `1`,
+at run time, at most `n`; `low` is the first word of `live` that may have
+a free seat. `waiter` is `sleeper`, `1`,
 where the program may sleep on the group, and `0` where no one does.
 `Group(F, n, at, members)` is a token; `n` is a key wherever a group is
 named, since the cell's layout reads it.
@@ -10996,14 +10996,14 @@ since its state would hold the future, which has no layout at a generic
   `next(group)` looks, clears the bit it answers with one `fetch_and` on
   its word, and gives one of four: `.Answered`, with the seat, its cell, the access to its
   result at `.Init(value)` and the `Host` at `.Joined(did)` in front;
-  `.NotYet`, no member ended; `.Drained`, no seat is live, which `held`
-  says, with `AllFree`; `.Threaded`, a member that ran on a thread of its own, or
+  `.NotYet`, no member ended; `.Drained`, no seat is live, which a read of
+  every word of `live` at zero says, with `AllFree`; `.Threaded`, a member that ran on a thread of its own, or
   that set its bit there and has not written its end word yet, which
   the program joins with `driver.join(task, forever)` and gives back with
   `rejoined`.
 - `release(group, seat)` takes the seat back at `.Uninit`, once the caller
   has moved the result out, and frees the seat: its bit of `live` clears,
-  `held` is one less, and `low` is at the seat's word at most.
+  and `low` is at the seat's word at most.
 - `stop_all(group)` sets the stop bit of the end word of every live seat,
   word by word of `live`, through the side of the word the group holds. The program then awaits
   `cancel_all(head)`, the `.CancelAll` request, so a driver wakes what the

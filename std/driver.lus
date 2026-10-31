@@ -1242,10 +1242,9 @@ pub RunOf = function (size: Nat, cell: Ref(Array(u8, size)), n: Name, v: View, D
 };
 
 // The head of a group's cell: whether the program may sleep on the group,
-// the seat the next answer looks from, the number of seats, the number of
-// members, and the first word of `live` that may have a free seat
-// (`GroupCell`, below).
-pub GroupHead = type { pub GroupHead(waiter: u64, start: u32, count: u32, held: u32, low: u32) };
+// the seat the next answer looks from, the number of seats, and the first
+// word of `live` that may have a free seat (`GroupCell`, below).
+pub GroupHead = type { pub GroupHead(waiter: u64, start: u32, count: u32, low: u32) };
 
 // What `room` gives: a seat is free, so a spawn asked next does not wait;
 // or every seat holds a task.
@@ -3737,98 +3736,6 @@ pub empty_free = function (A: Type, n: Nat) -> AllFree(empty_seats(n, A = A)) {
     }
 };
 
-// The number of seats that hold a task.
-pub held_of = function (A: Type, l: List(Option(A))) -> Nat {
-    match l {
-        .Nil { 0 }
-        .Cons(m, r) { add(taken(m), self(r)) }
-    }
-};
-
-held_empty = function (A: Type, n: Nat) -> Eq(held_of(empty_seats(n, A = A)), 0) {
-    match n {
-        .Zero { .Refl }
-        .Succ(m) { self(A, m) }
-    }
-};
-
-// No seat holds a task where none is counted.
-none_held = function (A: Type, l: List(Option(A)), zero: Eq(held_of(l), 0)) -> AllFree(l) {
-    match l {
-        .Nil { .Unit }
-        .Cons(m, r) {
-            match m {
-                .None { (.Refl, self(r, zero)) }
-                .Some { absurd() }
-            }
-        }
-    }
-};
-
-held_le = function (A: Type, l: List(Option(A))) -> Le(held_of(l), length(l)) {
-    match l {
-        .Nil { _ }
-        .Cons(m, r) {
-            rest = self(r);
-            small: Le(taken(m), 1) = match m {
-                .None { _ }
-                .Some { _ }
-            };
-            _
-        }
-    }
-};
-
-// A task in an empty seat counts one more, and there was an empty seat, so
-// fewer than the seats were counted.
-held_take = function (A: Type, l: List(Option(A)), s: Nat, x: A, inside: Lt(s, length(l)), zero: Eq(taken_at(l, s), 0))
-    -> (more: Eq(held_of(reseat(l, s, .Some(value = x))), add(held_of(l), 1)), room: Lt(held_of(l), length(l))) {
-    match l {
-        .Nil { absurd() }
-        .Cons(m, r) {
-            below = held_le(r);
-            match s {
-                .Zero {
-                    match m {
-                        .None { (_, _) }
-                        .Some { absurd() }
-                    }
-                }
-                .Succ(t) {
-                    (more, room) = self(r, t, x, _, zero);
-                    small: Le(taken(m), 1) = match m {
-                        .None { _ }
-                        .Some { _ }
-                    };
-                    (_, _)
-                }
-            }
-        }
-    }
-};
-
-// A seat freed counts one fewer.
-held_give = function (A: Type, l: List(Option(A)), s: Nat, one: Eq(taken_at(l, s), 1))
-    -> Eq(add(held_of(reseat(l, s, .None)), 1), held_of(l)) {
-    match l {
-        .Nil { absurd() }
-        .Cons(m, r) {
-            match s {
-                .Zero {
-                    match m {
-                        .None { absurd() }
-                        .Some { _ }
-                    }
-                }
-                .Succ(t) {
-                    rest = self(r, t, one);
-                    _
-                }
-            }
-        }
-    }
-};
-
 // A word of no bit set.
 pub no_bits: u64 = 0;
 
@@ -4083,6 +3990,45 @@ lmask_free = function (A: Type, l: List(Option(A)), empty: AllFree(l)) -> Eq(lma
             _
         }
     }
+};
+
+// No seat of the first `k + 64` holds a task where none of the first `k`
+// and none of the 64 after them does.
+free_extend = function (A: Type, l: List(Option(A)), k: Nat, empty: AllFree(take(k, l)), after: AllFree(take(64, drop(k, l))))
+    -> AllFree(take(add(k, 64), l)) {
+    match k {
+        .Zero { after }
+        .Succ(k1) {
+            match l {
+                .Nil { .Unit }
+                .Cons(m, r) {
+                    (head, rest) = empty;
+                    (head, self(r, k1, rest, after))
+                }
+            }
+        }
+    }
+};
+
+// And none holds one where the first `k` are all the seats.
+free_all = function (A: Type, l: List(Option(A)), k: Nat, empty: AllFree(take(k, l)), long: Le(length(l), k)) -> AllFree(l) {
+    match l {
+        .Nil { .Unit }
+        .Cons(m, r) {
+            match k {
+                .Zero { absurd() }
+                .Succ(k1) {
+                    (head, rest) = empty;
+                    (head, self(r, rest, _, k = k1))
+                }
+            }
+        }
+    }
+};
+
+free_at = function (A: Type, l: List(Option(A)), a: Nat, b: Nat, same: Eq(a, b), free: AllFree(take(a, l))) -> AllFree(take(b, l)) {
+    .Refl = same;
+    free
 };
 
 // What a word of the array `live` holds: the mask of the seats of word `j`.
@@ -5134,9 +5080,6 @@ pub Front = tracked type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), slots: L
         count: Access(at.front.head.count.ref, .Init(c)),
         counted: Eq(nat(c), n),
         some: Lt(0, n),
-        h: 0 u32,
-        held: Access(at.front.head.held.ref, .Init(h)),
-        many: Eq(nat(h), held_of(slots)),
         lw: 0 u32,
         low: Access(at.front.head.low.ref, .Init(lw)),
     ),
@@ -5214,7 +5157,6 @@ pub open_group = function (
     mut at.front.head.waiter = 0;
     mut at.front.head.start = 0;
     mut at.front.head.count = count;
-    mut at.front.head.held = 0;
     mut at.front.head.low = 0;
     (to = seats) = convert(x = count, sign = .Unsigned, width = .W64);
     words = { seats + 63 } / 64;
@@ -5244,7 +5186,6 @@ pub open_group = function (
                 masked = masked_empty(group_words(n), empty_free(Member(F.Args), n), l = none, j = 0),
                 counted = counted,
                 some = some,
-                many = sym(held_empty(Member(F.Args), n)),
             ),
             ids = ids,
             words = shared,
@@ -5285,7 +5226,6 @@ pub close_group = function (
     memory.forget(at = at.front.head.waiter.ref);
     memory.forget(at = at.front.head.start.ref);
     memory.forget(at = at.front.head.count.ref);
-    memory.forget(at = at.front.head.held.ref);
     memory.forget(at = at.front.head.low.ref);
     memory.forget(at = at.front.live.ref, access = live);
     gather_seats(F, front = at.front.ref, ids = ids, len = n, base = at.seats.ref, l = slots, empty = free, seats = seats);
@@ -5475,9 +5415,63 @@ wrapped = function (i: u64, words: u64, twice: Lt(nat(i), add(nat(words), nat(wo
     }
 };
 
+// The seat that bit `b` of `pick` names, the lowest one of `pick`, which is
+// `ended & live` of word `j` and some more bits cleared.
+seat_found = function (
+    A: Type,
+    w: Nat,
+    l: List(Option(A)),
+    j: u64,
+    inside: Lt(nat(j), w),
+    ended_now: u64,
+    current: u64,
+    worth: Eq(nat(current), lmask(chunk(l, nat(j)))),
+    ready: u64,
+    ready_is: Eq(nat(ready), bitwise(.And, 64, nat(ended_now), nat(current))),
+    narrow: u64,
+    pick: u64,
+    pick_is: Eq(nat(pick), bitwise(.And, 64, nat(ready), nat(narrow))),
+    some: Not(Eq(pick, 0)),
+    few: Lt(w, pow2(32)),
+) -> Found(l, w, 1) {
+    (count = b, same = lowest) = ctz(a = pick);
+    nonzero: Not(Eq(nat(pick), 0)) = function (zero) { some(nat_inj(zero, a = pick, b = 0)) };
+    bit_small: Lt(nat(b), 64) = trailing_zeros_below(63, nat(pick), nonzero, _);
+    at_lowest: Eq(nat(b), trailing_zeros(64, nat(pick))) = _;
+    one = trans(cong(function (x) { bit_at(nat(pick), x) }, at_lowest), ctz_bit(64, nat(pick), _));
+    (in_ready, also_narrow) = and_word_one(pick, ready, narrow, nat(b), bit_small, pick_is, one);
+    (also_ended, in_live) = and_word_one(ready, ended_now, current, nat(b), bit_small, ready_is, in_ready);
+    s = j * 64 + b;
+    split: Eq(nat(s), add(mul(nat(j), 64), nat(b))) = _;
+    seat_bit_is = live_bit(l, nat(j), nat(b), split, bit_small, current, worth, s = nat(s));
+    live_one: Eq(taken_at(l, nat(s)), 1) = trans(sym(seat_bit_is), in_live);
+    (inside_l, held) = taken_inside(l, nat(s), live_one);
+    .Seat(j, b, s, split = split, small = bit_small, within = inside, inside = inside_l, bit = live_one)
+};
+
+// A word where a look found a bit: its index, what it read of `ended` and
+// of `live`, and `pick`, their `&` with the bits the look keeps, not zero.
+Picked = type (A: Type, w: Nat, l: List(Option(A))) {
+    Picked(
+        j: u64,
+        ended_now: u64,
+        current: u64,
+        ready: u64,
+        narrow: u64,
+        pick: u64,
+        inside: Lt(nat(j), w),
+        worth: Eq(nat(current), lmask(chunk(l, nat(j)))),
+        ready_is: Eq(nat(ready), bitwise(.And, 64, nat(ended_now), nat(current))),
+        pick_is: Eq(nat(pick), bitwise(.And, 64, nat(ready), nat(narrow))),
+        some: Not(Eq(pick, 0)),
+    ),
+    NotPicked,
+};
+
 // The seat after `from` whose bit is set in `ended & live`, going round the
-// words: `from` first at its bit and above, then the words after it, then
-// the words before it, then `from` below its bit.
+// words: word `first` at bit `low` and above, then the words after it and
+// the words before it, then word `first` below bit `low`, from the word it
+// read first. A group of one word reads it once.
 find_ended = function (
     F: const Machine,
     n: const Nat,
@@ -5504,43 +5498,130 @@ find_ended = function (
     from_low = 1 << low;
     (diff = above) = sub_wrap(a = 0, b = from_low);
     (diff = below) = sub_wrap(a = from_low, b = 1);
-    turns = words + 1;
-    loop (k: u64 = 0, right: Right(at.front.ref, ids, part) = right, live: Access(at.front.live.ref, cells) = live, root: Mask(thread, .Top)) {
-        .Yes = k < turns else { .No { (found = .Nowhere, right = right, live = live) } };
-        (value = j, inside = turned_in) = wrapped(i = first + k, words);
-        inside: Lt(nat(j), group_words(n)) = _;
-        narrow: u64 = match k == 0 {
-            .Yes { above }
-            .No {
-                match k == words {
-                    .Yes { below }
-                    .No { 18446744073709551615 }
-                }
-            }
-        };
-        (got = ended_now, right = loaded) = load_ended(front = at.front.ref, j, ids = ids, part = part, inside = inside, words = shared, right = right);
-        .LiveWord(is, worth, m = m) = live_word(masked, _, i = nat(j));
-        (got = current, same = got_is, access = live_back) = memory.read_at(at = at.front.live.ref, i = j, inside = inside, access = live);
-        same_word = read_is(got_is, is);
-        (result = ready, same = ready_is) = and(a = ended_now, b = current);
-        (result = pick, same = pick_is) = and(a = ready, b = narrow);
-        match pick == 0 {
-            .Yes { self(k = k + 1, right = loaded, live = live_back) }
-            .No {
-                (count = b, same = lowest) = ctz(a = pick);
-                bit_small: Lt(nat(b), 64) = trailing_zeros_below(63, nat(pick), _, _);
-                at_lowest: Eq(nat(b), trailing_zeros(64, nat(pick))) = _;
-                one = trans(cong(function (x) { bit_at(nat(pick), x) }, at_lowest), ctz_bit(64, nat(pick), _));
-                (in_ready, also_narrow) = and_word_one(pick, ready, narrow, nat(b), bit_small, pick_is, one);
-                (also_ended, in_live) = and_word_one(ready, ended_now, current, nat(b), bit_small, ready_is, in_ready);
-                s = j * 64 + b;
-                split: Eq(nat(s), add(mul(nat(j), 64), nat(b))) = _;
-                seat_bit_is = live_bit(l, nat(j), nat(b), split, bit_small, current, trans(same_word, worth), s = nat(s));
-                live_one: Eq(taken_at(l, nat(s)), 1) = trans(sym(seat_bit_is), in_live);
-                (inside_l, held) = taken_inside(l, nat(s), live_one);
-                (found = .Seat(j, b, s, split = split, small = bit_small, within = inside, inside = inside_l, bit = live_one), right = loaded, live = live_back)
+    (result = every) = or(a = above, b = below);
+    (got = ended_first, right = loaded) = load_ended(front = at.front.ref, j = first, ids = ids, part = part, inside = within, words = shared, right = right);
+    .LiveWord(is_first, worth_first, m = m_first) = live_word(masked, _, i = nat(first));
+    (got = current_first, same = got_first, access = live_first) = memory.read_at(at = at.front.live.ref, i = first, inside = within, access = live);
+    first_word = trans(read_is(got_first, is_first), worth_first);
+    (result = ready_first, same = ready_first_is) = and(a = ended_first, b = current_first);
+    (result = pick_above, same = above_is) = and(a = ready_first, b = above);
+    (picked, right = looked, live = still) = match pick_above == 0 {
+        .No(refutation = some_above) {
+            (
+                picked = Picked.Picked(j = first, ended_now = ended_first, current = current_first, ready = ready_first, narrow = above, pick = pick_above, inside = within, worth = first_word, ready_is = ready_first_is, pick_is = above_is, some = some_above),
+                right = loaded,
+                live = live_first,
+            )
+        }
+        .Yes {
+            loop (k: u64 = 1, right: Right(at.front.ref, ids, part) = loaded, live: Access(at.front.live.ref, cells) = live_first, root: Mask(thread, .Top)) {
+                .Yes = k < words else {
+                    .No {
+                        (result = pick_below, same = below_is) = and(a = ready_first, b = below);
+                        .No(refutation = some_below) = pick_below == 0 else { .Yes { (picked = Picked.NotPicked, right = right, live = live) } };
+                        (
+                            picked = Picked.Picked(j = first, ended_now = ended_first, current = current_first, ready = ready_first, narrow = below, pick = pick_below, inside = within, worth = first_word, ready_is = ready_first_is, pick_is = below_is, some = some_below),
+                            right = right,
+                            live = live,
+                        )
+                    }
+                };
+                (value = j, inside = turned_in) = wrapped(i = first + k, words);
+                inside: Lt(nat(j), group_words(n)) = _;
+                (got = ended_now, right = again) = load_ended(front = at.front.ref, j, ids = ids, part = part, inside = inside, words = shared, right = right);
+                .LiveWord(is, worth, m = m) = live_word(masked, _, i = nat(j));
+                (got = current, same = got_is, access = live_back) = memory.read_at(at = at.front.live.ref, i = j, inside = inside, access = live);
+                (result = ready, same = ready_is) = and(a = ended_now, b = current);
+                (result = pick, same = pick_is) = and(a = ready, b = every);
+                .Yes = pick == 0 else {
+                    .No(refutation = some_pick) {
+                        (
+                            picked = Picked.Picked(j, ended_now, current, ready, narrow = every, pick, inside = inside, worth = trans(read_is(got_is, is), worth), ready_is = ready_is, pick_is = pick_is, some = some_pick),
+                            right = again,
+                            live = live_back,
+                        )
+                    }
+                };
+                self(k = k + 1, right = again, live = live_back)
             }
         }
+    };
+    .Picked(j, ended_now, current, ready, narrow, pick, inside = inside, worth = worth, ready_is = ready_is, pick_is = pick_is, some = some_pick) = picked else {
+        .NotPicked { (found = .Nowhere, right = looked, live = still) }
+    };
+    (found = seat_found(j, ended_now, current, ready, narrow, pick, l = l, inside = inside, worth = worth, ready_is = ready_is, pick_is = pick_is, some = some_pick), right = looked, live = still)
+};
+
+// Whether a member ended that `next` has not answered: a word of
+// `ended & live` that is not zero, from word `first` on, round the words;
+// and, where none is, whether a seat holds a member, the `|` of the words of
+// `live`. It reads one word for a group of one word.
+any_ended = function (
+    F: const Machine,
+    n: const Nat,
+    at: Ref(GroupCell(F, n)),
+    l: 0 List(Option(Member(F.Args))),
+    cells: 0 Array(u64, group_words(n)),
+    masked: Masked(l, cells, 0),
+    ids: GroupIds,
+    part: Part,
+    words: u64,
+    whole: Eq(nat(words), group_words(n)),
+    few: Lt(nat(words), pow2(32)),
+    first: u64,
+    within: Lt(nat(first), group_words(n)),
+    shared: WordsFact(at.front.ref, ids),
+    right: Right(at.front.ref, ids, part),
+    live: Access(at.front.live.ref, cells),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (ready: u64, seated: u64, root: Mask(thread, .Top), right: Right(at.front.ref, ids, part), live: Access(at.front.live.ref, cells)) {
+    loop (k: u64 = 0, seated: u64 = 0, right: Right(at.front.ref, ids, part) = right, live: Access(at.front.live.ref, cells) = live, root: Mask(thread, .Top)) {
+        .Yes = k < words else { .No { (ready = 0, seated, right = right, live = live) } };
+        (value = j, inside = turned_in) = wrapped(i = first + k, words);
+        inside: Lt(nat(j), group_words(n)) = _;
+        (got = ended_now, right = loaded) = load_ended(front = at.front.ref, j, ids = ids, part = part, inside = inside, words = shared, right = right);
+        .LiveWord(is, worth, m = m) = live_word(masked, _, i = nat(j));
+        (got = current, access = live_back) = memory.read_at(at = at.front.live.ref, i = j, inside = inside, access = live);
+        (result = ready) = and(a = ended_now, b = current);
+        (result = any) = or(a = seated, b = current);
+        .Yes = ready == 0 else { .No { (ready, seated = any, right = loaded, live = live_back) } };
+        self(k = k + 1, seated = any, right = loaded, live = live_back)
+    }
+};
+
+// Whether no seat holds a member: every word of `live` read zero, with the
+// proof of it, or one that is not. It reads the words in order and stops at
+// the first that is not zero, so it reads every word only where the group
+// is empty.
+Drain = * type (A: Type, l: List(Option(A))) {
+    Empty(free: AllFree(l)),
+    Busy,
+};
+
+drained = function (
+    A: Type,
+    w: Nat,
+    place: Ref(Array(u64, w)),
+    cells: 0 Array(u64, w),
+    l: 0 List(Option(A)),
+    masked: Masked(l, cells, 0),
+    words: u64,
+    whole: Eq(nat(words), w),
+    long: Le(length(l), mul(w, 64)),
+    live: Access(place, cells),
+) -> (drain: Drain(l, A = A), live: Access(place, cells)) {
+    loop (j: u64 = 0, free: AllFree(take(mul(nat(j), 64), l)) = .Unit, live: Access(place, cells) = live) {
+        .Yes = j < words else { .No { (drain = .Empty(free = free_all(l, free, _, k = mul(nat(j), 64))), live = live) } };
+        within: Lt(nat(j), w) = _;
+        .LiveWord(is, worth, m = m) = live_word(masked, _, i = nat(j));
+        (got = word, same = got_is, access = live_back) = memory.read_at(at = place, i = j, inside = within, access = live);
+        .Yes = word == 0 else { .No { (drain = .Busy, live = live_back) } };
+        word_is = trans(read_is(got_is, is), worth);
+        zero: Eq(lmask(chunk(l, nat(j))), 0) = _;
+        more = free_extend(l, mul(nat(j), 64), free, none_live(chunk(l, nat(j)), zero));
+        after = j + 1;
+        self(j = after, free = free_at(l, _, more, a = add(mul(nat(j), 64), 64), b = mul(nat(after), 64)), live = live_back)
     }
 };
 
@@ -6555,11 +6636,16 @@ pub place = function (
         sum = sum,
         seats = seats,
     ) = group;
-    .Front(cells = cells, live = live, masked = masked, counted = counted, some = some, many = many) = front;
+    .Front(cells = cells, live = live, masked = masked, counted = counted, some = some) = front;
     (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .W64);
-    (to = from) = convert(x = at.front.head.low, sign = .Unsigned, width = .W64);
+    (to = low_word) = convert(x = at.front.head.low, sign = .Unsigned, width = .W64);
     counted_limit: Eq(nat(limit), n) = _;
     (words = nwords) = words_of(n = n);
+    // In the words, so 0 where the group has one word.
+    from: u64 = match low_word < nwords {
+        .Yes { low_word }
+        .No { nwords - 1 }
+    };
     (found, live = looked) = find_free(place = at.front.live.ref, limit, words = nwords, from, masked = masked, long = trans(long, sym(counted_limit)), live = live);
     match found {
         .Nowhere {
@@ -6569,7 +6655,7 @@ pub place = function (
                         fut,
                         group = .Group(
                             slots = l,
-                            front = .Front(cells = cells, live = looked, masked = masked, counted = counted, some = some, many = many),
+                            front = .Front(cells = cells, live = looked, masked = masked, counted = counted, some = some),
                             ids = ids,
                             words = shared,
                             kept = kept,
@@ -6585,8 +6671,14 @@ pub place = function (
         }
         .Seat(j, b, s, split = split, small = small, within = within, inside = inside, bit = zero) {
             // Every word before `j` is full, so the next look starts at `j`.
+            // A group of one word has no other word to start from.
+            old_low = at.front.head.low;
             (to = word_at_low) = convert(x = j, sign = .Unsigned, width = .W32);
-            mut at.front.head.low = word_at_low;
+            low_next: u32 = match nwords == 1 {
+                .Yes { old_low }
+                .No { word_at_low }
+            };
+            mut at.front.head.low = low_next;
             none = dead_empty(l, nat(s), inside, zero);
             (seat = here, rest = others) = take_seat(F, front = at.front.ref, ids = ids, len = n, base = at.seats.ref, l = l, s = nat(s), seats = seats);
             (access = empty) = seat_empty(F, front = at.front.ref, ids = ids, cell = memory.at_cell(at.seats.ref, nat(s)), m = seat_at(l, nat(s)), none = none, seat = here);
@@ -6632,7 +6724,7 @@ pub place = function (
                         waiter = waiter,
                         placing = .Placing(
                             slots = l,
-                            front = .Front(cells = cells, live = looked, masked = masked, counted = counted, some = some, many = many),
+                            front = .Front(cells = cells, live = looked, masked = masked, counted = counted, some = some),
                             words = shared,
                             right = (stake = mine, ended = ended_mine, waiter = waiter_mine),
                             named = named,
@@ -6681,7 +6773,7 @@ pub placed = function (
         none = none,
         rest = others,
     ) = placing;
-    .Front(cells = cells, live = live, masked = masked, counted = counted, some = some, many = many) = front;
+    .Front(cells = cells, live = live, masked = masked, counted = counted, some = some) = front;
     half = part_half(kept);
     joined: Member(F.Args) = .Member(args, half, capturable);
     (seat = back) = seat_moved(
@@ -6712,9 +6804,6 @@ pub placed = function (
     fresh = current + bit;
     new_worth: Eq(nat(fresh), lmask(chunk(reseat(l, nat(s), .Some(value = joined)), nat(j)))) = _;
     mut at.front.live[j] = fresh;
-    (more, room) = held_take(l, nat(s), joined, inside, zero);
-    count_now = at.front.head.held;
-    mut at.front.head.held = count_now + 1;
     more_parts = total_insert(half, l, nat(s), joined, inside, none);
     shifted = total_shift(half, half, l);
     whole_back: Eq(total(part_sum(half, half), l), total(kept, l)) = cong(function (p) { total(p, l) }, halves(k = kept));
@@ -6993,14 +7082,17 @@ unjoined = function (
     (next = .NotYet(group = .Group(slots = l, front = front, ids = ids, words = words, kept = kept, right = right, named = named, long = long, sum = sum, seats = again)))
 };
 
-// The seat a look starts from, and its word and bit: `start`, or the first
-// seat where `start` is past the seats.
-start_of = function (start: u32, limit: u64, some: Lt(0, nat(limit)))
-    -> (word: u64, low: u64, within: Lt(nat(word), div(add(nat(limit), 63), 64)), small: Lt(nat(low), 64)) {
+// The seat a look starts from, as its word and bit: `start`, in the last
+// word where `start` is past the words. Where the group has one word, the
+// word is 0 whatever `start` is.
+start_of = function (start: u32, words: u64, some: Lt(0, nat(words)))
+    -> (word: u64, low: u64, within: Lt(nat(word), nat(words)), small: Lt(nat(low), 64)) {
     (to = wide) = convert(x = start, sign = .Unsigned, width = .W64);
-    match wide < limit {
-        .Yes { (word = wide / 64, low = wide % 64) }
-        .No { (word = 0, low = 0) }
+    word = wide / 64;
+    low = wide % 64;
+    match word < words {
+        .Yes { (word, low) }
+        .No { (word = words - 1, low) }
     }
 };
 
@@ -7022,58 +7114,37 @@ pub next = function (
     host: Host(done),
 ) -> (host: Host(append(_, done)), root: Mask(thread, .Top), next: Next(at, members, F = F, n = n)) {
     .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = right, named = named, long = long, sum = sum, seats = seats) = group;
-    .Front(cells = cells, live = live, masked = masked, counted = counted, some = some, many = many) = front;
-    members_now = at.front.head.held;
-    match members_now == 0 {
-        .Yes {
-            free = none_held(l, _);
-            .Refl = named;
-            (
-                next = .Drained(
-                    group = .Group(
-                        slots = l,
-                        front = .Front(cells = cells, live = live, masked = masked, counted = counted, some = some, many = many),
-                        ids = ids,
-                        words = shared,
-                        kept = kept,
-                        right = right,
-                        named = .Refl,
-                        long = long,
-                        sum = sum,
-                        seats = seats,
-                    ),
-                    empty = args_free_back(l, free),
-                ),
-            )
-        }
-        .No {
-            (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .W64);
-            (words) = words_of(n = n);
-            (word = first, low, within = within, small = small) = start_of(start = at.front.head.start, limit);
-            (found, right = looked, live = still) = find_ended(
-                at,
-                words,
-                first,
-                low,
-                F = F,
-                l = l,
-                cells = cells,
-                masked = masked,
-                ids = ids,
-                part = kept,
-                within = within,
-                small = small,
-                shared = shared,
-                right = right,
-                live = live,
-            );
-            .Seat(j, b, s, split = split, small = bit_small, within = word_within, inside = inside, bit = live_bit) = found else {
-                .Nowhere {
+    .Front(cells = cells, live = live, masked = masked, counted = counted, some = some) = front;
+    (words) = words_of(n = n);
+    (word = first, low, within = within, small = small) = start_of(start = at.front.head.start, words);
+    (found, right = looked, live = still) = find_ended(
+        at,
+        words,
+        first,
+        low,
+        F = F,
+        l = l,
+        cells = cells,
+        masked = masked,
+        ids = ids,
+        part = kept,
+        within = within,
+        small = small,
+        shared = shared,
+        right = right,
+        live = live,
+    );
+    .Seat(j, b, s, split = split, small = bit_small, within = word_within, inside = inside, bit = live_bit) = found else {
+        .Nowhere {
+            // None ended: the group is drained where no seat holds a member.
+            (drain, live = scanned) = drained(place = at.front.live.ref, words, cells = cells, l = l, masked = masked, live = still);
+            .Empty(free = free) = drain else {
+                .Busy {
                     (
                         next = .NotYet(
                             group = .Group(
                                 slots = l,
-                                front = .Front(cells = cells, live = still, masked = masked, counted = counted, some = some, many = many),
+                                front = .Front(cells = cells, live = scanned, masked = masked, counted = counted, some = some),
                                 ids = ids,
                                 words = shared,
                                 kept = kept,
@@ -7087,7 +7158,27 @@ pub next = function (
                     )
                 }
             };
-            front_back: Front(at, l, F = F, n = n) = .Front(cells = cells, live = still, masked = masked, counted = counted, some = some, many = many);
+            .Refl = named;
+            (
+                next = .Drained(
+                    group = .Group(
+                        slots = l,
+                        front = .Front(cells = cells, live = scanned, masked = masked, counted = counted, some = some),
+                        ids = ids,
+                        words = shared,
+                        kept = kept,
+                        right = looked,
+                        named = .Refl,
+                        long = long,
+                        sum = sum,
+                        seats = seats,
+                    ),
+                    empty = args_free_back(l, free),
+                ),
+            )
+        }
+    };
+            front_back: Front(at, l, F = F, n = n) = .Front(cells = cells, live = still, masked = masked, counted = counted, some = some);
             (in_list, held) = taken_inside(l, nat(s), live_bit);
             (value = m, is = is) = occupant(held);
             (seat = here, rest = others) = take_seat(F, front = at.front.ref, ids = ids, len = n, base = at.seats.ref, l = l, s = nat(s), seats = seats);
@@ -7104,6 +7195,52 @@ pub next = function (
             );
             (seat = promised) = seat_held(F, front = at.front.ref, ids = ids, cell = cell, m = seat_at(l, nat(s)), held = m, is = is, seat = moved_here);
             .Promised(lane = old_lane, link = laid, waiter = waits) = promised;
+            // A member that runs on a thread of its own is the driver's to
+            // join, ended or not: its promise goes to the program as a task,
+            // which the driver's `.Join` takes. One that set its bit and has
+            // not written its end word yet is a few instructions from its end,
+            // and the join waits for them, where a `.NotYet` would have the
+            // program look again and again. A group keeps no key of a seat;
+            // the join of a thread needs none.
+            link_word = cell.header.ref;
+            lane = bytes.value_at(raw = bytes.bytes_of(at = link_word.link.ref), T = Lane);
+            (got = handle, same = lane_was) = memory.move_out(at = lane);
+            .None = handle else {
+                .Some(value = thread_made) {
+                    mut lane.deref = .Some(value = thread_made);
+                    .Refl = inited(lane_was);
+                    (
+                        next = .Threaded(
+                            s,
+                            cell,
+                            task = .Child(
+                                place = cell.header.ref,
+                                key = 0,
+                                here = .Refl,
+                                held = .Promised(lane = old_lane, waiter = waits),
+                            ),
+                            ids = ids,
+                            m = m,
+                            away = .Away(
+                                slots = l,
+                                front = front_back,
+                                words = shared,
+                                kept = kept,
+                                right = looked,
+                                named = named,
+                                long = long,
+                                sum = sum,
+                                inside = inside,
+                                is = is,
+                                at_seat = at_seat,
+                                rest = others,
+                            ),
+                        ),
+                    )
+                }
+            };
+            mut lane.deref = .None;
+            .Refl = inited(lane_was);
             (met, waiter = waits_after) = meet(
                 word = cell.header.waiter.ref,
                 expected = 0,
@@ -7125,49 +7262,6 @@ pub next = function (
                         was_open = two_open(.Refl),
                         open = zero_open(.Refl),
                     );
-                    // A member on a thread of its own that set its bit
-                    // and has not written its end word yet is a few
-                    // instructions from its end: the program joins its
-                    // thread, which waits for them, where a `.NotYet`
-                    // would have it look again and again.
-                    early = bytes.value_at(raw = bytes.bytes_of(at = cell.header.link.ref), T = Lane);
-                    (got = early_handle, same = early_was) = memory.move_out(at = early);
-                    .None = early_handle else {
-                        .Some(value = early_thread) {
-                            mut early.deref = .Some(value = early_thread);
-                            .Refl = inited(early_was);
-                            (
-                                next = .Threaded(
-                                    s,
-                                    cell,
-                                    task = .Child(
-                                        place = cell.header.ref,
-                                        key = 0,
-                                        here = .Refl,
-                                        held = .Promised(lane = old_lane, waiter = undone),
-                                    ),
-                                    ids = ids,
-                                    m = m,
-                                    away = .Away(
-                                        slots = l,
-                                        front = front_back,
-                                        words = shared,
-                                        kept = kept,
-                                        right = looked,
-                                        named = named,
-                                        long = long,
-                                        sum = sum,
-                                        inside = inside,
-                                        is = is,
-                                        at_seat = at_seat,
-                                        rest = others,
-                                    ),
-                                ),
-                            )
-                        }
-                    };
-                    mut early.deref = .None;
-                    .Refl = inited(early_was);
                     (next = waiting) = unjoined(
                         F,
                         at,
@@ -7213,54 +7307,11 @@ pub next = function (
                         cell = cell,
                         at_seat = at_seat,
                         rest = others,
-                        promised = .Promised(lane = old_lane, link = laid, waiter = waits_after),
+                        promised = .Promised(lane = old_lane, waiter = waits_after),
                     );
                     (next = waiting)
                 }
             };
-            // A member that runs on a thread of its own is the driver's to
-            // join: its promise goes to the program as a task, which the
-            // driver's `.Join` takes. A group keeps no key of a seat; the join
-            // of a thread needs none.
-            link_word = cell.header.ref;
-            lane = bytes.value_at(raw = bytes.bytes_of(at = link_word.link.ref), T = Lane);
-            (got = handle, same = lane_was) = memory.move_out(at = lane);
-            .None = handle else {
-                .Some(value = thread_made) {
-                    mut lane.deref = .Some(value = thread_made);
-                    .Refl = inited(lane_was);
-                    (
-                        next = .Threaded(
-                            s,
-                            cell,
-                            task = .Child(
-                                place = cell.header.ref,
-                                key = 0,
-                                here = .Refl,
-                                held = .Promised(lane = old_lane, waiter = waits_after),
-                            ),
-                            ids = ids,
-                            m = m,
-                            away = .Away(
-                                slots = l,
-                                front = front_back,
-                                words = shared,
-                                kept = kept,
-                                right = looked,
-                                named = named,
-                                long = long,
-                                sum = sum,
-                                inside = inside,
-                                is = is,
-                                at_seat = at_seat,
-                                rest = others,
-                            ),
-                        ),
-                    )
-                }
-            };
-            mut lane.deref = .None;
-            .Refl = inited(lane_was);
             // The member ended: its cell comes back from the promise.
             (link = word_link) = unlaid(head = cell.header.ref);
             (task = ended_task, access = end_word) = collect(word = cell.header.waiter.ref, waiter = waits_after, over = ended);
@@ -7322,7 +7373,7 @@ pub next = function (
                     result = got_result,
                     joining = .Joining(
                         slots = l,
-                        front = .Front(cells = cells, masked = masked, counted = counted, some = some, many = many),
+                        front = .Front(cells = cells, masked = masked, counted = counted, some = some),
                         ids = ids,
                         words = shared,
                         old = kept,
@@ -7339,8 +7390,6 @@ pub next = function (
                     ),
                 ),
             )
-        }
-    }
 };
 
 // Gives seat `s` back, once the program took the value out of its result:
@@ -7374,7 +7423,7 @@ pub release = function (
         at_seat = at_seat,
         rest = others,
     ) = joining;
-    .Front(cells = cells, live = live, masked = masked, counted = counted, some = some, many = many) = front;
+    .Front(cells = cells, live = live, masked = masked, counted = counted, some = some) = front;
     .Refl = same_args;
     // The cell, mended empty, is the seat's empty cell again.
     seat_full(F, at = cell, args = m.args);
@@ -7405,15 +7454,18 @@ pub release = function (
     fresh = current - bit;
     new_worth: Eq(nat(fresh), lmask(chunk(reseat(l, nat(s), .None), nat(j)))) = _;
     mut at.front.live[j] = fresh;
-    fewer = held_give(l, nat(s), live_one);
-    count_now = at.front.head.held;
-    mut at.front.head.held = count_now - 1;
     // A free seat in word `j`: the next look for one starts there at the
     // latest.
+    (words = nwords) = words_of(n = n);
     old_low = at.front.head.low;
     (to = word_low) = convert(x = j, sign = .Unsigned, width = .W32);
     low_next: u32 = match word_low < old_low {
-        .Yes { word_low }
+        .Yes {
+            match nwords == 1 {
+                .Yes { old_low }
+                .No { word_low }
+            }
+        }
         .No { old_low }
     };
     mut at.front.head.low = low_next;
@@ -7441,8 +7493,9 @@ pub release = function (
 
 // Whether a member ended that `next` has not answered: the first look of
 // `next`, `ended & live` over the words from the rotating start, which
-// `join_next` of group.lus takes before it asks a `.JoinNext`, and the
-// number of members. `mask` is not 0 where one ended.
+// `join_next` of group.lus takes before it asks a `.JoinNext`. `mask` is not
+// 0 where one ended; where none did, `live` is not 0 where a seat holds a
+// member.
 pub ended_mask = function (
     F: const Machine,
     n: const Nat,
@@ -7453,16 +7506,14 @@ pub ended_mask = function (
     root: Mask(thread, .Top),
 ) -> (mask: u64, live: u64, root: Mask(thread, .Top), group: Group(at, members)) {
     .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = right, named = named, long = long, sum = sum, seats = seats) = group;
-    .Front(cells = cells, live = live, masked = masked, counted = counted, some = some, many = many) = front;
-    (to = members_now) = convert(x = at.front.head.held, sign = .Unsigned, width = .W64);
+    .Front(cells = cells, live = live, masked = masked, counted = counted, some = some) = front;
     (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .W64);
     (words) = words_of(n = n);
-    (word = first, low, within = within, small = small) = start_of(start = at.front.head.start, limit);
-    (found, right = looked, live = still) = find_ended(
+    (word = first, low, within = within, small = small) = start_of(start = at.front.head.start, words);
+    (ready = mask, seated = members_now, right = looked, live = still) = any_ended(
         at,
         words,
         first,
-        low,
         F = F,
         l = l,
         cells = cells,
@@ -7470,21 +7521,16 @@ pub ended_mask = function (
         ids = ids,
         part = kept,
         within = within,
-        small = small,
         shared = shared,
         right = right,
         live = live,
     );
-    mask: u64 = match found {
-        .Seat { 1 }
-        .Nowhere { 0 }
-    };
     (
         mask,
         live = members_now,
         group = .Group(
             slots = l,
-            front = .Front(cells = cells, live = still, masked = masked, counted = counted, some = some, many = many),
+            front = .Front(cells = cells, live = still, masked = masked, counted = counted, some = some),
             ids = ids,
             words = shared,
             kept = kept,
@@ -7570,11 +7616,11 @@ pub stop_all = function (
 ) -> (root: Mask(thread, .Top), group: Group(at, members)) {
     loop (from: u64 = 0, group: Group(at, members) = group, root: Mask(thread, .Top)) unbounded {
         .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = right, named = named, long = long, sum = sum, seats = seats) = group;
-        .Front(cells = cells, live = live, masked = masked, counted = counted, some = some, many = many) = front;
+        .Front(cells = cells, live = live, masked = masked, counted = counted, some = some) = front;
         (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .W64);
         (words) = words_of(n = n);
         (found, live = still) = find_live(place = at.front.live.ref, words, from, masked = masked, live = live);
-        front_back: Front(at, l, F = F, n = n) = .Front(cells = cells, live = still, masked = masked, counted = counted, some = some, many = many);
+        front_back: Front(at, l, F = F, n = n) = .Front(cells = cells, live = still, masked = masked, counted = counted, some = some);
         .Seat(s, inside = inside, bit = live_one) = found else {
             .Nowhere {
                 (group = .Group(slots = l, front = front_back, ids = ids, words = shared, kept = kept, right = right, named = named, long = long, sum = sum, seats = seats))
