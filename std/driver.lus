@@ -4228,6 +4228,32 @@ pub answer = function (
     (waking = w)
 };
 
+// The same, where the driver wrote the reply over the request itself, in
+// the mail where the request waited: it fills the answer with the mail. It
+// reads no byte of the mail, so its kind need not be known.
+pub answer_replied = function (
+    kind: OpKind,
+    op: 0 OpOf(kind),
+    bound: 0 Bound,
+    box: Ref(MailOf(kind)),
+    s: Name,
+    wake: Name,
+    fill: Name,
+    thread: ThreadId,
+    fact: Invariant(s, Answer(waiting(.Asking(kind, op, bound, box)), wake, fill), .Local(thread), answer_level),
+    half: Stake(s, 1/2),
+    ticket: Tickets(fill, 1, 1),
+    reply: 0 ReplyOf(kind, op, bound),
+    access: Access(box, RepliedOf(kind, op, bound, reply)),
+    root: Mask(thread, .Top),
+) -> (half: Stake(s, 1/2), waking: Tickets(wake, 1, 1), root: Mask(thread, .Top)) {
+    (inside = was) = invariant.open(handle = fact, stake = half);
+    (ticket = mine, waking = w) = pending(ticket = ticket, inside = was);
+    (inside = given) = answered(kind, box, op = op, bound = bound, reply = reply, wake = wake, fill = fill, access = access, ticket = mine);
+    invariant.close(handle = fact, inside = given);
+    (waking = w)
+};
+
 // What a step that asks hands its driver, by the kind of its request: the
 // mail, the access to it at the request, and what `Parking` holds.
 stepped_at = function (

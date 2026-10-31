@@ -26,7 +26,7 @@ bytes = std.bytes;
 (Name) = std.ghost;
 (View, Write, Cell, Seen, view) = std.atomic;
 atomic = std.atomic;
-(Driver, Machine, TaskCell, Fresh, Ended, Request, Reply, Mail, Op, Laid, Wake, Free, Own, Header, Promised, Words, Ender, Waiter, RunOf, StepOf, Joinable, GroupHead) = std.driver;
+(Driver, Machine, TaskCell, Fresh, Ended, OpKind, OpOf, MailOf, ReplyOf, AskedOf, RepliedOf, Asking, NotifyMail, Laid, Wake, Free, Own, Header, Promised, Words, Ender, Waiter, RunOf, StepOf, Joinable, GroupHead) = std.driver;
 driver = std.driver;
 (Descriptor, Waits, Open, May, Stopped, Instant, never, Interest, descriptor_number) = std.system;
 system = std.system;
@@ -88,65 +88,120 @@ arm = function (
 
 // ---- A request that waits --------------------------------------------------
 // A request stays in its task's mail from the step that asks it to the reply.
-// The loop reads its operation where it lies, in the cell `op` of the mail,
-// through a `match` on that address, and takes out only the tokens a call
-// needs, which the call gives back (lang.md 2.6, 2.10). A request the loop
-// cannot answer at once waits there: a call that would block leaves a read's
-// buffer at what it holds, and the loop writes the read back with it; any
-// other request is left as it was asked (`driver.Laid`, lang.md 4.11). The
-// request asked is `.Request(op = asked, bound)`, and its operation in the
-// cell is `now`.
+// The mail is the one of the request's kind, so each function here matches on
+// the kind, and in each branch the mail is that operation's own. The loop
+// reads the operation where it lies, the fields in their cells, and takes out
+// only the tokens a call needs, which the call gives back (lang.md 2.6,
+// 2.10). A request the loop cannot answer at once waits there: a call that
+// would block leaves a read's buffer at what it holds, and the loop writes the
+// read back with it; any other request is left as it was asked
+// (`driver.Laid`, lang.md 4.11). The request asked is `asked` at `bound`, and
+// the operation in the mail is `now`. A request that is answered gets its
+// reply written over it, in its mail.
 
-// What a request came to: its reply, with the cell of its operation empty,
-// or the operation in its cell, where it waits. Only a reply has bytes.
-Tried = type (op: Ref(Op), asked: Op, bound: driver.Bound) {
-    Answered(reply: Reply(.Request(op = asked, bound)), empty: Access(op, .Uninit)),
-    Waiting(now: 0 Op, laid: Laid(asked, now), access: Access(op, .Init(now))),
-};
-
-// The same, with the mail whole: the reply, with the mail empty, or the mail
-// where the request waits.
-Mailed = type (box: Ref(Mail), asked: Op, bound: driver.Bound) {
-    Answered(reply: Reply(.Request(op = asked, bound)), empty: Access(box, .Uninit)),
-    Waiting(now: 0 Op, laid: Laid(asked, now), access: Access(box, .Init(.Asked(want = .Request(op = now, bound))))),
-};
-
-// An operation that holds nothing: a sleep, a yield, the question of a seat.
-Bare = function (op: 0 Op) -> 0 Type {
-    match op {
-        .Sleep { Unit }
-        .Yield { Unit }
-        .Room { Unit }
-        _ { Empty }
+// How a request lies in its mail while it waits: a read as `driver.Laid`
+// says, and any other request as it was asked.
+LaidOf = function (kind: OpKind, asked: OpOf(kind), now: OpOf(kind)) -> 0 Type {
+    match kind {
+        .Read { Laid(asked, now) }
+        _ { Eq(asked, now) }
     }
 };
 
-// An operation that holds nothing, ended.
-spent = function (op: Op, bare: Bare(op)) {
-    match op {
-        .Sleep { }
-        .Yield { }
-        .Room { }
-        .Read { match bare { } }
-        .Write { match bare { } }
-        .Accept { match bare { } }
-        .Connect { match bare { } }
-        .Ready { match bare { } }
-        .Notify { match bare { } }
-        .Spawn { match bare { } }
-        .Join { match bare { } }
-        .Cancel { match bare { } }
-        .JoinNext { match bare { } }
-        .CancelAll { match bare { } }
-    }
+// What a request came to: its reply, written over it in its mail, or the
+// request in its mail, where it waits. Only the tag has bytes.
+Tried = type (kind: OpKind, box: Ref(MailOf(kind)), asked: OpOf(kind), bound: driver.Bound) {
+    Answered(reply: 0 ReplyOf(kind, asked, bound), access: Access(box, RepliedOf(kind, asked, bound, reply))),
+    Waiting(now: 0 OpOf(kind), laid: LaidOf(kind, asked, now), access: Access(box, AskedOf(kind, now, bound))),
 };
 
-// The cell of an operation that holds nothing, emptied: it has no field to
-// forget, so the operation is moved out and ended.
-emptied = function (op: Ref(Op), old: 0 Op, access: Access(op, .Init(old)), bare: Bare(old)) -> (empty: Access(op, .Uninit)) {
-    (got = gone, same = was, access = empty) = memory.move_out(at = op, access = access);
-    spent(op = gone, bare = cast(value = bare, Family = function (o: Op) -> 0 Type { Bare(o) }, eq = driver.inited(was)));
-    (empty)
+// The access to a cell cut by field, mended at the content given (lang.md
+// 2.10). A request left waiting in its mail is mended so before it is kept:
+// its operation first, so that a field of it that holds tokens is taken by
+// its type, then the mail.
+mended = tracked function (T: Type, at: Ref(T), content: 0 Content(T), access: Access(at, content)) -> (access: Access(at, content)) {
+    (access)
+};
+
+// The reply written into the mail, which the request left empty. It is
+// built from the operation `now` that lay in the mail, which is the one
+// asked.
+replied = function (
+    kind: const OpKind,
+    box: Ref(MailOf(kind)),
+    asked: 0 OpOf(kind),
+    now: 0 OpOf(kind),
+    bound: 0 driver.Bound,
+    laid: Eq(asked, now),
+    reply: ReplyOf(kind, now, bound),
+    empty: Access(box, .Uninit),
+) -> (tried: Tried(kind, box, asked, bound)) {
+    (access = full) = driver.reply_in(box, reply, kind = kind, op = now, bound = bound, empty = empty);
+    .Refl = laid;
+    (tried = .Answered(access = full))
+};
+
+// The bound of the request in its mail, read where it lies.
+bound_of = function (kind: OpKind, box: Ref(MailOf(kind)), op: 0 OpOf(kind), bound: 0 driver.Bound, access: Access(box, AskedOf(kind, op, bound)))
+    -> (until: driver.Bound, same: Eq(until, bound), access: Access(box, AskedOf(kind, op, bound))) {
+    match kind {
+        .Read {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .Write {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .Accept {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .Connect {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .Ready {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .Notify {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .Sleep {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .Yield {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .Spawn {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .Join {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .Cancel {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .JoinNext {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .CancelAll {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+        .Room {
+            until = box.bound;
+            (until, same = .Refl)
+        }
+    }
 };
 
 // A token found in scope, named, so that it can be taken apart.
@@ -242,7 +297,7 @@ join_once = function (
 };
 
 // The first answer to a request: the call made at once where it does not
-// block, or the request left waiting in its cell. A read that would block is
+// block, or the request left waiting in its mail. A read that would block is
 // written back with its buffer at what the call left in it. `mine` is the
 // value a join writes in the end word of the task it joins: this task's own,
 // 2 and more. `bound` is the request's, read from the mail.
@@ -250,16 +305,17 @@ try_now = function (
     thread: ThreadId,
     root: Mask(thread, .Top),
     may: Blocking,
-    op: Ref(Op),
-    asked: 0 Op,
+    kind: OpKind,
+    box: Ref(MailOf(kind)),
+    asked: 0 OpOf(kind),
     bound: driver.Bound,
-    access: Access(op, .Init(asked)),
+    access: Access(box, AskedOf(kind, asked, bound)),
     mine: u64,
     low: Lt(1, nat(mine)),
     stop: driver.Stop,
     done: List(Event),
     host: Host(done),
-) -> (root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), tried: Tried(op, asked, bound)) {
+) -> (root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), tried: Tried(kind, box, asked, bound)) {
     // A stopped task's request that is not shielded ends `.Cancelled` at
     // once, with nothing done; a spawn, a join and a stop are never stopped
     // (lang.md 4.11).
@@ -267,202 +323,304 @@ try_now = function (
         .Yes { .Go }
         .No { stop }
     };
-    match op {
-        .Read(waits = waits, free = free, n = n, whole = sized, full = filled) {
-            file = op.file;
-            buffer = op.buffer;
-            size = op.size;
-            memory.forget(at = op.file.ref);
-            memory.forget(at = op.buffer.ref);
-            memory.forget(at = op.size.ref);
-            .Go = halted else { .Halt { (tried = .Answered(reply = .ReadStopped(why = .Cancelled, still = filled))) } };
-            (may = clear) = driver.unblocked(waits = waits, free = free);
-            (result, may = back, fresh = fresh, access = got, still = kept) =
-                system.read_bytes(file, buffer, size, waits = waits, may = clear, whole = sized, full = filled);
-            driver.reblocked(waits = waits, free = free, may = back);
-            .Error(reason) = result else { .Ok(value) { (tried = .Answered(reply = .Read(result = .Ok(value), fresh = fresh, access = got, still = kept))) } };
-            .WouldBlock = reason else { _ { (tried = .Answered(reply = .Read(result = .Error(reason), fresh = fresh, access = got, still = kept))) } };
-            mut op.deref = .Read(file, buffer, size, waits = waits, free = free, n = n, access = got, whole = sized, full = kept);
-            (tried = .Waiting(laid = .Read(file = file, waits = waits, free = free, n = n, buffer = buffer, size = size, whole = sized, full = filled, access = got, still = kept)))
+    match kind {
+        .Read {
+            match box.op.ref {
+                .Read(waits = waits, free = free, n = n, whole = sized, full = filled) {
+                    file = box.op.file;
+                    buffer = box.op.buffer;
+                    size = box.op.size;
+                    memory.forget(at = box.op.file.ref);
+                    memory.forget(at = box.op.buffer.ref);
+                    memory.forget(at = box.op.size.ref);
+                    .Go = halted else {
+                        .Halt {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .ReadStopped(why = .Cancelled, still = filled), kind = .Read, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    (may = clear) = driver.unblocked(waits = waits, free = free);
+                    (result, may = back, fresh = fresh, access = got, still = kept) =
+                        system.read_bytes(file, buffer, size, waits = waits, may = clear, whole = sized, full = filled);
+                    driver.reblocked(waits = waits, free = free, may = back);
+                    .Error(reason) = result else {
+                        .Ok(value) {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Read(result = .Ok(value), fresh = fresh, access = got, still = kept), kind = .Read, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    .WouldBlock = reason else {
+                        _ {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Read(result = .Error(reason), fresh = fresh, access = got, still = kept), kind = .Read, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    // The read is written back whole, with its buffer at what
+                    // the call left in it.
+                    again: driver.ReadOp = .Read(file, buffer, size, waits = waits, free = free, n = n, access = got, whole = sized, full = kept);
+                    mut box.op = again;
+                    (access = lies) = mended(at = box, T = driver.ReadMail, content = .Init(.Asked(op = again, bound)));
+                    (tried = .Waiting(now = again, laid = .Read(file = file, waits = waits, free = free, n = n, buffer = buffer, size = size, whole = sized, full = filled, access = got, still = kept), access = lies))
+                }
+            }
         }
-        .Write(waits = waits, free = free, within = under, full = filled) {
-            file = op.file;
-            buffer = op.buffer;
-            count = op.count;
-            .Go = halted else {
-                .Halt {
-                    memory.forget(at = op.file.ref);
-                    memory.forget(at = op.buffer.ref);
-                    memory.forget(at = op.count.ref);
-                    (tried = .Answered(reply = .Write(result = .Error(reason = .Cancelled))))
+        .Write {
+            match box.op.ref {
+                .Write(waits = waits, free = free, within = under, full = filled) {
+                    file = box.op.file;
+                    buffer = box.op.buffer;
+                    count = box.op.count;
+                    .Go = halted else {
+                        .Halt {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.buffer.ref);
+                            memory.forget(at = box.op.count.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Write(result = .Error(reason = .Cancelled)), kind = .Write, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    (may = clear) = driver.unblocked(waits = waits, free = free);
+                    (result = wrote, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear, within = under, full = filled);
+                    driver.reblocked(waits = waits, free = free, may = back);
+                    .Error(reason) = wrote else {
+                        .Ok(value) {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.buffer.ref);
+                            memory.forget(at = box.op.count.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Write(result = .Ok(value)), kind = .Write, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    .WouldBlock = reason else {
+                        _ {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.buffer.ref);
+                            memory.forget(at = box.op.count.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Write(result = .Error(reason = .Failed(error = reason))), kind = .Write, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.WriteOp, content = .Init(asked));
+                    (access = lies) = mended(at = box, T = driver.WriteMail, content = .Init(.Asked(op = asked, bound)));
+                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
                 }
-            };
-            (may = clear) = driver.unblocked(waits = waits, free = free);
-            (result = wrote, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear, within = under, full = filled);
-            driver.reblocked(waits = waits, free = free, may = back);
-            .Error(reason) = wrote else {
-                .Ok(value) {
-                    memory.forget(at = op.file.ref);
-                    memory.forget(at = op.buffer.ref);
-                    memory.forget(at = op.count.ref);
-                    (tried = .Answered(reply = .Write(result = .Ok(value))))
-                }
-            };
-            .WouldBlock = reason else {
-                _ {
-                    memory.forget(at = op.file.ref);
-                    memory.forget(at = op.buffer.ref);
-                    memory.forget(at = op.count.ref);
-                    (tried = .Answered(reply = .Write(result = .Error(reason = .Failed(error = reason)))))
-                }
-            };
-            (tried = .Waiting(laid = .Asked(op = _)))
+            }
         }
         .Accept {
-            file = op.file;
-            .Go = halted else {
-                .Halt {
-                    memory.forget(at = op.file.ref);
-                    (tried = .Answered(reply = .Accept(result = .Error(reason = .Cancelled))))
+            match box.op.ref {
+                .Accept {
+                    file = box.op.file;
+                    .Go = halted else {
+                        .Halt {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Accept(result = .Error(reason = .Cancelled)), kind = .Accept, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    (result = took) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
+                    .Error(reason) = took else {
+                        .Ok(value) {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Accept(result = .Ok(value)), kind = .Accept, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    .WouldBlock = reason else {
+                        _ {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Accept(result = .Error(reason = .Failed(error = reason))), kind = .Accept, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.AcceptOp, content = .Init(asked));
+                    (access = lies) = mended(at = box, T = driver.AcceptMail, content = .Init(.Asked(op = asked, bound)));
+                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
                 }
-            };
-            (result = took) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
-            .Error(reason) = took else {
-                .Ok(value) {
-                    memory.forget(at = op.file.ref);
-                    (tried = .Answered(reply = .Accept(result = .Ok(value))))
-                }
-            };
-            .WouldBlock = reason else {
-                _ {
-                    memory.forget(at = op.file.ref);
-                    (tried = .Answered(reply = .Accept(result = .Error(reason = .Failed(error = reason)))))
-                }
-            };
-            (tried = .Waiting(laid = .Asked(op = _)))
+            }
         }
         .Connect {
-            file = op.file;
-            to = op.to;
-            .Go = halted else {
-                .Halt {
-                    memory.forget(at = op.file.ref);
-                    memory.forget(at = op.to.ref);
-                    (tried = .Answered(reply = .Connect(result = .Error(reason = .Cancelled))))
+            match box.op.ref {
+                .Connect {
+                    file = box.op.file;
+                    to = box.op.to;
+                    .Go = halted else {
+                        .Halt {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.to.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Connect(result = .Error(reason = .Cancelled)), kind = .Connect, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    (result = begun) = system.begin_connect(file, to);
+                    .Ok(value = how) = begun else {
+                        .Error(reason) {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.to.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Connect(result = .Error(reason = .Failed(error = reason))), kind = .Connect, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    .InProgress = how else {
+                        .Connected {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.to.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Connect(result = .Ok(value = .Unit)), kind = .Connect, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.ConnectOp, content = .Init(asked));
+                    (access = lies) = mended(at = box, T = driver.ConnectMail, content = .Init(.Asked(op = asked, bound)));
+                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
                 }
-            };
-            (result = begun) = system.begin_connect(file, to);
-            .Ok(value = how) = begun else {
-                .Error(reason) {
-                    memory.forget(at = op.file.ref);
-                    memory.forget(at = op.to.ref);
-                    (tried = .Answered(reply = .Connect(result = .Error(reason = .Failed(error = reason)))))
-                }
-            };
-            .InProgress = how else {
-                .Connected {
-                    memory.forget(at = op.file.ref);
-                    memory.forget(at = op.to.ref);
-                    (tried = .Answered(reply = .Connect(result = .Ok(value = .Unit))))
-                }
-            };
-            (tried = .Waiting(laid = .Asked(op = _)))
+            }
         }
         .Ready {
-            .Go = halted else {
-                .Halt {
-                    memory.forget(at = op.file.ref);
-                    memory.forget(at = op.interest.ref);
-                    (tried = .Answered(reply = .Ready(result = .Error(reason = .Cancelled))))
+            match box.op.ref {
+                .Ready {
+                    .Go = halted else {
+                        .Halt {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.interest.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Ready(result = .Error(reason = .Cancelled)), kind = .Ready, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.ReadyOp, content = .Init(asked));
+                    (access = lies) = mended(at = box, T = driver.ReadyMail, content = .Init(.Asked(op = asked, bound)));
+                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
                 }
-            };
-            (tried = .Waiting(laid = .Asked(op = _)))
+            }
         }
         // A wait on a bell takes a ring that is there, and otherwise waits:
         // the loop looks at its bell at each pass, and wakes it where it
         // rang (lang.md 4.11).
         .Notify {
-            ev = op.ev;
-            .Go = halted else {
-                .Halt {
-                    memory.forget(at = op.ev.ref);
-                    (tried = .Answered(reply = .Notify(result = .Error(reason = .Cancelled))))
+            match box.op.ref {
+                .Notify {
+                    ev = box.op.ev;
+                    .Go = halted else {
+                        .Halt {
+                            memory.forget(at = box.op.ev.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Notify(result = .Error(reason = .Cancelled)), kind = .Notify, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    (rung = took) = driver.take_ring(ev);
+                    match took {
+                        .Yes(proof = rang) {
+                            memory.forget(at = box.op.ev.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Notify(result = .Ok(value = rang)), kind = .Notify, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                        .No {
+                            (access = op_back) = mended(at = box.op.ref, T = driver.NotifyOp, content = .Init(asked));
+                            (access = lies) = mended(at = box, T = driver.NotifyMail, content = .Init(.Asked(op = asked, bound)));
+                            (tried = .Waiting(now = asked, laid = .Refl, access = lies))
+                        }
+                    }
                 }
-            };
-            (rung = took) = driver.take_ring(ev);
-            match took {
-                .Yes(proof = rang) {
-                    memory.forget(at = op.ev.ref);
-                    (tried = .Answered(reply = .Notify(result = .Ok(value = rang))))
-                }
-                .No { (tried = .Waiting(laid = .Asked(op = _))) }
             }
         }
         .Sleep {
-            .Go = halted else {
-                .Halt {
-                    (empty) = emptied(op, bare = Unit.Unit);
-                    (tried = .Answered(reply = .Sleep(result = .Error(reason = .Cancelled))))
+            match box.op.ref {
+                .Sleep {
+                    .Go = halted else {
+                        .Halt {
+                            memory.forget(at = box.op.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Sleep(result = .Error(reason = .Cancelled)), kind = .Sleep, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.SleepOp, content = .Init(asked));
+                    (access = lies) = mended(at = box, T = driver.SleepMail, content = .Init(.Asked(op = asked, bound)));
+                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
                 }
-            };
-            (tried = .Waiting(laid = .Asked(op = _)))
+            }
         }
         // A yield is answered before it gets here (`begin`, `settle`); one
         // that did would wait for the next pass of the loop.
         .Yield {
-            .Go = halted else {
-                .Halt {
-                    (empty) = emptied(op, bare = Unit.Unit);
-                    (tried = .Answered(reply = .Yield(result = .Error(reason = .Cancelled))))
-                }
-            };
-            (tried = .Waiting(laid = .Asked(op = _)))
-        }
-        .Spawn { (tried = .Waiting(laid = .Asked(op = _))) }
-        .Join(Done = Done, head = head, here = here) {
-            place = op.place;
-            key = op.key;
-            (result = found, held = back) = join_once(place, expected = 0, mine, other = 0, here = here, was_open = driver.zero_open(.Refl));
-            match found {
-                .Some(value = joined) {
-                    match joined {
-                        .Ok(value = met) {
-                            memory.forget(at = op.place.ref);
-                            memory.forget(at = op.key.ref);
-                            (tried = .Answered(reply = .Join(key, result = .Ok(value = met), held = back)))
+            match box.op.ref {
+                .Yield {
+                    .Go = halted else {
+                        .Halt {
+                            memory.forget(at = box.op.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Yield(result = .Error(reason = .Cancelled)), kind = .Yield, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                         }
-                        .Error(reason = why) {
-                            // A join that no stop and no deadline reach waits
-                            // on: it gives up for nothing.
-                            match gave_up(shielded = bound.shielded, until = bound.until, why) {
-                                .Ok(value = reason) {
-                                    memory.forget(at = op.place.ref);
-                                    memory.forget(at = op.key.ref);
-                                    (tried = .Answered(reply = .Join(key, result = .Error(reason), held = back)))
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.YieldOp, content = .Init(asked));
+                    (access = lies) = mended(at = box, T = driver.YieldMail, content = .Init(.Asked(op = asked, bound)));
+                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
+                }
+            }
+        }
+        .Spawn { (tried = .Waiting(now = asked, laid = .Refl)) }
+        .Join {
+            match box.op.ref {
+                .Join(Done = Done, head = head, here = here) {
+                    place = box.op.place;
+                    key = box.op.key;
+                    (result = found, held = back) = join_once(place, expected = 0, mine, other = 0, here = here, was_open = driver.zero_open(.Refl));
+                    match found {
+                        .Some(value = joined) {
+                            match joined {
+                                .Ok(value = met) {
+                                    memory.forget(at = box.op.place.ref);
+                                    memory.forget(at = box.op.key.ref);
+                                    memory.forget(at = box.bound.ref);
+                                    (tried = replied(box, reply = .Join(key, result = .Ok(value = met), held = back), kind = .Join, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                                 }
-                                .Error { (tried = .Waiting(laid = .Asked(op = _))) }
+                                .Error(reason = why) {
+                                    // A join that no stop and no deadline
+                                    // reach waits on: it gives up for nothing.
+                                    match gave_up(shielded = bound.shielded, until = bound.until, why) {
+                                        .Ok(value = reason) {
+                                            memory.forget(at = box.op.place.ref);
+                                            memory.forget(at = box.op.key.ref);
+                                            memory.forget(at = box.bound.ref);
+                                            (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                                        }
+                                        .Error {
+                                            (access = op_back) = mended(at = box.op.ref, T = driver.JoinOp, content = .Init(asked));
+                                            (access = lies) = mended(at = box, T = driver.JoinMail, content = .Init(.Asked(op = asked, bound)));
+                                            (tried = .Waiting(now = asked, laid = .Refl, access = lies))
+                                        }
+                                    }
+                                }
                             }
+                        }
+                        .None {
+                            (access = op_back) = mended(at = box.op.ref, T = driver.JoinOp, content = .Init(asked));
+                            (access = lies) = mended(at = box, T = driver.JoinMail, content = .Init(.Asked(op = asked, bound)));
+                            (tried = .Waiting(now = asked, laid = .Refl, access = lies))
                         }
                     }
                 }
-                .None { (tried = .Waiting(laid = .Asked(op = _))) }
             }
         }
-        .Cancel { (tried = .Waiting(laid = .Asked(op = _))) }
+        .Cancel { (tried = .Waiting(now = asked, laid = .Refl)) }
         // A group's join waits until a task of the loop ends: the program
         // looks at the group again then (lang.md 4.11).
         .JoinNext {
-            .Go = halted else {
-                .Halt {
-                    memory.forget(at = op.group.ref);
-                    (tried = .Answered(reply = .JoinNext(result = .Error(reason = .Cancelled))))
+            match box.op.ref {
+                .JoinNext {
+                    .Go = halted else {
+                        .Halt {
+                            memory.forget(at = box.op.group.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .JoinNext(result = .Error(reason = .Cancelled)), kind = .JoinNext, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
+                        }
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.JoinNextOp, content = .Init(asked));
+                    (access = lies) = mended(at = box, T = driver.JoinNextMail, content = .Init(.Asked(op = asked, bound)));
+                    (tried = .Waiting(now = asked, laid = .Refl, access = lies))
                 }
-            };
-            (tried = .Waiting(laid = .Asked(op = _)))
+            }
         }
-        .CancelAll { (tried = .Waiting(laid = .Asked(op = _))) }
+        .CancelAll { (tried = .Waiting(now = asked, laid = .Refl)) }
         // The loop answers it, which holds the seats.
-        .Room { (tried = .Waiting(laid = .Asked(op = _))) }
+        .Room { (tried = .Waiting(now = asked, laid = .Refl)) }
     }
 };
 
@@ -475,154 +633,241 @@ try_now = function (
 retry = function (
     thread: ThreadId,
     root: Mask(thread, .Top),
-    op: Ref(Op),
-    asked: 0 Op,
-    now: 0 Op,
+    kind: OpKind,
+    box: Ref(MailOf(kind)),
+    asked: 0 OpOf(kind),
+    now: 0 OpOf(kind),
     bound: driver.Bound,
-    laid: Laid(asked, now),
-    access: Access(op, .Init(now)),
+    laid: LaidOf(kind, asked, now),
+    access: Access(box, AskedOf(kind, now, bound)),
     bits: u32,
     clock: Instant,
     mine: u64,
     low: Lt(1, nat(mine)),
     done: List(Event),
     host: Host(done),
-) -> (root: Mask(thread, .Top), host: Host(append(_, done)), tried: Tried(op, asked, bound)) {
-    match op {
-        .Read(waits = waits, free = free, n = n, whole = sized, full = filled) {
-            (was, first = first, given = given, lent = earlier, filled = first_full) = driver.laid_read(asked = asked, laid = laid);
-            .Refl = was;
-            file = op.file;
-            buffer = op.buffer;
-            size = op.size;
-            memory.forget(at = op.file.ref);
-            memory.forget(at = op.buffer.ref);
-            memory.forget(at = op.size.ref);
-            (may = clear) = driver.unblocked(waits = waits, free = free);
-            (result, may = back, fresh = fresh, access = got, still = kept) =
-                system.read_bytes(file, buffer, size, waits = waits, may = clear, whole = sized, full = filled);
-            driver.reblocked(waits = waits, free = free, may = back);
-            .Error(reason) = result else { .Ok(value) { (tried = .Answered(reply = .Read(result = .Ok(value), fresh = fresh, access = got, still = kept))) } };
-            .WouldBlock = reason else { _ { (tried = .Answered(reply = .Read(result = .Error(reason), fresh = fresh, access = got, still = kept))) } };
-            mut op.deref = .Read(file, buffer, size, waits = waits, free = free, n = n, access = got, whole = sized, full = kept);
-            (tried = .Waiting(laid = .Read(file = file, waits = waits, given = given, free = free, n = n, buffer = buffer, before = first, lent = earlier, size = size, whole = sized, full = first_full, access = got, still = kept)))
+) -> (root: Mask(thread, .Top), host: Host(append(_, done)), tried: Tried(kind, box, asked, bound)) {
+    match kind {
+        .Read {
+            match box.op.ref {
+                .Read(waits = waits, free = free, n = n, whole = sized, full = filled) {
+                    (was, first = first, given = given, lent = earlier, filled = first_full) = driver.laid_read(asked = asked, laid = laid);
+                    file = box.op.file;
+                    buffer = box.op.buffer;
+                    size = box.op.size;
+                    memory.forget(at = box.op.file.ref);
+                    memory.forget(at = box.op.buffer.ref);
+                    memory.forget(at = box.op.size.ref);
+                    (may = clear) = driver.unblocked(waits = waits, free = free);
+                    (result, may = back, fresh = fresh, access = got, still = kept) =
+                        system.read_bytes(file, buffer, size, waits = waits, may = clear, whole = sized, full = filled);
+                    driver.reblocked(waits = waits, free = free, may = back);
+                    .Error(reason) = result else {
+                        .Ok(value) {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Read(result = .Ok(value), fresh = fresh, access = got, still = kept), kind = .Read, asked = asked, bound = bound, laid = was).tried)
+                        }
+                    };
+                    .WouldBlock = reason else {
+                        _ {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Read(result = .Error(reason), fresh = fresh, access = got, still = kept), kind = .Read, asked = asked, bound = bound, laid = was).tried)
+                        }
+                    };
+                    again: driver.ReadOp = .Read(file, buffer, size, waits = waits, free = free, n = n, access = got, whole = sized, full = kept);
+                    mut box.op = again;
+                    (access = lies) = mended(at = box, T = driver.ReadMail, content = .Init(.Asked(op = again, bound)));
+                    (tried = .Waiting(now = again, laid = .Read(file = file, waits = waits, given = given, free = free, n = n, buffer = buffer, before = first, lent = earlier, size = size, whole = sized, full = first_full, access = got, still = kept), access = lies))
+                }
+            }
         }
-        .Write(waits = waits, free = free, within = under, full = filled) {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            file = op.file;
-            buffer = op.buffer;
-            count = op.count;
-            (may = clear) = driver.unblocked(waits = waits, free = free);
-            (result = wrote, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear, within = under, full = filled);
-            driver.reblocked(waits = waits, free = free, may = back);
-            .Error(reason) = wrote else {
-                .Ok(value) {
-                    memory.forget(at = op.file.ref);
-                    memory.forget(at = op.buffer.ref);
-                    memory.forget(at = op.count.ref);
-                    (tried = .Answered(reply = .Write(result = .Ok(value))))
+        .Write {
+            match box.op.ref {
+                .Write(waits = waits, free = free, within = under, full = filled) {
+                    file = box.op.file;
+                    buffer = box.op.buffer;
+                    count = box.op.count;
+                    (may = clear) = driver.unblocked(waits = waits, free = free);
+                    (result = wrote, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear, within = under, full = filled);
+                    driver.reblocked(waits = waits, free = free, may = back);
+                    .Error(reason) = wrote else {
+                        .Ok(value) {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.buffer.ref);
+                            memory.forget(at = box.op.count.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Write(result = .Ok(value)), kind = .Write, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                    };
+                    .WouldBlock = reason else {
+                        _ {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.buffer.ref);
+                            memory.forget(at = box.op.count.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Write(result = .Error(reason = .Failed(error = reason))), kind = .Write, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.WriteOp, content = .Init(now));
+                    (access = lies) = mended(at = box, T = driver.WriteMail, content = .Init(.Asked(op = now, bound)));
+                    (tried = .Waiting(now = now, laid = laid, access = lies))
                 }
-            };
-            .WouldBlock = reason else {
-                _ {
-                    memory.forget(at = op.file.ref);
-                    memory.forget(at = op.buffer.ref);
-                    memory.forget(at = op.count.ref);
-                    (tried = .Answered(reply = .Write(result = .Error(reason = .Failed(error = reason)))))
-                }
-            };
-            (tried = .Waiting(laid = laid))
+            }
         }
         .Accept {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            file = op.file;
-            (result = took) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
-            .Error(reason) = took else {
-                .Ok(value) {
-                    memory.forget(at = op.file.ref);
-                    (tried = .Answered(reply = .Accept(result = .Ok(value))))
+            match box.op.ref {
+                .Accept {
+                    file = box.op.file;
+                    (result = took) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
+                    .Error(reason) = took else {
+                        .Ok(value) {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Accept(result = .Ok(value)), kind = .Accept, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                    };
+                    .WouldBlock = reason else {
+                        _ {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Accept(result = .Error(reason = .Failed(error = reason))), kind = .Accept, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.AcceptOp, content = .Init(now));
+                    (access = lies) = mended(at = box, T = driver.AcceptMail, content = .Init(.Asked(op = now, bound)));
+                    (tried = .Waiting(now = now, laid = laid, access = lies))
                 }
-            };
-            .WouldBlock = reason else {
-                _ {
-                    memory.forget(at = op.file.ref);
-                    (tried = .Answered(reply = .Accept(result = .Error(reason = .Failed(error = reason)))))
-                }
-            };
-            (tried = .Waiting(laid = laid))
+            }
         }
         .Connect {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            .No = bits & poller.writable == 0 else { .Yes { (tried = .Waiting(laid = laid)) } };
-            file = op.file;
-            memory.forget(at = op.file.ref);
-            memory.forget(at = op.to.ref);
-            (result = made) = system.pending_error(file, waits = .NonBlocking);
-            match made {
-                .Ok { (tried = .Answered(reply = .Connect(result = .Ok(value = .Unit)))) }
-                .Error(reason) { (tried = .Answered(reply = .Connect(result = .Error(reason = .Failed(error = reason))))) }
+            match box.op.ref {
+                .Connect {
+                    .No = bits & poller.writable == 0 else {
+                        .Yes {
+                            (access = op_back) = mended(at = box.op.ref, T = driver.ConnectOp, content = .Init(now));
+                            (access = lies) = mended(at = box, T = driver.ConnectMail, content = .Init(.Asked(op = now, bound)));
+                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                        }
+                    };
+                    file = box.op.file;
+                    memory.forget(at = box.op.file.ref);
+                    memory.forget(at = box.op.to.ref);
+                    (result = made) = system.pending_error(file, waits = .NonBlocking);
+                    match made {
+                        .Ok {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Connect(result = .Ok(value = .Unit)), kind = .Connect, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                        .Error(reason) {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Connect(result = .Error(reason = .Failed(error = reason))), kind = .Connect, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                    }
+                }
             }
         }
         .Ready {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            match bits & mask_of(interest = op.interest) == 0 {
-                .Yes { (tried = .Waiting(laid = laid)) }
-                .No {
-                    memory.forget(at = op.file.ref);
-                    memory.forget(at = op.interest.ref);
-                    (tried = .Answered(reply = .Ready(result = .Ok(value = .Unit))))
+            match box.op.ref {
+                .Ready {
+                    wanted = mask_of(interest = box.op.interest);
+                    match bits & wanted == 0 {
+                        .Yes {
+                            (access = op_back) = mended(at = box.op.ref, T = driver.ReadyOp, content = .Init(now));
+                            (access = lies) = mended(at = box, T = driver.ReadyMail, content = .Init(.Asked(op = now, bound)));
+                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                        }
+                        .No {
+                            memory.forget(at = box.op.file.ref);
+                            memory.forget(at = box.op.interest.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Ready(result = .Ok(value = .Unit)), kind = .Ready, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                    }
                 }
             }
         }
         .Sleep {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            match clock < bound.until {
-                .Yes { (tried = .Waiting(laid = laid)) }
-                .No {
-                    (empty) = emptied(op, bare = Unit.Unit);
-                    (tried = .Answered(reply = .Sleep(result = .Ok(value = .Unit))))
+            match box.op.ref {
+                .Sleep {
+                    match clock < bound.until {
+                        .Yes {
+                            (access = op_back) = mended(at = box.op.ref, T = driver.SleepOp, content = .Init(now));
+                            (access = lies) = mended(at = box, T = driver.SleepMail, content = .Init(.Asked(op = now, bound)));
+                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                        }
+                        .No {
+                            memory.forget(at = box.op.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Sleep(result = .Ok(value = .Unit)), kind = .Sleep, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                    }
                 }
             }
         }
         .Yield {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            (empty) = emptied(op, bare = Unit.Unit);
-            (tried = .Answered(reply = .Yield(result = .Ok(value = .Unit))))
-        }
-        .Notify {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            ev = op.ev;
-            (rung = took) = driver.take_ring(ev);
-            match took {
-                .Yes(proof = rang) {
-                    memory.forget(at = op.ev.ref);
-                    (tried = .Answered(reply = .Notify(result = .Ok(value = rang))))
+            match box.op.ref {
+                .Yield {
+                    memory.forget(at = box.op.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tried = replied(box, reply = .Yield(result = .Ok(value = .Unit)), kind = .Yield, asked = asked, now = now, bound = bound, laid = laid).tried)
                 }
-                .No { (tried = .Waiting(laid = laid)) }
             }
         }
-        .Join(Done = Done, head = head, here = here) {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            place = op.place;
-            key = op.key;
-            (result = found, held = back) = join_once(place, expected = mine, mine, other = 0, here = here, was_open = two_up(mine, low));
-            match found {
-                .None { (tried = .Waiting(laid = laid)) }
-                .Some(value = joined) {
-                    match joined {
-                        .Ok(value = met) {
-                            memory.forget(at = op.place.ref);
-                            memory.forget(at = op.key.ref);
-                            (tried = .Answered(reply = .Join(key, result = .Ok(value = met), held = back)))
+        .Notify {
+            match box.op.ref {
+                .Notify {
+                    ev = box.op.ev;
+                    (rung = took) = driver.take_ring(ev);
+                    match took {
+                        .Yes(proof = rang) {
+                            memory.forget(at = box.op.ev.ref);
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Notify(result = .Ok(value = rang)), kind = .Notify, asked = asked, now = now, bound = bound, laid = laid).tried)
                         }
-                        .Error(reason = why) {
-                            match gave_up(shielded = bound.shielded, until = bound.until, why) {
-                                .Ok(value = reason) {
-                                    memory.forget(at = op.place.ref);
-                                    memory.forget(at = op.key.ref);
-                                    (tried = .Answered(reply = .Join(key, result = .Error(reason), held = back)))
+                        .No {
+                            (access = op_back) = mended(at = box.op.ref, T = driver.NotifyOp, content = .Init(now));
+                            (access = lies) = mended(at = box, T = driver.NotifyMail, content = .Init(.Asked(op = now, bound)));
+                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                        }
+                    }
+                }
+            }
+        }
+        .Join {
+            match box.op.ref {
+                .Join(Done = Done, head = head, here = here) {
+                    place = box.op.place;
+                    key = box.op.key;
+                    (result = found, held = back) = join_once(place, expected = mine, mine, other = 0, here = here, was_open = two_up(mine, low));
+                    match found {
+                        .None {
+                            (access = op_back) = mended(at = box.op.ref, T = driver.JoinOp, content = .Init(now));
+                            (access = lies) = mended(at = box, T = driver.JoinMail, content = .Init(.Asked(op = now, bound)));
+                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                        }
+                        .Some(value = joined) {
+                            match joined {
+                                .Ok(value = met) {
+                                    memory.forget(at = box.op.place.ref);
+                                    memory.forget(at = box.op.key.ref);
+                                    memory.forget(at = box.bound.ref);
+                                    (tried = replied(box, reply = .Join(key, result = .Ok(value = met), held = back), kind = .Join, asked = asked, now = now, bound = bound, laid = laid).tried)
                                 }
-                                .Error { (tried = .Waiting(laid = laid)) }
+                                .Error(reason = why) {
+                                    match gave_up(shielded = bound.shielded, until = bound.until, why) {
+                                        .Ok(value = reason) {
+                                            memory.forget(at = box.op.place.ref);
+                                            memory.forget(at = box.op.key.ref);
+                                            memory.forget(at = box.bound.ref);
+                                            (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, now = now, bound = bound, laid = laid).tried)
+                                        }
+                                        .Error {
+                                            (access = op_back) = mended(at = box.op.ref, T = driver.JoinOp, content = .Init(now));
+                                            (access = lies) = mended(at = box, T = driver.JoinMail, content = .Init(.Asked(op = now, bound)));
+                                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -632,11 +877,18 @@ retry = function (
         // A task is visited where a task ended, or where its deadline came;
         // either way the program looks at its group again.
         .JoinNext {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            memory.forget(at = op.group.ref);
-            (tried = .Answered(reply = .JoinNext(result = .Ok(value = .Unit))))
+            match box.op.ref {
+                .JoinNext {
+                    memory.forget(at = box.op.group.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tried = replied(box, reply = .JoinNext(result = .Ok(value = .Unit)), kind = .JoinNext, asked = asked, now = now, bound = bound, laid = laid).tried)
+                }
+            }
         }
-        _ { (tried = .Waiting(laid = laid)) }
+        .Spawn { (tried = .Waiting(now = now, laid = laid)) }
+        .Cancel { (tried = .Waiting(now = now, laid = laid)) }
+        .CancelAll { (tried = .Waiting(now = now, laid = laid)) }
+        .Room { (tried = .Waiting(now = now, laid = laid)) }
     }
 };
 
@@ -650,96 +902,162 @@ retry = function (
 give_up = function (
     thread: ThreadId,
     root: Mask(thread, .Top),
-    op: Ref(Op),
-    asked: 0 Op,
-    now: 0 Op,
+    kind: OpKind,
+    box: Ref(MailOf(kind)),
+    asked: 0 OpOf(kind),
+    now: 0 OpOf(kind),
     bound: driver.Bound,
-    laid: Laid(asked, now),
-    access: Access(op, .Init(now)),
+    laid: LaidOf(kind, asked, now),
+    access: Access(box, AskedOf(kind, now, bound)),
     why: Stopped,
     mine: u64,
     low: Lt(1, nat(mine)),
-) -> (root: Mask(thread, .Top), tried: Tried(op, asked, bound)) {
-    match op {
-        .Read(full = filled) {
-            (was) = driver.laid_read(asked = asked, laid = laid);
-            .Refl = was;
-            memory.forget(at = op.file.ref);
-            memory.forget(at = op.buffer.ref);
-            memory.forget(at = op.size.ref);
-            (tried = .Answered(reply = .ReadStopped(why, still = filled)))
+) -> (root: Mask(thread, .Top), tried: Tried(kind, box, asked, bound)) {
+    match kind {
+        .Read {
+            match box.op.ref {
+                .Read(full = filled) {
+                    (was) = driver.laid_read(asked = asked, laid = laid);
+                    memory.forget(at = box.op.file.ref);
+                    memory.forget(at = box.op.buffer.ref);
+                    memory.forget(at = box.op.size.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tried = replied(box, reply = .ReadStopped(why, still = filled), kind = .Read, asked = asked, bound = bound, laid = was).tried)
+                }
+            }
         }
         .Write {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            memory.forget(at = op.file.ref);
-            memory.forget(at = op.buffer.ref);
-            memory.forget(at = op.count.ref);
-            (tried = .Answered(reply = .Write(result = .Error(reason = why))))
+            match box.op.ref {
+                .Write {
+                    memory.forget(at = box.op.file.ref);
+                    memory.forget(at = box.op.buffer.ref);
+                    memory.forget(at = box.op.count.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tried = replied(box, reply = .Write(result = .Error(reason = why)), kind = .Write, asked = asked, now = now, bound = bound, laid = laid).tried)
+                }
+            }
         }
         .Accept {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            memory.forget(at = op.file.ref);
-            (tried = .Answered(reply = .Accept(result = .Error(reason = why))))
+            match box.op.ref {
+                .Accept {
+                    memory.forget(at = box.op.file.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tried = replied(box, reply = .Accept(result = .Error(reason = why)), kind = .Accept, asked = asked, now = now, bound = bound, laid = laid).tried)
+                }
+            }
         }
         .Connect {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            memory.forget(at = op.file.ref);
-            memory.forget(at = op.to.ref);
-            (tried = .Answered(reply = .Connect(result = .Error(reason = why))))
+            match box.op.ref {
+                .Connect {
+                    memory.forget(at = box.op.file.ref);
+                    memory.forget(at = box.op.to.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tried = replied(box, reply = .Connect(result = .Error(reason = why)), kind = .Connect, asked = asked, now = now, bound = bound, laid = laid).tried)
+                }
+            }
         }
         .Ready {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            memory.forget(at = op.file.ref);
-            memory.forget(at = op.interest.ref);
-            (tried = .Answered(reply = .Ready(result = .Error(reason = why))))
+            match box.op.ref {
+                .Ready {
+                    memory.forget(at = box.op.file.ref);
+                    memory.forget(at = box.op.interest.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tried = replied(box, reply = .Ready(result = .Error(reason = why)), kind = .Ready, asked = asked, now = now, bound = bound, laid = laid).tried)
+                }
+            }
         }
         .Sleep {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            (empty) = emptied(op, bare = Unit.Unit);
-            match why {
-                .TimedOut { (tried = .Answered(reply = .Sleep(result = .Ok(value = .Unit)))) }
-                _ { (tried = .Answered(reply = .Sleep(result = .Error(reason = why)))) }
+            match box.op.ref {
+                .Sleep {
+                    memory.forget(at = box.op.ref);
+                    match why {
+                        .TimedOut {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Sleep(result = .Ok(value = .Unit)), kind = .Sleep, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                        _ {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Sleep(result = .Error(reason = why)), kind = .Sleep, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                    }
+                }
             }
         }
         .Yield {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            (empty) = emptied(op, bare = Unit.Unit);
-            match why {
-                .TimedOut { (tried = .Answered(reply = .Yield(result = .Ok(value = .Unit)))) }
-                _ { (tried = .Answered(reply = .Yield(result = .Error(reason = why)))) }
+            match box.op.ref {
+                .Yield {
+                    memory.forget(at = box.op.ref);
+                    match why {
+                        .TimedOut {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Yield(result = .Ok(value = .Unit)), kind = .Yield, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                        _ {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Yield(result = .Error(reason = why)), kind = .Yield, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
+                    }
+                }
             }
         }
         .Notify {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            memory.forget(at = op.ev.ref);
-            (tried = .Answered(reply = .Notify(result = .Error(reason = why))))
+            match box.op.ref {
+                .Notify {
+                    memory.forget(at = box.op.ev.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tried = replied(box, reply = .Notify(result = .Error(reason = why)), kind = .Notify, asked = asked, now = now, bound = bound, laid = laid).tried)
+                }
+            }
         }
-        .Join(Done = Done, head = head, here = here) {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            .Ok(value = reason) = gave_up(shielded = bound.shielded, until = bound.until, why) else {
-                .Error { (tried = .Waiting(laid = laid)) }
-            };
-            place = op.place;
-            key = op.key;
-            memory.forget(at = op.place.ref);
-            memory.forget(at = op.key.ref);
-            (result = found, held = back) = join_once(place, expected = mine, mine = 0, other = mine, here = here, was_open = two_up(mine, low));
-            match found {
-                .Some(value = joined) {
-                    match joined {
-                        .Ok(value = met) { (tried = .Answered(reply = .Join(key, result = .Ok(value = met), held = back))) }
-                        .Error { (tried = .Answered(reply = .Join(key, result = .Error(reason), held = back))) }
+        .Join {
+            match box.op.ref {
+                .Join(Done = Done, head = head, here = here) {
+                    .Ok(value = reason) = gave_up(shielded = bound.shielded, until = bound.until, why) else {
+                        .Error {
+                            (access = op_back) = mended(at = box.op.ref, T = driver.JoinOp, content = .Init(now));
+                            (access = lies) = mended(at = box, T = driver.JoinMail, content = .Init(.Asked(op = now, bound)));
+                            (tried = .Waiting(now = now, laid = laid, access = lies))
+                        }
+                    };
+                    place = box.op.place;
+                    key = box.op.key;
+                    memory.forget(at = box.op.place.ref);
+                    memory.forget(at = box.op.key.ref);
+                    (result = found, held = back) = join_once(place, expected = mine, mine = 0, other = mine, here = here, was_open = two_up(mine, low));
+                    match found {
+                        .Some(value = joined) {
+                            match joined {
+                                .Ok(value = met) {
+                                    memory.forget(at = box.bound.ref);
+                                    (tried = replied(box, reply = .Join(key, result = .Ok(value = met), held = back), kind = .Join, asked = asked, now = now, bound = bound, laid = laid).tried)
+                                }
+                                .Error {
+                                    memory.forget(at = box.bound.ref);
+                                    (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, now = now, bound = bound, laid = laid).tried)
+                                }
+                            }
+                        }
+                        .None {
+                            memory.forget(at = box.bound.ref);
+                            (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, now = now, bound = bound, laid = laid).tried)
+                        }
                     }
                 }
-                .None { (tried = .Answered(reply = .Join(key, result = .Error(reason), held = back))) }
             }
         }
         .JoinNext {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            memory.forget(at = op.group.ref);
-            (tried = .Answered(reply = .JoinNext(result = .Error(reason = why))))
+            match box.op.ref {
+                .JoinNext {
+                    memory.forget(at = box.op.group.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tried = replied(box, reply = .JoinNext(result = .Error(reason = why)), kind = .JoinNext, asked = asked, now = now, bound = bound, laid = laid).tried)
+                }
+            }
         }
-        _ { (tried = .Waiting(laid = laid)) }
+        .Spawn { (tried = .Waiting(now = now, laid = laid)) }
+        .Cancel { (tried = .Waiting(now = now, laid = laid)) }
+        .CancelAll { (tried = .Waiting(now = now, laid = laid)) }
+        .Room { (tried = .Waiting(now = now, laid = laid)) }
     }
 };
 
@@ -747,11 +1065,12 @@ give_up = function (
 // Each spawned task has a seat: its cell, the code that steps it, the end of
 // its promise, whether it is stopped, and what wakes it next. A task to step
 // is `.Fresh` before its first step and `.Woke` after. A task whose request
-// waits is `.Asleep`: it keeps what `.Woke` keeps, the address of its mail,
-// where the request lies, the access to the mail, and the answer its step
-// will read (driver.lus, the mailbox). The request stays in the mail, so a
-// seat that waits holds one word more than one that runs. The answer and the
-// step name the same names of ghost state, so they share one cell.
+// waits is `.Asleep`: it keeps what `.Woke` keeps, the kind of its request
+// and the address of the mail of that kind, where the request lies, the
+// access to the mail, and the answer its step will read (driver.lus, the
+// mailbox). The request stays in the mail, so a seat that waits holds two
+// words more than one that runs. The answer and the step name the same names
+// of ghost state, so they share one cell.
 
 Seat = type (thread: ThreadId) {
     Free,
@@ -802,14 +1121,15 @@ Seat = type (thread: ThreadId) {
         m: Name,
         parked: Parks(m, s, wake, thread),
         stake: Stake(m, 1),
-        box: Ref(Mail),
-        asked: 0 Op,
-        now: 0 Op,
+        kind: OpKind,
+        box: Ref(MailOf(kind)),
+        asked: 0 OpOf(kind),
+        now: 0 OpOf(kind),
         bound: 0 driver.Bound,
-        laid: Laid(asked, now),
-        mail: Access(box, .Init(.Asked(want = .Request(op = now, bound)))),
+        laid: LaidOf(kind, asked, now),
+        mail: Access(box, AskedOf(kind, now, bound)),
         fill: Name,
-        answer: Invariant(s, driver.Answer(box, .Request(op = asked, bound), wake, fill), .Local(thread), driver.answer_level),
+        answer: Invariant(s, driver.Answer(driver.waiting(.Asking(kind, asked, bound, box)), wake, fill), .Local(thread), driver.answer_level),
         ticket: Tickets(fill, 1, 1),
     ),
 };
@@ -1804,6 +2124,7 @@ wake_stopped = function (
             cell,
             step,
             head,
+            kind,
             box,
             size = size,
             n = n,
@@ -1828,7 +2149,8 @@ wake_stopped = function (
         ) {
             address = memory.address(at = head);
             (stop, ender = looked) = driver.stopped(word = head.waiter.ref, ender = ender);
-            limit = box.want.bound;
+            (until = limit, same = read, access = lies) = bound_of(kind, box, op = lying, bound = b, access = mail);
+            .Refl = read;
             wakes: u64 = match stop {
                 .Go { 0 }
                 .Halt {
@@ -1853,7 +2175,7 @@ wake_stopped = function (
                     .Ok(value = (tasks = back)) = put_seat(
                         tasks = out,
                         i,
-                        seat = .Asleep(cell, step, head, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = asked, now = lying, bound = b, laid = laid, fill = fill, answer = answer, ticket = ticket),
+                        seat = .Asleep(cell, step, head, kind, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = asked, now = lying, bound = limit, laid = laid, mail = lies, fill = fill, answer = answer, ticket = ticket),
                     ) else {
                         .Error(reason) { .Error(reason) }
                     };
@@ -1861,11 +2183,10 @@ wake_stopped = function (
                 }
             };
             (mine, low = low) = mine_of(who = who_of(i));
-            (tried) = give_up(op = box.want.op.ref, bound = limit, why = .Cancelled, mine, asked = asked, now = lying, laid = laid, low = low);
+            (tried) = give_up(kind, box, bound = limit, why = .Cancelled, mine, asked = asked, now = lying, laid = laid, access = lies, low = low);
             match tried {
-                .Answered(reply, empty = gone) {
-                    memory.forget(at = box.want.bound.ref);
-                    (half = back_half, waking = waking) = driver.answer(box, reply, want = .Request(op = asked, bound = b), s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket);
+                .Answered(reply = reply, access = full) {
+                    (half = back_half, waking = waking) = driver.answer_replied(kind, box, op = asked, bound = limit, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, reply = reply, access = full);
                     .Ok(value = (tasks = back)) = put_seat(
                         tasks = out,
                         i,
@@ -1877,11 +2198,11 @@ wake_stopped = function (
                     (tasks = queued) = queue(tasks = timed, i, bits = 0);
                     .Ok(value = (tasks = queued))
                 }
-                .Waiting(now = later, laid = kept, access = lies) {
+                .Waiting(now = later, laid = kept, access = still) {
                     .Ok(value = (tasks = back)) = put_seat(
                         tasks = out,
                         i,
-                        seat = .Asleep(cell, step, head, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = asked, now = later, bound = b, laid = kept, fill = fill, answer = answer, ticket = ticket),
+                        seat = .Asleep(cell, step, head, kind, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = asked, now = later, bound = limit, laid = kept, mail = still, fill = fill, answer = answer, ticket = ticket),
                     ) else {
                         .Error(reason) { .Error(reason) }
                     };
@@ -1923,112 +2244,134 @@ perform = function (
     f: 0 u64,
     root: Mask(thread, .Top),
     tasks: Tasks(places, f),
-    op: Ref(Op),
-    asked: 0 Op,
+    kind: OpKind,
+    box: Ref(MailOf(kind)),
+    asked: 0 OpOf(kind),
     bound: driver.Bound,
-    tried: Tried(op, asked, bound),
+    tried: Tried(kind, box, asked, bound),
     again: const Bool,
     done: List(Event),
     host: Host(done),
-) -> Result((root: Mask(thread, .Top), g: 0 u64, grew: Le(nat(f), nat(g)), tasks: Tasks(places, g), host: Host(append(_, done)), tried: Tried(op, asked, bound)), Exited) {
-    .Waiting(now = now, laid = laid, access = lying) = tried else { .Answered(reply, empty = gone) { .Ok(value = (tasks, tried = .Answered(reply, empty = gone))) } };
-    match op {
-        .Spawn(size = size, n = n, first = first, Done = Done, Parked = Parks) {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
+) -> Result((root: Mask(thread, .Top), g: 0 u64, grew: Le(nat(f), nat(g)), tasks: Tasks(places, g), host: Host(append(_, done)), tried: Tried(kind, box, asked, bound)), Exited) {
+    .Waiting(now = now, laid = laid, access = lying) = tried else { .Answered(reply = reply, access = full) { .Ok(value = (tasks, tried = .Answered(reply = reply, access = full))) } };
+    match kind {
+        .Spawn {
             (tasks = took, seat = j, below = inside) = take_seat(tasks);
             // Every seat holds a task: the spawn waits, as a group's wait
             // does, until a task of the loop ends (lang.md 4.11).
-            .Yes(proof = real) = j < no_seat else { .No { .Ok(value = (tasks = took, tried = .Waiting(laid = laid))) } };
-            // A spawn is answered once: its fields go to the seat and its
-            // tokens out of the cell, which is left empty.
-            cell = op.cell;
-            step = op.step;
-            head = op.head;
-            memory.forget(at = op.cell.ref);
-            memory.forget(at = op.run.ref);
-            memory.forget(at = op.step.ref);
-            memory.forget(at = op.head.ref);
-            // The whole Seen of the link word says that this thread has seen
-            // its first write, under whose view the child's tokens wait; the
-            // word is plain and empty after, the driver's until the join.
-            (saw = in_view) = atomic.whole_seen(at = head.link.ref);
-            (access = started) = atomic.unshare(at = head.link.ref);
-            (access = link) = memory.forget(at = head.link.ref, access = started);
-            (token = words) = named(T = driver.Words(head));
-            .Words = words;
-            (link = laid_link) = driver.no_thread(head, link = link);
-            (token = waiter) = named(T = driver.Waiter(Done, head.waiter.ref));
-            .Ok(value = (tasks = placed)) = put_seat(
-                tasks = took,
-                i = j,
-                seat = .Fresh(cell, step, head, size = size, n = n, first = first, Done = Done, Parks = Parks, saw = in_view),
-                below = inside(real),
-            ) else {
-                .Error(reason) { .Error(reason) }
-            };
-            (tasks = queued) = queue(tasks = placed, i = j, bits = 0, below = inside(real));
-            .Ok(value = (tasks = queued, tried = .Answered(reply = .Spawn(key = j, held = .Promised(link = laid_link, waiter = waiter)))))
+            .Yes(proof = real) = j < no_seat else { .No { .Ok(value = (tasks = took, tried = .Waiting(now = now, laid = laid))) } };
+            match box.op.ref {
+                .Spawn(size = size, n = n, first = first, Done = Done, Parked = Parks) {
+                    // A spawn is answered once: its fields go to the seat and
+                    // its tokens out of the mail, which is left empty.
+                    cell = box.op.cell;
+                    step = box.op.step;
+                    head = box.op.head;
+                    memory.forget(at = box.op.cell.ref);
+                    memory.forget(at = box.op.run.ref);
+                    memory.forget(at = box.op.step.ref);
+                    memory.forget(at = box.op.head.ref);
+                    // The whole Seen of the link word says that this thread
+                    // has seen its first write, under whose view the child's
+                    // tokens wait; the word is plain and empty after, the
+                    // driver's until the join.
+                    (saw = in_view) = atomic.whole_seen(at = head.link.ref);
+                    (access = started) = atomic.unshare(at = head.link.ref);
+                    (access = link) = memory.forget(at = head.link.ref, access = started);
+                    (token = words) = named(T = driver.Words(head));
+                    .Words = words;
+                    (link = laid_link) = driver.no_thread(head, link = link);
+                    (token = waiter) = named(T = driver.Waiter(Done, head.waiter.ref));
+                    .Ok(value = (tasks = placed)) = put_seat(
+                        tasks = took,
+                        i = j,
+                        seat = .Fresh(cell, step, head, size = size, n = n, first = first, Done = Done, Parks = Parks, saw = in_view),
+                        below = inside(real),
+                    ) else {
+                        .Error(reason) { .Error(reason) }
+                    };
+                    (tasks = queued) = queue(tasks = placed, i = j, bits = 0, below = inside(real));
+                    memory.forget(at = box.bound.ref);
+                    .Ok(value = (tasks = queued, tried = replied(box, reply = .Spawn(key = j, held = .Promised(link = laid_link, waiter = waiter)), kind = .Spawn, asked = asked, now = now, bound = bound, laid = laid).tried))
+                }
+            }
         }
         // A request asked again after a wait is a spawn that found no seat,
         // or one `retry` answered or left waiting: only the spawn is done
         // here.
-        .Cancel(Done = Done, head = head, here = here) {
-            .No = again else { .Yes { .Ok(value = (tasks, tried = .Waiting(laid = laid))) } };
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            .Refl = here;
-            place = op.place;
-            key = op.key;
-            memory.forget(at = op.place.ref);
-            memory.forget(at = op.key.ref);
-            // The stop bit set in the task's end word; the task reads it at
-            // its next request, and what it sleeps on ends now.
-            (token = held) = named(T = Promised(Done, head));
-            .Promised(lane = old, waiter = waits) = held;
-            (waiter = stopping) = driver.halt(word = place.waiter.ref, waiter = waits);
-            // The key is the request's, and the seat is checked.
-            (tasks = looked, seat = inside) = seat_below(tasks, i = key);
-            .Yes = inside else {
-                .No { .Ok(value = (tasks = looked, tried = .Answered(reply = .Cancel(key, held = .Promised(lane = old, waiter = stopping))))) }
-            };
-            .Ok(value = (tasks = after)) = wake_stopped(tasks = looked, i = key, named = memory.address(at = place)) else {
-                .Error(reason) { .Error(reason) }
-            };
-            .Ok(value = (tasks = after, tried = .Answered(reply = .Cancel(key, held = .Promised(lane = old, waiter = stopping)))))
+        .Cancel {
+            .No = again else { .Yes { .Ok(value = (tasks, tried = .Waiting(now = now, laid = laid))) } };
+            match box.op.ref {
+                .Cancel(Done = Done, head = head, here = here) {
+                    .Refl = here;
+                    place = box.op.place;
+                    key = box.op.key;
+                    memory.forget(at = box.op.place.ref);
+                    memory.forget(at = box.op.key.ref);
+                    memory.forget(at = box.bound.ref);
+                    // The stop bit set in the task's end word; the task reads
+                    // it at its next request, and what it sleeps on ends now.
+                    (token = held) = named(T = Promised(Done, head));
+                    .Promised(lane = old, waiter = waits) = held;
+                    (waiter = stopping) = driver.halt(word = place.waiter.ref, waiter = waits);
+                    // The key is the request's, and the seat is checked.
+                    (tasks = looked, seat = inside) = seat_below(tasks, i = key);
+                    .Yes = inside else {
+                        .No { .Ok(value = (tasks = looked, tried = replied(box, reply = .Cancel(key, held = .Promised(lane = old, waiter = stopping)), kind = .Cancel, asked = asked, now = now, bound = bound, laid = laid).tried)) }
+                    };
+                    .Ok(value = (tasks = after)) = wake_stopped(tasks = looked, i = key, named = memory.address(at = place)) else {
+                        .Error(reason) { .Error(reason) }
+                    };
+                    .Ok(value = (tasks = after, tried = replied(box, reply = .Cancel(key, held = .Promised(lane = old, waiter = stopping)), kind = .Cancel, asked = asked, now = now, bound = bound, laid = laid).tried))
+                }
+            }
         }
         // Whether a spawn asked next finds a seat.
         .Room {
-            .No = again else { .Yes { .Ok(value = (tasks, tried = .Waiting(laid = laid))) } };
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            (empty) = emptied(op, bare = Unit.Unit);
-            (tasks = counted, space) = free_of(tasks);
-            .Ok(value = (tasks = counted, tried = .Answered(reply = .Room(space))))
+            .No = again else { .Yes { .Ok(value = (tasks, tried = .Waiting(now = now, laid = laid))) } };
+            match box.op.ref {
+                .Room {
+                    memory.forget(at = box.op.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tasks = counted, space) = free_of(tasks);
+                    .Ok(value = (tasks = counted, tried = replied(box, reply = .Room(space), kind = .Room, asked = asked, now = now, bound = bound, laid = laid).tried))
+                }
+            }
         }
         // The program set the stop bit of each live member (driver.stop_all):
         // what a member sleeps on ends now.
         .CancelAll {
-            .No = again else { .Yes { .Ok(value = (tasks, tried = .Waiting(laid = laid))) } };
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            memory.forget(at = op.group.ref);
-            .Ok(value = (tasks = after)) = wake_all_stopped(tasks) else {
-                .Error(reason) { .Error(reason) }
-            };
-            .Ok(value = (tasks = after, tried = .Answered(reply = .CancelAll)))
+            .No = again else { .Yes { .Ok(value = (tasks, tried = .Waiting(now = now, laid = laid))) } };
+            match box.op.ref {
+                .CancelAll {
+                    memory.forget(at = box.op.group.ref);
+                    memory.forget(at = box.bound.ref);
+                    .Ok(value = (tasks = after)) = wake_all_stopped(tasks) else {
+                        .Error(reason) { .Error(reason) }
+                    };
+                    .Ok(value = (tasks = after, tried = replied(box, reply = .CancelAll, kind = .CancelAll, asked = asked, now = now, bound = bound, laid = laid).tried))
+                }
+            }
         }
         // A group's join waits for a task of the loop to end: where none is
         // live, nothing will, and the program looks at its group now.
         .JoinNext {
-            .No = again else { .Yes { .Ok(value = (tasks, tried = .Waiting(laid = laid))) } };
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
+            .No = again else { .Yes { .Ok(value = (tasks, tried = .Waiting(now = now, laid = laid))) } };
             (tasks = counted, live) = live_tasks(tasks);
             match live == 0 {
                 .Yes {
-                    memory.forget(at = op.group.ref);
-                    .Ok(value = (tasks = counted, tried = .Answered(reply = .JoinNext(result = .Ok(value = .Unit)))))
+                    match box.op.ref {
+                        .JoinNext {
+                            memory.forget(at = box.op.group.ref);
+                            memory.forget(at = box.bound.ref);
+                            .Ok(value = (tasks = counted, tried = replied(box, reply = .JoinNext(result = .Ok(value = .Unit)), kind = .JoinNext, asked = asked, now = now, bound = bound, laid = laid).tried))
+                        }
+                    }
                 }
-                .No { .Ok(value = (tasks = counted, tried = .Waiting(laid = laid))) }
+                .No { .Ok(value = (tasks = counted, tried = .Waiting(now = now, laid = laid))) }
             }
         }
-        _ { .Ok(value = (tasks, tried = .Waiting(laid = laid))) }
+        _ { .Ok(value = (tasks, tried = .Waiting(now = now, laid = laid))) }
     }
 };
 
@@ -2093,85 +2436,123 @@ arm_parked = function (
     f: 0 u64,
     root: Mask(thread, .Top),
     tasks: Tasks(places, f),
-    op: Ref(Op),
-    asked: 0 Op,
-    now: 0 Op,
+    kind: OpKind,
+    box: Ref(MailOf(kind)),
+    asked: 0 OpOf(kind),
+    now: 0 OpOf(kind),
     bound: driver.Bound,
-    laid: Laid(asked, now),
-    access: Access(op, .Init(now)),
+    laid: LaidOf(kind, asked, now),
+    access: Access(box, AskedOf(kind, now, bound)),
     who: u64,
     mine: u64,
     low: Lt(1, nat(mine)),
-) -> (host: Host(append(_, done)), polls, root: Mask(thread, .Top), tasks: Tasks(places, f), tried: Tried(op, asked, bound), until: Instant, group: u64) {
-    match op {
-        .Read(waits = waits) {
-            (tasks = set, result = armed) = watch_on(held, tasks, file = op.file, who, side = read_side, waits = waits);
-            .Ok = armed else {
-                .Error(reason) {
-                    (tried) = give_up(op, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
-                    (tasks = set, tried, until = never, group = 0)
+) -> (host: Host(append(_, done)), polls, root: Mask(thread, .Top), tasks: Tasks(places, f), tried: Tried(kind, box, asked, bound), until: Instant, group: u64) {
+    match kind {
+        .Read {
+            match box.op.ref {
+                .Read(waits = waits) {
+                    (tasks = set, result = armed) = watch_on(held, tasks, file = box.op.file, who, side = read_side, waits = waits);
+                    .Ok = armed else {
+                        .Error(reason) {
+                            (access = op_back) = mended(at = box.op.ref, T = driver.ReadOp, content = .Init(now));
+                            (access = lies) = mended(at = box, T = driver.ReadMail, content = .Init(.Asked(op = now, bound)));
+                            (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, access = lies, low = low);
+                            (tasks = set, tried, until = never, group = 0)
+                        }
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.ReadOp, content = .Init(now));
+                    (access = lies) = mended(at = box, T = driver.ReadMail, content = .Init(.Asked(op = now, bound)));
+                    (tasks = set, tried = .Waiting(now = now, laid = laid, access = lies), until = bound.until, group = on_poller)
                 }
-            };
-            (tasks = set, tried = .Waiting(laid = laid), until = bound.until, group = on_poller)
+            }
         }
-        .Write(waits = waits) {
-            (tasks = set, result = armed) = watch_on(held, tasks, file = op.file, who, side = write_side, waits = waits);
-            .Ok = armed else {
-                .Error(reason) {
-                    (tried) = give_up(op, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
-                    (tasks = set, tried, until = never, group = 0)
+        .Write {
+            match box.op.ref {
+                .Write(waits = waits) {
+                    (tasks = set, result = armed) = watch_on(held, tasks, file = box.op.file, who, side = write_side, waits = waits);
+                    .Ok = armed else {
+                        .Error(reason) {
+                            (access = op_back) = mended(at = box.op.ref, T = driver.WriteOp, content = .Init(now));
+                            (access = lies) = mended(at = box, T = driver.WriteMail, content = .Init(.Asked(op = now, bound)));
+                            (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, access = lies, low = low);
+                            (tasks = set, tried, until = never, group = 0)
+                        }
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.WriteOp, content = .Init(now));
+                    (access = lies) = mended(at = box, T = driver.WriteMail, content = .Init(.Asked(op = now, bound)));
+                    (tasks = set, tried = .Waiting(now = now, laid = laid, access = lies), until = bound.until, group = on_poller)
                 }
-            };
-            (tasks = set, tried = .Waiting(laid = laid), until = bound.until, group = on_poller)
+            }
         }
         .Accept {
-            (tasks = set, result = armed) = watch_on(held, tasks, file = op.file, who, side = read_side, waits = .NonBlocking);
+            (tasks = set, result = armed) = watch_on(held, tasks, file = box.op.file, who, side = read_side, waits = .NonBlocking);
             .Ok = armed else {
                 .Error(reason) {
-                    (tried) = give_up(op, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
+                    (access = op_back) = mended(at = box.op.ref, T = driver.AcceptOp, content = .Init(now));
+                    (access = lies) = mended(at = box, T = driver.AcceptMail, content = .Init(.Asked(op = now, bound)));
+                    (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, access = lies, low = low);
                     (tasks = set, tried, until = never, group = 0)
                 }
             };
-            (tasks = set, tried = .Waiting(laid = laid), until = bound.until, group = on_poller)
+            (access = op_back) = mended(at = box.op.ref, T = driver.AcceptOp, content = .Init(now));
+            (access = lies) = mended(at = box, T = driver.AcceptMail, content = .Init(.Asked(op = now, bound)));
+            (tasks = set, tried = .Waiting(now = now, laid = laid, access = lies), until = bound.until, group = on_poller)
         }
         .Connect {
-            (tasks = set, result = armed) = watch_on(held, tasks, file = op.file, who, side = write_side, waits = .NonBlocking);
+            (tasks = set, result = armed) = watch_on(held, tasks, file = box.op.file, who, side = write_side, waits = .NonBlocking);
             .Ok = armed else {
                 .Error(reason) {
-                    (tried) = give_up(op, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
+                    (access = op_back) = mended(at = box.op.ref, T = driver.ConnectOp, content = .Init(now));
+                    (access = lies) = mended(at = box, T = driver.ConnectMail, content = .Init(.Asked(op = now, bound)));
+                    (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, access = lies, low = low);
                     (tasks = set, tried, until = never, group = 0)
                 }
             };
-            (tasks = set, tried = .Waiting(laid = laid), until = bound.until, group = on_poller)
+            (access = op_back) = mended(at = box.op.ref, T = driver.ConnectOp, content = .Init(now));
+            (access = lies) = mended(at = box, T = driver.ConnectMail, content = .Init(.Asked(op = now, bound)));
+            (tasks = set, tried = .Waiting(now = now, laid = laid, access = lies), until = bound.until, group = on_poller)
         }
-        .Ready(waits = waits) {
-            side: u64 = match op.interest {
-                .Readable { read_side }
-                .Writable { write_side }
-            };
-            (tasks = set, result = armed) = watch_on(held, tasks, file = op.file, who, side, waits = waits);
-            .Ok = armed else {
-                .Error(reason) {
-                    (tried) = give_up(op, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
-                    (tasks = set, tried, until = never, group = 0)
+        .Ready {
+            match box.op.ref {
+                .Ready(waits = waits) {
+                    interest = box.op.interest;
+                    side: u64 = match interest {
+                        .Readable { read_side }
+                        .Writable { write_side }
+                    };
+                    (tasks = set, result = armed) = watch_on(held, tasks, file = box.op.file, who, side, waits = waits);
+                    .Ok = armed else {
+                        .Error(reason) {
+                            (access = op_back) = mended(at = box.op.ref, T = driver.ReadyOp, content = .Init(now));
+                            (access = lies) = mended(at = box, T = driver.ReadyMail, content = .Init(.Asked(op = now, bound)));
+                            (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, access = lies, low = low);
+                            (tasks = set, tried, until = never, group = 0)
+                        }
+                    };
+                    (access = op_back) = mended(at = box.op.ref, T = driver.ReadyOp, content = .Init(now));
+                    (access = lies) = mended(at = box, T = driver.ReadyMail, content = .Init(.Asked(op = now, bound)));
+                    (tasks = set, tried = .Waiting(now = now, laid = laid, access = lies), until = bound.until, group = on_poller)
                 }
-            };
-            (tasks = set, tried = .Waiting(laid = laid), until = bound.until, group = on_poller)
+            }
         }
-        .Sleep { (tasks, tried = .Waiting(laid = laid), until = bound.until, group = 0) }
+        .Sleep { (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = 0) }
         // A yield is answered at once: the task goes to the back of the ring,
         // after every task queued before it.
         .Yield {
-            .Refl = driver.laid_plain(asked = asked, laid = laid, plain = .Refl);
-            (empty) = emptied(op, bare = Unit.Unit);
-            (tasks, tried = .Answered(reply = .Yield(result = .Ok(value = .Unit))), until = never, group = yielded)
+            match box.op.ref {
+                .Yield {
+                    memory.forget(at = box.op.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tasks, tried = replied(box, reply = .Yield(result = .Ok(value = .Unit)), kind = .Yield, asked = asked, now = now, bound = bound, laid = laid).tried, until = never, group = yielded)
+                }
+            }
         }
-        .JoinNext { (tasks, tried = .Waiting(laid = laid), until = bound.until, group = on_group) }
-        .Notify { (tasks, tried = .Waiting(laid = laid), until = bound.until, group = on_bell) }
+        .JoinNext { (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_group) }
+        .Notify { (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_bell) }
         // A spawn that waits for a seat is looked at again at every end of
         // a task, as a group's wait is.
-        .Spawn { (tasks, tried = .Waiting(laid = laid), until = never, group = on_group) }
-        _ { (tasks, tried = .Waiting(laid = laid), until = never, group = 0) }
+        .Spawn { (tasks, tried = .Waiting(now = now, laid = laid), until = never, group = on_group) }
+        _ { (tasks, tried = .Waiting(now = now, laid = laid), until = never, group = 0) }
     }
 };
 
@@ -2225,9 +2606,9 @@ until_of = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks
     (tasks = .Tasks(t, ring = ring, marks = marks, untils = u1, spare = spare, watch = watch, seated = sd), until)
 };
 
-// A request a task of `who` hands up, begun where it lies in the cell `op`
-// of its mail: tried at once, answered by the loop where it is the loop's
-// own, or made to wait.
+// A request a task of `who` hands up, begun where it lies in the mail of its
+// kind: tried at once, answered by the loop where it is the loop's own, or
+// made to wait.
 begin = function (
     done: List(Event),
     host: Host(done),
@@ -2239,10 +2620,11 @@ begin = function (
     root: Mask(thread, .Top),
     may: Blocking,
     tasks: Tasks(places, f),
-    op: Ref(Op),
-    asked: 0 Op,
+    kind: OpKind,
+    box: Ref(MailOf(kind)),
+    asked: 0 OpOf(kind),
     bound: driver.Bound,
-    access: Access(op, .Init(asked)),
+    access: Access(box, AskedOf(kind, asked, bound)),
     who: u64,
     stop: driver.Stop,
 ) -> Result(
@@ -2254,47 +2636,138 @@ begin = function (
         g: 0 u64,
         grew: Le(nat(f), nat(g)),
         tasks: Tasks(places, g),
-        tried: Tried(op, asked, bound),
+        tried: Tried(kind, box, asked, bound),
         until: Instant,
         group: u64,
     ),
     Exited,
 ) {
-    match op {
+    match kind {
         // A yield is answered here, at once, with nothing to try or to arm:
         // the task goes to the back of the ring, after every task queued
         // before it. A stopped task's yield that is not shielded ends
         // `.Cancelled`.
         .Yield {
-            (empty) = emptied(op, bare = Unit.Unit);
-            halted: driver.Stop = match bound.shielded {
-                .Yes { .Go }
-                .No { stop }
-            };
-            match halted {
-                .Go { .Ok(value = (tasks, tried = .Answered(reply = .Yield(result = .Ok(value = .Unit))), until = never, group = yielded)) }
-                .Halt { .Ok(value = (tasks, tried = .Answered(reply = .Yield(result = .Error(reason = .Cancelled))), until = never, group = 0)) }
+            match box.op.ref {
+                .Yield {
+                    memory.forget(at = box.op.ref);
+                    memory.forget(at = box.bound.ref);
+                    halted: driver.Stop = match bound.shielded {
+                        .Yes { .Go }
+                        .No { stop }
+                    };
+                    match halted {
+                        .Go {
+                            .Ok(value = (tasks, tried = replied(box, reply = .Yield(result = .Ok(value = .Unit)), kind = .Yield, asked = asked, now = asked, bound = bound, laid = .Refl).tried, until = never, group = yielded))
+                        }
+                        .Halt {
+                            .Ok(value = (tasks, tried = replied(box, reply = .Yield(result = .Error(reason = .Cancelled)), kind = .Yield, asked = asked, now = asked, bound = bound, laid = .Refl).tried, until = never, group = 0))
+                        }
+                    }
+                }
             }
         }
         // Whether a seat is free is answered here, and the task is stepped
         // again before any other (`asked_room`), so that a spawn it asks
         // next finds the seat.
         .Room {
-            (empty) = emptied(op, bare = Unit.Unit);
-            (tasks = counted, space) = free_of(tasks);
-            .Ok(value = (tasks = counted, tried = .Answered(reply = .Room(space)), until = never, group = asked_room))
+            match box.op.ref {
+                .Room {
+                    memory.forget(at = box.op.ref);
+                    memory.forget(at = box.bound.ref);
+                    (tasks = counted, space) = free_of(tasks);
+                    .Ok(value = (tasks = counted, tried = replied(box, reply = .Room(space), kind = .Room, asked = asked, now = asked, bound = bound, laid = .Refl).tried, until = never, group = asked_room))
+                }
+            }
         }
         _ {
             (mine, low = low) = mine_of(who);
-            (tried = first) = try_now(op, bound, mine, stop, asked = asked, low = low);
-            .Ok(value = (tasks = after, tried = second)) = perform(tasks, op, bound, tried = first, asked = asked, again = .No) else {
+            (tried = first) = try_now(kind, box, bound, mine, stop, asked = asked, access = access, low = low);
+            .Ok(value = (tasks = after, tried = second)) = perform(tasks, kind, box, bound, tried = first, asked = asked, again = .No) else {
                 .Error(reason) { .Error(reason) }
             };
             .Waiting(now = now, laid = laid, access = lying) = second else {
-                .Answered(reply, empty = gone) { .Ok(value = (tasks = after, tried = .Answered(reply, empty = gone), until = never, group = 0)) }
+                .Answered(reply = reply, access = full) { .Ok(value = (tasks = after, tried = .Answered(reply = reply, access = full), until = never, group = 0)) }
             };
-            (tasks = armed, tried = third, until, group) = arm_parked(held, tasks = after, op, bound, who, mine, asked = asked, now = now, laid = laid, low = low);
+            (tasks = armed, tried = third, until, group) = arm_parked(held, tasks = after, kind, box, bound, who, mine, asked = asked, now = now, laid = laid, access = lying, low = low);
             .Ok(value = (tasks = armed, tried = third, until, group))
+        }
+    }
+};
+
+// The request of the task at seat `i` begun, of the kind `kind`, which lies
+// in the mail `box`: the task is queued with its answer, or sits asleep on
+// it.
+settle_asked = function (
+    done: List(Event),
+    host: Host(done),
+    held: Poller,
+    polls: Polls(held),
+    thread: ThreadId,
+    places: 0 Places(thread),
+    f: 0 u64,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    tasks: Tasks(places, f),
+    i: u64,
+    below: Lt(nat(i), nat(f)),
+    size: Nat,
+    cell: Ref(Array(u8, size)),
+    n: Name,
+    first: Write,
+    Done: function (m: Name, w: View) -> 0 Type,
+    Parks: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+    step: StepOf(cell, n, view(first), Done, Parks),
+    head: Ref(Header),
+    ender: Ender(Done, head.waiter.ref),
+    kind: OpKind,
+    box: Ref(MailOf(kind)),
+    op: 0 OpOf(kind),
+    bound: 0 driver.Bound,
+    access: Access(box, AskedOf(kind, op, bound)),
+    parking: driver.Parking(driver.waiting(.Asking(kind, op, bound, box)), Parks, thread),
+) -> Result(
+    (host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, g: 0 u64, grew: Le(nat(f), nat(g)), tasks: Tasks(places, g), over: u64, joiner: u64),
+    Exited,
+) {
+    .Parking(s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, m = m, parked = parked, stake = stake) = parking;
+    // The stop is the high bit of the task's end word, read before its
+    // request (lang.md 4.11).
+    (stop, ender = looked) = driver.stopped(word = head.waiter.ref, ender = ender);
+    (until = limit, same = read, access = lies) = bound_of(kind, box, op = op, bound = bound, access = access);
+    .Refl = read;
+    .Ok(value = (tasks = begun, tried, until, group)) = begin(held, tasks, kind, box, bound = limit, who = who_of(i), stop, asked = op, access = lies) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match tried {
+        .Answered(reply = reply, access = full) {
+            (half = back_half, waking = waking) = driver.answer_replied(kind, box, op = op, bound = limit, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, reply = reply, access = full);
+            .Ok(value = (tasks = placed)) = put_seat(
+                tasks = begun,
+                i,
+                seat = .Woke(cell, step, head, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake),
+            ) else {
+                .Error(reason) { .Error(reason) }
+            };
+            // A task answered `room` runs next, so that no other task takes
+            // the seat it was told is free first.
+            (tasks = queued) = match group & asked_room == 0 {
+                .Yes { queue(tasks = placed, i, bits = 0) }
+                .No { queue_front(tasks = placed, i) }
+            };
+            .Ok(value = (tasks = queued, over = 0, joiner = 0))
+        }
+        .Waiting(now = now, laid = laid, access = lying) {
+            .Ok(value = (tasks = placed)) = put_seat(
+                tasks = begun,
+                i,
+                seat = .Asleep(cell, step, head, kind, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = op, now = now, bound = limit, laid = laid, mail = lying, fill = fill, answer = answer, ticket = ticket),
+            ) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (tasks = timed) = set_until(tasks = placed, i, until);
+            (tasks = marked) = mark_seat(tasks = timed, i, bits = group);
+            .Ok(value = (tasks = marked, over = 0, joiner = 0))
         }
     }
 };
@@ -2302,9 +2775,9 @@ begin = function (
 // What a step of the task at seat `i` left, taken in: where it ended, its
 // promise ends and its seat is freed, and `joiner` is the end word's value
 // it found, which names who joins it, 0 for none; where it asks, its request
-// is begun where it lies in the mail, and the task is queued with its answer
-// or sits asleep on it. A stopped task's request that waits ends
-// `.Cancelled` at once, unless it is shielded (lang.md 4.11).
+// is begun where it lies in the mail of its kind, and the task is queued
+// with its answer or sits asleep on it. A stopped task's request that waits
+// ends `.Cancelled` at once, unless it is shielded (lang.md 4.11).
 settle = function (
     done: List(Event),
     host: Host(done),
@@ -2332,80 +2805,84 @@ settle = function (
     (host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, g: 0 u64, grew: Le(nat(f), nat(g)), tasks: Tasks(places, g), over: u64, joiner: u64),
     Exited,
 ) {
-    .Asked(box, want = want, access = asked, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, m = m, parked = parked, stake = stake) = stepped else {
+    match stepped {
         .Ended(task = task) {
             (old) = driver.finish(word = head.waiter.ref, ender = ender, task = task);
             (tasks = freed) = give_seat(tasks, i);
             .Ok(value = (tasks = freed, over = 1, joiner = old))
         }
-    };
-    // The stop is the high bit of the task's end word, read before its
-    // request (lang.md 4.11).
-    (stop, ender = looked) = driver.stopped(word = head.waiter.ref, ender = ender);
-    // A yield is answered here, as `begin` would answer it, where it lies in
-    // the mail: the task is queued at the back of the ring with its answer.
-    // Any other request is begun where it lies, and stays there while it
-    // waits.
-    .Ok(value = (bound, same = yielding, empty = empty)) = driver.asked_yield(box, want = want, access = asked) else {
-        .Error(reason = (access = other)) {
-            .Request(op = kind, bound = b) = want;
-            bound = box.want.bound;
-            .Ok(value = (tasks = begun, tried, until, group)) = begin(held, tasks, op = box.want.op.ref, bound, who = who_of(i), stop, asked = kind) else {
+        // A yield is answered here, as `begin` would answer it, where it lies
+        // in its mail: the task is queued at the back of the ring with its
+        // answer.
+        .WaitYield(box, op = op, bound = bound, access = asked, parking = parking) {
+            .Parking(s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, m = m, parked = parked, stake = stake) = parking;
+            // The stop is the high bit of the task's end word, read before
+            // its request (lang.md 4.11).
+            (stop, ender = looked) = driver.stopped(word = head.waiter.ref, ender = ender);
+            (until = limit, same = yielding, empty = empty) = driver.asked_yield(box, op = op, bound = bound, access = asked);
+            .Refl = yielding;
+            .Yield = op;
+            halted: driver.Stop = match limit.shielded {
+                .Yes { .Go }
+                .No { stop }
+            };
+            reply: driver.YieldReply(op, limit) = match halted {
+                .Go { .Yield(result = .Ok(value = .Unit)) }
+                .Halt { .Yield(result = .Error(reason = .Cancelled)) }
+            };
+            (half = back_half, waking = waking) = driver.answer(box, reply, kind = .Yield, op = op, bound = limit, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
+            .Ok(value = (tasks = placed)) = put_seat(
+                tasks,
+                i,
+                seat = .Woke(cell, step, head, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake),
+            ) else {
                 .Error(reason) { .Error(reason) }
             };
-            match tried {
-                .Answered(reply, empty = gone) {
-                    memory.forget(at = box.want.bound.ref);
-                    (half = back_half, waking = waking) = driver.answer(box, reply, want = .Request(op = kind, bound = b), s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket);
-                    .Ok(value = (tasks = placed)) = put_seat(
-                        tasks = begun,
-                        i,
-                        seat = .Woke(cell, step, head, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake),
-                    ) else {
-                        .Error(reason) { .Error(reason) }
-                    };
-                    // A task answered `room` runs next, so that no other
-                    // task takes the seat it was told is free first.
-                    (tasks = queued) = match group & asked_room == 0 {
-                        .Yes { queue(tasks = placed, i, bits = 0) }
-                        .No { queue_front(tasks = placed, i) }
-                    };
-                    .Ok(value = (tasks = queued, over = 0, joiner = 0))
-                }
-                .Waiting(now = now, laid = laid, access = lying) {
-                    .Ok(value = (tasks = placed)) = put_seat(
-                        tasks = begun,
-                        i,
-                        seat = .Asleep(cell, step, head, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = kind, now = now, bound = b, laid = laid, fill = fill, answer = answer, ticket = ticket),
-                    ) else {
-                        .Error(reason) { .Error(reason) }
-                    };
-                    (tasks = timed) = set_until(tasks = placed, i, until);
-                    (tasks = marked) = mark_seat(tasks = timed, i, bits = group);
-                    .Ok(value = (tasks = marked, over = 0, joiner = 0))
-                }
-            }
+            (tasks = queued) = queue(tasks = placed, i, bits = 0);
+            .Ok(value = (tasks = queued, over = 0, joiner = 0))
         }
-    };
-    .Refl = yielding;
-    halted: driver.Stop = match bound.shielded {
-        .Yes { .Go }
-        .No { stop }
-    };
-    reply: Reply(.Request(op = .Yield, bound)) = match halted {
-        .Go { .Yield(result = .Ok(value = .Unit)) }
-        .Halt { .Yield(result = .Error(reason = .Cancelled)) }
-    };
-    (half = back_half, waking = waking) = driver.answer(box, reply, want = want, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
-    .Ok(value = (tasks = placed)) = put_seat(
-        tasks,
-        i,
-        seat = .Woke(cell, step, head, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake),
-    ) else {
-        .Error(reason) { .Error(reason) }
-    };
-    (tasks = queued) = queue(tasks = placed, i, bits = 0);
-    .Ok(value = (tasks = queued, over = 0, joiner = 0))
+        // Any other request is begun where it lies, and stays there while it
+        // waits.
+        .WaitRead(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .Read, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitWrite(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .Write, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitAccept(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .Accept, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitConnect(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .Connect, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitReady(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .Ready, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitNotify(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .Notify, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitSleep(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .Sleep, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitSpawn(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .Spawn, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitJoin(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .Join, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitCancel(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .Cancel, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitJoinNext(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .JoinNext, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitCancelAll(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .CancelAll, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+        .WaitRoom(box, op = op, bound = bound, access = asked, parking = parking) {
+            settle_asked(held, tasks, i, cell, step, head, kind = .Room, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, op = op, bound = bound, access = asked, parking = parking)
+        }
+    }
 };
 
 // A task whose request waited, once it was tried again or given up: stepped
@@ -2439,21 +2916,22 @@ resume = function (
     m: Name,
     parked: Parks(m, s, wake, thread),
     stake: Stake(m, 1),
-    box: Ref(Mail),
-    asked: 0 Op,
+    kind: OpKind,
+    box: Ref(MailOf(kind)),
+    asked: 0 OpOf(kind),
     bound: 0 driver.Bound,
-    mailed: Mailed(box, asked, bound),
+    tried: Tried(kind, box, asked, bound),
     fill: Name,
-    answer: Invariant(s, driver.Answer(box, .Request(op = asked, bound), wake, fill), .Local(thread), driver.answer_level),
+    answer: Invariant(s, driver.Answer(driver.waiting(.Asking(kind, asked, bound, box)), wake, fill), .Local(thread), driver.answer_level),
     ticket: Tickets(fill, 1, 1),
 ) -> Result(
     (host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, g: 0 u64, grew: Le(nat(f), nat(g)), tasks: Tasks(places, g), over: u64, joiner: u64),
     Exited,
 ) {
-    match mailed {
-        .Answered(reply, empty = empty) {
+    match tried {
+        .Answered(reply = reply, access = full) {
             (tasks = timed) = set_until(tasks, i, until = never);
-            (half = back_half, waking = waking) = driver.answer(box, reply, want = .Request(op = asked, bound), s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
+            (half = back_half, waking = waking) = driver.answer_replied(kind, box, op = asked, bound = bound, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, reply = reply, access = full);
             .Ok(value = (stepped)) = step(at = cell, woken = .Again(s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake), same = .Refl) else {
                 .Error(reason) { .Error(reason) }
             };
@@ -2466,7 +2944,7 @@ resume = function (
             .Ok(value = (tasks = placed)) = put_seat(
                 tasks,
                 i,
-                seat = .Asleep(cell, step, head, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = asked, now = now, bound = bound, laid = laid, mail = mail, fill = fill, answer = answer, ticket = ticket),
+                seat = .Asleep(cell, step, head, kind, box, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = asked, now = now, bound = bound, laid = laid, mail = mail, fill = fill, answer = answer, ticket = ticket),
             ) else {
                 .Error(reason) { .Error(reason) }
             };
@@ -2477,7 +2955,7 @@ resume = function (
 };
 
 // Visits the seat `i`, taken off the ring with its mark: a task to step is
-// stepped; a request that waits is tried again where it lies in the mail,
+// stepped; a request that waits is tried again where it lies in its mail,
 // with what the poller reported of it, or given up where its deadline
 // passed, and the task is stepped where it is answered.
 visit = function (
@@ -2516,6 +2994,7 @@ visit = function (
             cell,
             step,
             head,
+            kind,
             box,
             size = size,
             n = n,
@@ -2540,38 +3019,25 @@ visit = function (
         ) {
             (tasks = looked, until) = until_of(tasks = out, i);
             (mine, low = low) = mine_of(who = who_of(i));
-            limit = box.want.bound;
+            (until = limit, same = read, access = lies) = bound_of(kind, box, op = lying, bound = b, access = mail);
+            .Refl = read;
             match now < until {
                 .Yes {
                     (to = bits) = convert_wrap(x = mark & low_bits, sign = .Unsigned, width = .W32);
-                    (tried = retried) = retry(op = box.want.op.ref, bound = limit, bits, clock = now, mine, asked = asked, now = lying, laid = laid, low = low);
+                    (tried = retried) = retry(kind, box, bound = limit, bits, clock = now, mine, asked = asked, now = lying, laid = laid, access = lies, low = low);
                     // A spawn that waited for a seat takes one where one
                     // is free now.
-                    .Ok(value = (tasks = performed, tried)) = perform(tasks = looked, op = box.want.op.ref, bound = limit, tried = retried, asked = asked, again = .Yes) else {
+                    .Ok(value = (tasks = performed, tried)) = perform(tasks = looked, kind, box, bound = limit, tried = retried, asked = asked, again = .Yes) else {
                         .Error(reason) { .Error(reason) }
                     };
-                    mailed: Mailed(box, asked, b) = match tried {
-                        .Answered(reply, empty = gone) {
-                            memory.forget(at = box.want.bound.ref);
-                            .Answered(reply)
-                        }
-                        .Waiting(now = later, laid = kept, access = lies) { .Waiting(laid = kept) }
-                    };
-                    .Ok(value = (tasks = later, over, joiner)) = resume(held, tasks = performed, i, mark, cell, step, head, box, mailed, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = asked, bound = b, fill = fill, answer = answer, ticket = ticket) else {
+                    .Ok(value = (tasks = later, over, joiner)) = resume(held, tasks = performed, i, mark, cell, step, head, kind, box, tried, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = asked, bound = limit, fill = fill, answer = answer, ticket = ticket) else {
                         .Error(reason) { .Error(reason) }
                     };
                     .Ok(value = (tasks = later, over, joiner))
                 }
                 .No {
-                    (tried) = give_up(op = box.want.op.ref, bound = limit, why = .TimedOut, mine, asked = asked, now = lying, laid = laid, low = low);
-                    mailed: Mailed(box, asked, b) = match tried {
-                        .Answered(reply, empty = gone) {
-                            memory.forget(at = box.want.bound.ref);
-                            .Answered(reply)
-                        }
-                        .Waiting(now = later, laid = kept, access = lies) { .Waiting(laid = kept) }
-                    };
-                    .Ok(value = (tasks = later, over, joiner)) = resume(held, tasks = looked, i, mark, cell, step, head, box, mailed, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = asked, bound = b, fill = fill, answer = answer, ticket = ticket) else {
+                    (tried) = give_up(kind, box, bound = limit, why = .TimedOut, mine, asked = asked, now = lying, laid = laid, access = lies, low = low);
+                    .Ok(value = (tasks = later, over, joiner)) = resume(held, tasks = looked, i, mark, cell, step, head, kind, box, tried, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, m = m, parked = parked, stake = stake, asked = asked, bound = limit, fill = fill, answer = answer, ticket = ticket) else {
                         .Error(reason) { .Error(reason) }
                     };
                     .Ok(value = (tasks = later, over, joiner))
@@ -2786,26 +3252,31 @@ bells_of = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks
 };
 
 // What `how` does to the bell of a request that waits on one, where it lies
-// in the mail, leaving a ring where it is: 0 looks, 1 arms it with `door`
+// in its mail, leaving a ring where it is: 0 looks, 1 arms it with `door`
 // before the loop sleeps, 2 takes the arm back once the loop is awake
-// (driver.lus). A `match` on the address of the operation reads its tag, and
-// the bell is looked at through the fields of `.Notify` in their cells
-// (lang.md 2.6, 2.10). `rang` is 1 where a ring is there; a request that
-// waits on no bell gives 0.
-touch_bell_at = function (op: Ref(Op), old: 0 Op, access: Access(op, .Init(old)), how: u64, door: u64)
-    -> (rang: u64, access) {
-    match op {
+// (driver.lus). The bell is read through the field of the operation in its
+// cell (lang.md 2.10). `rang` is 1 where a ring is there.
+touch_bell_at = function (op: 0 driver.NotifyOp, bound: 0 driver.Bound, box: Ref(NotifyMail), access: Access(box, .Init(.Asked(op, bound))), how: u64, door: u64)
+    -> (rang: u64, access: Access(box, .Init(.Asked(op, bound)))) {
+    ev = box.op.ev;
+    (rang) = match how == 0 {
+        .Yes { driver.bell_rang(ev) }
+        .No {
+            match how == 1 {
+                .Yes { driver.arm_bell(ev, door) }
+                .No { driver.disarm_bell(ev) }
+            }
+        }
+    };
+    (rang)
+};
+
+// The same, on a request of any kind: one that waits on no bell gives 0.
+touch_mail = function (kind: OpKind, box: Ref(MailOf(kind)), op: 0 OpOf(kind), bound: 0 driver.Bound, access: Access(box, AskedOf(kind, op, bound)), how: u64, door: u64)
+    -> (rang: u64, access: Access(box, AskedOf(kind, op, bound))) {
+    match kind {
         .Notify {
-            ev = op.ev;
-            (rang) = match how == 0 {
-                .Yes { driver.bell_rang(ev) }
-                .No {
-                    match how == 1 {
-                        .Yes { driver.arm_bell(ev, door) }
-                        .No { driver.disarm_bell(ev) }
-                    }
-                }
-            };
+            (rang) = touch_bell_at(box, how, door, op = op, bound = bound, access = access);
             (rang)
         }
         _ { (rang = 0) }
@@ -2818,8 +3289,7 @@ touch_slot = function (thread: ThreadId, at: Ref(Seat(thread)), old: 0 Seat(thre
     -> (rang: u64, access) {
     match at {
         .Asleep {
-            box = at.box;
-            (rang) = touch_bell_at(op = box.want.op.ref, how, door);
+            (rang) = touch_mail(kind = at.kind, box = at.box, how, door);
             (rang)
         }
         _ { (rang = 0) }
@@ -2978,18 +3448,20 @@ look_out = function (
 
 // Where the root stands: it runs, with what wakes it; it was answered and
 // runs at the end of the pass, after the tasks queued before it, as a yield
-// does; or its request waits where it lies in its mail, until the reply is
-// written over it.
-Rooted = type (mail: Ref(Mail), awaits: Option(Request)) {
-    Running(got: Wake(mail, awaits)),
-    Queued(got: Wake(mail, awaits)),
+// does; or its request waits where it lies in the mail of its kind, until
+// the reply is written over it.
+Rooted = type (awaits: Option(Asking)) {
+    Running(got: Wake(awaits)),
+    Queued(got: Wake(awaits)),
     Sleeping(
-        asked: 0 Op,
-        now: 0 Op,
+        kind: OpKind,
+        box: Ref(MailOf(kind)),
+        asked: 0 OpOf(kind),
+        now: 0 OpOf(kind),
         bound: 0 driver.Bound,
-        laid: Laid(asked, now),
-        same: Eq(awaits, .Some(value = .Request(op = asked, bound))),
-        access: Access(mail, .Init(.Asked(want = .Request(op = now, bound)))),
+        laid: LaidOf(kind, asked, now),
+        same: Eq(awaits, .Some(value = .Asking(kind, asked, bound, box))),
+        access: Access(box, AskedOf(kind, now, bound)),
     ),
 };
 
@@ -3133,11 +3605,9 @@ run_loop = function (
     args: 0 F.Args,
     at: Ref(driver.Frame(F.State(args), F.Slots(args))),
     out: Ref(F.Output(args)),
-    mail: Ref(Mail),
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
-    fresh: Eq(F.Awaiting(args, state), .None),
-    empty: Access(mail, .Uninit),
+    fresh: Eq(F.Awaiting(args, at.slots.ref, state), .None),
     thread: ThreadId,
     places: 0 Places(thread),
     f: 0 u64,
@@ -3167,7 +3637,6 @@ run_loop = function (
         access: Access(events, after),
         still: Filled(after),
         host: Host(append(_, done)),
-        empty: Access(mail, .Uninit),
         own: (access: Access(at.state.ref, .Uninit), value: 0 F.Output(args), result: Access(out, .Init(value)), slots: Access(at.slots.ref, .Uninit)),
     ),
     Exited,
@@ -3176,7 +3645,7 @@ run_loop = function (
     loop (
         current: 0 F.State(args) = state,
         own: Own(F, args, at, out, current) = own,
-        rooted: Rooted(mail, F.Awaiting(args, current)) = .Running(got = .Start(none = fresh, empty = empty)),
+        rooted: Rooted(F.Awaiting(args, at.slots.ref, current)) = .Running(got = .Start(none = fresh)),
         g: 0 u64 = f,
         tasks: Tasks(places, g) = tasks,
         now: Instant = 0,
@@ -3197,35 +3666,62 @@ run_loop = function (
     ) unbounded {
         match rooted {
             .Running(got) {
-                .Ok(value = (next, after = after, own = left)) = driver.step_machine(at, out, mail, got, F = F, args = args, state = current, own = own) else {
+                .Ok(value = (next, after = after, own = left)) = driver.step_machine(at, out, got, F = F, args = args, state = current, own = own) else {
                     .Error(reason) { .Error(reason) }
                 };
-                .Wait(want = want, access = asked) = next else {
-                    .Done(empty = gone) {
+                .Wait(kind, box, op = op, bound = b, access = asked) = next else {
+                    .Done {
                         .Ok(value = (tasks = drained, still = kept)) = drain(held, tasks, now, events, slots, door, full = full) else {
                             .Error(reason) { .Error(reason) }
                         };
-                        .Ok(value = (tasks = drained, still = kept, empty = gone, own = left))
+                        .Ok(value = (tasks = drained, still = kept, own = left))
                     }
                 };
                 (access = a, filled = fl, result = r, slots = s, asks = told) = left;
-                // The root's yield is answered where it lies in its mail, as
-                // `begin` answers one; any other request is taken out of the
-                // mail and begun, and its reply written there.
-                .Ok(value = (bound, same = yielding, empty = cleared)) = driver.asked_yield(box = mail, want = want, access = asked) else {
-                    .Error(reason = (access = other)) {
-                        .Request(op = kind, bound = b) = want;
-                        bound = mail.want.bound;
-                        .Ok(value = (tasks = begun, tried, until, group)) = begin(held, tasks, op = mail.want.op.ref, bound, who = root_who, stop = .Go, asked = kind) else {
+                match kind {
+                    // The root's yield is answered where it lies in its mail,
+                    // as a seat's is (`settle`), and the root runs at the end
+                    // of the pass.
+                    .Yield {
+                        (until = limit, same = yielding, empty = cleared) = driver.asked_yield(box, op = op, bound = b, access = asked);
+                        .Refl = yielding;
+                        .Yield = op;
+                        (access = replied) = memory.write(at = box, value = .Replied(reply = .Yield(result = .Ok(value = .Unit)), op = op, bound = limit), access = cleared);
+                        // Where no pass is under way, the one after which the
+                        // root runs is over what is queued.
+                        (tasks = counted, queued) = queued_of(tasks);
+                        started: u64 = match pass == 0 {
+                            .Yes { queued }
+                            .No { pass }
+                        };
+                        self(
+                            rooted = .Queued(got = .Replied(want = .Asking(kind, op, limit, box), same = told, access = replied)),
+                            tasks = counted,
+                            now,
+                            root_until,
+                            root_bits,
+                            root_group,
+                            pass = started,
+                            looked,
+                            since,
+                            current = after,
+                            own = (access = a, filled = fl, result = r, slots = s),
+                        )
+                    }
+                    // Any other request is begun where it lies, and its reply
+                    // written there.
+                    _ {
+                        (until = limit, same = read, access = lies) = bound_of(kind, box, op = op, bound = b, access = asked);
+                        .Refl = read;
+                        .Ok(value = (tasks = begun, tried, until, group)) = begin(held, tasks, kind, box, bound = limit, who = root_who, stop = .Go, asked = op, access = lies) else {
                             .Error(reason) { .Error(reason) }
                         };
                         match tried {
-                            .Answered(reply, empty = gone) {
-                                memory.forget(at = mail.want.bound.ref);
-                                (access = replied) = memory.write(at = mail, value = .Replied(reply, want = .Request(op = kind, bound = b)));
+                            .Answered(reply = reply, access = replied) {
+                                woke: Wake(F.Awaiting(args, at.slots.ref, after)) = .Replied(want = .Asking(kind, op, limit, box), reply = reply, same = told, access = replied);
                                 match group & yielded == 0 {
                                     .Yes {
-                                        self(rooted = .Running(got = .Replied(same = told, access = replied)), tasks = begun, now, root_until, root_bits, root_group, pass, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                                        self(rooted = .Running(got = woke), tasks = begun, now, root_until, root_bits, root_group, pass, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
                                     }
                                     .No {
                                         (tasks = counted, queued) = queued_of(tasks = begun);
@@ -3233,26 +3729,28 @@ run_loop = function (
                                             .Yes { queued }
                                             .No { pass }
                                         };
-                                        self(rooted = .Queued(got = .Replied(same = told, access = replied)), tasks = counted, now, root_until, root_bits, root_group, pass = started, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                                        self(rooted = .Queued(got = woke), tasks = counted, now, root_until, root_bits, root_group, pass = started, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
                                     }
                                 }
                             }
                             .Waiting(now = lying, laid = laid, access = lies) {
-                                self(rooted = .Sleeping(asked = kind, now = lying, bound = b, laid = laid, same = told), tasks = begun, now, root_until = until, root_bits = 0, root_group = group, pass, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                                self(
+                                    rooted = .Sleeping(kind, box, asked = op, now = lying, bound = limit, laid = laid, same = told, access = lies),
+                                    tasks = begun,
+                                    now,
+                                    root_until = until,
+                                    root_bits = 0,
+                                    root_group = group,
+                                    pass,
+                                    looked,
+                                    since,
+                                    current = after,
+                                    own = (access = a, filled = fl, result = r, slots = s),
+                                )
                             }
                         }
                     }
-                };
-                .Refl = yielding;
-                (access = replied) = memory.write(at = mail, value = .Replied(reply = .Yield(result = .Ok(value = .Unit)), want = want), access = cleared);
-                // Where no pass is under way, the one after which the root
-                // runs is over what is queued.
-                (tasks = counted, queued) = queued_of(tasks);
-                started: u64 = match pass == 0 {
-                    .Yes { queued }
-                    .No { pass }
-                };
-                self(rooted = .Queued(got = .Replied(same = told, access = replied)), tasks = counted, now, root_until, root_bits, root_group, pass = started, looked, since, current = after, own = (access = a, filled = fl, result = r, slots = s))
+                }
             }
             .Queued(got) {
                 match pass == 0 {
@@ -3285,16 +3783,28 @@ run_loop = function (
                     }
                 }
             }
-            .Sleeping(asked = kind, now = lying, bound = b, laid = laid, same = told, access = mailed) {
+            .Sleeping(kind, box, asked = asked, now = lying, bound = b, laid = laid, same = told, access = mailed) {
                 match pass == 0 {
                     .No {
                         (tasks = taken, next = i, mark, below = inside) = unqueue(tasks);
-                        .Yes(proof = real) = i < no_seat else { .No { self(rooted = .Sleeping(asked = kind, now = lying, bound = b, laid = laid, same = told), tasks = taken, now, root_until, root_bits, root_group, pass = 0, looked, since) } };
+                        .Yes(proof = real) = i < no_seat else {
+                            .No { self(rooted = .Sleeping(kind, box, asked = asked, now = lying, bound = b, laid = laid, same = told, access = mailed), tasks = taken, now, root_until, root_bits, root_group, pass = 0, looked, since) }
+                        };
                         .Ok(value = (tasks = visited, over, joiner)) = visit(held, tasks = taken, i, mark, now, below = inside(real)) else {
                             .Error(reason) { .Error(reason) }
                         };
                         (tasks = woke, root_bits = by_end) = ends_wake(tasks = visited, over, joiner, root_group);
-                        self(rooted = .Sleeping(asked = kind, now = lying, bound = b, laid = laid, same = told), tasks = woke, now, root_until, root_bits = root_bits | by_end, root_group, pass = pass - 1, looked, since = add_wrap(a = since, b = 1).sum)
+                        self(
+                            rooted = .Sleeping(kind, box, asked = asked, now = lying, bound = b, laid = laid, same = told, access = mailed),
+                            tasks = woke,
+                            now,
+                            root_until,
+                            root_bits = root_bits | by_end,
+                            root_group,
+                            pass = pass - 1,
+                            looked,
+                            since = add_wrap(a = since, b = 1).sum,
+                        )
                     }
                     .Yes {
                         // The root runs where it was woken or its deadline
@@ -3314,14 +3824,14 @@ run_loop = function (
                                 // A bell the root waits on that rang wakes
                                 // it. Before a look that may sleep, its bell
                                 // is armed too, and the mark taken back after.
-                                (rang = root_rang) = touch_bell_at(op = mail.want.op.ref, how = 0, door);
+                                (rang = root_rang, access = m1) = touch_mail(kind, box, how = 0, door, op = lying, bound = b, access = mailed);
                                 quiet: u64 = match woken | root_rang == 0 {
                                     .Yes { 1 }
                                     .No { 0 }
                                 };
-                                (rang = early) = match quiet == 1 {
-                                    .Yes { touch_bell_at(op = mail.want.op.ref, how = 1, door) }
-                                    .No { (rang = 0) }
+                                (rang = early, access = m2) = match quiet == 1 {
+                                    .Yes { touch_mail(kind, box, how = 1, door, op = lying, bound = b, access = m1) }
+                                    .No { (rang = 0, access = m1) }
                                 };
                                 idle: u64 = match early == 0 {
                                     .Yes { quiet }
@@ -3336,55 +3846,117 @@ run_loop = function (
                                     }
                                     .No { 1 }
                                 };
-                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, asked, still = kept)) = look_out(held, tasks, events, size = slots, root_until, idle, waits, since, now, door, full = full) else {
+                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, asked = looked_at, still = kept)) = look_out(held, tasks, events, size = slots, root_until, idle, waits, since, now, door, full = full) else {
                                     .Error(reason) { .Error(reason) }
                                 };
-                                forgot: u64 = match asked == 1 {
+                                forgot: u64 = match looked_at == 1 {
                                     .Yes { 0 }
                                     .No { since }
                                 };
-                                (rang = late) = match quiet == 1 {
-                                    .Yes { touch_bell_at(op = mail.want.op.ref, how = 2, door) }
-                                    .No { (rang = 0) }
+                                (rang = late, access = m3) = match quiet == 1 {
+                                    .Yes { touch_mail(kind, box, how = 2, door, op = lying, bound = b, access = m2) }
+                                    .No { (rang = 0, access = m2) }
                                 };
                                 rung: u64 = match root_rang | early | late == 0 {
                                     .Yes { 0 }
                                     .No { in_ring }
                                 };
-                                self(rooted = .Sleeping(asked = kind, now = lying, bound = b, laid = laid, same = told), tasks = looked_out, now = later, root_until, root_bits = root_bits | by_turn | rung, root_group, pass, looked = 1, since = forgot, full = kept)
+                                self(
+                                    rooted = .Sleeping(kind, box, asked = asked, now = lying, bound = b, laid = laid, same = told, access = m3),
+                                    tasks = looked_out,
+                                    now = later,
+                                    root_until,
+                                    root_bits = root_bits | by_turn | rung,
+                                    root_group,
+                                    pass,
+                                    looked = 1,
+                                    since = forgot,
+                                    full = kept,
+                                )
                             }
                             .No {
                                 (tasks = counted, queued) = queued_of(tasks);
                                 .No = woken == 0 else {
-                                    .Yes { self(rooted = .Sleeping(asked = kind, now = lying, bound = b, laid = laid, same = told), tasks = counted, now, root_until, root_bits, root_group, pass = queued, looked = 0, since) }
+                                    .Yes {
+                                        self(
+                                            rooted = .Sleeping(kind, box, asked = asked, now = lying, bound = b, laid = laid, same = told, access = mailed),
+                                            tasks = counted,
+                                            now,
+                                            root_until,
+                                            root_bits,
+                                            root_group,
+                                            pass = queued,
+                                            looked = 0,
+                                            since,
+                                        )
+                                    }
                                 };
-                                bound = mail.want.bound;
+                                (until = limit, same = read, access = lies) = bound_of(kind, box, op = lying, bound = b, access = mailed);
+                                .Refl = read;
                                 (to = bits) = convert_wrap(x = root_bits & low_bits, sign = .Unsigned, width = .W32);
                                 match due == 1 {
                                     .Yes {
-                                        (tried) = give_up(op = mail.want.op.ref, bound, why = .TimedOut, mine, asked = kind, now = lying, laid = laid, low = low);
+                                        (tried) = give_up(kind, box, bound = limit, why = .TimedOut, mine, asked = asked, now = lying, laid = laid, access = lies, low = low);
                                         match tried {
-                                            .Answered(reply, empty = gone) {
-                                                memory.forget(at = mail.want.bound.ref);
-                                                (access = replied) = memory.write(at = mail, value = .Replied(reply, want = .Request(op = kind, bound = b)));
-                                                self(rooted = .Running(got = .Replied(same = told, access = replied)), tasks = counted, now, root_until = never, root_bits = 0, root_group = 0, pass = queued, looked = 0, since)
+                                            .Answered(reply = reply, access = replied) {
+                                                self(
+                                                    rooted = .Running(got = .Replied(want = .Asking(kind, asked, limit, box), reply = reply, same = told, access = replied)),
+                                                    tasks = counted,
+                                                    now,
+                                                    root_until = never,
+                                                    root_bits = 0,
+                                                    root_group = 0,
+                                                    pass = queued,
+                                                    looked = 0,
+                                                    since,
+                                                )
                                             }
-                                            .Waiting(now = later, laid = kept, access = lies) {
-                                                self(rooted = .Sleeping(asked = kind, now = later, bound = b, laid = kept, same = told), tasks = counted, now, root_until, root_bits = 0, root_group, pass = queued, looked = 0, since)
+                                            .Waiting(now = later, laid = kept, access = still) {
+                                                self(
+                                                    rooted = .Sleeping(kind, box, asked = asked, now = later, bound = limit, laid = kept, same = told, access = still),
+                                                    tasks = counted,
+                                                    now,
+                                                    root_until,
+                                                    root_bits = 0,
+                                                    root_group,
+                                                    pass = queued,
+                                                    looked = 0,
+                                                    since,
+                                                )
                                             }
                                         }
                                     }
                                     .No {
-                                        (tried = first) = retry(op = mail.want.op.ref, bound, bits, clock = now, mine, asked = kind, now = lying, laid = laid, low = low);
-                                        .Ok(value = (tasks = performed, tried)) = perform(tasks = counted, op = mail.want.op.ref, bound, tried = first, asked = kind, again = .Yes) else { .Error(reason) { .Error(reason) } };
+                                        (tried = first) = retry(kind, box, bound = limit, bits, clock = now, mine, asked = asked, now = lying, laid = laid, access = lies, low = low);
+                                        .Ok(value = (tasks = performed, tried)) = perform(tasks = counted, kind, box, bound = limit, tried = first, asked = asked, again = .Yes) else {
+                                            .Error(reason) { .Error(reason) }
+                                        };
                                         match tried {
-                                            .Answered(reply, empty = gone) {
-                                                memory.forget(at = mail.want.bound.ref);
-                                                (access = replied) = memory.write(at = mail, value = .Replied(reply, want = .Request(op = kind, bound = b)));
-                                                self(rooted = .Running(got = .Replied(same = told, access = replied)), tasks = performed, now, root_until = never, root_bits = 0, root_group = 0, pass = queued, looked = 0, since)
+                                            .Answered(reply = reply, access = replied) {
+                                                self(
+                                                    rooted = .Running(got = .Replied(want = .Asking(kind, asked, limit, box), reply = reply, same = told, access = replied)),
+                                                    tasks = performed,
+                                                    now,
+                                                    root_until = never,
+                                                    root_bits = 0,
+                                                    root_group = 0,
+                                                    pass = queued,
+                                                    looked = 0,
+                                                    since,
+                                                )
                                             }
-                                            .Waiting(now = later, laid = kept, access = lies) {
-                                                self(rooted = .Sleeping(asked = kind, now = later, bound = b, laid = kept, same = told), tasks = performed, now, root_until, root_bits = 0, root_group, pass = queued, looked = 0, since)
+                                            .Waiting(now = later, laid = kept, access = still) {
+                                                self(
+                                                    rooted = .Sleeping(kind, box, asked = asked, now = later, bound = limit, laid = kept, same = told, access = still),
+                                                    tasks = performed,
+                                                    now,
+                                                    root_until,
+                                                    root_bits = 0,
+                                                    root_group,
+                                                    pass = queued,
+                                                    looked = 0,
+                                                    since,
+                                                )
                                             }
                                         }
                                     }
@@ -3468,7 +4040,7 @@ block_on = function (
     done: List(Event),
     host: Host(done),
 ) -> Result((rt: Polling(thread), root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
-    .Fresh(shell = sh, header = hd, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
+    .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
     .Polling(poller = held, tables = kept, door = bell, polls = right, rings = rings, clears = clears) = rt;
     // A ring of a bell armed before the loop sleeps rings the doorbell: its
     // descriptor and 1, so never 0 (driver.lus).
@@ -3528,10 +4100,9 @@ block_on = function (
         seated = no_seat_used(at = seats, access = seats_blank, alloc = seats_owned).seated,
         in_use = .InUse(_, _, _),
     );
-    .Ok(value = (tasks = left, polls = back, still = kept_full, host = ran, empty = ml_back, own = (access = gone, value = got, result = filled, slots = empty))) = run_loop(
+    .Ok(value = (tasks = left, polls = back, still = kept_full, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) = run_loop(
         at = at.frame.ref,
         out = at.result.ref,
-        mail = at.mail.ref,
         held,
         tasks,
         events,
@@ -3542,7 +4113,6 @@ block_on = function (
         state = first,
         own = tokens,
         fresh = none,
-        empty = ml,
         polls = right,
         access = caught,
         full = caught_full,
@@ -3588,7 +4158,7 @@ block_on = function (
     .Ok(value = (
         rt = .Polling(poller = held, tables, door = bell, polls = back, rings = rings, clears = clears),
         host = emptied_seats,
-        ended = .Ended(shell = sh, header = hd, mail = ml_back, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
+        ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
     ))
 };
 
