@@ -1988,6 +1988,67 @@ pub asking = function (want: 0 Request, box: 0 Ref(MailOf(kind_of(want)))) -> As
     .Asking(kind_of(want), op_of(want), want.bound, box)
 };
 
+// A request by its kind: the kind, the operation as the record of that kind,
+// and the bound. A stop whose request's operation the code does not show
+// keeps it so, with the kind in the program and the equation to the request
+// (lang.md 2.5).
+pub Kinded = 0 type { pub Kinded(kind: OpKind, op: OpOf(kind), bound: Bound) };
+
+pub kinded = function (want: 0 Request) -> Kinded { .Kinded(kind_of(want), op_of(want), want.bound) };
+
+// The reply to a request kept by its kind.
+pub ReplyKinded = function (asked: Kinded) -> Type { ReplyOf(asked.kind, asked.op, asked.bound) };
+
+// The reply that lies in the mail of the kind a step read, at the request its
+// stop awaited, where the equation of the two kinded requests holds. The
+// address is the same and is one word at every kind, so the step reads the
+// reply at the type of the request, and each instance lays it out there.
+pub reply_ref = function (from: 0 Kinded, to: 0 Kinded, same: Eq(from, to), at: Ref(ReplyKinded(from)))
+    -> Ref(ReplyKinded(to)) {
+    .Refl = same;
+    at
+};
+
+pub reply_cast = 0 function (from: Kinded, to: Kinded, same: Eq(from, to), reply: ReplyKinded(from))
+    -> ReplyKinded(to) {
+    .Refl = same;
+    reply
+};
+
+pub reply_access = tracked function (
+    from: Kinded,
+    to: Kinded,
+    same: Eq(from, to),
+    at: Ref(ReplyKinded(from)),
+    reply: 0 ReplyKinded(from),
+    access: Access(at, .Init(reply)),
+    full: 0 Full(.Init(reply)),
+) -> (
+    access: Access(reply_ref(at, from = from, to = to, same = same), .Init(reply_cast(same, reply))),
+    full: 0 Full(.Init(reply_cast(same, reply))),
+) {
+    .Refl = same;
+};
+
+pub reply_emptied = tracked function (
+    from: Kinded,
+    to: Kinded,
+    same: Eq(from, to),
+    at: Ref(ReplyKinded(from)),
+    access: Access(reply_ref(at, from = from, to = to, same = same), .Uninit),
+) -> (access: Access(at, .Uninit)) {
+    .Refl = same;
+};
+
+// A request taken apart where the code does not show its operation, with the
+// equation of its parts to its kind: a branch on the operation makes that the
+// kind of the branch, whatever names the request (lang.md 2.5).
+pub split_request = function (want: Request)
+    -> (op: Op, bound: Bound, same: Eq(kinded(.Request(op, bound)), kinded(want))) {
+    .Request(op, bound) = want;
+    (op, bound, same = .Refl)
+};
+
 // The request written into the empty mail of its kind, where a step stops
 // (lang.md 2.5): its tag and the fields of its operation, and its bound.
 pub ask = function (want: Request, box: Ref(MailOf(kind_of(want))), empty: Access(box, .Uninit))
