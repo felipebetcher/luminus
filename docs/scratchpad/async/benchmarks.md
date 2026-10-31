@@ -757,6 +757,8 @@ Every task alive:
 | many_all rs_all_tokio_ct | 2,603 | 393,564 | 1.000 | 280.8 |
 | skynet lus_full_evented, two levels | 1,148 | 146,624 | 0.091 | 438.2 |
 | skynet lus_full_ring, two levels | 1,308 | 148,268 | 0.091 | 453.4 |
+| skynet lus_full_evented, depth 6 | 793 | 71,932 | 0.100 | 222.3 |
+| skynet lus_full_ring, depth 6 | 987 | 72,836 | 0.100 | 237.3 |
 | skynet c_full_machine | 418 | 70,868 | 1.010 | 56.6 |
 | skynet c_full_evented | 422 | 70,868 | 1.010 | 56.6 |
 | skynet rs_full_futures | 2,347 | 615,712 | 4.040 | 554.9 |
@@ -770,17 +772,14 @@ Every task alive:
 - The two-level rows are skynet's own tree with every task alive: the root
   places all 100,000 nodes in one group before it joins any, each node its
   ten leaves, 1,100,001 tasks. C's and Rust's are a tree of fan-out 10 and
-  depth 6 (1,111,111 tasks). `skynet_full` is now that tree too: it checks
-  since the formation walk reads a type once for the binders it names, and
-  it gives the right sum. It is not measured: it runs 2 minutes on
-  `evented`, where the two-level tree runs in under a second. 98.8% of its
-  instructions are `ends_wake` of `evented.lus`: at each task's end the
-  loop visits every seat it ever used and wakes each task waiting on a
-  group, since it keeps no map from a task to its group (lang.md 4.11).
-  The depth-6 tree has 111,111 nodes waiting on groups among 1.1 million
-  seats, so that is quadratic; `ring.lus` has the same `ends_wake`. The
-  fix is the driver's: a group's `waiter` could hold the seat of the task
-  that sleeps on it, so an end wakes that one task.
+  depth 6 (1,111,111 tasks). `skynet_full` is now that tree too (the
+  depth-6 rows, branch `perf/group-wake`): it checks since the formation
+  walk reads a type once for the binders it names. Before the wake by key
+  98.8% of its instructions were `ends_wake`: at each end the loop visited
+  every seat it ever used and woke each task waiting on a group, 111,111
+  of them among 1.1 million seats, which no callgrind run finished. Now a
+  wait lends the driver the group's `waiter`, the driver writes its key
+  there, and the member that ends hands it back: an end wakes one task.
 - Bytes per op count the seat tables of the loop (2^20 seats, 2^21 for
   `skynet_full`) and the group's cell spread over the operations; both are
   one allocation, mapped as the seats are used.
@@ -840,8 +839,13 @@ word or two a level, three levels at a million seats. The other 56,961
 instructions an answer are `evented`'s, the same with or without marks:
 the member's yield goes through the heap of a million sleeping deadlines
 (`swap_sleeper` 24,800, `wake_stopped` 11,600, `take_sleeper` 8,800,
-`give_up` 5,900, `settle` 3,904). That is the cost of one yield of a task
-when a million others sleep, and is the sleeper region's to look at.
+`give_up` 5,900, `settle` 3,904). That was the table of sleepers of
+`perf/evented-in-place` at `0651c63b`. On `3993d2aa`, where a parked
+request stays in its mail and the table is gone, the same program costs
+7,887 an answer, and 7,600 of them are not the answer's: the run with
+rounds stops a million parked sleepers at its end (999,999 calls of
+`give_up` from `wake_stopped`), where the run with none stops them before
+they park. A yield among a million sleepers costs about 300.
 
 Prior art: Linux's `sbitmap` scans its words from a per-CPU hint and has
 no level above them (it serves a queue's tags, a few thousand bits); Xen's
@@ -872,11 +876,18 @@ on the cloud machine (4 vCPUs), `checked` profile, one run each.
   most of the 44 s is the elaborator and the core checker over the
   member's tokens. The depth-6 `skynet_full` (six machines, five levels
   of groups) checks in about 78 s, of which the kernel is 11 s.
-- A closed `18446744073709551615` given where a `u64` is a type's argument
-  (the `narrow` of a look, written as a literal) made a build run for more
-  than 20 minutes in conversion: `bitwise` and `pow2` unfold bit by bit on
-  that number. The library now builds that word at run time
-  (`or(above, below)`). A literal that large in a type is still a trap.
+- The `2^64 - 1` trap. A closed `18446744073709551615` given where a `u64`
+  is a type's argument (the `narrow` of a look, written as a literal, and
+  so `nat(narrow)` in `pick_is: Eq(nat(pick), bitwise(.And, 64, ...))`)
+  made a build run for more than 20 minutes, in conversion, unfolding
+  `repeat_of` and `bitwise` on that number; it was stopped, not finished.
+  `pow2` at a closed width and the arithmetic are computed in binary; the
+  bit functions of the prelude are not, as far as this was seen. A `const
+  sub_wrap(a = 0, b = 1)`, which the checker computes, is the same number.
+  The library builds every such word at run time from a word it read
+  (`or(above, below)`, `or(word, not(word))`). To look at in the compiler
+  round: how many steps `bitwise` and `half` take on a closed number, and
+  whether they can be computed in binary as `add` and `div` are.
 - A type met again at the fields of each level of a recursive family
   (`L0`..`L5`, ten constructors each) hit `MAX_FORMERS_READ` in the
   formation walk (LUS9002) before the fix that reads it once for the
