@@ -61,7 +61,7 @@ race = async function (gc: Ref(GroupCell(runner, 2)), owned: Alloc(gc), opened: 
                     run,
                     step,
                     F = runner,
-                    head = gc.head.ref,
+                    front = gc.front.ref,
                     ids = ids,
                     part = memory.part_half(kept),
                     sid = sid,
@@ -74,7 +74,7 @@ race = async function (gc: Ref(GroupCell(runner, 2)), owned: Alloc(gc), opened: 
                     ender = ender,
                     waiter = waiter,
                 ).await;
-                (group = again) = driver.placed(F = runner, head = gc.head.ref, s, n = 2, at = gc, is = .Refl, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                (group = again) = driver.placed(at = gc, s, F = runner, n = 2, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
                 self(item = item + 1, winner, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (which = item))), group = again))
             }
             .No {
@@ -90,7 +90,7 @@ race = async function (gc: Ref(GroupCell(runner, 2)), owned: Alloc(gc), opened: 
                             .Yes {
                                 puts(text = "a runner won");
                                 (group = stopped) = driver.stop_all(at = gc, F = runner, n = 2, group = released);
-                                .CancelAll = driver.cancel_all(head = gc.head.ref).await;
+                                .CancelAll = driver.cancel_all(head = gc.front.head.ref).await;
                                 self(item, winner = value, held = .Held(seated = left, group = stopped))
                             }
                             .No {

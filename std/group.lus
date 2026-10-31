@@ -25,11 +25,11 @@ pub join_next = async function (
     group: Group(at, members),
     bound: Bound,
 ) -> (result: Result(Unit, Stopped), group: Group(at, members)) {
-    (mask = ended, live = seated, group = looked) = driver.ended_mask(F, head = at.head.ref, n = n, at = at, members = members, is = .Refl, group = group);
+    (mask = ended, live = seated, group = looked) = driver.ended_mask(at, F = F, n = n, members = members, group = group);
     .Yes = ended == 0 else { .No { (result = .Ok(value = .Unit), group = looked) } };
     .No = seated == 0 else { .Yes { (result = .Ok(value = .Unit), group = looked) } };
-    (mask = after, group = armed) = driver.armed_mask(F, head = at.head.ref, n = n, at = at, members = members, is = .Refl, group = looked);
+    (mask = after, group = armed) = driver.armed_mask(at, F = F, n = n, members = members, group = looked);
     .Yes = after == 0 else { .No { (result = .Ok(value = .Unit), group = armed) } };
-    .JoinNext(result) = driver.wait_next(head = at.head.ref, bound).await;
+    .JoinNext(result) = driver.wait_next(head = at.front.head.ref, bound).await;
     (result, group = armed)
 };
