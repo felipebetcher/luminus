@@ -246,6 +246,9 @@ pub enum Row {
     /// `seq_rmw(at, by, op, ..)` of `atomic.lus`: `AtomicRmw` at `seqcell`,
     /// by the operation the key `op` names.
     SeqRmw,
+    /// `rise_store(at, value, ..)` of `atomic.lus`: `AtomicStore` at
+    /// `release`, its one order.
+    RiseStore,
     /// `read(T, at, part, device, plain)` of `device.lus`: a volatile load of
     /// each leaf of `T`.
     DeviceRead,
@@ -544,7 +547,7 @@ enum IntegerShape {
 }
 
 /// Each extern of the library that is not of the integers, and its row.
-const FIXED: [(Known, Row); 46] = [
+const FIXED: [(Known, Row); 48] = [
     (Known::MemoryAllocFunction, Row::Alloc),
     (Known::MemoryAllocArray, Row::AllocArray),
     (Known::MemoryResizeArray, Row::Resize),
@@ -572,6 +575,8 @@ const FIXED: [(Known, Row); 46] = [
     (Known::AtomicSeqStore, Row::SeqStore),
     (Known::AtomicSeqCompareExchange, Row::SeqCompareExchange),
     (Known::AtomicSeqRmw, Row::SeqRmw),
+    (Known::AtomicRiseLoad, Row::AtomicLoad),
+    (Known::AtomicRiseStore, Row::RiseStore),
     (Known::DeviceRead, Row::DeviceRead),
     (Known::DeviceWrite, Row::DeviceWrite),
     (Known::ProphecyResolve, Row::ProphecyResolve),
@@ -1026,6 +1031,9 @@ impl Externs {
             Row::SeqRmw => Kind::AtomicArith {
                 op: ask.rmw_op()?,
                 order: Order::SequentialCell,
+            },
+            Row::RiseStore => Kind::AtomicStore {
+                order: Order::Release,
             },
             Row::Address => Kind::Address,
             Row::WithAddress => Kind::WithAddress,

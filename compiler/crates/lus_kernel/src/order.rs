@@ -268,13 +268,15 @@ fn instruction<S: Terms>(
         .iter()
         .position(|one| *one == Some(callee))?;
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
-    // `rmw` (`op`, which is no order, then `order`), `fence`.
+    // `rmw` (`op`, which is no order, then `order`), `fence`, `rise_load`,
+    // and `rise_store`, which has no key.
     Some(match at {
-        0 => &[Some(READ)],
+        0 | 5 => &[Some(READ)],
         1 => &[Some(WRITE)],
         2 => &[None, Some(READ)],
         3 => &[None, None],
-        _ => &[Some(FENCE)],
+        4 => &[Some(FENCE)],
+        _ => &[],
     })
 }
 

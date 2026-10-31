@@ -1121,6 +1121,14 @@ table! {
     AtomicSeqCompareExchange: "atomic" "seq_compare_exchange" Global;
     AtomicSeqRmw: "atomic" "seq_rmw" Global;
     ///
+    /// `rise_load` of `atomic.lus`, the load of a rising cell (`lang.md`
+    /// 4.10).
+    AtomicRiseLoad: "atomic" "rise_load" Global;
+    ///
+    /// `rise_store` of `atomic.lus`, the one write of a rising cell, a store
+    /// at `.Release` (`lang.md` 4.10).
+    AtomicRiseStore: "atomic" "rise_store" Global;
+    ///
     /// `Seen` of `atomic.lus`, what a thread has seen of an atomic cell, a
     /// token with a part (`lang.md` 4.10).
     AtomicSeen: "atomic" "Seen" Global;
@@ -1132,6 +1140,10 @@ table! {
     AtomicJoinSeen: "atomic" "join_seen" Global;
     AtomicCell: "atomic" "Cell" Global;
     AtomicSeqCell: "atomic" "SeqCell" Global;
+    ///
+    /// `RiseCell` of `atomic.lus`, a rising cell with its state, objective
+    /// as a `Cell` is (`lang.md` 4.10).
+    AtomicRiseCell: "atomic" "RiseCell" Global;
     AtomicWrote: "atomic" "Wrote" Global;
     AtomicIn: "atomic" "In" Global;
     AtomicTurn: "atomic" "Turn" Global;
@@ -1261,13 +1273,16 @@ impl Known {
         Known::MachineConvertWrap,
     ];
 
-    /// The atomic instructions of `lang.md` 4.10 that take an order.
-    pub const INSTRUCTIONS: [Known; 5] = [
+    /// The atomic instructions of `lang.md` 4.10 over a `Cell` and a
+    /// `RiseCell`, and the fence: each but `rise_store` takes an order.
+    pub const INSTRUCTIONS: [Known; 7] = [
         Known::AtomicLoad,
         Known::AtomicStore,
         Known::AtomicCompareExchange,
         Known::AtomicRmw,
         Known::AtomicFence,
+        Known::AtomicRiseLoad,
+        Known::AtomicRiseStore,
     ];
 
     /// The sequential atomic instructions of `lang.md` 4.10, in the order of
@@ -1412,6 +1427,7 @@ impl Known {
             | Known::MemoryAlloc
             | Known::AtomicCell
             | Known::AtomicSeqCell
+            | Known::AtomicRiseCell
             | Known::AtomicWrote
             | Known::ProphecyProphecy
             | Known::ThreadsThread => Some(true),

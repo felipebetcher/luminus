@@ -10399,6 +10399,114 @@ and the whole `Seen` a thread cancels the invariant and holds the `SeqCell`:
 no other thread writes, and what it loads then is what the cell holds until
 it writes.
 
+**A rising cell.** A rising cell is an atomic cell with one writer, whose
+every write is a store at `.Release` of a value above the last. A load of
+it may read a write that is not the last, as a load of a `Cell` does; what
+a rising cell adds is that its writes are in the order of their values, and
+their views too. So a reader that read the value `got` has seen the view of
+every write of a value up to `got`, and takes out what each of them
+published.
+
+```
+pub extern RiseCell: function (at: Ref(u64), id: Name, value: u64, w: Write) -> tracked Type;
+
+pub extern rise_share: tracked function (
+    at: Ref(u64), value: 0 u64, P: tracked Type, access: Access(at, value), publish: P,
+) -> (id: Name, w: Write, cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1),
+      saw: In(view(w)), published: At(P, view(w)), wrote: Wrote(id, w, value), turn: Turn(at, id, w));
+
+pub extern rise_unshare: tracked function (at: Ref(u64), id: Name, value: 0 u64, w: Write,
+                                           cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1),
+                                           turn: Turn(at, id, w))
+    -> (access: Access(at, value));
+
+pub extern rise_whole_seen: tracked function (at: Ref(u64), id: Name, value: 0 u64, w: Write,
+                                              cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1))
+    -> (cell, seen, saw: In(view(w)));
+
+pub extern rise_turn_last: tracked function (
+    at: Ref(u64), id: Name, value: 0 u64, w: Write, r: Write, mine: 0 u64,
+    cell: RiseCell(at, id, value, w), turn: Turn(at, id, r), wrote: Wrote(id, r, mine),
+) -> (cell, turn, same: Eq(r, w), value: Eq(mine, value));
+
+pub extern rise_below: tracked function (
+    at: Ref(u64), id: Name, value: 0 u64, w: Write, r: Write, got: 0 u64,
+    cell: RiseCell(at, id, value, w), wrote: Wrote(id, r, got),
+) -> (cell, below: Le(nat(got), nat(value)));
+
+pub extern risen: tracked function (
+    at: Ref(u64), id: Name, value: 0 u64, w: Write, r1: Write, v1: 0 u64, r2: Write, v2: 0 u64,
+    cell: RiseCell(at, id, value, w), first: Wrote(id, r1, v1), second: Wrote(id, r2, v2),
+    le: Le(nat(v1), nat(v2)),
+) -> (cell, le: ViewLe(view(r1), view(r2)));
+
+pub extern rise_load: function (
+    at: Ref(u64), order: const Order,
+    id: Name, value: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View,
+    cell: RiseCell(at, id, value, w), seen: Seen(at, id, part), saw: In(before),
+    mask: Mask(thread, bound),
+) -> (got: u64, r: Write, now: View,
+      cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
+      wrote: Wrote(id, r, got), below: Le(nat(got), nat(value)),
+      read: Acquired(order, view(r), now, thread),
+      mask);
+
+pub extern rise_store: function (
+    at: Ref(u64), value: u64,
+    id: Name, old: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View,
+    cell: RiseCell(at, id, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
+    grows: Lt(nat(old), nat(value)), knows: ViewLe(view(w), before),
+    mask: Mask(thread, bound),
+) -> (next: Write, now: View,
+      cell: RiseCell(at, id, value, next), seen: At(Seen(at, id, part), now), saw: In(now),
+      turn: At(Turn(at, id, next), now),
+      wrote: Wrote(id, next, value), after: ViewLe(before, now),
+      carries: ViewLe(now, view(next)), behind: ViewLe(view(next), now),
+      mask);
+```
+
+- `RiseCell(at, id, value, w)` is a token: the cell at `at` is a rising
+  cell, and its last write, `w`, wrote `value`, the state. It is objective,
+  as a `Cell` is, and it is what the content of an invariant holds of a
+  rising cell that threads share. `Seen`, `Turn` and `Wrote` are those of an
+  atomic cell, over the name of the rising cell.
+- `rise_share` takes the whole access to a cell of a `u64` and makes it a
+  rising cell, as `share` does a `Cell`. It gives the `Turn` of the first
+  write: its holder is the one writer. `rise_unshare` takes the cell, the
+  whole `Seen` and the `Turn`, and gives the access back, with the state in
+  it, and `rise_whole_seen` gives the holder of the whole
+  `Seen` the `In` of the last write, as `whole_seen` does.
+- `rise_load` is a load at an order that reads, as `load` is: it gives the
+  value of some write `r`, `Wrote(id, r, got)`, and with `.Acquire` the
+  thread has seen `view(r)`. It gives `below` too: the value is at most the
+  state.
+- `rise_store` is the one write. It asks the `Turn` of the last write, a
+  value above the state, `grows`, and that the thread has seen the view of
+  the last write, `knows`. It is at `.Release`, and takes no order: its view
+  is `now`, the view of the thread after it. It gives the `Turn` of the new
+  write, which is the last.
+- `rise_turn_last` says that a `Turn` is of the last write, and that the
+  value its holder wrote there is the state.
+- `risen` is the law of a rising cell: of two writes, the one of the lower
+  or equal value has the lower or equal view. Values never repeat, so two
+  writes of one value are one write.
+- `rise_below` says that a write of the cell wrote at most the state: the
+  state only rises, so a value read before is still at most it when the
+  invariant is opened again.
+
+No `compare_exchange`, `rmw` or `store` takes a `RiseCell`, so no other
+write is ever made, and the law holds of every write the cell has. A
+`RiseCell` is not made from a `Cell`, nor a `Cell` from a `RiseCell`.
+
+What a rising cell publishes goes into the content of its invariant under
+the stamp of the write that publishes it, with the `Wrote` of that write, and
+not under the stamp of the last write: a reader has seen the write it read,
+and maybe none after it. With `risen`, the `In` of the write it read
+reaches the stamp of every write of a value up to it. A ring of one sender
+and one receiver is two rising cells, the count of what was sent and the
+count of what was received, each written by its own side (`channel.lus`,
+section 4.11).
+
 A read whose order does not acquire never passes a later store: section 5
 says what the compiler puts after it.
 
@@ -11790,7 +11898,7 @@ the compiler's.
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
-| `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `Rmw`, `rmw_value`, `RmwFits`, `rmw`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_rmw` (section 4.10) |
+| `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `Rmw`, `rmw_value`, `RmwFits`, `rmw`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_rmw`; `RiseCell`, `rise_share`, `rise_unshare`, `rise_whole_seen`, `rise_turn_last`, `rise_below`, `risen`, `rise_load`, `rise_store` (section 4.10) |
 | `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; an array of a `Plain` type, `same_take`, `same_skip`, `same_move`, `cells_same`, `room_split`, `place_shift`, `part_fits`, `part_split`, `part_inside`, `split_at`, `past_both`, `reads_same`, `rep_cells_len`, `room_head`, `room_tail`, `window_inside`, `as_long`, `numbers_cells`, `when_sized`, `when_sized_yes`, `whole_array`, `all_room`, `valid_cells` and `plain_array`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device`, which are definitions (sections 4.2 and 4.6) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with its allocator and its instance in its type, and `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the token of the allocator of every node are in a list that the header holds `tracked`, so the header is two words and a node three |

@@ -1088,3 +1088,164 @@ pub extern seq_rmw: function (
     after: ViewLe(before, now),
     mask,
 );
+
+// ---- A rising cell ---------------------------------------------------------
+// An atomic cell with one writer, whose every write is a store at .Release of
+// a value above the last. Its writes are in the order of their values, and so
+// are their views: a reader that read a value has seen the view of every write
+// of a value up to it, and takes out what each of them published, under its
+// own stamp in the content of the invariant.
+//
+// RiseCell(at, id, value, w) is a token: the cell at `at` is a rising cell,
+// and its last write, `w`, wrote `value`. It is objective, as a Cell is. The
+// Seen, the Turn and the Wrote are those of an atomic cell, over its name. The
+// holder of the Turn is the one writer.
+//
+// The instructions below are the only ones that take a RiseCell: no store,
+// compare and exchange or update in place of a Cell writes it, so the law of
+// `risen` holds of every write it has.
+pub extern RiseCell: function (at: Ref(u64), id: Name, value: u64, w: Write) -> tracked Type;
+
+// Makes the cell a rising cell, as `share` does an atomic cell, with the Turn
+// of its first write.
+pub extern rise_share: tracked function (at: Ref(u64), value: 0 u64, P: tracked Type, access: Access(at, value), publish: P)
+    -> (
+    id: Name,
+    w: Write,
+    cell: RiseCell(at, id, value, w),
+    seen: Seen(at, id, 1),
+    saw: In(view(w)),
+    published: At(P, view(w)),
+    wrote: Wrote(id, w, value),
+    turn: Turn(at, id, w),
+);
+
+// Gives the access back, with the state in it, for the cell, the whole Seen and
+// the Turn: no write is left to make.
+pub extern rise_unshare: tracked function (
+    at: Ref(u64),
+    id: Name,
+    value: 0 u64,
+    w: Write,
+    cell: RiseCell(at, id, value, w),
+    seen: Seen(at, id, 1),
+    turn: Turn(at, id, w),
+) -> (access: Access(at, value));
+
+// The holder of the whole Seen has seen the last write.
+pub extern rise_whole_seen: tracked function (
+    at: Ref(u64),
+    id: Name,
+    value: 0 u64,
+    w: Write,
+    cell: RiseCell(at, id, value, w),
+    seen: Seen(at, id, 1),
+) -> (cell, seen, saw: In(view(w)));
+
+// A Turn is of the last write, and the value its holder wrote there is the
+// state.
+pub extern rise_turn_last: tracked function (
+    at: Ref(u64),
+    id: Name,
+    value: 0 u64,
+    w: Write,
+    r: Write,
+    mine: 0 u64,
+    cell: RiseCell(at, id, value, w),
+    turn: Turn(at, id, r),
+    wrote: Wrote(id, r, mine),
+) -> (cell, turn, same: Eq(r, w), value: Eq(mine, value));
+
+// A write of the cell wrote at most the state: the state only rises.
+pub extern rise_below: tracked function (
+    at: Ref(u64),
+    id: Name,
+    value: 0 u64,
+    w: Write,
+    r: Write,
+    got: 0 u64,
+    cell: RiseCell(at, id, value, w),
+    wrote: Wrote(id, r, got),
+) -> (cell, below: Le(nat(got), nat(value)));
+
+// The law of a rising cell: of two writes, the one of the lower or equal value
+// has the lower or equal view. Values never repeat, so two writes of one value
+// are one write.
+pub extern risen: tracked function (
+    at: Ref(u64),
+    id: Name,
+    value: 0 u64,
+    w: Write,
+    r1: Write,
+    v1: 0 u64,
+    r2: Write,
+    v2: 0 u64,
+    cell: RiseCell(at, id, value, w),
+    first: Wrote(id, r1, v1),
+    second: Wrote(id, r2, v2),
+    le: Le(nat(v1), nat(v2)),
+) -> (cell, le: ViewLe(view(r1), view(r2)));
+
+// A load, as `load` of a Cell: the value of some write `r`, which is at most
+// the state.
+pub extern rise_load: function (
+    at: Ref(u64),
+    order: const Order,
+    id: Name,
+    value: 0 u64,
+    w: Write,
+    part: Part,
+    thread: ThreadId,
+    bound: Bound,
+    before: View,
+    cell: RiseCell(at, id, value, w),
+    seen: Seen(at, id, part),
+    saw: In(before),
+    mask: Mask(thread, bound),
+) -> (
+    got: u64,
+    r: Write,
+    now: View,
+    cell,
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    after: ViewLe(before, now),
+    wrote: Wrote(id, r, got),
+    below: Le(nat(got), nat(value)),
+    read: Acquired(order, view(r), now, thread),
+    mask,
+);
+
+// The one write: a store at .Release, by the holder of the Turn, who has seen
+// the last write, of a value above the state. Its view is the view of the
+// thread after it.
+pub extern rise_store: function (
+    at: Ref(u64),
+    value: u64,
+    id: Name,
+    old: 0 u64,
+    w: Write,
+    part: Part,
+    thread: ThreadId,
+    bound: Bound,
+    before: View,
+    cell: RiseCell(at, id, old, w),
+    seen: Seen(at, id, part),
+    turn: Turn(at, id, w),
+    saw: In(before),
+    grows: Lt(nat(old), nat(value)),
+    knows: ViewLe(view(w), before),
+    mask: Mask(thread, bound),
+) -> (
+    next: Write,
+    now: View,
+    cell: RiseCell(at, id, value, next),
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    turn: At(Turn(at, id, next), now),
+    wrote: Wrote(id, next, value),
+    after: ViewLe(before, now),
+    carries: ViewLe(now, view(next)),
+    behind: ViewLe(view(next), now),
+    mask,
+);

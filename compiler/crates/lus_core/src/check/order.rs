@@ -115,7 +115,7 @@ const FENCE: &[Order] = &[Order::Acquire, Order::Release, Order::Sequential];
 /// [`Walk::call`], `lus_elab::call::orders_admitted`.
 pub fn admitted(instruction: usize, key: usize) -> Option<&'static [Order]> {
     match (instruction, key) {
-        (0, 0) | (2, 1) => Some(READ),
+        (0, 0) | (2, 1) | (5, 0) => Some(READ),
         (1, 0) => Some(WRITE),
         (4, 0) => Some(FENCE),
         _ => None,
