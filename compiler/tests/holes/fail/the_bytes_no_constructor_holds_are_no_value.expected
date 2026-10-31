@@ -1,0 +1,10 @@
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `Stopped`: the tag at byte 0 is 100, in the field `error`, and the type has 21 constructors, numbered from 0
+  --> compiler/tests/holes/fail/the_bytes_no_constructor_holds_are_no_value/main.lus:11:142
+   |
+11 | stray = function () -> bytes.Valid(Stopped, [.Init(bytes.number(n = 100)), .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit]) { _ };   //~ ERROR LUS3005
+   |                                                                                                                                              ^
+   = type: Stopped
+   = bytes: Cons(bytes.number(n = 100), Cons(Uninit, Cons(Uninit, Cons(Uninit, Cons(Uninit, Cons(Uninit, Cons(Uninit, Cons(Uninit, Nil))))))))
+   = byte: 0
+   = field: error
+1 error

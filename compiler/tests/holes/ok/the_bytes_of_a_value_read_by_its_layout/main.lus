@@ -4,7 +4,9 @@
 // byte by byte. A constructor written out has the bytes of its number as its
 // tag. An address the program has in hand is bounded, so a value in hand
 // with an address in it is a value of its bytes. A constructor kept in a
-// value the other one never holds is read by that value (lang.md 5).
+// value the other one never holds is read by that value (lang.md 5), and
+// a type of that shape inside another leaves the values below the ones it
+// took, as `Option(Stopped)` keeps `.None` at 253.
 
 bytes = std.bytes;
 (Ref, Part) = std.memory;
@@ -35,6 +37,10 @@ Error = type { A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, 
 Stopped = type { Failed(error: Error), Cancelled, TimedOut };
 
 a_none = function () -> bytes.Valid(Option(Ref(u64)), [.Init(bytes.number(n = 0)); 8]) { _ };
+
+a_nested_none = function () -> bytes.Valid(Option(Option(u8)), [.Init(bytes.number(n = 255)), .Uninit]) { _ };
+
+a_none_below_the_kept_ones = function () -> bytes.Valid(Option(Stopped), [.Init(bytes.number(n = 253)), .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit]) { _ };
 
 a_kept_constructor = function () -> bytes.Valid(Stopped, [.Init(bytes.number(n = 254)), .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit]) { _ };
 

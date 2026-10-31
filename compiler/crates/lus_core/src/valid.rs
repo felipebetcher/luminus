@@ -977,9 +977,16 @@ impl Walk<'_> {
         whole: Value,
         rec: u32,
     ) -> Result<Laid, CoreError> {
-        // A record holds the address of its own type and never the type.
+        // A record holds the address of its own type and never the type, so
+        // a former met again inside itself is another instance, as the inner
+        // `Option` of `Option(Option(u8))`, where that instance has a layout.
+        // Where it has none it holds itself, and the walk would not end.
         if self.formers.contains(&id) {
-            return self.open(whole);
+            let lookup = |level: Lvl| self.type_of(level);
+            let seen = Locals::Lookup(self.level(), &lookup);
+            if crate::layout::laid(cx, seen, &whole)?.is_none() {
+                return self.open(whole);
+            }
         }
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let params = cx.store().telescope_len(decl.params) as usize;
