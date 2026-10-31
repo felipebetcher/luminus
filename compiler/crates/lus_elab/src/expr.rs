@@ -365,6 +365,10 @@ fn array_of_length(
     {
         return check_against(ctx, term, &found, expected, origin);
     }
+    // A literal of the list that waited for its type, as the `0` of
+    // `replicate(k, Content.Init(0))`, has it now: typed, it no longer holds
+    // the length's goal back.
+    crate::literal::settle_known(ctx)?;
     match crate::memory::has_the_length(ctx, term, cells, len, origin)? {
         Length::Held => Ok(term),
         // The list carries the proof of its length (`lang.md` 2.10).

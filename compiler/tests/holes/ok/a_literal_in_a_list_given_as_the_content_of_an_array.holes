@@ -1,0 +1,13 @@
+hole compiler/tests/holes/ok/a_literal_in_a_list_given_as_the_content_of_an_array/main.lus:12:36
+  goal Lt(0, nat(k))
+  hypothesis the `proof` that `.Yes` leaves out at line 11: Less(0, k)
+  hypothesis the hypothesis of the branch `.Yes` at line 11: Eq(lt(a = 0, b = k), Yes)
+  decided
+hole compiler/tests/holes/ok/a_literal_in_a_list_given_as_the_content_of_an_array/main.lus:12:36
+  goal Eq(length(replicate(nat(k), 0)), nat(k))
+  hypothesis the `proof` that `.Yes` leaves out at line 11: Less(0, k)
+  hypothesis the hypothesis of the branch `.Yes` at line 11: Eq(lt(a = 0, b = k), Yes)
+  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(k)), base)
+  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = base)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = base)), memory.size(Array(u64, nat(k)))), 18446744073709551616)
+  decided
