@@ -2467,3 +2467,27 @@ kernel keeps what it found of each pair of calls, for one outermost `conv`,
 an `Equal` only where it found no equality of levels. The check of the
 library: unfoldings 13,382,054 to 13,382,052, peak 400 to 403 MB.
 
+
+## 62. What was kept of a hypothesis is written with a name given since
+
+Fixed in `f3a0be3a6`; the test is the build case `union`, which stopped on
+the assertion of `hypotheses.rs:433` in the checked build. What a hole reads
+of the paths from a local is kept for later holes. The check that compares
+it with a new read made that read with names on, so a value named since the
+read was written as the name in one and in full in the other. The new read
+writes every value out, and a read that wrote a name given after the local
+is no longer kept.
+
+## 63. A mend decided a proof the program named
+
+Fixed, with `a_mend_keeps_the_proof_its_shell_names` and the fail tests
+`a_mend_decides_again_a_proof_whose_field_was_written` and
+`a_mend_keeps_no_proof_of_a_content_that_changed`. Found on evented's read
+whose buffer is lent in place: the record a mend builds decided `whole:
+Eq(nat(size), n)` before it asked the shell, so the content had another
+proof than `sized`, and a content that named `sized` was refused (LUS2001,
+LUS3002). A proposition of the constructor whose type at the content of the
+shell is its type now is the shell's (lang.md 2.10). The kernel refuses a
+hand-built mend that keeps the shell's proof after the field its type names
+was written (`a_mend_keeps_the_proof_of_its_shell_only_where_the_type_is_the_same`).
+`channel.core` names `held.size` and `held.small` where it named `_`.
