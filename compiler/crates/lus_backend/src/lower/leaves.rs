@@ -99,9 +99,10 @@ use std::collections::BTreeMap;
 use lus_core::check::nosize::no_size;
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Name, TelescopeId, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
+use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Binder;
@@ -329,11 +330,13 @@ enum Shape {
     Array { of: Value, length: Value },
     /// `Unaligned(T)`: what `T` is made of, at alignment 1.
     Unaligned { of: Value },
-    /// A tuple type, or a type of one constructor: its fields in order.
+    /// A tuple type, or a type of one constructor: its fields in order,
+    /// and the telescope they are declared by.
     Record {
         former: Option<TypeConId>,
         args: Vec<Option<TypeKey>>,
         fields: Vec<Field>,
+        telescope: TelescopeId,
     },
     /// A type of two constructors or more: the fields of each, and whether
     /// it needs a tag (`lang.md` 3.3).
@@ -520,6 +523,7 @@ impl Leaves {
                     former,
                     args,
                     fields,
+                    ..
                 } = self.shape(&mut ask, depth, &forced)?
                 else {
                     return Ok(None);
@@ -821,11 +825,13 @@ impl Leaves {
                 former,
                 args,
                 fields,
+                telescope,
             } => {
                 self.enter(ask, former, key, args)?;
                 let members = self.members::<A>(ask, depth, &fields);
                 self.stack.pop();
-                A::record(self, ask, former, &fields, members?)
+                let members = A::narrow(self, ask, telescope, &fields, members?)?;
+                A::record(self, ask, former, &fields, members)
             }
             Shape::Variant {
                 former,
@@ -904,6 +910,62 @@ impl Leaves {
         Ok(lus_core::layout::size_align(ask.cx, locals, ty)?
             .and_then(|(_, align)| u64::try_from(align).ok())
             .and_then(A::empty))
+    }
+
+    /// What each field of a record holds in memory, each unsigned integer
+    /// that proofs beside it bound narrowed to the values they leave
+    /// (`lang.md` 5). The proofs are read as the checker reads them, off the
+    /// telescope the record is declared by: a field held at `0` whose type
+    /// is written `Lt(nat(f), c)`, `Le(nat(f), c)`, `Lt(c, nat(f))` or
+    /// `Le(c, nat(f))`, `c` a numeral, and several at once intersect. A
+    /// bound that leaves every value says nothing, and one that leaves none
+    /// is no bound: the type has no value then, which no layout reads.
+    fn narrowed(
+        &self,
+        ask: &mut Ask<'_>,
+        telescope: TelescopeId,
+        fields: &[Field],
+        lays: Vec<Option<Lay>>,
+    ) -> Result<Vec<Option<Lay>>, LeafError> {
+        let binders = ask
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let zero: Vec<bool> = fields
+            .iter()
+            .map(|field| field.mark == Mark::Erased)
+            .collect();
+        let proven = lus_core::layout::proven(ask.cx, &binders, &zero);
+        let mut out = Vec::with_capacity(lays.len());
+        for ((lay, field), (low, high)) in lays.into_iter().zip(fields).zip(proven) {
+            let narrowed = match (&lay, low.is_some() || high.is_some()) {
+                (Some(Lay::Leaf(of)), true) if self.unsigned_of(ask, &field.ty)? == Some(*of) => {
+                    bounded(*of, low, high)
+                }
+                _ => None,
+            };
+            out.push(narrowed.or(lay));
+        }
+        Ok(out)
+    }
+
+    /// The runtime type of a forced type that is an unsigned integer type
+    /// of `machine.lus`, and `None` for any other type. Only a field of an
+    /// unsigned integer type is narrowed (`lang.md` 5): not a signed one,
+    /// nor a record that holds one integer.
+    fn unsigned_of(&self, ask: &mut Ask<'_>, forced: &Value) -> Result<Option<Ty>, LeafError> {
+        let Value::Rigid(Head::Global(_), spine) = forced else {
+            return Ok(None);
+        };
+        if self.declared_of(forced) != Some(Declared::Integer) {
+            return Ok(None);
+        }
+        Ok(match integer_of_keys(ask, spine)? {
+            (false, ty) => Some(ty),
+            (true, _) => None,
+        })
     }
 
     // ---- structs, variants and names -------------------------------------------
@@ -1002,6 +1064,7 @@ impl Leaves {
                     former: None,
                     args: Vec::new(),
                     fields,
+                    telescope: closure.telescope,
                 })
             }
             Value::TypeCon(id, args) => self.inductive(ask, depth, *id, args),
@@ -1071,10 +1134,11 @@ impl Leaves {
             });
         }
         match opened.pop() {
-            Some((_, fields)) => Ok(Shape::Record {
+            Some((ctor, fields)) => Ok(Shape::Record {
                 former: Some(id),
                 args: type_args,
                 fields,
+                telescope: ctor_telescope(ask, ctor)?,
             }),
             // A type with no constructor has no size, and was answered before.
             None => Err(LeafError::Internal(
@@ -1183,6 +1247,7 @@ impl Leaves {
         let mut lays = Vec::with_capacity(ctors.len());
         for (ctor, fields) in ctors {
             let members = self.members::<AskLay>(ask, depth, &fields)?;
+            let members = self.narrowed(ask, ctor_telescope(ask, ctor)?, &fields, members)?;
             let own: Vec<Lay> = members.into_iter().flatten().collect();
             let mut leaves = Vec::new();
             for lay in &own {
@@ -1234,7 +1299,7 @@ impl Leaves {
         }
         let next = rec.saturating_add(1);
         match lay {
-            Lay::Leaf(ty) => out.push(*ty),
+            Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => out.push(*ty),
             Lay::Unaligned(of) => self.memory_leaves(of, out, next)?,
             Lay::Struct(id) => {
                 let fields = self
@@ -1390,6 +1455,20 @@ trait Answer {
     /// `Unaligned(T)`, from the answer of `T`.
     fn unaligned(of: Self::Out) -> Self::Out;
 
+    /// The answer of each field of a record, with each unsigned integer
+    /// that proofs beside it bound narrowed to the values they leave
+    /// (`lang.md` 5). Only a layout reads a bound, so every other answer is
+    /// kept as it is.
+    fn narrow(
+        _table: &Leaves,
+        _ask: &mut Ask<'_>,
+        _telescope: TelescopeId,
+        _fields: &[Field],
+        members: Vec<Option<Self::Out>>,
+    ) -> Result<Vec<Option<Self::Out>>, LeafError> {
+        Ok(members)
+    }
+
     /// A tuple type or a type of one constructor, from the answer of each
     /// field that takes part in it.
     fn record(
@@ -1493,6 +1572,7 @@ impl Answer for AskLeaves {
             // as its own layout says (`lang.md` 5): a record keeps its
             // padding there.
             let lays = table.members::<AskLay>(ask, depth, &fields)?;
+            let lays = table.narrowed(ask, ctor_telescope(ask, ctor)?, &fields, lays)?;
             let lays: Vec<Lay> = lays.into_iter().flatten().collect();
             found.push((ctor, leaves, in_memory(&lays)));
         }
@@ -1549,6 +1629,16 @@ impl Answer for AskLay {
         Lay::unaligned(of)
     }
 
+    fn narrow(
+        table: &Leaves,
+        ask: &mut Ask<'_>,
+        telescope: TelescopeId,
+        fields: &[Field],
+        members: Vec<Option<Lay>>,
+    ) -> Result<Vec<Option<Lay>>, LeafError> {
+        table.narrowed(ask, telescope, fields, members)
+    }
+
     fn record(
         table: &mut Leaves,
         ask: &mut Ask<'_>,
@@ -1560,8 +1650,10 @@ impl Answer for AskLay {
         match lays.as_slice() {
             [] => Err(NoLayout::NoSize.into()),
             // A record of one leaf is that leaf: it needs no struct, and its
-            // one field is at the address of the record.
-            [Lay::Leaf(one)] => Ok(Lay::Leaf(*one)),
+            // one field is at the address of the record. A bound stays on
+            // it, so a type that holds the record has its niche (`lang.md`
+            // 5).
+            [one @ (Lay::Leaf(_) | Lay::Bounded { .. })] => Ok(one.clone()),
             _ => table.make_struct(ask, former, lays),
         }
     }
@@ -1592,7 +1684,7 @@ impl Answer for AskLay {
         let Some(target) = table.target else {
             return Ok(());
         };
-        if matches!(found, Lay::Leaf(_)) {
+        if found.leaf().is_some() {
             return Ok(());
         }
         match lay_alone(table.builder.program(), target, found) {
@@ -1866,8 +1958,10 @@ fn repeated<T: Clone>(
 }
 
 /// What the fields of a constructor hold in memory, when one of them is a
-/// struct, an array or at alignment 1, and `None` when each is its one
-/// leaf: the variant then lays the leaves out itself.
+/// struct, an array, at alignment 1 or a bounded integer, and `None` when
+/// each is its one leaf: the variant then lays the leaves out itself. A
+/// bounded integer keeps its place in memory so that its niche is read
+/// (`lang.md` 5).
 fn in_memory(lays: &[Lay]) -> Option<Vec<Lay>> {
     let leaves_only = lays.iter().all(|lay| matches!(lay, Lay::Leaf(_)));
     (!leaves_only).then(|| lays.to_vec())
@@ -1965,6 +2059,28 @@ fn float_of_key(ask: &mut Ask<'_>, spine: &[Elim]) -> Result<Ty, LeafError> {
             "a float type whose precision is not closed at its instance",
         )),
     }
+}
+
+/// The integer `of` narrowed to the values from `low` to `high` of its
+/// bits, a side that is not given taken as wide as the integer, or `None`
+/// where that leaves every value or none (`lang.md` 5).
+fn bounded(of: Ty, low: Option<BigUint>, high: Option<BigUint>) -> Option<Lay> {
+    let top = u128::MAX >> (128 - of.bits()?);
+    let lo = low.map_or(0, |low| u128::try_from(low).unwrap_or(u128::MAX));
+    let hi = high.map_or(top, |high| {
+        u128::try_from(high).unwrap_or(u128::MAX).min(top)
+    });
+    (lo <= hi && (lo > 0 || hi < top)).then_some(Lay::Bounded { of, lo, hi })
+}
+
+/// The telescope of the fields of a constructor.
+fn ctor_telescope(ask: &Ask<'_>, ctor: CtorId) -> Result<TelescopeId, LeafError> {
+    Ok(ask
+        .cx
+        .signature()
+        .ctor(ctor)
+        .ok_or(CoreError::BadId)?
+        .fields)
 }
 
 /// The depth above every field of a telescope that [`open_fields`] opened

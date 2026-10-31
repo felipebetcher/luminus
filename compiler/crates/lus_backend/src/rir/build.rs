@@ -254,7 +254,8 @@ impl Builder {
             }
         }
         // A constructor each of whose fields is its one leaf holds no place
-        // in memory of its own, so that one variant has one form.
+        // in memory of its own, so that one variant has one form. A bounded
+        // integer keeps its place, which holds the bound.
         let counts = match ctors.iter().any(|ctor| ctor.memory.is_some()) {
             true => self.program.leaf_counts(),
             false => Vec::new(),
@@ -1091,7 +1092,7 @@ fn check_variant(program: &Program, id: VariantId) -> Result<(), BuildError> {
 fn check_lay(program: &Program, lay: &Lay) -> Result<(), BuildError> {
     check_depth(lay)?;
     match lay.innermost().0 {
-        Lay::Leaf(ty) => check_ty(program, *ty),
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => check_ty(program, *ty),
         Lay::Struct(id) => check_layout(program, *id),
         Lay::Array { .. } | Lay::Unaligned(_) => Ok(()),
     }

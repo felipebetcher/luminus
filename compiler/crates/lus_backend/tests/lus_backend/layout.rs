@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use lus_backend::layout::{
-    LayoutError, Layouts, Scalar, SizeAlign, StructLayout, Target, VariantLayout, struct_layout,
+    LayoutError, Layouts, Niche, Scalar, SizeAlign, StructLayout, Target, VariantLayout,
+    struct_layout,
 };
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::{
@@ -239,13 +240,17 @@ fn a_struct_layout_with_no_field_has_no_size() {
 }
 
 #[test]
-fn a_variant_whose_constructors_have_no_field_is_one_word() {
+fn a_variant_whose_constructors_have_no_field_is_its_tag_of_one_byte() {
+    // `lang.md` 5: the tag is the smallest of 1, 2, 4 and 8 bytes that holds
+    // the number of the last constructor, and a type whose constructors have
+    // no field is the tag alone.
     let program = read(PROGRAM);
     let found = layouts(&program, Target::Arm64Apple);
     let dec = variant_layout(&program, &found, "Dec");
-    assert_eq!(dec.size_align(), SizeAlign::new(8, 8));
+    assert_eq!(dec.size_align(), SizeAlign::new(1, 1));
     assert_eq!(dec.tag_offset, 0);
-    assert_eq!(dec.payload_offset, 8);
+    assert_eq!(dec.tag_size, 1);
+    assert_eq!(dec.payload_offset, 1);
     assert_eq!(dec.ctors.len(), 2);
     for ctor in &dec.ctors {
         assert_eq!(ctor.size_align(), SizeAlign::new(0, 1));
@@ -595,7 +600,8 @@ fn mirror_struct(name: &str, fields: &[(&str, SizeAlign)]) -> Mirror {
     }
 }
 
-/// A variant of the program as C: the tag, then a union of the payloads. A
+/// A variant of the program as C: the tag of one byte, which holds the
+/// number of every constructor here, then a union of the payloads. A
 /// constructor with no field holds nothing and is left out, since C has no
 /// empty struct.
 fn mirror_variant(name: &str, ctors: &[(&str, &[&str])], found: &VariantLayout) -> Mirror {
@@ -614,7 +620,7 @@ fn mirror_variant(name: &str, ctors: &[(&str, &[&str])], found: &VariantLayout) 
     }
     let _ = writeln!(
         declaration,
-        "struct {name} {{ uint64_t tag; union {{\n{payloads}}} payload; }};"
+        "struct {name} {{ uint8_t tag; union {{\n{payloads}}} payload; }};"
     );
     Mirror {
         name: name.to_string(),
@@ -853,7 +859,8 @@ b0():
         let found = layouts(&program, target);
         let row = Lay::Struct(LayoutId::new(1 + 1));
         // The leaves of the row, each at its offset: a variant with fields
-        // is three words, its tag and the largest constructor.
+        // is three words, its tag of one byte in the first and the largest
+        // constructor after it.
         let leaves = found.leaf_offsets(&program, &row, usize::MAX);
         let shape = Ty::Variant(VariantId::new(1));
         let link = Ty::Variant(VariantId::new(0));
@@ -878,8 +885,8 @@ b0():
         assert_eq!(
             scalars,
             Some(vec![
-                // The tag of `rect`, then its two fields.
-                (0, Scalar::Word(2)),
+                // The tag of `rect`, one byte, then its two fields.
+                (0, Scalar::Int(Ty::I8, 2)),
                 (8, Scalar::Word(5)),
                 (16, Scalar::String(StringId::new(0))),
                 (24, Scalar::Word(1)),
@@ -892,10 +899,10 @@ b0():
                 (72, Scalar::Null),
             ])
         );
-        // A constructor with no field is its tag alone.
+        // A constructor with no field is its tag of one byte alone.
         assert_eq!(
             found.data_scalars(&program, &program.data[1]),
-            Some(vec![(0, Scalar::Word(0))])
+            Some(vec![(0, Scalar::Int(Ty::I8, 0))])
         );
     }
     // A struct that holds no leaf holds none however many times it stands.
@@ -1037,15 +1044,83 @@ data d0: Shape = { Shape.wide(1, i8 2, i8 3) }
             loose.ctor(0).map(StructLayout::size_align),
             Some(SizeAlign::new(9, 1))
         );
-        // A constant writes each leaf where its constructor's struct puts it.
+        // A constant writes each leaf where its constructor's struct puts it,
+        // after a tag of one byte.
         assert_eq!(
             found.data_scalars(&program, &program.data[0]),
             Some(vec![
-                (0, Scalar::Word(0)),
+                (0, Scalar::Int(Ty::I8, 0)),
                 (8, Scalar::Word(1)),
                 (16, Scalar::Int(Ty::I8, 2)),
                 (24, Scalar::Int(Ty::I8, 3)),
             ])
         );
+    }
+}
+
+#[test]
+fn an_integer_that_proofs_bound_gives_its_niche_to_the_type_that_holds_it() {
+    // `lang.md` 5: the values a bound leaves out are the niche of the
+    // integer, and a type of one constructor with bytes beside others
+    // takes the ones just below `lo`, wrapping. An array has no niche.
+    let program = read(
+        "layout Digit = struct { i8, i64 in 0..=9 }
+variant Maybe { some(i64 in 0..=9); none; }
+variant NonZero { some(i64 in 1..=18446744073709551615); none; }
+variant Held { some(Digit); none; }
+variant Three { a; some(i8 in 0..=252); b; c; }
+variant Plain { some(i64); none; }
+variant Rows { some([i64 in 0..=9; 2]); none; }
+data d0: Maybe = { Maybe.none() }
+data d1: Three = { Three.b() }
+data d2: Three = { Three.some(i8 7) }
+",
+    );
+    let top = u128::from(u64::MAX);
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let found = layouts(&program, target);
+        let niche = |name: &str| {
+            let laid = variant_layout(&program, &found, name);
+            (
+                laid.size_align(),
+                laid.held.map(|held| (held.ctor, held.niche)),
+            )
+        };
+        let word = |at, width, lo, hi| Niche {
+            at,
+            width,
+            address: false,
+            lo,
+            hi,
+        };
+        assert_eq!(
+            niche("Maybe"),
+            (SizeAlign::new(8, 8), Some((0, word(0, 8, top, 9))))
+        );
+        assert_eq!(
+            niche("NonZero"),
+            (SizeAlign::new(8, 8), Some((0, word(0, 8, 0, top))))
+        );
+        assert_eq!(
+            niche("Held"),
+            (SizeAlign::new(16, 8), Some((0, word(8, 8, top, 9))))
+        );
+        assert_eq!(
+            niche("Three"),
+            (SizeAlign::new(1, 1), Some((1, word(0, 1, 253, 252))))
+        );
+        assert_eq!(niche("Plain"), (SizeAlign::new(16, 8), None));
+        assert_eq!(niche("Rows"), (SizeAlign::new(24, 8), None));
+        let three = variant_layout(&program, &found, "Three");
+        let taken: Vec<Option<u128>> = (0..4)
+            .map(|ctor| three.held.and_then(|held| held.taken(ctor)))
+            .collect();
+        assert_eq!(taken, vec![Some(253), None, Some(254), Some(255)]);
+        // A constant of another constructor is the value it takes, written
+        // in the scalar of the niche, and the one held is its record.
+        let scalars = |at: usize| found.data_scalars(&program, &program.data[at]);
+        assert_eq!(scalars(0), Some(vec![(0, Scalar::Word(u64::MAX))]));
+        assert_eq!(scalars(1), Some(vec![(0, Scalar::Int(Ty::I8, 254))]));
+        assert_eq!(scalars(2), Some(vec![(0, Scalar::Int(Ty::I8, 7))]));
     }
 }

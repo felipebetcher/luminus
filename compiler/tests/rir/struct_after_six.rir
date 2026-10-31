@@ -7,10 +7,11 @@
 // whole. `lus_compete` takes four words and then two structs of two: the first
 // takes the last two registers, the second does not fit, and the word after
 // them is passed all the same.
-// The last three take a struct of ONE word after six words. That one does not
-// go through memory: a struct of one word that finds no register lands on the
-// stack as a plain word, which is what C does with it, and it does so whatever
-// the word holds: a number, an address, or the tag of a variant with no field.
+// The last three take a struct of ONE eightbyte after six words. That one does
+// not go through memory: a struct of one eightbyte that finds no register lands
+// on the stack as a plain word, which is what C does with it, and it does so
+// whatever it holds: a number, an address, or the tag of one byte of a variant
+// with no field.
 // What it stands for: a call of a C function with many arguments, where the
 // ABI and not the emitter decides where each one goes (lang.md 5).
 // What it prints: 27, the sum of 1 to 6 and of the pair {3, 3}; 21, the sum of

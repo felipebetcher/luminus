@@ -333,8 +333,8 @@ struct Token {
 
 /// The punctuation of the grammar. The longer ones come first, so that
 /// `->` is not read as `-` and `...` not as `.`.
-const PUNCTS: [&str; 14] = [
-    "...", "->", "=>", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", ".",
+const PUNCTS: [&str; 15] = [
+    "...", "..=", "->", "=>", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", ".",
 ];
 
 /// How deep one array may be written inside another: the one limit of
@@ -726,6 +726,13 @@ enum RawTy {
     Named(String),
     /// What it holds, at alignment 1.
     Unaligned(Box<RawTy>),
+    /// An unsigned integer that holds only `lo ..= hi`, as a field of a
+    /// struct or of a constructor holds it.
+    Bounded {
+        of: Ty,
+        lo: u64,
+        hi: u64,
+    },
     /// An array: what it holds under every bracket, and the count of each
     /// bracket from the outside in.
     Array {
@@ -1598,6 +1605,15 @@ fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
         "code" => RawTy::Scalar(Ty::Code),
         "int" => RawTy::Int,
         _ => RawTy::Named(word),
+    };
+    let ty = match ty {
+        RawTy::Scalar(of) if line.eat_word("in") => {
+            let lo = line.u64()?;
+            line.punct("..=")?;
+            let hi = line.u64()?;
+            RawTy::Bounded { of, lo, hi }
+        }
+        other => other,
     };
     // The innermost bracket closes first, so the type is built from the
     // inside out.
@@ -2514,6 +2530,13 @@ fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
             None
         }
         RawTy::Scalar(ty) => Some(*ty),
+        RawTy::Bounded { .. } => {
+            errors.at(
+                at.pos,
+                "a bound is on a place in memory, and no value has it in its type",
+            );
+            None
+        }
         RawTy::Int => {
             errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
             None
@@ -2565,6 +2588,11 @@ fn resolve_lay(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Lay> 
             Some(Lay::unaligned(resolve_lay(&inner, names, errors)?))
         }
         RawTy::Scalar(ty) => Some(Lay::Leaf(*ty)),
+        RawTy::Bounded { of, lo, hi } => Some(Lay::Bounded {
+            of: *of,
+            lo: u128::from(*lo),
+            hi: u128::from(*hi),
+        }),
         RawTy::Int => {
             errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
             None
@@ -2624,6 +2652,13 @@ fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CTy
             None
         }
         RawTy::Scalar(ty) => Some(CType::Leaf(*ty)),
+        RawTy::Bounded { .. } => {
+            errors.at(
+                at.pos,
+                "a bound is on a place in memory, and C passes no bound",
+            );
+            None
+        }
         RawTy::Int => Some(CType::Int),
         RawTy::ConstPtr => Some(CType::ConstPtr),
         RawTy::Signed(ty) => Some(CType::Signed(*ty)),

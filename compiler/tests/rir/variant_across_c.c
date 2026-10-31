@@ -2,8 +2,10 @@
 // The C side of variant_across_c.rir. The harness compiles this file and
 // links it with that program.
 //
-// A variant with fields crosses as the struct of lang.md 5: one word for the
-// tag, then the leaves of one constructor, which is the tagged union below.
+// A variant with fields crosses as the struct of lang.md 5: a tag of one
+// byte, which holds the number of either constructor, then the leaves of one
+// constructor where their alignment puts them, which is the tagged union
+// below.
 // `option` and `either` are two words and travel in registers under both C
 // ABIs; `wide` is three and travels through memory. The members of each union
 // stand in the order the constructors do, which is what decides the LLVM type
@@ -12,14 +14,14 @@
 #include <stdint.h>
 
 struct option {
-    uint64_t tag;
+    uint8_t tag;
     union {
         uint64_t some;
     } payload;
 };
 
 struct either {
-    uint64_t tag;
+    uint8_t tag;
     union {
         uint64_t word;
         void *address;
@@ -27,7 +29,7 @@ struct either {
 };
 
 struct wide {
-    uint64_t tag;
+    uint8_t tag;
     union {
         struct {
             uint64_t a;

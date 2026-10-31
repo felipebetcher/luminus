@@ -939,7 +939,8 @@ fn layout_text(program: &Program, id: LayoutId) -> String {
 }
 
 /// How a place in memory is written: a struct by its name, a leaf by its type,
-/// an array as `[lay; n]`, and what is at alignment 1 as `unaligned lay`.
+/// a bounded integer as `ty in lo..=hi`, an array as `[lay; n]`, and what is
+/// at alignment 1 as `unaligned lay`.
 fn lay_text(program: &Program, lay: &Lay) -> String {
     // Arrays of arrays are written from the inside out, with no recursion.
     // A count is `None` for a mark of alignment 1.
@@ -956,6 +957,9 @@ fn lay_text(program: &Program, lay: &Lay) -> String {
                 inner = of;
             }
             Lay::Leaf(ty) => break ty_text(program, *ty),
+            Lay::Bounded { of, lo, hi } => {
+                break format!("{} in {lo}..={hi}", ty_text(program, *of));
+            }
             Lay::Struct(id) => break layout_text(program, *id),
         }
     };

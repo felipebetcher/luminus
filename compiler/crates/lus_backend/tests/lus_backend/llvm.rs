@@ -288,7 +288,8 @@ fn a_flat_variant_moves_with_no_branch_and_another_one_with_one() {
     }
     assert!(body(&found, "get_mixed").contains("phi"));
     // The tag of the branch form is frozen too: it decides where control goes.
-    assert!(body(&found, "get_mixed").contains("freeze i64"));
+    // It is one byte in memory (`lang.md` 5).
+    assert!(body(&found, "get_mixed").contains("freeze i8"));
 }
 
 /// A variant whose constructor holds a struct in memory, and one whose
@@ -331,10 +332,12 @@ fn a_constructor_in_memory_puts_each_leaf_where_its_struct_does() {
         assert!(put.contains(offset), "no store at {offset}:\n{put}");
     }
     assert!(!put.contains("i64 17"), "a store at 17:\n{put}");
-    // A word at offset 9 is read at alignment 1, and so is the whole of its
-    // variant: nothing says the address of the variant is more aligned.
+    // `Loose` aligns nothing past one byte: its tag of one byte at 0, the
+    // byte at 1 and the word right after it at 2 (`lang.md` 5). The word is
+    // read at alignment 1, and so is the whole of its variant: nothing says
+    // the address of the variant is more aligned.
     let get = body(&found, "get_loose");
-    assert!(get.contains("i64 9"), "no load at 9:\n{get}");
+    assert!(get.contains("ptr %v0, i64 2\n"), "no load at 2:\n{get}");
     for line in get.lines().filter(|line| line.contains(" load ")) {
         assert!(line.ends_with("align 1"), "{line}");
     }

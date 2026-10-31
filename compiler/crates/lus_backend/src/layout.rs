@@ -425,7 +425,7 @@ impl Layouts {
         let lay = lay.borrow();
         let (inner, times) = lay.innermost();
         let one = match inner {
-            Lay::Leaf(ty) => self.of_ty(*ty)?,
+            Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => self.of_ty(*ty)?,
             Lay::Struct(id) => self.of_layout(*id)?,
             Lay::Array { .. } | Lay::Unaligned(_) => return None,
         };
@@ -452,7 +452,7 @@ pub fn lay_alone(program: &Program, target: Target, lay: &Lay) -> Result<SizeAli
     let mut walk = Walk::new(program, target)?;
     let (inner, times) = lay.innermost();
     let one = match inner {
-        Lay::Leaf(ty) => {
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
             if let Ty::Variant(id) = ty {
                 walk.visit(variant_node(*id, walk.layout_count))?;
             }
@@ -551,6 +551,18 @@ pub enum Scalar {
 }
 
 impl Scalar {
+    /// A number of `width` bytes: a word, or an integer of a narrower
+    /// width. `None` for a width no integer has.
+    pub fn number(width: u64, value: u64) -> Option<Scalar> {
+        match width {
+            8 => Some(Scalar::Word(value)),
+            _ => Some(Scalar::Int(
+                Ty::of_bits(u32::try_from(width).ok()?.checked_mul(8)?)?,
+                value,
+            )),
+        }
+    }
+
     /// The runtime type the scalar is held at.
     pub fn ty(self) -> Ty {
         match self {
@@ -578,6 +590,21 @@ impl Layouts {
         lay: &Lay,
         most: usize,
     ) -> Option<Vec<(u64, Ty)>> {
+        let places = self.leaf_places(program, lay, most)?;
+        places
+            .into_iter()
+            .map(|(at, leaf)| Some((at, leaf.leaf()?)))
+            .collect()
+    }
+
+    /// The same as [`Layouts::leaf_offsets`], each leaf with its bound: a
+    /// `Lay::Leaf`, or a `Lay::Bounded` where proofs bound it (`lang.md` 5).
+    pub fn leaf_places<'p>(
+        &self,
+        program: &'p Program,
+        lay: &'p Lay,
+        most: usize,
+    ) -> Option<Vec<(u64, &'p Lay)>> {
         /// What the walk still has to read, and where it starts.
         enum Work<'a> {
             One(&'a Lay, u64),
@@ -592,7 +619,7 @@ impl Layouts {
                 break;
             }
             match top {
-                Work::One(Lay::Leaf(ty), at) => out.push((at, *ty)),
+                Work::One(leaf @ (Lay::Leaf(_) | Lay::Bounded { .. }), at) => out.push((at, leaf)),
                 Work::One(Lay::Struct(id), at) => {
                     let def = program.layout(*id)?;
                     let offsets = &self.of_struct(*id)?.offsets;
@@ -712,11 +739,26 @@ impl Layouts {
                     }
                     continue;
                 }
-                if !layout.untagged {
-                    out.push((
+                // Another constructor than the one held is a value the niche
+                // of that one leaves out, and nothing else; the tag shape
+                // writes the number of the constructor in a tag of its own
+                // width (`lang.md` 5).
+                match layout.held {
+                    Some(held) => {
+                        if let Some(value) = held.taken(ctor) {
+                            let value = u64::try_from(value).ok()?;
+                            out.push((
+                                at.checked_add(held.niche.at)?,
+                                Scalar::number(held.niche.width, value)?,
+                            ));
+                            continue;
+                        }
+                    }
+                    None if !layout.untagged => out.push((
                         at.checked_add(layout.tag_offset)?,
-                        Scalar::Word(u64::from(ctor)),
-                    ));
+                        Scalar::number(layout.tag_size, u64::from(ctor))?,
+                    )),
+                    None => {}
                 }
                 let offsets = &layout.ctor(ctor)?.offsets;
                 if offsets.len() != fields.len() {
@@ -776,7 +818,7 @@ impl<'a> Walk<'a> {
                     // A variant is a value of its own, laid out before the
                     // struct that holds it.
                     Lay::Leaf(Ty::Variant(id)) => kids.push(variant_node(*id, layout_count)),
-                    Lay::Leaf(_) | Lay::Array { .. } | Lay::Unaligned(_) => {}
+                    Lay::Leaf(_) | Lay::Bounded { .. } | Lay::Array { .. } | Lay::Unaligned(_) => {}
                     Lay::Struct(id) => {
                         let index = id.index() as usize;
                         if index >= layout_count {
@@ -978,15 +1020,18 @@ impl<'a> Walk<'a> {
             .into_iter()
             .find(|bytes| u128::from(last) < 1u128 << (8 * bytes))
             .unwrap_or(8);
-        let fieldless = def.ctors.iter().all(|ctor| {
-            ctor.fields.is_empty() && ctor.memory.as_ref().is_none_or(Vec::is_empty)
-        });
+        let fieldless = def
+            .ctors
+            .iter()
+            .all(|ctor| ctor.fields.is_empty() && ctor.memory.as_ref().is_none_or(Vec::is_empty));
         let (tag_size, payload_offset, size, align) = if fieldless {
             (smallest, smallest, smallest, smallest)
         } else {
             let start = round_up(smallest, payload_align)?;
             let align = smallest.max(payload_align);
-            let end = start.checked_add(payload_size).ok_or(LayoutError::Overflow)?;
+            let end = start
+                .checked_add(payload_size)
+                .ok_or(LayoutError::Overflow)?;
             (smallest, start, round_up(end, align)?, align)
         };
         Ok(VariantLayout {
@@ -1073,9 +1118,10 @@ impl<'a> Walk<'a> {
     }
 
     /// The niche of what a place of `lay` at `base` holds (`lang.md` 5): an
-    /// address is never 0, a variant has its own, a struct the best of its
-    /// fields, and what is at alignment 1 that of what it holds. An array,
-    /// an integer, a byte and a code address have none.
+    /// address is never 0, a bounded integer holds only its bound, a variant
+    /// has its own, a struct the best of its fields, and what is at
+    /// alignment 1 that of what it holds. An array, any other integer, a
+    /// byte and a code address have none.
     fn niche_of(&self, lay: &Lay, base: u64, rec: usize) -> Result<Option<Niche>, LayoutError> {
         if rec >= MOST_NESTING {
             return Err(LayoutError::Overflow);
@@ -1100,6 +1146,15 @@ impl<'a> Walk<'a> {
                 .ok_or(LayoutError::UnknownVariant(*id))?
                 .free()
                 .and_then(|niche| niche.moved(base)),
+            // Proofs beside the integer leave it `lo ..= hi`, and the values
+            // past those are its niche (`lang.md` 5).
+            Lay::Bounded { of, lo, hi } => Some(Niche {
+                at: base,
+                width: self.of_ty(*of)?.size,
+                address: false,
+                lo: *lo,
+                hi: *hi,
+            }),
             Lay::Leaf(_) | Lay::Array { .. } => None,
             Lay::Unaligned(of) => self.niche_of(of, base, next)?,
             Lay::Struct(id) => {
@@ -1160,7 +1215,7 @@ impl<'a> Walk<'a> {
     fn of_field(&self, field: &Lay) -> Result<SizeAlign, LayoutError> {
         let (inner, times) = field.innermost();
         let one = match inner {
-            Lay::Leaf(ty) => self.of_ty(*ty)?,
+            Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => self.of_ty(*ty)?,
             Lay::Struct(id) => self.laid_out_layout(*id)?,
             // `innermost` never stops at an array.
             Lay::Array { .. } | Lay::Unaligned(_) => return Err(LayoutError::Overflow),
@@ -1188,7 +1243,7 @@ impl<'a> Walk<'a> {
         }
         let next = rec.saturating_add(1);
         match lay {
-            Lay::Leaf(_) => out.push(base),
+            Lay::Leaf(_) | Lay::Bounded { .. } => out.push(base),
             Lay::Unaligned(of) => self.leaf_offsets_into(of, base, out, next)?,
             Lay::Struct(id) => {
                 let def = self

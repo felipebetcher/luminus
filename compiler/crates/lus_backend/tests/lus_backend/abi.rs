@@ -49,12 +49,12 @@ struct pp { void *a; void *b; };
 struct inner { uint64_t a; void *b; };
 struct nest { struct inner in; };
 struct nest3 { uint64_t a; struct inner in; };
-struct v1 { uint64_t tag; };
-struct v3 { uint64_t tag; };
-struct OptionI64 { uint64_t tag; union { uint64_t some; } payload; };
-struct Either { uint64_t tag; union { uint64_t word; void *address; } payload; };
-struct Swapped { uint64_t tag; union { void *address; uint64_t word; } payload; };
-struct Wide { uint64_t tag; union { struct { uint64_t a; uint64_t b; } big; } payload; };
+struct v1 { uint8_t tag; };
+struct v3 { uint8_t tag; };
+struct OptionI64 { uint8_t tag; union { uint64_t some; } payload; };
+struct Either { uint8_t tag; union { uint64_t word; void *address; } payload; };
+struct Swapped { uint8_t tag; union { void *address; uint64_t word; } payload; };
+struct Wide { uint8_t tag; union { struct { uint64_t a; uint64_t b; } big; } payload; };
 struct a2 { uint64_t a[2]; };
 struct pa2 { void *a[2]; };
 struct pa1 { void *a[1]; };
@@ -83,16 +83,16 @@ struct t20 { uint32_t a[5]; };
 struct s20 { uint16_t a[10]; };
 struct c20 { uint8_t a[20]; };
 struct yb { unsigned char a; int8_t b; int16_t c; };
-struct OptB { uint64_t tag; union { uint8_t some; } payload; };
-struct OptH { uint64_t tag; union { uint32_t some; } payload; };
-struct BH { uint64_t tag; union { uint8_t a; uint32_t b; } payload; };
-struct HB { uint64_t tag; union { uint32_t a; uint8_t b; } payload; };
-struct BS { uint64_t tag; union { struct { uint8_t a; uint32_t b; } x; uint16_t y; } payload; };
-struct SP { uint64_t tag; union { uint16_t a; void *b; } payload; };
-struct PS { uint64_t tag; union { void *a; uint16_t b; } payload; };
-struct HH { uint64_t tag; union { struct { uint32_t a; uint32_t b; } x; uint64_t y; } payload; };
-struct BB { uint64_t tag; union { struct { uint8_t a; uint8_t b; } x; uint8_t y; } payload; };
-struct TH { uint64_t tag; union { struct { uint16_t a; uint16_t b; uint16_t c; } x; uint32_t y; } payload; };
+struct OptB { uint8_t tag; union { uint8_t some; } payload; };
+struct OptH { uint8_t tag; union { uint32_t some; } payload; };
+struct BH { uint8_t tag; union { uint8_t a; uint32_t b; } payload; };
+struct HB { uint8_t tag; union { uint32_t a; uint8_t b; } payload; };
+struct BS { uint8_t tag; union { struct { uint8_t a; uint32_t b; } x; uint16_t y; } payload; };
+struct SP { uint8_t tag; union { uint16_t a; void *b; } payload; };
+struct PS { uint8_t tag; union { void *a; uint16_t b; } payload; };
+struct HH { uint8_t tag; union { struct { uint32_t a; uint32_t b; } x; uint64_t y; } payload; };
+struct BB { uint8_t tag; union { struct { uint8_t a; uint8_t b; } x; uint8_t y; } payload; };
+struct TH { uint8_t tag; union { struct { uint16_t a; uint16_t b; uint16_t c; } x; uint32_t y; } payload; };
 struct p5 { uint8_t a; u32u b; };
 struct p8 { uint8_t a; u32u b; uint16_t c; };
 struct p9 { uint8_t a; u64u b; };
@@ -107,7 +107,9 @@ struct al { uint8_t a; uint8_t pad[3]; u32u b; };
 "#;
 
 /// The same types in the text form of the RIR. A variant crosses as the tag
-/// and the payload (lang.md 5), which is the struct with a union above it.
+/// and the payload (lang.md 5), which is the struct with a union above it:
+/// each tag here is one byte, which holds the number of the last
+/// constructor.
 const RIR_TYPES: &str = r#"variant Dec { yes; no; }
 variant Colour { red; green; blue; }
 variant OptionI64 { some(i64); none; }

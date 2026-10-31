@@ -603,7 +603,7 @@ impl Lowering<'_> {
                 .field_index(self.cx, self.levels, self.names, depth, &record, field)
                 .map_err(|error| self.leaf_error(error, origin, depth, &record))?
                 .map(|index| (of, index))),
-            Lay::Leaf(_) | Lay::Array { .. } => Ok(None),
+            Lay::Leaf(_) | Lay::Bounded { .. } | Lay::Array { .. } => Ok(None),
             Lay::Unaligned(_) => Err(unaligned_record(origin)),
         }
     }
@@ -1166,7 +1166,7 @@ fn paths_into(
             out.push((prefix.clone(), Ty::Ptr));
             prefix.pop();
         }
-        Lay::Leaf(ty) => {
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
             if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
                 return Err(internal(
                     origin,
@@ -1249,7 +1249,7 @@ pub(in crate::lower) fn value_places(
             out.push((first, Ty::Ptr, Some(lay.clone())));
             first.saturating_add(1)
         }
-        Lay::Leaf(ty) => {
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
             out.push((first, *ty, None));
             first.saturating_add(1)
         }
@@ -1370,7 +1370,7 @@ fn width(leaves: &Leaves, lay: &Lay, rec: u32, origin: Origin) -> Result<u64, Lo
     }
     let next = rec.saturating_add(1);
     Ok(match lay {
-        Lay::Leaf(_) => 1,
+        Lay::Leaf(_) | Lay::Bounded { .. } => 1,
         Lay::Unaligned(of) => width(leaves, of, next, origin)?,
         Lay::Struct(id) => {
             let total = fields_width(leaves, *id, next, origin)?;
@@ -1808,7 +1808,7 @@ fn every_leaf_into(
     }
     let next = rec.saturating_add(1);
     match lay {
-        Lay::Leaf(ty) => out.push(*ty),
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => out.push(*ty),
         Lay::Unaligned(of) => every_leaf_into(leaves, of, out, next, origin)?,
         Lay::Struct(id) => {
             let fields = leaves

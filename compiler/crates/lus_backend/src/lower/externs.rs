@@ -2588,7 +2588,7 @@ impl Ask<'_, '_> {
             held = of;
         }
         Ok(Some(match held {
-            Lay::Leaf(leaf) => CType::Leaf(*leaf),
+            Lay::Leaf(leaf) | Lay::Bounded { of: leaf, .. } => CType::Leaf(*leaf),
             Lay::Struct(id) => CType::Struct(*id),
             Lay::Array { .. } | Lay::Unaligned(_) => {
                 return Err(LowerError::ArrayToC {
@@ -3622,7 +3622,7 @@ impl<'a> Emit<'_, 'a> {
         }
         let next = rec.saturating_add(1);
         match lay {
-            Lay::Leaf(ty) => {
+            Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
                 let value = self.value(Op::Load {
                     from,
                     ty: *ty,

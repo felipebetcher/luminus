@@ -16,8 +16,8 @@ use lus_backend::rir::verify::{
 };
 use lus_backend::rir::{
     Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, DeclaredId, End, FuncId,
-    Function, FunctionFacts, Inst, Lay, LayoutId, Op, Order, ParamFacts, Program, StringId, Symbol,
-    SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Function, FunctionFacts, Inst, Lay, LayoutId, Op, Order, ParamFacts, Program, StringId,
+    StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 // ---- helpers --------------------------------------------------------------
@@ -420,6 +420,26 @@ fn a_variant_of_two_constructors_passes_although_nothing_uses_it() {
         },
     ]);
     assert!(verify(&built).is_ok());
+}
+
+#[test]
+fn a_bound_is_a_range_of_the_values_of_an_integer() {
+    // `lang.md` 5: the bound of a field is values its integer holds.
+    for (of, lo, hi) in [
+        (Ty::I8, 0, 256),
+        (Ty::I64, 9, 0),
+        (Ty::Ptr, 1, 2),
+        (Ty::I32, 0, u128::from(u32::MAX) + 1),
+    ] {
+        let mut built = Program::new();
+        built.layouts.push(StructDef {
+            name: "Pair".to_string(),
+            fields: vec![Lay::Bounded { of, lo, hi }, Lay::Leaf(Ty::I8)],
+        });
+        let want = at(None, None, None, RirErrorKind::BadBound { ty: of, lo, hi });
+        assert_eq!(one_of(&built), want);
+    }
+    clean("layout Pair = struct { i8 in 0..=255, i64 in 0..=18446744073709551615 }\n");
 }
 
 /// A program whose only variant has the constructors it is given.

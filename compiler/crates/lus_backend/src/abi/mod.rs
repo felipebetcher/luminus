@@ -542,7 +542,7 @@ fn leaf_places(
 /// A field of a struct, as a part of the walk over the leaves.
 fn part_of(field: Lay, at: u64) -> Part {
     match field {
-        Lay::Leaf(ty) => Part::Leaf(ty, at),
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => Part::Leaf(ty, at),
         Lay::Struct(id) => Part::Struct(id, at),
         Lay::Array { of, count } => Part::Array(*of, count, at),
         // The same bytes, wherever they sit.
@@ -553,7 +553,7 @@ fn part_of(field: Lay, at: u64) -> Part {
 /// A field of a struct, as a part of the walk over the scalars.
 fn scalar_of(field: Lay, at: u64, kept: bool) -> Scalar {
     match field {
-        Lay::Leaf(ty) => Scalar::Leaf(ty, at, kept),
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => Scalar::Leaf(ty, at, kept),
         Lay::Struct(id) => Scalar::Struct(id, at, kept),
         Lay::Array { of, count } => Scalar::Array(*of, count, at, kept),
         Lay::Unaligned(of) => scalar_of(*of, at, kept),
@@ -1499,7 +1499,10 @@ mod tests {
         assert_eq!(narrow(linux, "Narrower").words, vec![Word::Int]);
         // The tag and the byte of `pair` share the first word; its `i32` is
         // the four bytes of the second.
-        assert_eq!(narrow(linux, "Packed").words, vec![Word::Int, Word::Short(4)]);
+        assert_eq!(
+            narrow(linux, "Packed").words,
+            vec![Word::Int, Word::Short(4)]
+        );
     }
 
     #[test]

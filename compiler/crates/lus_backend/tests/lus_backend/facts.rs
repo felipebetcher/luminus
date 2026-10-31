@@ -600,7 +600,9 @@ fn facts_that_are_not_one_for_each_parameter_are_broken() {
 #[test]
 fn a_parameter_whose_facts_are_all_off_is_no_fact_at_all() {
     // A variant with fields may stand among the parameters of a function that
-    // carries facts, as long as its own are off.
+    // carries facts, as long as its own are off. Its tag is defined, and the
+    // slot of the word is not, since one constructor leaves it alone
+    // (`lang.md` 5).
     let program = one_function(
         vec![Ty::Ptr, Ty::Variant(VariantId::new(0))],
         FunctionFacts {
@@ -617,7 +619,7 @@ fn a_parameter_whose_facts_are_all_off_is_no_fact_at_all() {
         text.contains(
             "define internal fastcc void @f.reads(\
              ptr noundef noalias readonly nonnull dereferenceable(16) %v0, \
-             i64 noundef %v1.0, i64 noundef %v1.1) mustprogress willreturn nounwind {"
+             i64 noundef %v1.0, i64 %v1.1) mustprogress willreturn nounwind {"
         ),
         "{text}"
     );

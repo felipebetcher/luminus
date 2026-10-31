@@ -3191,7 +3191,8 @@ b0():
             llvm_constant(&program, *nameless),
             "@d.1 = private constant <{ ptr }> <{ ptr null }>, align 8"
         );
-        // `Option(u64)` has a tag: the word of its constructor, then the field.
+        // `Option(u64)` has a tag: the byte of its constructor, then the field
+        // at 8.
         let (lay, leaves) = data_of(&program, *five);
         let Lay::Leaf(Ty::Variant(tagged)) = lay else {
             panic!("{lay:?}");
@@ -3209,7 +3210,8 @@ b0():
         );
         assert_eq!(
             llvm_constant(&program, *five),
-            "@d.2 = private constant <{ i64, i64 }> <{ i64 1, i64 5 }>, align 8"
+            "@d.2 = private constant <{ i8, [7 x i8], i64 }> \
+             <{ i8 1, [7 x i8] zeroinitializer, i64 5 }>, align 8"
         );
         assert_eq!(
             ran_whole(&program, "constant_option"),
