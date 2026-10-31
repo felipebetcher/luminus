@@ -873,7 +873,7 @@ pub struct Ast {
     /// The statements written with attributes, in the order of their ids,
     /// each with its list. Few statements have one, so this is a side table
     /// and not a field of every [`Stmt::Def`].
-    attr_lists: Vec<(StmtId, Range<Attr>)>,
+    attr_lists: Vec<(StmtId, Range<Attr>, Span)>,
 
     functions: Vec<FunctionData>,
     type_defs: Vec<TypeDefData>,
@@ -1017,13 +1017,27 @@ impl Ast {
     /// The attributes written before the statement `id`, in order. A
     /// statement with none, or of another tree, gives nothing.
     pub fn attributes(&self, id: StmtId) -> &[Attr] {
-        match self.attr_lists.binary_search_by_key(&id, |&(stmt, _)| stmt) {
+        match self
+            .attr_lists
+            .binary_search_by_key(&id, |&(stmt, _, _)| stmt)
+        {
             Ok(at) => self
                 .attr_lists
                 .get(at)
-                .map_or(&[], |&(_, range)| slice(&self.attrs, range)),
+                .map_or(&[], |&(_, range, _)| slice(&self.attrs, range)),
             Err(_) => &[],
         }
+    }
+
+    /// The span of the list `#[...]` written before the statement `id`, from
+    /// `#` to `]`, when one was written: an empty list too, which states
+    /// nothing and is refused (`lang.md` 2.1).
+    pub fn attribute_list_span(&self, id: StmtId) -> Option<Span> {
+        let at = self
+            .attr_lists
+            .binary_search_by_key(&id, |&(stmt, _, _)| stmt)
+            .ok()?;
+        self.attr_lists.get(at).map(|&(_, _, span)| span)
     }
 
     /// The children of a node, in the order they were written. Every node of
@@ -1393,21 +1407,21 @@ impl AstBuilder {
         append(&mut self.ast.expr_lists, exprs)
     }
 
-    /// Gives the statement `id` the attributes written before it. The parser
-    /// calls it once per statement, in the order the statements were added,
-    /// so the table stays sorted by id; a call out of that order, or with
-    /// no attribute, is dropped.
-    pub fn add_attributes(&mut self, id: StmtId, attrs: &[Attr]) {
+    /// Gives the statement `id` the attributes written before it, and the
+    /// span of their list, an empty one too. The parser calls it once per
+    /// statement, in the order the statements were added, so the table stays
+    /// sorted by id; a call out of that order is dropped.
+    pub fn add_attributes(&mut self, id: StmtId, attrs: &[Attr], span: Span) {
         let in_order = self
             .ast
             .attr_lists
             .last()
-            .is_none_or(|&(last, _)| last < id);
-        if attrs.is_empty() || !in_order {
+            .is_none_or(|&(last, _, _)| last < id);
+        if !in_order {
             return;
         }
         let range = append(&mut self.ast.attrs, attrs);
-        self.ast.attr_lists.push((id, range));
+        self.ast.attr_lists.push((id, range, span));
     }
 
     /// All of the expression `id`, as it was given to [`Self::add_expr`]. It
@@ -2090,10 +2104,11 @@ mod tests {
             args,
             span: Span::new(2, 11),
         };
-        builder.add_attributes(def, &[attr]);
+        builder.add_attributes(def, &[attr], Span::new(0, 12));
         let top = builder.add_stmt_list(&[def]);
         let ast = builder.finish(top);
         assert_eq!(ast.attributes(def), &[attr]);
+        assert_eq!(ast.attribute_list_span(def), Some(Span::new(0, 12)));
         let children: Vec<NodeId> = ast.children(NodeId::Stmt(def)).collect();
         assert_eq!(children, vec![NodeId::Expr(one), NodeId::Expr(value)]);
     }

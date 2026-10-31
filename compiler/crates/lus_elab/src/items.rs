@@ -238,6 +238,21 @@ pub(crate) fn read_attributes(
     let mut found = Vec::new();
     let attrs = ast.attributes(stmt);
     let place = misplaced(ast, stmt);
+    // An empty list states nothing, so it is refused, as Rust refuses
+    // `#[]` (`lang.md` 2.1).
+    if attrs.is_empty()
+        && let Some(span) = ast.attribute_list_span(stmt)
+    {
+        found.push(
+            Diagnostic::new(
+                codes::ATTRIBUTE_DOES_NOT_FIT,
+                Loc::new(file, span),
+                "`#[]` names no attribute: write one, or no list".to_string(),
+            )
+            .with_data("attribute", Data::str("#[]"))
+            .with_data("why", Data::str("the list is empty")),
+        );
+    }
     for (at, attr) in attrs.iter().enumerate() {
         let text = session.interner.get(attr.name.sym);
         let loc = Loc::new(file, attr.span);

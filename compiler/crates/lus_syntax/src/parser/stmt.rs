@@ -92,10 +92,12 @@ impl Parser<'_> {
         if !self.at_kind(TokenKind::Hash) {
             return self.top_statement_after_attributes(start);
         }
+        let list_start = self.here();
         let attrs = self.attributes()?;
+        let list = list_start.join(self.last_span());
         let start = self.here();
         let stmt = self.top_statement_after_attributes(start)?;
-        self.builder.add_attributes(stmt, &attrs);
+        self.builder.add_attributes(stmt, &attrs, list);
         Ok(stmt)
     }
 

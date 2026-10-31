@@ -634,7 +634,8 @@ bracket. `:` introduces a type, and `=` introduces a value or a pattern.
 The grammar leaves these to rules:
 
 - **`#`** is a token of its own, and `#[` opens a list of attributes. It
-  stands before a definition at the top level, and nowhere else.
+  stands before a definition at the top level, and nowhere else. The list
+  names at least one attribute: `#[]` states nothing, and is LUS1015.
 - **A mark.** `tracked` is always a mark. `0`, `1` and `*` are marks only at
   the start of a type: where an operand starts, a number `0` or `1`, or `*`,
   is a mark when the next token is a name, `Type`, `type`, `function`,
@@ -809,12 +810,14 @@ attributes are:
   and calls of it are taken to be unlikely.
 
 Each stands before a definition whose value is a `function` with a body
-that runs: not `tracked` or `0`, and not `async`. None takes arguments, and
-`inline` and `noinline` do not stand together. A name that is no attribute
+that runs: not `tracked` or `0`, and not `async`. A mark that leaves the
+function running, `1` or `*`, does not change that. None takes arguments,
+and `inline` and `noinline` do not stand together. A name that is no attribute
 is LUS1014; an attribute before anything else, with arguments, twice, or
-beside its opposite, is LUS1015. They apply to the code of each instance of
-the definition (section 2.15), and section 5 says what the backend writes
-for them.
+beside its opposite, or an empty list, is LUS1015. They apply to the code
+of each instance of the definition (section 2.15), and not to the lambdas
+written inside it, which are functions of their own: a lambda is compiled
+as the optimizer decides. Section 5 says what the backend writes for them.
 
 **Declarations.** `extern name: T;` declares a name with a type and no body.
 The type is what the checker assumes, so every `extern` is the trust
@@ -12335,7 +12338,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1012 | a label is never mentioned | The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
 | LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
 | LUS1014 | an unknown attribute | The name, and the attributes there are: `inline`, `noinline`, `cold` (section 2.2). |
-| LUS1015 | an attribute that does not fit where it stands | The attribute, and why: it stands before what is not a definition of a `function` that runs, it takes no arguments, it is written twice, or `inline` stands beside `noinline`. |
+| LUS1015 | an attribute that does not fit where it stands | The attribute, and why: it stands before what is not a definition of a `function` that runs, it takes no arguments, it is written twice, `inline` stands beside `noinline`, or the list `#[]` is empty. |
 | LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
 | LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. When no constructor of the type fits there at all, that the `match` takes no branch. |

@@ -1,52 +1,60 @@
 error[LUS1015]: an attribute that does not fit where it stands: `cold` stands only before a definition whose value is a `function` that runs, and this is a forward declaration
- --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:8:3
+ --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:9:3
   |
-8 | #[cold]   //~ ERROR LUS1015
+9 | #[cold]   //~ ERROR LUS1015
   |   ^^^^
   = attribute: cold
   = why: it stands before a forward declaration
 
 error[LUS1015]: an attribute that does not fit where it stands: `inline` stands only before a definition whose value is a `function` that runs, and this is an `extern`
-  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:12:3
+  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:13:3
    |
-12 | #[inline]   //~ ERROR LUS1015
+13 | #[inline]   //~ ERROR LUS1015
    |   ^^^^^^
    = attribute: inline
    = why: it stands before an `extern`
 
 error[LUS1015]: an attribute that does not fit where it stands: `noinline` stands only before a definition whose value is a `function` that runs, and this is a function type
-  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:15:3
+  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:16:3
    |
-15 | #[noinline]   //~ ERROR LUS1015
+16 | #[noinline]   //~ ERROR LUS1015
    |   ^^^^^^^^
    = attribute: noinline
    = why: it stands before a function type
 
 error[LUS1015]: an attribute that does not fit where it stands: `inline` and `noinline` do not stand together
-  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:18:11
+  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:19:11
    |
-18 | #[inline, noinline]   //~ ERROR LUS1015
+19 | #[inline, noinline]   //~ ERROR LUS1015
    |           ^^^^^^^^
    = attribute: noinline
    = why: it stands beside `inline`
 note: the other one
-  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:18:3
+  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:19:3
 
 error[LUS1015]: an attribute that does not fit where it stands: `cold` takes no arguments
-  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:21:3
+  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:22:3
    |
-21 | #[cold(1)]   //~ ERROR LUS1015
+22 | #[cold(1)]   //~ ERROR LUS1015
    |   ^^^^^^^
    = attribute: cold
    = why: it takes arguments
 
 error[LUS1015]: an attribute that does not fit where it stands: `cold` is written twice
-  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:24:9
+  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:25:9
    |
-24 | #[cold, cold]   //~ ERROR LUS1015
+25 | #[cold, cold]   //~ ERROR LUS1015
    |         ^^^^
    = attribute: cold
    = why: it is written twice
 note: written here first
-  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:24:3
-6 errors
+  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:25:3
+
+error[LUS1015]: an attribute that does not fit where it stands: `#[]` names no attribute: write one, or no list
+  --> compiler/tests/modules/fail/attributes_that_do_not_fit/main.lus:28:1
+   |
+28 | #[]   //~ ERROR LUS1015
+   | ^^^
+   = attribute: #[]
+   = why: the list is empty
+7 errors

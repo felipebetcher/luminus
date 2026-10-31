@@ -1,7 +1,8 @@
 // An attribute fits only before a definition whose value is a `function` that
 // runs, takes no arguments, is written once, and `inline` does not stand
-// beside `noinline` (lang.md 2.2). Each attribute that does not fit is one
-// LUS1015, located at that attribute: the second of a pair.
+// beside `noinline` (lang.md 2.2), and a list names at least one (lang.md
+// 2.1). Each attribute that does not fit is one LUS1015, located at that
+// attribute, the second of a pair, or at the empty list.
 
 Flag = type { Yes, No };
 
@@ -23,3 +24,6 @@ heavy = function (x: Flag) -> Flag { x };
 
 #[cold, cold]   //~ ERROR LUS1015
 again = function (x: Flag) -> Flag { x };
+
+#[]   //~ ERROR LUS1015
+empty = function (x: Flag) -> Flag { x };
