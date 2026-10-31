@@ -620,8 +620,7 @@ impl MachinePart {
     /// a field of the operation there, by its number; for an `await` whose
     /// mail lies in its constructor of the frame, `mail#0` and `ms#0` for
     /// the mail as the stop builds it and its equation to the request, `k#0`
-    /// for a token of a field where the frame is held cut, and `fx#0` for
-    /// the content of a field where the step reads it in place; each to
+    /// for a token of a field where the frame is held cut; each to
     /// `MACHINE_LIMIT`.
     pub fn numbered() -> impl Iterator<Item = String> {
         (0..MACHINE_LIMIT).flat_map(|at| {
@@ -677,7 +676,6 @@ impl MachinePart {
                 format!("mail#{at}"),
                 format!("ms#{at}"),
                 format!("k#{at}"),
-                format!("fx#{at}"),
             ]
         })
     }

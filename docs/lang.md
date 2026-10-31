@@ -2030,10 +2030,11 @@ T, token: P)`.
   mail, the task holds the shell of the state and the tokens of the other
   fields of the stop. Where the step resumes, it reads the tag through the
   shell. At a stop that holds its mail, what woke the step gives the access
-  to the mail back at the reply: the step moves the reply out where it
-  lies, at the request the access states, reads each other field out of its
-  cell, so the cell of the state is empty, and calls the part after the
-  `await` with them. Every part takes the cell of the state empty. An
+  to the mail back at the reply. With the shell and the tokens of the other
+  fields it mends the frame at the reply, and the step reads the frame
+  whole, so the cell of the state is empty, takes the reply out of the mail
+  it read, and calls the part after the `await` with the fields. Every part
+  takes the cell of the state empty. An
   `await` of a future steps the child in its slot, and the child's mail
   lies in the child's state in that slot. The child's `.Wait` is the
   parent's, with the same mail and access, and the parent's state keeps
@@ -2042,6 +2043,9 @@ T, token: P)`.
   its mails in the record of slots instead, one for each kind its body
   awaits: its frame may have no layout where the step is checked, and a tag
   is read through a shell only where the layout is known (section 2.10).
+  So does a stop where a token is live across the `await`: the mend at the
+  reply builds the constructor of the tokens it is given, each the name the
+  cut gave it, which the facts the state keeps of its fields do not name.
   A mail in the record of slots is empty in every part, whatever its stop
   asked, and a loop's part takes it so at each turn, since a stop leaves
   the loop.
