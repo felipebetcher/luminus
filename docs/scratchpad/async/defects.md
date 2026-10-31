@@ -503,7 +503,13 @@ main = function () -> u8 { 0 };
 
 ## 24. A member's arguments that hold a token do not survive the spawn's `await`
 
-Open. Not the cause of 8: there the fact was dropped; here the state keeps a copy of the descriptor and the `Open` in the arguments names the binder, as in 15. Not reached by this round's programs, which spawn their long-lived tasks one by one, not in a group.
+Fixed before this was looked at again, with
+`a_group_handler_takes_the_open_of_its_connection_on_evented`: the echo
+server in two seats, with its handler taking `file` and `open: Open(file,
+.NonBlocking)` as two arguments in place of a `Socket`, checks at
+`feat/channel` (fe783ecd) and builds and runs; so do a member whose token is
+typed by a record value a call gave, and by the result of an awaited child.
+Which earlier fix closed it was not looked for. Was open. Not the cause of 8: there the fact was dropped; here the state keeps a copy of the descriptor and the `Open` in the arguments names the binder, as in 15. Not reached by this round's programs, which spawn their long-lived tasks one by one, not in a group.
 
 A server loop accepts a connection `(file = c, open = co)` and places `handle(file = c, open = co)` in a group. After `member_spawn(...).await`, `placed` gives `Group(gc, reseat(seated, nat(s), .Some(value = args)))`, and the loop's next state is refused (LUS2001): `expected Open(file, NonBlocking), found Open(f#11, NonBlocking)`. The state keeps a copy of `c` (`f#11`), and the `Open` in the arguments still names the binder. This looks like 15 above. Until it is fixed, a group cannot serve connections whose handler holds the connection's `Open`.
 
@@ -2199,7 +2205,7 @@ end, and the tables of them were not emptied where a definition begins, as
 its class checks are. A definition that failed before its end left them to
 the next one, which checked them at its own end: a key given a variable
 before the error was a LUS2030 at the next function, and in
-`prodcons_workers` a key site whose terms were gone was the LUS9003. Both
+`prodcons_workers` a site whose terms were gone was the LUS9003. Both
 tables are emptied where a definition begins. Was open. In `bench/async/prodcons_workers.lus`, a `self` of `produce` that
 leaves out the loop's `spins` gives the LUS2020 it should, then LUS9003
 ("an id that this store does not hold") at `receive`, the async function
@@ -2210,7 +2216,11 @@ it, so it takes a function that names the module's types.
 
 ## 58. The LUS9002 of a big loop, not reproduced
 
-Open, and not reproduced. While `ring` got its doorbell, one more variable
+Still not reproduced: one more `u64` state, first among the states and
+named in each of the 18 `self` of `ring`'s `run_loop` and the 15 of
+`evented`'s, checks at `fix/checker-defects`. 55's moves grew with the
+tokens in scope of `run_loop` too, which may be what it was. Open, and not
+reproduced. While `ring` got its doorbell, one more variable
 of `run_loop` gave LUS9002 at the function. At `27fdc4f1`, one more `u64`
 variable threaded through every `self` of the `run_loop` of `ring` and of
 `evented` checks. Kept so that the next time it shows, its program is
