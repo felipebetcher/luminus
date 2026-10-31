@@ -1143,7 +1143,10 @@ fn lay<S: Terms>(
                 let before = fields.get(..at).unwrap_or(&[]);
                 types.push(eval::binder_type(kernel, telescope, binder, before)?);
             }
-            record_layout(kernel, cx, &list, &types, depth, left)
+            // A tuple type is read by its fields, and proofs narrow none of
+            // them: a structural type laid out by its proofs would take two
+            // layouts at two terms conversion makes one (`lang.md` 5).
+            record_layout(kernel, cx, &list, &types, false, depth, left)
         }
         ValueKind::TypeCon(id, args) => {
             let Some((params, ctors)) = constructors(kernel, *id, args)? else {
@@ -1162,7 +1165,7 @@ fn lay<S: Terms>(
             match ctors.as_slice() {
                 [ctor] => {
                     let (list, types) = ctor_types(kernel, cx, &params, *ctor)?;
-                    record_layout(kernel, cx, &list, &types, depth, left)
+                    record_layout(kernel, cx, &list, &types, true, depth, left)
                 }
                 _ => {
                     let fixed = kernel.signature.type_con(*id).and_then(|decl| decl.tagged);
@@ -1619,7 +1622,7 @@ fn several<S: Terms>(
     let mut alone = Vec::with_capacity(ctors.len());
     for (&ctor, &is_built) in ctors.iter().zip(&built) {
         let (list, types) = ctor_types(kernel, cx, params, ctor)?;
-        let Some(record) = record_layout(kernel, cx, &list, &types, depth, left)? else {
+        let Some(record) = record_layout(kernel, cx, &list, &types, true, depth, left)? else {
             return Ok(None);
         };
         if is_built {
@@ -1798,13 +1801,15 @@ fn array_layout<S: Terms>(
 /// to the largest alignment (`lang.md` section 5). A field held at `0` or
 /// tracked has no bytes, and a record of none takes no byte, at alignment
 /// one. A field of no size (3.3) takes no byte at alignment one, so it moves
-/// no other field. A field of an unsigned integer type that the proofs of the
-/// record bound is [`Laid::Bounded`].
+/// no other field. Where `proofs` holds, in the constructor of a named
+/// `type`, a field of an unsigned integer type that the proofs of the record
+/// bound is [`Laid::Bounded`].
 fn record_layout<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     list: &[Binder],
     types: &[Value],
+    proofs: bool,
     depth: u32,
     left: &mut u32,
 ) -> Result<Option<Laid>, Refusal> {
@@ -1826,7 +1831,8 @@ fn record_layout<S: Terms>(
             return Ok(None);
         };
         let numbers = held.numbers();
-        if let Laid::Scalar(Scalar::Number(false), _) = held
+        if proofs
+            && let Laid::Scalar(Scalar::Number(false), _) = held
             && unsigned(kernel, field)?
             && let Ok(bytes) = u32::try_from(&numbers.size)
             && let Some((lo, hi)) = proven(kernel, list, place, 8 * bytes)

@@ -2082,34 +2082,59 @@ fn a_bound_that_is_no_numeral_where_the_type_is_declared_says_nothing() {
     assert_eq!(range_of(&m, computed), None);
 }
 
-/// `(n: u64, ok: Lt(nat(n), 10))`.
+/// `BelowTen = type { BelowTen(n: u64, ok: Lt(nat(n), 10)) }`.
 fn below_ten(m: &mut Machine, nat: GlobalId) -> TermId {
+    let word = m.unsigned(3);
+    let ten = m.fx.lit(10);
+    let ok = proof(m, nat, Shape::Below, 3, 0, ten);
+    let ty = plain_type(
+        &mut m.fx,
+        "BelowTen",
+        &[&[(Mark::Many, word), (Mark::Erased, ok)]],
+    );
+    m.fx.b.type_con(ty)
+}
+
+#[test]
+fn a_tuple_type_takes_no_niche_from_its_proofs() {
+    // `(n: u64, ok: Lt(nat(n), 10))` is one type with any term conversion
+    // makes it, as one whose bound is a parameter at 10, so its proofs
+    // narrow nothing: `Option` of it takes a tag (`lang.md` section 5).
+    let (mut m, nat) = with_nat();
+    let option = option(&mut m);
     let word = m.unsigned(3);
     let n = m.fx.many("n", word);
     let ten = m.fx.lit(10);
-    let ok = proof(m, nat, Shape::Below, 3, 0, ten);
+    let ok = proof(&mut m, nat, Shape::Below, 3, 0, ten);
     let ok = m.fx.erased("ok", ok);
-    m.fx.b.tuple_ty(&[n, ok])
+    let tuple = m.fx.b.tuple_ty(&[n, ok]);
+    assert_eq!(range_of(&m, tuple), None);
+    let maybe = m.fx.type_app(option, &[tuple]);
+    assert_eq!(m.laid(maybe), Some((16, 8)));
+    assert_eq!(tag_of(&closed(&m, maybe)), (1, 8));
 }
 
 #[test]
 fn an_option_of_a_proven_integer_is_the_integer_with_none_below_its_lowest_value() {
-    // `Option((n: u64, ok: Lt(nat(n), 10)))` is 8 bytes, `.None` at
-    // `2^64 - 1`, just below 0 (`lang.md` section 5).
+    // `Option(BelowTen)` is 8 bytes, `.None` at `2^64 - 1`, just below 0
+    // (`lang.md` section 5).
     let (mut m, nat) = with_nat();
     let option = option(&mut m);
     let below = below_ten(&mut m, nat);
     let maybe = m.fx.type_app(option, &[below]);
     assert_eq!(m.laid(maybe), Some((8, 8)));
     assert_eq!(niche_of(&closed(&m, maybe)), (1, 0, 8, u64::MAX));
-    // `Option((n: u8, ok: Le(10, nat(n))))` puts `.None` at 9.
+    // `Option` of `(n: u8, ok: Le(10, nat(n)))` puts `.None` at 9.
     let byte = m.unsigned(0);
-    let n = m.fx.many("n", byte);
     let ten = m.fx.lit(10);
     let ok = proof(&mut m, nat, Shape::AtLeast, 0, 0, ten);
-    let ok = m.fx.erased("ok", ok);
-    let tuple = m.fx.b.tuple_ty(&[n, ok]);
-    let maybe = m.fx.type_app(option, &[tuple]);
+    let ty = plain_type(
+        &mut m.fx,
+        "AtLeastTen",
+        &[&[(Mark::Many, byte), (Mark::Erased, ok)]],
+    );
+    let named = m.fx.b.type_con(ty);
+    let maybe = m.fx.type_app(option, &[named]);
     assert_eq!(m.laid(maybe), Some((1, 1)));
     assert_eq!(niche_of(&closed(&m, maybe)), (1, 0, 1, 9));
     // `layout` writes the integer, which `Layout` has no bound for, and
@@ -2122,7 +2147,7 @@ fn an_option_of_a_proven_integer_is_the_integer_with_none_below_its_lowest_value
 #[test]
 fn a_proven_integer_inside_an_array_gives_no_niche() {
     // An array has no niche, whatever its elements hold: `Option` of an
-    // array of one `(n: u64, ok: Lt(nat(n), 10))` takes a tag.
+    // array of one `BelowTen` takes a tag.
     let (mut m, nat) = with_nat();
     let option = option(&mut m);
     let below = below_ten(&mut m, nat);
@@ -2138,16 +2163,19 @@ fn a_proven_integer_inside_an_array_gives_no_niche() {
 
 #[test]
 fn a_proof_that_an_integer_is_above_zero_frees_zero() {
-    // `(n: u64, ok: Lt(0, nat(n)))` holds `1 ..= 2^64 - 1`, so `Option` of
-    // it is the integer, `.None` the zero (`lang.md` section 5).
+    // `NonZero(n: u64, ok: Lt(0, nat(n)))` holds `1 ..= 2^64 - 1`, so
+    // `Option` of it is the integer, `.None` the zero (`lang.md` section 5).
     let (mut m, nat) = with_nat();
     let option = option(&mut m);
     let word = m.unsigned(3);
-    let n = m.fx.many("n", word);
     let zero = m.fx.lit(0);
     let ok = proof(&mut m, nat, Shape::Above, 3, 0, zero);
-    let ok = m.fx.erased("ok", ok);
-    let nonzero = m.fx.b.tuple_ty(&[n, ok]);
+    let ty = plain_type(
+        &mut m.fx,
+        "NonZero",
+        &[&[(Mark::Many, word), (Mark::Erased, ok)]],
+    );
+    let nonzero = m.fx.b.type_con(ty);
     assert_eq!(range_of(&m, nonzero), Some((0, 8, 1, u64::MAX)));
     let maybe = m.fx.type_app(option, &[nonzero]);
     assert_eq!(m.laid(maybe), Some((8, 8)));
@@ -2156,11 +2184,14 @@ fn a_proof_that_an_integer_is_above_zero_frees_zero() {
     // of it is one byte, and takes the one value left out, so `Option` of
     // that takes a tag, two bytes.
     let byte = m.unsigned(0);
-    let n = m.fx.many("n", byte);
     let one = m.fx.lit(1);
     let ok = proof(&mut m, nat, Shape::AtLeast, 0, 0, one);
-    let ok = m.fx.erased("ok", ok);
-    let positive = m.fx.b.tuple_ty(&[n, ok]);
+    let ty = plain_type(
+        &mut m.fx,
+        "Positive",
+        &[&[(Mark::Many, byte), (Mark::Erased, ok)]],
+    );
+    let positive = m.fx.b.type_con(ty);
     assert_eq!(range_of(&m, positive), Some((0, 1, 1, 255)));
     let maybe = m.fx.type_app(option, &[positive]);
     assert_eq!(m.laid(maybe), Some((1, 1)));

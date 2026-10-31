@@ -11979,16 +11979,19 @@ definition and every tracked function. After that:
   `Thread` is never 0 (`1 ..= 2^64 - 1`), and the tag of the tag shape never
   holds a number past the last constructor (`0 ..= n - 1`). A `Byte` and a
   code address hold every value, and so does an integer, but where a proof
-  says otherwise: a field `f` of a record of an unsigned integer type, with
-  a field of the same record held at `0` whose type is written in the
-  declaration as `Lt(nat(f), c)`, `Le(nat(f), c)`, `Lt(c, nat(f))` or
-  `Le(c, nat(f))`, `c` a numeral, holds only the values those fields leave,
-  `0 ..= c - 1`, `0 ..= c`, `c + 1 ..= 2^b - 1` or `c ..= 2^b - 1` of its `b`
-  bits, and those of several such fields at once, and none where they
-  leave no value. Nothing else is read: a
-  bound that is no numeral where the type is declared, as a parameter of
-  the type, says nothing, since a layout is the same at every value of what
-  is erased. The niche of a layout is the
+  says otherwise: a field `f` of a constructor of a named `type`, of an
+  unsigned integer type, with a field of the same constructor held at `0`
+  whose type is written in the declaration as `Lt(nat(f), c)`,
+  `Le(nat(f), c)`, `Lt(c, nat(f))` or `Le(c, nat(f))`, `c` a numeral, holds
+  only the values those fields leave, `0 ..= c - 1`, `0 ..= c`,
+  `c + 1 ..= 2^b - 1` or `c ..= 2^b - 1` of its `b` bits, and those of
+  several such fields at once, and none where they leave no value. Nothing
+  else is read: a bound that is no numeral where the type is declared, as a
+  parameter of the type, says nothing, since a layout is the same at every
+  value of what is erased. A tuple type takes no niche from its proofs: it
+  is the same type at every term conversion makes it, and
+  `(f: u64, ok: Le(nat(f), 16))` is the type a parameter `size` gives at
+  `16` in `(f: u64, ok: Le(nat(f), nat(size)))`. The niche of a layout is the
   niche of one of its scalars, at its offset: of a record, the niche of its
   field that leaves the most values out, the first among those that leave
   as many; of an `Unaligned(T)` that of `T`; of the tag shape its tag; of

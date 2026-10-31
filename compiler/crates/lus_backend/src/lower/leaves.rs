@@ -832,7 +832,13 @@ impl Leaves {
                 self.enter(ask, former, key, args)?;
                 let members = self.members::<A>(ask, depth, &fields);
                 self.stack.pop();
-                let members = A::narrow(self, ask, telescope, &fields, members?)?;
+                // Proofs narrow the fields of a constructor of a named
+                // `type` only, read in its declaration: a tuple type has
+                // none (`lang.md` 5).
+                let members = match former {
+                    Some(_) => A::narrow(self, ask, telescope, &fields, members?)?,
+                    None => members?,
+                };
                 A::record(self, ask, former, &fields, members)
             }
             Shape::Variant {

@@ -1566,7 +1566,10 @@ impl Walk<'_> {
                     .telescope(closure.telescope)
                     .ok_or(CoreError::BadId)?
                     .to_vec();
-                self.record(cx, &binders, closure.env.clone(), next)
+                // A tuple type takes no niche from its proofs: two terms
+                // conversion makes one, a numeral and a parameter that
+                // computes to it, would lay it out two ways (`lang.md` 5).
+                self.record(cx, &binders, closure.env.clone(), next, false)
             }
             Value::TypeCon(id, args) => self.former(cx, *id, args, &forced, next),
             _ => Ok(None),
@@ -1647,7 +1650,7 @@ impl Walk<'_> {
         let mut records = Vec::with_capacity(ctors.len());
         for ctor in &ctors {
             let fields = ctor_fields(cx, *ctor)?;
-            match self.record(cx, &fields, env.clone(), rec)? {
+            match self.record(cx, &fields, env.clone(), rec, true)? {
                 Some(record) => records.push(record),
                 None => {
                     self.formers.pop();
@@ -1681,15 +1684,19 @@ impl Walk<'_> {
     /// program at the next offset its alignment divides, and the size
     /// rounded up to the largest alignment. A field held at `0` or
     /// `tracked` has no bytes.
+    /// `proofs` says whether proofs among the fields narrow them: in the
+    /// constructor of a named `type`, and never in a tuple type (`lang.md`
+    /// 5).
     fn record(
         &mut self,
         cx: &Cx,
         binders: &[Binder],
         env: Env,
         rec: u32,
+        proofs: bool,
     ) -> Result<Option<Laid>, CoreError> {
         let before = self.inner.len();
-        let found = self.record_in(cx, binders, env, rec);
+        let found = self.record_in(cx, binders, env, rec, proofs);
         self.inner.truncate(before);
         found
     }
@@ -1700,6 +1707,7 @@ impl Walk<'_> {
         binders: &[Binder],
         mut env: Env,
         rec: u32,
+        proofs: bool,
     ) -> Result<Option<Laid>, CoreError> {
         let mut fields = Vec::with_capacity(binders.len());
         let mut zero = Vec::with_capacity(binders.len());
@@ -1732,7 +1740,11 @@ impl Walk<'_> {
         let size = round_up(&end, &largest);
         // An unsigned integer that proofs beside it narrow holds only the
         // values they leave (`lang.md` 5).
-        for (field, (low, high)) in fields.iter_mut().zip(proven(cx, binders, &zero)) {
+        let proven = match proofs {
+            true => proven(cx, binders, &zero),
+            false => Vec::new(),
+        };
+        for (field, (low, high)) in fields.iter_mut().zip(proven) {
             if let Some((_, laid @ Laid::Scalar(Scalar::Number(false), _))) = field
                 && (low.is_some() || high.is_some())
                 && let Laid::Scalar(_, bytes) = *laid
