@@ -2695,7 +2695,7 @@ b0(v0: ptr):
     return v2
 }
 
-function std_dchannel_dclear__tx__waits_d90(v0: ptr nonnull) -> () total {
+function std_dchannel_dclear__tx__waits_d90(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = fieldaddr v0, Channel, 10
     v2 = fieldaddr v0, Channel, 10
@@ -2719,7 +2719,7 @@ b2():
     return v6
 }
 
-function std_dchannel_dtry__recv_d92(v0: ptr nonnull, v1: Waiting_i64) -> (Received_ptr) {
+function std_dchannel_dtry__recv_d92(v0: ptr nonnull, v1: Waiting_i64) -> (Received_ptr) inline {
 b0(v0: ptr, v1: Waiting_i64):
     v2 = fieldaddr v0, Channel, 11
     v3 = load v2 : i64
@@ -2811,7 +2811,7 @@ b0(v0: ptr, v1: i64, v2: Shielded):
     return v3, v1, v2
 }
 
-function std_dchannel_dclear__rx__waits_d96(v0: ptr nonnull) -> () total {
+function std_dchannel_dclear__rx__waits_d96(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = fieldaddr v0, Channel, 2
     v2 = fieldaddr v0, Channel, 2
@@ -2897,7 +2897,7 @@ b0(v0: ptr):
     return v2
 }
 
-function std_dchannel_darm__rx_d105(v0: ptr nonnull) -> () total {
+function std_dchannel_darm__rx_d105(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = call std_dchannel_dset__rx__waits_d113(v0)
     call std_dchannel_dfull__fence()
@@ -2945,7 +2945,7 @@ b0(v0: ptr, v1: i64):
     return v9
 }
 
-function std_dchannel_dclosing__end_d108(v0: ptr nonnull) -> (Received_ptr) total {
+function std_dchannel_dclosing__end_d108(v0: ptr nonnull) -> (Received_ptr) total cold {
 b0(v0: ptr):
     v1 = make Received_ptr.Ended()
     return v1
@@ -3201,7 +3201,7 @@ b2():
     return
 }
 
-function std_dchannel_dtry__send_d117(v0: ptr nonnull, v1: ptr nonnull, v2: Waiting_i64) -> (Sent_ptr) {
+function std_dchannel_dtry__send_d117(v0: ptr nonnull, v1: ptr nonnull, v2: Waiting_i64) -> (Sent_ptr) inline {
 b0(v0: ptr, v1: ptr, v2: Waiting_i64):
     v3 = fieldaddr v0, Channel, 3
     v4 = load v3 : i64
@@ -3281,7 +3281,7 @@ b0(v0: ptr):
     return v2
 }
 
-function std_dchannel_darm__tx_d121(v0: ptr nonnull) -> () total {
+function std_dchannel_darm__tx_d121(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = call std_dchannel_dset__tx__waits_d122(v0)
     call std_dchannel_dfull__fence()

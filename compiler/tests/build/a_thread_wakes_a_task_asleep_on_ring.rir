@@ -442,7 +442,7 @@ b5(v22: i64):
     return v23
 }
 
-function std_dchannel_dtry__send_d9(v0: ptr nonnull, v1: i64, v2: Waiting_i64) -> (Sent_i64) {
+function std_dchannel_dtry__send_d9(v0: ptr nonnull, v1: i64, v2: Waiting_i64) -> (Sent_i64) inline {
 b0(v0: ptr, v1: i64, v2: Waiting_i64):
     v3 = fieldaddr v0, Channel, 3
     v4 = load v3 : i64
@@ -688,7 +688,7 @@ b0(v0: ptr):
     return v2
 }
 
-function std_dchannel_darm__tx_d20(v0: ptr nonnull) -> () total {
+function std_dchannel_darm__tx_d20(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = call std_dchannel_dset__tx__waits_d40(v0)
     call std_dchannel_dfull__fence()
@@ -1313,7 +1313,7 @@ b5(v9: ptr, v10: code, v11: ptr, v12: Parked_i32_ptr_i64_i64_Shielded_i32_ptr_i6
     unreachable
 }
 
-function std_dchannel_dclear__rx__waits_d37(v0: ptr nonnull) -> () total {
+function std_dchannel_dclear__rx__waits_d37(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = fieldaddr v0, Channel, 2
     v2 = fieldaddr v0, Channel, 2
@@ -1566,7 +1566,7 @@ b0(v0: ptr):
     return v2
 }
 
-function std_dchannel_dclear__tx__waits_d43(v0: ptr nonnull) -> () total {
+function std_dchannel_dclear__tx__waits_d43(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = fieldaddr v0, Channel, 10
     v2 = fieldaddr v0, Channel, 10
@@ -4220,7 +4220,7 @@ b2():
     return v4
 }
 
-function std_dchannel_dtry__recv_d110(v0: ptr nonnull, v1: Waiting_i64) -> (Received_i64) {
+function std_dchannel_dtry__recv_d110(v0: ptr nonnull, v1: Waiting_i64) -> (Received_i64) inline {
 b0(v0: ptr, v1: Waiting_i64):
     v2 = fieldaddr v0, Channel, 11
     v3 = load v2 : i64
@@ -5182,7 +5182,7 @@ b0(v0: ptr):
     return v2
 }
 
-function std_dchannel_darm__rx_d148(v0: ptr nonnull) -> () total {
+function std_dchannel_darm__rx_d148(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = call std_dchannel_dset__rx__waits_d166(v0)
     call std_dchannel_dfull__fence()
@@ -5230,7 +5230,7 @@ b0(v0: ptr, v1: i64):
     return v9
 }
 
-function std_dchannel_dclosing__end_d151(v0: ptr nonnull) -> (Received_i64) total {
+function std_dchannel_dclosing__end_d151(v0: ptr nonnull) -> (Received_i64) total cold {
 b0(v0: ptr):
     v1 = make Received_i64.Ended()
     return v1

@@ -1341,7 +1341,9 @@ set_rx_waits = function (
     (ok, found = found, got = got, part = back)
 };
 
-// The receiver clears its flag, by a store of 0 at .Release.
+// The receiver clears its flag, by a store of 0 at .Release. Cold: only a side
+// that slept has it set.
+#[cold]
 clear_rx_waits = function (
     T: 1 Type,
     n: const Nat,
@@ -1447,7 +1449,9 @@ set_tx_waits = function (
     (ok, found = found, got = got, part = back)
 };
 
-// The sender clears its flag, by a store of 0 at .Release.
+// The sender clears its flag, by a store of 0 at .Release. Cold: only a side
+// that slept has it set.
+#[cold]
 clear_tx_waits = function (
     T: 1 Type,
     n: const Nat,
@@ -1528,7 +1532,9 @@ turn_of = tracked function (at: Ref(u64), id: Name, m: 0 u64, some: Not(Eq(m, 0)
 };
 
 // The sender, which is to sleep, sets its flag, and fences: the look at the
-// ring that comes next is after both.
+// ring that comes next is after both. Cold: a side sleeps only where its
+// tries found nothing.
+#[cold]
 arm_tx = function (
     T: 1 Type,
     n: const Nat,
@@ -1627,7 +1633,9 @@ wake_rx = function (
 };
 
 // The receiver, which is to sleep, sets its flag, and fences: the look at the
-// ring that comes next is after both.
+// ring that comes next is after both. Cold: a side sleeps only where its
+// tries found nothing.
+#[cold]
 arm_rx = function (
     T: 1 Type,
     n: const Nat,
@@ -1949,6 +1957,8 @@ unpack_empty = tracked function (T: 1 Type, n: Nat, slots: Ref(Array(T, n)), k: 
 // for ever.
 most: u64 = 18446744073709551615;
 
+// Inlined into the step that sends, as `try_recv` is.
+#[inline]
 pub try_send = function (
     T: 1 Type,
     n: const Nat,
@@ -2719,10 +2729,10 @@ learn_close = tracked function (
     (learnt = .Closing(one = .Refl, final = final, at_lim = .Refl, limit = limit, fresh = fresh, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = turn))
 };
 
-// The receiver found the close and no message is left below the count it
-// read, so it found the channel drained, and ends. It reads that count again
-// in `limit`, where the sender closed: a receive that finds a message there
-// still leaves the receiver as it was, which does not happen.
+// The receiver found the close and no message is left below the count the
+// sender closed at: the channel is drained, and the receiver ends. Cold: it
+// runs once in the life of a channel.
+#[cold]
 closing_end = function (
     T: 1 Type,
     n: const Nat,
@@ -2807,6 +2817,10 @@ closing_end = function (
             )
 };
 
+// Inlined into the step that receives: without it, its size sits within a
+// few instructions of what LLVM inlines, and the call costs a message more
+// than the mutex channel did on one thread.
+#[inline]
 pub try_recv = function (
     T: 1 Type,
     n: const Nat,

@@ -2240,6 +2240,7 @@ module std.channel
   reaches std.driver
   reaches std.invariant
   reaches std.effects
+  reaches std.target
   bound ghost = std.ghost
   bound memory = std.memory
   bound mutex = std.mutex
@@ -2257,6 +2258,7 @@ module std.channel
   bound Mask = invariant.Mask
   bound Invariant = invariant.Invariant
   bound Stake = invariant.Stake
+  bound Order = atomic.Order
   bound Phase = atomic.Phase
   bound Write = atomic.Write
   bound View = atomic.View
@@ -2281,122 +2283,124 @@ module std.channel
   bound make_bell = driver.make_bell
   bound end_bell = driver.end_bell
   bound ring_bell = driver.ring_bell
-  item step_at def after 12
-  item pub step def after 13
-  item pub slot_of def after 14
-  item step_at_inside def after 15
-  item pub slot_inside def after 16
-  item step_at_next def after 17
-  item pub slot_below def after 18
-  item pub Message def after 19
-  item pub Fulls def after 20
-  item pub Frees def after 21
-  item cell_of_range def after 22
-  item first_cell def after 23
-  item stamped_frees def after 24
-  item pub Cells def after 25
-  item replicate_cons def after 26
-  item prepend def after 27
-  item step_at_last def after 28
-  item range_of_cell def after 29
-  item high_run def after 30
-  item low_onto def after 31
-  item pub gather_cells def after 32
-  item pub slot_wraps def after 33
-  item push_full def after 34
-  item push_free def after 35
-  item pub Waiting def after 36
-  item pub spin_turns def after 37
-  item pub waiting_after def after 38
-  item pub Held def after 39
-  item full_of def after 40
-  item pub Channel def after 41
-  item pub wait_rule def after 42
-  item pub Waits def after 43
-  item pub Ids def after 44
-  item pub Names def after 45
-  item pub Ticket def after 46
-  item pub SendLend def after 47
-  item pub RecvLend def after 48
-  item pub Stage def after 49
-  item pub Inside def after 50
-  item pub Shared def after 51
-  item pub Parts def after 52
-  item pub Sender def after 53
-  item pub Learnt def after 54
-  item pub Receiver def after 55
-  item pub Closed def after 56
-  item pub Drained def after 57
-  item first_frees def after 58
-  item Tickets def after 59
-  item new_tickets def after 60
-  item fresh_inside def after 61
-  item share_inside def after 62
-  item pub make def after 63
-  item next_slot def after 64
-  item full_fence def after 65
-  item held_of def after 66
-  item settle_flag def after 67
-  item set_rx_waits def after 68
-  item clear_rx_waits def after 69
-  item look_rx_waits def after 70
-  item set_tx_waits def after 71
-  item clear_tx_waits def after 72
-  item look_tx_waits def after 73
-  item forget_clear def after 74
-  item turn_of def after 75
-  item arm_tx def after 76
-  item disarm_tx def after 77
-  item wake_rx def after 78
-  item arm_rx def after 79
-  item disarm_rx def after 80
-  item wake_tx def after 81
-  item pub Sent def after 82
-  item sender_room def after 83
-  item look_got def after 84
-  item clash def after 85
-  item lend_free def after 86
-  item still_open def after 87
-  item published def after 88
-  item pack def after 89
-  item unpack_empty def after 90
-  item most def after 91
-  item pub try_send def after 92
-  item pub Received def after 93
-  item look_sent def after 94
-  item look_shut def after 95
-  item lend_full def after 96
-  item freed def after 97
-  item reading_stage def after 98
-  item closing_stage def after 99
-  item discover def after 100
-  item drain def after 101
-  item moved_stage def after 102
-  item unpack_full def after 103
-  item repack_empty def after 104
-  item take_one def after 105
-  item flag_set def after 106
-  item reading_parts def after 107
-  item closing_parts def after 108
-  item learn_close def after 109
-  item closing_end def after 110
-  item pub try_recv def after 111
-  item close_stage def after 112
-  item pub close def after 113
-  item idle_recv def after 114
-  item idle_send def after 115
-  item unstamp_frees def after 116
-  item drop_fulls def after 117
-  item append_cells def after 118
-  item whole_ring def after 119
-  item drained_stage def after 120
-  item no_message def after 121
-  item pub end def after 122
-  item open_left def after 123
-  item closed_left def after 124
-  item left_ring def after 125
-  item pub abandon def after 126
-  item pub reclaim def after 127
+  bound target = target.target
+  item step_at def after 13
+  item pub step def after 14
+  item pub slot_of def after 15
+  item step_at_inside def after 16
+  item pub slot_inside def after 17
+  item step_at_next def after 18
+  item pub slot_below def after 19
+  item pub Message def after 20
+  item pub Fulls def after 21
+  item pub Frees def after 22
+  item cell_of_range def after 23
+  item first_cell def after 24
+  item stamped_frees def after 25
+  item pub Cells def after 26
+  item replicate_cons def after 27
+  item prepend def after 28
+  item step_at_last def after 29
+  item range_of_cell def after 30
+  item high_run def after 31
+  item low_onto def after 32
+  item pub gather_cells def after 33
+  item pub slot_wraps def after 34
+  item push_full def after 35
+  item push_free def after 36
+  item pub Waiting def after 37
+  item pub spin_turns def after 38
+  item pub waiting_after def after 39
+  item pub Held def after 40
+  item full_of def after 41
+  item pub Channel def after 42
+  item pub wait_rule def after 43
+  item pub Waits def after 44
+  item pub Ids def after 45
+  item pub Names def after 46
+  item pub Ticket def after 47
+  item pub SendLend def after 48
+  item pub RecvLend def after 49
+  item pub Stage def after 50
+  item pub Inside def after 51
+  item pub Shared def after 52
+  item pub Parts def after 53
+  item pub Sender def after 54
+  item pub Learnt def after 55
+  item pub Receiver def after 56
+  item pub Closed def after 57
+  item pub Drained def after 58
+  item first_frees def after 59
+  item Tickets def after 60
+  item new_tickets def after 61
+  item fresh_inside def after 62
+  item share_inside def after 63
+  item pub make def after 64
+  item next_slot def after 65
+  item publish def after 66
+  item full_fence def after 67
+  item held_of def after 68
+  item settle_flag def after 69
+  item set_rx_waits def after 70
+  item clear_rx_waits def after 71
+  item look_rx_waits def after 72
+  item set_tx_waits def after 73
+  item clear_tx_waits def after 74
+  item look_tx_waits def after 75
+  item forget_clear def after 76
+  item turn_of def after 77
+  item arm_tx def after 78
+  item disarm_tx def after 79
+  item wake_rx def after 80
+  item arm_rx def after 81
+  item disarm_rx def after 82
+  item wake_tx def after 83
+  item pub Sent def after 84
+  item sender_room def after 85
+  item look_got def after 86
+  item clash def after 87
+  item lend_free def after 88
+  item still_open def after 89
+  item published def after 90
+  item pack def after 91
+  item unpack_empty def after 92
+  item most def after 93
+  item pub try_send def after 94
+  item pub Received def after 95
+  item look_sent def after 96
+  item look_shut def after 97
+  item lend_full def after 98
+  item freed def after 99
+  item reading_stage def after 100
+  item closing_stage def after 101
+  item discover def after 102
+  item drain def after 103
+  item moved_stage def after 104
+  item unpack_full def after 105
+  item repack_empty def after 106
+  item take_one def after 107
+  item flag_set def after 108
+  item reading_parts def after 109
+  item closing_parts def after 110
+  item learn_close def after 111
+  item closing_end def after 112
+  item pub try_recv def after 113
+  item close_stage def after 114
+  item pub close def after 115
+  item idle_recv def after 116
+  item idle_send def after 117
+  item unstamp_frees def after 118
+  item drop_fulls def after 119
+  item append_cells def after 120
+  item whole_ring def after 121
+  item drained_stage def after 122
+  item no_message def after 123
+  item pub end def after 124
+  item open_left def after 125
+  item closed_left def after 126
+  item left_ring def after 127
+  item pub abandon def after 128
+  item pub reclaim def after 129
 module std.evented
   path std/evented.lus
   state ok

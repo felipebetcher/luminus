@@ -5521,7 +5521,7 @@ b5():
     return v10
 }
 
-function std_dchannel_dclear__tx__waits_d165(v0: ptr nonnull) -> () total {
+function std_dchannel_dclear__tx__waits_d165(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = fieldaddr v0, Channel, 10
     v2 = fieldaddr v0, Channel, 10
@@ -5530,7 +5530,7 @@ b0(v0: ptr):
     return
 }
 
-function std_dchannel_dclear__rx__waits_d166(v0: ptr nonnull) -> () total {
+function std_dchannel_dclear__rx__waits_d166(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = fieldaddr v0, Channel, 2
     v2 = fieldaddr v0, Channel, 2
@@ -5554,7 +5554,7 @@ b2():
     return v6
 }
 
-function std_dchannel_dtry__send_d168(v0: ptr nonnull, v1: i64, v2: Waiting_i64) -> (Sent_i64) {
+function std_dchannel_dtry__send_d168(v0: ptr nonnull, v1: i64, v2: Waiting_i64) -> (Sent_i64) inline {
 b0(v0: ptr, v1: i64, v2: Waiting_i64):
     v3 = fieldaddr v0, Channel, 3
     v4 = load v3 : i64
@@ -5672,7 +5672,7 @@ b2():
     return v7
 }
 
-function std_dchannel_dtry__recv_d174(v0: ptr nonnull, v1: Waiting_i64) -> (Received_i64) {
+function std_dchannel_dtry__recv_d174(v0: ptr nonnull, v1: Waiting_i64) -> (Received_i64) inline {
 b0(v0: ptr, v1: Waiting_i64):
     v2 = fieldaddr v0, Channel, 11
     v3 = load v2 : i64
@@ -5780,7 +5780,7 @@ b0(v0: ptr):
     return v2
 }
 
-function std_dchannel_darm__tx_d178(v0: ptr nonnull) -> () total {
+function std_dchannel_darm__tx_d178(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = call std_dchannel_dset__tx__waits_d188(v0)
     call std_dchannel_dfull__fence()
@@ -5858,7 +5858,7 @@ b0(v0: ptr):
     return v2
 }
 
-function std_dchannel_darm__rx_d184(v0: ptr nonnull) -> () total {
+function std_dchannel_darm__rx_d184(v0: ptr nonnull) -> () total cold {
 b0(v0: ptr):
     v1 = call std_dchannel_dset__rx__waits_d193(v0)
     call std_dchannel_dfull__fence()
@@ -5906,7 +5906,7 @@ b0(v0: ptr, v1: i64):
     return v9
 }
 
-function std_dchannel_dclosing__end_d187(v0: ptr nonnull) -> (Received_i64) total {
+function std_dchannel_dclosing__end_d187(v0: ptr nonnull) -> (Received_i64) total cold {
 b0(v0: ptr):
     v1 = make Received_i64.Ended()
     return v1

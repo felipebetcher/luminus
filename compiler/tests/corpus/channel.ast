@@ -9886,6 +9886,7 @@
             (arg part
               (name back))))))))
 (def clear_rx_waits
+  (attr cold)
   (function
     (binder T
       (type
@@ -10639,6 +10640,7 @@
             (arg part
               (name back))))))))
 (def clear_tx_waits
+  (attr cold)
   (function
     (binder T
       (type
@@ -11219,6 +11221,7 @@
                       (arg turn
                         (name turn)))))))))))))
 (def arm_tx
+  (attr cold)
   (function
     (binder T
       (type
@@ -11884,6 +11887,7 @@
                     (arg ring
                       (name rung))))))))))))
 (def arm_rx
+  (attr cold)
   (function
     (binder T
       (type
@@ -14385,6 +14389,7 @@
     (name u64))
   (number 18446744073709551615))
 (def (pub) try_send
+  (attr inline)
   (function
     (binder T
       (type
@@ -21039,6 +21044,7 @@
                   (arg turn
                     (name turn)))))))))))
 (def closing_end
+  (attr cold)
   (function
     (binder T
       (type
@@ -21578,6 +21584,7 @@
                     (arg mark
                       (name mark))))))))))))
 (def (pub) try_recv
+  (attr inline)
   (function
     (binder T
       (type
