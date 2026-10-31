@@ -5,7 +5,7 @@
 // With no access stating the content, the address is of the some-type.
 
 (Ref, Access) = std.memory;
-(TaskCell, Letter) = std.driver;
+(TaskCell, Mail) = std.driver;
 memory = std.memory;
 
 echo = async function (n: u64) -> u64 { n };
@@ -35,7 +35,7 @@ after_emptied = function (at: Ref(Parent), value: 0 TaskCell(F = echo), whole: A
 emptied = function (at: Ref(TaskCell(F = echo)), access: Access(at, .Uninit)) -> (access) { };
 
 after_written_back = function (at: Ref(Parent), value: 0 TaskCell(F = echo), whole: Access(at.slot.ref, .Init(value)))
-    -> (whole: Access(at.slot.ref, .Uninit), letter: Letter) {
+    -> (whole: Access(at.slot.ref, .Uninit), letter: Mail) {
     child: Ref(TaskCell(echo, value.args)) = at.slot.ref;
     memory.move_out(at = child.header.ref);
     (got = letter) = memory.move_out(at = child.mail.ref);

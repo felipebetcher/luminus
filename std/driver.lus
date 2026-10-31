@@ -1104,36 +1104,40 @@ pub unlaid = function (head: Ref(Header), link: Access(bytes.value_at(raw = byte
 // is a field of (lang.md 2.4).
 pub Spawning = * type { pub Here, pub Apart };
 
-// ---- The mailbox of a spawned task -----------------------------------------
-// A driver that returns to its loop between two steps of a task shares a
-// mailbox with it. The step hands up its request by value in its result, with
-// an invariant at the index of that request that it made. The driver writes
-// the reply into the `mail` cell of the task's cell and puts it in that
-// invariant, and the step takes it out at its next resume. A request may hand
-// over a task, with a mailbox of its own, so these types and `Op` are one
-// cycle (lang.md 2.4).
+// ---- The mail of a task -----------------------------------------------------
+// A task's cell holds one cell of `Mail`, where its request and the reply to
+// it lie in turn. A step that waits writes its request there and hands up
+// only the access; the driver reads the request where it lies, takes out
+// what the operation needs, and writes the reply over it; the step reads the
+// reply there (lang.md 4.11). A driver that returns to its loop between two
+// steps hands the reply back through an invariant at the index of the
+// request, which the step made. A request may hand over a task, with a mail
+// of its own, so these types and `Op` are one cycle (lang.md 2.4).
 
 pub Request: Type;
 pub Reply: function (want: 0 Request) -> Type;
 
-// What the driver writes for a task: the request it answers, erased, and the
-// reply. It is one type at every request, so a cell of it is the mailbox.
-pub Letter = type { pub Letter(want: 0 Request, reply: Reply(want)) };
+// The mail of a task: the request it asked, or the reply to it, with the
+// request erased. It is one type at every request, so a cell of it serves
+// every request the task asks.
+pub Mail = type {
+    pub Asked(want: Request),
+    pub Replied(want: 0 Request, reply: Reply(want)),
+};
 
-// What the invariant of an answer holds: nothing yet, or the reply to `want`
-// in the mailbox `box`. The step makes it at the request it hands up, so its
+// What the invariant of an answer holds: nothing yet, or the mail `box` at
+// the reply to `want`. The step makes it at the request it hands up, so its
 // index is the request the task asked; the driver fills it, the step takes
 // it. A value held `tracked` has no tag, so two tickets of ghost state say
 // which it is: `Pending` holds the one of `wake`, which the driver takes out
 // and hands to the step, and `Answered` the one of `fill`, which the driver
 // holds until it fills the answer. Each side, with its ticket in hand, finds
 // the content it expects (`pending`, `filled`).
-pub Answer = tracked type (box: Ref(Letter), want: Request, wake: Name, fill: Name) {
+pub Answer = tracked type (box: Ref(Mail), want: Request, wake: Name, fill: Name) {
     pub Pending(ticket: Tickets(wake, 1, 1)),
     pub Answered(
-        letter: 0 Letter,
-        same: Eq(letter.want, want),
-        access: Access(box, .Init(letter)),
+        reply: 0 Reply(want),
+        access: Access(box, .Init(.Replied(reply, want = want))),
         ticket: Tickets(fill, 1, 1),
     ),
 };
@@ -1142,11 +1146,11 @@ pub Answer = tracked type (box: Ref(Letter), want: Request, wake: Name, fill: Na
 pub answer_level: Nat = 1;
 
 // What a step leaves for its driver. The task ended, with its ended cell,
-// which the driver hands to `finish`; or it asks `want`, which the driver
-// takes by value with its tokens, with the empty mailbox, the answer to fill,
-// a half of its Stake and the ticket of `fill`, and the invariant `m` of what
-// the task keeps until its next step, whose fact the family `Parked` names.
-// Both invariants are of the thread that steps the task, which steps it again.
+// which the driver hands to `finish`; or it asks `want`, which lies in the
+// mail `box`, whose access the driver takes, with the answer to fill, a half
+// of its Stake and the ticket of `fill`, and the invariant `m` of what the
+// task keeps until its next step, whose fact the family `Parked` names. Both
+// invariants are of the thread that steps the task, which steps it again.
 pub Stepped = type (
     Done: function (m: Name, w: View) -> 0 Type,
     Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
@@ -1154,15 +1158,15 @@ pub Stepped = type (
 ) {
     pub Ended(task: Joinable(Done)),
     pub Asked(
-        want: Request,
-        box: Ref(Letter),
+        want: 0 Request,
+        box: Ref(Mail),
+        access: Access(box, .Init(.Asked(want))),
         s: Name,
         wake: Name,
         fill: Name,
         answer: Invariant(s, Answer(box, want, wake, fill), .Local(thread), answer_level),
         half: Stake(s, 1/2),
         ticket: Tickets(fill, 1, 1),
-        empty: Access(box, .Uninit),
         m: Name,
         parked: Parked(m, s, wake, thread),
         stake: Stake(m, 1),
@@ -1519,15 +1523,26 @@ pub ready = function (file: Descriptor, waits: Waits, open: Open(file, waits), f
 
 // ---- Steps -----------------------------------------------------------------
 
-// What a step hands up: its end, or a request, with the tokens inside.
-pub Step = type { pub Done, pub Wait(want: Request) };
+// What a step hands up, with the access to the task's mail: its end, the
+// mail empty, or a wait, the request in the mail. At run time it is a tag.
+pub Step = type (mail: Ref(Mail)) {
+    pub Done(empty: Access(mail, .Uninit)),
+    pub Wait(want: 0 Request, access: Access(mail, .Init(.Asked(want)))),
+};
 
-// What the driver hands down: nothing yet, or the reply to the request the
-// task asked last, which the index names. A step reads off its state what it
-// asked, so the equation of each constructor refutes every other reply.
-pub Wake = type (asked: Option(Request)) {
-    pub Start(none: Eq(asked, .None)),
-    pub Replied(want: 0 Request, reply: Reply(want), same: Eq(asked, .Some(value = want))),
+// What the driver hands down, with the access to the task's mail: nothing
+// yet, the mail empty, or the reply to the request the task asked last,
+// which the index names, in the mail. A step reads off its state what it
+// asked, so the equation of each constructor refutes every other reply. At
+// run time it is a tag.
+pub Wake = type (mail: Ref(Mail), asked: Option(Request)) {
+    pub Start(none: Eq(asked, .None), empty: Access(mail, .Uninit)),
+    pub Replied(
+        want: 0 Request,
+        reply: 0 Reply(want),
+        same: Eq(asked, .Some(value = want)),
+        access: Access(mail, .Init(.Replied(reply, want = want))),
+    ),
 };
 
 // The frame of a task: its state and the slots of the children it awaits.
@@ -1574,11 +1589,12 @@ pub AfterOf = function (
     args: 0 Args,
     at: Ref(Frame(State(args), Slots(args))),
     out: Ref(Output(args)),
-    next: Step,
+    mail: Ref(Mail),
+    next: Step(mail),
     after: 0 State(args),
 ) -> tracked Type {
     match next {
-        .Wait(want) {
+        .Wait(want = want) {
             (
                 access: Access(at.state.ref, .Init(after)),
                 filled: Filled(after),
@@ -1629,9 +1645,10 @@ pub Machine = * type {
             args: 0 Args,
             at: Ref(Frame(State(args), Slots(args))),
             out: Ref(Output(args)),
+            mail: Ref(Mail),
             state: 0 State(args),
             own: OwnOf(State, Output, Slots, SlotAccess, args, at, out, state),
-            got: Wake(Awaiting(args, state)),
+            got: Wake(mail, Awaiting(args, state)),
             thread: ThreadId,
             done: List(Event),
             host: Host(done),
@@ -1639,7 +1656,7 @@ pub Machine = * type {
         ) -> Result(
             (
                 host: Host(append(_, done)),
-                next: Step,
+                next: Step(mail),
                 after: 0 State(args),
                 own: AfterOf(State, Output, Awaiting, Slots, SlotAccess, args, at, out, next, after),
                 root: Mask(thread, .Top),
@@ -1660,7 +1677,8 @@ pub After = function (
     args: 0 F.Args,
     at: Ref(Frame(F.State(args), F.Slots(args))),
     out: Ref(F.Output(args)),
-    next: Step,
+    mail: Ref(Mail),
+    next: Step(mail),
     after: 0 F.State(args),
 ) -> tracked Type {
     AfterOf(F.State, F.Output, F.Awaiting, F.Slots, F.SlotAccess, args, at, out, next, after)
@@ -1683,16 +1701,18 @@ pub start_at = function (F: const Machine, args: 0 F.Args, values: F.Args, at: R
 };
 
 // One step of a machine, as a driver calls it or as a parent steps a child in
-// its slot, with what woke the parent, which is what woke the child (lang.md
-// 2.5). The child's state stays in its frame.
+// its slot, with what woke the parent, which is what woke the child, and the
+// parent's mail, which is the child's (lang.md 2.5). The child's state stays
+// in its frame.
 pub step_machine = function (
     F: const Machine,
     args: 0 F.Args,
     at: Ref(Frame(F.State(args), F.Slots(args))),
     out: Ref(F.Output(args)),
+    mail: Ref(Mail),
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
-    got: Wake(F.Awaiting(args, state)),
+    got: Wake(mail, F.Awaiting(args, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -1700,14 +1720,14 @@ pub step_machine = function (
 ) -> Result(
     (
         host: Host(append(_, done)),
-        next: Step,
+        next: Step(mail),
         after: 0 F.State(args),
         own: After(F, args, at, out, next, after),
         root: Mask(thread, .Top),
     ),
     Exited,
 ) {
-    F.step(at, out, got, args = args, state = state, own = own)
+    F.step(at, out, mail, got, args = args, state = state, own = own)
 };
 
 // The slot of a child in its parent's frame, one for each callee: its result
@@ -1739,10 +1759,10 @@ pub Future = 1 type (F: Machine, first: 0 F.Args) {
 
 // The cell a program allocates to spawn a task, or to run one with
 // `block_on`. Its layout names no driver: a body that spawns prepares the
-// child's cell, and names none (lang.md 4.11). `mail` is where a driver that
-// steps the task writes the reply to its request.
+// child's cell, and names none (lang.md 4.11). `mail` is where the task's
+// request and the reply to it lie, and children awaited in place share it.
 pub TaskCell = type (F: Machine, args: 0 F.Args) {
-    pub TaskCell(header: Header, mail: Letter, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
+    pub TaskCell(header: Header, mail: Mail, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
 };
 
 // The level of the invariants that carry a task's tokens: above what its
@@ -2551,19 +2571,71 @@ pub perform = function (
     }
 };
 
+// The request out of the mail, whole, for a driver that performs it by
+// value: the mail is empty after, and the reply is written over it with
+// `answer`.
+pub take_request = function (want: 0 Request, box: Ref(Mail), access: Access(box, .Init(.Asked(want))))
+    -> (request: Request, same: Eq(request, want), empty: Access(box, .Uninit)) {
+    (got = asked, same = was, access = empty) = memory.move_out(at = box, access = access);
+    .Asked(want = request) = asked else { .Replied { match was { } } };
+    .Refl = was;
+    (request, same = .Refl, empty = empty)
+};
+
+// Performs the request that lies in the mail `mail`, as `perform` does, and
+// writes its reply over it there. The request is moved out whole, as
+// `perform` takes it.
+pub perform_in = function (
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    mail: Ref(Mail),
+    spawning: Spawning,
+    spent: List(Event),
+    aside: Aside(spent),
+    stop: Option(StopAt),
+    stopper: Stopper(stop),
+    done: List(Event),
+    host: Host(done),
+    want: 0 Request,
+    access: Access(mail, .Init(.Asked(want))),
+) -> Result(
+    (
+        root: Mask(thread, .Top),
+        may: Blocking,
+        aside: Aside(spent),
+        stopper: Stopper(stop),
+        host: Host(append(_, done)),
+        reply: 0 Reply(want),
+        access: Access(mail, .Init(.Replied(reply, want = want))),
+    ),
+    Exited,
+) {
+    (request, same = was, empty = empty) = take_request(box = mail, want = want, access = access);
+    .Refl = was;
+    .Ok(value = (reply, aside = back, stopper = looked)) = perform(want = request, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (access = full) = memory.write(at = mail, value = .Replied(reply, want = want), access = empty);
+    .Ok(value = (aside = back, stopper = looked, reply = reply, access = full))
+};
+
 // Runs a task from the state in its frame to its end, on this thread: each
 // step in turn, and each request it hands up performed at once. Every step
 // runs on the Host it is given, so the trace is the task's own; the driver's
 // is set aside. `inline` and `workers` are this loop, with the spawns of
-// their tasks performed here and apart.
+// their tasks performed here and apart. The task's request and its reply lie
+// in `mail`, which is empty before the first step and after the last.
 pub drive = function (
     F: const Machine,
     args: 0 F.Args,
     at: Ref(Frame(F.State(args), F.Slots(args))),
     out: Ref(F.Output(args)),
+    mail: Ref(Mail),
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
     fresh: Eq(F.Awaiting(args, state), .None),
+    empty: Access(mail, .Uninit),
     spawning: Spawning,
     spent: List(Event),
     aside: Aside(spent),
@@ -2574,11 +2646,22 @@ pub drive = function (
     may: Blocking,
     done: List(Event),
     host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), stopper: Stopper(stop), host: Host(append(_, done)), own: After(F, args, at, out, .Done, state)), Exited) {
+) -> Result(
+    (
+        root: Mask(thread, .Top),
+        may: Blocking,
+        aside: Aside(spent),
+        stopper: Stopper(stop),
+        host: Host(append(_, done)),
+        empty: Access(mail, .Uninit),
+        own: (access: Access(at.state.ref, .Uninit), value: 0 F.Output(args), result: Access(out, .Init(value)), slots: Access(at.slots.ref, .Uninit)),
+    ),
+    Exited,
+) {
     loop (
         current: 0 F.State(args) = state,
         own: Own(F, args, at, out, current) = own,
-        got: Wake(F.Awaiting(args, current)) = .Start(none = fresh),
+        got: Wake(mail, F.Awaiting(args, current)) = .Start(none = fresh, empty = empty),
         aside: Aside(spent) = aside,
         stopper: Stopper(stop) = stopper,
         ran: List(Event) = .Nil,
@@ -2586,17 +2669,18 @@ pub drive = function (
         root: Mask(thread, .Top),
         may: Blocking,
     ) unbounded {
-        .Ok(value = (next, after = after, own = left)) = step_machine(at, out, got, F = F, args = args, state = current, own = own) else {
+        .Ok(value = (next, after = after, own = left)) = step_machine(at, out, mail, got, F = F, args = args, state = current, own = own) else {
             .Error(reason) { .Error(reason) }
         };
         match next {
-            .Done { .Ok(value = (aside = aside, stopper = stopper, own = left)) }
-            .Wait(want) {
+            .Done(empty = gone) { .Ok(value = (aside = aside, stopper = stopper, empty = gone, own = left)) }
+            .Wait(want = want, access = asked) {
                 (access = a, filled = f, result = r, slots = k, asks = told) = left;
-                .Ok(value = (reply = answer, aside = back, stopper = looked)) = perform(want, spawning, stop, thread = thread, aside = aside, stopper = stopper) else {
+                .Ok(value = (aside = back, stopper = looked, access = replied)) =
+                    perform_in(mail, spawning, stop, thread = thread, aside = aside, stopper = stopper, want = want, access = asked) else {
                     .Error(reason) { .Error(reason) }
                 };
-                self(got = .Replied(reply = answer, want = want, same = told), current = after, own = (access = a, filled = f, result = r, slots = k), aside = back, stopper = looked)
+                self(got = .Replied(same = told, access = replied), current = after, own = (access = a, filled = f, result = r, slots = k), aside = back, stopper = looked)
             }
         }
     }
@@ -2618,15 +2702,29 @@ pub drive_root = function (
     done: List(Event),
     host: Host(done),
 ) -> Result((root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
-    .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
+    .Fresh(shell = sh, header = hd, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
     (aside = mine) = set_aside(host = host);
-    .Ok(value = (aside = back, stopper = unstopped, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
-        drive(at = at.frame.ref, out = at.result.ref, spawning, stop = .None, F = F, args = args, state = first, own = tokens, fresh = none, aside = mine, stopper = .Unstopped, host = child) else {
+    .Ok(value = (aside = back, stopper = unstopped, host = ran, empty = ml_back, own = (access = gone, value = got, result = filled, slots = empty))) = drive(
+        at = at.frame.ref,
+        out = at.result.ref,
+        mail = at.mail.ref,
+        spawning,
+        stop = .None,
+        F = F,
+        args = args,
+        state = first,
+        own = tokens,
+        fresh = none,
+        empty = ml,
+        aside = mine,
+        stopper = .Unstopped,
+        host = child,
+    ) else {
         .Error(reason) { .Error(reason) }
     };
     .Unstopped = unstopped;
     (host = again) = take_back(aside = back);
-    .Ok(value = (host = again, ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran)))
+    .Ok(value = (host = again, ended = .Ended(shell = sh, header = hd, mail = ml_back, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran)))
 };
 
 // Runs a spawned task to its end: takes the cell's typed tokens out of the
@@ -2665,9 +2763,10 @@ run_task = function (
     (held = .Started(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child)) =
         started_at(at = at, back = cell, is = e, held = mine);
     .Ender(id = id, parent = parent, child = kid, m = m_end, ticket = ticket, seen = half, fact = ends_fact, lasts = lasts) = ender;
-    .Ok(value = (aside = lent, stopper = .Lent(ticket = ticket_back, seen = half_back), host = ran, own = (access = gone, value = got, result = filled, slots = empty))) = drive(
+    .Ok(value = (aside = lent, stopper = .Lent(ticket = ticket_back, seen = half_back), host = ran, empty = ml_back, own = (access = gone, value = got, result = filled, slots = empty))) = drive(
         at = cell.frame.ref,
         out = cell.result.ref,
+        mail = cell.mail.ref,
         spawning,
         stop = .Some(value = .StopAt(word = stop, id = id, child = kid)),
         F = F,
@@ -2675,6 +2774,7 @@ run_task = function (
         state = first,
         own = tokens,
         fresh = none,
+        empty = ml,
         aside = aside,
         stopper = .Lent(at = .StopAt(word = stop, id = id, child = kid), Done = done_of(at, capturable), parent = parent, m = m_end, ticket = ticket, seen = half, fact = ends_fact, lasts = lasts),
         host = child,
@@ -2686,7 +2786,7 @@ run_task = function (
         at = at,
         back = cell,
         is = e,
-        held = .Closed(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, mail = ml, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
+        held = .Closed(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, mail = ml_back, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
     );
     (v = w, saw = seen, kept = back) = atomic.at_intro(P = Closed(at), held = over);
     (name = m, handle = ended, left = again) = invariant.create(
@@ -2724,19 +2824,19 @@ pub make_run = function (
 // The answer, once the step that holds the ticket of `wake` took it: filled,
 // since the content holds that ticket only while it is pending.
 filled = tracked function (
-    box: 0 Ref(Letter),
+    box: 0 Ref(Mail),
     want: 0 Request,
     wake: Name,
     fill: Name,
     ticket: Tickets(wake, 1, 1),
     inside: Answer(box, want, wake, fill),
-) -> (letter: 0 Letter, same: Eq(letter.want, want), access: Access(box, .Init(letter))) {
+) -> (reply: 0 Reply(want), access: Access(box, .Init(.Replied(reply, want = want)))) {
     match inside {
         .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Answered(letter = l, same = e, access = full, ticket = spent) {
+        .Answered(reply = r, access = full, ticket = spent) {
             ghost.forget(own = spent);
             ghost.forget(own = ticket);
-            (letter = l, same = e, access = full)
+            (reply = r, access = full)
         }
     }
 };
@@ -2745,7 +2845,7 @@ filled = tracked function (
 // pending, since the content holds that ticket only once it is filled. It
 // gives the ticket of `wake`, which the driver hands to the step.
 pending = tracked function (
-    box: 0 Ref(Letter),
+    box: 0 Ref(Mail),
     want: 0 Request,
     wake: Name,
     fill: Name,
@@ -2758,14 +2858,15 @@ pending = tracked function (
     }
 };
 
-// What the driver does with a reply: writes it into the mailbox of the task
-// that asked `want`, and fills the answer with it. It gives back the half of
-// the answer's Stake, and the ticket of `wake` that wakes the step: the
-// driver calls `step` with `.Again` and these. On a thread whose `Mask` it
-// holds, as the answer is of that thread.
+// What the driver does with a reply: writes it into the mail of the task
+// that asked `want`, over the request it took out, and fills the answer
+// with the mail. It gives back the half of the answer's Stake, and the
+// ticket of `wake` that wakes the step: the driver calls `step` with
+// `.Again` and these. On a thread whose `Mask` it holds, as the answer is of
+// that thread.
 pub answer = function (
     want: 0 Request,
-    box: Ref(Letter),
+    box: Ref(Mail),
     s: Name,
     wake: Name,
     fill: Name,
@@ -2777,17 +2878,17 @@ pub answer = function (
     reply: Reply(want),
     root: Mask(thread, .Top),
 ) -> (half: Stake(s, 1/2), waking: Tickets(wake, 1, 1), root: Mask(thread, .Top)) {
-    (access = full) = memory.write(at = box, value = .Letter(reply, want = want), access = empty);
+    (access = full) = memory.write(at = box, value = .Replied(reply, want = want), access = empty);
     (inside = was) = invariant.open(handle = fact, stake = half);
     (ticket = mine, waking = w) = pending(ticket = ticket, inside = was);
-    invariant.close(handle = fact, inside = .Answered(letter = .Letter(reply, want = want), same = .Refl, access = full, ticket = mine));
+    invariant.close(handle = fact, inside = .Answered(reply = reply, access = full, ticket = mine));
     (waking = w)
 };
 
 // Steps a woken task once, on this thread, at its cell `cell`, which is `at`:
 // its ended cell in a new invariant where it ends, as `run_task` leaves it;
 // where it asks, the answer to its request, at that request, and what it
-// keeps in an invariant of this thread, with the request handed up by value.
+// keeps in an invariant of this thread, with the request in the task's mail.
 stepped_from = function (
     F: const Machine,
     args: 0 F.Args,
@@ -2801,11 +2902,10 @@ stepped_from = function (
     bits: 0 Array(Byte, size(u64)),
     run: Access(bytes.bytes_of(at = cell.header.run.ref), bits),
     aligned: memory.Aligned(u64, bytes.bytes_of(at = cell.header.run.ref)),
-    mail: Access(cell.mail.ref, .Uninit),
     frame: Shell(cell.frame.ref, .Uninit),
     state: 0 F.State(args),
     own: Own(F, args, cell.frame.ref, cell.result.ref, state),
-    woke: Wake(F.Awaiting(args, state)),
+    woke: Wake(cell.mail.ref, F.Awaiting(args, state)),
     did: List(Event),
     host: Host(did),
     plain: NoMask(F.State(args)),
@@ -2816,17 +2916,17 @@ stepped_from = function (
     asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
 ) -> Result((root: Mask(thread, .Top), stepped: Stepped(done_of(at, capturable), parked_of(at, capturable), thread)), Exited) {
     .Ok(value = (next, host = ran, after = later, own = left)) =
-        step_machine(at = cell.frame.ref, out = cell.result.ref, got = woke, F = F, args = args, state = state, own = own) else {
+        step_machine(at = cell.frame.ref, out = cell.result.ref, mail = cell.mail.ref, got = woke, F = F, args = args, state = state, own = own) else {
         .Error(reason) { .Error(reason) }
     };
     match next {
-        .Done {
+        .Done(empty = mail) {
             (access = gone, value = value, result = filled, slots = empty) = left;
             (held = over) = closed_at(
                 at = at,
                 back = cell,
                 is = is,
-                held = .Closed(state = gone, slots = empty, value = value, result = filled, host = ran),
+                held = .Closed(mail = mail, state = gone, slots = empty, value = value, result = filled, host = ran),
             );
             (v = w, saw = seen, kept = back) = atomic.at_intro(P = Closed(at), held = over);
             (name = m, handle = ended, left = again) = invariant.create(
@@ -2839,7 +2939,7 @@ stepped_from = function (
             );
             .Ok(value = (stepped = .Ended(task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
         }
-        .Wait(want) {
+        .Wait(want = want, access = asked) {
             (access = a, filled = f, result = r, slots = k, asks = told) = left;
             (name = wake, token = waking) = ghost.start(law = mutex.issued(1), state = 1);
             (name = fill, token = filling) = ghost.start(law = mutex.issued(1), state = 1);
@@ -2871,14 +2971,14 @@ stepped_from = function (
                 fill = function (kept = (kept = held)) { (inside = held) },
             );
             .Ok(value = (stepped = .Asked(
-                want,
                 box = cell.mail.ref,
+                want = want,
+                access = asked,
                 s = s,
                 wake = wake,
                 fill = fill,
                 answer = answer,
                 ticket = filling,
-                empty = mail,
                 m = m,
                 parked = parked,
                 stake = again,
@@ -2922,7 +3022,7 @@ step_task = function (
                 started_at(at = at, back = cell, is = e, held = mine);
             stepped_from(
                 cell,
-                woke = .Start(none = none),
+                woke = .Start(none = none, empty = ml),
                 at = at,
                 is = e,
                 shell = sh,
@@ -2930,7 +3030,6 @@ step_task = function (
                 bits = b,
                 run = word_run,
                 aligned = run_aligned,
-                mail = ml,
                 frame = fr,
                 state = first,
                 own = tokens,
@@ -2944,14 +3043,10 @@ step_task = function (
             (held = .Asleep(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, frame = fr, state = now, own = tokens, want = asked, asks = told, answer = answer, half = mine, did = did, host = child)) =
                 asleep_at(at = at, back = cell, is = e, held = kept);
             (inside = given) = invariant.cancel(handle = answer);
-            (letter = l, same = to, access = full) = filled(ticket = waking, inside = given);
-            (got = letter, same = was, access = ml) = memory.move_out(at = cell.mail.ref, access = full);
-            .Refl = was;
-            .Refl = to;
-            .Letter(reply = r, want = w) = letter;
+            (access = full) = filled(ticket = waking, inside = given);
             stepped_from(
                 cell,
-                woke = .Replied(reply = r, want = w, same = told),
+                woke = .Replied(same = told, access = full),
                 at = at,
                 is = e,
                 shell = sh,
@@ -2959,7 +3054,6 @@ step_task = function (
                 bits = b,
                 run = word_run,
                 aligned = run_aligned,
-                mail = ml,
                 frame = fr,
                 state = now,
                 own = tokens,
@@ -4609,9 +4703,10 @@ run_member = function (
     (held = .MemberStarted(shell = sh, header = hd, run = slot, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child, words = shared, right = part_right)) =
         member_started_at(cell = cell, back = seat, is = e, held = mine);
     .Ender(id = id, parent = parent, child = kid, m = m_end, ticket = ticket, seen = half, fact = ends_fact, lasts = lasts) = ender;
-    .Ok(value = (aside = lent, stopper = .Lent(ticket = ticket_back, seen = half_back), host = ran, own = (access = gone, value = got, result = filled, slots = empty))) = drive(
+    .Ok(value = (aside = lent, stopper = .Lent(ticket = ticket_back, seen = half_back), host = ran, empty = ml_back, own = (access = gone, value = got, result = filled, slots = empty))) = drive(
         at = seat.frame.ref,
         out = seat.result.ref,
+        mail = seat.mail.ref,
         spawning,
         stop = .Some(value = .StopAt(word = stop, id = id, child = kid)),
         F = F,
@@ -4619,6 +4714,7 @@ run_member = function (
         state = first,
         own = tokens,
         fresh = none,
+        empty = ml,
         aside = aside,
         stopper = .Lent(
             at = .StopAt(word = stop, id = id, child = kid),
@@ -4645,7 +4741,7 @@ run_member = function (
             shell = sh,
             header = hd,
             run = slot_back,
-            mail = ml,
+            mail = ml_back,
             frame = fr,
             state = gone,
             slots = empty,
@@ -4742,11 +4838,10 @@ member_stepped_from = function (
     shell: Shell(seat, .Uninit, T = TaskCell(F, args)),
     header: Shell(seat.header.ref, .Uninit),
     run: Access(run_slot(h = seat.header.ref), .Init(head)),
-    mail: Access(seat.mail.ref, .Uninit),
     frame: Shell(seat.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
     state: 0 F.State(args),
     own: Own(F, args, seat.frame.ref, seat.result.ref, state),
-    woke: Wake(F.Awaiting(args, state)),
+    woke: Wake(seat.mail.ref, F.Awaiting(args, state)),
     did: List(Event),
     host: Host(did),
     words: WordsFact(head, ids),
@@ -4761,11 +4856,11 @@ member_stepped_from = function (
     stepped: Stepped(member_done(args, cell, head, ids, part, capturable, F = F), member_parked(args, cell, head, ids, part, capturable, F = F), thread),
 ), Exited) {
     .Ok(value = (next, host = ran, after = later, own = left)) =
-        step_machine(at = seat.frame.ref, out = seat.result.ref, got = woke, F = F, args = args, state = state, own = own) else {
+        step_machine(at = seat.frame.ref, out = seat.result.ref, mail = seat.mail.ref, got = woke, F = F, args = args, state = state, own = own) else {
         .Error(reason) { .Error(reason) }
     };
     match next {
-        .Done {
+        .Done(empty = mail) {
             (access = gone, value = value, result = filled, slots = empty) = left;
             (run = slot_back, right = right_back) = member_end(seat, spawning = .Here, head = head, ids = ids, part = part, run = run, words = words, right = right);
             (held = over) = member_closed_at(
@@ -4797,7 +4892,7 @@ member_stepped_from = function (
             );
             .Ok(value = (stepped = .Ended(task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
         }
-        .Wait(want) {
+        .Wait(want = want, access = asked) {
             (access = a, filled = f, result = r, slots = k, asks = told) = left;
             (name = wake, token = waking) = ghost.start(law = mutex.issued(1), state = 1);
             (name = fill, token = filling) = ghost.start(law = mutex.issued(1), state = 1);
@@ -4843,14 +4938,14 @@ member_stepped_from = function (
                 fill = function (kept = (kept = held)) { (inside = held) },
             );
             .Ok(value = (stepped = .Asked(
-                want,
                 box = seat.mail.ref,
+                want = want,
+                access = asked,
                 s = s,
                 wake = wake,
                 fill = fill,
                 answer = answer,
                 ticket = filling,
-                empty = mail,
                 m = m,
                 parked = parked,
                 stake = again,
@@ -4895,7 +4990,7 @@ step_member = function (
                 member_started_at(cell = cell, back = seat, is = e, held = mine);
             member_stepped_from(
                 seat,
-                woke = .Start(none = none),
+                woke = .Start(none = none, empty = ml),
                 cell = cell,
                 is = e,
                 head = head,
@@ -4905,7 +5000,6 @@ step_member = function (
                 shell = sh,
                 header = hd,
                 run = slot,
-                mail = ml,
                 frame = fr,
                 state = first,
                 own = tokens,
@@ -4935,14 +5029,10 @@ step_member = function (
                 right = part_right,
             )) = member_asleep_at(cell = cell, back = seat, is = e, held = kept);
             (inside = given) = invariant.cancel(handle = answer);
-            (letter = l, same = to, access = full) = filled(ticket = waking, inside = given);
-            (got = letter, same = was, access = ml) = memory.move_out(at = seat.mail.ref, access = full);
-            .Refl = was;
-            .Refl = to;
-            .Letter(reply = r, want = w) = letter;
+            (access = full) = filled(ticket = waking, inside = given);
             member_stepped_from(
                 seat,
-                woke = .Replied(reply = r, want = w, same = told),
+                woke = .Replied(same = told, access = full),
                 cell = cell,
                 is = e,
                 head = head,
@@ -4952,7 +5042,6 @@ step_member = function (
                 shell = sh,
                 header = hd,
                 run = slot,
-                mail = ml,
                 frame = fr,
                 state = now,
                 own = tokens,
