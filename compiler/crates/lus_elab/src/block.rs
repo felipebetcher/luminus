@@ -1463,6 +1463,18 @@ pub fn front_made(
     }
 }
 
+/// Forgets what [`front_made`] noted for `expr`, which is read again: a
+/// rewind leaves the frames of the statements around as they are.
+pub fn front_unmade(ctx: &mut Ctx, expr: ExprId) {
+    if let Some(frame) = ctx
+        .tuple_frames()
+        .last_mut()
+        .filter(|frame| frame.block == expr)
+    {
+        frame.made = None;
+    }
+}
+
 /// Whether a change a block leaves is one its tuple carries.
 fn in_the_tuple(carried: &[crate::changes::Rebind], rebind: &crate::changes::Rebind) -> bool {
     carried.iter().any(|field| field.local == rebind.local)

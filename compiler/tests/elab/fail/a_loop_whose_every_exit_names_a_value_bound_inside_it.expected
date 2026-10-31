@@ -1,0 +1,16 @@
+error[LUS2002]: cannot infer: the tuple's fields give no type: `at` holds an expression that a later field's type names
+  --> compiler/tests/elab/fail/a_loop_whose_every_exit_names_a_value_bound_inside_it/main.lus:12:17
+   |
+12 |                 (at = pair.n, below = pair.fits)   //~ ERROR LUS2002
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = reason: the tuple's fields give no type: `at` holds an expression that a later field's type names
+   = fix: write the type where the tuple is bound, `(at: u64, below: Less(i, 10))`, with a field's name in a later field's type where that type depends on it
+
+error[LUS2002]: cannot infer: the loop's type is the type of an exit that names nothing bound inside the loop, and each exit's type names a value bound there
+  --> compiler/tests/elab/fail/a_loop_whose_every_exit_names_a_value_bound_inside_it/main.lus:25:35
+   |
+25 |             .Yes(proof = small) { (count = start, below = small) }   //~ ERROR LUS2002
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = reason: the loop's type is the type of an exit that names nothing bound inside the loop, and each exit's type names a value bound there
+   = fix: write the loop's type where it is bound, `name: (count: u64, below: 0 Less(i, 10)) = loop ...`, with a field's name where a later field's type depends on it
+2 errors

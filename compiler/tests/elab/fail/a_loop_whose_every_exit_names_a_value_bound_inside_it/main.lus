@@ -1,0 +1,33 @@
+// A loop with no type asked takes it from an exit whose type names nothing
+// bound inside the loop (lang.md 2.13). Here each exit's type names a value
+// bound inside the loop, so none can be the loop's type: the error writes
+// out the type to declare where the loop is bound.
+
+// `at` holds `pair.n`, and the type of `below` names it.
+held = function (start: u64) -> u64 {
+    found = loop (i: u64 = start) {
+        match i < 10 {
+            .Yes(proof = small) {
+                pair: (n: u64, fits: Less(n, 10)) = (n = i, fits = small);
+                (at = pair.n, below = pair.fits)   //~ ERROR LUS2002
+            }
+            .No { self(i = i - 3) }
+        }
+    };
+    (at = stop) = found;
+    stop
+};
+
+// The type of `below` names the state `i`, which no field holds.
+named = function (start: u64) -> u64 {
+    found = loop (i: u64 = start) {
+        match i < 10 {
+            .Yes(proof = small) { (count = start, below = small) }   //~ ERROR LUS2002
+            .No { self(i = i - 3) }
+        }
+    };
+    (count = c, below = fact) = found;
+    c
+};
+
+main = function () -> u8 { 0 };

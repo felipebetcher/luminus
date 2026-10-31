@@ -21,7 +21,7 @@
 //! what [`open_binders`] does.
 
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, LevelId, Lvl, Mark, Name, Origin, TermId};
+use lus_core::ids::{CtorId, LevelId, Lvl, Mark, MetaId, Name, Origin, TermId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
     Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
@@ -215,6 +215,17 @@ pub fn check_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId, expected: &Value) -> 
 
 /// The two entry points are one walk; only where the result type comes from
 /// differs (`lang.md` 2.14).
+///
+/// With no type asked, an exit makes it (`lang.md` 2.13). An exit whose type
+/// names a value bound inside the loop is left out of that: the value is out
+/// of scope after the loop. When another exit made the type, the loop is
+/// read again against it, which checks the ones left out; when none did, the
+/// first one left out gives its error, with the type to declare written out.
+///
+/// # Cost
+///
+/// One [`loop_term`]. A loop with an exit left out costs a second one, and a
+/// rewind between the two.
 fn elaborate_loop(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -225,11 +236,87 @@ fn elaborate_loop(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let outer = ctx.locals_len();
+    // A type asked that is still unknown is made by the exits as well.
+    let unknown = match expected {
+        None => Some(None),
+        Some(ty) => match ctx.force(ty)? {
+            Value::Flex(meta, _) => Some(Some((meta, ty.clone()))),
+            _ => None,
+        },
+    };
+    let Some(meta) = unknown else {
+        let made = loop_term(ctx, expr, &data, expected);
+        // A rebind inside the body does not reach the enclosing block
+        // (`lang.md` 2.14).
+        ctx.truncate_locals(outer);
+        return made;
+    };
+    let checkpoint = ctx.checkpoint();
+    ctx.loop_types().push(LoopType {
+        meta,
+        skipped: None,
+    });
     let made = loop_term(ctx, expr, &data, expected);
-    // A rebind inside the body does not reach the enclosing block
-    // (`lang.md` 2.14).
+    let frame = ctx.loop_types().pop();
+    ctx.truncate_locals(outer);
+    let Some(LoopType {
+        meta: Some((_, unknown)),
+        skipped: Some(skipped),
+    }) = frame
+    else {
+        return made;
+    };
+    let found = ctx.force(&unknown)?;
+    if matches!(found, Value::Flex(..)) {
+        ctx.rewind(checkpoint);
+        return Err(skipped);
+    }
+    let ty = ctx.quote(&found)?;
+    let depth = ctx.depth();
+    let ty = zonk(ctx.cx_mut(), depth, ty)?;
+    ctx.note_kept_terms();
+    ctx.rewind(checkpoint);
+    crate::block::front_unmade(ctx, expr);
+    let ty = ctx.eval(ty)?;
+    // The unknown the place asked with is that type too.
+    if let Some(asked) = expected {
+        let origin = ctx.origin_of_expr(expr);
+        ctx.unify(origin, asked, &ty)?;
+    }
+    let made = loop_term(ctx, expr, &data, Some(&ty));
     ctx.truncate_locals(outer);
     made
+}
+
+/// A loop with no type asked, while its exits make it (`lang.md` 2.13).
+pub struct LoopType {
+    /// The unknown the loop's type is in the pass being read.
+    pub(crate) meta: Option<(MetaId, Value)>,
+    /// The first exit left out, with why its type cannot be the loop's.
+    pub(crate) skipped: Option<ElabError>,
+}
+
+/// Whether `meta` is the type of a loop whose exits make it: an exit whose
+/// type names a value bound inside that loop is then left out (`lang.md`
+/// 2.13).
+pub(crate) fn makes_a_loop_type(ctx: &mut Ctx, meta: MetaId) -> bool {
+    ctx.loop_types()
+        .iter()
+        .any(|frame| frame.meta.as_ref().is_some_and(|(id, _)| *id == meta))
+}
+
+/// Notes an exit left out of the type of the loop whose type is `meta`.
+pub(crate) fn skip_exit(ctx: &mut Ctx, meta: MetaId, why: ElabError) {
+    let frame = ctx
+        .loop_types()
+        .iter_mut()
+        .rev()
+        .find(|frame| frame.meta.as_ref().is_some_and(|(id, _)| *id == meta));
+    if let Some(frame) = frame
+        && frame.skipped.is_none()
+    {
+        frame.skipped = Some(why);
+    }
 }
 
 /// One elaboration of a loop, with the hidden states it carries.
@@ -514,6 +601,11 @@ fn loop_pass(
             // is LUS2002 at the end of the definition (`lang.md` 2.14).
             ctx.truncate_locals(outer);
             let (_, ty) = ctx.fresh_type_meta(origin)?;
+            if let Value::Flex(meta, _) = &ty
+                && let Some(frame) = ctx.loop_types().last_mut()
+            {
+                frame.meta = Some((*meta, ty.clone()));
+            }
             open_binders(ctx, &base, &declared)?;
             ctx.quote(&ty)?
         }

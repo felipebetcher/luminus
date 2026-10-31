@@ -177,10 +177,37 @@ pub fn check_tuple(
     }
     // With no type to take, the tuple makes its own from its fields
     // (`lang.md` 2.13).
-    if matches!(forced, Value::Flex(..)) {
-        let (term, ty) = synthesize(ctx, expr, &written, origin)?;
-        ctx.unify(origin, &ty, expected)?;
-        return Ok(term);
+    if let Value::Flex(meta, _) = forced {
+        if !crate::loops::makes_a_loop_type(ctx, meta) {
+            let (term, ty) = synthesize(ctx, expr, &written, origin)?;
+            ctx.unify(origin, &ty, expected)?;
+            return Ok(term);
+        }
+        // An exit of a loop whose exits make its type. One whose type names
+        // a value bound inside the loop, or whose fields make no type, is
+        // left out, and checked against the type another exit makes when the
+        // loop is read again (`lang.md` 2.13).
+        let made = ctx.attempt(|ctx| {
+            let (term, ty) = synthesize(ctx, expr, &written, origin)?;
+            ctx.unify(origin, &ty, expected)?;
+            // A type that names a local bound inside the loop cannot solve
+            // the unknown, which stands where the loop does: the equation is
+            // put off, and the unknown stays.
+            match ctx.force(expected)? {
+                Value::Flex(..) => Err(names_the_loop(ctx, expr, &ty)),
+                _ => Ok(term),
+            }
+        });
+        let why = match made {
+            Ok(term) => return Ok(term),
+            Err(why) => why,
+        };
+        crate::loops::skip_exit(ctx, meta, why);
+        // The fields are read all the same, so that what they take is taken.
+        return match ctx.attempt(|ctx| synthesize(ctx, expr, &written, origin)) {
+            Ok((term, _)) => Ok(term),
+            Err(_) => Ok(ctx.fresh_meta(expected, origin)?.0),
+        };
     }
     let Value::TupleTy(closure, class) = forced else {
         // A tuple takes its marks and its field types from the type its place
@@ -427,6 +454,22 @@ fn mentions_value(ctx: &mut Ctx, ty: TermId, value: TermId) -> bool {
         }
     }
     false
+}
+
+/// LUS2002 for a loop whose exits all have a type that names a value bound
+/// inside it: the type this exit makes, to declare where the loop is bound.
+fn names_the_loop(ctx: &mut Ctx, expr: ExprId, ty: &Value) -> ElabError {
+    let names = ctx.names();
+    let annotation = ctx.show(ty, &names);
+    let reason = "the loop's type is the type of an exit that names nothing bound inside the loop, and each exit's type names a value bound there".to_string();
+    let fix = format!(
+        "write the loop's type where it is bound, `name: {annotation} = loop ...`, with a field's name where a later field's type depends on it"
+    );
+    ElabError::of(
+        Diagnostic::new(codes::CANNOT_INFER, ctx.expr_loc(expr), reason.clone())
+            .with_data("reason", Data::str(reason))
+            .with_data("fix", Data::str(fix)),
+    )
 }
 
 /// LUS2002 for a tuple whose type is not one the fields give: the tuple type

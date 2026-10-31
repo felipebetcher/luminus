@@ -4500,11 +4500,18 @@ function gives back several things, a value, a fact about it and a token:
   would make written out, to declare where the tuple is bound: the same
   local held bare by two fields, which a later type names, and a field
   held as any other expression, its value named in a later type,
-  `(bytes = nat(n), cells = cells)` with `cells: Array(u8, nat(n))`. The
-  type the exit the checker reads first makes is the loop's type, and the
-  other exits are checked against it, which an exit whose fields are typed
-  by what its own branch defines, `Array(u8, reply.n)`, may not meet: such
-  a loop declares its type where it is bound.
+  `(bytes = nat(n), cells = cells)` with `cells: Array(u8, nat(n))`.
+- **A loop's type** is made by an exit whose type names nothing bound
+  inside the loop, since a value bound there is out of scope after it. The
+  exits are read in order. One whose tuple type names a value bound inside
+  the loop, or whose fields give no type, is left out; the first other one
+  makes the type, and the loop is read again against it, which checks the
+  ones left out. In a loop on `i` whose branch binds `pair: (n: u64, fits:
+  Less(n, 10))`, the exit `(at = pair.n, below = pair.fits)` is left out,
+  `(at = i, below = small)` makes `(at: u64, below: Less(at, 10))`, and the
+  first exit meets it. When every exit is left out, the first one's error
+  is given, LUS2002, with the type it makes written out, to declare where
+  the loop is bound.
 - **A default** on a field is the default of a parameter (section 2.3):
   `(count: u64, fuel: Acc(Lt, nat(count)) = wf_nat())`.
 - **Equality is structural**: the same types in the same order, with the same
@@ -12195,7 +12202,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1012 | a label is never mentioned | The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
 | LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
 | LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
-| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). A tuple whose fields give no type: "`one` and `two` hold the same value, which the type of `access` names", or "`bytes` holds an expression that a later field's type names", with the tuple type the fields would make, to declare (section 2.13). |
+| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). A tuple whose fields give no type: "`one` and `two` hold the same value, which the type of `access` names", or "`bytes` holds an expression that a later field's type names", with the tuple type the fields would make, to declare (section 2.13). A loop whose every exit names a value bound inside it: "the loop's type is the type of an exit that names nothing bound inside the loop", with the type the first exit makes, to declare where the loop is bound (section 2.13). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. When no constructor of the type fits there at all, that the `match` takes no branch. |
 | LUS2004 | retired | Was "ambiguous constructor". A constructor is `.name` in the type the place expects, or `Type.name` (section 2.3). |
 | LUS2005 | retired | Was "cannot decide whether a constructor fits". An index equation that no rule decides is a hypothesis of the branch (section 2.6). |
