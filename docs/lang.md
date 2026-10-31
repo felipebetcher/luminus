@@ -9637,6 +9637,7 @@ pub extern In: function (v: View) -> 0 Type;
 pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern At: function (P: tracked Type, v: View) -> tracked Type;
+pub extern Sees: function (v: View) -> tracked Type;
 pub Pending = function (P: tracked Type, thread: ThreadId) -> tracked Type {
     (v: View, will: Acquires(v, thread), kept: At(P, v))
 };
@@ -9650,6 +9651,7 @@ pub Released = function (P: tracked Type, thread: ThreadId) -> tracked Type {
 | `In(v)` | a fact of the thread that holds it: it has seen `v` |
 | `ViewLe(a, b)` | a fact: every write of `a` is in `b` |
 | `At(P, v)` | a token: `P`, as a thread that has seen `v` holds it. It is objective, whatever `P` is |
+| `Sees(v)` | a token: its thread has seen `v`. It is not objective |
 | `Pending(P, thread)` | a tuple: `P` under the stamp of a view that the thread will have seen once it acquires |
 | `Released(P, thread)` | a tuple: `P` under the stamp of a view that the thread has released |
 | `Acquires(v, thread)` | a fact: the thread will have seen `v` once it acquires |
@@ -9670,6 +9672,10 @@ pub le_join_right = tracked function (a: View, b: View) -> (le: ViewLe(b, join(a
 pub extern in_none: tracked function () -> (saw: In(none));
 pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b)) -> (saw: In(a));
 pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
+pub extern sees_intro: tracked function (v: View, saw: In(v)) -> (sees: Sees(v));
+pub extern sees_elim: tracked function (v: View, sees: Sees(v)) -> (sees, saw: In(v));
+pub extern sees_forget: tracked function (v: View, sees: Sees(v));
+
 
 pub extern at_intro: tracked function (P: tracked Type, held: P) -> (v: View, saw: In(v), kept: At(P, v));
 pub extern at_elim: tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v)) -> (held: P);
@@ -9770,6 +9776,13 @@ pub released_unpair = tracked function (P: tracked Type, Q: tracked Type, thread
   every thread has released `none`.
 - `In`, `ViewLe`, `Acquires` and `Releases` are facts that no search reads
   (section 4.6): a call gives one by name, `saw = seen`.
+- `Sees(v)` is `In(v)` held as a token, for a value that crosses to
+  another task. `sees_intro` makes it of an `In`, `sees_elim` gives the `In`
+  and keeps it, and `sees_forget` lets it go. A token of the library of
+  class `tracked` is `Capturable` (section 3.8) and an `In` is not, so a
+  record that holds a `Sees` may be the argument of a task, and one that
+  holds an `In` may not. It is not objective: it crosses to another thread
+  only under a stamp, as an `Access` does.
 
 **The thread that runs.** Every instruction, and `releases_in`, takes the
 `Mask` of its thread at any bound, `mask: Mask(thread, bound)`, and gives it

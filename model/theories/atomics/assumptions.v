@@ -51,6 +51,9 @@ Print Assumptions at_mono.
 Print Assumptions in_mono.
 Print Assumptions in_none.
 Print Assumptions in_join.
+Print Assumptions sees_intro.
+Print Assumptions sees_elim.
+Print Assumptions sees_forget.
 Print Assumptions at_sep.
 Print Assumptions at_objective.
 Print Assumptions objective_capture.
@@ -96,6 +99,9 @@ Print Assumptions write_of_inj.
 Print Assumptions in_none_data.
 Print Assumptions in_mono_data.
 Print Assumptions in_join_data.
+Print Assumptions sees_intro_data.
+Print Assumptions sees_elim_data.
+Print Assumptions sees_forget_data.
 Print Assumptions at_intro_data.
 Print Assumptions at_elim_data.
 Print Assumptions at_mono_data.

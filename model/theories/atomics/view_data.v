@@ -643,6 +643,17 @@ Section reading.
     iSplit; [iPureIntro; by apply canonical_join|]. iApply (in_join with "HA HB").
   Qed.
 
+  (** [Sees(v)] reads as [In(v)] does, [in_data v]. *)
+  Lemma sees_intro_data v : in_data v ⊢ in_data v.
+  Proof. iIntros "[% H]". iSplit; [done|]. iApply (sees_intro with "H"). Qed.
+  Lemma sees_elim_data v : in_data v ⊢ in_data v ∗ in_data v.
+  Proof.
+    iIntros "[% H]". iDestruct (sees_elim with "H") as "[H1 H2]".
+    iSplitL "H1"; iFrame; done.
+  Qed.
+  Lemma sees_forget_data v : in_data v ⊢ emp.
+  Proof. iIntros "[_ H]". iApply (sees_forget with "H"). Qed.
+
   (** [at_intro], [at_elim], [at_mono]. The others of [At] take and give
       one view, [decode v], and are the lemmas of [views.v] as they are. *)
   Lemma at_intro_data P : P ⊢ ∃ v, in_data v ∗ at_data P v.

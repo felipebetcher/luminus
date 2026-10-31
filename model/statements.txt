@@ -64,6 +64,9 @@ atomics/views.v in_none 2d9cf087d53cba69
 atomics/views.v released_none 18f641067a82b931
 atomics/views.v released_objective 60df93c7b9ebd87a
 atomics/views.v releases_join e149e4e60f37fa6b
+atomics/views.v sees_elim 3719dca8df7b2c95
+atomics/views.v sees_forget a4443e6e438e548a
+atomics/views.v sees_intro 36cfa2187fdac7d5
 builtin.v alloca 75f4492b2b2528a6
 builtin.v local_end 7cc245d7ac086eb7
 erasure.v prophecy_erasure f9f9c6c0a1d691ca

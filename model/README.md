@@ -70,7 +70,7 @@ read again against its extern and the file is written again with
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
 | `memory.lus` | 56 | 7 | 1 | 48 | 48 | | |
-| `atomic.lus` | 51 | 10 | | 41 | 41 | | |
+| `atomic.lus` | 55 | 11 | | 44 | 44 | | |
 | `invariant.lus` | 15 | 7 | | 8 | 8 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
@@ -85,7 +85,7 @@ read again against its extern and the file is written again with
 | `system.lus` | 26 | | | 26 | | | 26 |
 | `poller.lus` | 9 | | | 9 | | | 9 |
 | `uring.lus` | 6 | | | 6 | | | 6 |
-| all | 275 | 49 | 1 | 225 | 184 | | 41 |
+| all | 279 | 50 | 1 | 228 | 187 | | 41 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -180,7 +180,8 @@ proved to agree:
   `view_le_encode_mono`, `canonical_le` (below a canonical view every view
   is canonical) and `write_of_inj`. Over the readings, each from its lemma
   of `views.v` or `cell.v`: `in_none_data`, `in_mono_data`,
-  `in_join_data`, `at_intro_data`, `at_elim_data`, `at_mono_data`,
+  `in_join_data`, `sees_intro_data`, `sees_elim_data`,
+  `sees_forget_data`, `at_intro_data`, `at_elim_data`, `at_mono_data`,
   `pending_at_data`, `released_none_data`, `released_at_data`,
   `acquires_join_data`, `releases_join_data`, and `pending_data` and
   `released_data` for the tuples; `in_after`
@@ -283,7 +284,8 @@ are written.
 
 ### `atomic.lus`
 
-Names: `In` (`⌜canonical v⌝ ∗ ⊒V`), `Acquires`, `Releases`, `At`
+Names: `In` (`⌜canonical v⌝ ∗ ⊒V`), `Sees` (the same, as a token,
+`TIn`, which is not objective), `Acquires`, `Releases`, `At`
 (`@{V} P`), `Cell` (`acell`), `Seen` (`aseen`),
 `Turn` (`turn`), `Wrote` (`wrote`), `SeqCell` (`seqcell`, which is
 objective: `seqcell_objective`), `RiseCell` (`rcell`, which is objective:
@@ -307,6 +309,7 @@ one.
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `in_none`, `in_mono`, `in_join` | move | the same names | `atomics/views.v` | same |
+| `sees_intro`, `sees_elim`, `sees_forget` | move | the same names | `atomics/views.v` | same |
 | `at_intro`, `at_elim`, `at_mono` | move | the same names | `atomics/views.v` | same |
 | `at_pair`, `at_unpair` | move | `at_sep`, the two directions | `atomics/views.v` | same |
 | `at_plain`, `at_objective` | move | `at_objective`, the two directions | `atomics/views.v` | same |
@@ -2875,13 +2878,14 @@ readings, and two facts of a thread:
 
 `At(P, v)` is objective whatever `P` is. A fact of an invariant, a
 `Stake`, a `Permanent`, a token of ghost state, an `Alloc`, a `Cell` and a
-`Wrote` are objective. An `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn`
-and a `Mask` of one thread are not. `token_objective` and `objective`, in
+`Wrote` are objective. An `Access`, a `Frozen`, an `In`, a `Sees`, a `Seen`, a
+`Turn` and a `Mask` of one thread are not. `token_objective` and `objective`, in
 `invariants/tokens.v`, are that check on a code.
 
 | Extern | Lemma | File |
 |---|---|---|
 | `in_none`, `in_mono`, `in_join` | `in_none`, `in_mono`, `in_join` | `views.v` |
+| `sees_intro`, `sees_elim`, `sees_forget` | `sees_intro`, `sees_elim`, `sees_forget` | `views.v` |
 | `at_intro`, `at_elim`, `at_mono` | `at_intro`, `at_elim`, `at_mono` | `views.v` |
 | `at_pair`, `at_unpair` | `at_sep`, the two directions | `views.v` |
 | `at_plain`, `at_objective` | `at_objective`, the two directions | `views.v` |

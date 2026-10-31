@@ -68,6 +68,14 @@ extern in_mono : tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b
 roles in_mono(a implicit, b implicit, le implicit, saw implicit)
 extern in_join : tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)))
 roles in_join(a implicit, b implicit, left implicit, right implicit)
+extern Sees : function (v: View) -> tracked Type
+roles Sees(v positional)
+extern sees_intro : tracked function (v: View, saw: In(v)) -> (sees: Sees(v))
+roles sees_intro(v implicit, saw implicit)
+extern sees_elim : tracked function (v: View, sees: Sees(v)) -> (sees'1: Sees(v), saw: In(v))
+roles sees_elim(v implicit, sees found)
+extern sees_forget : tracked function (v: View, sees: Sees(v)) -> Unit
+roles sees_forget(v implicit, sees found)
 extern at_intro : tracked function (P: tracked Type, held: P) -> (v: View, saw: In(v), kept: At(P, v))
 roles at_intro(P implicit, held found)
 extern at_elim : tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v)) -> (held: P)

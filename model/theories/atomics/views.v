@@ -61,6 +61,17 @@ Section views.
   Lemma in_join V1 V2 : ⊒V1 -∗ ⊒V2 -∗ ⊒(V1 ⊔ V2) : vProp.
   Proof. iIntros "H1 H2". iApply monPred_in_view_op. iFrame. Qed.
 
+  (** [Sees(v)] is [⊒V] held as a token: it is made of the fact, gives the
+      fact and keeps itself, and goes. It is not objective
+      ([token_objective] of [TIn]), so it crosses to another thread only
+      under a stamp, as any token that is not. *)
+  Lemma sees_intro V : ⊒V ⊢@{vPropI Σ} ⊒V.
+  Proof. done. Qed.
+  Lemma sees_elim V : ⊒V ⊢@{vPropI Σ} ⊒V ∗ ⊒V.
+  Proof. iIntros "#H". iFrame "H". Qed.
+  Lemma sees_forget V : ⊒V ⊢@{vPropI Σ} emp.
+  Proof. iIntros "_". done. Qed.
+
   (** A stamp is cut and joined as its content is. *)
   Lemma at_sep P Q V : @{V} (P ∗ Q) ⊣⊢ @{V} P ∗ @{V} Q.
   Proof. apply view_at_sep. Qed.

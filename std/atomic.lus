@@ -233,6 +233,16 @@ pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: I
 pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b))
     -> (saw: In(join(a, b)));
 
+// Sees(v) is In(v) held as a token: its thread has seen `v`. A fact is copied
+// to any thread with no synchronization, so `Capturable` refuses an In. A
+// token moves only with its holder, by a spawn, a driver's handoff or an
+// invariant, and each of those synchronizes. So a value that crosses to a
+// task keeps what its thread has seen in a Sees. It is not objective.
+pub extern Sees: function (v: View) -> tracked Type;
+pub extern sees_intro: tracked function (v: View, saw: In(v)) -> (sees: Sees(v));
+pub extern sees_elim: tracked function (v: View, sees: Sees(v)) -> (sees, saw: In(v));
+pub extern sees_forget: tracked function (v: View, sees: Sees(v));
+
 // at_intro puts a token under a stamp, at a view that the thread has seen.
 // at_elim takes it out, for a thread that has seen the view. at_mono moves a
 // stamp to a larger view.
