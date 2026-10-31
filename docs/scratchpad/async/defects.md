@@ -2108,9 +2108,13 @@ until the limit, in the core and in the kernel. The rule of 3.6 is now
 written and extended: a `match` met again on a piece of what it takes apart
 adds nothing, and its other terms may differ where they reduce on neither
 side and no fact in scope answered a part (a fact after that is the limit).
-The program needs `Capturable(T)` for `slots`, as 2.5 says. Not looked at:
-the two lambdas that were LUS9002 together, and whether `std/channel.lus`
-can drop its workaround. Was open. In a function generic in `T: 1 Type`, a lambda for a field of type
+The program needs `Capturable(T)` for `slots`, as 2.5 says. Two lambdas
+that each capture `filled` check in one function; the test holds both.
+`std/channel.lus` has nothing of the workaround left to drop: since its
+facts are lists it has no lambda over a cell's index, no `Objective(T)` on a
+lambda and no function per fact. Its `Held`, made `Full` by `Solid(T)` at a
+read, stays: `Holds` keeps the messages as a list of values with no
+`Filled` of each, and a read owes `Full` (3.1). Was open. In a function generic in `T: 1 Type`, a lambda for a field of type
 `function (i: Nat, ...) -> ...` that captures `filled: Filled(item)`, or
 calls a lemma whose type names `add(k, add(head, len1))`, gives LUS9002 at
 the function, where the same call outside the lambda checks; two lambdas
@@ -2220,7 +2224,7 @@ it, so it takes a function that names the module's types.
 Still not reproduced: one more `u64` state, first among the states and
 named in each of the 18 `self` of `ring`'s `run_loop` and the 15 of
 `evented`'s, checks at `fix/checker-defects`. 55's moves grew with the
-tokens in scope of `run_loop` too, which may be what it was. Open, and not
+tokens in scope of `run_loop` too, which may be what it was. Closed as not
 reproduced. While `ring` got its doorbell, one more variable
 of `run_loop` gave LUS9002 at the function. At `27fdc4f1`, one more `u64`
 variable threaded through every `self` of the `run_loop` of `ring` and of

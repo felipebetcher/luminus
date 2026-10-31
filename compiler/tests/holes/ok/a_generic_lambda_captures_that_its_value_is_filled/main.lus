@@ -1,26 +1,45 @@
-// A generic function whose lambda captures `filled: Filled(item)`. What a
-// lambda captures is read by the judgment of 3.8 held at 0 (lang.md 2.5).
-// `Filled(item)` is `FilledRep(layout(T), rep(item))`, which calls itself
-// on a piece of the layout and on `value.head`: a `match` met again on a
-// piece of what it takes apart, with its other terms reducing on neither
-// side, adds nothing (lang.md 3.6), so the reach ends.
+// A generic function whose two lambdas each capture `filled: Filled(item)`.
+// What a lambda captures is read by the judgment of 3.8 held at 0 (lang.md
+// 2.5). `Filled(item)` is `FilledRep(layout(T), rep(item))`, which calls
+// itself on a piece of the layout and on `value.head`: a `match` met again
+// on a piece of what it takes apart, with its other terms reducing on
+// neither side, adds nothing (lang.md 3.6), so the reach ends, for each
+// lambda and for both in one function.
 
 Holds = 0 type (T: 1 Type, n: Nat, slots: Array(T, n)) {
-    Holds(full: function (i: Nat, lt: Lt(i, n)) -> Full(content_at(slots, i))),
+    Holds(
+        full: function (i: Nat, lt: Lt(i, n)) -> Full(content_at(slots, i)),
+        again: function (i: Nat, lt: Lt(i, n)) -> Full(content_at(slots, i)),
+    ),
 };
 
 pushed = function (T: 1 Type, n: Nat, slots: Array(T, n), t: Nat, item: T, filled: Filled(item), holds: Holds(slots), within: Lt(t, n), capturable: Capturable(T)) -> Holds(update(slots, t, item)) {
-    .Holds(function (i, lt) {
-        match eq_nat(a = t, b = i) {
-            .Yes(proof = same) {
-                .Refl = same;
-                at_end = content_at_update_same(slots, t, _, value = item);
-                cast(value = .Full(filled, value = item), Family = function (x) { Full(x) }, eq = sym(at_end))
+    .Holds(
+        function (i, lt) {
+            match eq_nat(a = t, b = i) {
+                .Yes(proof = same) {
+                    .Refl = same;
+                    at_end = content_at_update_same(slots, t, _, value = item);
+                    cast(value = .Full(filled, value = item), Family = function (x) { Full(x) }, eq = sym(at_end))
+                }
+                .No(refutation = other) {
+                    kept = content_at_update_other(slots, t, i, item, other);
+                    cast(value = holds.full(i, lt), Family = function (x) { Full(x) }, eq = sym(kept))
+                }
             }
-            .No(refutation = other) {
-                kept = content_at_update_other(slots, t, i, item, other);
-                cast(value = holds.full(i, lt), Family = function (x) { Full(x) }, eq = sym(kept))
+        },
+        function (i, lt) {
+            match eq_nat(a = t, b = i) {
+                .Yes(proof = same) {
+                    .Refl = same;
+                    at_end = content_at_update_same(slots, t, _, value = item);
+                    cast(value = .Full(filled, value = item), Family = function (x) { Full(x) }, eq = sym(at_end))
+                }
+                .No(refutation = other) {
+                    kept = content_at_update_other(slots, t, i, item, other);
+                    cast(value = holds.again(i, lt), Family = function (x) { Full(x) }, eq = sym(kept))
+                }
             }
-        }
-    })
+        },
+    )
 };
