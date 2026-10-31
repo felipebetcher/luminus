@@ -1,0 +1,88 @@
+// A definition checks the arguments it gives to keys where it ends (lang.md
+// 2.15). `handle` fails before it ends: the tuples of the loop's exits
+// make types that do not meet (LUS2001). What it left to check went with it,
+// and `main`, which comes after it and names nothing of it, checks.
+
+(Event, Host, open_heap, close_heap) = std.effects;
+(Ref, Access, Alloc) = std.memory;
+(Request) = std.driver;
+(Descriptor, Open) = std.system;
+memory = std.memory;
+driver = std.driver;
+
+// The most requests a connection is served: a group refuses a member whose
+// loop is `unbounded`, so the handler's loop counts down from a number no
+// run reaches.
+most: u64 = 1099511627776;
+
+// A socket that does not block, with its token.
+Socket = type { Socket(file: Descriptor, open: Open(file, .NonBlocking)) };
+
+// Writes zeros over an empty buffer.
+zero = function (room: Ref(Array(u8, 32)), access: Access(room, .Uninit))
+    -> (cells: 0 Array(u8, 32), full: Filled(cells), access: Access(room, cells)) {
+    (access = zeroed) = memory.write(at = room, value = [0; 32], access = access);
+    (cells = [0; 32], access = zeroed)
+};
+
+// Echoes what comes on a connection until the peer closes it or a read or a
+// write fails, with a buffer of its own on the heap: each read takes what is
+// there, up to 32 bytes, and the write sends those bytes back. Gives how
+// many reads it echoed, and the connection back.
+handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
+    .Socket(file, open = given) = conn;
+    (heap = mine) = open_heap();
+    (made, state = after_alloc) = memory.alloc(T = Array(u8, 32), state = mine);
+    .Some(value = (at = room, access = empty, alloc = owned)) = made else {
+        .None {
+            close_heap(heap = after_alloc);
+            (served = 0, conn = .Socket(file, open = given))
+        }
+    };
+    close_heap(heap = after_alloc);
+    (cells = blank, full = filled, access = zeroed) = zero(room, access = empty);
+    ended = loop (
+        budget: u64 = most,
+        served: u64 = 0,
+        content: 0 Array(u8, 32) = blank,
+        full: Filled(content) = filled,
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+        usable: Open(file, .NonBlocking) = given,
+        whole: Access(room, content) = zeroed,
+        kept: Alloc(room) = owned,
+    ) {
+        .Yes = 0 < budget else { .No { (served, after = content, open = usable, access = whole, alloc = kept) } };
+        asked: Request = .Request(
+            op = .Read(file, buffer = room, size = 32, waits = .NonBlocking, open = usable, free = .Unit, n = 32, before = content, access = whole, whole = .Refl, full = full),
+            bound = driver.no_bound,
+        );
+        reply = asked.await;
+        .Read(result = came, fresh = bytes, open = read_open, after = now, access = read_access, still = still) = reply else {
+            .ReadStopped(open = back, after = left_at, access = given_back, still = left_full) {
+                (served, after = left_at, open = back, access = given_back, alloc = kept)
+            }
+        };
+        .Ok(value = .Came(count)) = came else { .Error { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
+        .Yes(proof = some) = 0 < count else { .No { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
+        .Yes(proof = below) = count < 33 else { .No { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
+        fits: Le(nat(count), 32) = le_pred_both(below);
+        wanted: Request = .Request(
+            op = .Write(file, buffer = room, count, waits = .NonBlocking, open = read_open, free = .Unit, n = 32, cells = now, access = read_access, within = fits, full = still),
+            bound = driver.no_bound,
+        );
+        answer = wanted.await;
+        .Write(result = went, open = wrote_open, access = wrote_access) = answer;
+        .Ok(value = .Wrote(written)) = went else { .Error { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };
+        .Yes = written == count else { .No { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };   //~ ERROR LUS2001
+        self(budget = budget - 1, served = add_wrap(a = served, b = 1).sum, content = now, full = still, usable = wrote_open, whole = wrote_access)
+    };
+    (served = echoed, open = left, access = last, alloc = mine_back) = ended;
+    (access = gone) = memory.forget(at = room, access = last);
+    open_heap();
+    memory.free(at = room, access = gone, alloc = mine_back);
+    close_heap();
+    (served = echoed, conn = .Socket(file, open = left))
+};
+
+main = function () -> u8 { 0 };

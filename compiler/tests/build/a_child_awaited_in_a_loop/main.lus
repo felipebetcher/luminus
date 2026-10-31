@@ -1,7 +1,7 @@
-// A body awaits an async function in the body of a `loop`: the loop is
-// written again where the stop resumes, and its later turns start the child
-// again in the slot of its callee, at the arguments of that turn (lang.md 2.5,
-// 2.14).
+// A body awaits an async function in the body of a `loop`: the loop is a
+// part of the step, which the part after the `await` calls for the next
+// turn, and each turn starts the child again in the slot of its callee, at
+// the arguments of that turn (lang.md 2.5, 2.14).
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (TaskCell) = std.driver;

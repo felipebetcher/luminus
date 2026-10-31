@@ -1,9 +1,9 @@
 // A loop whose state is a token that each turn gives to a child it awaits,
 // and takes back from the child's result before `self`. The future took the
 // token before the stop, so the state keeps none: where the step resumes,
-// the loop is written again and hands the token on from what the child gave
-// back (lang.md 2.5, 2.14). After the loop the token comes back to `main`,
-// which takes it apart.
+// the part after the `await` hands the token on to the loop's part from what
+// the child gave back (lang.md 2.5, 2.14). After the loop the token comes
+// back to `main`, which takes it apart.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (TaskCell) = std.driver;

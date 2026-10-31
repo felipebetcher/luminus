@@ -5,13 +5,14 @@
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Alloc) = std.memory;
-(TaskCell, GroupCell, Group, Request) = std.driver;
+(TaskCell, GroupCell, Group) = std.driver;
 (join_next) = std.group;
 (workers) = std.workers;
 (Descriptor, Open, loopback, never) = std.system;
 memory = std.memory;
 driver = std.driver;
 system = std.system;
+io = std.io;
 
 port: u16 = 47001;
 conns: u64 = 50;
@@ -33,9 +34,9 @@ zero = function (room: Ref(Array(u8, 32)), access: Access(room, .Uninit))
 };
 
 // Echoes what comes on a connection until the peer closes it or a read or a
-// write fails, with a buffer of its own on the heap: each read takes what is
-// there, up to 32 bytes, and the write sends those bytes back. Gives how
-// many reads it echoed, and the connection back.
+// write fails, with a buffer of its own on the heap: each turn reads one
+// request of 32 bytes with `io.read_exact` and writes it back with
+// `io.write_all`. Gives how many requests it echoed, and the connection back.
 handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
     .Socket(file, open = given) = conn;
     (heap = mine) = open_heap();
@@ -48,7 +49,7 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
     };
     close_heap(heap = after_alloc);
     (cells = blank, full = filled, access = zeroed) = zero(room, access = empty);
-    ended: (served: u64, after: 0 Array(u8, 32), open: Open(file, .NonBlocking), access: Access(room, after), alloc: Alloc(room)) = loop (
+    ended = loop (
         served: u64 = 0,
         content: 0 Array(u8, 32) = blank,
         full: Filled(content) = filled,
@@ -58,29 +59,13 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
         whole: Access(room, content) = zeroed,
         kept: Alloc(room) = owned,
     ) unbounded {
-        asked: Request = .Request(
-            op = .Read(file, buffer = room, size = 32, waits = .NonBlocking, open = usable, free = .Unit, n = 32, before = content, access = whole, whole = .Refl, full = full),
-            bound = driver.no_bound,
-        );
-        reply = asked.await;
-        .Read(result = came, fresh = bytes, open = read_open, after = now, access = read_access, still = still) = reply else {
-            .ReadStopped(open = back, after = left_at, access = given_back, still = left_full) {
-                (served, after = left_at, open = back, access = given_back, alloc = kept)
-            }
-        };
-        .Ok(value = .Came(count)) = came else { .Error { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
-        .Yes(proof = some) = 0 < count else { .No { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
-        .Yes(proof = below) = count < 33 else { .No { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
-        fits: Le(nat(count), 32) = le_pred_both(below);
-        wanted: Request = .Request(
-            op = .Write(file, buffer = room, count, waits = .NonBlocking, open = read_open, free = .Unit, n = 32, cells = now, access = read_access, within = fits, full = still),
-            bound = driver.no_bound,
-        );
-        answer = wanted.await;
-        .Write(result = went, open = wrote_open, access = wrote_access) = answer;
-        .Ok(value = .Wrote(written)) = went else { .Error { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };
-        .Yes = written == count else { .No { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };
-        self(served = add_wrap(a = served, b = 1).sum, content = now, full = still, usable = wrote_open, whole = wrote_access)
+        (got, result = came, below = under, after = heard, full = heard_full, open = read_open, access = read_access) =
+            io.read_exact(file, size = 32, buffer = room, bound = driver.no_bound, before = content, full = full, open = usable, access = whole).await;
+        .Ok = came else { .Error { (served, after = heard, open = read_open, access = read_access, alloc = kept) } };
+        (result = went, open = wrote_open, access = wrote_access) =
+            io.write_all(file, size = 32, buffer = room, count = got, bound = driver.no_bound, cells = heard, full = heard_full, within = under, open = read_open, access = read_access).await;
+        .Ok = went else { .Error { (served, after = heard, open = wrote_open, access = wrote_access, alloc = kept) } };
+        self(served = add_wrap(a = served, b = 1).sum, content = heard, full = heard_full, usable = wrote_open, whole = wrote_access)
     };
     (served = echoed, open = left, access = last, alloc = mine_back) = ended;
     (access = gone) = memory.forget(at = room, access = last);

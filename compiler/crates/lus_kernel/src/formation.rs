@@ -36,7 +36,7 @@ use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf};
 use crate::typing::{Context, Local};
 use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, forms, objective};
+use crate::{Kernel, Refusal, Why, forms, matching, objective};
 
 /// How many instances of one former, or of one `match` that does not
 /// reduce, the walk holds open at once. One more is refused with
@@ -123,6 +123,13 @@ pub(crate) struct Walk<'f> {
     endless: bool,
     /// How many types the walk has read.
     reads: u32,
+    /// The depth of the context the walk was asked in: a variable at or
+    /// above it is one the walk opened.
+    start: Option<Lvl>,
+    /// Each `type`, at parameters that name no variable the walk opened,
+    /// that was read to its end: met again, it adds nothing (`lang.md`
+    /// 3.6).
+    read_through: Vec<(TypeConId, Value)>,
 }
 
 /// True when two applications of one former have, at some place, two
@@ -262,6 +269,8 @@ impl<'f> Walk<'f> {
             reading: Vec::new(),
             endless: false,
             reads: 0,
+            start: None,
+            read_through: Vec::new(),
         }
     }
 
@@ -305,6 +314,9 @@ impl<'f> Walk<'f> {
         cx: &Context,
         ty: &Value,
     ) -> Result<bool, Refusal> {
+        if self.start.is_none() {
+            self.start = Some(cx.depth());
+        }
         self.reads = self.reads.saturating_add(1);
         if self.reads > MAX_READS {
             self.endless = true;
@@ -429,8 +441,27 @@ impl<'f> Walk<'f> {
                     return self.open(kernel, cx, ty, &normal);
                 };
                 let key = Value::new(ValueKind::TypeCon(*id, params.to_vec().into()));
+                // A `type` read to its end already, at the same parameters,
+                // reaches nothing it did not reach there (`lang.md` 3.6).
+                // Parameters that name a variable the walk opened name
+                // another value at each place, and are read again.
+                let start = self.start.unwrap_or(cx.depth());
+                let closed = (start.0..cx.depth().0).all(|level| {
+                    !params
+                        .iter()
+                        .any(|param| matching::mentions(param, Lvl(level)))
+                });
+                if closed {
+                    for (held, of) in &self.read_through {
+                        if held == id && conv(kernel, cx.depth(), of, &key)? {
+                            return Ok(true);
+                        }
+                    }
+                }
                 let env = Env::new().extend(params);
-                self.again(kernel, cx, Head::Former(*id), key, |walk, kernel| {
+                let former = *id;
+                let kept = key.clone();
+                let answer = self.again(kernel, cx, Head::Former(*id), key, |walk, kernel| {
                     for ctor in ctors {
                         let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields)
                         else {
@@ -442,7 +473,11 @@ impl<'f> Walk<'f> {
                         }
                     }
                     Ok(true)
-                })
+                })?;
+                if closed && answer {
+                    self.read_through.push((former, kept));
+                }
+                Ok(answer)
             }
             _ => self.open(kernel, cx, ty, &normal),
         }

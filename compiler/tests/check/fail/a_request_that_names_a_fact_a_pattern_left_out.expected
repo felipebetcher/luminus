@@ -1,0 +1,8 @@
+error[LUS2044]: what lives across an `await` cannot be kept: this request names the `proof` that `.Yes` leaves out at line 21, which has no name
+  --> compiler/tests/check/fail/a_request_that_names_a_fact_a_pattern_left_out/main.lus:23:14
+   |
+23 |     answer = wanted.await;   //~ ERROR LUS2044
+   |              ^^^^^^^^^^^^
+   = why: the state keeps a copy of each value the request names, by the name that reaches it where the step resumes
+   = fix: name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out: the checker finds it from that name
+1 error

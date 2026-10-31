@@ -1960,18 +1960,41 @@ T, token: P)`.
   whole, its tokens with it, so the fix is to name it after the `await`, or
   to take it apart before, `.Conn(socket = s, access = a) = conn;`. What the
   driver gives a step, or a value or a request whose type names it: the
-  `Host`, the trace `done`, the `Mask`, the thread. Each is LUS2044, and the
-  error names the value, the field, and the line of the `await`, once for
-  each cause.
-- **A loop.** A `loop` whose body holds an `await` is a loop of the step
-  where the code enters it. Where a stop inside it resumes, the step writes
-  it again before anything else, with the resumed turn as its first turn:
-  its states start from what the state kept, and that turn's `self` owes
-  the loop's measure as any turn does, proved from the kept facts (section
-  2.14). A state named as what the driver gives, `host`, starts from what
-  the driver gave the step, and a state the type of that one names, the
-  `ran` of `host: Host(append(ran, done))`, starts from its first value,
-  `.Nil`: what the turns before the stop did is in the trace the step
+  `Host`, the trace `done`, the `Mask`, the thread. A value with no name
+  that a request names: the state keeps what the request names by the name
+  that reaches it where the step resumes. A proof the checker finds for a
+  request reads the facts in scope, so a fact a pattern left out,
+  `.Yes = count < 33`, is named where it is bound, `.Yes(proof = below) =
+  count < 33`, and the argument that reads it is still left out. Each is
+  LUS2044, and the error names the value, the field, and the line of the
+  `await`, once for each cause.
+- **The parts of the step.** The code after each `await` is written once,
+  as a part of the step that takes what the state keeps and the value of
+  the `await`. The step calls it in tail position where it resumes the
+  stop, after the reply or the child's last step, and where a child ends at
+  its first step. A `loop` whose body holds an `await` is written once too,
+  as a part that runs the loop from given states, with the code after the
+  loop at each exit of it. The step calls that part where the code enters
+  the loop, and the part after an `await` in the loop calls it again where
+  the turn reaches `self`, with the values `self` gives. A part calls only
+  parts that stand later in the source: the loops around it, and the code
+  after a later `await` or loop. So no part calls itself, and each is
+  checked as any function. In a loop's part, a loop inside it and the code
+  after an `await` in it are written in place, as a loop and its body are.
+- **A loop.** The code after the loop is written at each exit of it, where
+  the names the loop binds stand for the loop's values. So that code names
+  nothing the loop binds, a state, a name a pattern of its body binds or a
+  binder of a function in it: a name bound again there, or a name outside
+  that a state hides, is LUS2044, and the fix is another name in the loop.
+  In the loop's part the loop is the loop as written: its measure is found
+  there, and each `self` owes it (section 2.14). A `self` that the part
+  after an `await` reaches calls the loop's part, which starts the loop
+  again from those states; the body as written, which the checker checks
+  first, owes the measure at that `self` as at any other. A state named as
+  what the driver gives, `host`, starts from the `Host` the step holds where
+  it calls the loop's part, and a state the type of that one names, the
+  `ran` of `host: Host(append(ran, done))`, starts from what the step did
+  before: what the turns before the stop did is in the trace the step
   starts at. So a loop state that is the `Host`, or that names what the
   driver gives, restarts where the body resumes, since the driver gives it
   again, and a loop that awaits starts where its body starts: after an
@@ -4457,8 +4480,31 @@ function gives back several things, a value, a fact about it and a token:
   field declared `1` or `*` is named, a `tracked` field is found, and a field
   declared `0` is implicit. On a tuple type of class `0` the fields are
   positional, and the ones that occur later implicit. A tuple value takes its
-  type from the expected type, so it appears where one exists (a result, an
-  argument, a binding with a declared type).
+  type from the expected type where one exists (a result, an argument, a
+  binding with a declared type).
+- **A tuple with no type to take** makes its own from its fields: an exit
+  of a loop with no expected type, a binding with no type. Each field is
+  written by name, `name = e`, or as a bare local, `served`, which is the
+  field of that name. A field's type is the type of its value; a field
+  whose value is a local held at `0` is declared `0`, and any other field
+  is unmarked. A state of a loop around the tuple is held at the class of
+  its type, or at `0` where it is written so, since how the body holds it
+  is found only once the body is read; a name bound to another local is
+  held as that local is. Where a later field's type names a local that exactly one
+  field before it holds as that bare local, the mention is that field: in
+  `(after = now, access = a)` with `a: Access(room, now)`, the type is
+  `(after: 0 Array(u8, n), access: Access(room, after))`. A local bound to
+  a value is that value in a type, and holds no variable. This is the
+  pattern fragment of unification (section 2.3): nothing is guessed and
+  nothing waits. Two cases are refused, LUS2002 with the type the fields
+  would make written out, to declare where the tuple is bound: the same
+  local held bare by two fields, which a later type names, and a field
+  held as any other expression, its value named in a later type,
+  `(bytes = nat(n), cells = cells)` with `cells: Array(u8, nat(n))`. The
+  type the exit the checker reads first makes is the loop's type, and the
+  other exits are checked against it, which an exit whose fields are typed
+  by what its own branch defines, `Array(u8, reply.n)`, may not meet: such
+  a loop declares its type where it is bound.
 - **A default** on a field is the default of a parameter (section 2.3):
   `(count: u64, fuel: Acc(Lt, nat(count)) = wf_nat())`.
 - **Equality is structural**: the same types in the same order, with the same
@@ -6803,6 +6849,11 @@ pub extern depth: function (P: Type) -> Nat;
   n), other: Self(9))`, `Far(3)` reaches 3 and then 9. A reach that does
   not end, as with `other: Self(.Succ(n))`, stops at a limit of the
   compiler, and the hole is not decided (LUS9002);
+- a `type` met again at the same parameters, anywhere in the type, after
+  it was read to its end reaches nothing it did not reach there: its bounds
+  come where it was first read. Parameters that name a binder inside the
+  type, a field before it or a binder of a function type, name another
+  value at each place, and the `type` is read again there;
 - a `match` that does not reduce reaches what each of its branches reaches.
   Met again inside a branch, on all the same terms, it adds nothing, as
   `Self` does; on other terms it is read again, and a reach that does not end
@@ -10561,10 +10612,12 @@ the arguments the state keeps to them: where the parent resumes after a
 stop of the child, the child's result is at the values the parent passed,
 and a token it gives back is at the parent's own. A binding with no name
 is read through its value, and a name a pattern binds in the body of a
-loop around the `.await` as any other. Arguments that name a cell of the
-frame, a state of a loop around the `.await`, which the loop written again
-where the step resumes binds anew, or a value that no name and no binding
-reaches, have no such equation: the result is at the slot's arguments. A frame is laid out by
+loop around the `.await` as any other. So is a state of such a loop: the
+state keeps it as any local, at the value the turn passed, and the part
+after the `await` gives it to the loop's part where the turn goes on
+(section 2.5). Arguments that name a cell of the frame, or a value
+that no name and no binding reaches, have no such equation: the result is
+at the slot's arguments. A frame is laid out by
 `Slots`, which no driver reads and no program names, so the slots of
 different machines may share one area, whose size is that of the deepest
 path, with no change to any driver.
@@ -12173,7 +12226,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1012 | a label is never mentioned | The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
 | LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
 | LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
-| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). |
+| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). A tuple whose fields give no type: "`one` and `two` hold the same value, which the type of `access` names", or "`bytes` holds an expression that a later field's type names", with the tuple type the fields would make, to declare (section 2.13). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. When no constructor of the type fits there at all, that the `match` takes no branch. |
 | LUS2004 | retired | Was "ambiguous constructor". A constructor is `.name` in the type the place expects, or `Type.name` (section 2.3). |
 | LUS2005 | retired | Was "cannot decide whether a constructor fits". An index equation that no rule decides is a hypothesis of the branch (section 2.6). |
@@ -12215,7 +12268,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2041 | a mention of `main` | Where `main` is named: a call of it, `self` inside it, or its name as a value or in a type. Nothing names `main` but its definition (section 4.2). |
 | LUS2042 | a `match` on an `Exited` | The scrutinee: "an `Exited` is never taken apart: give it back, in the result of the function, up to `main`" (section 4.2). |
 | LUS2043 | an `await` where no async body stops | One text for each cause, with the line of the `await`, then why and the fix as code: outside an async function, "`await` outside an async function: `name` is not `async`", fix "write `name = async function (...) -> T { ... }`, or await in an async function that calls it"; inside an expression, "the task stops here, and what is evaluated before it would be kept with no name", fix "bind it first: `x = e.await;` in front of the statement, and read `x` where the `await` stood"; in a lambda or a local function, "a lambda is a code address with no state of its own, so it cannot stop", fix "await before the lambda and pass the value in"; in the start value of a loop's state, "the loop has not begun, so no turn of it can stop", fix "bind it before the loop: `first = e.await; loop (x: T = first) { ... }`"; an async function that awaits itself, "`ping` awaits itself, through `pong`: its frame would hold a slot for its own frame, which has no size", fix "write the recursion as a loop over an explicit stack of the work left" (section 2.5). A part of the function not checked because another part failed is not listed, and a failed build of the parts is reported once. |
-| LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes" (section 2.5). |
+| LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes"; code after a loop that awaits that names what the loop binds, "the code after the loop at line 6 names `count`, which the loop binds", fix "give the `count` of the loop another name"; a request that names a fact a pattern left out, "this request names the `proof` that `.Yes` leaves out at line 18, which has no name", fix "name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out" (section 2.5). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lex` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
@@ -12273,7 +12326,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6014 | a declared C function is used as a function value | The mention and the `extern`: "call it, or wrap the call in a function of the program" (section 5). |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all, a `type` read again at the same parameters not counted. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit that stopped it: 10,000,000 steps, 2,000 calls nested that are not in tail position, 2^24 cells and elements in the checker's memory, or a depth of 10,000. |

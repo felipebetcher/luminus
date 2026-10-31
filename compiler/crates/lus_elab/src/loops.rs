@@ -181,6 +181,7 @@ pub fn infer_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId) -> Elab<(TermId, Valu
     if let Some(found) = crate::block::in_front_value(ctx, expr)? {
         return Ok(found);
     }
+    crate::machine::loop_here(ctx, expr)?;
     let (term, ty, _) = elaborate_loop(ctx, expr, id, None)?;
     Ok((term, ty))
 }
@@ -200,6 +201,7 @@ pub fn check_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId, expected: &Value) -> 
     if let Some((term, found)) = crate::block::in_front_value(ctx, expr)? {
         return crate::expr::check_against(ctx, term, &found, expected, origin);
     }
+    crate::machine::loop_here(ctx, expr)?;
     let (term, found, fronted) = elaborate_loop(ctx, expr, id, Some(expected))?;
     // In front of its statement, the loop gives the tuple of its value, of
     // the type asked for, and of its hidden states.
