@@ -6805,9 +6805,16 @@ pub extern depth: function (P: Type) -> Nat;
   compiler, and the hole is not decided (LUS9002);
 - a `match` that does not reduce reaches what each of its branches reaches.
   Met again inside a branch, on all the same terms, it adds nothing, as
-  `Self` does; on other terms it is read again, and a reach that does not end
-  stops at the limit, as a `type`'s does. A call of a definition that does
-  not reduce is not read: it is an atom (below);
+  `Self` does. Met again on a variable that one of its branches bound, a
+  piece of what it takes apart, with its other terms the same, it adds
+  nothing either: a definition that calls itself on a piece gives there what
+  it gives on the whole, by induction. Its other terms may differ too, where
+  each reduces on neither side and no fact in scope has answered a part of
+  the type: read on terms that do not reduce, its branches read the same
+  whichever they are. `FilledRep` calls itself so, on a piece of the layout
+  and on `value.head`. On any other terms it is read again, and a reach that
+  does not end stops at the limit, as a `type`'s does. A call of a
+  definition that does not reduce is not read: it is an atom (below);
 - a function type that is erased or tracked reaches what the types of its
   binders and its result reach;
 - a `Trade(Give, Get, bound)` reaches what `Give` and `Get` reach, and

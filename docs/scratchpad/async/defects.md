@@ -2092,7 +2092,18 @@ main = function () -> u8 { 0 };
 
 ## 53. A lambda that captures a fact about a value of a generic type runs the checker too deep
 
-Open. In a function generic in `T: 1 Type`, a lambda for a field of type
+Fixed, with `a_generic_lambda_captures_that_its_value_is_filled` (holes/ok).
+What a lambda captures is read by 3.8 held at 0. `Filled(item)` is
+`FilledRep(layout(T), rep(item))`, a `match` stuck on the layout whose
+branches call it again on a piece of the layout and on `value.head`: on
+other terms, so the walk read it again on a fresh variable at each level
+until the limit, in the core and in the kernel. The rule of 3.6 is now
+written and extended: a `match` met again on a piece of what it takes apart
+adds nothing, and its other terms may differ where they reduce on neither
+side and no fact in scope answered a part (a fact after that is the limit).
+The program needs `Capturable(T)` for `slots`, as 2.5 says. Not looked at:
+the two lambdas that were LUS9002 together, and whether `std/channel.lus`
+can drop its workaround. Was open. In a function generic in `T: 1 Type`, a lambda for a field of type
 `function (i: Nat, ...) -> ...` that captures `filled: Filled(item)`, or
 calls a lemma whose type names `add(k, add(head, len1))`, gives LUS9002 at
 the function, where the same call outside the lambda checks; two lambdas

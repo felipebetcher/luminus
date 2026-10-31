@@ -226,6 +226,11 @@ pub(crate) struct Walk<'a, R> {
     matches: Vec<(Value, Lvl)>,
     /// How many applications of `type`s were read so far.
     read: u32,
+    /// How many parts a fact in scope answered.
+    answered: u32,
+    /// Whether a `match` was taken as `Self` on a piece where other terms
+    /// it closes over differ too ([`Walk::on_a_piece`]).
+    assumed: bool,
 }
 
 impl<'a, R: Rules> Walk<'a, R> {
@@ -257,6 +262,8 @@ impl<'a, R: Rules> Walk<'a, R> {
             formers: Vec::new(),
             matches: Vec::new(),
             read: 0,
+            answered: 0,
+            assumed: false,
         }
     }
 
@@ -466,6 +473,12 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
         let next = rec.saturating_add(1);
         if R::fact(self, &ty, next)? {
+            // A fact reads the terms of a part, which the induction past
+            // terms that differ takes to be read by nothing.
+            if self.assumed {
+                return Err(CoreError::TooDeep);
+            }
+            self.answered = self.answered.saturating_add(1);
             return Ok(R::neutral());
         }
         let forced = force_at(self.cx, ty, rec)?;
@@ -597,6 +610,14 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// it adds nothing, as a `type` met again at the same parameters does
     /// (`lang.md` 3.6).
     ///
+    /// Another term it closes over may differ too, where it reduces on
+    /// neither side and no fact in scope has answered a part in this walk:
+    /// `FilledRep` calls itself on a piece of the layout and on `value.head`.
+    /// Read on terms that do not reduce, and with no fact to compare them
+    /// with, the branches read the same whichever those terms are, so the
+    /// induction holds for every such term. A fact that answers after that
+    /// stops the walk ([`Walk::judge`]).
+    ///
     /// # Cost
     ///
     /// One conversion per term the `match` closes over, and one more where
@@ -637,6 +658,7 @@ impl<'a, R: Rules> Walk<'a, R> {
             return Ok(false);
         }
         let outer = Value::var(outer);
+        let mut relaxed = false;
         for at in 0..before.len() {
             let level = Lvl(at);
             let (Some(one), Some(other)) = (
@@ -651,11 +673,25 @@ impl<'a, R: Rules> Walk<'a, R> {
             // Where the two differ, `held` has the whole and `whole` a
             // variable bound inside the walk of `held`.
             let inside = matches!(&other, Value::Rigid(Head::Var(lvl), spine) if spine.is_empty() && lvl.0 >= opened.0);
-            if !inside || !self.same(&one, &outer, rec)? {
+            if inside && self.same(&one, &outer, rec)? {
+                continue;
+            }
+            if self.answered > 0 || !self.stuck(&one, rec)? || !self.stuck(&other, rec)? {
                 return Ok(false);
             }
+            relaxed = true;
+        }
+        if relaxed {
+            self.assumed = true;
         }
         Ok(true)
+    }
+
+    /// True when `value` does not reduce: a variable, or a declared value,
+    /// with what waits on it.
+    fn stuck(&mut self, value: &Value, rec: u32) -> Result<bool, CoreError> {
+        let forced = force_at_with(self.cx, value.clone(), rec, Unfolding::All)?;
+        Ok(matches!(forced, Value::Rigid(..)))
     }
 
     /// A tuple type: its fields.
