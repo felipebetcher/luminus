@@ -2807,7 +2807,7 @@ fn shell_keeps_tag<S: Terms>(
     use crate::size::Laid;
     Ok(matches!(
         crate::size::laid(kernel, cx, ty)?,
-        Some(Laid::Tagged(..) | Laid::Record(..) | Laid::Untagged(..))
+        Some(Laid::Tagged { .. } | Laid::Record(..) | Laid::Untagged(..))
     ))
 }
 
