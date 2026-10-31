@@ -2171,50 +2171,152 @@ fn a_proof_that_an_integer_is_above_zero_frees_zero() {
     assert_eq!(tag_of(&closed(&m, twice)), (1, 1));
 }
 
-#[test]
-fn le_is_read_by_the_name_of_its_definition_as_well_as_by_its_former() {
-    // A source `Le(a, b)` is the global `Le`, whose body is the type former,
-    // applied to `a` and `b`. `(n: u8, ok: Le(1, nat(n)))` written so holds
-    // `1 ..= 255` (`lang.md` section 5).
-    let (mut m, nat) = with_nat();
+/// A global over `(m: Nat, n: Nat)` whose body is `function (m, n) { body }`,
+/// `body` under the two binders, as the elaborator writes a `type` with
+/// parameters: `Le` is the global `function (m, n) { Le(m, n) }`.
+fn over_two(m: &mut Machine, name: &str, body: TermId) -> GlobalId {
     let nat_ty = m.fx.nat_ty();
-    let a = m.fx.erased("m", nat_ty);
-    let b = m.fx.erased("n", nat_ty);
+    let binders = [m.fx.erased("m", nat_ty), m.fx.erased("n", nat_ty)];
     let sort = m.fx.sort();
-    let ty = m.fx.b.pi(&[a, b], sort);
-    let former = m.fx.b.type_con(m.fx.le);
-    let named = m.fx.define("Le", ty, former, true);
+    let ty = m.fx.b.pi(&binders, sort);
+    let lam = m.fx.b.lam(&binders, body);
+    m.fx.define(name, ty, lam, true)
+}
+
+/// Whether `(f: u8, ok: head(1, nat(f)))` holds `1 ..= 255`, or no niche.
+fn bounds_by(
+    m: &mut Machine,
+    nat: GlobalId,
+    name: &str,
+    head: GlobalId,
+) -> Option<(u64, u32, u64, u64)> {
     let byte = m.unsigned(0);
     let one = m.fx.lit(1);
     let width = m.fx.ctor(m.widths[0]);
     let field = m.fx.var(0);
     let of = m.fx.call(nat, &[width, field]);
-    let ok = m.fx.call(named, &[one, of]);
+    let ok = m.fx.call(head, &[one, of]);
     let ty = plain_type(
         &mut m.fx,
-        "Named",
+        name,
         &[&[(Mark::Many, byte), (Mark::Erased, ok)]],
     );
     let ty = m.fx.b.type_con(ty);
-    assert_eq!(range_of(&m, ty), Some((0, 1, 1, 255)));
+    range_of(m, ty)
+}
+
+#[test]
+fn le_is_read_by_the_name_of_its_definition_as_well_as_by_its_former() {
+    // A source `Le(a, b)` is the global `Le`, whose body is the type former
+    // applied to the binders of a function, called with `a` and `b`
+    // (`lang.md` section 5).
+    let (mut m, nat) = with_nat();
+    let (second, first) = (m.fx.var(0), m.fx.var(1));
+    let applied = m.fx.type_app(m.fx.le, &[first, second]);
+    let named = over_two(&mut m, "Le", applied);
+    assert_eq!(bounds_by(&mut m, nat, "Named", named), Some((0, 1, 1, 255)));
+    // A global whose body is the bare former is read so too.
+    let nat_ty = m.fx.nat_ty();
+    let binders = [m.fx.erased("m", nat_ty), m.fx.erased("n", nat_ty)];
+    let sort = m.fx.sort();
+    let ty = m.fx.b.pi(&binders, sort);
+    let former = m.fx.b.type_con(m.fx.le);
+    let bare = m.fx.define("LeBare", ty, former, true);
+    assert_eq!(bounds_by(&mut m, nat, "Bare", bare), Some((0, 1, 1, 255)));
+    // The former with its arguments turned is `Ge`, no `Le`.
+    let (second, first) = (m.fx.var(0), m.fx.var(1));
+    let turned = m.fx.type_app(m.fx.le, &[second, first]);
+    let turned = over_two(&mut m, "Ge", turned);
+    assert_eq!(bounds_by(&mut m, nat, "Turned", turned), None);
     // A global whose body is another former is no `Le`.
     let other = plain_type(&mut m.fx, "NotLe", &[&[]]);
     let other = m.fx.b.type_con(other);
-    let a = m.fx.erased("m", nat_ty);
-    let b = m.fx.erased("n", nat_ty);
-    let sort = m.fx.sort();
-    let ty = m.fx.b.pi(&[a, b], sort);
-    let unrelated = m.fx.define("Unrelated", ty, other, true);
-    let one = m.fx.lit(1);
-    let field = m.fx.var(0);
-    let width = m.fx.ctor(m.widths[0]);
-    let of = m.fx.call(nat, &[width, field]);
-    let ok = m.fx.call(unrelated, &[one, of]);
-    let ty = plain_type(
-        &mut m.fx,
-        "Unbounded",
-        &[&[(Mark::Many, byte), (Mark::Erased, ok)]],
+    let unrelated = over_two(&mut m, "Unrelated", other);
+    assert_eq!(bounds_by(&mut m, nat, "Unbounded", unrelated), None);
+}
+
+/// What the kernel refuses of the definitions named in `names`, of `text`
+/// over the library of the repository. The elaborator and the passes over
+/// the core accept the program as it is written.
+fn kernel_refuses(name: &str, text: &str, names: &[&str]) -> Vec<(String, lus_kernel::Why)> {
+    let repo = lus_testkit::repo_root();
+    let dir = std::env::temp_dir().join(format!("lus-size-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        panic!("cannot make {}: {error}", dir.display());
+    }
+    let file = dir.join("main.lus");
+    if let Err(error) = std::fs::write(&file, text) {
+        panic!("cannot write {}: {error}", file.display());
+    }
+    let roots = vec![(
+        "std".to_string(),
+        repo.join("std").to_string_lossy().into_owned(),
+    )];
+    let inputs = vec![dir.to_string_lossy().into_owned()];
+    let answer = lus_testkit::with_big_stack(|| {
+        let mut session = lus_elab::load(&lus_elab::DiskFiles, &roots, &inputs);
+        lus_elab::collect(&mut session);
+        let mut run = lus_elab::elaborate(&session);
+        let mut said = session.diagnostics().to_vec();
+        said.extend(run.diagnostics().iter().cloned());
+        said.extend(lus_elab::passes::run(&mut run));
+        let said: Vec<String> = said
+            .iter()
+            .map(|diag| format!("{}: {}", diag.code, diag.message))
+            .collect();
+        assert!(said.is_empty(), "{}", said.join("\n"));
+        let globals: Vec<GlobalId> = run
+            .declared()
+            .iter()
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .collect();
+        let ctx = run.ctx();
+        let cx = ctx.cx();
+        let name_of = |id: GlobalId| {
+            cx.signature()
+                .global(id)
+                .map_or_else(String::new, |decl| ctx.text_of(decl.name))
+        };
+        let some_value = |name| ctx.text_of(name) == "self";
+        let answer = lus_kernel::check_program(
+            cx.store(),
+            cx.signature(),
+            run.check_info(),
+            &globals,
+            &some_value,
+            &[],
+        );
+        answer
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(|refusal| (name_of(refusal.global), refusal.why))
+            .filter(|(name, _)| names.contains(&name.as_str()))
+            .collect()
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    answer
+}
+
+/// A program over the library that states the size of an `Option` of a
+/// record whose byte a proof bounds below.
+const SMALL: &str = "\
+(size) = std.memory;
+
+Small = type { pub Small(n: u8, low: Le(3, nat(n))) };
+
+one = function () -> Eq(size(Option(Small)), 1) { .Refl };
+twice = function () -> Eq(size(Option(Option(Small))), 1) { .Refl };
+";
+
+#[test]
+fn the_library_s_le_bounds_a_byte_and_its_option_is_one_byte() {
+    // `Small(n: u8, low: Le(3, nat(n)))` holds `3 ..= 255`: `Option` of it
+    // puts `.None` at 2, and `Option` of that at 1, each one byte (`lang.md`
+    // section 5). The kernel lays it out by its own reading of `Le`.
+    assert_eq!(
+        kernel_refuses("small", SMALL, &["one", "twice"]),
+        Vec::new()
     );
-    let ty = m.fx.b.type_con(ty);
-    assert_eq!(range_of(&m, ty), None);
 }

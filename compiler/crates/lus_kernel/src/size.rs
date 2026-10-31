@@ -1846,8 +1846,7 @@ fn unsigned<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Re
 /// a numeral, leaves `0 ..= c - 1`, `0 ..= c`, `c + 1 ..= 2^bits - 1` or
 /// `c ..= 2^bits - 1`, and several leave what they all leave. `Lt` and `Le`
 /// are of class `0`, so such a field is held at `0`. `Lt` is its definition;
-/// `Le` is the type former, or the definition whose body is that former, the
-/// name a source `Le` is written by.
+/// `Le` is the type former, or the global a source `Le` is ([`names_le`]).
 ///
 /// Only the declaration is read, as it is written: a bound that is a
 /// parameter of the type, or that only a value put in would make a numeral,
@@ -1917,24 +1916,9 @@ fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> 
     let Some(Term::App(head, args)) = store.term(ty) else {
         return None;
     };
-    let le = builtins.type_con(Known::PreludeLe);
-    let is_le = |term: Option<Term>| matches!(term, Some(Term::TypeCon(id)) if Some(id) == le);
     let strict = match store.term(head)? {
         Term::Global(id) if Some(id) == builtins.global(Known::PreludeLt) => true,
-        // `Le` is written by the name of the definition whose body is the
-        // type former, or as the former itself.
-        Term::Global(id)
-            if is_le(
-                kernel
-                    .signature
-                    .global(id)
-                    .and_then(|decl| decl.body)
-                    .and_then(|body| store.term(body)),
-            ) =>
-        {
-            false
-        }
-        term if is_le(Some(term)) => false,
+        term if names_le(kernel, term) => false,
         _ => return None,
     };
     let [left, right] = store.terms(args) else {
@@ -1965,6 +1949,41 @@ fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> 
         return Some(Bound::Below(c + u32::from(strict)));
     }
     None
+}
+
+/// Whether `term`, as written, names the type former `Le` of the prelude:
+/// the former itself, or the global a source `Le` is, whose body is the
+/// former, bare or applied to every binder of a function around it, in order
+/// (`lang.md` section 5).
+fn names_le<S: Terms>(kernel: &Kernel<'_, S>, term: Term) -> bool {
+    let store = kernel.store;
+    let le = kernel.signature.builtins().type_con(Known::PreludeLe);
+    let is_le = |term: Option<Term>| matches!(term, Some(Term::TypeCon(id)) if Some(id) == le);
+    if is_le(Some(term)) {
+        return true;
+    }
+    let Term::Global(id) = term else {
+        return false;
+    };
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+        return false;
+    };
+    match store.term(body) {
+        Some(Term::Lam(telescope, inner)) => {
+            let Some(Term::App(head, args)) = store.term(inner) else {
+                return false;
+            };
+            let count = store.telescope_len(telescope);
+            let args = store.terms(args);
+            is_le(store.term(head))
+                && u32::try_from(args.len()) == Ok(count)
+                && args.iter().enumerate().all(|(at, &arg)| {
+                    let ix = count - 1 - u32::try_from(at).unwrap_or(u32::MAX);
+                    store.term(arg) == Some(Term::Var(Ix(ix)))
+                })
+        }
+        found => is_le(found),
+    }
 }
 
 /// The least multiple of `by` that is at least `offset`. An alignment is
