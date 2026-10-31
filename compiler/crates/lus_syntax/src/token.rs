@@ -77,6 +77,8 @@ pub enum TokenKind {
     Caret,
     /// `|`
     Pipe,
+    /// `#`, which opens a list of attributes with the `[` after it.
+    Hash,
     /// `Type`, the type of types.
     KwType,
     /// `type`, an inductive type.
@@ -156,7 +158,7 @@ impl TokenKind {
     /// Every kind, in the order they are declared. The tests that must
     /// cover every token (the lexer's, the robustness test's texts) read
     /// this one table, so that a kind added here reaches all of them.
-    pub const ALL: [TokenKind; 51] = [
+    pub const ALL: [TokenKind; 52] = [
         TokenKind::LParen,
         TokenKind::RParen,
         TokenKind::LBrace,
@@ -183,6 +185,7 @@ impl TokenKind {
         TokenKind::Amp,
         TokenKind::Caret,
         TokenKind::Pipe,
+        TokenKind::Hash,
         TokenKind::KwType,
         TokenKind::KwTypeDef,
         TokenKind::KwFunction,
@@ -249,6 +252,7 @@ impl TokenKind {
             TokenKind::Amp => "&",
             TokenKind::Caret => "^",
             TokenKind::Pipe => "|",
+            TokenKind::Hash => "#",
             TokenKind::Underscore => "_",
             TokenKind::Name
             | TokenKind::Number
@@ -302,6 +306,7 @@ impl TokenKind {
             TokenKind::Amp => "`&`",
             TokenKind::Caret => "`^`",
             TokenKind::Pipe => "`|`",
+            TokenKind::Hash => "`#`",
             TokenKind::Underscore => "`_`",
             TokenKind::KwType => "`Type`",
             TokenKind::KwTypeDef => "`type`",

@@ -3,7 +3,7 @@
 
 use lus_diag::span::Span;
 
-use crate::ast::{Expr, ExprId, Ident, MachinePart, Pat, Range, Stmt, StmtId};
+use crate::ast::{Attr, Expr, ExprId, Ident, MachinePart, Pat, Range, Stmt, StmtId};
 use crate::parser::cursor::Shape;
 use crate::parser::pat::PatPlace;
 use crate::parser::{
@@ -83,10 +83,54 @@ impl Parser<'_> {
         }
     }
 
+    /// One statement of the top level, after the attributes written before
+    /// it. The attributes are read before whatever statement follows, and
+    /// the names phase says which statement takes them (`lang.md` 2.2), so
+    /// a misplaced one is a clear error there rather than a syntax error
+    /// here. The span of the statement starts after them.
+    fn top_statement_kind(&mut self, start: Span) -> Parsed<StmtId> {
+        if !self.at_kind(TokenKind::Hash) {
+            return self.top_statement_after_attributes(start);
+        }
+        let attrs = self.attributes()?;
+        let start = self.here();
+        let stmt = self.top_statement_after_attributes(start)?;
+        self.builder.add_attributes(stmt, &attrs);
+        Ok(stmt)
+    }
+
+    /// `#[attr, ...]`, where `attr` is `name [(expr, ...)]` (`lang.md` 2.1).
+    fn attributes(&mut self) -> Parsed<Vec<Attr>> {
+        self.bump();
+        self.expect_only(TokenKind::LBracket)?;
+        self.comma_list(TokenKind::RBracket, Self::attribute)
+    }
+
+    /// One attribute: a name, and the arguments in parentheses when they are
+    /// written.
+    fn attribute(&mut self) -> Parsed<Attr> {
+        let name = self.name()?;
+        if !self.at_kind(TokenKind::LParen) {
+            let args = self.builder.add_expr_list(&[]);
+            return Ok(Attr {
+                name,
+                args,
+                span: name.span,
+            });
+        }
+        let args = self.nested(|parser| {
+            parser.bump();
+            parser.comma_list(TokenKind::RParen, Self::expression)
+        })?;
+        let args = self.builder.add_expr_list(&args);
+        let span = name.span.join(self.last_span());
+        Ok(Attr { name, args, span })
+    }
+
     /// One statement of the top level: an `extern`, a definition, a forward
     /// declaration, or the tuple pattern that takes names from a module.
     /// Anything else is LUS0005, or LUS0001 when it is no statement at all.
-    fn top_statement_kind(&mut self, start: Span) -> Parsed<StmtId> {
+    fn top_statement_after_attributes(&mut self, start: Span) -> Parsed<StmtId> {
         let is_pub = self.eat(TokenKind::KwPub).is_some();
         match self.peek() {
             TokenKind::KwExtern => {

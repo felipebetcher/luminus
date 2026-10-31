@@ -680,6 +680,20 @@ pub struct FieldPat {
     pub pat: PatId,
 }
 
+/// One attribute before a definition at the top level: `name [(args)]`
+/// (`lang.md` 2.2). The parser takes any name and any arguments; the names
+/// phase says which fit.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Attr {
+    /// Its name.
+    pub name: Ident,
+    /// The arguments written in parentheses, in order. A list without
+    /// parentheses and an empty one are both empty.
+    pub args: Range<ExprId>,
+    /// All of the attribute, from its name to its `)`.
+    pub span: Span,
+}
+
 /// `function [label] (params) [-> result] [{ body }]`. With no body it is a
 /// function type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -855,6 +869,11 @@ pub struct Ast {
     loop_states: Vec<LoopState>,
     stmt_lists: Vec<StmtId>,
     expr_lists: Vec<ExprId>,
+    attrs: Vec<Attr>,
+    /// The statements written with attributes, in the order of their ids,
+    /// each with its list. Few statements have one, so this is a side table
+    /// and not a field of every [`Stmt::Def`].
+    attr_lists: Vec<(StmtId, Range<Attr>)>,
 
     functions: Vec<FunctionData>,
     type_defs: Vec<TypeDefData>,
@@ -995,6 +1014,18 @@ impl Ast {
         slice(&self.expr_lists, range)
     }
 
+    /// The attributes written before the statement `id`, in order. A
+    /// statement with none, or of another tree, gives nothing.
+    pub fn attributes(&self, id: StmtId) -> &[Attr] {
+        match self.attr_lists.binary_search_by_key(&id, |&(stmt, _)| stmt) {
+            Ok(at) => self
+                .attr_lists
+                .get(at)
+                .map_or(&[], |&(_, range)| slice(&self.attrs, range)),
+            Err(_) => &[],
+        }
+    }
+
     /// The children of a node, in the order they were written. Every node of
     /// a tree is the child of exactly one other, but the statements of the
     /// file, which are in [`Ast::top`]. A name is no node, so a label, a
@@ -1044,8 +1075,14 @@ impl Ast {
         out.nodes.into_iter()
     }
 
-    /// The children of a statement.
+    /// The children of a statement. The arguments of its attributes come
+    /// first, as they are written before it.
     fn stmt_children(&self, id: StmtId, out: &mut Children) {
+        for attr in self.attributes(id) {
+            for &arg in self.expr_list(attr.args) {
+                out.expr(arg);
+            }
+        }
         match *self.stmt(id) {
             Stmt::Error => {}
             Stmt::Def { ty, value, .. } => {
@@ -1263,6 +1300,8 @@ impl AstBuilder {
                 loop_states: Vec::new(),
                 stmt_lists: Vec::new(),
                 expr_lists: Vec::new(),
+                attrs: Vec::new(),
+                attr_lists: Vec::new(),
                 functions: Vec::new(),
                 type_defs: Vec::new(),
                 loops: Vec::new(),
@@ -1352,6 +1391,23 @@ impl AstBuilder {
     /// Appends the elements of one list as neighbours.
     pub fn add_expr_list(&mut self, exprs: &[ExprId]) -> Range<ExprId> {
         append(&mut self.ast.expr_lists, exprs)
+    }
+
+    /// Gives the statement `id` the attributes written before it. The parser
+    /// calls it once per statement, in the order the statements were added,
+    /// so the table stays sorted by id; a call out of that order, or with
+    /// no attribute, is dropped.
+    pub fn add_attributes(&mut self, id: StmtId, attrs: &[Attr]) {
+        let in_order = self
+            .ast
+            .attr_lists
+            .last()
+            .is_none_or(|&(last, _)| last < id);
+        if attrs.is_empty() || !in_order {
+            return;
+        }
+        let range = append(&mut self.ast.attrs, attrs);
+        self.ast.attr_lists.push((id, range));
     }
 
     /// All of the expression `id`, as it was given to [`Self::add_expr`]. It
@@ -2011,5 +2067,42 @@ mod tests {
             .map(|node| kind(&ast, node))
             .collect();
         assert_eq!(children, vec!["type", "hole"]);
+    }
+
+    #[test]
+    fn the_arguments_of_attributes_come_before_the_parts_of_their_definition() {
+        let mut interner = Interner::new();
+        let mut builder = builder();
+        let one = builder.add_expr(Expr::Number(interner.intern("1")), Span::new(9, 10));
+        let value = builder.add_expr(Expr::Hole, Span::new(17, 18));
+        let def = builder.add_stmt(
+            Stmt::Def {
+                is_pub: false,
+                name: Ident::new(interner.intern("f"), Span::new(13, 14)),
+                ty: None,
+                value: Some(value),
+            },
+            Span::new(13, 19),
+        );
+        let args = builder.add_expr_list(&[one]);
+        let attr = Attr {
+            name: Ident::new(interner.intern("cold"), Span::new(2, 6)),
+            args,
+            span: Span::new(2, 11),
+        };
+        builder.add_attributes(def, &[attr]);
+        let top = builder.add_stmt_list(&[def]);
+        let ast = builder.finish(top);
+        assert_eq!(ast.attributes(def), &[attr]);
+        let children: Vec<NodeId> = ast.children(NodeId::Stmt(def)).collect();
+        assert_eq!(children, vec![NodeId::Expr(one), NodeId::Expr(value)]);
+    }
+
+    #[test]
+    fn a_statement_written_without_attributes_has_none() {
+        let mut builder = builder();
+        let def = builder.add_stmt(Stmt::Error, Span::empty(0));
+        let ast = builder.finish(Range::EMPTY);
+        assert!(ast.attributes(def).is_empty());
     }
 }

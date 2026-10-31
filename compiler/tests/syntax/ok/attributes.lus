@@ -1,0 +1,10 @@
+// attributes.lus
+// A list of attributes before a definition at the top level says how its
+// function is compiled (lang.md 2.2). The list takes one trailing `,`, and
+// stands before `pub`.
+
+#[inline]
+square = function (x: u64) -> u64 { x * x };
+
+#[noinline, cold,]
+pub report = function (code: u64) -> u64 { code };

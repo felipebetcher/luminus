@@ -30,7 +30,7 @@ const LIB: &str = "compiler/tests/modules/lib";
 /// command line are `cli.rs`'s.
 const CODES: &[&str] = &[
     "LUS1002", "LUS1003", "LUS1004", "LUS1005", "LUS1006", "LUS1007", "LUS1009", "LUS1010",
-    "LUS1011", "LUS1013",
+    "LUS1011", "LUS1013", "LUS1014", "LUS1015",
 ];
 
 #[test]

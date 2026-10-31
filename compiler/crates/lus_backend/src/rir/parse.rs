@@ -101,7 +101,8 @@
 //!
 //! function ::= head block+ "}"
 //! head     ::= "function" NAME "(" [ param {"," param} ] ")"
-//!              "->" "(" [ result {"," result} ] ")" [ "total" ] [ "cycle" NUM ] "{"
+//!              "->" "(" [ result {"," result} ] ")" [ "total" ]
+//!              [ "inline" | "noinline" ] [ "cold" ] [ "cycle" NUM ] "{"
 //! param    ::= VALUE ":" ty fact*
 //! result   ::= ty [ "nonnull" ]                     `nonnull` on the one result
 //! fact     ::= "noalias" | "readonly" | "nonnull" | "deref" NUM
@@ -234,8 +235,8 @@ use std::collections::BTreeMap;
 use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
     Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, Declared, DeclaredId,
-    End, Export, FloatCompare, FloatTest, FuncId, Function, FunctionFacts, Inst, IntOp, Lay,
-    LayoutId, LeavesError, Op, Order, ParamFacts, Program, Rmw, SignOp, StringId, StructDef,
+    End, Export, FloatCompare, FloatTest, FuncId, Function, FunctionFacts, Inlining, Inst, IntOp,
+    Lay, LayoutId, LeavesError, Op, Order, ParamFacts, Program, Rmw, SignOp, StringId, StructDef,
     Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantDef, VariantId, WideOp,
 };
 
@@ -842,6 +843,8 @@ struct RawFunction {
     /// A result said to be `nonnull`.
     nonnull_result: bool,
     total: bool,
+    inline: Inlining,
+    cold: bool,
     cycle: Option<u32>,
     blocks: Vec<RawBlock>,
 }
@@ -1631,6 +1634,14 @@ fn read_head(line: &mut Line) -> Result<RawFunction, TextError> {
         Ok(ty)
     })?;
     let total = line.eat_word("total");
+    let inline = if line.eat_word("inline") {
+        Inlining::Always
+    } else if line.eat_word("noinline") {
+        Inlining::Never
+    } else {
+        Inlining::Default
+    };
+    let cold = line.eat_word("cold");
     let cycle = match line.eat_word("cycle") {
         true => Some(line.u32()?),
         false => None,
@@ -1643,6 +1654,8 @@ fn read_head(line: &mut Line) -> Result<RawFunction, TextError> {
         results,
         nonnull_result,
         total,
+        inline,
+        cold,
         cycle,
         blocks: Vec::new(),
     })
@@ -2997,6 +3010,8 @@ fn resolve_signatures(raw: &RawProgram, names: &Names, program: &mut Program, er
                 total: item.total,
                 params,
                 nonnull_result: item.nonnull_result,
+                inline: item.inline,
+                cold: item.cold,
             },
         });
     }

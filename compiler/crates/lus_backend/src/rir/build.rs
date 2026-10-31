@@ -1623,6 +1623,7 @@ mod tests {
                 total: true,
                 params: vec![one],
                 nonnull_result: false,
+                ..FunctionFacts::default()
             }),
             Err(BuildError::WrongFacts { want: 2, got: 1 })
         );
@@ -1631,6 +1632,7 @@ mod tests {
             total: true,
             params: vec![ParamFacts::default(), ParamFacts::default()],
             nonnull_result: false,
+            ..FunctionFacts::default()
         })
         .expect("the length is right");
         body.end(End::Unreachable).expect("the entry ends");
@@ -1660,6 +1662,7 @@ mod tests {
                 power_of_two: false,
             }],
             nonnull_result: false,
+            ..FunctionFacts::default()
         })
         .expect("one entry for one parameter");
         body.end(End::Unreachable).expect("the entry ends");

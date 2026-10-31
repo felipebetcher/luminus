@@ -1,0 +1,25 @@
+// An attribute fits only before a definition whose value is a `function` that
+// runs, takes no arguments, is written once, and `inline` does not stand
+// beside `noinline` (lang.md 2.2). Each attribute that does not fit is one
+// LUS1015, located at that attribute: the second of a pair.
+
+Flag = type { Yes, No };
+
+#[cold]   //~ ERROR LUS1015
+later: function (x: Flag) -> Flag;
+later = function (x: Flag) -> Flag { x };
+
+#[inline]   //~ ERROR LUS1015
+extern outside: function (x: Flag) -> Flag;
+
+#[noinline]   //~ ERROR LUS1015
+Shape = function (x: Flag) -> Flag;
+
+#[inline, noinline]   //~ ERROR LUS1015
+both = function (x: Flag) -> Flag { x };
+
+#[cold(1)]   //~ ERROR LUS1015
+heavy = function (x: Flag) -> Flag { x };
+
+#[cold, cold]   //~ ERROR LUS1015
+again = function (x: Flag) -> Flag { x };
