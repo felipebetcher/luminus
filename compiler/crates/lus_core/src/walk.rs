@@ -287,7 +287,7 @@ impl<'a, R: Rules> Walk<'a, R> {
     ///
     /// # Called by
     ///
-    /// `crate::check::nosize::Parts::leaf`.
+    /// `crate::check::nosize::Parts::leaf`, [`Walk::class`].
     pub(crate) fn type_at(&self, level: Lvl) -> Option<Value> {
         let depth = self.outer.depth();
         match level.0.checked_sub(depth) {
@@ -366,14 +366,7 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// `crate::check::nosize::is_runtime`,
     /// `crate::check::chosen::Holds::function`, [`Walk::class_of_whole`].
     pub(crate) fn class(&self, ty: &Value) -> Result<Class4, CoreError> {
-        let outer = self.outer.depth();
-        let lookup = |level: Lvl| match level.0.checked_sub(outer) {
-            None => self.outer.type_of(level),
-            Some(at) => self
-                .inner
-                .get(at as usize)
-                .and_then(|opened| opened.ty.clone()),
-        };
+        let lookup = |level: Lvl| self.type_at(level);
         class_of(self.cx, Locals::Lookup(self.level(), &lookup), ty)
     }
 
