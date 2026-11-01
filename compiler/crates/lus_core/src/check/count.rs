@@ -630,17 +630,18 @@ impl Tree {
     ///
     /// # Cost
     ///
-    /// A scan of the fields of this node: linear in the number of fields a path
-    /// has reached here, which is at most the width of the record.
+    /// A binary search of the fields of this node, which are sorted:
+    /// logarithmic in the number of fields a path has reached here, which is
+    /// at most the width of the record.
     ///
     /// # Called by
     ///
-    /// [`Tree::total_at`], [`Tree::combine`],
-    /// `crate::check::usage::Walk::walk_leaves`.
+    /// [`Tree::total_at`], `crate::check::usage::Walk::walk_leaves`.
     pub fn field(&self, at: u32) -> Option<&Tree> {
-        self.fields
-            .iter()
-            .find(|(number, _)| *number == at)
+        let found = self.fields.binary_search_by_key(&at, |(number, _)| *number);
+        found
+            .ok()
+            .and_then(|at| self.fields.get(at))
             .map(|(_, tree)| tree)
     }
 
@@ -690,8 +691,8 @@ impl Tree {
     ///
     /// # Cost
     ///
-    /// Linear in the length of the path times the fields scanned at each step.
-    /// Allocates nothing.
+    /// Linear in the length of the path times the binary search of
+    /// [`Tree::field`] at each step. Allocates nothing.
     pub fn total_at(&self, path: &[u32]) -> Count {
         let mut node = self;
         for step in path {
@@ -708,12 +709,12 @@ impl Tree {
     ///
     /// # Cost
     ///
-    /// Goes down the path: at each step it clones the `rest` of the node, scans
-    /// the fields for the step, and inserts a new field in order when it is
-    /// absent, which shifts the later ones. At the end it adds the uses to the
-    /// node the path names and to every node under it with [`Tree::add_here`],
-    /// so a use of a variable as a whole, with an empty path, costs the size of
-    /// its whole tree. Nesting past [`MAX_DEPTH`] is `TooDeep`.
+    /// Goes down the path: at each step it finds the field of the step by a
+    /// binary search, and when it is absent clones the `rest` of the node into
+    /// a new field inserted in order, which shifts the later ones. At the end
+    /// it adds the uses to the node the path names and to every node under it
+    /// with [`Tree::add_here`], so a use of a variable as a whole, with an
+    /// empty path, costs the size of its whole tree. Nesting past [`MAX_DEPTH`] is `TooDeep`.
     ///
     /// # Invariants
     ///
@@ -732,27 +733,16 @@ impl Tree {
         let Some((step, rest)) = path.split_first() else {
             return self.add_here(uses, next);
         };
-        let inherited = self.rest.clone();
-        let at = match self.fields.iter().position(|(number, _)| number == step) {
-            Some(at) => at,
-            None => {
+        let at = match self
+            .fields
+            .binary_search_by_key(step, |(number, _)| *number)
+        {
+            Ok(at) => at,
+            Err(at) => {
                 // The fields stay in order, and a field met for the first time
                 // carries what the node above it already holds.
-                let at = self
-                    .fields
-                    .iter()
-                    .position(|(number, _)| number > step)
-                    .unwrap_or(self.fields.len());
-                self.fields.insert(
-                    at,
-                    (
-                        *step,
-                        Tree {
-                            rest: inherited,
-                            fields: Vec::new(),
-                        },
-                    ),
-                );
+                let inherited = Tree::whole(self.rest.clone());
+                self.fields.insert(at, (*step, inherited));
                 at
             }
         };
@@ -808,13 +798,10 @@ impl Tree {
     ///
     /// # Cost
     ///
-    /// Walks both trees together once. At each node it collects the field
-    /// numbers of both sides (quadratic in the fields of that node, by a
-    /// `contains`), sorts them, and for each number clones the subtree of each
-    /// side that has it before it recurses into the clones. A node at depth `d`
-    /// is therefore cloned `d` times, so the cost is the size of the trees
-    /// times their depth. The trees of one variable are shallow, a record's
-    /// fields, so it is near linear in the size. The callers call it once for
+    /// Walks both trees together once, reading them in place: at each node it
+    /// merges the two sorted lists of fields, and builds one new node and the
+    /// [`Uses`] of it. Linear in the size of the two trees, with a field one
+    /// side lacks standing for a leaf of that side. The callers call it once for
     /// each variable in scope: `crate::check::usage::Walk::merge` at the end
     /// of each lambda, local function and loop body,
     /// `crate::check::usage::Walk::branches` once per variable after the join
@@ -831,36 +818,54 @@ impl Tree {
     /// `crate::check::usage::Walk::merge`,
     /// `crate::check::usage::Walk::branches`, `crate::check::usage::fold`.
     pub fn combine(&self, other: &Tree, how: How, rec: u32) -> Result<Tree, CoreError> {
-        if rec >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
-        }
-        let next = rec.saturating_add(1);
-        let mut numbers: Vec<u32> = self.fields.iter().map(|(number, _)| *number).collect();
-        for (number, _) in &other.fields {
-            if !numbers.contains(number) {
-                numbers.push(*number);
-            }
-        }
-        numbers.sort_unstable();
-        let mut fields = Vec::with_capacity(numbers.len());
-        for number in numbers {
-            let left = self.field(number).cloned().unwrap_or_else(|| self.leaf());
-            let right = other.field(number).cloned().unwrap_or_else(|| other.leaf());
-            fields.push((number, left.combine(&right, how, next)?));
-        }
-        Ok(Tree {
-            rest: combine_uses(&self.rest, &other.rest, how),
-            fields,
-        })
+        combine_parts(self.parts(), other.parts(), how, rec)
     }
 
-    /// What this node holds for a field no path reached.
-    fn leaf(&self) -> Tree {
-        Tree {
-            rest: self.rest.clone(),
-            fields: Vec::new(),
-        }
+    /// This node, read in place.
+    fn parts(&self) -> Parts<'_> {
+        (&self.rest, &self.fields)
     }
+}
+
+/// One node of a tree, read in place: its `rest` and its fields.
+type Parts<'t> = (&'t Uses, &'t [(u32, Tree)]);
+
+/// Two nodes put together, the body of [`Tree::combine`]. A field only one
+/// side reached stands against the other side's `rest` with no fields, which
+/// is what that side holds for a field no path reached.
+fn combine_parts(left: Parts<'_>, right: Parts<'_>, how: How, rec: u32) -> Result<Tree, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let ((left_rest, mut lefts), (right_rest, mut rights)) = (left, right);
+    let mut fields = Vec::with_capacity(lefts.len().max(rights.len()));
+    loop {
+        // The smaller number of the two heads, from each side that has it.
+        let left = lefts
+            .first()
+            .filter(|(at, _)| rights.first().is_none_or(|(other, _)| at <= other));
+        let right = rights
+            .first()
+            .filter(|(at, _)| lefts.first().is_none_or(|(other, _)| at <= other));
+        let number = match (left, right) {
+            (Some((number, _)), _) | (None, Some((number, _))) => *number,
+            (None, None) => break,
+        };
+        if left.is_some() {
+            lefts = lefts.get(1..).unwrap_or_default();
+        }
+        if right.is_some() {
+            rights = rights.get(1..).unwrap_or_default();
+        }
+        let left = left.map_or((left_rest, &[][..]), |(_, tree)| tree.parts());
+        let right = right.map_or((right_rest, &[][..]), |(_, tree)| tree.parts());
+        fields.push((number, combine_parts(left, right, how, next)?));
+    }
+    Ok(Tree {
+        rest: combine_uses(left_rest, right_rest, how),
+        fields,
+    })
 }
 
 /// One node of two trees put together.
