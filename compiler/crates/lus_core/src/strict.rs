@@ -1690,7 +1690,7 @@ impl<'c, 's> Run<'c, 's> {
         scrutinee: Value,
     ) -> Result<(Vars, TermId), Stop> {
         let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         let scrutinee = match scrutinee {
             Value::Ctor(..) | Value::Nat(_) | Value::Tuple(..) => scrutinee,
             other => self.opened(other)?,

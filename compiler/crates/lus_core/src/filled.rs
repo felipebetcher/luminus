@@ -359,7 +359,7 @@ impl Types<'_> {
             Integer::Open => return Ok(None),
             Integer::Other => {}
         }
-        let builtins = *cx.signature().builtins();
+        let builtins = cx.signature().builtins();
         match &forced {
             // A code address.
             Value::Pi(..) => Ok(Some(false)),
@@ -1035,7 +1035,7 @@ impl Read<'_> {
         if holds.is_none() {
             return Ok(self.stops(Why::Layout(ty.clone())));
         }
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         // An element of a list at an index that is not known: every value
         // of the list is filled, as `contents` of it reads them.
         let made = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
@@ -1388,7 +1388,7 @@ impl Read<'_> {
         at: u64,
         rec: u32,
     ) -> Result<Result<(Value, Value), Box<Stops>>, CoreError> {
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         match force_at(self.cx, content.clone(), 0)? {
             Value::Ctor(id, _)
                 if builtins.ctor(library::Known::PreludeContentCtorUninit) == Some(id) =>

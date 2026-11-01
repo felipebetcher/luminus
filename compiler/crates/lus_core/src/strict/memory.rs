@@ -386,7 +386,7 @@ impl Run<'_, '_> {
     ///
     /// [`crate::strict::Run::call_global`].
     pub(super) fn checker_heap(&mut self, id: GlobalId) -> Result<Option<Value>, Stop> {
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         if builtins.global(Known::MemoryCheckerHeap) == Some(id) {
             self.step()?;
             let (_, heap) = self.symbol()?;
@@ -528,7 +528,7 @@ impl Run<'_, '_> {
     /// the cell outward. An address the run did not make is stuck at the
     /// function that asked.
     fn place_of(&mut self, id: GlobalId, at: &Value) -> Result<(u32, Vec<Step>), Stop> {
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         let mut steps = Vec::new();
         let mut current = at.clone();
         for _ in 0..MAX_DEPTH {
@@ -717,7 +717,7 @@ impl Run<'_, '_> {
 
     /// A list value taken apart: the type of its elements and each element.
     fn list_parts(&mut self, value: Value) -> Result<(Value, Vec<Content>), Stop> {
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         let mut rest = value;
         let mut items = Vec::new();
         loop {
@@ -1008,7 +1008,7 @@ impl Run<'_, '_> {
     /// depth: each is a step where the value is read or written whole
     /// (`lang.md` 2.15). A value of any other type holds none.
     fn cells_of(&mut self, ty: &Value, value: &Value) -> Result<u64, Stop> {
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         let mut total = 0u64;
         let mut todo = vec![(ty.clone(), value.clone())];
         while let Some((ty, value)) = todo.pop() {
@@ -1543,7 +1543,7 @@ impl Run<'_, '_> {
     /// [`crate::strict::Run::list_term`], [`Run::rebuild`],
     /// [`Run::read_place`], [`Run::repeated`].
     pub(super) fn list_of(&mut self, elem: Value, items: Vec<Value>) -> Result<Value, Stop> {
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         let (Some(nil), Some(cons)) = (
             builtins.ctor(Known::PreludeListCtorNil),
             builtins.ctor(Known::PreludeListCtorCons),
