@@ -27,17 +27,20 @@
 //! holes of a body stand under the same binders, and a type with no unknown
 //! is the same value under each. One whose reading looked at the
 //! definitions of the branches is not kept. A value reads only nodes the
-//! store held when it was read, so it is kept while none of those is
-//! written over, and past a checkpoint the context goes back to when it
-//! was read before the checkpoint: the nodes, the solutions and the
-//! globals it was read from are there again as they were. Any other change
-//! to the store drops them all.
+//! store held when it was read, so it is kept while the store stands as
+//! it was then: no rewind cut back below it and no node it held was
+//! written over. A rewind to a mark taken after it, as the one that takes
+//! back the terms written to print a goal, leaves it standing. Past a
+//! checkpoint the context goes back to, a value is kept when it was read
+//! before the checkpoint: the solutions and the globals it was read from
+//! are there again as they were.
 //!
 //! Last, the scope of the last goal as the decision prepared it: its facts,
 //! the steps taken on them, and what the decision read of them. It is known
 //! by the read of its site, which holds the definitions of the branches
-//! there, and by the solutions and the store, so it serves the next goal
-//! asked in the same scope and no other.
+//! there, and by the solutions, and is kept while the store stands as it
+//! was when it was read, so it serves the next goal asked in the same
+//! scope and no other.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -47,6 +50,7 @@ use lus_core::arith::problem::Problem;
 use lus_core::arith::translate::Kept;
 use lus_core::eval::Cx;
 use lus_core::ids::{Lvl, TermId};
+use lus_core::store::StoreStamp;
 use lus_core::value::Value;
 use lus_decide::omega::{Decided, Decision, Solved, decide_within};
 
@@ -76,14 +80,12 @@ pub struct Reads {
 }
 
 /// The value of the type of each binder read, by the term of the type and
-/// the place of the binder, with the count of rewrites of the store they
-/// stand under. Each value comes with the count of values kept before it,
-/// which tells it from a checkpoint, and with how many nodes the store held
-/// when it was read.
+/// the place of the binder. Each value comes with the count of values kept
+/// before it, which tells it from a checkpoint, and with the stamp of the
+/// store when it was read.
 #[derive(Default)]
 struct BinderTypes {
-    rewrites: u64,
-    values: BTreeMap<(TermId, u32), (Value, u64, u32)>,
+    values: BTreeMap<(TermId, u32), (Value, u64, StoreStamp)>,
     kept: u64,
 }
 
@@ -133,35 +135,16 @@ impl Reads {
     }
 
     /// Forgets what the context going back to a checkpoint takes back.
-    /// `rewrites` is the count of rewrites of the store before it went
-    /// back, and `kept` the count of values of types of binders when the
-    /// checkpoint was taken. A value that still stood and was kept before
-    /// the checkpoint was read from nodes, solutions and globals that were
-    /// there at the checkpoint and are there again as they were.
-    pub fn go_back(&self, cx: &Cx, rewrites: u64, kept: u64) {
+    /// `kept` is the count of values of types of binders when the
+    /// checkpoint was taken. A value kept before the checkpoint was read
+    /// from solutions and globals that were there at the checkpoint and are
+    /// there again as they were; its stamp says whether the nodes are.
+    pub fn go_back(&self, kept: u64) {
         self.clear_but_binder_types();
-        let mut types = self.binder_types.borrow_mut();
-        if types.rewrites == rewrites {
-            types.values.retain(|_, (_, number, _)| *number < kept);
-            types.rewrites = cx.store().rewrites();
-        } else {
-            types.values.clear();
-        }
-    }
-
-    /// Forgets the values of types of binders that the node `node`, just
-    /// written over, may stand in: those read when the store held it.
-    /// `rewrites` is the count of rewrites of the store before the write.
-    pub fn written_over(&self, cx: &Cx, node: TermId, rewrites: u64) {
-        let mut types = self.binder_types.borrow_mut();
-        if types.rewrites == rewrites {
-            types
-                .values
-                .retain(|_, (_, _, terms)| *terms <= node.index());
-            types.rewrites = cx.store().rewrites();
-        } else {
-            types.values.clear();
-        }
+        self.binder_types
+            .borrow_mut()
+            .values
+            .retain(|_, (_, number, _)| *number < kept);
     }
 
     /// Decides a problem of 3.1 as [`decide_within`] does. A problem
@@ -193,14 +176,15 @@ impl Reads {
     }
 
     /// What was prepared of a scope, when it is the last one a goal was
-    /// decided in. It is read under the definitions of the branches of
-    /// its site, which its key says.
+    /// decided in and the store stands as it was when it was last kept. It
+    /// is read under the definitions of the branches of its site, which its
+    /// key says.
     pub(crate) fn prepared(&self, cx: &Cx, key: &ScopeKey) -> Option<Rc<Prepared>> {
         self.forget_taken_back(cx);
         self.prepared
             .borrow()
             .as_ref()
-            .filter(|prepared| prepared.key() == key)
+            .filter(|prepared| prepared.key() == key && cx.store().stands(prepared.store()))
             .cloned()
     }
 
@@ -214,25 +198,20 @@ impl Reads {
     pub(crate) fn binder_type(&self, cx: &Cx, ty: TermId, at: u32) -> Option<Value> {
         self.forget_taken_back(cx);
         let kept = self.binder_types.borrow();
-        if kept.rewrites != cx.store().rewrites() {
-            return None;
-        }
-        kept.values.get(&(ty, at)).map(|(value, ..)| value.clone())
+        kept.values
+            .get(&(ty, at))
+            .filter(|(_, _, store)| cx.store().stands(*store))
+            .map(|(value, ..)| value.clone())
     }
 
     /// Keeps the value of the type of a binder, whose term holds no
     /// unknown and whose reading looked at no definition of a branch.
     pub(crate) fn keep_binder_type(&self, cx: &Cx, ty: TermId, at: u32, value: Value) {
         let mut kept = self.binder_types.borrow_mut();
-        let now = cx.store().rewrites();
-        if kept.rewrites != now {
-            kept.values.clear();
-            kept.rewrites = now;
-        }
         let number = kept.kept;
         kept.kept = number.saturating_add(1);
-        let terms = cx.store().term_count();
-        kept.values.insert((ty, at), (value, number, terms));
+        kept.values
+            .insert((ty, at), (value, number, cx.store().stamp()));
     }
 
     /// What was read of the hypothesis a local is.

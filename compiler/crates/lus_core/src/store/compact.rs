@@ -68,11 +68,11 @@ impl TermStore {
     ///
     /// `lus_elab::top::item_statement`.
     pub fn cut_back(&mut self, mark: StoreMark) -> Tail {
-        // A copy that read past the mark is a prefix no more.
-        self.cut_to(mark);
         self.zonked.clear();
         self.named.clear();
-        self.rewrites = self.rewrites.saturating_add(1);
+        // A copy that read past the mark is a prefix no more, and neither
+        // does a read past it stand.
+        self.rewritten(Some(mark));
         for at in mark.terms..self.terms.len() {
             let id = TermId::new(count(at));
             if let Some(slot) = self.leaf_of(id) {

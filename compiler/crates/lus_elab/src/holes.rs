@@ -368,13 +368,14 @@ pub struct Decide<'a> {
 ///
 /// # Invariants
 ///
-/// `read` is the count of solutions and the rewrites of the store when the
-/// binders were read. They are used again only while both are the same, and
-/// only for a goal with as many binders.
+/// `read` is the count of solutions and the stamp of the store once the
+/// binders were read. They are used again only while the count is the same
+/// and the store stands as it was ([`lus_core::store::TermStore::stands`]),
+/// and only for a goal with as many binders.
 pub(crate) struct Binders {
     scope: Scope,
     /// The solutions and the store they were read under.
-    read: (u64, u64),
+    read: (u64, lus_core::store::StoreStamp),
 }
 
 /// The two stages of a decision. The first reads the goal alone: its own
@@ -1164,8 +1165,9 @@ struct Read {
 /// # Invariants
 ///
 /// Two keys are equal only when the read of the site, the names of the binders,
-/// the count of solutions, the rewrites of the store and the budget are all the
-/// same. A scope prepared under one key is used for a goal that has an equal one.
+/// the count of solutions and the budget are all the same. A scope prepared
+/// under one key is used for a goal that has an equal one, while the store
+/// stands as it was when the scope was last kept.
 ///
 /// # Called by
 ///
@@ -1175,7 +1177,6 @@ pub(crate) struct ScopeKey {
     read: (u64, [bool; 2]),
     names: Vec<Name>,
     changes: u64,
-    rewrites: u64,
     budget: u64,
 }
 
@@ -1185,13 +1186,17 @@ pub(crate) struct ScopeKey {
 ///
 /// `base` is the scope as the site reads it with no goal in it, and `ready` is
 /// the scope after the steps, kept only for a goal that adds nothing to them. A
-/// `Prepared` is used only under an equal `key`.
+/// `Prepared` is used only under an equal `key`, and only while the store stands
+/// at `store` ([`lus_core::store::TermStore::stands`]): every node the two
+/// scopes hold or read was in the store when `store` was taken.
 ///
 /// # Called by
 ///
 /// [`Decide::prepared_scope`], [`crate::reads::Reads::prepared`].
 pub(crate) struct Prepared {
     key: ScopeKey,
+    /// The store once the scope, or what was last kept of it, was read.
+    store: Cell<lus_core::store::StoreStamp>,
     /// The scope as the site reads it, before any goal is in it.
     base: Scope,
     /// The scope once the steps of the contents and of the constructors
@@ -1205,6 +1210,22 @@ impl Prepared {
     /// has to equal for [`crate::reads::Reads`] to give it this scope.
     pub(crate) fn key(&self) -> &ScopeKey {
         &self.key
+    }
+
+    /// The store once the scope, or what was last kept of it, was read: the
+    /// scope reads the same while the store stands there.
+    pub(crate) fn store(&self) -> lus_core::store::StoreStamp {
+        self.store.get()
+    }
+
+    /// Notes that what is kept of the scope now reads the store as it
+    /// stands, when it read it as it stood before. One that no longer did
+    /// keeps its stamp, and is not found again.
+    fn kept_now(&self, cx: &Cx) {
+        let store = cx.store();
+        if store.stands(self.store.get()) {
+            self.store.set(store.stamp());
+        }
     }
 }
 
@@ -1350,9 +1371,13 @@ impl Decide<'_> {
         site: Option<&HoleSite>,
         shown: bool,
     ) -> Result<(Option<Value>, FoundHole), CoreError> {
-        let now = (cx.metas().changes(), cx.store().rewrites());
+        let changes = cx.metas().changes();
         let binders = match self.binders.take() {
-            Some(kept) if kept.read == now && kept.scope.arity.0 as usize == parts.names.len() => {
+            Some(kept)
+                if kept.read.0 == changes
+                    && cx.store().stands(kept.read.1)
+                    && kept.scope.arity.0 as usize == parts.names.len() =>
+            {
                 kept.scope
             }
             _ => self.binders_of_site(cx, parts, site)?,
@@ -1370,7 +1395,7 @@ impl Decide<'_> {
                 // The binders are read on from by the second stage.
                 self.binders.replace(Some(Binders {
                     scope: binders,
-                    read: now,
+                    read: (changes, cx.store().stamp()),
                 }));
                 let hole = FoundHole {
                     origin: Origin::CHECKER,
@@ -1415,9 +1440,23 @@ impl Decide<'_> {
         // of the contents read every fact of the scope, and a goal is most
         // often proved without what they give, so the facts the goal reaches
         // are tried before the steps too. Steps that give nothing leave the
-        // same facts, which were tried already.
-        let mut ringed_first = false;
-        let tried = match ready {
+        // same facts, which were tried already. The steps another goal of
+        // the scope took are the steps of this one, and are taken from it.
+        let (found, any) = self.in_rings(
+            cx,
+            levels,
+            closed,
+            parts,
+            site,
+            &scope,
+            (&goal, &hypotheses),
+        )?;
+        if let Some((value, hole)) = found {
+            return Ok((Some(value), hole));
+        }
+        let mut ringed_first = any;
+        let before = scope.facts.len();
+        match ready {
             Some(ready) => {
                 debug_assert!(
                     !self.tries.tried() || self.steps_again_are(cx, levels, &scope, &ready),
@@ -1428,32 +1467,17 @@ impl Decide<'_> {
                     written: scope.written,
                     ..ready
                 };
-                None
             }
             None => {
-                let (found, any) = self.in_rings(
-                    cx,
-                    levels,
-                    closed,
-                    parts,
-                    site,
-                    &scope,
-                    (&goal, &hypotheses),
-                )?;
-                if let Some((value, hole)) = found {
-                    return Ok((Some(value), hole));
-                }
-                ringed_first = any;
-                let before = scope.facts.len();
                 self.content_steps(cx, levels, &mut scope)?;
                 self.constructor_steps(cx, levels, &mut scope, false)?;
                 if let Some(prepared) = prepared.as_ref().filter(|_| plain) {
                     prepared.ready.replace(Some(scope.clone()));
+                    prepared.kept_now(cx);
                 }
-                Some(before)
             }
-        };
-        if tried.is_none_or(|before| scope.facts.len() != before) {
+        }
+        if scope.facts.len() != before {
             let (found, any) = self.in_rings(
                 cx,
                 levels,
@@ -1491,6 +1515,9 @@ impl Decide<'_> {
             ready.unfolded = scope.unfolded.clone();
             ready.binders = scope.binders.clone();
             ready.reading = scope.reading.clone();
+        }
+        if let Some(prepared) = prepared.as_ref().filter(|_| plain) {
+            prepared.kept_now(cx);
         }
         made
     }
@@ -1947,6 +1974,7 @@ impl Decide<'_> {
             (Some(reads), Some(key)) if cx.work_left() > 0 => {
                 let prepared = Rc::new(Prepared {
                     key,
+                    store: Cell::new(cx.store().stamp()),
                     base: scope.clone(),
                     ready: RefCell::new(None),
                 });
@@ -1959,9 +1987,10 @@ impl Decide<'_> {
     }
 
     /// What a scope is known by: the read of the site, the binders of the
-    /// goal, and what the decision reads under it, which is the solutions,
-    /// the store, and its own budget. A scope under a definition of the
-    /// caller's, past those of the site, is known by none.
+    /// goal, and what the decision reads under it, which is the solutions
+    /// and its own budget. The store it reads is stamped apart, in
+    /// [`Prepared`]. A scope under a definition of the caller's, past those
+    /// of the site, is known by none.
     fn scope_key(&self, cx: &Cx, parts: &Parts, site: Option<&HoleSite>) -> Option<ScopeKey> {
         let site = site?;
         if usize::try_from(cx.def_count()).ok() != Some(site.defs_at.len()) {
@@ -1971,7 +2000,6 @@ impl Decide<'_> {
             read: site.read?,
             names: parts.names.clone(),
             changes: cx.metas().changes(),
-            rewrites: cx.store().rewrites(),
             budget: self.budget,
         })
     }

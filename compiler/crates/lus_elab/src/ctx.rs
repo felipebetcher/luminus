@@ -727,8 +727,9 @@ type BinderType = (usize, TermId, Option<(u64, u64)>);
 /// What deciding a hole reads besides its site (see [`Ctx::hole_stamp`]).
 type HoleStamp = (usize, u64, u64, u32);
 
-/// Everything the read of a scope is read from (see [`Ctx::site_here`]).
-/// Two reads at one stamp read the same scope.
+/// Everything the read of a scope is read from (see [`Ctx::site_here`]),
+/// but the store, which [`KeptRead`] stamps apart. Two reads at one stamp,
+/// with the store standing as it was, read the same scope.
 #[derive(Clone, PartialEq, Eq)]
 struct ReadStamp {
     /// The place of the site, which the terms of the read carry.
@@ -746,14 +747,16 @@ struct ReadStamp {
     stood_for: Vec<Lvl>,
     /// The innermost local definition in force.
     def: Option<lus_core::eval::DefStamp>,
-    /// How many times a solution changed, and the store was written over.
+    /// How many times a solution changed.
     changes: u64,
-    rewrites: u64,
 }
 
 /// The last read of a scope, with what it was read from.
 struct KeptRead {
     stamp: ReadStamp,
+    /// The store once the read was made: a rewind or an overwrite that
+    /// leaves it standing changed no node the read holds or read.
+    store: lus_core::store::StoreStamp,
     /// The number of the read.
     id: u64,
     read: Rc<ScopeRead>,
@@ -1658,26 +1661,20 @@ impl<'s> Ctx<'s> {
     }
 
     /// Writes `term` over the node `node` of the store, as
-    /// [`lus_core::store::TermStore::overwrite`] does, and drops what the
-    /// decision of holes kept that may read the node.
+    /// [`lus_core::store::TermStore::overwrite`] does. What the decision of
+    /// holes kept that may read the node no longer stands on the store
+    /// ([`lus_core::store::TermStore::stands`]).
     ///
     /// # Cost
     ///
-    /// One overwrite of the store, and when a node was written, one
-    /// `written_over` of the table the decision of holes kept
-    /// (`crate::reads::Reads::written_over`): see its own Cost.
+    /// One overwrite of the store.
     ///
     /// # Called by
     ///
     /// `crate::constant::put`, `crate::tokens::take`,
     /// `crate::tokens::stopped_answers`, `crate::tokens::take_cast`.
     pub fn overwrite(&mut self, node: TermId, term: Term, origin: Origin) -> bool {
-        let rewrites = self.cx.store().rewrites();
-        let written = self.cx.store_mut().overwrite(node, term, origin);
-        if written {
-            self.hole_reads.written_over(&self.cx, node, rewrites);
-        }
-        written
+        self.cx.store_mut().overwrite(node, term, origin)
     }
 
     /// The universe levels of the run.
@@ -4395,7 +4392,9 @@ impl<'s> Ctx<'s> {
     /// refinements of its binders and the number of the read. It is read
     /// again only when something it was read from changed: a local, a
     /// record a rebind opened, a token used, a definition in force, a
-    /// solution, or the binders and the place of the site.
+    /// solution, a node of the store it read or wrote, or the binders and
+    /// the place of the site. The terms written to print a goal and taken
+    /// back are none of those.
     fn read_scope(&mut self, site: &HoleSite) -> (Vec<(Lvl, Value)>, Rc<ScopeRead>, u64) {
         let stamp = ReadStamp {
             origin: site.origin,
@@ -4408,9 +4407,13 @@ impl<'s> Ctx<'s> {
             stood_for: self.stood_for.clone(),
             def: self.cx.innermost_def(),
             changes: self.cx.metas().changes(),
-            rewrites: self.cx.store().rewrites(),
         };
-        if let Some(kept) = self.scope_read.as_ref().filter(|kept| kept.stamp == stamp) {
+        let store = self.cx.store();
+        if let Some(kept) = self
+            .scope_read
+            .as_ref()
+            .filter(|kept| kept.stamp == stamp && store.stands(kept.store))
+        {
             return (kept.defs_at.clone(), Rc::clone(&kept.read), kept.id);
         }
         self.counts.sites += 1;
@@ -4422,6 +4425,7 @@ impl<'s> Ctx<'s> {
         // again by whoever asks.
         self.scope_read = (self.cx.work_left() > 0).then(|| KeptRead {
             stamp,
+            store: self.cx.store().stamp(),
             id,
             read: Rc::clone(&read),
             defs_at: defs_at.clone(),
@@ -6112,7 +6116,6 @@ impl<'s> Ctx<'s> {
 
     fn go_back(&mut self, checkpoint: Checkpoint, keep_terms: bool) {
         self.moved_names.truncate(checkpoint.moved_names);
-        let rewrites = self.cx.store().rewrites();
         let Checkpoint {
             moved_names: _,
             module,
@@ -6196,7 +6199,7 @@ impl<'s> Ctx<'s> {
         self.levels.rewind(levels);
         // A term or an unknown that what is kept names is handed out again,
         // but for what was read before the checkpoint.
-        self.hole_reads.go_back(&self.cx, rewrites, binder_types);
+        self.hole_reads.go_back(binder_types);
         self.unifier = unifier;
         let Scope {
             locals: _,
