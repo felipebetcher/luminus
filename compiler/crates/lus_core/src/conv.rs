@@ -262,8 +262,9 @@ impl ApartUnder {
 /// table. So a call that finds the pair known apart costs two quotes and no
 /// comparison, and a call on a new pair costs two quotes and one comparison.
 /// The arithmetic translation asks it, argument by argument, of each unknown
-/// it names against every unknown it named before, so a reading of `n`
-/// unknowns calls it up to `n` squared times and quotes twice each time.
+/// it names against every unknown it named before that its print does not
+/// tell apart, so a reading of `n` unknowns calls it up to `n` squared times
+/// and quotes twice each time.
 ///
 /// # Called by
 ///

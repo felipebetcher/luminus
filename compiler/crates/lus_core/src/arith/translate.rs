@@ -659,6 +659,9 @@ struct Named {
     args: Vec<Value>,
     /// The value the unknown stands for, as it was written.
     value: Value,
+    /// The [`print_of`] of each argument, which tells most arguments that
+    /// cannot convert apart without comparing them.
+    prints: Prints,
     /// The width of the type of `x` when one of the values this unknown
     /// stands for is a `nat(x)`, so that it carries the bound of `lang.md`
     /// 3.1, "Built in". Two values that merged into one unknown are
@@ -1639,7 +1642,8 @@ impl<'a> Translation<'a> {
         args: &[Value],
         value: Value,
     ) -> Result<(Unknown, bool), CoreError> {
-        let Some(at) = self.named_before(cx, kind, args)? else {
+        let prints = prints_of(cx, args);
+        let Some(at) = self.named_before(cx, kind, args, &prints)? else {
             let at = self.named.len();
             let bounded = match kind {
                 Kind::Atom => self.nat_width(cx, &value)?,
@@ -1649,6 +1653,7 @@ impl<'a> Translation<'a> {
                 kind,
                 args: args.to_vec(),
                 value,
+                prints,
                 bounded,
             });
             self.know(at);
@@ -1673,13 +1678,15 @@ impl<'a> Translation<'a> {
     /// The first unknown of this kind whose arguments are convertible to
     /// `args`. Arguments that are the very values of one named before are
     /// found by their identities; only a list the table does not hold is
-    /// compared with each unknown before it.
+    /// compared with each unknown before it, and only where `prints`, the
+    /// [`print_of`] of each argument, does not tell the two apart.
     ///
     /// # Cost
     ///
-    /// One hash where the table finds the arguments. Otherwise one
-    /// conversion of the arguments with those of each unknown of the same
-    /// kind and length, two for a product.
+    /// One hash where the table finds the arguments. Otherwise a look at the
+    /// prints of each unknown of the same kind and length, and one
+    /// conversion of the arguments with those of each one the prints do not
+    /// tell apart, two for a product.
     ///
     /// # Invariants
     ///
@@ -1695,6 +1702,7 @@ impl<'a> Translation<'a> {
         cx: &mut Cx,
         kind: Kind,
         args: &[Value],
+        prints: &Prints,
     ) -> Result<Option<usize>, CoreError> {
         if let Some(mut key) = identities(args) {
             if let Some(at) = self.by_identity.get(&(kind, key.clone())) {
@@ -1714,6 +1722,13 @@ impl<'a> Translation<'a> {
                 break;
             };
             if named.kind != kind || named.args.len() != args.len() {
+                continue;
+            }
+            // `part_of(p, q)` and `part_of(q, p)` are one unknown
+            // (`lang.md` 3.1), so a product is apart only in both orders.
+            let apart = prints_apart(prints, &named.prints)
+                && (kind != Kind::Product || prints_apart(prints, &swapped(&named.prints)));
+            if apart {
                 continue;
             }
             let mut theirs = named.args.clone();
@@ -1750,6 +1765,7 @@ impl<'a> Translation<'a> {
                 kind: Kind::Below,
                 args: Vec::new(),
                 value,
+                prints: [None; 2],
                 bounded: None,
             });
         }
@@ -2957,6 +2973,149 @@ fn count(index: usize) -> Result<u32, CoreError> {
     u32::try_from(index).map_err(|_| CoreError::TooDeep)
 }
 
+/// The [`print_of`] of the first two arguments of an unknown. An unknown
+/// with more has none: nothing tells it apart without a comparison.
+type Prints = [Option<u64>; 2];
+
+/// How many forms one [`print_of`] reads at most, so that a print costs at
+/// most a few steps whatever the value is.
+const PRINT_FORMS: u32 = 16;
+
+/// The [`print_of`] of each of `args`, when they are at most two.
+///
+/// # Cost
+///
+/// Two [`print_of`] at most.
+fn prints_of(cx: &Cx, args: &[Value]) -> Prints {
+    match args {
+        [one] => [print_of(cx, one), None],
+        [one, other] => [print_of(cx, one), print_of(cx, other)],
+        _ => [None; 2],
+    }
+}
+
+/// Whether two lists of prints tell their arguments apart: in one place
+/// both are given and differ.
+fn prints_apart(ours: &Prints, theirs: &Prints) -> bool {
+    ours.iter()
+        .zip(theirs)
+        .any(|(one, other)| matches!((one, other), (Some(one), Some(other)) if one != other))
+}
+
+/// The two prints of a product in the other order.
+fn swapped(prints: &Prints) -> Prints {
+    [prints[1], prints[0]]
+}
+
+/// A hash of what any value that converts with `value` unfolds to as well,
+/// with every definition unfolded: a number, a constructor, a type or an
+/// array type with the prints of its arguments, or a local or a global that
+/// no longer unfolds, with the
+/// fields projected from it and the prints of the arguments it is applied
+/// to, and the place of each `match` stuck on it. Conversion compares two
+/// such forms by their heads, the length of their spines, the kind of each
+/// elimination, the fields and each argument in place, and with no eta for
+/// what is not a function (`crate::conv`): two values whose prints are given
+/// and differ do not convert. A constructor of `Nat`, which converts with a
+/// number, and any other form, as a metavariable or a stuck `match`, has no
+/// print, and nor has a value that fails to unfold or reads more than
+/// [`PRINT_FORMS`] forms: it is compared.
+///
+/// # Cost
+///
+/// One [`force_at`] of each form read, at most [`PRINT_FORMS`] of them.
+fn print_of(cx: &Cx, value: &Value) -> Option<u64> {
+    let mut left = PRINT_FORMS;
+    let mut hasher = crate::ids::IdHasher::default();
+    print_into(cx, value, &mut left, &mut hasher)?;
+    Some(std::hash::Hasher::finish(&hasher))
+}
+
+/// [`print_of`], into `hasher`, with `left` forms still to read.
+///
+/// # Cost
+///
+/// One [`force_at`] of `value` and of each argument it prints, while `left`
+/// lasts.
+fn print_into(
+    cx: &Cx,
+    value: &Value,
+    left: &mut u32,
+    hasher: &mut crate::ids::IdHasher,
+) -> Option<()> {
+    use std::hash::Hasher;
+    *left = left.checked_sub(1)?;
+    let forced = force_at(cx, value.clone(), 0).ok()?;
+    let (head, spine) = match &forced {
+        Value::Nat(number) => {
+            hasher.write_u64(0);
+            for digit in number.iter_u64_digits() {
+                hasher.write_u64(digit);
+            }
+            return Some(());
+        }
+        // A constructor of `Nat` converts with a number, and has no print.
+        Value::Ctor(id, args) => {
+            let builtins = cx.signature().builtins();
+            if [Known::PreludeNatCtorZero, Known::PreludeNatCtorSucc]
+                .into_iter()
+                .any(|known| builtins.ctor(known) == Some(*id))
+            {
+                return None;
+            }
+            hasher.write_u64(5);
+            hasher.write_u64(id.index() as u64);
+            hasher.write_usize(args.len());
+            for arg in args.iter() {
+                print_into(cx, arg, left, hasher)?;
+            }
+            return Some(());
+        }
+        Value::TypeCon(id, args) => {
+            hasher.write_u64(7);
+            hasher.write_u64(id.index() as u64);
+            hasher.write_usize(args.len());
+            for arg in args.iter() {
+                print_into(cx, arg, left, hasher)?;
+            }
+            return Some(());
+        }
+        Value::Array(parts) => {
+            hasher.write_u64(8);
+            print_into(cx, &parts.0, left, hasher)?;
+            print_into(cx, &parts.1, left, hasher)?;
+            return Some(());
+        }
+        Value::Rigid(Head::Var(level), spine) => ((1, u64::from(level.0)), spine),
+        Value::Rigid(Head::Global(id), spine) => ((2, id.index() as u64), spine),
+        _ => return None,
+    };
+    hasher.write_u64(head.0);
+    hasher.write_u64(head.1);
+    hasher.write_usize(spine.len());
+    for elim in spine.iter() {
+        match elim {
+            Elim::Proj(field, _) => {
+                hasher.write_u64(3);
+                hasher.write_u32(*field);
+            }
+            Elim::App(args) => {
+                hasher.write_u64(4);
+                hasher.write_usize(args.len());
+                for arg in args.iter() {
+                    print_into(cx, arg, left, hasher)?;
+                }
+            }
+            // Two `match`es in one place may convert whatever they are, so
+            // only the place is printed: a `match` against any other
+            // elimination does not convert.
+            Elim::Match(..) => hasher.write_u64(6),
+            Elim::Scope(_) => return None,
+        }
+    }
+    Some(())
+}
+
 /// The identities of a list of arguments, each the identity of its value or,
 /// for a variable, a global or a constructor alone, what it is: `None`
 /// where one argument has neither, and is compared by conversion.
@@ -3007,5 +3166,47 @@ mod tests {
         assert!(translated.problem.facts.is_empty());
         assert!(translated.problem.differ.is_empty());
         assert!(translated.facts.is_empty());
+    }
+
+    /// A context over the fixture of the prelude, with `Nat` known by name.
+    fn prelude_cx() -> (Cx, crate::testing::Prelude) {
+        let prelude = crate::testing::Prelude::new(true);
+        let cx = Cx::new(
+            prelude.b.store.clone(),
+            prelude.b.signature.clone(),
+            crate::meta::MetaStore::new(),
+        );
+        (cx, prelude)
+    }
+
+    fn local(level: u32) -> Value {
+        Value::Rigid(Head::Var(Lvl(level)), crate::value::Spine::default())
+    }
+
+    #[test]
+    fn two_locals_are_told_apart_and_one_local_is_not_told_from_itself() {
+        let (cx, _) = prelude_cx();
+        let (one, other) = (print_of(&cx, &local(0)), print_of(&cx, &local(1)));
+        assert!(one.is_some() && other.is_some());
+        assert!(prints_apart(&[one, None], &[other, None]));
+        assert!(!prints_apart(
+            &[one, None],
+            &[print_of(&cx, &local(0)), None]
+        ));
+    }
+
+    #[test]
+    fn a_number_is_never_told_apart_from_the_constructors_of_nat_it_converts_with() {
+        let (mut cx, prelude) = prelude_cx();
+        let one = Value::Nat(BigUint::from(1u32));
+        let zero = Value::Nat(BigUint::ZERO);
+        let written = Value::Ctor(prelude.succ, crate::value::Args::from(vec![zero]));
+        let mut levels = LevelGraph::new();
+        assert_eq!(
+            converts_unsolved(&mut cx, &mut levels, Lvl(0), &one, &written),
+            Ok(true)
+        );
+        let prints = (print_of(&cx, &one), print_of(&cx, &written));
+        assert!(!prints_apart(&[prints.0, None], &[prints.1, None]));
     }
 }
