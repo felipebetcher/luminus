@@ -2438,9 +2438,16 @@ pub(crate) fn bring(
     if lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)? {
         return Ok(ctx.push_bound(sym, name, ty, None));
     }
+    // A path from a local held at `0` is no value of the program: it holds
+    // no token to move, and its tokens stay where they are (`lang.md` 4.6).
+    let erased = crate::tokens::path_of(ctx, term)
+        .and_then(|(root, _)| ctx.local_at(root))
+        .is_some_and(|local| local.mark == Some(lus_core::ids::Mark::Erased));
     let level = ctx.push_defined(sym, name, ty, made);
     // The core binds it too, so a value that is a path moves into it.
-    ctx.mark_moved_in();
+    if !erased {
+        ctx.mark_moved_in();
+    }
     Ok(level)
 }
 
