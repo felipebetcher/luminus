@@ -30,6 +30,7 @@ use crate::holes::Asked;
 use crate::hypotheses::{Anonymous, Spoken};
 use crate::memory::{Rest, applied, arguments_of, with_tuple};
 use crate::tokens::{at_path, path_text, settle_statement, unspent_of, used_by, used_by_kept};
+use lus_core::thin::ThinRc;
 
 /// Which declared function states a fact.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1233,7 +1234,7 @@ pub fn state_pair(
         }
         let part_ty = builtins
             .type_con(Known::MemoryPart)
-            .map(|part| Value::TypeCon(part, std::rc::Rc::from(Vec::new())));
+            .map(|part| Value::TypeCon(part, ThinRc::from(Vec::new())));
         for (name, goal) in goals {
             // The two parts are written before the proof of their sum,
             // which no unknown stands in.

@@ -28,6 +28,7 @@ use crate::signature::{Builtins, Computed, Signature};
 use crate::store::TermStore;
 use crate::term::{FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
+use crate::thin::ThinRc;
 use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
 use crate::value::{UnfoldHead, Value, Work};
 
@@ -3633,10 +3634,10 @@ fn at(values: &[Value], place: usize) -> Result<Value, CoreError> {
 /// evaluated with no argument and then applied to all of them.
 fn joined(first: &Args, second: &Args) -> Args {
     if first.is_empty() {
-        return Rc::clone(second);
+        return ThinRc::clone(second);
     }
     if second.is_empty() {
-        return Rc::clone(first);
+        return ThinRc::clone(first);
     }
     first.iter().chain(second.iter()).cloned().collect()
 }

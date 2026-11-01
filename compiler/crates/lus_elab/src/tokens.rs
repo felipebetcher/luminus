@@ -48,6 +48,7 @@ use crate::hypotheses::line_of;
 
 pub(crate) mod scope;
 
+use lus_core::thin::ThinRc;
 use scope::Wanted;
 pub(crate) use scope::{
     Defs, FactKept, FieldsKept, Kept, Tries, holds_a_fact, is_goal_form, keep_fact, keep_fields,
@@ -3138,7 +3139,7 @@ fn stopped_trace(ctx: &mut Ctx, request: &Request, stopped: (Lvl, TypeConId)) ->
     let Some(list) = ctx.cx().signature().builtins().type_con(Known::PreludeList) else {
         return Ok(());
     };
-    let ty = Value::TypeCon(list, Rc::from(vec![item]));
+    let ty = Value::TypeCon(list, ThinRc::from(vec![item]));
     let ix = stopped.0.to_index(ctx.depth()).ok_or(CoreError::BadId)?;
     let scrutinee = ctx.add(Term::Var(ix), request.origin);
     let under = Lvl(ctx.depth().0.saturating_add(1));

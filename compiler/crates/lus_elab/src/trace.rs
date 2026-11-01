@@ -27,6 +27,7 @@ use lus_syntax::ast::{Expr, ExprId};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
+use lus_core::thin::ThinRc;
 
 thread_local! {
     /// Whether the step gives no proof of what it finds, on this thread.
@@ -393,7 +394,7 @@ fn layers_out(
         let whole = match &layer {
             Layer::Cons { head, tail } => Value::Ctor(
                 cons,
-                std::rc::Rc::from(vec![item.clone(), head.clone(), tail.clone()]),
+                ThinRc::from(vec![item.clone(), head.clone(), tail.clone()]),
             ),
             Layer::Append { whole, .. } => whole.clone(),
         };
@@ -408,7 +409,7 @@ fn layers_out(
                 )?;
                 let front = Value::Ctor(
                     cons,
-                    std::rc::Rc::from(vec![item.clone(), head.clone(), (*did).clone()]),
+                    ThinRc::from(vec![item.clone(), head.clone(), (*did).clone()]),
                 );
                 if let Some(inner) = *proof {
                     // cons_same(head, tail, append(did, done), inner), then
@@ -418,12 +419,9 @@ fn layers_out(
                     let args = [item.clone(), head.clone(), (*did).clone(), done.clone()];
                     let unfolds = lemma(ctx, at, Known::PreludeAppendConsFront, &args, &[])?;
                     let list = list_of(ctx, item)?;
-                    let whole = Value::Ctor(
-                        cons,
-                        std::rc::Rc::from(vec![item.clone(), head.clone(), tail]),
-                    );
-                    let inside =
-                        Value::Ctor(cons, std::rc::Rc::from(vec![item.clone(), head, behind]));
+                    let whole =
+                        Value::Ctor(cons, ThinRc::from(vec![item.clone(), head.clone(), tail]));
+                    let inside = Value::Ctor(cons, ThinRc::from(vec![item.clone(), head, behind]));
                     let after = applied(
                         ctx,
                         at,
@@ -551,10 +549,7 @@ fn bind_layer(
         append,
         &[item.clone(), did.clone(), done.clone()],
     )?;
-    let said = Value::TypeCon(
-        eq,
-        std::rc::Rc::from(vec![list.clone(), whole.clone(), behind]),
-    );
+    let said = Value::TypeCon(eq, ThinRc::from(vec![list.clone(), whole.clone(), behind]));
     let said = named_term(ctx, here.depth, &said, QuoteMode::Folded)?;
     chain.push((ctx.made_name("proof"), said, made));
     here.depth = Lvl(here.depth.0 + 1);
@@ -699,7 +694,7 @@ fn cases(
     let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
     let goal = Value::TypeCon(
         eq,
-        std::rc::Rc::from(vec![list_ty.clone(), held.clone(), behind]),
+        ThinRc::from(vec![list_ty.clone(), held.clone(), behind]),
     );
     let proof_motive = named_term(ctx, Lvl(at.depth.0 + 1), &goal, QuoteMode::Folded)?;
     let mut made = Vec::with_capacity(proofs.len());
@@ -737,7 +732,7 @@ fn refl_of(ctx: &mut Ctx, at: &At, item: &Value, value: &Value) -> Elab<TermId> 
         .ctor(Known::PreludeEqCtorRefl)
         .ok_or(CoreError::BadId)?;
     let list = list_of(ctx, item)?;
-    let made = Value::Ctor(refl, std::rc::Rc::from(vec![list, value.clone()]));
+    let made = Value::Ctor(refl, ThinRc::from(vec![list, value.clone()]));
     Ok(named_term(ctx, at.depth, &made, QuoteMode::Folded)?)
 }
 
@@ -764,7 +759,7 @@ fn refl(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
-    let value = Value::Ctor(refl, std::rc::Rc::from(vec![list_ty.clone(), behind]));
+    let value = Value::Ctor(refl, ThinRc::from(vec![list_ty.clone(), behind]));
     Ok(named_term(ctx, at.depth, &value, QuoteMode::Folded)?)
 }
 
@@ -986,7 +981,7 @@ fn nil(ctx: &Ctx, item: &Value) -> Elab<Value> {
         .builtins()
         .ctor(Known::PreludeListCtorNil)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::Ctor(nil, std::rc::Rc::from(vec![item.clone()])))
+    Ok(Value::Ctor(nil, ThinRc::from(vec![item.clone()])))
 }
 
 /// Whether a list is `.Nil`.
@@ -1007,7 +1002,7 @@ fn list_of(ctx: &Ctx, item: &Value) -> Elab<Value> {
         .builtins()
         .type_con(Known::PreludeList)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::TypeCon(list, std::rc::Rc::from(vec![item.clone()])))
+    Ok(Value::TypeCon(list, ThinRc::from(vec![item.clone()])))
 }
 
 /// A global applied to values, as a value at that depth. The values are
