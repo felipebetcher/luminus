@@ -20,7 +20,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::float::{FloatOp, Precision};
 use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
-use crate::ids::{Ix, TelescopeId, TermId};
+use crate::ids::{IdHash, Ix, TelescopeId, TermId};
 use crate::integer::{IntegerType, Named, Operation, Width, literal_of};
 use crate::library::Known;
 use crate::meta::MetaStore;
@@ -94,7 +94,7 @@ pub struct Names {
     nodes: Vec<NameNode>,
     at: Option<u32>,
     by_level: Vec<Option<u32>>,
-    by_identity: std::collections::HashMap<crate::value::Identity, Lvl>,
+    by_identity: HashMap<crate::value::Identity, Lvl, IdHash>,
 }
 
 /// A name given to the variable at `level`, or taken back where `value` is

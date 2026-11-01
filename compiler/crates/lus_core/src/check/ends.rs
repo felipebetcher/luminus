@@ -30,7 +30,7 @@ use std::collections::{BTreeSet, HashSet};
 use crate::children::{children, running_parts};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
-use crate::ids::{CtorId, GlobalId, Lvl, Origin, TelescopeId, TermId, TypeConId};
+use crate::ids::{CtorId, GlobalId, IdHash, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::{PiClass, Term, Unfold, Written};
@@ -249,7 +249,7 @@ fn walk(
         signature,
         info,
         fields,
-        seen: &mut HashSet::new(),
+        seen: &mut HashSet::default(),
     }
     .walk(term, rec, held)
 }
@@ -264,7 +264,7 @@ struct Walk<'a> {
     signature: &'a Signature,
     info: &'a CheckInfo,
     fields: Fields,
-    seen: &'a mut HashSet<(TermId, bool)>,
+    seen: &'a mut HashSet<(TermId, bool), IdHash>,
 }
 
 impl Walk<'_> {

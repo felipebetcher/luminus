@@ -55,7 +55,8 @@ use crate::eval::{
 };
 use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{
-    CtorId, DecidedId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId, TermId,
+    CtorId, DecidedId, FixId, IdHash, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId,
+    TermId,
 };
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -222,7 +223,7 @@ impl FlexHandler for NoSolving {
 #[derive(Default)]
 pub struct Apart {
     under: Option<ApartUnder>,
-    pairs: HashSet<(TermId, TermId, Lvl)>,
+    pairs: HashSet<(TermId, TermId, Lvl), IdHash>,
 }
 
 /// What a pair kept in [`Apart`] was compared under.
@@ -406,7 +407,7 @@ pub fn convert_at(
         under: Vec::new(),
         pending: Vec::new(),
         asked: 0,
-        apart: HashMap::new(),
+        apart: HashMap::default(),
     };
     let answer = run.values(At::of(at, rec), left, right)?;
     if answer.is_equal() {
@@ -496,7 +497,7 @@ struct Conversion<'a> {
     asked: u64,
     /// The pairs of shared calls this run found different, each with what it
     /// found (`Seen`).
-    apart: HashMap<Pair, Seen>,
+    apart: HashMap<Pair, Seen, IdHash>,
 }
 
 /// Two shared values compared at one depth, in one mode.
