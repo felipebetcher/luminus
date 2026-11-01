@@ -58,7 +58,7 @@ fn names(session: &Session) -> Vec<&str> {
 }
 
 /// The code of each error, in the order the run reports them.
-fn codes(session: &Session) -> Vec<String> {
+pub(crate) fn codes(session: &Session) -> Vec<String> {
     session
         .diagnostics()
         .iter()
@@ -75,7 +75,7 @@ fn only(session: &Session) -> &Diagnostic {
 }
 
 /// One data field of an error as plain text, and its entries when it is a list.
-fn field(diag: &Diagnostic, key: &str) -> Vec<String> {
+pub(crate) fn field(diag: &Diagnostic, key: &str) -> Vec<String> {
     let Some((_, value)) = diag.data.iter().find(|(name, _)| *name == key) else {
         return Vec::new();
     };

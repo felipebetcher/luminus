@@ -5,13 +5,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::diagnostic::Diagnostic;
 
 use crate::files::{DiskFiles, MemoryFiles};
 use crate::graph::load;
 use crate::items::{ItemKind, ItemRef, collect};
 use crate::lookup::{Head, MemberError};
 use crate::session::{ModuleId, ModuleState, Session};
+use crate::tests::{codes, field};
 
 /// The two modules every file has without saying so, empty, in the root
 /// `std`. A test that needs a name in one of them writes its own file over
@@ -47,15 +48,6 @@ fn with(files: &[(&str, &str)], main: &str) -> Session {
     run(&all, &["src/main.lus"])
 }
 
-/// The code of each error, in the order the run reports them.
-fn codes(session: &Session) -> Vec<String> {
-    session
-        .diagnostics()
-        .iter()
-        .map(|diag| diag.code.to_string())
-        .collect()
-}
-
 /// The one error of the run. A run with none, or with more, fails the test.
 fn only(session: &Session) -> &Diagnostic {
     match session.diagnostics() {
@@ -65,24 +57,6 @@ fn only(session: &Session) -> &Diagnostic {
             other.len(),
             codes(session)
         ),
-    }
-}
-
-/// One data field of an error as plain text, and its entries when it is a list.
-fn field(diag: &Diagnostic, key: &str) -> Vec<String> {
-    let Some((_, value)) = diag.data.iter().find(|(name, _)| *name == key) else {
-        return Vec::new();
-    };
-    match value {
-        Data::Str(text) => vec![text.clone()],
-        Data::List(items) => items
-            .iter()
-            .map(|item| match item {
-                Data::Str(text) => text.clone(),
-                other => format!("{other:?}"),
-            })
-            .collect(),
-        other => vec![format!("{other:?}")],
     }
 }
 
