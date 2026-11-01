@@ -970,14 +970,20 @@ pub fn content_length(
         {
             break 'read Some(Value::Nat(BigUint::ZERO));
         }
-        let args_of = |global: Option<GlobalId>| global.and_then(|id| call_args(&rest, id));
+        // The arguments of a call of the global, as the value stands, unfolded
+        // or not: a fact is read by its head before its definition is opened.
+        let args_of = |global: Option<GlobalId>| {
+            rest.call()
+                .filter(|&(id, _)| Some(id) == global)
+                .map(|(_, args)| args)
+        };
         if let Some(args) = args_of(builtins.global(Known::PreludeReplicate))
-            && let [_, count, _] = args.as_ref()
+            && let [_, count, _] = args
         {
             break 'read Some(count.clone());
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeAppend))
-            && let [of, left, right] = args.as_ref()
+            && let [of, left, right] = args
         {
             let left = content_length(cx, levels, locals, left, of, next)?;
             let right = content_length(cx, levels, locals, right, of, next)?;
@@ -987,7 +993,7 @@ pub fn content_length(
             break 'read call(cx, builtins.global(Known::PreludeAdd), vec![left, right])?;
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeTake))
-            && let [of, count, items] = args.as_ref()
+            && let [of, count, items] = args
         {
             // The lesser of the two, as `lang.md` 2.10 writes it:
             // `sub(length(c), sub(length(c), n))`.
@@ -1006,7 +1012,7 @@ pub fn content_length(
             break 'read call(cx, builtins.global(Known::PreludeSub), vec![all, left])?;
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeDrop))
-            && let [of, count, items] = args.as_ref()
+            && let [of, count, items] = args
         {
             let all = content_length(cx, levels, locals, items, of, next)?;
             let Some(all) = all else {
@@ -1019,18 +1025,18 @@ pub fn content_length(
             )?;
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeUpdate))
-            && let [of, cells, _, _] = args.as_ref()
+            && let [of, cells, _, _] = args
         {
             let cell = cell_of(cx, of.clone())?;
             break 'read content_length(cx, levels, locals, cells, &cell, next)?;
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeSetNth))
-            && let [of, items, _, _] = args.as_ref()
+            && let [of, items, _, _] = args
         {
             break 'read content_length(cx, levels, locals, items, of, next)?;
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeContents))
-            && let [of, items] = args.as_ref()
+            && let [of, items] = args
         {
             break 'read content_length(cx, levels, locals, items, of, next)?;
         }
@@ -1198,22 +1204,6 @@ fn array_type(
     }
     is_nat(cx, levels, locals, len, rec)?;
     Ok(Value::Sort(levels.fresh(), SortClass::Any))
-}
-
-/// The arguments of a call of the global, as the value stands, unfolded or
-/// not: a fact is read by its head before its definition is opened.
-fn call_args(value: &Value, global: GlobalId) -> Option<Args> {
-    match value {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)
-            if *id == global =>
-        {
-            match spine.as_slice() {
-                [Elim::App(args)] => Some(args.clone()),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
 }
 
 /// True when two values are decided equal (`lang.md` 3.1): they convert, or
