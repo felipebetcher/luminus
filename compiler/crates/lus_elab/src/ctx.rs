@@ -4393,8 +4393,7 @@ impl<'s> Ctx<'s> {
     /// again only when something it was read from changed: a local, a
     /// record a rebind opened, a token used, a definition in force, a
     /// solution, a node of the store it read or wrote, or the binders and
-    /// the place of the site. The terms written to print a goal and taken
-    /// back are none of those.
+    /// the place of the site.
     fn read_scope(&mut self, site: &HoleSite) -> (Vec<(Lvl, Value)>, Rc<ScopeRead>, u64) {
         let stamp = ReadStamp {
             origin: site.origin,
@@ -4604,7 +4603,10 @@ impl<'s> Ctx<'s> {
 
     /// A goal as text that tells it apart from any other in the same scope:
     /// written with the names in force, and every argument shown. The terms
-    /// written for it are taken back.
+    /// written for it stay in the store. Taking them back would cut the
+    /// store, and every table kept of what it holds would be read again for
+    /// the next goal; what nothing reaches goes when the definition is
+    /// compacted.
     ///
     /// # Cost
     ///
@@ -4618,8 +4620,7 @@ impl<'s> Ctx<'s> {
     ///
     /// [`Ctx::ask_as`].
     fn goal_text(&mut self, goal: &Value) -> Elab<String> {
-        let mark = self.cx.store().mark();
-        let written = self.quote(goal).map(|term| {
+        self.quote(goal).map(|term| {
             let names = |name: Name| name.0.to_string();
             lus_core::print::print_term_with(
                 self.cx.store(),
@@ -4628,9 +4629,7 @@ impl<'s> Ctx<'s> {
                 term,
                 lus_core::print::PrintOptions::verbose(),
             )
-        });
-        self.cx.store_mut().rewind(mark);
-        written
+        })
     }
 
     /// Decides one hole of the program before the end of its definition,

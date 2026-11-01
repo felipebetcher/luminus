@@ -813,8 +813,8 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// `lus_elab::ctx::Ctx::go_back`, `lus_elab::ctx::Ctx::goal_text`,
-    /// `lus_elab::holes::same_value`, `lus_elab::holes::same_zonk`.
+    /// `lus_elab::ctx::Ctx::go_back`, `lus_elab::holes::same_value`,
+    /// `lus_elab::holes::same_zonk`.
     pub fn rewind(&mut self, mark: StoreMark) {
         let oldest = self.put_back(mark);
         let mut cut = mark;
@@ -944,9 +944,8 @@ impl TermStore {
     /// Whether everything the store held at `stamp` is as it was there: no
     /// rewrite since cut a list below its length then, or changed a node
     /// it held. A value read from the store before `stamp` was taken still
-    /// reads the same nodes, so a rewind to a mark taken after it, such as
-    /// one that takes back the terms written to print a goal, leaves it
-    /// standing.
+    /// reads the same nodes, so going back to a checkpoint taken after it
+    /// leaves it standing.
     ///
     /// # Cost
     ///

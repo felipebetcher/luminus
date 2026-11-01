@@ -29,8 +29,7 @@
 //! definitions of the branches is not kept. A value reads only nodes the
 //! store held when it was read, so it is kept while the store stands as
 //! it was then: no rewind cut back below it and no node it held was
-//! written over. A rewind to a mark taken after it, as the one that takes
-//! back the terms written to print a goal, leaves it standing. Past a
+//! written over. A rewind to a mark taken after it leaves it standing. Past a
 //! checkpoint the context goes back to, a value is kept when it was read
 //! before the checkpoint: the solutions and the globals it was read from
 //! are there again as they were.
