@@ -725,7 +725,7 @@ fn a_branch_reads_a_variable_at_the_type_the_refinement_gives_it() {
         entered.fields.first().map(|field| field.1),
         Some(Class::Zero)
     );
-    assert_eq!(entered.scrutinee, Some(on.n));
+    assert!(on.run.cx.def(on.n).is_some());
     // The scrutinee is `succ(k)` in this branch, so `v` is read at that type.
     let inside = on.run.at(on.v);
     assert_eq!(on.run.type_text_under_defs(inside), "Vect(T, succ(k))");
@@ -954,11 +954,11 @@ fn copy_of_vect(
     let term = w.p.b.with_hypotheses(term, 1, &hypotheses);
     let mut run = Run::of(w.p);
     run.bind("T", sort);
-    run.bind("v", v_ty);
+    let v = run.bind("v", v_ty);
     let (locals, defs) = (run.locals.len(), run.cx.def_count());
     match run.try_enter(term, at) {
         Ok(entered) => {
-            let refined = entered.scrutinee;
+            let refined = run.cx.def(v).map(|_| v);
             run.leave(entered);
             Ok(refined)
         }
@@ -1143,11 +1143,11 @@ fn copy_of_pair(
     let mut run = Run::of(w.p);
     run.bind("c", nat_ty);
     run.bind("d", nat_ty);
-    run.bind("x", x_ty);
+    let x = run.bind("x", x_ty);
     let (locals, defs) = (run.locals.len(), run.cx.def_count());
     match run.try_enter(term, 0) {
         Ok(entered) => {
-            let refined = entered.scrutinee;
+            let refined = run.cx.def(x).map(|_| x);
             run.leave(entered);
             Ok(refined)
         }
@@ -1291,7 +1291,8 @@ fn a_branch_of_a_program_with_no_eq_owes_no_hypothesis() {
     let (mut run, term) = stuck_on_vect(false);
     let entered = run.enter(term, 0, &[]);
     assert!(entered.hypotheses.is_empty());
-    assert_eq!(entered.scrutinee, None);
+    // `v`, the scrutinee, is the fourth binder: `[T, a, b, v]`.
+    assert!(run.cx.def(Lvl(3)).is_none());
     run.leave(entered);
 }
 
@@ -1356,11 +1357,11 @@ fn a_branch_that_index_unification_cannot_settle_opens_with_its_hypothesis() {
     run.bind("T", sort);
     run.bind("a", nat_ty);
     run.bind("b", nat_ty);
-    run.bind("v", v_ty);
+    let v = run.bind("v", v_ty);
     let entered = run.enter(term, 0, &["h"]);
     assert!(entered.fields.is_empty());
     assert_eq!(entered.hypotheses.len(), 1);
-    assert_eq!(entered.scrutinee, None);
+    assert!(run.cx.def(v).is_none());
     let Some(&h) = entered.hypotheses.first() else {
         panic!("the branch lost its hypothesis");
     };
@@ -1401,9 +1402,9 @@ fn two_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(),
     run.bind("a", nat_ty);
     run.bind("b", nat_ty);
     run.bind("c", nat_ty);
-    run.bind("x", x_ty);
+    let x = run.bind("x", x_ty);
     let entered = run.try_enter(term, 0)?;
-    assert_eq!(entered.scrutinee, None);
+    assert!(run.cx.def(x).is_none());
     run.leave(entered);
     Ok(())
 }
@@ -1660,7 +1661,7 @@ fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
             .collect::<Vec<Class>>(),
         vec![Class::Zero, Class::One]
     );
-    assert_eq!(entered.scrutinee, Some(v));
+    assert!(run.cx.def(v).is_some());
     let Some(&(data, _)) = entered.fields.get(1) else {
         panic!("the branch bound no second field");
     };
@@ -2643,7 +2644,7 @@ fn the_scope_keeps_the_type_of_each_field_of_a_branch() {
         })
         .collect();
     assert_eq!(texts, vec!["Nat", "T", "Vect(T, k)"]);
-    assert_eq!(entered.scrutinee.map(|level| level.0), Some(n.0 + 1));
+    assert!(run.cx.def(Lvl(n.0 + 1)).is_some());
     assert!(run.locals.definition(n).is_none());
     run.leave(entered);
 }
