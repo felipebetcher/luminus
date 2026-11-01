@@ -95,10 +95,21 @@ impl Decisions {
 /// state `at`; going to another state takes back the nodes from `at` to
 /// the state both come from and gives the nodes from there to the other.
 /// The values are kept, so an identity is never that of another value
-/// while it is here.
+/// while it is here. The tables of the state last left for the state with
+/// no name, or for one parked so, are kept aside, and going back to it puts
+/// them back whole: a decision puts every name aside and back.
 #[derive(Clone, Default)]
 pub struct Names {
     nodes: Vec<NameNode>,
+    at: Option<u32>,
+    by_level: Vec<Option<u32>>,
+    by_identity: IdMap<crate::value::Identity, Lvl>,
+    parked: Option<Box<Parked>>,
+}
+
+/// The two tables of one state of [`Names`], kept aside.
+#[derive(Clone)]
+struct Parked {
     at: Option<u32>,
     by_level: Vec<Option<u32>>,
     by_identity: IdMap<crate::value::Identity, Lvl>,
@@ -209,22 +220,59 @@ impl Names {
     }
 
     /// Goes to `state`: takes back each node from `at` to the state both
-    /// come from, then gives each node from there to `state`.
+    /// come from, then gives each node from there to `state`. The state with
+    /// no name has empty tables, so going there parks the tables of `at`
+    /// instead; going to the state parked puts its tables back, and parks
+    /// those of `at`.
     ///
     /// # Cost
     ///
-    /// One [`Names::put`] for each node between the two states and the one
+    /// Constant to the state with no name and to the one parked. Otherwise
+    /// one [`Names::put`] for each node between the two states and the one
     /// both come from.
     ///
     /// # Invariants
     ///
     /// The two tables are those of `state` after it, as giving its nodes in
-    /// order from the empty state would make them.
+    /// order from the empty state would make them, and the parked ones are
+    /// those of the state they were parked from. A node is never changed, so
+    /// the tables of a state stay its tables.
     ///
     /// # Called by
     ///
     /// [`Cx::swap_defs`].
     fn go_to(&mut self, state: Option<u32>) {
+        if state == self.at {
+            return;
+        }
+        if state.is_none()
+            || self
+                .parked
+                .as_ref()
+                .is_some_and(|parked| parked.at == state)
+        {
+            let here = Box::new(Parked {
+                at: self.at,
+                by_level: std::mem::take(&mut self.by_level),
+                by_identity: std::mem::take(&mut self.by_identity),
+            });
+            match self
+                .parked
+                .replace(here)
+                .filter(|parked| parked.at == state)
+            {
+                Some(parked) => {
+                    self.by_level = parked.by_level;
+                    self.by_identity = parked.by_identity;
+                }
+                None => {
+                    self.by_level.clear();
+                    self.by_identity.clear();
+                }
+            }
+            self.at = state;
+            return;
+        }
         let mut from = self.at;
         let mut to = state;
         let mut given = Vec::new();
