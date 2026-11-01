@@ -973,8 +973,8 @@ pub fn closed_type(cx: &mut Cx, meta: MetaId) -> Result<Value, CoreError> {
 ///
 /// # Called by
 ///
-/// [`closed_type`], `lus_elab::ctx::Ctx::closed_over`.
-pub fn closed_over(
+/// [`closed_type`].
+fn closed_over(
     cx: &mut Cx,
     depth: Lvl,
     binders: Vec<(Lvl, Name, Value, Mark)>,
