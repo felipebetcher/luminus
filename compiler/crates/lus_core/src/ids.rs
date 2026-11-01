@@ -94,8 +94,17 @@ impl Hasher for IdHasher {
         self.0
     }
 
+    /// A key the standard library hashes as bytes, such as a slice or an
+    /// array of numbers, is read eight bytes to a word, as rustc's
+    /// `FxHasher` reads it.
     fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
+        let mut words = bytes.chunks_exact(8);
+        for word in &mut words {
+            let mut eight = [0u8; 8];
+            eight.copy_from_slice(word);
+            self.add(u64::from_le_bytes(eight));
+        }
+        for &byte in words.remainder() {
             self.add(u64::from(byte));
         }
     }
@@ -115,6 +124,17 @@ impl Hasher for IdHasher {
 
 /// What makes an [`IdHasher`] for a `HashMap` or a `HashSet`.
 pub type IdHash = BuildHasherDefault<IdHasher>;
+
+/// A hash map keyed by what the compiler makes, hashed by [`IdHasher`].
+/// The lints refuse the standard map, whose default hasher costs several
+/// times as much on such keys; a table keyed by text or numbers of the
+/// source allows it where it is declared.
+#[allow(clippy::disallowed_types)]
+pub type IdMap<K, V> = std::collections::HashMap<K, V, IdHash>;
+
+/// A hash set over keys the compiler makes, as [`IdMap`] is a map.
+#[allow(clippy::disallowed_types)]
+pub type IdSet<T> = std::collections::HashSet<T, IdHash>;
 
 /// A name, given by the caller. The core never reads one: it carries it for
 /// printing, and the printer takes a function from `Name` to text.

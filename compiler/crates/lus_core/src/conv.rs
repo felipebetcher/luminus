@@ -44,7 +44,6 @@
 //! attempt, and the work is at most twice the work of comparing the unfolded
 //! forms. This is the scheme of smalltt.
 
-use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::children::branch_fields;
@@ -55,8 +54,8 @@ use crate::eval::{
 };
 use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{
-    CtorId, DecidedId, FixId, IdHash, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId,
-    TermId,
+    CtorId, DecidedId, FixId, IdMap, IdSet, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin,
+    TelescopeId, TermId,
 };
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -223,7 +222,7 @@ impl FlexHandler for NoSolving {
 #[derive(Default)]
 pub struct Apart {
     under: Option<ApartUnder>,
-    pairs: HashSet<(TermId, TermId, Lvl)>,
+    pairs: IdSet<(TermId, TermId, Lvl)>,
 }
 
 /// What a pair kept in [`Apart`] was compared under.
@@ -407,10 +406,10 @@ pub fn convert_at(
         under: Vec::new(),
         pending: Vec::new(),
         reading_bound: false,
-        same: HashMap::default(),
+        same: IdMap::default(),
         found: Vec::new(),
         asked: 0,
-        apart: HashMap::new(),
+        apart: IdMap::default(),
     };
     let answer = run.values(At::of(at, rec), left, right)?;
     if answer.is_equal() {
@@ -503,7 +502,7 @@ struct Conversion<'a> {
     /// in this run by unfolding, at the depth they were compared at, each
     /// with the two values, which keeps their addresses from being reused
     /// while the pair is kept.
-    same: HashMap<SameKey, (Value, Value), IdHash>,
+    same: IdMap<SameKey, (Value, Value)>,
     /// The keys of `same` in the order they were found. A pair is taken back
     /// with the level equalities its answer rests on, so a pair kept is
     /// always one whose equalities are in `pending`.
@@ -512,7 +511,7 @@ struct Conversion<'a> {
     asked: u64,
     /// The pairs of shared calls this run found different, each with what it
     /// found (`Seen`).
-    apart: HashMap<Pair, Seen>,
+    apart: IdMap<Pair, Seen>,
 }
 
 /// Two glued calls by their identity, and the depth they stand at.
@@ -615,10 +614,10 @@ impl Conversion<'_> {
             under: Vec::new(),
             pending: Vec::new(),
             reading_bound: true,
-            same: HashMap::default(),
+            same: IdMap::default(),
             found: Vec::new(),
             asked: 0,
-            apart: HashMap::new(),
+            apart: IdMap::default(),
         };
         Ok(run.values(at, start, bound)?.is_equal())
     }

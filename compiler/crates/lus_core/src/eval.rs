@@ -12,7 +12,6 @@
 //! that evaluation reads and quoting alone writes.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::count;
@@ -20,7 +19,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::float::{FloatOp, Precision};
 use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
-use crate::ids::{Ix, TelescopeId, TermId};
+use crate::ids::{IdMap, Ix, TelescopeId, TermId};
 use crate::integer::{IntegerType, Named, Operation, Width, literal_of};
 use crate::library::Known;
 use crate::meta::MetaStore;
@@ -101,7 +100,7 @@ pub struct Names {
     nodes: Vec<NameNode>,
     at: Option<u32>,
     by_level: Vec<Option<u32>>,
-    by_identity: std::collections::HashMap<crate::value::Identity, Lvl>,
+    by_identity: IdMap<crate::value::Identity, Lvl>,
 }
 
 /// A name given to the variable at `level`, or taken back where `value` is
@@ -325,7 +324,7 @@ struct Globals {
 #[derive(Default)]
 struct Layouts {
     stands: Stands,
-    values: HashMap<Vec<crate::layout::Piece>, Kept>,
+    values: IdMap<Vec<crate::layout::Piece>, Kept>,
 }
 
 /// One layout kept.

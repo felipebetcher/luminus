@@ -23,12 +23,13 @@
 //! the erased one is written `0`, which the source never writes: a reader of
 //! a dump wants to tell "inferred erased" from "nothing was inferred".
 
-use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
 use crate::error::MAX_DEPTH;
-use crate::ids::{Class, CtorId, FixId, GlobalId, IdHash, Ix, LetId, Mark, MatchId, MetaId, Name};
+use crate::ids::{
+    Class, CtorId, FixId, GlobalId, IdMap, IdSet, Ix, LetId, Mark, MatchId, MetaId, Name,
+};
 use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::library::Known;
 use crate::signature::Signature;
@@ -356,8 +357,8 @@ impl PrintScope {
         // taken, and a long scope of entries with one name is read once.
         // The set is only asked whether it holds a text, so a hash serves,
         // and it shares each text with its entry.
-        let mut taken: HashSet<Rc<str>, IdHash> = HashSet::default();
-        let mut marks: HashMap<String, u32, IdHash> = HashMap::default();
+        let mut taken: IdSet<Rc<str>> = IdSet::default();
+        let mut marks: IdMap<String, u32> = IdMap::default();
         for name in scope.iter().rev() {
             let base = names(*name);
             let text: Rc<str> = match taken.contains(base.as_str()) {
@@ -1831,11 +1832,7 @@ impl<'a> Printer<'a> {
 ///
 /// A mark can never be a name of the source: an identifier is `_`, a letter or
 /// a digit (`lus_syntax::lexer`), so no name holds a `'`.
-fn marked(
-    base: &str,
-    taken: &HashSet<Rc<str>, IdHash>,
-    marks: &mut HashMap<String, u32, IdHash>,
-) -> String {
+fn marked(base: &str, taken: &IdSet<Rc<str>>, marks: &mut IdMap<String, u32>) -> String {
     // Every mark below this one is taken already.
     let mut tick: u32 = marks.get(base).copied().unwrap_or(1);
     loop {

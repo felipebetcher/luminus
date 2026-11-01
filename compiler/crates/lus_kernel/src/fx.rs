@@ -4,14 +4,15 @@
 //! is the one rustc and Firefox use for theirs: one rotate, one xor and one
 //! multiply per word.
 
-use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// A set keyed by the kernel's own small integers.
-pub type FxSet<T> = HashSet<T, BuildHasherDefault<FxHasher>>;
+#[allow(clippy::disallowed_types)]
+pub type FxSet<T> = std::collections::HashSet<T, BuildHasherDefault<FxHasher>>;
 
 /// A map keyed by the kernel's own small integers.
-pub type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
+#[allow(clippy::disallowed_types)]
+pub type FxMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 /// The multiplier of rustc's `FxHasher`: odd, with its bits spread evenly,
 /// so consecutive keys land far apart in the high bits the table reads.

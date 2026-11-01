@@ -7,11 +7,9 @@
 //! what it checks; these types it builds, so their constraints are read here,
 //! off the terms, the way the kernel reads them when it types each binding.
 
-use std::collections::HashSet;
-
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::Cx;
-use crate::ids::{GlobalId, IdHash, LevelId, Origin, TermId};
+use crate::ids::{GlobalId, IdSet, LevelId, Origin, TermId};
 use crate::level::LevelGraph;
 use crate::term::{Binder, Form, Term};
 
@@ -38,7 +36,7 @@ pub fn check_group(cx: &Cx, levels: &mut LevelGraph, group: &[GlobalId]) -> Resu
         let mut walk = Walk {
             cx,
             levels,
-            seen: HashSet::default(),
+            seen: IdSet::default(),
         };
         walk.body(body)?;
     }
@@ -48,7 +46,7 @@ pub fn check_group(cx: &Cx, levels: &mut LevelGraph, group: &[GlobalId]) -> Resu
 struct Walk<'a> {
     cx: &'a Cx,
     levels: &'a mut LevelGraph,
-    seen: HashSet<TermId, IdHash>,
+    seen: IdSet<TermId>,
 }
 
 impl Walk<'_> {

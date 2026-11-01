@@ -43,7 +43,7 @@
 //!   the dark shadow says whether a solution is left, the real shadow whether
 //!   the problem is refuted, and the splinters are what lies between the two.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::rc::Rc;
 
@@ -134,7 +134,10 @@ pub fn decide_within(problem: &Problem, goal: &[u32], budget: u64) -> Decision {
 /// the same component in the next, and it is not searched again.
 #[derive(Default)]
 pub struct Solved {
-    found: HashMap<Statements, Vec<(Unknown, Rational)>>,
+    /// The numbers of a statement are the program's, so the table keeps the
+    /// standard hasher.
+    #[allow(clippy::disallowed_types)]
+    found: std::collections::HashMap<Statements, Vec<(Unknown, Rational)>>,
 }
 
 impl Solved {
@@ -159,7 +162,10 @@ impl Solved {
 /// so a problem asked again is answered as it was and not searched again.
 #[derive(Default)]
 pub struct Decided {
-    found: HashMap<Asked, Decision>,
+    /// The numbers of a problem are the program's, so the table keeps the
+    /// standard hasher.
+    #[allow(clippy::disallowed_types)]
+    found: std::collections::HashMap<Asked, Decision>,
 }
 
 /// A problem with its goal and its budget, as the key of its decision.

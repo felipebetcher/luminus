@@ -1,0 +1,9 @@
+# The standard hash tables default to SipHash, which withstands keys chosen
+# to collide and costs several times the hash of an id. The compiler's own
+# keys are ids and addresses, so its tables are `lus_core::ids::IdMap` and
+# `IdSet`; a table keyed by text or numbers of the source allows this lint
+# where it is declared and says so.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "use lus_core::ids::IdMap, or allow it for keys taken from the source" },
+    { path = "std::collections::HashSet", reason = "use lus_core::ids::IdSet, or allow it for keys taken from the source" },
+]

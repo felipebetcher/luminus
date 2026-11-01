@@ -25,12 +25,12 @@
 //! position a record is read as if that field held nothing. The table still
 //! counts it: what mentions the record may run it where code runs.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use crate::children::{children, running_parts};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
-use crate::ids::{CtorId, GlobalId, Lvl, Origin, TelescopeId, TermId, TypeConId};
+use crate::ids::{CtorId, GlobalId, IdSet, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::{PiClass, Term, Unfold, Written};
@@ -274,7 +274,7 @@ fn walk(
         rec,
         fields,
         held,
-        &mut HashSet::new(),
+        &mut IdSet::default(),
     )
 }
 
@@ -291,7 +291,7 @@ fn walk_in(
     rec: u32,
     fields: Fields,
     held: bool,
-    seen: &mut HashSet<(TermId, bool)>,
+    seen: &mut IdSet<(TermId, bool)>,
 ) -> Result<Option<Origin>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);

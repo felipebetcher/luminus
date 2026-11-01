@@ -13,7 +13,6 @@ mod compact;
 
 pub use compact::Tail;
 
-use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,7 +23,7 @@ use crate::arith::certificate::Certificate;
 use crate::arith::problem::Problem;
 use crate::count;
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, NatId, Origin};
-use crate::ids::{IdHash, StrId, TelescopeId, TermId};
+use crate::ids::{IdMap, IdSet, StrId, TelescopeId, TermId};
 use crate::strict::Reads;
 use crate::term::{
     Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
@@ -187,13 +186,15 @@ pub struct TermStore {
     strings: Vec<Box<[u8]>>,
     /// From the bytes of a string to its id, so that equal literals share one
     /// id and conversion can compare strings by id. It is never iterated, so
-    /// no output of the compiler depends on the order of a hash map.
-    string_ids: HashMap<Box<[u8]>, StrId>,
+    /// no output of the compiler depends on the order of a hash map. The
+    /// bytes are the source's, so the table keeps the standard hasher.
+    #[allow(clippy::disallowed_types)]
+    string_ids: std::collections::HashMap<Box<[u8]>, StrId>,
     /// What each decided hole was zonked to, with the count of changes of
     /// the solutions it was zonked under. A hole is closed, so it zonks to
     /// the same hole wherever it stands, and a hole held in the hypotheses
     /// of many others is zonked once.
-    zonked: HashMap<DecidedId, (u64, DecidedId)>,
+    zonked: IdMap<DecidedId, (u64, DecidedId)>,
     /// What each `match` reads of the environment it waits with, as
     /// [`crate::strict::match_reads`] finds it in its terms. Those
     /// terms stay as they are until a node is overwritten or the store goes
@@ -218,10 +219,10 @@ pub struct TermStore {
 /// store, so it sits behind a lock, and a store shared among threads still
 /// clones and reads as one.
 #[derive(Default)]
-struct Named(Mutex<HashMap<MatchId, Arc<Reads>>>);
+struct Named(Mutex<IdMap<MatchId, Arc<Reads>>>);
 
 impl Named {
-    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<MatchId, Arc<Reads>>> {
+    fn table(&self) -> std::sync::MutexGuard<'_, IdMap<MatchId, Arc<Reads>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -1206,16 +1207,16 @@ pub struct Reached {
     /// The term lists and the runs of binders the copy holds, by their
     /// first place in the store: how many items, and where the copy holds
     /// them.
-    lists: HashMap<u32, (u32, u32), IdHash>,
-    runs: HashMap<u32, (u32, u32), IdHash>,
+    lists: IdMap<u32, (u32, u32)>,
+    runs: IdMap<u32, (u32, u32)>,
     /// How many terms and binders the copy holds in its own lists, so that
     /// where it puts the next one is known here.
     list_items: u32,
     run_items: u32,
     /// The telescopes the copy reads its binders of where it holds them.
-    telescopes: HashSet<u32, IdHash>,
+    telescopes: IdSet<u32>,
     /// The lists the copy reads by their place in the store.
-    by_place: HashSet<u32, IdHash>,
+    by_place: IdSet<u32>,
 }
 
 impl Reached {
@@ -1265,11 +1266,7 @@ impl Reached {
 const HELD: u32 = 1 << 31;
 
 /// See [`Reached::held_list`]. An empty run is held anywhere.
-fn held<T>(
-    seen: &HashMap<u32, (u32, u32), IdHash>,
-    start: u32,
-    len: u32,
-) -> Option<Option<Range<T>>> {
+fn held<T>(seen: &IdMap<u32, (u32, u32)>, start: u32, len: u32) -> Option<Option<Range<T>>> {
     if len == 0 {
         return Some(None);
     }
@@ -1279,7 +1276,7 @@ fn held<T>(
 
 /// See [`Reached::hold_list`].
 fn hold<T>(
-    seen: &mut HashMap<u32, (u32, u32), IdHash>,
+    seen: &mut IdMap<u32, (u32, u32)>,
     items: &mut u32,
     start: u32,
     len: u32,
@@ -1333,12 +1330,12 @@ pub struct StoreCopy {
     list_items: Vec<TermId>,
     /// The lists read by their place in the store, each with where it is
     /// held.
-    lists: HashMap<u32, Range<TermId>, IdHash>,
+    lists: IdMap<u32, Range<TermId>>,
     /// The binders of the telescopes held, one after the other. A telescope
     /// points at its run there, marked [`HELD`].
     run_items: Vec<Binder>,
     /// The closed natural numbers the nodes held name.
-    nats: HashMap<NatId, BigUint, IdHash>,
+    nats: IdMap<NatId, BigUint>,
     telescopes: Vec<Range<Binder>>,
     branch_lists: Vec<BranchData>,
     name_lists: Vec<Name>,

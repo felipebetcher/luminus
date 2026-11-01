@@ -19,14 +19,12 @@
 //! normal form and an open recursive function has none: it answers
 //! `CoreError::TooDeep`. Error messages use `Folded` for that reason.
 
-use std::collections::HashMap;
-
 use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
 use crate::eval::open_telescope;
 use crate::eval::{Cx, DefStamp, Unfolding, close_body, eval_at, force_at};
-use crate::ids::{DecidedId, FixId, FormId, IdHash, Ix, LetId, Lvl, MatchId, MetaId, NatId};
+use crate::ids::{DecidedId, FixId, FormId, IdMap, Ix, LetId, Lvl, MatchId, MetaId, NatId};
 use crate::ids::{Origin, TelescopeId, TermId};
 use crate::library::Known;
 use crate::nat::BigUint;
@@ -124,11 +122,11 @@ pub(crate) struct Quoted {
     /// By value, with a copy of the value, which keeps the parts its
     /// identity is the address of from being freed and their addresses
     /// from being reused.
-    values: HashMap<ValueKey, (Kept, Value), IdHash>,
+    values: IdMap<ValueKey, (Kept, Value)>,
     /// By term, for the parts of a closure with an empty environment.
-    closed: HashMap<ClosedKey, Kept, IdHash>,
+    closed: IdMap<ClosedKey, Kept>,
     /// The unsolved metas a value holds, by value as `values`.
-    unsolved: HashMap<ValueKey, (Kept<Vec<MetaId>>, Value), IdHash>,
+    unsolved: IdMap<ValueKey, (Kept<Vec<MetaId>>, Value)>,
     /// The reading by [`Scan`] that runs.
     scan: Scanned,
 }
