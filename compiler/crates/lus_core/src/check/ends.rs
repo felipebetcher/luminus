@@ -67,7 +67,7 @@ enum Fields {
 /// Reads the type of each member with a body once, for its kind. Hands the
 /// members with a body to [`close_over_group`], which runs rounds until a
 /// round raises nothing. A round walks the body of each member not yet
-/// marked whole, as [`term_may_not_end`] does.
+/// marked whole, as [`term_may_not_end_at`] does.
 /// A member that is marked is skipped. Each round but the last marks at
 /// least one member, so the walks are at most the size of the bodies of the
 /// group times the number of its members; a group of one is walked once, and
@@ -151,36 +151,10 @@ pub fn global_may_not_end(info: &CheckInfo, id: GlobalId) -> bool {
 }
 
 /// Where the first `Opaque` `Fix` of the term stands, or the first mention of
-/// a global that may not end, in the order the term is written. This is what
-/// LUS5003 points back at.
-///
-/// # Cost
-///
-/// One call of [`term_may_not_end_at`] from depth 0: walks the term once,
-/// stopping at the first hit. Usage calls it on every erased position and on
-/// the value of a `Let`, so a term with erased positions nested in one
-/// another is walked once for each position that holds it.
-///
-/// # Mirrors
-///
-/// `lus_kernel::typing::may_not_end` checks this again: a term holds an
-/// unbounded loop or mentions a definition that may not end (`lang.md` 2.8).
-///
-/// # Called by
-///
-/// The tests of this pass, `lus_core::tests::ends` and
-/// `lus_core::tests::decided`.
-pub fn term_may_not_end(
-    store: &TermStore,
-    signature: &Signature,
-    info: &CheckInfo,
-    term: TermId,
-) -> Result<Option<Origin>, CoreError> {
-    term_may_not_end_at(store, signature, info, term, 0)
-}
-
-/// The same, counting from a depth a caller already reached. A walk that goes
-/// past `MAX_DEPTH` gives `CoreError::TooDeep` and never a deep stack.
+/// a global that may not end, in the order the term is written, counting from
+/// a depth a caller already reached. This is what LUS5003 points back at. A
+/// walk that goes past `MAX_DEPTH` gives `CoreError::TooDeep` and never a
+/// deep stack.
 ///
 /// The order is the order of the source: a node before what is under it, and
 /// the parts of a node as they are written (`children`). The default of a
@@ -205,12 +179,15 @@ pub fn term_may_not_end(
 ///
 /// # Mirrors
 ///
+/// `lus_kernel::typing::may_not_end` checks this again: a term holds an
+/// unbounded loop or mentions a definition that may not end (`lang.md` 2.8).
 /// `lus_kernel::ending::check_ending` checks this again: the reasons a body
 /// gives its entry of the table (`lang.md` 2.8).
 ///
 /// # Called by
 ///
-/// [`term_may_not_end`].
+/// The tests of this pass, `lus_core::tests::ends` and
+/// `lus_core::tests::decided`.
 pub fn term_may_not_end_at(
     store: &TermStore,
     signature: &Signature,
@@ -267,162 +244,154 @@ fn walk(
     fields: Fields,
     held: bool,
 ) -> Result<Option<Origin>, CoreError> {
-    walk_in(
+    Walk {
         store,
         signature,
         info,
-        term,
-        rec,
         fields,
-        held,
-        &mut HashSet::new(),
-    )
+        seen: &mut HashSet::new(),
+    }
+    .walk(term, rec, held)
 }
 
-/// [`walk`], with the terms already walked, each with whether it was held. A
-/// hit ends the whole walk, so a term met again as it was was walked to no
-/// hit, and is not walked twice: a term shared along many paths, as the
-/// hypotheses each decided hole repeats from the ones before it, costs once.
-#[allow(clippy::too_many_arguments)]
-fn walk_in(
-    store: &TermStore,
-    signature: &Signature,
-    info: &CheckInfo,
-    term: TermId,
-    rec: u32,
+/// What [`walk`] reads, with the terms already walked, each with whether it
+/// was held. A hit ends the whole walk, so a term met again as it was was
+/// walked to no hit, and is not walked twice: a term shared along many
+/// paths, as the hypotheses each decided hole repeats from the ones before
+/// it, costs once.
+struct Walk<'a> {
+    store: &'a TermStore,
+    signature: &'a Signature,
+    info: &'a CheckInfo,
     fields: Fields,
-    held: bool,
-    seen: &mut HashSet<(TermId, bool)>,
-) -> Result<Option<Origin>, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    if !seen.insert((term, held)) {
-        return Ok(None);
-    }
-    let next = rec.saturating_add(1);
-    let node = store.term(term).ok_or(CoreError::BadId)?;
-    if may_not_end_here(store, info, node)? {
-        return Ok(Some(origin_of(store, term)?));
-    }
-    let holds = |id| holds_at(store, signature, info, id, fields);
-    let record = |part: TermId| is_record(store, part);
-    match node {
-        Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
-            let ctor = match store.term(head) {
-                Some(Term::Ctor(ctor)) => Some(ctor),
-                _ => None,
-            };
-            let params = params_of(store, signature, ctor);
-            for (place, &arg) in store.terms(args).iter().enumerate() {
-                // A name held where the record is held runs nothing, and
-                // neither does one in a field only code that runs calls. A
-                // parameter of the type is read for its identity, as a type
-                // former reads its arguments.
-                if let Some(Term::Global(id)) = store.term(arg)
-                    && (held
-                        || skipped(info, fields, ctor, place, params)
-                        || (place < params && holds(id)))
-                {
-                    continue;
-                }
-                let inner = held && record(arg);
-                if let Some(origin) =
-                    walk_in(store, signature, info, arg, next, fields, inner, seen)?
-                {
-                    return Ok(Some(origin));
-                }
-            }
+    seen: &'a mut HashSet<(TermId, bool)>,
+}
+
+impl Walk<'_> {
+    /// The first hit in `term`, with `held` as [`walk`] says.
+    fn walk(&mut self, term: TermId, rec: u32, held: bool) -> Result<Option<Origin>, CoreError> {
+        let (store, signature, info, fields) = (self.store, self.signature, self.info, self.fields);
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        if !self.seen.insert((term, held)) {
             return Ok(None);
         }
-        Term::Tuple(ty, items) => {
-            if let Some(origin) = walk_in(store, signature, info, ty, next, fields, false, seen)? {
-                return Ok(Some(origin));
-            }
-            for &item in store.terms(items) {
-                if held && matches!(store.term(item), Some(Term::Global(_))) {
-                    continue;
-                }
-                let inner = held && record(item);
-                if let Some(origin) =
-                    walk_in(store, signature, info, item, next, fields, inner, seen)?
-                {
-                    return Ok(Some(origin));
-                }
-            }
-            return Ok(None);
+        let next = rec.saturating_add(1);
+        let node = store.term(term).ok_or(CoreError::BadId)?;
+        if may_not_end_here(store, info, node)? {
+            return Ok(Some(origin_of(store, term)?));
         }
-        // A type former reads of a record its identity: a record that holds
-        // a definition that may not end is no mention of it there.
-        Term::App(head, args) if forms_a_type(store, signature, head) => {
-            for &arg in store.terms(args) {
-                if let Some(Term::Global(id)) = store.term(arg)
-                    && holds(id)
-                {
-                    continue;
-                }
-                if let Some(origin) =
-                    walk_in(store, signature, info, arg, next, fields, false, seen)?
-                {
-                    return Ok(Some(origin));
-                }
-            }
-            return Ok(None);
-        }
-        // A projection off a record whose fields are known reads one field:
-        // the field that may not end is a mention of it, and any other reads
-        // nothing of the rest.
-        Term::Proj(base, field, _) => {
-            if let Some(held) = held_field(store, signature, base, field) {
-                let endless = match store.term(held) {
-                    Some(Term::Global(id)) => global_may_not_end(info, id) || holds(id),
-                    // A record written in the field is held there, and what
-                    // takes it may project it.
-                    _ => {
-                        is_record(store, held)
-                            && record_holds(store, signature, info, held, BTreeSet::new(), fields)
+        let holds = |id| holds_at(store, signature, info, id, fields);
+        let record = |part: TermId| is_record(store, part);
+        match node {
+            Term::App(head, args) if let Some(Term::Ctor(ctor)) = store.term(head) => {
+                let params = params_of(store, signature, Some(ctor));
+                for (place, &arg) in store.terms(args).iter().enumerate() {
+                    // A name held where the record is held runs nothing, and
+                    // neither does one in a field only code that runs calls.
+                    // A parameter of the type is read for its identity, as a
+                    // type former reads its arguments.
+                    if let Some(Term::Global(id)) = store.term(arg)
+                        && (held
+                            || skipped(info, fields, Some(ctor), place, params)
+                            || (place < params && holds(id)))
+                    {
+                        continue;
                     }
-                };
-                if endless {
-                    return Ok(Some(origin_of(store, term)?));
+                    if let Some(origin) = self.walk(arg, next, held && record(arg))? {
+                        return Ok(Some(origin));
+                    }
                 }
                 return Ok(None);
             }
-        }
-        // Anywhere else what takes the record may project it.
-        Term::Global(id) if holds(id) => {
-            return Ok(Some(origin_of(store, term)?));
-        }
-        // A decided hole mentions what its goal and the hypotheses it holds
-        // mention (`lang.md` 3.1), as any type the body holds.
-        Term::Decided(id) => {
-            let data = store.decided(id).ok_or(CoreError::BadId)?;
-            let parts =
-                std::iter::once(data.goal).chain(store.terms(data.hypotheses).iter().copied());
-            for part in parts {
-                if let Some(origin) =
-                    walk_in(store, signature, info, part, next, fields, false, seen)?
-                {
+            Term::Tuple(ty, items) => {
+                if let Some(origin) = self.walk(ty, next, false)? {
                     return Ok(Some(origin));
                 }
+                for &item in store.terms(items) {
+                    if held && matches!(store.term(item), Some(Term::Global(_))) {
+                        continue;
+                    }
+                    if let Some(origin) = self.walk(item, next, held && record(item))? {
+                        return Ok(Some(origin));
+                    }
+                }
+                return Ok(None);
             }
-            return Ok(None);
+            // A type former reads of a record its identity: a record that
+            // holds a definition that may not end is no mention of it there.
+            Term::App(head, args) if forms_a_type(store, signature, head) => {
+                for &arg in store.terms(args) {
+                    if let Some(Term::Global(id)) = store.term(arg)
+                        && holds(id)
+                    {
+                        continue;
+                    }
+                    if let Some(origin) = self.walk(arg, next, false)? {
+                        return Ok(Some(origin));
+                    }
+                }
+                return Ok(None);
+            }
+            // A projection off a record whose fields are known reads one
+            // field: the field that may not end is a mention of it, and any
+            // other reads nothing of the rest.
+            Term::Proj(base, field, _) => {
+                if let Some(held) = held_field(store, signature, base, field) {
+                    let endless = match store.term(held) {
+                        Some(Term::Global(id)) => global_may_not_end(info, id) || holds(id),
+                        // A record written in the field is held there, and
+                        // what takes it may project it.
+                        _ => {
+                            is_record(store, held)
+                                && record_holds(
+                                    store,
+                                    signature,
+                                    info,
+                                    held,
+                                    BTreeSet::new(),
+                                    fields,
+                                )
+                        }
+                    };
+                    if endless {
+                        return Ok(Some(origin_of(store, term)?));
+                    }
+                    return Ok(None);
+                }
+            }
+            // Anywhere else what takes the record may project it.
+            Term::Global(id) if holds(id) => {
+                return Ok(Some(origin_of(store, term)?));
+            }
+            // A decided hole mentions what its goal and the hypotheses it
+            // holds mention (`lang.md` 3.1), as any type the body holds.
+            Term::Decided(id) => {
+                let data = store.decided(id).ok_or(CoreError::BadId)?;
+                let parts =
+                    std::iter::once(data.goal).chain(store.terms(data.hypotheses).iter().copied());
+                for part in parts {
+                    if let Some(origin) = self.walk(part, next, false)? {
+                        return Ok(Some(origin));
+                    }
+                }
+                return Ok(None);
+            }
+            _ => {}
         }
-        _ => {}
+        // A mention in the type of a hypothesis counts as one in any other
+        // type (`lang.md` 2.6, 2.8).
+        for child in children(store, signature, node)? {
+            if child.default {
+                continue;
+            }
+            if let Some(origin) = self.walk(child.term, next, false)? {
+                return Ok(Some(origin));
+            }
+        }
+        Ok(None)
     }
-    // A mention in the type of a hypothesis counts as one in any other type
-    // (`lang.md` 2.6, 2.8).
-    for child in children(store, signature, node)? {
-        if child.default {
-            continue;
-        }
-        if let Some(origin) = walk_in(
-            store, signature, info, child.term, next, fields, false, seen,
-        )? {
-            return Ok(Some(origin));
-        }
-    }
-    Ok(None)
 }
 
 /// Whether the term is a record written in place: a constructor applied, or
@@ -531,8 +500,8 @@ fn may_not_end_here(store: &TermStore, info: &CheckInfo, node: Term) -> Result<b
 ///
 /// # Called by
 ///
-/// [`term_may_not_end_at`].
-pub fn held_field(
+/// [`Walk::walk`].
+fn held_field(
     store: &TermStore,
     signature: &Signature,
     base: TermId,
@@ -722,10 +691,9 @@ fn code_only(info: &CheckInfo, ctor: CtorId, field: usize) -> bool {
 pub fn fill_code_only(cx: &Cx, group: &[TypeConId], info: &mut CheckInfo) -> Result<(), CoreError> {
     for &id in group {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        let (params, ctors) = (decl.params, decl.ctors.clone());
         let mut types = Vec::new();
-        let env = open_types(cx, params, Env::empty(), &mut types)?;
-        for ctor in ctors {
+        let env = open_types(cx, decl.params, Env::empty(), &mut types)?;
+        for &ctor in &decl.ctors {
             let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
             let mut inner = types.clone();
             open_types(cx, fields, env.clone(), &mut inner)?;
@@ -802,12 +770,7 @@ fn open_types(
     mut env: Env,
     types: &mut Vec<Value>,
 ) -> Result<Env, CoreError> {
-    let binders = cx
-        .store()
-        .telescope(telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
-    for binder in binders {
+    for binder in cx.store().telescope(telescope).ok_or(CoreError::BadId)? {
         types.push(eval_at(cx, &env, binder.ty, 0)?);
         env = env.push(Value::var(env.level()));
     }
@@ -829,8 +792,8 @@ fn open_types(
 ///
 /// # Called by
 ///
-/// [`term_may_not_end_at`].
-pub fn forms_a_type(store: &TermStore, signature: &Signature, head: TermId) -> bool {
+/// [`Walk::walk`].
+fn forms_a_type(store: &TermStore, signature: &Signature, head: TermId) -> bool {
     match store.term(head) {
         Some(Term::TypeCon(_)) => true,
         Some(Term::Global(id)) => {

@@ -657,7 +657,7 @@ fn code_only_at(table: &[Vec<bool>], ctor: CtorId, field: usize) -> bool {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::held_field`], the field a projection of a record
+/// `lus_core::check::ends::held_field`, the field a projection of a record
 /// reads (`lang.md` 2.8).
 ///
 /// # Called by
@@ -824,7 +824,7 @@ fn record_of<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Option
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::forms_a_type`], the heads whose arguments are
+/// `lus_core::check::ends::forms_a_type`, the heads whose arguments are
 /// read for their identity (`lang.md` 2.8).
 ///
 /// # Called by

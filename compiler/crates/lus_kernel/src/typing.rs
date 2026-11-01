@@ -2904,7 +2904,7 @@ fn flows_in<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::term_may_not_end`], what may not end (`lang.md` 2.8).
+/// [`lus_core::check::ends::term_may_not_end_at`], what may not end (`lang.md` 2.8).
 ///
 /// # Called by
 ///

@@ -6,7 +6,7 @@
 //! closed type, so the term stands wherever it is put, and two decided holes
 //! are one proof whatever their ids (`lang.md` 3.1).
 
-use lus_core::check::ends::term_may_not_end;
+use lus_core::check::ends::term_may_not_end_at;
 use lus_core::check::recursion::check_term;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::check::{CheckInfo, positivity};
@@ -385,7 +385,7 @@ fn a_decided_hole_that_holds_a_spinner_in_its_goal_mentions_it() {
         may_not_end,
         ..CheckInfo::default()
     };
-    assert!(ok(term_may_not_end(&b.store, &b.signature, &info, hole)).is_some());
+    assert!(ok(term_may_not_end_at(&b.store, &b.signature, &info, hole, 0)).is_some());
 }
 
 #[test]

@@ -9,8 +9,8 @@
 //! store, with an origin of their own.
 
 use lus_core::check::CheckInfo;
+use lus_core::check::ends::term_may_not_end_at;
 use lus_core::check::ends::{fill_may_not_end, global_may_not_end};
-use lus_core::check::ends::{term_may_not_end, term_may_not_end_at};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::Cx;
 use lus_core::ids::{GlobalId, Mark, Origin, TermId};
@@ -307,7 +307,13 @@ fn the_origin_is_the_loop_itself() {
     let spinner = unbounded_loop(&mut p.b, "spin", p.nat_ty, Origin(21));
     let info = CheckInfo::default();
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, spinner)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            spinner,
+            0
+        )),
         Some(Origin(21))
     );
 }
@@ -320,7 +326,13 @@ fn the_origin_is_the_mention_of_the_global() {
     let term = p.b.app(mention, &[]);
     let info = run(&p.b.store, &p.b.signature, &[&[spin]]);
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(31))
     );
 }
@@ -335,7 +347,13 @@ fn a_mention_of_a_global_the_table_does_not_reach_gives_nothing() {
     let info = CheckInfo::default();
     assert!(info.may_not_end.len() <= spin.index() as usize);
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         None
     );
 }
@@ -350,7 +368,13 @@ fn the_value_of_a_let_comes_before_its_body() {
     let body = p.b.app(mention, &[]);
     let term = p.b.let_in("x", p.nat_ty, spinner, body);
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(41))
     );
 }
@@ -365,7 +389,13 @@ fn the_body_of_a_let_is_reached_when_its_value_holds_nothing() {
     let body = p.b.app(mention, &[]);
     let term = p.b.let_in("x", p.nat_ty, value, body);
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(42))
     );
 }
@@ -379,7 +409,13 @@ fn the_type_of_a_let_comes_before_its_value() {
     let term = p.b.let_in("x", mention_first, spinner, body);
     let info = CheckInfo::default();
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(51))
     );
 }
@@ -392,7 +428,13 @@ fn the_callee_comes_before_the_arguments() {
     let term = p.b.app(callee, &[argument]);
     let info = CheckInfo::default();
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(61))
     );
 }
@@ -407,7 +449,13 @@ fn the_arguments_are_taken_in_order() {
     let term = p.b.app(head, &[first, second, third]);
     let info = CheckInfo::default();
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(71))
     );
 }
@@ -428,7 +476,13 @@ fn the_scrutinee_and_the_motive_come_before_the_branches() {
     );
     let info = CheckInfo::default();
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(81))
     );
 }
@@ -456,7 +510,13 @@ fn the_branches_come_before_the_catch_all() {
     );
     let info = CheckInfo::default();
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(91))
     );
 }
@@ -470,7 +530,13 @@ fn the_binders_of_a_function_come_before_its_body() {
     let term = p.b.lam(&[binder], in_the_body);
     let info = CheckInfo::default();
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(101))
     );
 }
@@ -497,7 +563,13 @@ fn a_loop_is_found_before_what_is_inside_it() {
     });
     let term = p.b.add_at(Term::Fix(id), Origin(112));
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(112))
     );
 }
@@ -510,14 +582,26 @@ fn the_type_of_a_tuple_comes_before_its_fields() {
     let term = p.b.tuple(in_the_type, &[in_a_field]);
     let info = CheckInfo::default();
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(121))
     );
     // And a field is reached when the type holds nothing.
     let ty = p.b.tuple_ty(&[]);
     let term = p.b.tuple(ty, &[in_a_field]);
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(122))
     );
 }
@@ -529,7 +613,13 @@ fn a_projection_goes_through_to_its_base() {
     let term = p.b.proj(spinner, 0, "first");
     let info = CheckInfo::default();
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         Some(Origin(131))
     );
 }
@@ -544,7 +634,13 @@ fn a_transparent_fix_is_walked_and_not_taken_for_a_loop() {
         p.b.fix("total", &[binder], result, body, Unfold::Transparent);
     let info = CheckInfo::default();
     assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
+        ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            term,
+            0
+        )),
         None
     );
 }
@@ -557,7 +653,7 @@ fn a_term_the_store_does_not_hold_is_a_fault_of_the_compiler() {
     let info = CheckInfo::default();
     let missing = TermId::new(p.b.store.term_count());
     assert_eq!(
-        term_may_not_end(&p.b.store, &p.b.signature, &info, missing),
+        term_may_not_end_at(&p.b.store, &p.b.signature, &info, missing, 0),
         Err(CoreError::BadId)
     );
 }
@@ -584,13 +680,19 @@ fn a_deep_term_is_walked_to_its_end_and_no_deeper() {
             deep = p.b.proj(deep, 0, "first");
         }
         let info = CheckInfo::default();
-        let found = ok(term_may_not_end(&p.b.store, &p.b.signature, &info, deep));
+        let found = ok(term_may_not_end_at(
+            &p.b.store,
+            &p.b.signature,
+            &info,
+            deep,
+            0,
+        ));
         // Two steps more and the walk gives up instead of growing the stack.
         for _ in 0..3 {
             deep = p.b.proj(deep, 0, "first");
         }
         assert_eq!(
-            term_may_not_end(&p.b.store, &p.b.signature, &info, deep),
+            term_may_not_end_at(&p.b.store, &p.b.signature, &info, deep, 0),
             Err(CoreError::TooDeep)
         );
         found
