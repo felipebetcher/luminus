@@ -554,13 +554,21 @@ impl<'a, S: Terms> Kernel<'a, S> {
     ///
     /// [`layouts`].
     pub fn new(store: &'a S, signature: &'a Signature, info: &'a CheckInfo) -> Self {
-        Kernel::resume(store, signature, info, Kept::new())
+        Kernel::resume(store, signature, info, Kept::new(), &no_name, &[])
     }
 
     /// A kernel over this program that holds what an earlier one kept. The
     /// program may have grown since, but what the earlier one read stands
-    /// as it was: every value it computed holds here too.
-    fn resume(store: &'a S, signature: &'a Signature, info: &'a CheckInfo, kept: Kept) -> Self {
+    /// as it was: every value it computed holds here too. `some_value` and
+    /// `mains` are as [`check_program`] is told them.
+    fn resume(
+        store: &'a S,
+        signature: &'a Signature,
+        info: &'a CheckInfo,
+        kept: Kept,
+        some_value: &'a dyn Fn(Name) -> bool,
+        mains: &'a [GlobalId],
+    ) -> Self {
         Kernel {
             store,
             signature,
@@ -568,8 +576,8 @@ impl<'a, S: Terms> Kernel<'a, S> {
             actions: (0..signature.global_count())
                 .map(|at| signature.is_action(GlobalId::new(at)))
                 .collect(),
-            some_value: &no_name,
-            mains: &[],
+            some_value,
+            mains,
             levels: kept.levels,
             cache: kept.cache,
             global: kept.global,
@@ -662,11 +670,15 @@ impl<'a, S: Terms> Kernel<'a, S> {
         }
     }
 
-    /// A refusal of the global being checked, at the place of `term`. A term
-    /// the store does not hold stands at no place.
+    /// The place of `term`, for a refusal or a level constraint. A term the
+    /// store does not hold stands at no place.
+    pub fn place(&self, term: TermId) -> Origin {
+        self.store.origin(term).unwrap_or(Origin::CHECKER)
+    }
+
+    /// A refusal of the global being checked, at the place of `term`.
     pub fn refuse_at(&self, term: TermId, why: Why) -> Refusal {
-        let origin = self.store.origin(term).unwrap_or(Origin::CHECKER);
-        self.refuse(origin, why)
+        self.refuse(self.place(term), why)
     }
 }
 
@@ -730,12 +742,11 @@ pub fn check_program<S: Terms>(
 ///
 /// # Invariants
 ///
-/// `kept` is `None` only while [`Checking::module`] runs: it takes the kept
-/// state and puts it back. `globals` holds the globals given so far, in the
-/// order given.
+/// `globals` holds the globals given so far, in the order given.
 pub struct Checking {
-    /// What the kernel computed so far.
-    kept: Option<Kept>,
+    /// What the kernel computed so far. [`Checking::module`] takes it and
+    /// puts it back.
+    kept: Kept,
     /// The globals checked so far, in order.
     globals: Vec<GlobalId>,
     /// The refusals so far, at most one for each global.
@@ -756,7 +767,7 @@ impl Checking {
     /// Constant time: it builds empty collections and the empty kept state.
     pub fn new() -> Checking {
         Checking {
-            kept: Some(Kept::new()),
+            kept: Kept::new(),
             globals: Vec::new(),
             refusals: Vec::new(),
         }
@@ -793,10 +804,8 @@ impl Checking {
         some_value: &dyn Fn(Name) -> bool,
         mains: &[GlobalId],
     ) {
-        let kept = self.kept.take().unwrap_or_else(Kept::new);
-        let mut kernel = Kernel::resume(store, signature, info, kept);
-        kernel.some_value = some_value;
-        kernel.mains = mains;
+        let kept = std::mem::replace(&mut self.kept, Kept::new());
+        let mut kernel = Kernel::resume(store, signature, info, kept, some_value, mains);
         let refusals = &mut self.refusals;
         let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
         // Typing comes first for every global: the rules of recursion of a
@@ -820,7 +829,7 @@ impl Checking {
             }
         }
         self.globals.extend_from_slice(globals);
-        self.kept = Some(kernel.keep());
+        self.kept = kernel.keep();
     }
 
     /// True once a global of a module checked so far was refused.
@@ -857,9 +866,7 @@ impl Checking {
             globals,
             mut refusals,
         } = self;
-        let mut kernel = Kernel::resume(store, signature, info, kept.unwrap_or_else(Kept::new));
-        kernel.some_value = some_value;
-        kernel.mains = mains;
+        let mut kernel = Kernel::resume(store, signature, info, kept, some_value, mains);
         let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
         for refusal in check_unreached(&mut kernel, &globals) {
             if !refused(&refusals, refusal.global) {
@@ -947,7 +954,17 @@ fn check_types<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(),
     let Some(type_con) = bound_type_con(kernel, id) else {
         return Ok(());
     };
-    kernel.global = id;
+    check_former_types(kernel, id, type_con)
+}
+
+/// Typing of the telescopes of one type former and of its constructors,
+/// with `global` as the global its refusals name.
+fn check_former_types<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    global: GlobalId,
+    type_con: TypeConId,
+) -> Result<(), Refusal> {
+    kernel.global = global;
     typing::check_type_con(kernel, type_con)?;
     let ctors = kernel
         .signature
@@ -972,7 +989,8 @@ fn check_rest<S: Terms>(
 ) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
-    if let Some(type_con) = bound_type_con(kernel, id) {
+    let former = bound_type_con(kernel, id);
+    if let Some(type_con) = former {
         let checked = positivity::check_positivity(kernel, type_con);
         kernel.cache.clear();
         checked?;
@@ -982,7 +1000,7 @@ fn check_rest<S: Terms>(
     ended?;
     ending::check_declared(kernel, id)?;
     size::check_table(kernel, id)?;
-    if let Some(type_con) = bound_type_con(kernel, id) {
+    if let Some(type_con) = former {
         ending::check_former_ending(kernel, type_con)?;
         let checked = ending::check_code_only(kernel, type_con);
         kernel.cache.clear();
@@ -992,7 +1010,6 @@ fn check_rest<S: Terms>(
     let acted = action::check_action(kernel, cycles, id);
     kernel.cache.clear();
     acted?;
-    let former = bound_type_con(kernel, id);
     held::check_held(kernel, id, former)?;
     marks::check_marks(kernel, id)?;
     atomic::check_atomic(kernel, id)?;
@@ -1061,16 +1078,7 @@ fn check_former<S: Terms>(
     global: GlobalId,
     type_con: TypeConId,
 ) -> Result<(), Refusal> {
-    kernel.global = global;
-    typing::check_type_con(kernel, type_con)?;
-    let ctors = kernel
-        .signature
-        .type_con(type_con)
-        .map(|decl| decl.ctors.clone())
-        .unwrap_or_default();
-    for ctor in ctors {
-        typing::check_ctor(kernel, ctor)?;
-    }
+    check_former_types(kernel, global, type_con)?;
     kernel.global = global;
     kernel.cache.clear();
     let checked = positivity::check_positivity(kernel, type_con);
