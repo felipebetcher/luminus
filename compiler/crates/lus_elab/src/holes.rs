@@ -1542,10 +1542,15 @@ impl Decide<'_> {
         Ok((None, any))
     }
 
-    /// The scopes a goal is decided under before the whole of its scope,
-    /// smallest first: the facts that mention a variable of the goal, then
-    /// every fact the goal reaches through a chain of facts that share a
-    /// variable. A definition in force is an equation between its variable
+    /// The scopes a goal is decided under before the whole of its scope.
+    /// First the [`RELEVANT`] facts that share the rarest paths with the
+    /// goal: a path most facts name, as a parameter every type of the scope
+    /// is over, weighs little, and one only the goal and a fact name weighs
+    /// most. Then the facts that mention a path of the goal, then every fact
+    /// the goal reaches through a chain of facts that share a path. A path
+    /// is a local with the fields projected from it, and two paths meet
+    /// when one reads within the other. A definition in force whose value is
+    /// a path is that path; any other is an equation between its variable
     /// and those its value mentions, and is a link of such a chain. The
     /// parameters of the goal are in each. Only a scope with more facts
     /// than the one before and fewer than the whole is given; a goal that
@@ -1555,7 +1560,9 @@ impl Decide<'_> {
     ///
     /// One quote and one walk of the goal, of each definition in force, and
     /// of the type of each fact of the scope, written with the names in
-    /// force; then one pass over the facts for each step of the chains.
+    /// force; one count of the paths of every fact and one sort of the facts
+    /// by their weight; then one pass over the facts for each step of the
+    /// chains.
     ///
     /// # Invariants
     ///
@@ -1567,39 +1574,65 @@ impl Decide<'_> {
     /// [`Decide::run`].
     fn rings(&self, cx: &mut Cx, scope: &Scope) -> Result<Vec<Scope>, CoreError> {
         let depth = scope.depth;
-        let goal = quote(cx, depth, &scope.goal, QuoteMode::Folded)?;
-        let mut reached = levels_named(cx, depth, goal)?;
-        if reached.is_empty() {
-            return Ok(Vec::new());
-        }
-        // Each link is the set of variables one fact or one definition
-        // mentions; a definition mentions its own variable too.
+        // A definition whose value is a path, as `t` where `.Tasks(t, ..) =
+        // tasks` stands for `tasks.v`, names that path: `t.fresh` is
+        // `tasks.v.fresh`.
         let defs: Vec<Lvl> = cx.defs_in_force().map(|(level, _)| level).collect();
-        let mut links = Vec::with_capacity(defs.len());
+        let mut aliases: BTreeMap<Lvl, Path> = BTreeMap::new();
+        let mut computed = Vec::with_capacity(defs.len());
         for level in defs {
             let Some(value) = cx.def(level).cloned() else {
                 continue;
             };
             let written = quote(cx, depth, &value, QuoteMode::Folded)?;
-            let mut named = levels_named(cx, depth, written)?;
-            named.insert(level);
+            match path_of(cx, depth, written)? {
+                Some(path) => {
+                    aliases.insert(level, path);
+                }
+                None => computed.push((level, written)),
+            }
+        }
+        let canonical = |paths: BTreeSet<Path>| -> BTreeSet<Path> {
+            paths
+                .into_iter()
+                .map(|path| through_aliases(&aliases, path))
+                .collect()
+        };
+        let goal = quote(cx, depth, &scope.goal, QuoteMode::Folded)?;
+        let goal_paths = canonical(paths_named(cx, depth, goal)?);
+        if goal_paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut reached = goal_paths.clone();
+        // Each link is the set of paths one fact or one definition mentions;
+        // a definition mentions its own variable too.
+        let mut links = Vec::with_capacity(computed.len());
+        for (level, written) in computed {
+            let mut named = canonical(paths_named(cx, depth, written)?);
+            named.insert((level, Vec::new()));
             links.push(named);
         }
         let mut of_facts = Vec::with_capacity(scope.held);
         for fact in scope.facts.iter().take(scope.held) {
             let written = quote(cx, depth, &fact.ty, QuoteMode::Folded)?;
-            of_facts.push(levels_named(cx, depth, written)?);
+            of_facts.push(canonical(paths_named(cx, depth, written)?));
         }
-        let meets = |named: &BTreeSet<Lvl>, reached: &BTreeSet<Lvl>| {
-            named.iter().any(|level| reached.contains(level))
+        let meet = |(level, fields): &Path, (other, along): &Path| {
+            level == other && (fields.starts_with(along) || along.starts_with(fields))
         };
+        let meets = |named: &BTreeSet<Path>, reached: &BTreeSet<Path>| {
+            named
+                .iter()
+                .any(|path| reached.iter().any(|other| meet(path, other)))
+        };
+        let relevant = relevant_facts(&of_facts, &goal_paths, meet);
         // The definitions are read through first: they are what the goal
         // is in the branch, and no fact.
-        let through_defs = |reached: &mut BTreeSet<Lvl>| loop {
+        let through_defs = |reached: &mut BTreeSet<Path>| loop {
             let before = reached.len();
             for named in &links {
                 if meets(named, reached) {
-                    reached.extend(named.iter().copied());
+                    reached.extend(named.iter().cloned());
                 }
             }
             if reached.len() == before {
@@ -1616,7 +1649,7 @@ impl Decide<'_> {
             let before = reached.len();
             for (at, named) in of_facts.iter().enumerate() {
                 if chained.get(at) == Some(&true) {
-                    reached.extend(named.iter().copied());
+                    reached.extend(named.iter().cloned());
                 }
             }
             through_defs(&mut reached);
@@ -1633,7 +1666,7 @@ impl Decide<'_> {
         }
         let mut made = Vec::new();
         let mut last = 0;
-        for keep in [one_ring, chained] {
+        for keep in [relevant, one_ring, chained] {
             let count = keep.iter().filter(|kept| **kept).count();
             if count == 0 || count <= last || count == scope.held {
                 continue;
@@ -7358,6 +7391,170 @@ fn env_of(values: &[Value]) -> Env {
     Env::empty().extend(values.iter().cloned())
 }
 
+/// How many facts the first ring of a goal holds: those that share the
+/// rarest paths with it (`Decide::rings`). On `std/` eight decide most goals
+/// a ring decides at all, and more cost more than they decide.
+const RELEVANT: usize = 8;
+
+/// A local read by the fields projected from it, outermost first: `t.v.fresh`
+/// is the local `t` with the fields `v` then `fresh`, and a local read whole
+/// has none.
+type Path = (Lvl, Vec<u32>);
+
+/// The paths by which a term at `depth` reads the locals it names: a chain
+/// of projections down to a local is the one path it reads, and a local
+/// read any other way, or in the scope of a metavariable, is read whole.
+fn paths_named(cx: &Cx, depth: Lvl, term: TermId) -> Result<BTreeSet<Path>, CoreError> {
+    let free = |ix: u32, under: u32| -> Option<Lvl> {
+        let free = ix.checked_sub(under)?;
+        depth.0.checked_sub(free.checked_add(1)?).map(Lvl)
+    };
+    let mut found = BTreeSet::new();
+    let mut todo = vec![(term, 0u32)];
+    let mut seen: lus_core::ids::IdSet<(TermId, u32)> = lus_core::ids::IdSet::default();
+    while let Some((term, under)) = todo.pop() {
+        if !seen.insert((term, under)) {
+            continue;
+        }
+        let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+        let mut fields = Vec::new();
+        let mut base = node;
+        while let Term::Proj(inner, field, _) = base {
+            fields.push(field);
+            base = cx.store().term(inner).ok_or(CoreError::BadId)?;
+        }
+        if !fields.is_empty()
+            && let Term::Var(ix) = base
+        {
+            if let Some(level) = free(ix.0, under) {
+                fields.reverse();
+                found.insert((level, fields));
+            }
+            continue;
+        }
+        match node {
+            Term::Var(ix) => {
+                if let Some(level) = free(ix.0, under) {
+                    found.insert((level, Vec::new()));
+                }
+            }
+            Term::Meta(meta) => {
+                for level in cx.metas().kept(meta).iter() {
+                    if level.0 < depth.0 {
+                        found.insert((*level, Vec::new()));
+                    }
+                }
+            }
+            _ => {}
+        }
+        lus_core::children::each_child(cx.store(), cx.signature(), node, &mut |child| {
+            todo.push((child.term, under.saturating_add(child.binders)));
+        })?;
+    }
+    Ok(found)
+}
+
+/// The path a term at `depth` is, when it is a local or a chain of
+/// projections down to one.
+fn path_of(cx: &Cx, depth: Lvl, term: TermId) -> Result<Option<Path>, CoreError> {
+    let mut fields = Vec::new();
+    let mut at = cx.store().term(term).ok_or(CoreError::BadId)?;
+    while let Term::Proj(inner, field, _) = at {
+        fields.push(field);
+        at = cx.store().term(inner).ok_or(CoreError::BadId)?;
+    }
+    let Term::Var(ix) = at else {
+        return Ok(None);
+    };
+    let Some(level) = depth.0.checked_sub(ix.0.saturating_add(1)) else {
+        return Ok(None);
+    };
+    fields.reverse();
+    Ok(Some((Lvl(level), fields)))
+}
+
+/// `path` with each local that is defined as a path read as that path, as
+/// many times as a definition names another.
+fn through_aliases(aliases: &BTreeMap<Lvl, Path>, mut path: Path) -> Path {
+    for _ in 0..crate::path::MAX_PATH {
+        let Some((root, fields)) = aliases.get(&path.0) else {
+            break;
+        };
+        let mut whole = fields.clone();
+        whole.extend_from_slice(&path.1);
+        path = (*root, whole);
+    }
+    path
+}
+
+/// Which of the facts, whose paths are `of_facts`, are the [`RELEVANT`] ones
+/// that share the rarest paths with the goal. A path weighs the logarithm of
+/// how many facts there are over how many name it, as the weight of a word
+/// in a search of text, and a fact weighs the sum of its paths that meet one
+/// of the goal. Facts that weigh nothing are left out; ties keep the order
+/// of the scope. With no more facts than [`RELEVANT`] there is no choice to
+/// make, and none is kept. The weights are integers, so that every machine
+/// keeps the same facts and decides the same goals.
+fn relevant_facts(
+    of_facts: &[BTreeSet<Path>],
+    goal: &BTreeSet<Path>,
+    meet: impl Fn(&Path, &Path) -> bool,
+) -> Vec<bool> {
+    if of_facts.len() <= RELEVANT {
+        return vec![false; of_facts.len()];
+    }
+    let total = log2_fixed(of_facts.len());
+    let mut counts: BTreeMap<&Path, usize> = BTreeMap::new();
+    for named in of_facts {
+        for path in named {
+            *counts.entry(path).or_default() += 1;
+        }
+    }
+    let mut weighed: Vec<(u64, usize)> = of_facts
+        .iter()
+        .enumerate()
+        .map(|(at, named)| {
+            let weight = named
+                .iter()
+                .filter(|path| goal.iter().any(|other| meet(path, other)))
+                .map(|path| {
+                    total.saturating_sub(log2_fixed(counts.get(path).copied().unwrap_or(1)))
+                })
+                .fold(0u64, u64::saturating_add);
+            (weight, at)
+        })
+        .filter(|(weight, _)| *weight > 0)
+        .collect();
+    weighed.sort_by(|one, two| two.0.cmp(&one.0).then(one.1.cmp(&two.1)));
+    let mut keep = vec![false; of_facts.len()];
+    for (_, at) in weighed.into_iter().take(RELEVANT) {
+        keep[at] = true;
+    }
+    keep
+}
+
+/// How many bits after the point [`log2_fixed`] gives.
+const LOG_BITS: u32 = 16;
+
+/// `log2(count)` with [`LOG_BITS`] bits after the point, by integers alone:
+/// the whole part is the place of the top bit, and each bit after the point
+/// is read off by squaring what is left. A count of zero is read as one.
+fn log2_fixed(count: usize) -> u64 {
+    let count = u64::try_from(count).unwrap_or(u64::MAX).max(1);
+    let whole = count.ilog2();
+    // What is left, in [1, 2) with 32 bits after the point.
+    let mut left = (u128::from(count) << 32) >> whole;
+    let mut fraction = 0u64;
+    for bit in (0..LOG_BITS).rev() {
+        left = (left * left) >> 32;
+        if left >= 2 << 32 {
+            left >>= 1;
+            fraction |= 1 << bit;
+        }
+    }
+    (u64::from(whole) << LOG_BITS) | fraction
+}
+
 /// The levels a term at `depth` names, from the indices it names them by.
 fn levels_named(cx: &Cx, depth: Lvl, term: TermId) -> Result<BTreeSet<Lvl>, CoreError> {
     Ok(variables_named(cx, term, depth)?
@@ -9855,5 +10052,37 @@ impl lus_core::valid_proof::Prover for Proves<'_, '_> {
         let held = Decide::held_in_program(self.scope);
         let held = |level: Lvl| held.get(level.0 as usize).copied().unwrap_or(false);
         lus_core::filled::in_hand(cx, locals, &held, value, 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_logarithm_by_integers_is_exact_at_powers_of_two_and_rounds_down_between() {
+        assert_eq!(log2_fixed(0), 0);
+        assert_eq!(log2_fixed(1), 0);
+        assert_eq!(log2_fixed(2), 1 << LOG_BITS);
+        assert_eq!(log2_fixed(8), 3 << LOG_BITS);
+        // floor(log2(3) * 2^16) and floor(log2(100) * 2^16).
+        assert_eq!(log2_fixed(3), 103_872);
+        assert_eq!(log2_fixed(100), 435_411);
+    }
+
+    #[test]
+    fn a_path_every_fact_names_weighs_nothing_and_a_rare_one_keeps_its_fact() {
+        let path = |level: u32, fields: &[u32]| (Lvl(level), fields.to_vec());
+        let meet = |(level, fields): &Path, (other, along): &Path| {
+            level == other && (fields.starts_with(along) || along.starts_with(fields))
+        };
+        let goal = BTreeSet::from([path(0, &[]), path(5, &[])]);
+        let mut of_facts = vec![BTreeSet::from([path(0, &[])]); RELEVANT + 1];
+        of_facts.push(BTreeSet::from([path(0, &[]), path(5, &[1])]));
+        let kept = relevant_facts(&of_facts, &goal, meet);
+        assert_eq!(kept.iter().filter(|kept| **kept).count(), 1);
+        assert_eq!(kept.last(), Some(&true));
+        of_facts.truncate(RELEVANT);
+        assert!(!relevant_facts(&of_facts, &goal, meet).contains(&true));
     }
 }
