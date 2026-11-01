@@ -1572,6 +1572,12 @@ fn pairs_before_requests(
 /// type is of class `0` and is stated of values, and nothing else in the
 /// signature mentions it, so the call has one type whatever proof it is
 /// given.
+///
+/// # Cost
+///
+/// One [`crate::roles::ends_in_sort`] of the binder's type, one
+/// [`crate::roles::mentioned`] over the binders of the call and its results,
+/// and one [`crate::roles::states_a_fact`] of `ty`.
 pub(crate) fn is_proposition(
     ctx: &mut Ctx,
     binders: &Binders,

@@ -168,8 +168,7 @@ pub fn global_may_not_end(info: &CheckInfo, id: GlobalId) -> bool {
 ///
 /// # Called by
 ///
-/// The tests of this pass, `lus_core::tests::ends` and
-/// `lus_core::tests::decided`.
+/// The tests of this pass.
 pub fn term_may_not_end(
     store: &TermStore,
     signature: &Signature,

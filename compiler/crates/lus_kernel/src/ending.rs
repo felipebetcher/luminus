@@ -1077,8 +1077,9 @@ impl Cycles {
 ///
 /// [`lus_core::check::recursion::check_globals`], every call in a cycle passes
 /// a piece of a parameter and a self name is never a value, `lang.md` 2.8 and
-/// 2.14, and [`lus_core::check::ends::fill_may_not_end`], the table of what may
-/// not end, `lang.md` 2.8.
+/// 2.14, [`lus_core::check::ends::fill_may_not_end`], the table of what may
+/// not end, `lang.md` 2.8, and [`lus_core::check::ends::term_may_not_end_at`],
+/// the reasons a body gives its entry of that table, `lang.md` 2.8.
 ///
 /// # Called by
 ///
@@ -1279,7 +1280,7 @@ fn declaration_rules<'a, S: Terms>(kernel: &'a Kernel<'a, S>, top: TermId) -> Ru
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::term_may_not_end_at`], a mention of a definition
+/// [`lus_core::check::ends::erased_may_not_end_at`], a mention of a definition
 /// that may not end in a position that has to end, `lang.md` 2.8.
 ///
 /// # Called by
@@ -1310,7 +1311,7 @@ pub fn mention_in<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::term_may_not_end_at`], a projection of a field
+/// [`lus_core::check::ends::erased_may_not_end_at`], a projection of a field
 /// that may not end in a position that has to end (`lang.md` 2.8).
 ///
 /// # Called by
@@ -1423,7 +1424,7 @@ pub fn held_argument<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::term_may_not_end_at`], an unbounded loop in a
+/// [`lus_core::check::ends::erased_may_not_end_at`], an unbounded loop in a
 /// position that has to end, `lang.md` 2.8.
 ///
 /// # Called by

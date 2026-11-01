@@ -2932,7 +2932,7 @@ fn fields_fixed<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::tokens::place_fits`], the cell of a `match` on an
+/// [`lus_core::check::tokens::place_fits`], the cell of a match on an
 /// address (`lang.md` 2.6).
 ///
 /// # Called by

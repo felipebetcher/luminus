@@ -1862,10 +1862,15 @@ fn several(records: Vec<Laid>, tagged: bool, width: Option<u32>) -> Laid {
 /// The smallest of 1, 2, 4 and 8 bytes that holds the number of the last of
 /// `count` constructors (`lang.md` 5).
 ///
+/// # Cost
+///
+/// Constant: at most three comparisons of the number with a power of two.
+///
 /// # Called by
 ///
-/// [`several`], `lus_elab::items` for the width `#[tagged(W)]` has to hold,
-/// and `lus_elab::memory` for the width it names in a hint.
+/// [`several`]; `lus_elab::items::tag_width` and `lus_elab::inductive::tagged`,
+/// for the width a tagged attribute has to hold; and
+/// `lus_elab::memory::through_shell`, for the width it names in a hint.
 pub fn smallest_tag(count: usize) -> u32 {
     let last = BigUint::from(count.saturating_sub(1));
     [1u32, 2, 4]
@@ -1954,7 +1959,7 @@ pub(crate) fn ctor_fields(cx: &Cx, ctor: CtorId) -> Result<Vec<Binder>, CoreErro
 ///
 /// # Called by
 ///
-/// [`Walk::record_in`], `lus_backend::lower::leaves`.
+/// [`Walk::record_in`], `lus_backend::lower::leaves::Leaves::narrowed`.
 pub fn proven(
     cx: &Cx,
     binders: &[Binder],

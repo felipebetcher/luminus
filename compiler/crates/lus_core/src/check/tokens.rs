@@ -399,7 +399,7 @@ fn token(cx: &Cx, ty: &Value, former: GlobalId, rec: u32) -> Result<Token, CoreE
 ///
 /// # Called by
 ///
-/// `At::mend`, `lus_elab::moves::mend`.
+/// [`At::mend`], `lus_elab::moves::mend`.
 pub fn shell_taken(cx: &Cx, taken: &Value, rec: u32) -> Result<Option<Vec<Value>>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(gave), Some(unit)) = (
@@ -445,7 +445,7 @@ pub fn shell_taken(cx: &Cx, taken: &Value, rec: u32) -> Result<Option<Vec<Value>
 ///
 /// # Called by
 ///
-/// `At::mend`, `At::cut_tuple`, `lus_elab::moves::holds_every_piece`.
+/// [`At::mend`], [`At::cut_tuple`], `lus_elab::moves::holds_every_piece`.
 pub fn whole_by_type(cx: &Cx, depth: Lvl, ty: &Value, rec: u32) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
@@ -2371,7 +2371,7 @@ pub fn form_type(
 ///
 /// # Mirrors
 ///
-/// `lus_kernel::typing::match_type` checks this again (`lang.md` 2.6).
+/// `lus_kernel::forms::check_place` checks this again (`lang.md` 2.6).
 ///
 /// # Called by
 ///
