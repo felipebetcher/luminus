@@ -194,7 +194,7 @@ fn lowered(
     clock: &mut Clock,
     err: &mut dyn Write,
 ) -> Result<Program, u8> {
-    let asked = files::printed_path(&entry.file);
+    let asked = files::printed(&entry.file);
     let session = session_of(&entry.roots, std::slice::from_ref(&asked), target);
     clock.lap("modules and names");
     for input in session.input_errors() {

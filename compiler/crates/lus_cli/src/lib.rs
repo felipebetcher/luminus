@@ -602,7 +602,7 @@ fn dump_one(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    let asked = files::printed_path(file);
+    let asked = files::printed(file);
     let target = target.unwrap_or_else(build::default_target);
     let session = session_of(roots, std::slice::from_ref(&asked), target);
     for input in session.input_errors() {
@@ -669,7 +669,7 @@ fn not_checked(session: &Session, run: &Elaboration) -> Vec<NotChecked> {
 /// `lus dump tokens FILE` and `lus dump ast FILE`: what the file becomes on
 /// standard output, and its diagnostics on standard error in text form.
 fn dump_file(what: OneFile, file: &str, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    let display = files::printed_path(file);
+    let display = files::printed(file);
     let text = match files::read(file) {
         Ok(text) => text,
         Err(reason) => {

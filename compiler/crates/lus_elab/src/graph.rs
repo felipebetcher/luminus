@@ -1104,7 +1104,7 @@ fn add_root(roots: &mut Vec<Root>, name: String, given: String, identity: Option
 /// The path as the run prints it: the argument as it was given, with a
 /// leading `./` and a trailing `/` dropped. Everything else stays, `..` and
 /// `//` included.
-fn printed(path: &str) -> String {
+pub fn printed(path: &str) -> String {
     let mut base = path;
     // A trailing separator names the same directory. The root is only a
     // separator, so it keeps it.

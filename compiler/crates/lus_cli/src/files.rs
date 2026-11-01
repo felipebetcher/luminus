@@ -1,33 +1,16 @@
-//! How a path argument is printed, and how the one file of a `dump` is read.
+//! Where the module `std.target` is, and how the one file of a `dump` is read.
 //!
 //! `check` and `dump modules` go through `lus_elab`, which finds the files of a
 //! run itself. What is left here is what `dump tokens` and `dump ast` need: one
 //! file, named the way it was given.
 
+pub(crate) use lus_elab::graph::printed;
 use lus_elab::{DiskFiles, Files};
-
-/// The path as the run prints it: the argument as it was given, with a
-/// trailing `/` dropped and a leading `./` not printed.
-pub(crate) fn printed_path(arg: &str) -> String {
-    let mut base = arg;
-    // A trailing separator names the same directory. The root is only a
-    // separator, so it keeps it.
-    while base.len() > 1 && base.ends_with('/') {
-        base = base.get(..base.len() - 1).unwrap_or(base);
-    }
-    while let Some(rest) = base.strip_prefix("./") {
-        base = rest;
-    }
-    if base == "." {
-        base = "";
-    }
-    base.to_string()
-}
 
 /// Where the module `std.target` is, under the root `std` given as `dir`:
 /// the path the loader asks for `target.lus` there.
 pub(crate) fn target_path(dir: &str) -> String {
-    let dir = printed_path(dir);
+    let dir = printed(dir);
     match dir.as_str() {
         "" => "target.lus".to_string(),
         "/" => "/target.lus".to_string(),
@@ -45,36 +28,6 @@ pub(crate) fn read(path: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_file_argument_is_printed_as_it_was_given() {
-        assert_eq!(printed_path("examples/hello.lus"), "examples/hello.lus");
-        assert_eq!(printed_path("/tmp/a.lus"), "/tmp/a.lus");
-    }
-
-    #[test]
-    fn a_trailing_separator_is_not_printed() {
-        assert_eq!(printed_path("std/"), "std");
-        assert_eq!(printed_path("std///"), "std");
-    }
-
-    #[test]
-    fn a_leading_dot_is_not_printed() {
-        assert_eq!(printed_path("./std/a.lus"), "std/a.lus");
-        assert_eq!(printed_path("././std"), "std");
-        assert_eq!(printed_path("."), "");
-        assert_eq!(printed_path("./"), "");
-    }
-
-    #[test]
-    fn the_root_keeps_its_separator() {
-        assert_eq!(printed_path("/"), "/");
-    }
-
-    #[test]
-    fn a_dot_dot_is_kept_as_it_was_given() {
-        assert_eq!(printed_path("../std/a.lus"), "../std/a.lus");
-    }
 
     #[test]
     fn a_file_that_is_not_there_gives_its_reason() {
