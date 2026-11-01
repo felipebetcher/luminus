@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{
-    Block, CArg, CType, Datum, End, Function, Inlining, Inst, Lay, LayoutId, Op, Program, SymbolId,
-    Ty, ValueId, VariantId,
+    Block, CArg, CType, Datum, End, FuncId, Function, Inlining, Inst, Lay, LayoutId, Op, Program,
+    SymbolId, Ty, ValueId, VariantId,
 };
 
 /// The longest line a constant is written on whole. One that is longer is
@@ -155,20 +155,14 @@ pub fn print_program(program: &Program) -> String {
             let mark = if export.into { "into " } else { "" };
             let _ = write!(out, " -> {mark}{}", ctype_text(program, result));
         }
-        let name = program
-            .function(export.func)
-            .map(|function| function.name.clone())
-            .unwrap_or_else(|| format!("?{}", export.func.index()));
+        let name = function_name(program, export.func);
         let _ = writeln!(out, " = {name}");
     }
     if let Some(main) = program.main {
         if !out.is_empty() {
             out.push('\n');
         }
-        let name = program
-            .function(main)
-            .map(|function| function.name.clone())
-            .unwrap_or_else(|| format!("?{}", main.index()));
+        let name = function_name(program, main);
         let _ = writeln!(out, "main = {name}");
     }
     out
@@ -260,10 +254,7 @@ fn datum_text(program: &Program, datum: &Datum) -> String {
                 let _ = write!(out, "data d{}", id.index());
             }
             Datum::Code(id) => {
-                let name = program
-                    .function(*id)
-                    .map(|function| function.name.clone())
-                    .unwrap_or_else(|| format!("?{}", id.index()));
+                let name = function_name(program, *id);
                 let _ = write!(out, "code {name}");
             }
             Datum::Declared(id) => {
@@ -295,15 +286,8 @@ fn datum_text(program: &Program, datum: &Datum) -> String {
                 ctor,
                 fields,
             } => {
-                let def = program.variant(*variant);
-                let variant_name = def
-                    .map(|def| def.name.clone())
-                    .unwrap_or_else(|| format!("?{}", variant.index()));
-                let ctor_name = def
-                    .and_then(|def| def.ctor(*ctor))
-                    .map(|ctor| ctor.name.clone())
-                    .unwrap_or_else(|| format!("?{ctor}"));
-                let _ = write!(out, "{variant_name}.{ctor_name}(");
+                let made = ctor_text(program, *variant, *ctor);
+                let _ = write!(out, "{made}(");
                 todo.push(Piece::Text(")"));
                 for (number, field) in fields.iter().enumerate().rev() {
                     todo.push(Piece::Datum(field));
@@ -611,30 +595,28 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
             let _ = write!(out, "declared {name}");
         }
         Op::ConstCode(id) => {
-            let name = program
-                .function(*id)
-                .map(|function| function.name.clone())
-                .unwrap_or_else(|| format!("?{}", id.index()));
+            let name = function_name(program, *id);
             let _ = write!(out, "code {name}");
         }
         Op::SizeOf(lay) => {
             let _ = write!(out, "sizeof {}", lay_text(program, lay));
         }
-        Op::Equal { a, b, dec } => print_named("equal", *a, *b, *dec, program, out),
+        Op::Equal { a, b, dec } => {
+            let _ = write!(
+                out,
+                "equal {}, {} : {}",
+                value_text(*a),
+                value_text(*b),
+                ty_text(program, Ty::Variant(*dec))
+            );
+        }
         Op::Make {
             variant,
             ctor,
             fields,
         } => {
-            let def = program.variant(*variant);
-            let variant_name = def
-                .map(|def| def.name.clone())
-                .unwrap_or_else(|| format!("?{}", variant.index()));
-            let ctor_name = def
-                .and_then(|def| def.ctor(*ctor))
-                .map(|ctor| ctor.name.clone())
-                .unwrap_or_else(|| format!("?{ctor}"));
-            let _ = write!(out, "make {variant_name}.{ctor_name}({})", values(fields));
+            let made = ctor_text(program, *variant, *ctor);
+            let _ = write!(out, "make {made}({})", values(fields));
         }
         Op::FieldAddr { base, of, field } => {
             let _ = write!(
@@ -758,10 +740,7 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
             let _ = write!(out, "fromexposed {}", value_text(*number));
         }
         Op::ThreadCreate { handle, entry, arg } => {
-            let name = program
-                .function(*entry)
-                .map(|function| function.name.clone())
-                .unwrap_or_else(|| format!("?{}", entry.index()));
+            let name = function_name(program, *entry);
             let _ = write!(
                 out,
                 "threadcreate {}, {name}, {}",
@@ -784,10 +763,7 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
             );
         }
         Op::Call { func, args } => {
-            let name = program
-                .function(*func)
-                .map(|function| function.name.clone())
-                .unwrap_or_else(|| format!("?{}", func.index()));
+            let name = function_name(program, *func);
             let _ = write!(out, "call {name}({})", values(args));
         }
         Op::CallCode {
@@ -840,24 +816,6 @@ fn symbol_call(program: &Program, symbol: SymbolId, args: &[CArg]) -> String {
     format!("{name}({})", args.join(", "))
 }
 
-/// The ops that give back a variant and name it after a colon.
-fn print_named(
-    name: &str,
-    a: ValueId,
-    b: ValueId,
-    variant: VariantId,
-    program: &Program,
-    out: &mut String,
-) {
-    let _ = write!(
-        out,
-        "{name} {}, {} : {}",
-        value_text(a),
-        value_text(b),
-        ty_text(program, Ty::Variant(variant))
-    );
-}
-
 /// How a block ends.
 fn print_end(program: &Program, types: &BTreeMap<u32, Ty>, end: &End, out: &mut String) {
     match end {
@@ -893,10 +851,7 @@ fn print_end(program: &Program, types: &BTreeMap<u32, Ty>, end: &End, out: &mut 
             }
         }
         End::TailCall { func, args } => {
-            let name = program
-                .function(*func)
-                .map(|function| function.name.clone())
-                .unwrap_or_else(|| format!("?{}", func.index()));
+            let name = function_name(program, *func);
             let _ = write!(out, "tailcall {name}({})", values(args));
         }
         End::Unreachable => out.push_str("unreachable"),
@@ -939,6 +894,24 @@ fn ty_text(program: &Program, ty: Ty) -> String {
             .map(|def| def.name.clone())
             .unwrap_or_else(|| format!("?{}", id.index())),
     }
+}
+
+/// How a function is named.
+fn function_name(program: &Program, id: FuncId) -> String {
+    program
+        .function(id)
+        .map(|function| function.name.clone())
+        .unwrap_or_else(|| format!("?{}", id.index()))
+}
+
+/// How a constructor is named: `Variant.ctor`.
+fn ctor_text(program: &Program, variant: VariantId, ctor: u32) -> String {
+    let ctor_name = program
+        .variant(variant)
+        .and_then(|def| def.ctor(ctor))
+        .map(|ctor| ctor.name.clone())
+        .unwrap_or_else(|| format!("?{ctor}"));
+    format!("{}.{ctor_name}", ty_text(program, Ty::Variant(variant)))
 }
 
 /// How a struct layout is named.
