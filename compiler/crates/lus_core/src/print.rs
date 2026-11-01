@@ -245,38 +245,7 @@ pub fn print_open_term(
     term: TermId,
     options: PrintOptions,
 ) -> String {
-    print_open_term_with_marks(
-        store,
-        signature,
-        names,
-        scope,
-        term,
-        options,
-        &NothingInferred,
-    )
-}
-
-/// The same, showing what a pass inferred on the binders that carry no mark.
-/// This is what `lus dump core` writes once the passes have run.
-///
-/// # Cost
-///
-/// The same as [`print_open_term`]: one [`PrintScope::new`] over `scope` and one
-/// walk of the term.
-pub fn print_open_term_with_marks(
-    store: &TermStore,
-    signature: &Signature,
-    names: &dyn Fn(Name) -> String,
-    scope: &[Name],
-    term: TermId,
-    options: PrintOptions,
-    marks: &dyn InferredMarks,
-) -> String {
-    let hooks = Hooks {
-        marks,
-        modules: &NoModules,
-    };
-    print_open_term_hooked(store, signature, names, scope, term, options, hooks)
+    print_open_term_hooked(store, signature, names, scope, term, options, Hooks::none())
 }
 
 /// The same, with everything the caller hands over in `hooks`.
@@ -311,7 +280,8 @@ pub fn print_open_term_hooked(
             .unwrap_or(scope),
         _ => scope,
     };
-    let mut printer = Printer::new(store, signature, names, options, hooks, scope);
+    let scope = PrintScope::new(names, scope);
+    let mut printer = Printer::within(store, signature, names, options, hooks, &scope);
     printer.term(term, Place::Top, 0);
     printer.out
 }
@@ -413,7 +383,7 @@ pub fn print_open_term_in(
 ///
 /// # Cost
 ///
-/// Writes each side twice, each with its own [`PrintScope::new`]. When the two
+/// One [`PrintScope::new`] over `scope`, then writes each side once. When the two
 /// texts read the same it then looks for the first hidden difference:
 /// [`Printer::first_hidden_difference`] goes down the calls of the two terms
 /// together and, at each call, writes the head and every argument of both sides
@@ -435,8 +405,9 @@ pub fn print_open_pair(
     options: PrintOptions,
     hooks: Hooks<'_>,
 ) -> (String, String) {
+    let scope = PrintScope::new(names, scope);
     let side = |term: TermId, reveal: Vec<(TermId, usize)>, options: PrintOptions| {
-        let mut printer = Printer::new(store, signature, names, options, hooks, scope);
+        let mut printer = Printer::within(store, signature, names, options, hooks, &scope);
         printer.reveal = reveal;
         printer.term(term, Place::Top, 0);
         printer.out
@@ -448,7 +419,7 @@ pub fn print_open_pair(
     if found.0 != found.1 || options.implicits {
         return found;
     }
-    let mut walker = Printer::new(store, signature, names, options, hooks, scope);
+    let mut walker = Printer::within(store, signature, names, options, hooks, &scope);
     if let Some((at_left, at_right, position)) = walker.first_hidden_difference(left, right, 0) {
         let revealed = (
             side(left, vec![(at_left, position)], options),
@@ -583,19 +554,6 @@ struct Printer<'a> {
 }
 
 impl<'a> Printer<'a> {
-    /// A printer whose scope is the context `scope`, outermost first.
-    fn new(
-        store: &'a TermStore,
-        signature: &'a Signature,
-        names: &'a dyn Fn(Name) -> String,
-        options: PrintOptions,
-        hooks: Hooks<'a>,
-        scope: &[Name],
-    ) -> Self {
-        let scope = PrintScope::new(names, scope);
-        Printer::within(store, signature, names, options, hooks, &scope)
-    }
-
     /// A printer whose scope is a context whose names were written before.
     fn within(
         store: &'a TermStore,
