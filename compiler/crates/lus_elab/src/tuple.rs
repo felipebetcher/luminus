@@ -300,11 +300,7 @@ fn synthesized_fields(ctx: &mut Ctx, expr: ExprId, written: &[Arg]) -> Elab<Vec<
                     crate::ctx::LocalKind::Defined(Value::Rigid(Head::Var(other), spine))
                         if spine.is_empty() =>
                     {
-                        ctx.locals()
-                            .iter()
-                            .rev()
-                            .find(|held| held.level == *other && held.kind.binds())
-                            .cloned()
+                        ctx.local_at(*other).cloned()
                     }
                     _ => None,
                 }
@@ -587,12 +583,7 @@ fn names_the_loop(
             {
                 continue;
             }
-            let Some(local) = ctx
-                .locals()
-                .iter()
-                .find(|local| local.kind.binds() && local.level.0 == level)
-                .cloned()
-            else {
+            let Some(local) = ctx.local_at(lus_core::ids::Lvl(level)).cloned() else {
                 continue;
             };
             let Some(sym) = local.sym else {

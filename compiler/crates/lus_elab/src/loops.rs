@@ -577,12 +577,7 @@ fn loop_pass(
                 // In the body the token's name reaches the loop's binder,
                 // which holds it from turn to turn, not the one outside.
                 let named = match steps.is_empty() {
-                    true => ctx
-                        .locals()
-                        .iter()
-                        .rev()
-                        .find(|local| local.kind.binds() && local.level == *root)
-                        .and_then(|local| local.sym),
+                    true => ctx.local_at(*root).and_then(|local| local.sym),
                     false => None,
                 };
                 (start, first, binder, named)
@@ -810,11 +805,7 @@ fn loop_term(
         if level >= depth {
             continue;
         }
-        let sym = ctx
-            .locals()
-            .iter()
-            .find(|local| local.kind.binds() && local.level == level)
-            .and_then(|local| local.sym);
+        let sym = ctx.local_at(level).and_then(|local| local.sym);
         if let Some(sym) = sym
             && !written.contains(&sym)
         {
@@ -2824,12 +2815,7 @@ fn next_fuel(
 ) -> Elab<TermId> {
     // `below` is the field of the `acc` the body took apart, which is the
     // binder that follows the name of the loop.
-    let Some(ty) = ctx
-        .locals()
-        .iter()
-        .find(|local| local.kind.binds() && local.level == below)
-        .map(|local| local.ty.clone())
-    else {
+    let Some(ty) = ctx.local_at(below).map(|local| local.ty.clone()) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let Value::Pi(closure, _) = ctx.force(&ty)? else {

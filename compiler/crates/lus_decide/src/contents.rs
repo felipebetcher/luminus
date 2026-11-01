@@ -1517,7 +1517,7 @@ impl Run<'_, '_> {
         if normal.steps.is_empty() {
             return Ok(None);
         }
-        let Some(proof) = chain(self.cx, self.scope, &normal.from, &normal.steps)? else {
+        let Some(proof) = proof_of(self.cx, self.scope, &normal)? else {
             return Ok(None);
         };
         let nat = self.nat_ty()?;
@@ -2025,15 +2025,7 @@ pub fn proof_of(
     scope: &mut Scope<'_>,
     normal: &Normal,
 ) -> Result<Option<TermId>, CoreError> {
-    chain(cx, scope, &normal.from, &normal.steps)
-}
-
-fn chain(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    from: &Value,
-    steps: &[Step],
-) -> Result<Option<TermId>, CoreError> {
+    let (from, steps) = (&normal.from, &normal.steps);
     let whole_ty = type_of_value(cx, scope, from)?;
     let mut whole = from.clone();
     let mut proved: Option<TermId> = None;

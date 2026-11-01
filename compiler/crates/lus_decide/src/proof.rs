@@ -575,11 +575,10 @@ impl Currying<'_> {
         // defined variables, and leaves `sub(a, b)` the call the source wrote.
         // The call is then read as what it computes to, when that is a value.
         let forced = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
-        // A repeat of a closed count is read as it is written: a long repeat
-        // is never its cells (`lang.md` 2.11), and no atom of a goal needs
-        // them one by one.
-        let forced = if terms.folded || lus_core::eval::repeat_of(self.cx, &forced, rec)?.is_some()
-        {
+        // A repeat of a closed count is read as it is written, by
+        // `computed`: a long repeat is never its cells (`lang.md` 2.11), and
+        // no atom of a goal needs them one by one.
+        let forced = if terms.folded {
             forced
         } else {
             computed(self.cx, forced, rec)?

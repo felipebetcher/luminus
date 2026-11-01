@@ -20,7 +20,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::eval::project;
-use lus_core::ids::{Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{Lvl, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Args, Env, Value};
 use lus_diag::codes;
@@ -136,7 +136,7 @@ pub fn read_whole(
     };
     // A record is opened on a local that binds, so `None` here would say
     // "nothing was rebound" of a local that has a record.
-    let Some(ty) = level_type(ctx, local) else {
+    let Some(ty) = ctx.local_at(local).map(|local| local.ty.clone()) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let Some(ix) = local.to_index(ctx.depth()) else {
@@ -185,7 +185,7 @@ fn step(
 /// The variable of a local and its type, which is what a rebound field reads
 /// as.
 fn local_value(ctx: &mut Ctx, origin: Origin, level: Lvl) -> Elab<(TermId, Value)> {
-    let Some(ty) = level_type(ctx, level) else {
+    let Some(ty) = ctx.local_at(level).map(|local| local.ty.clone()) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let Some(ix) = level.to_index(ctx.depth()) else {
@@ -213,24 +213,6 @@ pub(crate) fn rebound_value(
     whole(ctx, origin, term, &opened, (&value, &ty, expected))
 }
 
-/// The type of the binder at a level.
-fn level_type(ctx: &Ctx, level: Lvl) -> Option<Value> {
-    ctx.locals()
-        .iter()
-        .rev()
-        .find(|local| local.kind.binds() && local.level == level)
-        .map(|local| local.ty.clone())
-}
-
-/// The name of the binder at a level, for the text of a path.
-fn level_name(ctx: &Ctx, level: Lvl) -> Option<Name> {
-    ctx.locals()
-        .iter()
-        .rev()
-        .find(|local| local.kind.binds() && local.level == level)
-        .map(|local| local.name)
-}
-
 /// How the source names a path, so that an error about one of its fields can
 /// say which one.
 fn path_text(ctx: &Ctx, term: TermId, depth: u32) -> String {
@@ -243,7 +225,7 @@ fn path_text(ctx: &Ctx, term: TermId, depth: u32) -> String {
             format!("{base}.{}", ctx.text_of(name))
         }
         Some(Term::Var(ix)) => Lvl::of_index(ctx.depth(), ix)
-            .and_then(|level| level_name(ctx, level))
+            .and_then(|level| ctx.local_at(level).map(|local| local.name))
             .map_or_else(|| "_".to_string(), |name| ctx.text_of(name)),
         _ => "_".to_string(),
     }

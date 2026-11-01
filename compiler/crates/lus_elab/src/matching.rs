@@ -2262,12 +2262,7 @@ fn keep_left_out(ctx: &mut Ctx, shape: &Shape<'_>, left: &[(usize, Lvl)]) -> Ela
     else {
         return Ok(());
     };
-    let Some(root_ty) = ctx
-        .locals()
-        .iter()
-        .rev()
-        .find(|local| local.kind.binds() && local.level == root)
-        .map(|local| local.ty.clone())
+    let Some(root_ty) = ctx.local_at(root).map(|local| local.ty.clone())
     else {
         return Ok(());
     };

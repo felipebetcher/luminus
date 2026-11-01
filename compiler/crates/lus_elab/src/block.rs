@@ -1532,12 +1532,7 @@ fn written_outside(
         if level >= depth {
             continue;
         }
-        let Some(sym) = ctx
-            .locals()
-            .iter()
-            .find(|local| local.kind.binds() && local.level == level)
-            .and_then(|local| local.sym)
-        else {
+        let Some(sym) = ctx.local_at(level).and_then(|local| local.sym) else {
             continue;
         };
         if made
@@ -1559,9 +1554,7 @@ fn written_outside(
             Ok((ty, value, term)) => (ty, value, Some(term)),
             Err(_) => {
                 let ty = ctx
-                    .locals()
-                    .iter()
-                    .find(|local| local.kind.binds() && local.level == level)
+                    .local_at(level)
                     .map(|local| local.ty.clone())
                     .ok_or(ElabError::Core(CoreError::BadId))?;
                 (ty, Value::var(level), None)

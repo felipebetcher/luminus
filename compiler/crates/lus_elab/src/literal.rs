@@ -44,17 +44,7 @@ enum Waits {
 /// its definition fixed, or LUS2002 where nothing did (`lang.md` 2.3).
 pub(crate) fn settle(ctx: &mut Ctx) -> Elab<()> {
     for literal in ctx.take_deferred_literals() {
-        let was = ctx.enter_scope(literal.scope.clone());
-        let origin = ctx.origin_of_expr(literal.expr);
-        let made = typed(
-            ctx,
-            (literal.expr, literal.digits, literal.negative),
-            &literal.expected,
-            Waits::No,
-        )
-        .and_then(|term| ctx.solve_for(origin, &literal.stands_for, term));
-        ctx.enter_scope(was);
-        made?;
+        settle_one(ctx, &literal)?;
     }
     // A binder an operation on those literals left out may be `Unit` now.
     crate::call::settle_units(ctx)
@@ -81,19 +71,25 @@ pub(crate) fn settle_known(ctx: &mut Ctx) -> Elab<()> {
             ctx.defer_literal(literal);
             continue;
         }
-        let was = ctx.enter_scope(literal.scope.clone());
-        let origin = ctx.origin_of_expr(literal.expr);
-        let made = typed(
-            ctx,
-            (literal.expr, literal.digits, literal.negative),
-            &literal.expected,
-            Waits::No,
-        )
-        .and_then(|term| ctx.solve_for(origin, &literal.stands_for, term));
-        ctx.enter_scope(was);
-        made?;
+        settle_one(ctx, &literal)?;
     }
     Ok(())
+}
+
+/// A literal that waited, typed in its own scope at the type it was
+/// expected at, and given to the unknown that stood for it.
+fn settle_one(ctx: &mut Ctx, literal: &DeferredLiteral) -> Elab<()> {
+    let was = ctx.enter_scope(literal.scope.clone());
+    let origin = ctx.origin_of_expr(literal.expr);
+    let made = typed(
+        ctx,
+        (literal.expr, literal.digits, literal.negative),
+        &literal.expected,
+        Waits::No,
+    )
+    .and_then(|term| ctx.solve_for(origin, &literal.stands_for, term));
+    ctx.enter_scope(was);
+    made
 }
 
 /// The literal at the type it is expected at.

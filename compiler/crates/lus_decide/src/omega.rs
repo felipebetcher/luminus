@@ -121,7 +121,7 @@ pub fn decide(problem: &Problem, goal: &[u32]) -> Decision {
 /// budget is the compiler's and not the language's (`lang.md` 3.1): a search
 /// that passes it is a `Fault`, and no answer about the problem.
 pub fn decide_within(problem: &Problem, goal: &[u32], budget: u64) -> Decision {
-    decide_remembering(problem, goal, budget, &mut Solved::default())
+    search(problem, goal, budget, None)
 }
 
 /// The components a search found to have a solution, by what they state,
@@ -289,6 +289,17 @@ pub fn decide_remembering(
     budget: u64,
     solved: &mut Solved,
 ) -> Decision {
+    search(problem, goal, budget, Some(solved))
+}
+
+/// [`decide_remembering`], or [`decide_within`] where there are no earlier
+/// searches to read and none to keep.
+fn search(
+    problem: &Problem,
+    goal: &[u32],
+    budget: u64,
+    mut solved: Option<&mut Solved>,
+) -> Decision {
     if let Err(place) = problem.check() {
         return Decision::Fault(if problem.mixed() == Some(place) {
             format!("the problem has a statement over unknowns of both sorts: {place:?}")
@@ -305,8 +316,13 @@ pub fn decide_remembering(
     let mut aside: Option<String> = None;
     for component in components {
         let goals = component.goals;
-        let stated = (!goals).then(|| Statements::of(problem, &component, budget));
-        if let Some(found) = stated.as_ref().and_then(|stated| solved.found.get(stated)) {
+        let stated =
+            (!goals && solved.is_some()).then(|| Statements::of(problem, &component, budget));
+        if let Some(found) = stated
+            .as_ref()
+            .zip(solved.as_deref())
+            .and_then(|(stated, solved)| solved.found.get(stated))
+        {
             for (unknown, value) in found {
                 if let Some(slot) = values.get_mut(unknown.0 as usize) {
                     *slot = value.clone();
@@ -333,7 +349,7 @@ pub fn decide_remembering(
                 );
             }
             Ok(Answer::Model(found)) => {
-                if let Some(stated) = stated {
+                if let (Some(stated), Some(solved)) = (stated, solved.as_deref_mut()) {
                     solved.found.insert(stated, found.clone());
                 }
                 for (unknown, value) in found {
@@ -911,9 +927,6 @@ impl Search<'_> {
         next: u32,
         depth: u32,
     ) -> Result<Outcome, String> {
-        if depth > MAX_CERTIFICATE {
-            return Err("the proof the search was building grew too deep".to_owned());
-        }
         let facts = self.with_bounds(facts);
         let (eliminations, steps, mark) = match self.solve(facts.clone(), certify, next, depth)? {
             Found::NoSolution(certificate) => return Ok(Outcome::NoSolution(certificate)),
@@ -945,18 +958,16 @@ impl Search<'_> {
     fn values(&self, eliminations: &[Elimination]) -> Result<Vec<BigUint>, String> {
         let found = reconstruct(self.fresh, eliminations)
             .ok_or_else(|| "the walk back found no value for an unknown".to_owned())?;
-        let mut values = Vec::with_capacity(self.problem.unknowns as usize);
-        for unknown in 0..self.problem.unknowns {
-            let value = found
-                .get(unknown as usize)
-                .cloned()
-                .ok_or_else(|| "the walk back left an unknown out".to_owned())?;
-            values.push(
+        // It has a slot for every unknown made so far, and the problem's come
+        // first.
+        found
+            .into_iter()
+            .take(self.problem.unknowns as usize)
+            .map(|value| {
                 BigUint::try_from(value)
-                    .map_err(|_| "the walk back gave an unknown a negative value".to_owned())?,
-            );
-        }
-        Ok(values)
+                    .map_err(|_| "the walk back gave an unknown a negative value".to_owned())
+            })
+            .collect()
     }
 
     /// The first guarded fact of the component whose guard holds at `values`
@@ -1181,7 +1192,12 @@ impl Search<'_> {
                 let (Some(up), Some(down)) = (facts.get(plus), facts.get(minus)) else {
                     return Err("an equality the search does not have".to_owned());
                 };
-                eliminations.push(pinned(up, down, unknown, self.natural(unknown)));
+                eliminations.push(from(
+                    std::slice::from_ref(up),
+                    std::slice::from_ref(down),
+                    unknown,
+                    self.natural(unknown),
+                ));
                 coming = substitute(&mut facts, plus, minus, unknown, &emitter);
                 continue;
             }
@@ -1229,7 +1245,7 @@ impl Search<'_> {
     fn shadows(
         &mut self,
         mut eliminations: Vec<Elimination>,
-        mut emitter: Emitter,
+        emitter: Emitter,
         lowers: Vec<Fact>,
         uppers: Vec<Fact>,
         rest: Vec<Fact>,
@@ -1290,12 +1306,10 @@ impl Search<'_> {
                 ..
             } => {
                 eliminations.extend(below);
-                let next = emitter.next;
-                let steps = std::mem::take(&mut emitter.steps);
                 Ok(Found::Model {
                     eliminations,
-                    steps,
-                    next,
+                    steps: emitter.steps,
+                    next: emitter.next,
                 })
             }
         }
@@ -1339,18 +1353,8 @@ impl Search<'_> {
             false,
         ));
         let low = match self.solve(low_facts, certify, above, depth + 1)? {
-            Found::Model {
-                eliminations,
-                steps,
-                next,
-            } => {
-                return Ok(Found::Model {
-                    eliminations,
-                    steps,
-                    next,
-                });
-            }
             Found::NoSolution(certificate) => certificate,
+            model => return Ok(model),
         };
 
         let mut high_lowers = lowers;
@@ -1374,18 +1378,8 @@ impl Search<'_> {
             above,
             depth + 1,
         )? {
-            Found::Model {
-                eliminations,
-                steps,
-                next,
-            } => {
-                return Ok(Found::Model {
-                    eliminations,
-                    steps,
-                    next,
-                });
-            }
             Found::NoSolution(certificate) => certificate,
+            model => return Ok(model),
         };
 
         // The split is read against the problem, so the term it cuts on is
@@ -1666,27 +1660,12 @@ fn opposite(facts: &[Fact], term: &Row) -> Option<usize> {
         .ok()
 }
 
-/// The two halves of an equality, which pin the unknown to one value.
+/// The bounds an elimination writes of the facts on the two sides.
 ///
-/// Only they are written down. An equality with a coefficient of one gives
-/// the unknown exactly, and the facts that named it were moved by the right
-/// multiple of the equality, so they hold at that value by construction.
-fn pinned(up: &Fact, down: &Fact, unknown: Unknown, natural: bool) -> Elimination {
-    let mut bounds: Vec<(BigInt, Linear)> = Vec::with_capacity(2);
-    for fact in [up, down] {
-        let coefficient = fact.term.coefficient(unknown);
-        if !coefficient.is_zero() {
-            bounds.push((coefficient.to_bigint(), fact.term.without(unknown).linear()));
-        }
-    }
-    Elimination {
-        unknown,
-        natural,
-        bounds,
-    }
-}
-
-/// The same, from facts already split into the two sides.
+/// An equality is written by its two halves alone. One with a coefficient of
+/// one gives the unknown exactly, and the facts that named it were moved by
+/// the right multiple of the equality, so they hold at that value by
+/// construction.
 fn from(lowers: &[Fact], uppers: &[Fact], unknown: Unknown, natural: bool) -> Elimination {
     let mut bounds: Vec<(BigInt, Linear)> = Vec::with_capacity(lowers.len() + uppers.len());
     for fact in lowers.iter().chain(uppers.iter()) {

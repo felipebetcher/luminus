@@ -400,7 +400,7 @@ fn is_value_form(ctx: &Ctx, term: TermId) -> bool {
 /// a `Type` binder, which is a key without the word. Each has a value at
 /// every instance and none in the generic body (`lang.md` 2.15).
 fn known_per_instance(ctx: &mut Ctx, level: Lvl) -> Elab<bool> {
-    let Some(local) = local_at(ctx, level).cloned() else {
+    let Some(local) = ctx.local_at(level).cloned() else {
         return Ok(false);
     };
     if !matches!(local.kind, LocalKind::Bound) {
@@ -412,19 +412,11 @@ fn known_per_instance(ctx: &mut Ctx, level: Lvl) -> Elab<bool> {
     Ok(matches!(ctx.force(&local.ty)?, Value::Sort(..)))
 }
 
-/// The local at a level, when it binds one.
-fn local_at<'a>(ctx: &'a Ctx<'_>, level: Lvl) -> Option<&'a crate::ctx::Local> {
-    ctx.locals()
-        .iter()
-        .rev()
-        .find(|local| local.level == level && local.kind.binds())
-}
-
 /// True when the variable at that level is a runtime variable of the scope:
 /// a parameter, a state or a pattern name that is no key, is not written
 /// `0` and whose type is not of class `0` (`lang.md` 2.15).
 fn runs(ctx: &mut Ctx, level: Lvl) -> Elab<bool> {
-    let Some(local) = local_at(ctx, level).cloned() else {
+    let Some(local) = ctx.local_at(level).cloned() else {
         return Ok(false);
     };
     if local.key || local.mark == Some(Mark::Erased) {
@@ -438,7 +430,7 @@ fn runs(ctx: &mut Ctx, level: Lvl) -> Elab<bool> {
 
 /// The name of the local at a level, as the source wrote it.
 fn local_name(ctx: &Ctx, level: Lvl) -> String {
-    local_at(ctx, level)
+    ctx.local_at(level)
         .map(|local| ctx.text_of(local.name))
         .unwrap_or_else(|| "_".to_string())
 }
@@ -575,7 +567,7 @@ fn fix_line(ctx: &Ctx, id: lus_core::ids::FixId) -> Option<u32> {
 /// A variable an evaluation stopped at: a parameter, a loop state, a name a
 /// pattern binds, or the function or loop the `const` stands in.
 fn describe_local(ctx: &Ctx, loc: Loc, level: Lvl) -> (String, String) {
-    let Some(local) = local_at(ctx, level) else {
+    let Some(local) = ctx.local_at(level) else {
         return ("_".to_string(), "a parameter".to_string());
     };
     let named = local.name != ctx.no_name();
@@ -807,7 +799,7 @@ fn is_key_form(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
                 let Some(level) = Lvl::of_index(depth, ix) else {
                     return Ok(false);
                 };
-                let Some(local) = local_at(ctx, level).cloned() else {
+                let Some(local) = ctx.local_at(level).cloned() else {
                     return Ok(false);
                 };
                 if !local.key {
@@ -950,7 +942,7 @@ pub(crate) fn runtime_variable(ctx: &mut Ctx, term: TermId) -> Elab<Option<Lvl>>
                 continue;
             }
             if let Some(LocalKind::Defined(value)) =
-                local_at(ctx, level).map(|local| local.kind.clone())
+                ctx.local_at(level).map(|local| local.kind.clone())
             {
                 let value = ctx.quote(&value)?;
                 todo.push((value, 0));
