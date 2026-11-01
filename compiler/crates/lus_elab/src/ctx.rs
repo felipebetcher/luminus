@@ -5818,7 +5818,7 @@ impl<'s> Ctx<'s> {
             module: self.module,
             statement: self.statement,
             store: self.cx.store().mark(),
-            signature: self.cx.signature_mut().mark(),
+            signature: self.cx.mark_signature(),
             metas: self.cx.metas_mut().mark(),
             levels: self.levels.mark(),
             binder_types: self.hole_reads.binder_types_kept(),
@@ -6036,7 +6036,7 @@ impl<'s> Ctx<'s> {
         }
         let globals_before = self.cx.signature().global_count();
         let type_cons_before = self.cx.signature().type_con_count();
-        self.cx.signature_mut().rewind(signature);
+        self.cx.rewind_signature(signature);
         let declared = self.cx.signature().global_count() < globals_before
             || self.cx.signature().type_con_count() < type_cons_before;
         self.cx.metas_mut().rewind(metas);

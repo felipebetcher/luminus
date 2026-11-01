@@ -621,7 +621,7 @@ impl Cx {
     /// # Called by
     ///
     /// [`crate::zonk::zonk_type_con`], `lus_elab::ctx::Ctx::declare_global`,
-    /// `lus_elab::ctx::Ctx::checkpoint`, `lus_elab::ctx::Ctx::go_back`,
+    /// [`Cx::rewind_signature`],
     /// `lus_elab::top::define`.
     pub fn signature_mut(&mut self) -> &mut Signature {
         // The value of a global reads the bodies and types of others, the
@@ -630,6 +630,37 @@ impl Cx {
         self.quoted = crate::quote::Quoted::default();
         *self.apart.get_mut() = crate::conv::Apart::default();
         &mut self.signature
+    }
+
+    /// [`Signature::mark`]. A mark changes no entry, only what a rewind
+    /// will put back, so every value kept stands.
+    ///
+    /// # Cost
+    ///
+    /// That of [`Signature::mark`].
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::checkpoint`.
+    pub fn mark_signature(&mut self) -> crate::signature::SignatureMark {
+        self.signature.mark()
+    }
+
+    /// [`Signature::rewind`], where the signature changed since `mark`. One
+    /// that did not is as it was there, and so is every value kept from it.
+    ///
+    /// # Cost
+    ///
+    /// [`Signature::changed_since`], and [`Cx::signature_mut`] and
+    /// [`Signature::rewind`] where it changed.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::go_back`.
+    pub fn rewind_signature(&mut self, mark: crate::signature::SignatureMark) {
+        if self.signature.changed_since(&mark) {
+            self.signature_mut().rewind(mark);
+        }
     }
 
     /// The metavariables.

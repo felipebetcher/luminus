@@ -1508,7 +1508,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// `lus_elab::ctx::Ctx::checkpoint`.
+    /// [`crate::eval::Cx::mark_signature`].
     pub fn mark(&mut self) -> SignatureMark {
         let mark = SignatureMark {
             globals: self.globals.len(),
@@ -1523,6 +1523,23 @@ impl Signature {
             ctors: self.watch.ctors.max(count(mark.ctors)),
         };
         mark
+    }
+
+    /// Whether an entry was added or changed since `mark`, or a builtin set.
+    ///
+    /// # Cost
+    ///
+    /// Reads a few lengths and compares the table of builtins.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::Cx::rewind_signature`].
+    pub fn changed_since(&self, mark: &SignatureMark) -> bool {
+        self.undo.len() != mark.undo
+            || self.globals.len() != mark.globals
+            || self.type_cons.len() != mark.type_cons
+            || self.ctors.len() != mark.ctors
+            || self.builtins != mark.builtins
     }
 
     /// Takes back every entry added since `mark` and every change to an older
@@ -1546,7 +1563,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// `lus_elab::ctx::Ctx::go_back`.
+    /// [`crate::eval::Cx::rewind_signature`].
     pub fn rewind(&mut self, mark: SignatureMark) {
         let mut bodies_changed = false;
         while self.undo.len() > mark.undo {
