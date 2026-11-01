@@ -1548,22 +1548,8 @@ fn tuple_layout(
     // An erased field is no part of the layout: each side drops its own, and
     // the fields left are compared in order (`lang.md` 4.6 and 5).
     loop {
-        let one_field = match one {
-            Some(binder) => {
-                let ty = eval_at(cx, &left_env, binder.ty, rec)?;
-                let erased = is_erased(cx, locals, binder, &ty)?;
-                Some((binder, ty, erased))
-            }
-            None => None,
-        };
-        let other_field = match other {
-            Some(binder) => {
-                let ty = eval_at(cx, &right_env, binder.ty, rec)?;
-                let erased = is_erased(cx, locals, binder, &ty)?;
-                Some((binder, ty, erased))
-            }
-            None => None,
-        };
+        let one_field = layout_field(cx, locals, &left_env, one, rec)?;
+        let other_field = layout_field(cx, locals, &right_env, other, rec)?;
         match (one_field, other_field) {
             (None, None) => return Ok(true),
             (Some((_, one_ty, true)), Some((_, _, true))) => {
@@ -1596,6 +1582,23 @@ fn tuple_layout(
             _ => return Ok(false),
         }
     }
+}
+
+/// One field of a tuple type for [`tuple_layout`], if there is one: its
+/// binder, its type under `env`, and whether it is erased.
+fn layout_field<'a>(
+    cx: &Cx,
+    locals: &Locals,
+    env: &Env,
+    binder: Option<&'a Binder>,
+    rec: u32,
+) -> Result<Option<(&'a Binder, Value, bool)>, CoreError> {
+    let Some(binder) = binder else {
+        return Ok(None);
+    };
+    let ty = eval_at(cx, env, binder.ty, rec)?;
+    let erased = is_erased(cx, locals, binder, &ty)?;
+    Ok(Some((binder, ty, erased)))
 }
 
 /// Whether a field of a tuple is erased: written `0`, or of a type of class
