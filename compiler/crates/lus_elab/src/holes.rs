@@ -5703,9 +5703,10 @@ impl Decide<'_> {
     /// a dump show.
     ///
     /// The text of a type is the same in every hole its hypothesis stands
-    /// in, where no branch defines a variable, no binder is written by the
-    /// fact it holds, and no two binders share a name: a print tells a
-    /// name that a later binder hides from that binder's.
+    /// in under the same names, where no branch defines a variable, no
+    /// binder is written by the fact it holds, and no two binders share a
+    /// name: a print tells a name that a later binder hides from that
+    /// binder's, and a binder of the type from a name in scope.
     fn shown_facts(&self, cx: &mut Cx, scope: &Unshown) -> Result<Vec<String>, CoreError> {
         let plain = self.by_origin.borrow().iter().all(Option::is_none) && {
             let mut names: Vec<Name> = scope.names.clone();
@@ -5713,35 +5714,45 @@ impl Decide<'_> {
             names.windows(2).all(|pair| pair[0] != pair[1])
         };
         let kept = self.kept(cx).filter(|_| plain);
+        let under = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            scope.names.hash(&mut hasher);
+            hasher.finish()
+        };
         let mut found = Vec::with_capacity(scope.facts.len());
         for at in 0..scope.facts.len() {
             let Some((text, ty, local)) = scope.facts.get(at).cloned() else {
                 continue;
             };
             let shown = match kept.zip(local) {
-                Some((reads, local)) => match reads.fact(local).shown {
-                    Some(shown) => {
-                        debug_assert!(
-                            !self.tries.tried() || {
-                                let left = cx.work_left();
-                                let mark = cx.store().mark();
-                                let now = self.show_at(cx, scope.depth, &scope.names, &ty);
-                                cx.set_work(left);
-                                cx.store_mut().rewind(mark);
-                                now.map_or(true, |now| now == shown)
-                            },
-                            "what was kept of the text of a hypothesis is not its text"
-                        );
-                        shown
-                    }
-                    None => {
-                        let shown = self.show_at(cx, scope.depth, &scope.names, &ty)?;
-                        if fixed(cx, scope.depth, &ty) {
-                            reads.keep_fact(local, |read| read.shown = Some(shown.clone()));
+                Some((reads, local)) => {
+                    match reads.fact(local).shown.filter(|(at, _)| *at == under) {
+                        Some((_, shown)) => {
+                            debug_assert!(
+                                !self.tries.tried() || {
+                                    let left = cx.work_left();
+                                    let mark = cx.store().mark();
+                                    let now = self.show_at(cx, scope.depth, &scope.names, &ty);
+                                    cx.set_work(left);
+                                    cx.store_mut().rewind(mark);
+                                    now.map_or(true, |now| now == shown)
+                                },
+                                "what was kept of the text of a hypothesis is not its text"
+                            );
+                            shown
                         }
-                        shown
+                        None => {
+                            let shown = self.show_at(cx, scope.depth, &scope.names, &ty)?;
+                            if fixed(cx, scope.depth, &ty) {
+                                reads.keep_fact(local, |read| {
+                                    read.shown = Some((under, shown.clone()))
+                                });
+                            }
+                            shown
+                        }
                     }
-                },
+                }
                 None => self.show_at(cx, scope.depth, &scope.names, &ty)?,
             };
             found.push(format!("{text}: {shown}"));
