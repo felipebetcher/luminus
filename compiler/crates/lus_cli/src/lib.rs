@@ -169,7 +169,7 @@ fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn
         return status;
     }
     match command {
-        Command::Check(check) => check_files(&check, settings, out, err),
+        Command::Check(check) => check_files(&check, out, err),
         Command::Build(what) => build::build(&what, &settings, err),
         Command::Run(running) => build::run(&running, &settings, out, err),
         Command::Dump(Dump::Rir(entry, target)) => build::dump_rir(&entry, target, out, err),
@@ -298,7 +298,7 @@ enum OneFile {
 /// `lus check`: finds the modules of the run, names their top level, checks
 /// the types of every definition, runs the kernel on those with no error,
 /// and prints the diagnostics to standard output in the order of the modules.
-fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+fn check_files(check: &Check, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut clock = Clock::new();
     let target = check.target.unwrap_or_else(build::default_target);
     let session = session_of(&check.roots, &check.paths, target);
@@ -312,7 +312,9 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     // stands in (`lang.md` section 3), so it is already among the errors of
     // the run.
     let mut passes = lus_elab::passes::finish(&mut run, passed);
-    passes.extend(declared_layouts(&session, &run));
+    // `check` says what `build` would of a declared type with no layout
+    // (LUS6009, `lang.md` 2.2).
+    passes.extend(lowering::declared_types_with_no_layout(&session, &run));
     clock.lap("passes over the core");
     let refused = kernel(&session, &mut run, &passes, pipeline);
     passes.extend(refused);
@@ -512,13 +514,6 @@ fn elaborate_beside_kernel(
         }
     });
     (run, passed, pipeline)
-}
-
-/// The declared types of the run that the backend has no layout for
-/// (LUS6009, `lang.md` 2.2). It is asked of every run, so that `check` says
-/// what `build` would.
-fn declared_layouts(session: &Session, run: &Elaboration) -> Vec<Diagnostic> {
-    lowering::declared_types_with_no_layout(session, run)
 }
 
 /// Every global the run declared, in the order the elaborator checked them,

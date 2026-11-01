@@ -17,7 +17,12 @@ pub fn render_json(diag: &Diagnostic, sources: &SourceMap) -> String {
     field(&mut out, "error", &quoted(codes::title(diag.code)), false);
     place(&mut out, sources, diag.loc, false);
     field(&mut out, "message", &quoted(&diag.message), false);
-    field(&mut out, "data", &data_object(&diag.data), false);
+    field(
+        &mut out,
+        "data",
+        &object(diag.data.iter().map(|(key, value)| (*key, value))),
+        false,
+    );
     field(&mut out, "notes", &notes(sources, &diag.notes), false);
     out.push('}');
     out
@@ -48,11 +53,12 @@ fn position(at: Position) -> String {
     )
 }
 
-/// The data fields as an object, in the order they were added.
-fn data_object(data: &[(&'static str, Data)]) -> String {
+/// Named values as an object, in their order: the data fields of an error,
+/// or a map among them.
+fn object<'a>(pairs: impl Iterator<Item = (&'a str, &'a Data)>) -> String {
     let mut out = String::new();
     out.push('{');
-    for (at, (key, value)) in data.iter().enumerate() {
+    for (at, (key, value)) in pairs.enumerate() {
         field(&mut out, key, &data_value(value), at == 0);
     }
     out.push('}');
@@ -75,15 +81,7 @@ fn data_value(value: &Data) -> String {
             out.push(']');
             out
         }
-        Data::Map(pairs) => {
-            let mut out = String::new();
-            out.push('{');
-            for (at, (key, item)) in pairs.iter().enumerate() {
-                field(&mut out, key, &data_value(item), at == 0);
-            }
-            out.push('}');
-            out
-        }
+        Data::Map(pairs) => object(pairs.iter().map(|(key, item)| (key.as_str(), item))),
     }
 }
 

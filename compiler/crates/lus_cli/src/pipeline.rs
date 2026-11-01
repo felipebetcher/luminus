@@ -140,10 +140,8 @@ impl Pipeline {
             Ok(handle) => Pipeline {
                 to_thread: Some(to_thread),
                 answer: Some(handle),
-                mark: StoreMark::default(),
-                at: (0, 0),
                 piece,
-                reached: Reached::default(),
+                ..Pipeline::stopped()
             },
             Err(_) => Pipeline::stopped(),
         }
@@ -182,7 +180,7 @@ impl Pipeline {
         let made_again = at < self.at;
         self.at = at;
         let failed = !session.diagnostics().is_empty() || !run.diagnostics().is_empty();
-        let roots = roots_of(run.ctx().cx().signature(), piece);
+        let roots = roots_in(run.ctx().cx().signature(), piece.globals, piece.type_cons);
         let delta =
             run.ctx_mut()
                 .cx_mut()
@@ -264,11 +262,6 @@ impl Pipeline {
     }
 }
 
-/// Where the copy of a piece starts reading: what the signature names for
-/// its globals and its type formers, and the proofs the library's names give
-/// on literals. The kernel reads what these reach and nothing else of the
-/// store; a copy that is asked for more says so, and its answer does not
-/// count.
 /// The roots of every global and every type of the signature: what a later
 /// reader of the run can reach.
 pub(crate) fn roots_of_all(signature: &Signature) -> Roots {
@@ -276,11 +269,11 @@ pub(crate) fn roots_of_all(signature: &Signature) -> Roots {
     roots_in(signature, globals, (0, signature.type_con_count()))
 }
 
-fn roots_of(signature: &Signature, piece: &Declared) -> Roots {
-    roots_in(signature, piece.globals, piece.type_cons)
-}
-
-/// The roots of the globals and the types in these ranges.
+/// Where the copy of a piece starts reading: what the signature names for
+/// the globals and the type formers in these ranges, and the proofs the
+/// library's names give on literals. The kernel reads what these reach and
+/// nothing else of the store; a copy that is asked for more says so, and its
+/// answer does not count.
 fn roots_in(signature: &Signature, globals: (u32, u32), type_cons: (u32, u32)) -> Roots {
     let mut roots = Roots::default();
     for at in globals.0..globals.1 {
@@ -379,20 +372,19 @@ impl Copy {
         self.signature = signature;
         self.info = info;
         self.mains.extend(mains);
-        let globals: Vec<GlobalId> = (declared.globals.0..declared.globals.1)
-            .map(GlobalId::new)
-            .collect();
+        let first = self.globals.len();
+        self.globals
+            .extend((declared.globals.0..declared.globals.1).map(GlobalId::new));
         let some_value = self.signature.builtins().some_value;
         let some_value = |name: Name| Some(name) == some_value;
         self.checking.module(
             &self.store,
             &self.signature,
             &self.info,
-            &globals,
+            self.globals.get(first..).unwrap_or_default(),
             &some_value,
             &self.mains,
         );
-        self.globals.extend(globals);
         (!self.checking.refused() && !self.store.missed()).then_some(())
     }
 
