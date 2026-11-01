@@ -846,16 +846,10 @@ fn is_content_of_array(
     let Value::Array(parts) = force_at(cx, expected.clone(), rec)? else {
         return Ok(false);
     };
-    let builtins = *cx.signature().builtins();
-    let (Some(list), Some(content)) = (
-        builtins.type_con(Known::PreludeList),
-        builtins.type_con(Known::PreludeContent),
-    ) else {
+    let Some((cell, cells)) = cells_of(cx, &parts.0) else {
         return Ok(false);
     };
     let depth = locals.depth();
-    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
-    let cells = Value::TypeCon(list, Rc::from(vec![cell.clone()]));
     if !same(cx, levels, depth, found, &cells, rec)? {
         return Ok(false);
     }
@@ -1076,16 +1070,22 @@ fn is_array_as_content(
     let Value::Array(parts) = force_at(cx, found.clone(), rec)? else {
         return Ok(false);
     };
-    let builtins = *cx.signature().builtins();
-    let (Some(list), Some(content)) = (
-        builtins.type_con(Known::PreludeList),
-        builtins.type_con(Known::PreludeContent),
-    ) else {
+    let Some((_, cells)) = cells_of(cx, &parts.0) else {
         return Ok(false);
     };
-    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
-    let cells = Value::TypeCon(list, Rc::from(vec![cell]));
     same(cx, levels, depth, expected, &cells, rec)
+}
+
+/// `Content(T)` and `List(Content(T))` for an element type `T`: the type of
+/// a cell of an array of `T`, and the type an erased array of `T` is
+/// (`lang.md` 2.10). `None` when the prelude lacks either.
+fn cells_of(cx: &Cx, elem: &Value) -> Option<(Value, Value)> {
+    let builtins = cx.signature().builtins();
+    let list = builtins.type_con(Known::PreludeList)?;
+    let content = builtins.type_con(Known::PreludeContent)?;
+    let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
+    let cells = Value::TypeCon(list, Rc::from(vec![cell.clone()]));
+    Some((cell, cells))
 }
 
 /// Whether a list literal fits an array type: `[a, b]` fits `[T; n]` when
@@ -1103,17 +1103,14 @@ fn array_literal(
     rec: u32,
 ) -> Result<Option<bool>, CoreError> {
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
-    if !matches!(node, Term::List(..) | Term::Repeat(..)) {
+    let (Term::List(written, _) | Term::Repeat(written, ..)) = node else {
         return Ok(None);
-    }
+    };
     let Value::Array(parts) = force_at(cx, expected.clone(), rec)? else {
         return Ok(None);
     };
     let (elem, len) = (parts.0.clone(), parts.1.clone());
     let depth = locals.depth();
-    let (Term::List(written, _) | Term::Repeat(written, ..)) = node else {
-        return Ok(None);
-    };
     // A literal written at another element type is a list, which is typed
     // as any term is: a list of contents stands for an erased array.
     let written = type_value(cx, levels, locals, written, rec)?;
