@@ -649,9 +649,19 @@ impl Fm {
         call(E::Global(self.c.access), &[ty, at, content, part])
     }
 
-    /// `Shell(ty, at, content, part)`.
-    pub fn shell(&self, ty: E, at: E, content: E, part: E) -> E {
-        call(E::Global(self.c.shell), &[ty, at, content, part])
+    /// `Shell(ty, at, content, part, taken)`, with `taken` the chain
+    /// `Gave(T, x, rest)` of each pair `(T, x)` in order, ending in `Unit`.
+    pub fn shell(&self, ty: E, at: E, content: E, part: E, taken: &[(E, E)]) -> E {
+        let taken = taken
+            .iter()
+            .rev()
+            .fold(self.unit(), |rest, (token_ty, token)| {
+                call(
+                    E::Global(self.c.gave),
+                    &[token_ty.clone(), token.clone(), rest],
+                )
+            });
+        call(E::Global(self.c.shell), &[ty, at, content, part, taken])
     }
 
     /// `Eq(ty, left, right)`.
@@ -1365,10 +1375,6 @@ pub fn point_as(part: E, how: Point, tracked: bool) -> (Fm, GlobalId) {
         fm.access(u.clone(), x_at.clone(), fm.init(u.clone(), value), part)
     };
     let pieces = tuple_ty(&[
-        (
-            "#shell",
-            fm.shell(ty.clone(), v("p"), old.clone(), part.clone()),
-        ),
         ("#x", x_access(&fm, of("old", 0), part.clone())),
         (
             "#y",
@@ -1378,6 +1384,10 @@ pub fn point_as(part: E, how: Point, tracked: bool) -> (Fm, GlobalId) {
                 fm.init(u.clone(), of("old", 1)),
                 part.clone(),
             ),
+        ),
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), old.clone(), part.clone(), &[]),
         ),
     ]);
     let changed = call(E::Ctor(fm.point_of), &[v("other"), of("old", 1)]);
@@ -1394,7 +1404,7 @@ pub fn point_as(part: E, how: Point, tracked: bool) -> (Fm, GlobalId) {
     ];
     let mut bindings = vec![("c", pieces, cut(v("access")))];
     let (content, given) = match how {
-        Point::Same => (old, vec![of("c", 1), of("c", 2)]),
+        Point::Same => (old, vec![of("c", 0), of("c", 1)]),
         Point::Written => {
             let nine = lit(9);
             bindings.push((
@@ -1404,7 +1414,7 @@ pub fn point_as(part: E, how: Point, tracked: bool) -> (Fm, GlobalId) {
                     u.clone(),
                     x_at.clone(),
                     fm.init(u.clone(), of("old", 0)),
-                    of("c", 1),
+                    of("c", 0),
                 ),
             ));
             bindings.push((
@@ -1413,25 +1423,25 @@ pub fn point_as(part: E, how: Point, tracked: bool) -> (Fm, GlobalId) {
                 fm.write(u.clone(), x_at.clone(), of("f", 0), nine.clone()),
             ));
             let written = call(E::Ctor(fm.point_of), &[nine, of("old", 1)]);
-            (fm.init(ty.clone(), written), vec![of("w", 0), of("c", 2)])
+            (fm.init(ty.clone(), written), vec![of("w", 0), of("c", 1)])
         }
-        Point::PiecesSwapped => (old, vec![here(of("c", 2)), of("c", 1)]),
-        Point::OneFieldTwice => (old, vec![here(of("c", 2)), of("c", 2)]),
+        Point::PiecesSwapped => (old, vec![here(of("c", 1)), of("c", 0)]),
+        Point::OneFieldTwice => (old, vec![here(of("c", 1)), of("c", 1)]),
         Point::AnotherPart => {
             params.push(plain("spare", x_access(&fm, of("old", 0), E::Part(1, 3))));
-            (old, vec![here(v("spare")), of("c", 2)])
+            (old, vec![here(v("spare")), of("c", 1)])
         }
         Point::AnotherContent => {
             params.push(plain("spare", x_access(&fm, v("other"), part.clone())));
-            (old, vec![here(v("spare")), of("c", 2)])
+            (old, vec![here(v("spare")), of("c", 1)])
         }
         Point::AnotherWhole => {
             params.push(plain("spare", x_access(&fm, v("other"), part.clone())));
-            (changed, vec![v("spare"), of("c", 2)])
+            (changed, vec![v("spare"), of("c", 1)])
         }
     };
     let result = fm.access(ty, v("p"), content.clone(), part);
-    let mended = mend(content, of("c", 0), &given);
+    let mended = mend(content, of("c", 2), &given);
     let mended = match how {
         Point::AnotherWhole => here(mended),
         _ => mended,
@@ -1462,12 +1472,12 @@ pub fn fill(written: bool) -> (Fm, GlobalId) {
     let at = |number| field(v("p"), number);
     let piece = |fm: &Fm, number| fm.access(u.clone(), at(number), fm.uninit(u.clone()), whole());
     let pieces = tuple_ty(&[
-        (
-            "#shell",
-            fm.shell(ty.clone(), v("p"), empty.clone(), whole()),
-        ),
         ("#x", piece(&fm, 0)),
         ("#y", piece(&fm, 1)),
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), empty.clone(), whole(), &[]),
+        ),
     ]);
     let mut bindings = vec![("c", pieces, cut(v("access")))];
     let (content, given) = if written {
@@ -1475,20 +1485,20 @@ pub fn fill(written: bool) -> (Fm, GlobalId) {
             bindings.push((
                 name,
                 fm.written(u.clone(), at(number), lit(value)),
-                fm.write(u.clone(), at(number), of("c", number + 1), lit(value)),
+                fm.write(u.clone(), at(number), of("c", number), lit(value)),
             ));
         }
         let built = call(E::Ctor(fm.point_of), &[lit(1), lit(2)]);
         (fm.init(ty.clone(), built), vec![of("x", 0), of("y", 0)])
     } else {
-        (empty.clone(), vec![of("c", 1), of("c", 2)])
+        (empty.clone(), vec![of("c", 0), of("c", 1)])
     };
     let params = [
         plain("p", fm.ref_of(ty.clone())),
         plain("access", fm.access(ty.clone(), v("p"), empty, whole())),
     ];
     let result = fm.access(ty, v("p"), content.clone(), whole());
-    let body = block(&bindings, mend(content, of("c", 0), &given));
+    let body = block(&bindings, mend(content, of("c", 2), &given));
     let id = fm.acting("fill", &params, result, body);
     (fm, id)
 }
@@ -1523,7 +1533,6 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
     let held = tuple(cell_ty.clone(), &[of("old", 0), of("old", 1)]);
     let held = fm.init(cell_ty.clone(), held);
     let pieces = tuple_ty(&[
-        ("#shell", fm.shell(ty.clone(), v("p"), old.clone(), whole())),
         (
             "#cap",
             fm.access(
@@ -1536,6 +1545,10 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
         (
             "#data",
             fm.access(cell_ty.clone(), data_at.clone(), held.clone(), whole()),
+        ),
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), old.clone(), whole(), &[]),
         ),
     ]);
     let stored = if agree {
@@ -1552,7 +1565,7 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
                 u.clone(),
                 cap_at.clone(),
                 fm.init(u.clone(), of("old", 0)),
-                of("c", 1),
+                of("c", 0),
             ),
         ),
         (
@@ -1563,7 +1576,7 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
         (
             "cleared",
             fm.forgotten(cell_ty.clone(), data_at.clone()),
-            fm.forget(cell_ty.clone(), data_at.clone(), held, of("c", 2)),
+            fm.forget(cell_ty.clone(), data_at.clone(), held, of("c", 1)),
         ),
         (
             "second",
@@ -1584,7 +1597,7 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
     ];
     let result = fm.access(ty, v("p"), content.clone(), whole());
     let pieces = [of("first", 0), here(of("second", 0))];
-    let body = block(&bindings, mend(content, of("c", 0), &pieces));
+    let body = block(&bindings, mend(content, of("c", 2), &pieces));
     let id = fm.acting("grow", &params, result, body);
     (fm, id)
 }
@@ -1606,10 +1619,6 @@ pub fn open(part: E, inside: E) -> (Fm, GlobalId) {
     let token = fm.access(u.clone(), v("at"), fm.init(u.clone(), of("old", 1)), inside);
     let pieces = tuple_ty(&[
         (
-            "#shell",
-            fm.shell(ty.clone(), v("p"), old.clone(), part.clone()),
-        ),
-        (
             "#n",
             fm.access(
                 u.clone(),
@@ -1619,6 +1628,10 @@ pub fn open(part: E, inside: E) -> (Fm, GlobalId) {
             ),
         ),
         ("#access", token),
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), old.clone(), part.clone(), &[]),
+        ),
     ]);
     let whole_access = fm.access(ty.clone(), v("p"), old.clone(), part);
     let params = [
@@ -1628,7 +1641,7 @@ pub fn open(part: E, inside: E) -> (Fm, GlobalId) {
         plain("access", whole_access.clone()),
     ];
     let bindings = [("c", pieces, here(cut(v("access"))))];
-    let body = block(&bindings, mend(old, of("c", 0), &[of("c", 1), of("c", 2)]));
+    let body = block(&bindings, mend(old, of("c", 2), &[of("c", 0), of("c", 1)]));
     let id = fm.acting("open", &params, whole_access, body);
     (fm, id)
 }
@@ -1648,10 +1661,6 @@ pub fn keeper(part: E) -> (Fm, GlobalId) {
     let old = fm.init(ty.clone(), v("old"));
     let pieces = tuple_ty(&[
         (
-            "#shell",
-            fm.shell(ty.clone(), v("p"), old.clone(), part.clone()),
-        ),
-        (
             "#n",
             fm.access(
                 u.clone(),
@@ -1661,6 +1670,10 @@ pub fn keeper(part: E) -> (Fm, GlobalId) {
             ),
         ),
         ("#heap", E::Global(fm.heap_token)),
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), old.clone(), part.clone(), &[]),
+        ),
     ]);
     let whole_access = fm.access(ty.clone(), v("p"), old.clone(), part);
     let params = [
@@ -1670,7 +1683,7 @@ pub fn keeper(part: E) -> (Fm, GlobalId) {
         plain("access", whole_access.clone()),
     ];
     let bindings = [("c", pieces, here(cut(v("access"))))];
-    let body = block(&bindings, mend(old, of("c", 0), &[of("c", 1), of("c", 2)]));
+    let body = block(&bindings, mend(old, of("c", 2), &[of("c", 0), of("c", 1)]));
     let id = fm.acting("keeper", &params, whole_access, body);
     (fm, id)
 }
@@ -1692,10 +1705,6 @@ pub fn staked(part: E, inside: E) -> (Fm, GlobalId) {
     let token = call(E::Global(fm.stake), &[E::Global(fm.name), inside]);
     let pieces = tuple_ty(&[
         (
-            "#shell",
-            fm.shell(ty.clone(), v("p"), old.clone(), part.clone()),
-        ),
-        (
             "#n",
             fm.access(
                 u.clone(),
@@ -1705,6 +1714,10 @@ pub fn staked(part: E, inside: E) -> (Fm, GlobalId) {
             ),
         ),
         ("#stake", token),
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), old.clone(), part.clone(), &[]),
+        ),
     ]);
     let whole_access = fm.access(ty.clone(), v("p"), old.clone(), part);
     let params = [
@@ -1713,7 +1726,7 @@ pub fn staked(part: E, inside: E) -> (Fm, GlobalId) {
         plain("access", whole_access.clone()),
     ];
     let bindings = [("c", pieces, here(cut(v("access"))))];
-    let body = block(&bindings, mend(old, of("c", 0), &[of("c", 1), of("c", 2)]));
+    let body = block(&bindings, mend(old, of("c", 2), &[of("c", 0), of("c", 1)]));
     let id = fm.acting("staked", &params, whole_access, body);
     (fm, id)
 }
@@ -1795,7 +1808,6 @@ pub fn whole_by_proof(how: Proof) -> (Fm, GlobalId) {
         &[part, v("q"), whole(), family, v("access"), proof],
     );
     let pieces = tuple_ty(&[
-        ("#shell", fm.shell(ty.clone(), v("p"), old.clone(), whole())),
         (
             "#n",
             fm.access(
@@ -1806,12 +1818,16 @@ pub fn whole_by_proof(how: Proof) -> (Fm, GlobalId) {
             ),
         ),
         ("#heap", E::Global(fm.heap_token)),
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), old.clone(), whole(), &[]),
+        ),
     ]);
     let mut params = vec![plain("p", fm.ref_of(ty.clone())), ghost("old", ty.clone())];
     params.extend(locals.iter().cloned());
     params.push(plain("access", fm.access(ty, v("p"), old.clone(), v("q"))));
     let bindings = [("all", all.clone(), moved), ("c", pieces, cut(v("all")))];
-    let body = block(&bindings, mend(old, of("c", 0), &[of("c", 1), of("c", 2)]));
+    let body = block(&bindings, mend(old, of("c", 2), &[of("c", 0), of("c", 1)]));
     let id = fm.acting("whole", &params, all, body);
     (fm, id)
 }
@@ -1841,10 +1857,6 @@ pub fn through() -> (Fm, GlobalId) {
     let tag = of("old", 1);
     let pieces = tuple_ty(&[
         (
-            "#shell",
-            fm.shell(some.clone(), v("p"), old.clone(), whole()),
-        ),
-        (
             "#top",
             fm.access(
                 u.clone(),
@@ -1862,6 +1874,10 @@ pub fn through() -> (Fm, GlobalId) {
                 whole(),
             ),
         ),
+        (
+            "#shell",
+            fm.shell(some.clone(), v("p"), old.clone(), whole(), &[]),
+        ),
     ]);
     let whole_access = fm.access(some.clone(), v("p"), old.clone(), whole());
     let params = [
@@ -1871,7 +1887,7 @@ pub fn through() -> (Fm, GlobalId) {
         plain("access", whole_access.clone()),
     ];
     let bindings = [("c", pieces, cut(v("access")))];
-    let body = block(&bindings, mend(old, of("c", 0), &[of("c", 1), of("c", 2)]));
+    let body = block(&bindings, mend(old, of("c", 2), &[of("c", 0), of("c", 1)]));
     let id = fm.acting("through", &params, whole_access, body);
     (fm, id)
 }
@@ -1894,12 +1910,12 @@ pub fn tagged(proved: u64) -> (Fm, GlobalId) {
     let at = field(v("p"), 0);
     let pieces = tuple_ty(&[
         (
-            "#shell",
-            fm.shell(ty.clone(), v("p"), empty.clone(), whole()),
-        ),
-        (
             "#n",
             fm.access(u.clone(), at.clone(), fm.uninit(u.clone()), whole()),
+        ),
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), empty.clone(), whole(), &[]),
         ),
     ]);
     let bindings = [
@@ -1907,7 +1923,7 @@ pub fn tagged(proved: u64) -> (Fm, GlobalId) {
         (
             "w",
             fm.written(u.clone(), at.clone(), lit(5)),
-            fm.write(u.clone(), at, of("c", 1), lit(5)),
+            fm.write(u.clone(), at, of("c", 0), lit(5)),
         ),
     ];
     let content =
@@ -1922,7 +1938,7 @@ pub fn tagged(proved: u64) -> (Fm, GlobalId) {
     let stated = content(&fm, fm.refl(u.clone(), lit(5)));
     let result = fm.access(ty.clone(), v("p"), stated, whole());
     let given = content(&fm, here(proof));
-    let body = block(&bindings, mend(given, of("c", 0), &[of("w", 0)]));
+    let body = block(&bindings, mend(given, of("c", 1), &[of("w", 0)]));
     let id = fm.acting("tagged", &params, result, body);
     (fm, id)
 }
@@ -1951,12 +1967,12 @@ pub fn retagged(proved: u64) -> (Fm, GlobalId) {
     let at = field(v("p"), 0);
     let pieces = tuple_ty(&[
         (
-            "#shell",
-            fm.shell(ty.clone(), v("p"), held.clone(), whole()),
-        ),
-        (
             "#n",
             fm.access(u.clone(), at.clone(), fm.init(u.clone(), lit(6)), whole()),
+        ),
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), held.clone(), whole(), &[]),
         ),
     ]);
     let bindings = [
@@ -1968,7 +1984,7 @@ pub fn retagged(proved: u64) -> (Fm, GlobalId) {
                 u.clone(),
                 at.clone(),
                 fm.init(u.clone(), lit(6)),
-                of("c", 1),
+                of("c", 0),
             ),
         ),
         (
@@ -1984,7 +2000,209 @@ pub fn retagged(proved: u64) -> (Fm, GlobalId) {
     let stated = content(&fm, 5, fm.refl(u.clone(), lit(5)));
     let result = fm.access(ty.clone(), v("p"), stated, whole());
     let given = content(&fm, 5, here(fm.refl(u.clone(), lit(proved))));
-    let body = block(&bindings, mend(given, of("c", 0), &[of("w", 0)]));
+    let body = block(&bindings, mend(given, of("c", 1), &[of("w", 0)]));
     let id = fm.acting("retagged", &params, result, body);
+    (fm, id)
+}
+
+/// The type of the `tracked` field of the record [`given_back`] cuts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tracked {
+    /// `Answer = tracked type { Pending, Ready }`, in `Asked = type {
+    /// Asked(n: u64, answer: Answer) }`: two tokens of the type may hold
+    /// different values.
+    Answer,
+    /// `K.Gate(0)`, in `Boxed = type (K: Kit) { Boxed(n: u64, gate:
+    /// K.Gate(0)) }` with `Kit = type { Kit(Gate: function (n: u64) ->
+    /// tracked Type) }`: a type a parameter fills in, as `A.Owned` of an
+    /// allocator.
+    Gate,
+    /// `Access(at, .Init(value))`, in `Held(at)`: an `extern` former, whose
+    /// type is all there is of a token.
+    Access,
+    /// `(stake: Stake(name, 1), heap: Heap)`, in `Paired = type { Paired(n:
+    /// u64, pair: (stake: Stake(name, 1), heap: Heap)) }`: a tuple of types
+    /// each of which is all there is of a token.
+    Tuple,
+}
+
+/// Which token the mend of [`given_back`] takes for the `tracked` field.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Given {
+    /// The one the cut gave out, with the content of the shell.
+    Its,
+    /// `other`, a token of the same type, with the content of the shell.
+    Another,
+    /// `other`, with a content that holds `other` at the field.
+    AnotherNamed,
+    /// The record is cut, mended with `other` named, and cut again; the
+    /// second mend takes the token of the first cut, with the content of
+    /// the second shell.
+    Stale,
+    /// The same, with the token of the second cut.
+    Fresh,
+}
+
+/// ```text
+/// given_back = function (<the record>, p: Ref(R), old: 0 R,
+///                        access: Access(p, .Init(old)), other: T)
+///     -> (access: Access(p, <the content>), left: T) {
+///     c = cut(access);
+///     m = mend(<the content>, c.shell, c.n, <a token>);
+///     (m, <the token left>)
+/// };
+/// ```
+/// `T` is the type of the `tracked` field of `R`, whose cut gives `n`, the
+/// token, and the shell last, which names the token where `T` does not fix
+/// it (`lang.md` 2.10). A token given where the shell names another is
+/// at `HERE`.
+pub fn given_back(tracked: Tracked, given: Given) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    // The type of the record, of its token and the parameters it is over,
+    // then its constructor and the fields before the token, taken from `old`.
+    let (ty, token_ty, mut params, ctor, before): (E, E, Vec<Param>, E, Vec<E>) = match tracked {
+        Tracked::Answer => {
+            let answer =
+                fm.c.b
+                    .declare_type_of("Answer", &[], &[], Some(Class::Tracked));
+            let _ = fm.c.b.declare_ctor(answer, "Pending", &[], &[]);
+            let _ = fm.c.b.declare_ctor(answer, "Ready", &[], &[]);
+            let token_ty = E::Con(answer);
+            let (asked, asked_of) = fm.record(
+                "Asked",
+                &[],
+                &[plain("n", u.clone()), plain("answer", token_ty.clone())],
+            );
+            let before = vec![of("old", 0)];
+            let ctor = E::Ctor(asked_of);
+            (E::Con(asked), token_ty, Vec::new(), ctor, before)
+        }
+        Tracked::Gate => {
+            let tracked_sort = E::Closed(fm.c.b.sort_of(SortClass::Tracked));
+            let gate = E::Pi(
+                vec![("n".to_string(), Written::None, u.clone())],
+                Box::new(tracked_sort),
+            );
+            let (kit, _) = fm.record("Kit", &[], &[plain("Gate", gate)]);
+            let token_ty = call(proj(v("K"), 0), &[lit(0)]);
+            let (boxed, boxed_of) = fm.record(
+                "Boxed",
+                &[ghost("K", E::Con(kit))],
+                &[plain("n", u.clone()), plain("gate", token_ty.clone())],
+            );
+            let before = vec![v("K"), of("old", 0)];
+            let params = vec![ghost("K", E::Con(kit))];
+            let ty = call(E::Con(boxed), &[v("K")]);
+            (ty, token_ty, params, E::Ctor(boxed_of), before)
+        }
+        Tracked::Access => {
+            let token_ty = fm.access(
+                u.clone(),
+                v("at"),
+                fm.init(u.clone(), of("old", 1)),
+                whole(),
+            );
+            let before = vec![v("at"), of("old", 0), of("old", 1)];
+            let params = vec![plain("at", fm.ref_of(u.clone()))];
+            let ty = call(E::Con(fm.held), &[v("at")]);
+            (ty, token_ty, params, E::Ctor(fm.held_of), before)
+        }
+        Tracked::Tuple => {
+            let stake = call(E::Global(fm.stake), &[E::Global(fm.name), whole()]);
+            let token_ty = tuple_ty(&[("stake", stake), ("heap", E::Global(fm.heap_token))]);
+            let (paired, paired_of) = fm.record(
+                "Paired",
+                &[],
+                &[plain("n", u.clone()), plain("pair", token_ty.clone())],
+            );
+            let before = vec![of("old", 0)];
+            (
+                E::Con(paired),
+                token_ty,
+                Vec::new(),
+                E::Ctor(paired_of),
+                before,
+            )
+        }
+    };
+    // An `Access` and a tuple of tokens fixed by their types are fixed by
+    // their types, and the shell names no token of them.
+    let named = matches!(tracked, Tracked::Answer | Tracked::Gate);
+    let pieces = |fm: &Fm, value: E| {
+        let content = fm.init(ty.clone(), value.clone());
+        let taken = match named {
+            true => vec![(token_ty.clone(), v("#token"))],
+            false => Vec::new(),
+        };
+        let n = fm.init(u.clone(), proj(value, 0));
+        tuple_ty(&[
+            ("#n", fm.access(u.clone(), field(v("p"), 0), n, whole())),
+            ("#token", token_ty.clone()),
+            (
+                "#shell",
+                fm.shell(ty.clone(), v("p"), content, whole(), &taken),
+            ),
+        ])
+    };
+    let access_of =
+        |fm: &Fm, value: E| fm.access(ty.clone(), v("p"), fm.init(ty.clone(), value), whole());
+    params.extend([
+        plain("p", fm.ref_of(ty.clone())),
+        ghost("old", ty.clone()),
+        plain("access", access_of(&fm, v("old"))),
+        plain("other", token_ty.clone()),
+    ]);
+    let renamed = call(ctor, &[before, vec![v("other")]].concat());
+    let mut bindings = vec![("c", pieces(&fm, v("old")), cut(v("access")))];
+    let (value, mended, left) = match given {
+        Given::Its => (
+            v("old"),
+            mend(
+                fm.init(ty.clone(), v("old")),
+                of("c", 2),
+                &[of("c", 0), of("c", 1)],
+            ),
+            v("other"),
+        ),
+        Given::Another => (
+            v("old"),
+            mend(
+                fm.init(ty.clone(), v("old")),
+                of("c", 2),
+                &[of("c", 0), here(v("other"))],
+            ),
+            of("c", 1),
+        ),
+        Given::AnotherNamed => (
+            renamed.clone(),
+            mend(
+                fm.init(ty.clone(), renamed.clone()),
+                of("c", 2),
+                &[of("c", 0), v("other")],
+            ),
+            of("c", 1),
+        ),
+        Given::Stale | Given::Fresh => {
+            let content = fm.init(ty.clone(), renamed.clone());
+            bindings.push((
+                "first",
+                access_of(&fm, renamed.clone()),
+                mend(content.clone(), of("c", 2), &[of("c", 0), v("other")]),
+            ));
+            bindings.push(("d", pieces(&fm, renamed.clone()), cut(v("first"))));
+            let (token, left) = match given {
+                Given::Stale => (here(of("c", 1)), of("d", 1)),
+                _ => (of("d", 1), of("c", 1)),
+            };
+            let mended = mend(content, of("d", 2), &[of("d", 0), token]);
+            (renamed, mended, left)
+        }
+    };
+    let mended_ty = access_of(&fm, value);
+    let result = tuple_ty(&[("#access", mended_ty.clone()), ("#left", token_ty.clone())]);
+    bindings.push(("m", mended_ty, mended));
+    let body = block(&bindings, tuple(result.clone(), &[v("m"), left]));
+    let id = fm.acting("given_back", &params, result, body);
     (fm, id)
 }

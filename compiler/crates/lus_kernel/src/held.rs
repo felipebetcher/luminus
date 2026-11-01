@@ -357,22 +357,10 @@ pub fn may_leave<S: Terms>(
 /// range of it, or the `Shell` of a record there.
 fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    let ty = whnf(kernel, ty)?;
-    let ValueKind::Global(former, spine) = ty.kind() else {
+    let Some((_, at, _)) = cell_token(kernel, ty)? else {
         return Ok(false);
     };
-    if Some(*former) != builtins.global(Known::MemoryAccess)
-        && Some(*former) != builtins.global(Known::MemoryShell)
-    {
-        return Ok(false);
-    }
-    let [Elim::App(args)] = spine.as_slice() else {
-        return Ok(false);
-    };
-    let [_, at, _, _] = args.as_slice() else {
-        return Ok(false);
-    };
-    let mut at = whnf(kernel, at)?;
+    let mut at = whnf(kernel, &at)?;
     // Each step goes one address outwards: from a field to its record, and
     // from a cell or a range to its array.
     loop {
@@ -432,23 +420,46 @@ pub fn dies_in_static<S: Terms>(
         return Ok(false);
     }
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    let ty = whnf(kernel, ty)?;
-    let ValueKind::Global(_, spine) = ty.kind() else {
+    let Some((cell_ty, _, content)) = cell_token(kernel, ty)? else {
         return Ok(false);
     };
-    let [Elim::App(args)] = spine.as_slice() else {
-        return Ok(false);
-    };
-    let [cell_ty, _, content, _] = args.as_slice() else {
-        return Ok(false);
-    };
-    let content = whnf(kernel, content)?;
+    let content = whnf(kernel, &content)?;
     if let ValueKind::Ctor(ctor, _) = content.kind()
         && Some(*ctor) == builtins.ctor(Known::PreludeContentCtorUninit)
     {
         return Ok(false);
     }
-    Ok(class::class_of(kernel, cx, cell_ty)? != Class4::Many)
+    Ok(class::class_of(kernel, cx, &cell_ty)? != Class4::Many)
+}
+
+/// The type, the address and the content of `ty` when it is an access,
+/// `Access(T, at, content, part)`, or a shell, `Shell(T, at, content, part,
+/// taken)` (`lang.md` 2.10): each states those three first.
+fn cell_token<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<(Value, Value, Value)>, Refusal> {
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::Global(former, spine) = ty.kind() else {
+        return Ok(None);
+    };
+    let arity = if Some(*former) == builtins.global(Known::MemoryAccess) {
+        4
+    } else if Some(*former) == builtins.global(Known::MemoryShell) {
+        5
+    } else {
+        return Ok(None);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    Ok(match args.as_slice() {
+        [cell_ty, at, content, ..] if args.len() == arity => {
+            Some((cell_ty.clone(), at.clone(), content.clone()))
+        }
+        _ => None,
+    })
 }
 
 /// What a mention found in a term is.

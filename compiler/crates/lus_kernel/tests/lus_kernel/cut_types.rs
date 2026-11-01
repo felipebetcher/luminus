@@ -62,14 +62,14 @@ fn taken_apart(
 /// point = function (p: Ref(Point), old: 0 Point, access: Access(p, .Init(old)))
 ///     -> Access(p, .Init(old)) {
 ///     c: T = cut(access);              // with `Taken::Bound`
-///     match <c or cut(access)> { (s, x, y) =>
-///         t: T = T{s, x, y};
-///         mend(.Init(old), t.0, t.1, t.2)
+///     match <c or cut(access)> { (x, y, s) =>
+///         t: T = T{x, y, s};
+///         mend(.Init(old), t.2, t.0, t.1)
 ///     }
 /// };
 /// ```
-/// `T` is `(shell: Shell(p, .Init(old)), x: Access(p.x, .Init(old.x)), y:
-/// Access(p.y, .Init(old.y)))`, the type of the cut.
+/// `T` is `(x: Access(p.x, .Init(old.x)), y: Access(p.y, .Init(old.y)),
+/// shell: Shell(p, .Init(old)))`, the type of the cut.
 fn rebuilt(taken: Taken) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
@@ -80,9 +80,12 @@ fn rebuilt(taken: Taken) -> (Fm, GlobalId) {
         fm.access(u.clone(), field(v("p"), number), value, whole())
     };
     let pieces = tuple_ty(&[
-        ("#shell", fm.shell(ty.clone(), v("p"), old.clone(), whole())),
         ("#x", piece(&fm, 0)),
         ("#y", piece(&fm, 1)),
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), old.clone(), whole(), &[]),
+        ),
     ]);
     let result = fm.access(ty.clone(), v("p"), old.clone(), whole());
     let params = [
@@ -90,14 +93,14 @@ fn rebuilt(taken: Taken) -> (Fm, GlobalId) {
         ("old", Written::Ghost, ty.clone()),
         plain("access", result.clone()),
     ];
-    let names = ["s", "x", "y"];
+    let names = ["x", "y", "s"];
     let inner = block(
         &[(
             "t",
             pieces.clone(),
-            tuple(pieces.clone(), &[v("s"), v("x"), v("y")]),
+            tuple(pieces.clone(), &[v("x"), v("y"), v("s")]),
         )],
-        mend(old, of("t", 0), &[of("t", 1), of("t", 2)]),
+        mend(old, of("t", 2), &[of("t", 0), of("t", 1)]),
     );
     let mut scope = Scope::new();
     scope.push_all(&["p", "old", "access"]);

@@ -10,8 +10,8 @@ use lus_core::testing::{Arm, Scope};
 use lus_kernel::Why;
 
 use crate::forms::{
-    self, E, Fm, Local, Point, Proof, Resource, TwoCells, block, call, cell, cut, end, field,
-    fields, frame, ghost, half, here, lit, mend, of, plain, tuple, tuple_ty, v, whole,
+    self, E, Fm, Given, Local, Point, Proof, Resource, Tracked, TwoCells, block, call, cell, cut,
+    end, field, fields, frame, ghost, half, here, lit, mend, of, plain, tuple, tuple_ty, v, whole,
 };
 
 // ---- the cell of a local ------------------------------------------------------
@@ -270,6 +270,67 @@ fn a_mend_below_part_1_with_a_field_that_holds_another_content_is_refused() {
 }
 
 #[test]
+fn a_mend_takes_back_the_token_its_shell_names() {
+    forms::given_back(Tracked::Answer, Given::Its).0.accepted();
+    forms::given_back(Tracked::Gate, Given::Its).0.accepted();
+    forms::given_back(Tracked::Access, Given::Its).0.accepted();
+}
+
+#[test]
+fn a_mend_that_gives_another_token_of_the_type_for_the_shells_is_refused() {
+    // A `.Pending` given back where the cut gave out a `.Read` holds
+    // `.Pending`, so the content of the shell is not what the record holds
+    // (`lang.md` 2.10).
+    let (fm, id) = forms::given_back(Tracked::Answer, Given::Another);
+    fm.refused(id, Why::Mend);
+}
+
+#[test]
+fn a_mend_whose_content_holds_the_token_it_is_given_passes() {
+    forms::given_back(Tracked::Answer, Given::AnotherNamed)
+        .0
+        .accepted();
+    forms::given_back(Tracked::Gate, Given::AnotherNamed)
+        .0
+        .accepted();
+}
+
+#[test]
+fn a_mend_that_gives_the_token_of_an_earlier_cut_is_refused() {
+    // Each cut gives a new token, and its shell names that one only.
+    let (fm, id) = forms::given_back(Tracked::Answer, Given::Stale);
+    fm.refused(id, Why::Mend);
+    forms::given_back(Tracked::Answer, Given::Fresh)
+        .0
+        .accepted();
+}
+
+#[test]
+fn a_token_of_a_type_a_parameter_fills_in_is_not_fixed_by_its_type() {
+    // `K.Gate(0)` names no `extern` former: two tokens of it may differ,
+    // as two `A.Owned` of an allocator may (`lang.md` 2.10).
+    let (fm, id) = forms::given_back(Tracked::Gate, Given::Another);
+    fm.refused(id, Why::Mend);
+}
+
+#[test]
+fn an_access_given_back_for_the_one_the_cut_gave_out_passes() {
+    // An `Access` is all its type says: any access of that type is the one
+    // the shell names.
+    forms::given_back(Tracked::Access, Given::Another)
+        .0
+        .accepted();
+}
+
+#[test]
+fn a_tuple_of_tokens_each_fixed_by_its_type_is_fixed_by_its_type() {
+    forms::given_back(Tracked::Tuple, Given::Its).0.accepted();
+    forms::given_back(Tracked::Tuple, Given::Another)
+        .0
+        .accepted();
+}
+
+#[test]
 fn a_mend_whose_dependent_fields_do_not_agree_is_refused() {
     let (fm, id) = forms::grow(false);
     fm.refused(id, Why::Mend);
@@ -298,7 +359,7 @@ fn a_cut_of_a_content_that_is_neither_empty_nor_full_is_refused() {
         ghost("held", fm.content(ty.clone())),
         plain("access", whole_access.clone()),
     ];
-    let pieces = tuple_ty(&[("#shell", fm.shell(ty, v("p"), v("held"), whole()))]);
+    let pieces = tuple_ty(&[("#shell", fm.shell(ty, v("p"), v("held"), whole(), &[]))]);
     let bindings = [("c", pieces, here(cut(v("access"))))];
     let body = block(&bindings, mend(v("held"), of("c", 0), &[]));
     let id = fm.acting("stuck", &params, whole_access, body);
@@ -314,7 +375,7 @@ fn a_cut_of_an_access_to_what_is_no_record_is_refused() {
         plain("p", fm.ref_of(u.clone())),
         plain("access", whole_access.clone()),
     ];
-    let shell = fm.shell(u.clone(), v("p"), fm.uninit(u.clone()), whole());
+    let shell = fm.shell(u.clone(), v("p"), fm.uninit(u.clone()), whole(), &[]);
     let bindings = [("c", tuple_ty(&[("#shell", shell)]), here(cut(v("access"))))];
     let body = block(&bindings, mend(fm.uninit(u), of("c", 0), &[]));
     let id = fm.acting("word", &params, whole_access, body);
@@ -370,9 +431,12 @@ fn a_cut_bound_in_an_erased_binding_is_refused() {
         )
     };
     let pieces = tuple_ty(&[
-        ("#shell", fm.shell(ty.clone(), v("p"), old.clone(), whole())),
         ("#x", piece(&fm, 0)),
         ("#y", piece(&fm, 1)),
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), old.clone(), whole(), &[]),
+        ),
     ]);
     let address = fm.ref_of(ty.clone());
     let params = [
@@ -654,9 +718,9 @@ fn the_bytes_of_a_string_literal_in_code_are_refused() {
 // ---- a form whose place states no type ----------------------------------------------
 
 /// The pieces the cut of an access to a `Buf` at `p` that holds `old` gives
-/// (`lang.md` 2.10): the shell, the access to the cell of `cap`, and the
-/// access to the cell of `data`, whose type mentions `cap` and so is a
-/// some-type. With `swapped` the two accesses stand in the other order.
+/// (`lang.md` 2.10): the access to the cell of `cap`, the access to the
+/// cell of `data`, whose type mentions `cap` and so is a some-type, and the
+/// shell. With `swapped` the two accesses stand in the other order.
 fn pieces_of_a_buf(fm: &Fm, swapped: bool) -> E {
     let u = fm.u64();
     let ty = E::Con(fm.buf);
@@ -678,11 +742,11 @@ fn pieces_of_a_buf(fm: &Fm, swapped: bool) -> E {
         whole(),
     );
     let data = fm.access(cell_ty, field(v("p"), 1), held, whole());
-    let shell = fm.shell(ty, v("p"), old, whole());
+    let shell = fm.shell(ty, v("p"), old, whole(), &[]);
     if swapped {
-        tuple_ty(&[("#shell", shell), ("#data", data), ("#cap", cap)])
+        tuple_ty(&[("#data", data), ("#cap", cap), ("#shell", shell)])
     } else {
-        tuple_ty(&[("#shell", shell), ("#cap", cap), ("#data", data)])
+        tuple_ty(&[("#cap", cap), ("#data", data), ("#shell", shell)])
     }
 }
 
@@ -769,7 +833,7 @@ fn a_tuple_type_whose_value_is_not_named_self_is_a_record_and_no_some_type() {
 }
 
 /// `again = function (p: Ref(Point), old: 0 Point, access: Access(p, old))
-/// -> Access(p, old) { match cut(access) { (shell, x, y) { mend(old, shell,
+/// -> Access(p, old) { match cut(access) { (x, y, shell) { mend(old, shell,
 /// x, y) } } }`. A branch has a hypothesis between its scrutinee and what it
 /// matched (`lang.md` 2.6), and a cut stands in code only, so no type states
 /// it: a cut that is taken apart is bound in front of its statement (2.7),
@@ -791,7 +855,7 @@ fn a_cut_taken_apart_where_it_stands_has_no_hypothesis_to_state() {
     let body = fields(
         cut(v("access")),
         result.clone(),
-        &["shell", "x", "y"],
+        &["x", "y", "shell"],
         mend(old, v("shell"), &[v("x"), v("y")]),
     );
     let id = fm.acting("again", &params, result, here(body));

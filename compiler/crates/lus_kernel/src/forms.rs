@@ -1122,8 +1122,9 @@ enum Piece {
     /// The token of the cut's former at the cell of a field in the program,
     /// by its number.
     Cell(usize),
-    /// A `tracked` field of the content, by the type it comes out at.
-    Token(Value),
+    /// A `tracked` field of the content, by its number and the type it
+    /// comes out at.
+    Token(usize, Value),
 }
 
 /// What a cut takes apart (`lang.md` 2.10, 4.6).
@@ -1244,7 +1245,7 @@ fn cutting<S: Terms>(
                         None => return Err(kernel.refuse(origin, Why::NoPart)),
                     }
                 };
-                pieces.push(Piece::Token(token));
+                pieces.push(Piece::Token(number, token));
             }
         }
     }
@@ -1303,7 +1304,7 @@ fn piece_type<S: Terms>(
     at: Origin,
 ) -> Result<Value, Refusal> {
     let number = match piece {
-        Piece::Token(token) => return Ok(token.clone()),
+        Piece::Token(_, token) => return Ok(token.clone()),
         Piece::Cell(number) => *number,
     };
     let cell_ty = match at_stated(kernel, cut, number)? {
@@ -1432,7 +1433,7 @@ fn fits<S: Terms>(
     at: Origin,
 ) -> Result<bool, Refusal> {
     let number = match piece {
-        Piece::Token(token) => return conv(kernel, depth, given, token),
+        Piece::Token(_, token) => return conv(kernel, depth, given, token),
         Piece::Cell(number) => *number,
     };
     let (former, arity) = match cut.taken {
@@ -1765,8 +1766,8 @@ fn closed_value_type<S: Terms>(
 }
 
 /// The type of the cut by field of an access to a record (`lang.md` 2.10):
-/// the tuple of the shell of the record and of what [`cutting`] gives for
-/// each field that is not erased, in order. A field that is a token writes
+/// the tuple of what [`cutting`] gives for each field that is not erased, in
+/// order, and of the shell of the record last. A field that is a token writes
 /// no mark: an `Access` and a `Shell` are of class `tracked` by their type.
 /// The cut of a `Device` has no shell (4.6).
 fn cut_type<S: Terms>(
@@ -1782,20 +1783,24 @@ fn cut_type<S: Terms>(
     };
     let taken = (&ty, &record_at, content.as_ref(), &part);
     let cut = cutting(kernel, cx, taken, None, Why::Cut, at)?;
-    let mut types = Vec::with_capacity(cut.pieces.len() + 1);
-    if let Some(content) = content {
-        let shell_id = named(
-            kernel,
-            kernel.signature.builtins().global(Known::MemoryShell),
-            at,
-        )?;
-        types.push(applied_to(shell_id, vec![ty, record_at, content, part]));
-    }
+    let length = cut.pieces.len() + usize::from(content.is_some());
+    let first = eval::placeholders(kernel, count(length), at)?;
+    let mut types = Vec::with_capacity(length);
     for piece in &cut.pieces {
         types.push(piece_type(kernel, &cut, piece, at)?);
     }
-    // No piece of a cut speaks of another, so no type names a binder.
-    let first = eval::placeholders(kernel, count(types.len()), at)?;
+    // No piece of a cut speaks of another. The shell names the tokens
+    // before it, by the variables of their binders.
+    if let Some(content) = content {
+        let vars = fresh(first, cut.pieces.len());
+        types.push(shell_type(
+            kernel,
+            &cut,
+            [ty, record_at, content, part],
+            &vars,
+            at,
+        )?);
+    }
     let name = lus_core::ids::Name(0);
     let made = types
         .iter()
@@ -2411,8 +2416,8 @@ fn view_type<S: Terms>(
     let shell = kernel.signature.builtins().global(Known::MemoryShell);
     let stated = match taken_args(kernel, &access_ty)? {
         Some((ty, record_at, Some(content), _)) => Some((ty, record_at, content)),
-        _ => match arguments(kernel, &access_ty, shell, 4)?.as_deref() {
-            Some([ty, record_at, content, _]) => {
+        _ => match arguments(kernel, &access_ty, shell, 5)?.as_deref() {
+            Some([ty, record_at, content, _, _]) => {
                 Some((ty.clone(), record_at.clone(), content.clone()))
             }
             _ => None,
@@ -2452,9 +2457,9 @@ fn view_type<S: Terms>(
 }
 
 /// The cut by field of an access to a record (`lang.md` 2.10), checked
-/// against the tuple type its place states: the shell of the record, then
-/// what [`cutting`] gives for each field that is not erased, in order. The
-/// cut of a `Device` has no shell (4.6).
+/// against the tuple type its place states: what [`cutting`] gives for each
+/// field that is not erased, in order, then the shell of the record, which
+/// names the tokens before it. The cut of a `Device` has no shell (4.6).
 fn check_cut<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2470,12 +2475,12 @@ fn check_cut<S: Terms>(
     let taken = (&ty, &record_at, content.as_ref(), &part);
     let cut = cutting(kernel, cx, taken, None, Why::Cut, at)?;
     let (telescope, list, vars) = given_tuple(kernel, cx, expected, at)?;
-    let (shell, fields) = match content {
-        Some(_) => match list.split_first() {
-            Some((shell, fields)) => (Some(shell), fields),
+    let (fields, shell) = match content {
+        Some(_) => match list.split_last() {
+            Some((shell, fields)) => (fields, Some(shell)),
             None => return Err(kernel.refuse(at, Why::Mismatch)),
         },
-        None => (None, list.as_slice()),
+        None => (list.as_slice(), None),
     };
     if fields.len() != cut.pieces.len() {
         return Err(kernel.refuse(at, Why::Mismatch));
@@ -2484,21 +2489,8 @@ fn check_cut<S: Terms>(
     // piece of a cut speaks of another, so a type that names one of them
     // converts with none.
     let under = Lvl(cx.depth().0.saturating_add(count(list.len())));
-    if let (Some(shell), Some(content)) = (shell, content) {
-        let shell_id = named(
-            kernel,
-            kernel.signature.builtins().global(Known::MemoryShell),
-            at,
-        )?;
-        let wanted = applied_to(shell_id, vec![ty, record_at, content, part]);
-        let given = binder_type(kernel, &telescope, shell, &[])?;
-        if !conv(kernel, under, &given, &wanted)? {
-            return Err(kernel.refuse(at, Why::Mismatch));
-        }
-    }
-    let before = usize::from(shell.is_some());
     for (number, (binder, piece)) in fields.iter().zip(&cut.pieces).enumerate() {
-        let earlier = vars.get(..before + number).unwrap_or(&[]);
+        let earlier = vars.get(..number).unwrap_or(&[]);
         let given = binder_type(kernel, &telescope, binder, earlier)?;
         let mut named = BTreeSet::new();
         occurring(kernel, &given, (cx.depth(), under), under, &mut named)?;
@@ -2506,7 +2498,50 @@ fn check_cut<S: Terms>(
             return Err(kernel.refuse(at, Why::Mismatch));
         }
     }
+    // The shell names the tokens of the cut by the variables of their
+    // binders: no other cut gave them (`lang.md` 2.10).
+    if let (Some(shell), Some(content)) = (shell, content) {
+        let earlier = vars.get(..fields.len()).unwrap_or(&[]);
+        let wanted = shell_type(kernel, &cut, [ty, record_at, content, part], earlier, at)?;
+        let given = binder_type(kernel, &telescope, shell, earlier)?;
+        if !conv(kernel, under, &given, &wanted)? {
+            return Err(kernel.refuse(at, Why::Mismatch));
+        }
+    }
     Ok(())
+}
+
+/// `Shell(ty, at, content, part, taken)`, the shell the cut `cut` gives
+/// beside its pieces, whose variables are `vars` (`lang.md` 2.10). `taken`
+/// is `Gave(T, x, rest)` for each token that comes out and is not fixed by
+/// its type ([`fixed_by_type`]), in the order of the fields, `T` its type
+/// and `x` the variable of its piece, and ends in `Unit`.
+fn shell_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cut: &Cutting,
+    [ty, record_at, content, part]: [Value; 4],
+    vars: &[Value],
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let (Some(shell), Some(gave), Some(unit)) = (
+        builtins.global(Known::MemoryShell),
+        builtins.global(Known::MemoryGave),
+        builtins.type_con(Known::PreludeUnit),
+    ) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let mut taken = Value::new(ValueKind::TypeCon(unit, Few::new()));
+    for (piece, var) in cut.pieces.iter().zip(vars).rev() {
+        let Piece::Token(_, token) = piece else {
+            continue;
+        };
+        if fixed_by_type(kernel, token)? {
+            continue;
+        }
+        taken = applied_to(gave, vec![token.clone(), var.clone(), taken]);
+    }
+    Ok(applied_to(shell, vec![ty, record_at, content, part, taken]))
 }
 
 /// The mend of an access to a record (`lang.md` 2.10): the content it has
@@ -2516,7 +2551,8 @@ fn check_cut<S: Terms>(
 /// Either it is the content of the shell, and the mend gives it back at the
 /// part of the shell, or the part is 1 (`Why::Whole` else). A variant is
 /// mended to the constructor the content of its shell states, or to
-/// `.Uninit`, and to no other ([`cutting`]).
+/// `.Uninit`, and to no other ([`cutting`]). Each token given back holds
+/// what the content says of its field ([`tokens_held`]).
 fn mend_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2536,10 +2572,10 @@ fn mend_type<S: Terms>(
     if let Some(first) = arguments(kernel, &shell_ty, builtins.type_con(Known::DeviceDevice), 3)? {
         return mend_device_type(kernel, cx, content, parts, &first, at);
     }
-    let Some(args) = arguments(kernel, &shell_ty, builtins.global(Known::MemoryShell), 4)? else {
+    let Some(args) = arguments(kernel, &shell_ty, builtins.global(Known::MemoryShell), 5)? else {
         return Err(kernel.refuse_at(shell, Why::Mismatch));
     };
-    let [ty, record_at, cut_content, part] = args.as_slice() else {
+    let [ty, record_at, cut_content, part, taken_list] = args.as_slice() else {
         return Err(kernel.refuse_at(shell, Why::Mismatch));
     };
     let Some(content_former) = builtins.type_con(Known::PreludeContent) else {
@@ -2555,6 +2591,7 @@ fn mend_type<S: Terms>(
     let taken = (ty, record_at, Some(&content), part);
     let cut = cutting(kernel, cx, taken, Some(cut_content), Why::Mend, at)?;
     mended(kernel, cx, &cut, fields, at)?;
+    tokens_held(kernel, cx, &cut, fields, taken_list)?;
     access_to(
         kernel,
         [ty.clone(), record_at.clone(), content, part.clone()],
@@ -2712,6 +2749,171 @@ fn mended<S: Terms>(
     Ok(())
 }
 
+/// Checks that each token given back to a mend holds what the content of
+/// the mend has at its field (`lang.md` 2.10; `Why::Mend` else). A token
+/// whose type is all there is of it ([`fixed_by_type`]) is the one the shell
+/// names, whatever token it is, and `taken` has no place for it. Any other
+/// is the one the shell names when it converts with the variable at its
+/// place in `taken`. Such a token holds what the content of the shell has at
+/// its field; any token holds itself. So a token of the same type that the
+/// cut did not give out, or that another cut gave out, does not stand for
+/// the shell's.
+fn tokens_held<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    cut: &Cutting,
+    parts: &[TermId],
+    taken: &Value,
+) -> Result<(), Refusal> {
+    let Some(content) = &cut.instance else {
+        return Ok(());
+    };
+    let mut tokens = Vec::new();
+    for (&given, piece) in parts.iter().zip(&cut.pieces) {
+        if let Piece::Token(number, token_ty) = piece {
+            tokens.push((given, *number, fixed_by_type(kernel, token_ty)?));
+        }
+    }
+    let named = tokens.iter().filter(|(_, _, fixed)| !fixed).count();
+    let names = shell_names(kernel, taken, named)?;
+    let mut names = names.into_iter();
+    let depth = cx.depth();
+    for (given, number, fixed) in tokens {
+        let name = match fixed {
+            true => None,
+            false => names.next(),
+        };
+        let value = crate::action::value_of(kernel, cx, given)?;
+        let field = Slot::Field(number);
+        let malformed = kernel.refuse_at(given, Why::Malformed);
+        let says = content.slot(&cut.record, field).ok_or(malformed)?;
+        let is_named = match &name {
+            Some(name) => conv(kernel, depth, &value, name)?,
+            None => fixed,
+        };
+        let of_shell = cut
+            .stated
+            .as_ref()
+            .and_then(|stated| stated.slot(&cut.record, field));
+        let holds = match of_shell {
+            Some(of_shell) if is_named => conv(kernel, depth, &says, &of_shell)?,
+            _ => false,
+        };
+        if !holds && !conv(kernel, depth, &says, &value)? {
+            return Err(kernel.refuse_at(given, Why::Mend));
+        }
+    }
+    Ok(())
+}
+
+/// The tokens a shell names, `x` of each `Gave(T, x, rest)` of `taken` in
+/// order, read as far as the first `count` of them. The chain names no more
+/// where it is anything else, `Unit` at its end.
+fn shell_names<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    taken: &Value,
+    count: usize,
+) -> Result<Vec<Value>, Refusal> {
+    let gave = kernel.signature.builtins().global(Known::MemoryGave);
+    let mut names = Vec::with_capacity(count);
+    let mut rest = taken.clone();
+    while names.len() < count {
+        let Some(args) = arguments(kernel, &rest, gave, 3)? else {
+            break;
+        };
+        let [_, token, tail] = args.as_slice() else {
+            break;
+        };
+        names.push(token.clone());
+        rest = tail.clone();
+    }
+    Ok(names)
+}
+
+/// True when a token of type `ty` is all its type says (`lang.md` 2.10):
+/// `ty` is an `extern` former applied, no parameter of which is a `tracked
+/// Type`, a `type` of one constructor with no field, or a tuple of such
+/// types. An `extern` former has no constructor to tell two tokens apart, so
+/// two tokens of one such type hold the same: an `Access`, an `Alloc`, a
+/// `Shell` or a `Stake`. A former that takes a `tracked Type` holds a token
+/// of it. A `type` of one constructor with no field has that one value, and
+/// a tuple of such types has one value at each field. Any other type, and
+/// one a variable stands for, such as `A.Owned` of an allocator `A`, may
+/// hold two tokens that differ.
+fn fixed_by_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
+    let normal = whnf(kernel, ty)?;
+    let (id, spine) = match normal.kind() {
+        ValueKind::Global(id, spine) => (*id, spine),
+        ValueKind::TypeCon(id, _) => {
+            let signature = kernel.signature;
+            let fieldless = |ctor| {
+                signature
+                    .ctor(ctor)
+                    .is_some_and(|ctor| kernel.store.telescope_len(ctor.fields) == 0)
+            };
+            return Ok(match signature.type_con(*id) {
+                Some(decl) => matches!(decl.ctors.as_slice(), [only] if fieldless(*only)),
+                None => false,
+            });
+        }
+        ValueKind::TupleTy(telescope, _) => {
+            let telescope = telescope.clone();
+            eval::enter(kernel, Origin::CHECKER)?;
+            let fixed = fields_fixed(kernel, &telescope);
+            eval::leave(kernel);
+            return fixed;
+        }
+        _ => return Ok(false),
+    };
+    let declared = kernel
+        .signature
+        .global(id)
+        .is_some_and(|decl| decl.kind == GlobalKind::Extern && decl.body.is_none());
+    if !declared || !spine.iter().all(|elim| matches!(elim, Elim::App(_))) {
+        return Ok(false);
+    }
+    let mut former = eval::declared_type(kernel, id, Origin::CHECKER)?;
+    let mut depth = Lvl(0);
+    loop {
+        let opened = whnf(kernel, &former)?;
+        let ValueKind::Pi(telescope, closure, _) = opened.kind() else {
+            return Ok(true);
+        };
+        let list = binders(kernel, telescope, Origin::CHECKER)?;
+        let vars = fresh(depth, list.len());
+        for (number, binder) in list.iter().enumerate() {
+            let earlier = vars.get(..number).unwrap_or(&[]);
+            let param = binder_type(kernel, telescope, binder, earlier)?;
+            let param = whnf(kernel, &param)?;
+            if matches!(param.kind(), ValueKind::Sort(_, SortClass::Tracked)) {
+                return Ok(false);
+            }
+        }
+        former = eval::open(kernel, closure, &vars, Origin::CHECKER)?;
+        depth = Lvl(depth.0.saturating_add(count(list.len())));
+    }
+}
+
+/// True when the type of every field of the tuple type `telescope` is all
+/// there is of a token of it ([`fixed_by_type`]). A field may mention the
+/// ones before it, so each is read under new variables for them.
+fn fields_fixed<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    telescope: &Telescope,
+) -> Result<bool, Refusal> {
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    let first = eval::placeholders(kernel, count(list.len()), Origin::CHECKER)?;
+    let vars = fresh(first, list.len());
+    for (number, binder) in list.iter().enumerate() {
+        let earlier = vars.get(..number).unwrap_or(&[]);
+        let field = binder_type(kernel, telescope, binder, earlier)?;
+        if !fixed_by_type(kernel, &field)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 // ---- a `match` on an address ------------------------------------------------------
 
 /// Checks the cell a `match` on an address reads its tag from (`lang.md`
@@ -2719,7 +2921,7 @@ fn mended<S: Terms>(
 /// whose constructors refine no index: a variant or a record. `place.at`
 /// is an address in the program of type `Ref(S)`, and `place.access` is a
 /// token, at any part, of type `Access(S, at, .Init(scrutinee), part)`, or
-/// `Shell(S, at, .Init(scrutinee), part)` where [`shell_keeps_tag`] holds
+/// `Shell(S, at, .Init(scrutinee), part, taken)` where [`shell_keeps_tag`] holds
 /// of `S` (`lang.md` 2.10). The token stands erased: it is mentioned and not
 /// taken, and says which value the cell holds.
 ///
@@ -2765,12 +2967,12 @@ pub(crate) fn check_place<S: Terms>(
     let access_ty = type_of(kernel, &cx.erased(), place.access)?;
     let args = match arguments(kernel, &access_ty, builtins.global(Known::MemoryAccess), 4)? {
         Some(args) => Some(args),
-        None => match arguments(kernel, &access_ty, builtins.global(Known::MemoryShell), 4)? {
+        None => match arguments(kernel, &access_ty, builtins.global(Known::MemoryShell), 5)? {
             Some(args) if shell_keeps_tag(kernel, cx, scrutinee_ty)? => Some(args),
             _ => None,
         },
     };
-    let Some([ty, cell, content, _]) = args.as_deref() else {
+    let Some([ty, cell, content, ..]) = args.as_deref() else {
         return Err(kernel.refuse_at(place.access, Why::Mismatch));
     };
     let address = eval(kernel, cx.env(), place.at)?;

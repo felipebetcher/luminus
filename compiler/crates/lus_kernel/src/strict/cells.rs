@@ -1072,8 +1072,8 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     }
 
     /// The cut of a record (`lang.md` 2.10), bound to the tuple type `ty`
-    /// of its pieces: the shell, then for each field that is not erased,
-    /// the access to it where it is in the program, or the token it holds.
+    /// of its pieces: for each field that is not erased, the access to it
+    /// where it is in the program, or the token it holds, then the shell.
     /// The record is read where the shell says it is. `None` when no record
     /// of this memory is there.
     ///
@@ -1094,11 +1094,14 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             return Ok(None);
         };
         let list = eval::binders(self.kernel, telescope, at)?;
-        let Some(first) = list.first() else {
+        let Some((last, before)) = list.split_last() else {
             return Ok(None);
         };
+        // The shell comes last and names the tokens before it; the record
+        // and its address, which are read here, name none of them.
+        let earlier = eval::fresh(self.cx.depth(), before.len());
         let shell_ty = apart(self.kernel, |kernel| {
-            let shell = eval::binder_type(kernel, telescope, first, &[])?;
+            let shell = eval::binder_type(kernel, telescope, last, &earlier)?;
             eval::whnf(kernel, &shell)
         })?;
         let shell_id = self.kernel.signature.builtins().global(Known::MemoryShell);
@@ -1120,7 +1123,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             return Err(self.malformed(at));
         };
         self.shells.insert(symbol, (cell, path, record));
-        let mut pieces = vec![shell];
+        let mut pieces = Vec::new();
         for (class, value) in fields {
             match class {
                 lus_core::ids::Class::Zero => {}
@@ -1131,6 +1134,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                 _ => pieces.push(self.token(at)?),
             }
         }
+        pieces.push(shell);
         Ok(Some(Value::new(ValueKind::Tuple(pieces.into()))))
     }
 

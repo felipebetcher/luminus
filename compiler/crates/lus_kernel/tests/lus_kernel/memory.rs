@@ -777,16 +777,16 @@ fn fielded() -> (Fm, lus_core::ids::GlobalId) {
     let old = fm.init(ty.clone(), first.clone());
     let pieces = forms::tuple_ty(&[
         (
-            "#shell",
-            fm.shell(ty.clone(), at.clone(), old.clone(), whole()),
-        ),
-        (
             "#x",
             fm.access(u.clone(), x_at.clone(), fm.init(u.clone(), lit(1)), whole()),
         ),
         (
             "#y",
             fm.access(u.clone(), y_at, fm.init(u.clone(), lit(2)), whole()),
+        ),
+        (
+            "#shell",
+            fm.shell(ty.clone(), at.clone(), old.clone(), whole(), &[]),
         ),
     ]);
     let new = fm.init(ty.clone(), then.clone());
@@ -805,7 +805,7 @@ fn fielded() -> (Fm, lus_core::ids::GlobalId) {
                 u.clone(),
                 x_at.clone(),
                 fm.init(u.clone(), lit(1)),
-                forms::of("c", 1),
+                forms::of("c", 0),
             ),
         ),
         (
@@ -818,8 +818,8 @@ fn fielded() -> (Fm, lus_core::ids::GlobalId) {
             fm.access(ty.clone(), at.clone(), new.clone(), whole()),
             forms::mend(
                 new,
-                forms::of("c", 0),
-                &[forms::of("s", 0), forms::of("c", 2)],
+                forms::of("c", 2),
+                &[forms::of("s", 0), forms::of("c", 1)],
             ),
         ),
         (
