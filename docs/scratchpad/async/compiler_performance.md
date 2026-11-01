@@ -220,14 +220,55 @@ more allocations are made. Freeing a value (the walk of `drop` and
   of unfoldings in `Cx`, keyed by the base and the run, has no cycle; it
   needs every reader of an `Unfold` to go through it (about 45 places)
   for an estimated 1% of instructions and 5.7% of allocations.
-- **A store with rewind for the kernel's values: to measure.** The kernel
-  checks one definition at a time and backtracks nowhere, so a store
-  truncated at the end of each definition frees what it made without a
-  walk. For the core it does not fit: the garbage is made inside an
-  operation, not in an attempt undone, and a rewind inside one would
-  leave the glued cells of older values pointing at what it cut.
-- **A summary of what a fact mentions, for deciding holes: to measure.**
-  A few bits per term saying which variables, globals and metas it
-  mentions answer "this fact cannot touch the goal" without reading it,
-  as Lean keeps flags in every expression. A false "maybe" only costs
-  reading the fact.
+- **A store with rewind for the kernel's values: measured, not taken.**
+  The kernel is a third of the CPU of a check, on a thread beside the
+  elaborator, and 28% of the allocations; freeing and allocating are about
+  14% of its time, so a store would save about 4% of the instructions and
+  none of the time of a check, which the elaborator bounds. Truncated at
+  the end of each definition it holds what the definition made: 1.5 GB
+  over 1617 definitions, 57 MB in the largest (the median 0.07 MB), above
+  a peak of about 187 MB. Truncating sooner leaves the normal forms the
+  kernel keeps in older nodes pointing at what was cut. For the core it
+  does not fit either: the garbage is made inside an operation, not in an
+  attempt undone.
+- **A summary of what a fact mentions, for deciding holes: measured, not
+  taken.** Deciding holes is 18% of the elaborator; the content steps
+  such a summary would skip are 2.7% of that, and the arithmetic reads
+  only the facts the rings reach, with what it read kept.
+
+## Work the elaborator does again
+
+On `evented`, a quarter of the allocations of the elaborating thread
+(10.8M of 41.9M; `ring` 24%, `driver` 15.5%) are made in attempts that a
+rewind then undoes, counted once where attempts nest:
+
+| Where | Undone | Rewinds | What is done again |
+|---|--:|--:|---|
+| `block.rs` `in_front` | 3.40M | 36 | a loop in front of its statement that changes nothing, elaborated again where it stands |
+| `moves.rs` `undo` | 2.55M | 309 | a statement up to the request that asks a move, done again under the move |
+| `loops.rs` `loop_term` | 1.95M | 36 | the first pass of a loop, done again with its hidden states |
+| `top.rs` `attempts_short` | 1.21M | 11 | a definition done again with the fuel a recursion asked |
+| `moves.rs` `holds_every_piece` | 0.70M | 165 | a probe |
+| `block.rs` `match_walk` | 0.62M | 30 | a walk of a `match` that was not quiet |
+
+- **A loop in front that changes nothing: done.** The second elaboration
+  gave the same term in every case (91 in `evented`, `ring` and `driver`,
+  compared term by term), and the core and the hole decisions of every
+  file of `std/` dump the same. Kept as a quiet walk of a `match` is:
+  -8.2% instructions and -7.6% allocations on `evented`, -7.0% and -6.7%
+  on `ring`, -5.7% and -4.9% on `driver`.
+- **The others are not repeats.** A move changes the scope the statement
+  is elaborated in, the second pass of a loop has its states, and a fuel
+  changes the definition. Avoiding them is elaborating once with what the
+  first pass would find deferred.
+
+## The kernel beside the elaborator
+
+Run after the elaborator instead of beside it, a check of `ring` takes
+74.9G instructions instead of 76.0G and peaks at 151 MB instead of 188 MB:
+each piece sent to the kernel's thread carries a copy of the signature
+and the tables, and the two threads hold their memory at once. That is
+the price of the time the thread saves. How far behind the kernel runs
+moves the peak too: with the loops above kept, the elaborator runs ahead
+and the peak of `ring` beside the kernel is 6 MB higher, while run after
+it is 2% lower.
