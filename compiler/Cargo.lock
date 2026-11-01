@@ -289,7 +289,6 @@ name = "lus_decide"
 version = "0.0.0"
 dependencies = [
  "lus_core",
- "lus_testkit",
  "num-bigint",
 ]
 

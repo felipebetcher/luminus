@@ -14,4 +14,3 @@ num-bigint = { workspace = true }
 
 [dev-dependencies]
 lus_core = { workspace = true, features = ["testing"] }
-lus_testkit = { workspace = true }
