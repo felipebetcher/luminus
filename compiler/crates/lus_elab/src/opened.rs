@@ -21,7 +21,7 @@
 use lus_core::error::CoreError;
 use lus_core::eval::project;
 use lus_core::ids::{Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
-use lus_core::term::{Binder, LetData, Term, Written};
+use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Args, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -69,14 +69,15 @@ fn rebind_at(
     let level = ctx.push_defined(None, name, value_ty.clone(), made);
     open_with(ctx, place, level);
     let body = body(ctx)?;
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
+    Ok(crate::memory::binding(
+        ctx,
         name,
         ty,
-        written: Written::None,
+        Written::None,
         value,
         body,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+        origin,
+    ))
 }
 
 /// Where a rebind put one field, when it put it in a local of its own.

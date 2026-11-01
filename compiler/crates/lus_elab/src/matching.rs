@@ -368,14 +368,15 @@ fn after_the_scrutinee(
     let mut term = made?;
     let ty = found.ok_or(ElabError::Core(CoreError::BadId))?;
     if let Some((name, ty_term)) = binder {
-        let id = ctx.cx_mut().store_mut().add_let(LetData {
+        term = crate::memory::binding(
+            ctx,
             name,
-            ty: ty_term,
-            written: Written::None,
-            value: subject.term,
-            body: term,
-        });
-        term = ctx.add(Term::Let(id), origin);
+            ty_term,
+            Written::None,
+            subject.term,
+            term,
+            origin,
+        );
     }
     Ok((term, ty))
 }
@@ -1195,14 +1196,15 @@ fn close_binding(ctx: &mut Ctx, shape: &Shape<'_>, term: TermId) -> Elab<TermId>
     if shape.bound.is_none() {
         return Ok(term);
     }
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: shape.bound_name,
-        ty: shape.outer_ty,
-        written: Written::None,
-        value: shape.subject.term,
-        body: term,
-    });
-    Ok(ctx.add(Term::Let(id), shape.subject.origin))
+    Ok(crate::memory::binding(
+        ctx,
+        shape.bound_name,
+        shape.outer_ty,
+        Written::None,
+        shape.subject.term,
+        term,
+        shape.subject.origin,
+    ))
 }
 
 // ---- an inductive type ------------------------------------------------------
@@ -2714,14 +2716,15 @@ fn close_as(ctx: &mut Ctx, named: Option<Named>, body: TermId) -> Elab<TermId> {
         return Ok(made);
     }
     let value = quote(ctx.cx_mut(), named.level, &named.whole, QuoteMode::Folded)?;
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: named.name,
-        ty: named.ty,
-        written: Written::None,
+    Ok(crate::memory::binding(
+        ctx,
+        named.name,
+        named.ty,
+        Written::None,
         value,
         body,
-    });
-    Ok(ctx.add(Term::Let(id), named.origin))
+        named.origin,
+    ))
 }
 
 /// A walk that puts the value of one binder in place of each use of it, and
@@ -3050,14 +3053,15 @@ impl Inline<'_> {
         let value = placed(ctx, value, origin, 0)?;
         let ty = quote(ctx.cx_mut(), outside, self.ty, QuoteMode::Folded)?;
         let body = ctx.add(Term::Match(made), origin);
-        let bound = ctx.cx_mut().store_mut().add_let(LetData {
-            name: self.name,
+        Ok(Some(crate::memory::binding(
+            ctx,
+            self.name,
             ty,
-            written: Written::None,
+            Written::None,
             value,
             body,
-        });
-        Ok(Some(ctx.add(Term::Let(bound), origin)))
+            origin,
+        )))
     }
 
     /// [`Inline::term`] on each term of a range.
@@ -3453,15 +3457,16 @@ fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) 
     let Some(name) = name else {
         return Ok(body);
     };
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
+    let origin = ctx.origin_of_pat(case.pat);
+    Ok(crate::memory::binding(
+        ctx,
         name,
         ty,
-        written: Written::None,
-        value: shape.scrutinee,
+        Written::None,
+        shape.scrutinee,
         body,
-    });
-    let origin = ctx.origin_of_pat(case.pat);
-    Ok(ctx.add(Term::Let(id), origin))
+        origin,
+    ))
 }
 
 // ---- a tuple ----------------------------------------------------------------

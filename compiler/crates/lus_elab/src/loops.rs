@@ -24,8 +24,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, LevelId, Lvl, Mark, MetaId, Name, Origin, TermId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
-    Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
-    Written,
+    Binder, BranchData, FixData, FixKind, MatchData, PiClass, SortClass, Term, Unfold, Written,
 };
 use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
@@ -764,14 +763,15 @@ fn loop_pass(
     };
     ctx.truncate_locals(outer);
     for (start, first) in starts.iter().zip(firsts.iter()).rev() {
-        let id = ctx.cx_mut().store_mut().add_let(LetData {
-            name: start.name,
-            ty: start.ty_term,
-            written: start.written,
-            value: *first,
-            body: term,
-        });
-        term = ctx.add(Term::Let(id), origin);
+        term = crate::memory::binding(
+            ctx,
+            start.name,
+            start.ty_term,
+            start.written,
+            *first,
+            term,
+            origin,
+        );
     }
     Ok(Pass {
         term,
@@ -1708,14 +1708,15 @@ pub(crate) fn value_first(
     let tuple_ty = lus_core::weaken::weaken(ctx.cx_mut(), tuple_ty, depth, 1)?;
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let body = ctx.add(Term::Tuple(tuple_ty, range), origin);
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: crate::content::HIDDEN,
+    Ok(crate::memory::binding(
+        ctx,
+        crate::content::HIDDEN,
         ty,
-        written: Written::None,
+        Written::None,
         value,
         body,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+        origin,
+    ))
 }
 
 /// Whether an expression in tail position of this one leaves a loop: it

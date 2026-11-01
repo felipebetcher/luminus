@@ -1639,14 +1639,15 @@ fn case_match(
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let name = ctx.no_name();
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
+    Ok(crate::memory::binding(
+        ctx,
         name,
         ty,
-        written: Written::None,
+        Written::None,
         value,
-        body: made,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+        made,
+        origin,
+    ))
 }
 
 /// `(found: T0, rest: T1, ...)`, the tuple type of the binding, from the

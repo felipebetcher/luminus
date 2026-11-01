@@ -4,7 +4,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, Name, Origin, TermId};
-use lus_core::term::{LetData, Term, Written};
+use lus_core::term::{Term, Written};
 use lus_core::value::Value;
 use lus_diag::span::Loc;
 use lus_syntax::intern::Symbol;
@@ -86,14 +86,7 @@ pub fn bind_rebinds(
     for (name, ty, value) in made.into_iter().rev() {
         // A local keeps the value it was written in the block, which runs
         // where the program does.
-        let id = ctx.cx_mut().store_mut().add_let(LetData {
-            name,
-            ty,
-            written: Written::None,
-            value,
-            body: term,
-        });
-        term = ctx.add(Term::Let(id), origin);
+        term = crate::memory::binding(ctx, name, ty, Written::None, value, term, origin);
     }
     Ok(term)
 }

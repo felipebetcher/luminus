@@ -10,7 +10,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind, StaticCell};
-use lus_core::term::{LetData, Term, Unfold, Written};
+use lus_core::term::{Term, Unfold, Written};
 use lus_core::value::{Env, Former, Value};
 use lus_core::zonk::zonk;
 
@@ -208,14 +208,7 @@ pub fn under_accesses(
     let mut body = body?;
     for (access, decl) in bound.into_iter().rev() {
         let value = ctx.add(Term::Global(access), origin);
-        let id = ctx.cx_mut().store_mut().add_let(LetData {
-            name: decl.name,
-            ty: decl.ty,
-            written: Written::None,
-            value,
-            body,
-        });
-        body = ctx.add(Term::Let(id), origin);
+        body = crate::memory::binding(ctx, decl.name, decl.ty, Written::None, value, body, origin);
     }
     Ok(body)
 }

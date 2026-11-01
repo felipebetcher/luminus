@@ -11,7 +11,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, LevelId, Mark, Name, Origin, TelescopeId, TermId};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::{Binder, LetData, PiClass, Role, SortClass, Term, Unfold, Written};
+use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
@@ -337,14 +337,15 @@ fn under_first_root(
     let body = body(ctx);
     ctx.truncate_locals(outer);
     let body = body?;
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
+    Ok(crate::memory::binding(
+        ctx,
         name,
         ty,
-        written: Written::None,
+        Written::None,
         value,
         body,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+        origin,
+    ))
 }
 
 /// Elaborates the binders and the result of a `function`, and leaves the
