@@ -1268,7 +1268,7 @@ impl<'c, 's> Run<'c, 's> {
         let [elem, item, count] = parts;
         let elem = self.lazy(vars, elem)?;
         let count = self.lazy(vars, count)?;
-        let Some(count) = eval::number_of(self.cx, count, 0)? else {
+        let Some(count) = eval::number_of(self.cx, &count, 0)? else {
             return self.lazy(vars, term);
         };
         let count = usize::try_from(count).map_err(|_| Stop::CutShort(Limit::Cells))?;

@@ -38,7 +38,7 @@ use crate::thin::ThinRc;
 /// What a term evaluates to. A value is in weak head normal form only after
 /// `force`: `Unfold`, a solved `Flex` and a defined variable are
 /// what `force` sees through.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum Value {
     /// A variable or a stuck thing, with the eliminations that wait on it.
     Rigid(Head, Spine),
@@ -75,6 +75,46 @@ pub enum Value {
     Str(StrId),
     /// The array type `[T; n]`: the element type and the length.
     Array(Rc<(Value, Value)>),
+}
+
+// A variable with nothing waiting on it is a third of the values copied, and
+// holds no shared part: its copy is checked for in place, and every other
+// shape is copied out of line, as a derived `Clone` would.
+impl Clone for Value {
+    #[inline]
+    fn clone(&self) -> Value {
+        if let Value::Rigid(Head::Var(level), spine) = self
+            && spine.is_empty()
+        {
+            return Value::var(*level);
+        }
+        self.clone_shared()
+    }
+}
+
+impl Value {
+    /// The copy of any value, each shared part counted once more.
+    #[inline(never)]
+    fn clone_shared(&self) -> Value {
+        match self {
+            Value::Rigid(head, spine) => Value::Rigid(head.clone(), spine.clone()),
+            Value::Flex(meta, spine) => Value::Flex(*meta, spine.clone()),
+            Value::Unfold(head, spine, lazy) => {
+                Value::Unfold(head.clone(), spine.clone(), lazy.clone())
+            }
+            Value::Sort(level, class) => Value::Sort(*level, *class),
+            Value::Pi(closure, class) => Value::Pi(closure.clone(), *class),
+            Value::Lam(closure) => Value::Lam(closure.clone()),
+            Value::TupleTy(closure, class) => Value::TupleTy(closure.clone(), *class),
+            Value::Tuple(ty, fields) => Value::Tuple(ty.clone(), fields.clone()),
+            Value::TypeCon(id, args) => Value::TypeCon(*id, args.clone()),
+            Value::Ctor(id, args) => Value::Ctor(*id, args.clone()),
+            Value::Nat(number) => Value::Nat(number.clone()),
+            Value::Integer(ty, bits) => Value::Integer(*ty, *bits),
+            Value::Str(id) => Value::Str(*id),
+            Value::Array(parts) => Value::Array(Rc::clone(parts)),
+        }
+    }
 }
 
 impl Value {

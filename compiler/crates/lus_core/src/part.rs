@@ -272,7 +272,7 @@ pub fn value(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Rational>, Cor
     };
     let one = Rational::one();
     let number = |n: &Value| -> Result<Option<Rational>, CoreError> {
-        Ok(number_of(cx, n.clone(), depth)?.map(|n| Rational::from(BigInt::from(n))))
+        Ok(number_of(cx, n, depth)?.map(|n| Rational::from(BigInt::from(n))))
     };
     let Value::Ctor(head, fields) = force_at(cx, value.clone(), depth)? else {
         return Ok(None);
