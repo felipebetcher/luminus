@@ -50,7 +50,7 @@ use lus_core::signature::Signature;
 use lus_core::store::{Reached, Roots, StoreCopy, StoreDelta, StoreMark};
 use lus_elab::Session;
 use lus_elab::top::{Declared, Elaboration};
-use lus_kernel::{Checking, Refusal};
+use lus_kernel::{Checking, Handed, Refusal};
 
 use crate::BIG_STACK;
 
@@ -95,6 +95,7 @@ enum Message {
 }
 
 /// One module and the core as it stood when the elaborator left it.
+#[derive(Clone)]
 struct Module {
     /// The terms added since the module before, with no origins.
     delta: StoreDelta,
@@ -333,18 +334,63 @@ fn quiet_kernel_panics() {
 /// The thread: the copy of the core and the kernel, a module at a time.
 /// `None` when its answer would not be the kernel's on the whole run.
 fn check_as_left(from_main: &mpsc::Receiver<Message>) -> Option<Answer> {
-    let mut copy = Copy::default();
+    let count = kernel_count();
+    let mut helpers = Vec::new();
+    for index in 1..count {
+        let (to_helper, from_here) = mpsc::channel::<Box<Module>>();
+        let started = thread::Builder::new()
+            .name(KERNEL_THREAD.to_string())
+            .stack_size(BIG_STACK)
+            .spawn(move || help(&from_here, index, count));
+        helpers.push((to_helper, started.ok()?));
+    }
+    let mut copy = Copy::dealt(0, count);
     loop {
         match from_main.recv().ok()? {
-            Message::Module(module) => copy.module(*module)?,
-            Message::End(end) => return copy.end(*end),
+            Message::Module(module) => {
+                for (to_helper, _) in &helpers {
+                    to_helper.send(module.clone()).ok()?;
+                }
+                copy.module(*module)?;
+            }
+            Message::End(end) => {
+                let mut handed = Vec::new();
+                for (to_helper, helper) in helpers {
+                    drop(to_helper);
+                    handed.push(helper.join().ok().flatten()?);
+                }
+                return copy.end(*end, handed);
+            }
         }
     }
+}
+
+/// How many kernels check a program at once: `LUS_X_THREADS`, one when it
+/// is not set. A count, never the cores of the machine, so that one program
+/// is dealt alike everywhere.
+fn kernel_count() -> usize {
+    std::env::var("LUS_X_THREADS")
+        .ok()
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(1)
+        .clamp(1, 64)
+}
+
+/// A kernel beside the first: its share of each module, then what it hands
+/// over once the modules stop. `None` when its answer cannot count.
+fn help(from: &mpsc::Receiver<Box<Module>>, index: usize, count: usize) -> Option<Handed> {
+    let mut copy = Copy::dealt(index, count);
+    while let Ok(module) = from.recv() {
+        copy.module(*module)?;
+    }
+    Some(copy.checking.hand_over())
 }
 
 /// What the thread holds.
 #[derive(Default)]
 struct Copy {
+    /// Which of the kernels this is, and how many there are.
+    dealt: (usize, usize),
     /// The copy of the store.
     store: StoreCopy,
     /// The signature as last sent.
@@ -360,6 +406,14 @@ struct Copy {
 }
 
 impl Copy {
+    /// The copy of kernel `index` of `count`.
+    fn dealt(index: usize, count: usize) -> Copy {
+        Copy {
+            dealt: (index, count),
+            ..Copy::default()
+        }
+    }
+
     /// Copies one module and checks it. `None` when the copy is not a
     /// prefix of the run, or the kernel refused a global: a refusal is
     /// placed where the whole run is known.
@@ -384,11 +438,24 @@ impl Copy {
             .collect();
         let some_value = self.signature.builtins().some_value;
         let some_value = |name: Name| Some(name) == some_value;
+        let (index, count) = self.dealt;
+        let mine = if count > 1 {
+            lus_kernel::share(
+                &self.store,
+                &self.signature,
+                &self.info,
+                &globals,
+                index,
+                count,
+            )
+        } else {
+            globals.clone()
+        };
         self.checking.module(
             &self.store,
             &self.signature,
             &self.info,
-            &globals,
+            &mine,
             &some_value,
             &self.mains,
         );
@@ -398,7 +465,7 @@ impl Copy {
 
     /// The answer, when the run ended as the copy says and the kernel
     /// refused nothing.
-    fn end(self, end: End) -> Option<Answer> {
+    fn end(mut self, end: End, handed: Vec<Handed>) -> Option<Answer> {
         let agrees = !self.store.missed()
             && end.signature.extends(&self.signature)
             && self.signature.global_count() == end.signature.global_count()
@@ -407,6 +474,12 @@ impl Copy {
             && end.mains == self.mains;
         if !agrees {
             return None;
+        }
+        for one in handed {
+            self.checking.take_in(one);
+        }
+        if self.dealt.1 > 1 {
+            self.checking.set_globals(self.globals.clone());
         }
         let some_value = self.signature.builtins().some_value;
         let some_value = |name: Name| Some(name) == some_value;

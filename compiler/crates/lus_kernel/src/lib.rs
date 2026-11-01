@@ -885,6 +885,78 @@ impl Checking {
     }
 }
 
+/// The share of `globals`, the globals of one module, that kernel `index`
+/// of `count` checks when several check one program at once, each on a
+/// thread of its own. The globals are dealt a cycle at a time, in turn, so
+/// the members of a cycle go to one kernel, which reads what typing learned
+/// of each of them. The deal is a function of the core alone, so one program
+/// is checked alike on every machine. A module whose cycles cannot be read
+/// goes whole to the first kernel.
+///
+/// # Cost
+///
+/// One [`Kernel::new`] and one [`ending::Cycles::of`] over `globals`.
+pub fn share<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    info: &CheckInfo,
+    globals: &[GlobalId],
+    index: usize,
+    count: usize,
+) -> Vec<GlobalId> {
+    let kernel = Kernel::new(store, signature, info);
+    let Ok(cycles) = ending::Cycles::of(&kernel, globals) else {
+        return if index == 0 {
+            globals.to_vec()
+        } else {
+            Vec::new()
+        };
+    };
+    let mut dealt: BTreeMap<GlobalId, usize> = BTreeMap::new();
+    let mut mine = Vec::new();
+    for &id in globals {
+        let first = cycles.cycle(id).first().copied().unwrap_or(id);
+        let next = dealt.len() % count.max(1);
+        if *dealt.entry(first).or_insert(next) == index {
+            mine.push(id);
+        }
+    }
+    mine
+}
+
+/// What one of several kernels hands over at the end of a program: its
+/// levels and its refusals.
+pub struct Handed {
+    /// The levels its typing found.
+    pub levels: level::Graph,
+    /// Its refusals, at most one for each global.
+    pub refusals: Vec<Refusal>,
+}
+
+impl Checking {
+    /// What this check hands over to the one that finishes the program.
+    pub fn hand_over(self) -> Handed {
+        Handed {
+            levels: self.kept.map(|kept| kept.levels).unwrap_or_default(),
+            refusals: self.refusals,
+        }
+    }
+
+    /// Takes in what another check of the same program handed over.
+    pub fn take_in(&mut self, handed: Handed) {
+        self.refusals.extend(handed.refusals);
+        if let Some(kept) = self.kept.as_mut() {
+            kept.levels.absorb(handed.levels);
+        }
+    }
+
+    /// Says which globals the program holds, in order, where several
+    /// checks shared them.
+    pub fn set_globals(&mut self, globals: Vec<GlobalId>) {
+        self.globals = globals;
+    }
+}
+
 /// The layout of each type of `types`, as `layout` computes it whole
 /// (`lang.md` 2.10): what the backend compares its own layouts with
 /// (section 5). Each type is a term under one binder, which stands for a

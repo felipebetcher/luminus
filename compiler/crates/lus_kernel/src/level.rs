@@ -160,6 +160,43 @@ impl Graph {
         level
     }
 
+    /// Adds the nodes and the constraints of `other`, a graph another kernel
+    /// built over the same core: a level of the core is one node in both,
+    /// and every other node of `other` is a node of its own here.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the nodes and the constraints of `other`, and a lookup for
+    /// each level of the core it holds.
+    pub fn absorb(&mut self, other: Graph) {
+        let mut moved: Vec<Option<Level>> = vec![None; other.nodes as usize];
+        for (core, level) in other.of_core {
+            let here = self.of_core(core);
+            if let Some(slot) = moved.get_mut(level.0 as usize) {
+                *slot = Some(here);
+            }
+        }
+        for slot in &mut moved {
+            if slot.is_none() {
+                *slot = Some(self.fresh());
+            }
+        }
+        let mut place = |level: Level| match moved.get(level.0 as usize).copied().flatten() {
+            Some(here) => here,
+            None => self.fresh(),
+        };
+        let constraints: Vec<Constraint> = other
+            .constraints
+            .into_iter()
+            .map(|constraint| Constraint {
+                lower: place(constraint.lower),
+                upper: place(constraint.upper),
+                ..constraint
+            })
+            .collect();
+        self.constraints.extend(constraints);
+    }
+
     /// Every constraint, in the order they were recorded.
     pub fn constraints(&self) -> &[Constraint] {
         &self.constraints
