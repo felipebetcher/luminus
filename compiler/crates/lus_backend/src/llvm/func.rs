@@ -39,7 +39,9 @@ use crate::llvm::facts::{
 use crate::llvm::intrinsic::{
     Checked, FloatSign, Intrinsic, OnBits, Precision, Sign, Used, Width, checked_overflow, on_bits,
 };
-use crate::llvm::memory::{At, Mem, Step, align_of, elem_addr, field_addr, splits};
+use crate::llvm::memory::{
+    At, Mem, Step, align_of, elem_addr, field_addr, off_its_alignment, splits, word_address,
+};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
     RESULT_ADDRESS, VariantKind, ctype_extension, ctype_is_a_bit, ctype_text, direct_parameter,
@@ -81,9 +83,7 @@ pub fn function_text(
     function: &Function,
     collected: &mut Collected,
 ) -> Result<String, EmitError> {
-    let mut func = Func::new(program, layouts, options, function, collected)?;
-    func.dialect = dialect;
-    func.run()
+    Func::new(program, layouts, (options, dialect), function, collected)?.run()
 }
 
 /// The calling convention of a function: one recursion cycle shares one, and
@@ -262,7 +262,7 @@ impl<'a> Func<'a> {
     fn new(
         program: &'a Program,
         layouts: &'a Layouts,
-        options: EmitOptions,
+        (options, dialect): (EmitOptions, Dialect),
         function: &'a Function,
         collected: &'a mut Collected,
     ) -> Result<Func<'a>, EmitError> {
@@ -331,7 +331,7 @@ impl<'a> Func<'a> {
             program,
             layouts,
             options,
-            dialect: Dialect::default(),
+            dialect,
             function,
             types,
             constants,
@@ -844,12 +844,7 @@ impl<'a> Func<'a> {
                 let result = self.one_result(inst)?;
                 self.wants(*handle, Ty::Ptr, "threadcreate")?;
                 self.wants(*arg, Ty::Ptr, "threadcreate")?;
-                let callee = self.program.function(*entry).ok_or_else(|| {
-                    self.broken(format!("no function has the id {}", entry.index()))
-                })?;
-                if !is_name(&callee.name) {
-                    return Err(self.broken("a function has a name the text form cannot write"));
-                }
+                let callee = self.callee(*entry)?;
                 let takes: Vec<Ty> = callee.params().iter().map(|(_, ty)| *ty).collect();
                 if takes != [Ty::Ptr] || !callee.results.is_empty() || callee.cycle.is_some() {
                     return Err(self.broken(format!(
@@ -1507,13 +1502,7 @@ impl<'a> Func<'a> {
                 inst.results.len()
             )));
         };
-        let def = variant_def(self.program, dec)?;
-        if variant_kind(def) != VariantKind::Bit {
-            return Err(self.broken(format!(
-                "the variant `{}` is not two constructors without a field",
-                def.name
-            )));
-        }
+        self.decision(dec)?;
         self.wants(at, Ty::Ptr, "atomicexchange")?;
         self.wants(expected, Ty::I64, "atomicexchange")?;
         self.wants(desired, Ty::I64, "atomicexchange")?;
@@ -1687,13 +1676,7 @@ impl<'a> Func<'a> {
         func: FuncId,
         args: &[ValueId],
     ) -> Result<(), EmitError> {
-        let callee = self
-            .program
-            .function(func)
-            .ok_or_else(|| self.broken(format!("no function has the id {}", func.index())))?;
-        if !is_name(&callee.name) {
-            return Err(self.broken("a function has a name the text form cannot write"));
-        }
+        let callee = self.callee(func)?;
         let params: Vec<Ty> = callee.params().iter().map(|(_, ty)| *ty).collect();
         self.check_args("this call", args, &params)?;
         let results = callee.results.clone();
@@ -1862,12 +1845,7 @@ impl<'a> Func<'a> {
                 return Err(self.broken("an argument after `...` is a struct"));
             };
             let ty = self.ty_of(*value)?;
-            let more = self.direct_argument(out, CType::Leaf(ty), *value)?;
-            list = if list.is_empty() {
-                more
-            } else {
-                format!("{list}, {more}")
-            };
+            list.push(self.direct_argument(out, CType::Leaf(ty), *value)?);
         }
         self.collected.symbols.insert(symbol.index());
 
@@ -1886,12 +1864,10 @@ impl<'a> Func<'a> {
                     };
                     // The address the result is written to is the first
                     // argument of the call.
-                    let first = format!("{} {place}", sret_parameter(size, crossing.align));
-                    list = if list.is_empty() {
-                        first
-                    } else {
-                        format!("{first}, {list}")
-                    };
+                    list.insert(
+                        0,
+                        format!("{} {place}", sret_parameter(size, crossing.align)),
+                    );
                     back = Back::Block(place);
                 }
                 (Some(pass), Some(crossing)) => {
@@ -1934,7 +1910,7 @@ impl<'a> Func<'a> {
             extension,
             noundef: false,
             target: format!("@{}", found.name),
-            args: list,
+            args: list.join(", "),
         };
         self.write_call(out, inst, &call, &back)?;
         match into {
@@ -2020,7 +1996,7 @@ impl<'a> Func<'a> {
                     let frozen = self.names.take();
                     let _ = writeln!(out, "  {frozen} = freeze {} {piece}", word.text());
                     let at = u64::try_from(index).unwrap_or(0);
-                    let address = self.word_address(out, &place, at);
+                    let address = word_address(&mut self.names, out, &place, at);
                     let _ = writeln!(
                         out,
                         "  store {} {frozen}, ptr {address}, align {BLOCK_ALIGN}",
@@ -2301,13 +2277,7 @@ impl<'a> Func<'a> {
         args: &[ValueId],
     ) -> Result<(), EmitError> {
         let function = self.function;
-        let callee = self
-            .program
-            .function(func)
-            .ok_or_else(|| self.broken(format!("no function has the id {}", func.index())))?;
-        if !is_name(&callee.name) {
-            return Err(self.broken("a function has a name the text form cannot write"));
-        }
+        let callee = self.callee(func)?;
         if function.cycle.is_none() || function.cycle != callee.cycle {
             return Err(self.broken(format!(
                 "this tailcall goes to `{}`, and both have to be in one cycle",
@@ -2436,7 +2406,7 @@ impl<'a> Func<'a> {
         crossings: &Crossings,
         places: &Places,
         args: &[CArg],
-    ) -> Result<String, EmitError> {
+    ) -> Result<Vec<String>, EmitError> {
         let target = self.layouts.target();
         let mut list: Vec<String> = Vec::with_capacity(args.len());
         for (index, (arg, ctype)) in args.iter().zip(params).enumerate() {
@@ -2476,7 +2446,7 @@ impl<'a> Func<'a> {
             }
             list.extend(self.hand_over(out, target, pass, crossing, &place)?);
         }
-        Ok(list.join(", "))
+        Ok(list)
     }
 
     /// One argument that crosses on its own: a leaf, a variant with no field,
@@ -2579,7 +2549,7 @@ impl<'a> Func<'a> {
         let mut loaded = Vec::with_capacity(words.len());
         for (index, word) in words.iter().enumerate() {
             let at = u64::try_from(index).unwrap_or(0);
-            let address = self.word_address(out, place, at);
+            let address = word_address(&mut self.names, out, place, at);
             let raw = self.names.take();
             let _ = writeln!(
                 out,
@@ -2632,19 +2602,6 @@ impl<'a> Func<'a> {
         );
     }
 
-    /// The address of one word of a block of memory.
-    fn word_address(&mut self, out: &mut String, base: &str, index: u64) -> String {
-        let offset = index.saturating_mul(8);
-        if offset == 0 {
-            return base.to_string();
-        }
-        let name = self.names.take();
-        // No `inbounds` here: this is a step inside one block the emitter made,
-        // not a path a proof gave.
-        out.push_str(&field_addr(&name, base, offset, false));
-        name
-    }
-
     /// Writes one value of the RIR into a block of memory a struct crosses in.
     fn move_in(
         &mut self,
@@ -2656,7 +2613,7 @@ impl<'a> Func<'a> {
         values: &[String],
     ) -> Result<(), EmitError> {
         let here = self.here.clone();
-        let loose = self.off_its_alignment(ty, offset);
+        let loose = off_its_alignment(self.layouts, ty, offset);
         let mut mem = Mem::new(self.program, self.layouts, &mut self.names).unaligned(loose);
         let end = mem.store(
             out,
@@ -2693,7 +2650,7 @@ impl<'a> Func<'a> {
             temporaries.push(self.names.take());
         }
         let here = self.here.clone();
-        let loose = self.off_its_alignment(ty, offset);
+        let loose = off_its_alignment(self.layouts, ty, offset);
         let mut mem = Mem::new(self.program, self.layouts, &mut self.names).unaligned(loose);
         let end = mem.load(
             out,
@@ -2707,15 +2664,6 @@ impl<'a> Func<'a> {
             let _ = writeln!(out, "  {name} = freeze {kind} {temporary}");
         }
         Ok(())
-    }
-
-    /// True when a leaf sits in the block of memory a struct crosses in at
-    /// an offset its alignment does not divide, as a field at alignment 1
-    /// may: the block is aligned, so the offset says it all.
-    fn off_its_alignment(&self, ty: Ty, offset: u64) -> bool {
-        self.layouts
-            .of_ty(ty)
-            .is_some_and(|found| found.align > 1 && !offset.is_multiple_of(found.align))
     }
 
     /// Checks that a list of values is the list of types it has to be.
@@ -2906,6 +2854,19 @@ impl<'a> Func<'a> {
         }
     }
 
+    /// The function a call or a thread goes to, whose name the text can
+    /// write.
+    fn callee(&self, func: FuncId) -> Result<&'a Function, EmitError> {
+        let callee = self
+            .program
+            .function(func)
+            .ok_or_else(|| self.broken(format!("no function has the id {}", func.index())))?;
+        if !is_name(&callee.name) {
+            return Err(self.broken("a function has a name the text form cannot write"));
+        }
+        Ok(callee)
+    }
+
     /// Says where something the emitter cannot make sense of is.
     fn broken(&self, what: impl Into<String>) -> EmitError {
         EmitError::Broken(format!(
@@ -3086,18 +3047,6 @@ fn symbol_splits(program: &Program, layouts: &Layouts, symbol: &Symbol) -> bool 
         })
 }
 
-/// What a value that writes no instruction comes out as.
-enum Constant {
-    /// Its operands are known.
-    Fixed(Vec<String>),
-    /// A `make`: its operands follow from the operands of its fields.
-    Make {
-        variant: VariantId,
-        ctor: u32,
-        fields: Vec<ValueId>,
-    },
-}
-
 /// The operands of every value of a function that writes no instruction. LLVM
 /// has no instruction that moves a constant, and a `make` is only its fields in
 /// their slots, so each one is an operand instead.
@@ -3110,27 +3059,33 @@ fn constants(
     let broken = |what: String| EmitError::Broken(format!("in `{}`: {what}", function.name));
     let mut found: BTreeMap<u32, Vec<String>> = BTreeMap::new();
     let mut makes: BTreeMap<u32, (VariantId, u32, Vec<ValueId>)> = BTreeMap::new();
+    // A constant defines one value.
+    let one = |inst: &Inst| match inst.results.as_slice() {
+        [value] => Ok(value.index()),
+        _ => Err(broken(format!(
+            "this instruction defines one value and {} are named",
+            inst.results.len()
+        ))),
+    };
     for block in &function.blocks {
         for inst in &block.insts {
-            let text = match &inst.op {
-                Op::ConstI64(word) => Constant::Fixed(vec![word.to_string()]),
+            let operand = match &inst.op {
+                Op::ConstI64(word) => word.to_string(),
                 // The bits of a constant are written as the unsigned number
                 // they are, which LLVM reads at any width.
-                Op::Const { ty, bits } => {
-                    Constant::Fixed(vec![number(*ty, false, *bits).to_string()])
-                }
-                Op::ConstNull => Constant::Fixed(vec!["null".to_string()]),
+                Op::Const { ty, bits } => number(*ty, false, *bits).to_string(),
+                Op::ConstNull => "null".to_string(),
                 Op::ConstString(id) => {
                     if program.string(*id).is_none() {
                         return Err(broken(format!("no string has the id {}", id.index())));
                     }
-                    Constant::Fixed(vec![format!("@s.{}", id.index())])
+                    format!("@s.{}", id.index())
                 }
                 Op::ConstData(id) => {
                     if program.data(*id).is_none() {
                         return Err(broken(format!("no constant has the id {}", id.index())));
                     }
-                    Constant::Fixed(vec![format!("@d.{}", id.index())])
+                    format!("@d.{}", id.index())
                 }
                 Op::ConstDeclared(id) => {
                     let Some(declared) = program.declared(*id) else {
@@ -3139,7 +3094,7 @@ fn constants(
                             id.index()
                         )));
                     };
-                    Constant::Fixed(vec![format!("@{}", declared.name)])
+                    format!("@{}", declared.name)
                 }
                 Op::ConstCode(id) => {
                     let callee = program
@@ -3160,43 +3115,25 @@ fn constants(
                             callee.name
                         )));
                     }
-                    Constant::Fixed(vec![format!("@f.{}", callee.name)])
+                    format!("@f.{}", callee.name)
                 }
                 Op::SizeOf(lay) => {
                     let size = layouts.of_lay(lay).ok_or_else(|| {
                         broken("this sizeof is of nothing the program has".into())
                     })?;
-                    Constant::Fixed(vec![size.size.to_string()])
+                    size.size.to_string()
                 }
                 Op::Make {
                     variant,
                     ctor,
                     fields,
-                } => Constant::Make {
-                    variant: *variant,
-                    ctor: *ctor,
-                    fields: fields.clone(),
-                },
+                } => {
+                    makes.insert(one(inst)?, (*variant, *ctor, fields.clone()));
+                    continue;
+                }
                 _ => continue,
             };
-            let [value] = inst.results.as_slice() else {
-                return Err(broken(format!(
-                    "this instruction defines one value and {} are named",
-                    inst.results.len()
-                )));
-            };
-            match text {
-                Constant::Fixed(operands) => {
-                    found.insert(value.index(), operands);
-                }
-                Constant::Make {
-                    variant,
-                    ctor,
-                    fields,
-                } => {
-                    makes.insert(value.index(), (variant, ctor, fields));
-                }
-            }
+            found.insert(one(inst)?, vec![operand]);
         }
     }
     resolve_makes(program, types, &makes, &mut found, function)?;

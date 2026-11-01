@@ -3,9 +3,7 @@
 
 use std::fmt::Write as _;
 
-use crate::abi::{
-    AbiError, Crossings, Pass, crossings, sret_parameter, struct_parameters, struct_result,
-};
+use crate::abi::{Crossings, Pass, crossings, sret_parameter, struct_parameters, struct_result};
 use crate::layout::Layouts;
 use crate::llvm::EmitError;
 use crate::llvm::variant::{
@@ -172,11 +170,6 @@ pub fn result_types(program: &Program, results: &[Ty]) -> Result<Vec<&'static st
     Ok(found)
 }
 
-/// How many LLVM scalars a whole list of results takes.
-pub fn result_scalars(program: &Program, results: &[Ty]) -> Result<usize, EmitError> {
-    Ok(result_types(program, results)?.len())
-}
-
 /// True when a function writes its results to an address it is given instead
 /// of giving them back in registers.
 ///
@@ -190,7 +183,7 @@ pub fn returns_through_memory(program: &Program, function: &Function) -> Result<
     if function.cycle.is_none() {
         return Ok(false);
     }
-    Ok(result_scalars(program, &function.results)? > SCALARS_IN_REGISTERS)
+    Ok(result_types(program, &function.results)?.len() > SCALARS_IN_REGISTERS)
 }
 
 /// The LLVM type a list of results comes back as: `void` for no scalar, the
@@ -200,17 +193,7 @@ pub fn results_text(program: &Program, results: &[Ty]) -> Result<String, EmitErr
     match result_types(program, results)?.as_slice() {
         [] => Ok("void".to_string()),
         [only] => Ok((*only).to_string()),
-        many => {
-            let mut out = String::from("{ ");
-            for (index, kind) in many.iter().enumerate() {
-                if index > 0 {
-                    out.push_str(", ");
-                }
-                out.push_str(kind);
-            }
-            out.push_str(" }");
-            Ok(out)
-        }
+        many => Ok(format!("{{ {} }}", many.join(", "))),
     }
 }
 
@@ -296,22 +279,18 @@ pub fn no_code_across_c(program: &Program, symbol: &Symbol) -> Result<(), EmitEr
     Ok(())
 }
 
-/// What a C symbol the emitter cannot classify says, with the symbol's name.
-pub fn abi_broken(symbol: &Symbol, error: &AbiError) -> EmitError {
-    EmitError::Broken(format!(
-        "the C symbol `{}` cannot cross: {error}",
-        symbol.name
-    ))
-}
-
 /// How every parameter and the result of a C symbol cross on this target.
 pub fn symbol_crossings(
     program: &Program,
     layouts: &Layouts,
     symbol: &Symbol,
 ) -> Result<Crossings, EmitError> {
-    crossings(program, layouts, layouts.target(), symbol)
-        .map_err(|error| abi_broken(symbol, &error))
+    crossings(program, layouts, layouts.target(), symbol).map_err(|error| {
+        EmitError::Broken(format!(
+            "the C symbol `{}` cannot cross: {error}",
+            symbol.name
+        ))
+    })
 }
 
 /// One `declare` line for a C function: what it gives back, its name and what

@@ -56,6 +56,16 @@ pub enum Sign {
     Signed,
 }
 
+impl Sign {
+    /// The letter of the sign in the name of an intrinsic.
+    fn letter(self) -> &'static str {
+        match self {
+            Sign::Unsigned => "u",
+            Sign::Signed => "s",
+        }
+    }
+}
+
 /// The width of the numbers of an overflow intrinsic.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Width {
@@ -134,10 +144,7 @@ impl Intrinsic {
         match self {
             Intrinsic::Trap => "llvm.trap".to_string(),
             Intrinsic::Overflow(which, sign, width) => {
-                let sign = match sign {
-                    Sign::Unsigned => "u",
-                    Sign::Signed => "s",
-                };
+                let sign = sign.letter();
                 format!("llvm.{sign}{}.with.overflow.{}", which.text(), width.text())
             }
             Intrinsic::Integer(which, width) => format!("llvm.{}.{}", which.text(), width.text()),
@@ -150,10 +157,7 @@ impl Intrinsic {
             }
             Intrinsic::IsFpclass(precision) => format!("llvm.is.fpclass.{}", precision.suffix()),
             Intrinsic::FpToIntSat(sign, width, precision) => {
-                let sign = match sign {
-                    Sign::Unsigned => "u",
-                    Sign::Signed => "s",
-                };
+                let sign = sign.letter();
                 format!(
                     "llvm.fpto{sign}i.sat.{}.{}",
                     width.text(),
@@ -235,11 +239,6 @@ impl Used {
     /// Says that the module calls this intrinsic.
     pub fn add(&mut self, which: Intrinsic) {
         self.used.insert(which);
-    }
-
-    /// True when the module calls this one.
-    pub fn has(&self, which: Intrinsic) -> bool {
-        self.used.contains(&which)
     }
 
     /// The names of the functions of C among them: a symbol of the program
