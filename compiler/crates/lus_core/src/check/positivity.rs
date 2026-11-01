@@ -89,23 +89,10 @@ pub fn check(
     fill_positive_params(cx, group, info)?;
     let mut errors = Vec::new();
     for &id in group {
-        let opened = RefCell::new(Vec::new());
-        let read = RefCell::new(Read::default());
-        let scope = RefCell::new(Vec::new());
-        let walking = RefCell::new(Vec::new());
-        let run = Run {
-            cx,
-            info,
-            look: Looking::Types(group),
-            opened: &opened,
-            read: &read,
-            skip_params: false,
-            scope: &scope,
-            walking: &walking,
-            strict: None,
-        };
+        let walk = Walking::default();
+        let run = walk.run(cx, info, Looking::Types(group));
         for field in fields_of(cx, id)? {
-            *scope.borrow_mut() = field.scope;
+            *run.scope.borrow_mut() = field.scope;
             if let Some(reason) = run.positive(field.ty, field.at)? {
                 errors.push(error_at(cx, &field.binder, reason)?);
             }
@@ -335,6 +322,33 @@ struct Run<'a> {
     strict: Option<&'a [(Lvl, Hit)]>,
 }
 
+/// What one walk of the fields of a type former keeps as it goes, which
+/// [`Run`] borrows.
+#[derive(Default)]
+struct Walking {
+    opened: RefCell<Vec<Opened>>,
+    read: RefCell<Read>,
+    scope: RefCell<Vec<Option<Bound>>>,
+    walking: RefCell<Vec<MatchId>>,
+}
+
+impl Walking {
+    /// A run over this state that looks for `look`, outside every rule 8.
+    fn run<'a>(&'a self, cx: &'a Cx, info: &'a CheckInfo, look: Looking<'a>) -> Run<'a> {
+        Run {
+            cx,
+            info,
+            look,
+            opened: &self.opened,
+            read: &self.read,
+            skip_params: false,
+            scope: &self.scope,
+            walking: &self.walking,
+            strict: None,
+        }
+    }
+}
+
 /// A part of a value that copies share: a glued call, by what it calls and
 /// what it is given, or a stuck `match`, by its branches and its
 /// environment. Two parts are the same when they are made of the same
@@ -471,7 +485,7 @@ impl Run<'_> {
             Value::Rigid(Head::Global(id), spine) => self.in_declared(*id, spine, hit, at),
             // Rule 6 for the array type: an array holds its element
             // (`lang.md` 2.10).
-            Value::Array(parts) => self.in_memory(&parts.0, std::slice::from_ref(&parts.1), at),
+            Value::Array(parts) => self.in_memory(&parts.0, &parts.1, at),
             // Rule 7.
             _ => Ok(Some(Reason::new(hit, STUCK))),
         }
@@ -536,10 +550,8 @@ impl Run<'_> {
     fn in_function(&self, closure: &Closure, at: At) -> Result<Option<Reason>, CoreError> {
         let (binders, fresh) = self.open(closure, at)?;
         let inner = at.under(count(binders.len()));
-        for binder in &binders {
-            if let Some(hit) = self.occurs(binder.ty.clone(), inner)? {
-                return Ok(Some(Reason::new(hit, LEFT_OF_ARROW)));
-            }
+        if let Some(hit) = self.occurs_in_binders(&binders, inner)? {
+            return Ok(Some(Reason::new(hit, LEFT_OF_ARROW)));
         }
         self.bind_typed(at, &binders);
         let result = close_body(self.cx, closure, &fresh, at.depth)?;
@@ -671,10 +683,12 @@ impl Run<'_> {
     /// what it holds there. A variable the walk knows nothing of is counted
     /// among them, so that rule 8 refuses rather than guesses.
     fn tainted(&self, at: At) -> Result<Vec<(Lvl, Hit)>, CoreError> {
-        let scope = self.scope.borrow().clone();
         let mut tainted = Vec::new();
         for level in 0..at.level.0 {
-            let found = match scope.get(level as usize).cloned().flatten() {
+            // The entry is cloned so that no borrow of the scope is held
+            // while `occurs` runs.
+            let bound = self.scope.borrow().get(level as usize).cloned().flatten();
+            let found = match bound {
                 Some(Bound::Clean) => None,
                 Some(Bound::Typed(ty)) => self.occurs(ty, at)?,
                 None => Some(Hit::Hidden),
@@ -775,16 +789,9 @@ impl Run<'_> {
 
     /// Rule 6 for `[T; n]`: the element is checked, and nothing may occur in
     /// the length.
-    fn in_memory(
-        &self,
-        elem: &Value,
-        others: &[Value],
-        at: At,
-    ) -> Result<Option<Reason>, CoreError> {
-        for other in others {
-            if let Some(hit) = self.occurs(other.clone(), at)? {
-                return Ok(Some(Reason::new(hit, NOT_AN_ELEMENT)));
-            }
+    fn in_memory(&self, elem: &Value, length: &Value, at: At) -> Result<Option<Reason>, CoreError> {
+        if let Some(hit) = self.occurs(length.clone(), at)? {
+            return Ok(Some(Reason::new(hit, NOT_AN_ELEMENT)));
         }
         self.positive(elem.clone(), at)
     }
@@ -885,10 +892,8 @@ impl Run<'_> {
             Value::Pi(closure, _) | Value::Lam(closure) => {
                 let (binders, fresh) = self.open(&closure, at)?;
                 let inner = at.under(count(binders.len()));
-                for binder in &binders {
-                    if let Some(hit) = self.occurs(binder.ty.clone(), inner)? {
-                        return Ok(Some(hit));
-                    }
+                if let Some(hit) = self.occurs_in_binders(&binders, inner)? {
+                    return Ok(Some(hit));
                 }
                 let body = close_body(self.cx, &closure, &fresh, at.depth)?;
                 self.occurs(body, inner)
@@ -897,16 +902,13 @@ impl Run<'_> {
             // binders are all there is to look at.
             Value::TupleTy(closure, _) => {
                 let (binders, _) = self.open(&closure, at)?;
-                let inner = at.under(count(binders.len()));
-                for binder in &binders {
-                    if let Some(hit) = self.occurs(binder.ty.clone(), inner)? {
-                        return Ok(Some(hit));
-                    }
-                }
-                Ok(None)
+                self.occurs_in_binders(&binders, at.under(count(binders.len())))
             }
             Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(None),
-            Value::Array(parts) => self.occurs_in_all(&[parts.0.clone(), parts.1.clone()], at),
+            Value::Array(parts) => match self.occurs(parts.0.clone(), at)? {
+                Some(hit) => Ok(Some(hit)),
+                None => self.occurs(parts.1.clone(), at),
+            },
         }
     }
 
@@ -933,6 +935,16 @@ impl Run<'_> {
     fn occurs_in_all(&self, values: &[Value], at: At) -> Result<Option<Hit>, CoreError> {
         for value in values {
             if let Some(hit) = self.occurs(value.clone(), at)? {
+                return Ok(Some(hit));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The first occurrence in the types of the binders a closure opened.
+    fn occurs_in_binders(&self, binders: &[OpenBinder], at: At) -> Result<Option<Hit>, CoreError> {
+        for binder in binders {
+            if let Some(hit) = self.occurs(binder.ty.clone(), at)? {
                 return Ok(Some(hit));
             }
         }
@@ -1259,21 +1271,8 @@ fn fill_positive_params(
                 if !flag(info, id, place)? {
                     continue;
                 }
-                let opened = RefCell::new(Vec::new());
-                let read = RefCell::new(Read::default());
-                let scope = RefCell::new(Vec::new());
-                let walking = RefCell::new(Vec::new());
-                let run = Run {
-                    cx,
-                    info,
-                    look: Looking::Param(Lvl(place)),
-                    opened: &opened,
-                    read: &read,
-                    skip_params: false,
-                    scope: &scope,
-                    walking: &walking,
-                    strict: None,
-                };
+                let walk = Walking::default();
+                let run = walk.run(cx, info, Looking::Param(Lvl(place)));
                 if !uses_positively(&run, id)? {
                     set_flag(info, id, place)?;
                     changed = true;
