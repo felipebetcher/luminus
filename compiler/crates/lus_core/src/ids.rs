@@ -70,8 +70,10 @@ define_id! {
 }
 
 /// A hasher for keys made of ids and addresses: small numbers, which one
-/// multiply spreads well enough over a table. It is the hash rustc keeps
-/// its own tables with. The default hasher withstands keys chosen to
+/// multiply spreads well enough over a table. It is the hash of rustc's
+/// tables: each word is added and multiplied, and the end is rotated, since
+/// the table takes the place of a key from the low bits and the multiply
+/// leaves them the weakest. The default hasher withstands keys chosen to
 /// collide, at a cost a walk that hashes every node it reads feels.
 ///
 /// # Invariants
@@ -85,13 +87,16 @@ pub struct IdHasher(u64);
 impl IdHasher {
     /// Mixes one word into the hash.
     fn add(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+        self.0 = self
+            .0
+            .wrapping_add(word)
+            .wrapping_mul(0xf135_7aea_2e62_a9c5);
     }
 }
 
 impl Hasher for IdHasher {
     fn finish(&self) -> u64 {
-        self.0
+        self.0.rotate_left(26)
     }
 
     /// A key the standard library hashes as bytes, such as a slice or an
