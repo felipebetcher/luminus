@@ -1465,6 +1465,10 @@ pub fn front_made(
 
 /// Forgets what [`front_made`] noted for `expr`, which is read again: a
 /// rewind leaves the frames of the statements around as they are.
+///
+/// # Cost
+///
+/// Constant time: it clears the tuple of the innermost frame.
 pub fn front_unmade(ctx: &mut Ctx, expr: ExprId) {
     if let Some(frame) = ctx
         .tuple_frames()

@@ -305,6 +305,11 @@ pub struct LoopType {
 /// Where the loop stands whose type is `meta`, when its exits make it: an
 /// exit whose type names a value bound inside that loop is then left out
 /// (`lang.md` 2.13).
+///
+/// # Cost
+///
+/// A scan of the stack of loop types from the innermost, linear in the
+/// number of loops around.
 pub(crate) fn makes_a_loop_type(ctx: &mut Ctx, meta: MetaId) -> Option<Lvl> {
     ctx.loop_types()
         .iter()
@@ -314,6 +319,10 @@ pub(crate) fn makes_a_loop_type(ctx: &mut Ctx, meta: MetaId) -> Option<Lvl> {
 }
 
 /// Notes an exit left out of the type of the loop whose type is `meta`.
+///
+/// # Cost
+///
+/// As [`makes_a_loop_type`]: a scan of the stack of loop types.
 pub(crate) fn skip_exit(ctx: &mut Ctx, meta: MetaId, why: ElabError) {
     let frame = ctx
         .loop_types()
