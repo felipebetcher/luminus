@@ -803,18 +803,18 @@ struct Search<'a> {
     fresh: u32,
 }
 
-impl Search<'_> {
-    /// Counts work against the budget, so a problem that grows without end is
-    /// a fault and not a hang.
-    fn spend(&mut self, amount: u64) -> Result<(), String> {
-        self.budget = self.budget.saturating_sub(amount);
-        if self.budget == 0 {
-            Err("the search did more work than it allows itself".to_owned())
-        } else {
-            Ok(())
-        }
+/// Counts work against the budget of a search, so a problem that grows
+/// without end is a fault and not a hang.
+pub(crate) fn spend(budget: &mut u64, amount: u64) -> Result<(), String> {
+    *budget = budget.saturating_sub(amount);
+    if *budget == 0 {
+        Err("the search did more work than it allows itself".to_owned())
+    } else {
+        Ok(())
     }
+}
 
+impl Search<'_> {
     /// A term of the search written over the problem's own unknowns.
     ///
     /// Every unknown the search made stands for an integer combination of
@@ -1154,7 +1154,10 @@ impl Search<'_> {
         let mut facts: Vec<Fact> = Vec::new();
         let mut eliminations: Vec<Elimination> = Vec::new();
         loop {
-            self.spend(facts.len() as u64 + coming.len() as u64 + 1)?;
+            spend(
+                &mut self.budget,
+                facts.len() as u64 + coming.len() as u64 + 1,
+            )?;
             if depth.saturating_add(number(emitter.steps.len())) > MAX_CERTIFICATE {
                 return Err("the proof the search was building grew too deep".to_owned());
             }
@@ -1188,7 +1191,7 @@ impl Search<'_> {
             // An equality with no coefficient of one leaves a divisibility
             // that no inequality says, so it goes by Pugh's `mod hat` step.
             if let Some(pair) = equalities.first {
-                self.spend(64)?;
+                spend(&mut self.budget, 64)?;
                 (facts, coming) = self.mod_hat(facts, pair, &mut eliminations, &emitter)?;
                 continue;
             }
@@ -1316,7 +1319,7 @@ impl Search<'_> {
         next: u32,
         depth: u32,
     ) -> Result<Found, String> {
-        self.spend(1)?;
+        spend(&mut self.budget, 1)?;
         let Some((which, value)) = plan.get(pos) else {
             let mut facts = rest.to_vec();
             facts.extend(lowers);

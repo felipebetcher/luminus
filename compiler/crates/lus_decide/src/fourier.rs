@@ -38,6 +38,7 @@ use lus_core::error::MAX_DEPTH;
 use lus_core::nat::BigUint;
 
 use crate::model::{RationalBound, RationalElimination, reconstruct_rational};
+use crate::omega::spend;
 
 /// How deep the certificate may grow, which is where the checker stops
 /// reading. Only a difference nests: it is two splits, one under the other.
@@ -125,16 +126,6 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    /// Counts work against the budget.
-    fn spend(&mut self, amount: u64) -> Result<(), String> {
-        self.budget = self.budget.saturating_sub(amount);
-        if self.budget == 0 {
-            Err("the search did more work than it allows itself".to_owned())
-        } else {
-            Ok(())
-        }
-    }
-
     /// Searches the facts in hand, and reads a difference only when what it
     /// found breaks one. `next` is the number the next derived fact of this
     /// branch will have.
@@ -242,7 +233,10 @@ impl Search<'_> {
         let mut coming = facts;
         let mut eliminations: Vec<RationalElimination> = Vec::new();
         loop {
-            self.spend(held.len() as u64 + coming.len() as u64 + 1)?;
+            spend(
+                &mut self.budget,
+                held.len() as u64 + coming.len() as u64 + 1,
+            )?;
             // Each round takes one unknown out for good, so there are no
             // more rounds than unknowns.
             if eliminations.len() > self.problem.unknowns as usize {
@@ -256,7 +250,7 @@ impl Search<'_> {
             }
             if let Some((up, down)) = equality(&held) {
                 let (elimination, changed) = substitute(&mut held, &up, &down)?;
-                self.spend(weight(&changed))?;
+                spend(&mut self.budget, weight(&changed))?;
                 eliminations.push(elimination);
                 coming = changed;
                 continue;
@@ -265,7 +259,8 @@ impl Search<'_> {
                 return Err("no unknown to take out of a problem that has facts".to_owned());
             };
             let (lowers, uppers) = split_on(&mut held, chosen);
-            self.spend(
+            spend(
+                &mut self.budget,
                 weight(&lowers)
                     .saturating_mul(uppers.len() as u64)
                     .saturating_add(weight(&uppers).saturating_mul(lowers.len() as u64)),
