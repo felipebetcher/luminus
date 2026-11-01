@@ -60,18 +60,20 @@ pub fn zonk<'r>(cx: &mut Cx<'r>, depth: Lvl, term: TermId) -> Result<TermId, Cor
 ///
 /// # Cost
 ///
-/// Walks the whole of `term` once as a tree, through [`map_children`]: no memo
-/// table, so a shared node is read once per place. Nodes with no solved meta
-/// in them add nothing to the store and come back as the same id. At each
-/// solved meta node, or call headed by one, it does three things: it reads
-/// the node under fresh variables, a meta alone through the environment its
-/// scope keeps for that ([`crate::meta::MetaStore::open_env`]) and a call
-/// with [`eval_at`] under the environment of fresh variables of `depth`, made
-/// once per depth; it runs [`quote_at`] on the value in `Folded` mode, which
-/// quotes the whole solution; then it zonks what that wrote, once more. So a
-/// solved meta alone costs the size of its solution at each place it
-/// occurs, and a call headed by one that plus the levels its scope keeps. A decided hole is zonked once for each state of the
-/// metas, through the memo of the store.
+/// Walks `term` once as a tree, through [`map_children`], down to the nodes
+/// whose summary in the store says they hold no meta: such a node comes back as
+/// the same id at once. No memo table, so a shared node is read once per place.
+/// Nodes with no solved meta in them add nothing to the store and come back as
+/// the same id. At each solved meta node, or call headed by one, it does three
+/// things: it reads the node under fresh variables, a meta alone through the
+/// environment its scope keeps for that ([`crate::meta::MetaStore::open_env`])
+/// and a call with [`eval_at`] under the environment of fresh variables of
+/// `depth`, made once per depth; it runs [`quote_at`] on the value in `Folded`
+/// mode, which quotes the whole solution; then it zonks what that wrote, once
+/// more. So a solved meta alone costs the size of its solution at each place it
+/// occurs, and a call headed by one that plus the levels its scope keeps. A
+/// decided hole is zonked once for each state of the metas, through the memo of
+/// the store.
 ///
 /// # Invariants
 ///
@@ -91,6 +93,14 @@ pub fn zonk_at<'r>(
 ) -> Result<TermId, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
+    }
+    // Nothing below it is an unknown, so nothing changes.
+    if cx.store().holds_no_meta(term) {
+        debug_assert!(
+            meta_walked(cx, term) != Some(true),
+            "a summary missed a meta"
+        );
+        return Ok(term);
     }
     let next = rec.saturating_add(1);
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
@@ -387,14 +397,15 @@ fn zonk_ctor<'r>(cx: &mut Cx<'r>, id: CtorId, under_params: Lvl) -> Result<(), C
 /// # Cost
 ///
 /// Walks `term` as a tree until it meets the first unsolved meta, so a term
-/// with none is walked whole, and one with an early meta stops early. At a
-/// solved meta it goes into the solution as a value, through closures and
-/// their environments, with no table of what it has seen: a value shared by
-/// many places is read once per place. A global on a head is not entered, and
-/// nothing is added to the store. The elaborator asks it of a goal and again of
-/// its body and of each binder type (`lus_elab::holes::Decide::not_fixed`), and
-/// of every hypothesis a hole reads, so a goal is walked a few times per
-/// attempt.
+/// with none is walked whole, and one with an early meta stops early; a node
+/// whose summary in the store says it holds no meta is not entered, so a term
+/// with no meta at all costs one read. At a solved meta it goes into the
+/// solution as a value, through closures and their environments, with no table
+/// of what it has seen: a value shared by many places is read once per place. A
+/// global on a head is not entered, and nothing is added to the store. The
+/// elaborator asks it of a goal and again of its body and of each binder type
+/// (`lus_elab::holes::Decide::not_fixed`), and of every hypothesis a hole
+/// reads, so a goal is walked a few times per attempt.
 ///
 /// # Called by
 ///
@@ -506,6 +517,13 @@ fn unsolved_in_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
     if rec >= MAX_DEPTH {
         return None;
     }
+    if cx.store().holds_no_meta(term) {
+        debug_assert!(
+            meta_walked(cx, term) != Some(true),
+            "a summary missed a meta"
+        );
+        return None;
+    }
     let next = rec.saturating_add(1);
     let node = cx.store().term(term)?;
     match node {
@@ -556,6 +574,37 @@ fn unsolved_in_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
             found
         }
     }
+}
+
+/// Whether a `Meta` or a `MetaIn` stands in `term`, in its decided holes
+/// too, found by a walk; `None` when the walk cannot read the term. The
+/// build with debug assertions checks the summaries of the store with it.
+fn meta_walked(cx: &Cx, term: TermId) -> Option<bool> {
+    let mut todo = vec![term];
+    let mut seen = crate::ids::IdSet::default();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        match cx.store().term(at)? {
+            Term::Meta(_) | Term::MetaIn(..) => return Some(true),
+            Term::Decided(id) => {
+                let data = cx.store().decided(id)?;
+                todo.push(data.goal);
+                todo.extend_from_slice(cx.store().terms(data.hypotheses));
+                if let Some(crate::store::Evidence::Term(proof)) =
+                    data.certificate.and_then(|id| cx.store().evidence(id))
+                {
+                    todo.push(*proof);
+                }
+            }
+            node => each_child(cx.store(), cx.signature(), node, &mut |child| {
+                todo.push(child.term);
+            })
+            .ok()?,
+        }
+    }
+    Some(false)
 }
 
 /// The first unsolved meta of a list of terms.
