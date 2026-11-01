@@ -1,9 +1,9 @@
-error[LUS4018]: there is no access here: no `effects.Host(_)` is in scope for `host`: `host` went to `exit` at line 10
+error[LUS4018]: there is no access here: no `Host(_)` is in scope for `host`: `host` went to `exit` at line 10
   --> compiler/tests/check/fail/a_token_asked_in_a_block_that_ends_in_an_exited/main.lus:11:7
    |
 11 |     { touch(); .Error(reason) }   //~ ERROR LUS4018
    |       ^^^^^^^
    = binder: host
-   = request: effects.Host(_)
+   = request: Host(_)
    = went: `host` went to `exit` at line 10
 1 error

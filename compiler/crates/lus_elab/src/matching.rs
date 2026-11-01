@@ -599,6 +599,28 @@ fn motive(ctx: &mut Ctx, result: &Value, scrutinee: Option<&Value>) -> Elab<(Ter
     }
 }
 
+/// `term`, at the depth of the context, with every subterm that converts with
+/// `value` read as the variable of index `stands_for` there: the walk of
+/// [`motive`] for one value, which a type written out uses to name a field
+/// where it names the value the field holds (`lang.md` 2.13).
+pub(crate) fn named_as_field(
+    ctx: &mut Ctx,
+    term: TermId,
+    value: &Value,
+    stands_for: u32,
+) -> Elab<TermId> {
+    let depth = ctx.depth();
+    let target_term = quote(ctx.cx_mut(), depth, value, QuoteMode::Folded)?;
+    let key = key_of(ctx, target_term, 0).unwrap_or(Key::Any);
+    let sought = Sought {
+        key,
+        target: value,
+        stands_for,
+        through_definitions: false,
+    };
+    Ok(abstract_in(ctx, term, &sought, 0, 0)?.0)
+}
+
 /// What a term is headed by, which an occurrence of the scrutinee has to be
 /// headed by too. It keeps the walk from comparing every subterm.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -613,6 +635,9 @@ enum Key {
     Var(Ix),
     /// A projection of that field.
     Proj(u32),
+    /// Any head: every subterm is compared. Only a type written out for an
+    /// error looks so, where the value has no key.
+    Any,
 }
 
 /// The key of a term that stands under `under` binders of its own: the head of
@@ -636,6 +661,7 @@ fn key_of(ctx: &Ctx, term: TermId, under: u32) -> Option<Key> {
 /// that key.
 fn keyed(ctx: &Ctx, term: TermId, under: u32, sought: &Sought<'_>) -> bool {
     match key_of(ctx, term, under) {
+        _ if sought.key == Key::Any => true,
         Some(found) if found == sought.key => true,
         Some(Key::Global(global)) if sought.through_definitions => ctx
             .cx()
@@ -699,6 +725,11 @@ fn abstract_in(
         Term::Proj(base, field, name) => {
             let (base, changed) = abstract_in(ctx, base, sought, under, next)?;
             changed.then_some(Term::Proj(base, field, name))
+        }
+        Term::Array(element, length) => {
+            let (element, one) = abstract_in(ctx, element, sought, under, next)?;
+            let (length, other) = abstract_in(ctx, length, sought, under, next)?;
+            (one || other).then_some(Term::Array(element, length))
         }
         Term::Pi(telescope, result, class) => {
             let (telescope, bound, one) = abstract_telescope(ctx, telescope, sought, under, next)?;

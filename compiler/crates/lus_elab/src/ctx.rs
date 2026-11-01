@@ -1310,6 +1310,8 @@ pub struct Ctx<'s> {
     /// The loops being elaborated that carry changes to locals from outside
     /// them as hidden states, innermost last.
     exit_frames: Vec<crate::loops::ExitFrame>,
+    /// The loops being elaborated whose type an exit makes, innermost last.
+    loop_types: Vec<crate::loops::LoopType>,
     /// The places being elaborated where paths of control meet, innermost
     /// last: what each path has to leave there (`lang.md` 4.6).
     meets: Vec<crate::meets::Meet>,
@@ -1455,6 +1457,7 @@ impl<'s> Ctx<'s> {
             tuple_frames: Vec::new(),
             block_ends: Vec::new(),
             exit_frames: Vec::new(),
+            loop_types: Vec::new(),
             meets: Vec::new(),
             tokens_made: 0,
             memory: crate::memory::State::default(),
@@ -3571,6 +3574,11 @@ impl<'s> Ctx<'s> {
     /// The frames of the loops whose exits carry their hidden states.
     pub fn exit_frames(&mut self) -> &mut Vec<crate::loops::ExitFrame> {
         &mut self.exit_frames
+    }
+
+    /// The loops being elaborated whose type an exit makes.
+    pub fn loop_types(&mut self) -> &mut Vec<crate::loops::LoopType> {
+        &mut self.loop_types
     }
 
     /// The places being elaborated where paths of control meet.

@@ -1,10 +1,10 @@
-error[LUS2001]: type mismatch: expected `memory.Ref(Held(other))`, found `memory.Ref(Held)`
+error[LUS2001]: type mismatch: expected `Ref(Held(other))`, found `Ref(Held)`
   --> compiler/tests/elab/fail/a_full_cell_is_not_taken_at_parameters_its_content_does_not_pack/main.lus:27:25
    |
 27 |     (m) = at_other(at = box.ref);   //~ ERROR LUS2001
    |                         ^^^^^^^
-   = expected: memory.Ref(Held(other))
-   = found: memory.Ref(Held)
+   = expected: Ref(Held(other))
+   = found: Ref(Held)
    = difference: at = argument 0, expected = Held(other), found = Held
 note: the argument that differs is a `Type`, and section 3.4 takes no cast there
   --> compiler/tests/elab/fail/a_full_cell_is_not_taken_at_parameters_its_content_does_not_pack/main.lus:27:25

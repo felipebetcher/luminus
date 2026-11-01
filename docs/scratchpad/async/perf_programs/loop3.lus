@@ -1,0 +1,26 @@
+(Event, Host) = std.effects;
+(Ref, Access) = std.memory;
+(Bound) = std.driver;
+(Descriptor, Open) = std.system;
+io = std.io;
+echo = async function (file: Descriptor, room: Ref(Array(u8, 8)), blank: 0 Array(u8, 8), full: Filled(blank), bound: Bound, open: Open(file, .NonBlocking), access: Access(room, blank))
+    -> (turns: u64, open: Open(file, .NonBlocking), after: 0 Array(u8, 8), access: Access(room, after)) {
+    loop (
+        turns: u64 = 0,
+        content: 0 Array(u8, 8) = blank,
+        filled: Filled(content) = full,
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+        usable: Open(file, .NonBlocking) = open,
+        whole: Access(room, content) = access,
+    ) unbounded {
+        (got = got0, below = under0, after = heard0, full = heard_full0, open = o0, access = a0) =
+            io.read_exact(file, size = 8, buffer = room, bound, before = content, full = filled, open = usable, access = whole).await;
+        (open = o1, access = a1) =
+            io.write_all(file, size = 8, buffer = room, count = got0, bound, cells = heard0, full = heard_full0, within = under0, open = o0, access = a0).await;
+        (got = got2, below = under2, after = heard2, full = heard_full2, open = o2, access = a2) =
+            io.read_exact(file, size = 8, buffer = room, bound, before = heard0, full = heard_full0, open = o1, access = a1).await;
+        .Yes = got0 == 8 else { .No { (turns, open = o2, after = heard2, access = a2) } };
+        self(turns = add_wrap(a = turns, b = 1).sum, content = heard2, filled = heard_full2, usable = o2, whole = a2)
+    }
+};

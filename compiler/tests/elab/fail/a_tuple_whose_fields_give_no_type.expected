@@ -4,7 +4,7 @@ error[LUS2002]: cannot infer: the tuple's fields give no type: `one` and `two` h
 11 |     both = (one = content, two = content, access = access);   //~ ERROR LUS2002
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = reason: the tuple's fields give no type: `one` and `two` hold the same value, which the type of `access` names
-   = fix: write the type where the tuple is bound, `(one: 0 Array(u8, 4), two: 0 Array(u8, 4), access: memory.Access(room, content))`, with a field's name in a later field's type where that type depends on it
+   = fix: write the type where the tuple is bound, `(one: 0 Array(u8, 4), two: 0 Array(u8, 4), access: Access(room, one))`, with a field's name in a later field's type where that type depends on it
 
 error[LUS2002]: cannot infer: the tuple's fields give no type: `bytes` holds an expression that a later field's type names
   --> compiler/tests/elab/fail/a_tuple_whose_fields_give_no_type/main.lus:18:12
@@ -12,5 +12,5 @@ error[LUS2002]: cannot infer: the tuple's fields give no type: `bytes` holds an 
 18 |     held = (bytes = nat(n), cells = cells);   //~ ERROR LUS2002
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = reason: the tuple's fields give no type: `bytes` holds an expression that a later field's type names
-   = fix: write the type where the tuple is bound, `(bytes: Nat, cells: Array(u8, nat(n)))`, with a field's name in a later field's type where that type depends on it
+   = fix: write the type where the tuple is bound, `(bytes: Nat, cells: Array(u8, bytes))`, with a field's name in a later field's type where that type depends on it
 2 errors

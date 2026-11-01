@@ -1,0 +1,13 @@
+// A type an error writes out names a definition of another module so that
+// it resolves where the error stands (lang.md 2.9, 2.13): this file binds
+// neither `std.memory` nor its names, so the type is written with the whole
+// path, which every file reaches through its root.
+
+// Two fields hold `content`, and the type of `access` names it.
+twice = function (room: std.memory.Ref(Array(u8, 4)), content: 0 Array(u8, 4), access: std.memory.Access(room, content)) -> (access: std.memory.Access(room, content)) {
+    both = (one = content, two = content, access = access);   //~ ERROR LUS2002
+    (one = x, two = y, access = a) = both;
+    (access = a)
+};
+
+main = function () -> u8 { 0 };
