@@ -121,7 +121,7 @@ pub fn decide(problem: &Problem, goal: &[u32]) -> Decision {
 /// budget is the compiler's and not the language's (`lang.md` 3.1): a search
 /// that passes it is a `Fault`, and no answer about the problem.
 pub fn decide_within(problem: &Problem, goal: &[u32], budget: u64) -> Decision {
-    search(problem, goal, budget, None)
+    decide_remembering(problem, goal, budget, &mut Solved::default())
 }
 
 /// The components a search found to have a solution, by what they state,
@@ -289,17 +289,6 @@ pub fn decide_remembering(
     budget: u64,
     solved: &mut Solved,
 ) -> Decision {
-    search(problem, goal, budget, Some(solved))
-}
-
-/// [`decide_remembering`], or [`decide_within`] where there are no earlier
-/// searches to read and none to keep.
-fn search(
-    problem: &Problem,
-    goal: &[u32],
-    budget: u64,
-    mut solved: Option<&mut Solved>,
-) -> Decision {
     if let Err(place) = problem.check() {
         return Decision::Fault(if problem.mixed() == Some(place) {
             format!("the problem has a statement over unknowns of both sorts: {place:?}")
@@ -316,13 +305,8 @@ fn search(
     let mut aside: Option<String> = None;
     for component in components {
         let goals = component.goals;
-        let stated =
-            (!goals && solved.is_some()).then(|| Statements::of(problem, &component, budget));
-        if let Some(found) = stated
-            .as_ref()
-            .zip(solved.as_deref())
-            .and_then(|(stated, solved)| solved.found.get(stated))
-        {
+        let stated = (!goals).then(|| Statements::of(problem, &component, budget));
+        if let Some(found) = stated.as_ref().and_then(|stated| solved.found.get(stated)) {
             for (unknown, value) in found {
                 if let Some(slot) = values.get_mut(unknown.0 as usize) {
                     *slot = value.clone();
@@ -349,7 +333,7 @@ fn search(
                 );
             }
             Ok(Answer::Model(found)) => {
-                if let (Some(stated), Some(solved)) = (stated, solved.as_deref_mut()) {
+                if let Some(stated) = stated {
                     solved.found.insert(stated, found.clone());
                 }
                 for (unknown, value) in found {
