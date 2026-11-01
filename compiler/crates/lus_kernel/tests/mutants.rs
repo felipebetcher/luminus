@@ -1535,6 +1535,14 @@ fn erased_arg(program: &Program, head: TermId, at: usize) -> bool {
             let Some(decl) = signature.ctor(ctor) else {
                 return true;
             };
+            // A constructor of a type of class `0` is an erased callee: none
+            // of its arguments is in the program (`lang.md` 2.3).
+            if signature
+                .type_con(decl.type_con)
+                .is_some_and(|former| matches!(former.class, Some(Held::Zero)))
+            {
+                return true;
+            }
             let params = signature.type_con(decl.type_con).map_or(0, |former| {
                 program.store.telescope_len(former.params) as usize
             });
