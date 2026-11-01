@@ -1045,24 +1045,34 @@ fn check_unreached<S: Terms>(kernel: &mut Kernel<'_, S>, globals: &[GlobalId]) -
         return Vec::new();
     }
     let given: BTreeSet<GlobalId> = globals.iter().copied().collect();
-    let mentioned: Vec<(GlobalId, BTreeSet<TypeConId>)> = all
-        .iter()
-        .map(|id| (*id, mentions(kernel.store, signature, *id).formers))
-        .collect();
+    // The formers each global mentions, by the index of the global, read
+    // the first time a former asks.
+    let mut mentioned: Vec<Option<BTreeSet<TypeConId>>> = vec![None; all.len()];
+    let store = kernel.store;
+    let mut mentions_former = |id: GlobalId, type_con: TypeConId| {
+        mentioned
+            .get_mut(id.index() as usize)
+            .is_some_and(|formers| {
+                formers
+                    .get_or_insert_with(|| mentions(store, signature, id).formers)
+                    .contains(&type_con)
+            })
+    };
     let mut refusals = Vec::new();
     for type_con in unbound {
-        let by_given = globals.iter().find(|id| {
-            mentioned
-                .iter()
-                .any(|(other, formers)| other == *id && formers.contains(&type_con))
-        });
-        let by_other = mentioned
+        let by_given = globals
             .iter()
-            .any(|(id, formers)| !given.contains(id) && formers.contains(&type_con));
-        let named = match (by_given, by_other) {
-            (Some(id), _) => *id,
-            (None, true) => continue,
-            (None, false) => first,
+            .copied()
+            .find(|id| mentions_former(*id, type_con));
+        let named = match by_given {
+            Some(id) => id,
+            None if all
+                .iter()
+                .any(|id| !given.contains(id) && mentions_former(*id, type_con)) =>
+            {
+                continue;
+            }
+            None => first,
         };
         if let Err(refusal) = check_former(kernel, named, type_con) {
             refusals.push(refusal);
@@ -1109,7 +1119,7 @@ pub struct Mentions {
 ///
 /// Walks each term the type and the body reach once. A set of the terms seen
 /// keeps a shared term from being read twice, so it is linear in the distinct
-/// terms, times the logarithm of their number.
+/// terms.
 ///
 /// # Called by
 ///
@@ -1148,7 +1158,7 @@ pub fn former_mentions<S: Terms>(store: &S, signature: &Signature, id: TypeConId
 fn mentions_of<S: Terms>(store: &S, signature: &Signature, terms: Vec<TermId>) -> Mentions {
     use lus_core::term::Term;
     let mut found = Mentions::default();
-    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut seen: fx::FxSet<TermId> = fx::FxSet::default();
     let mut todo = terms;
     let mut parts = Vec::new();
     while let Some(at) = todo.pop() {
