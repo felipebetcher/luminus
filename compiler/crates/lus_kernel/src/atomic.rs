@@ -47,7 +47,7 @@ use lus_core::term::{FixKind, Form, MatchData, Range, Term};
 use crate::class::{self, open_binders};
 use crate::conv::conv;
 use crate::eval::{binder_type, binders, enter, eval, leave, open, whnf};
-use crate::marks::times;
+use crate::marks::{built_at, times};
 use crate::matching::{self, BranchField};
 use crate::typing::{self, Closedness, Context, Local};
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
@@ -148,15 +148,6 @@ impl State {
     }
 }
 
-/// The class a value built at the scale `scale` is held at (`lang.md` 2.4).
-fn built_at(scale: Class) -> Class {
-    match scale {
-        Class::Tracked => Class::Tracked,
-        Class::Zero => Class::Zero,
-        Class::One | Class::Many => Class::One,
-    }
-}
-
 struct Walk<'k, 'a, S: Terms> {
     kernel: &'k mut Kernel<'a, S>,
     /// The tracked functions typing met in the global being checked. Nothing
@@ -249,18 +240,19 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             let earlier = vars.get(..number).unwrap_or(&[]);
             let taken = binder_type(self.kernel, telescope, binder, earlier)?;
             let class = class::counting(self.kernel, &inner, binder.written, &taken)?;
-            if class != Class::Zero && self.follows(&taken)? {
+            if class != Class::Zero && self.follows(&taken, &mut Vec::new())? {
                 return Ok(true);
             }
         }
         let result = crate::eval::open(self.kernel, closure, &vars, at)?;
-        Ok(self.gives(&inner, &result, at)? > 0)
+        Ok(self.gives(&inner, &result, at, &mut Vec::new())? > 0)
     }
 
     /// True when `ty` is an `Opened` that follows the rule: `Opened(name,
     /// kind, thread, bound)` whose kind is `.Atomic`, `.Sequential`, or no
-    /// constructor at all (`lang.md` 4.8).
-    fn follows(&mut self, ty: &Value) -> Result<bool, Refusal> {
+    /// constructor at all (`lang.md` 4.8). The `cells` of one whose kind is
+    /// written `.Sequential(cells)` are added to `cells`.
+    fn follows(&mut self, ty: &Value, cells: &mut Vec<Value>) -> Result<bool, Refusal> {
         let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let ty = whnf(self.kernel, ty)?;
         let ValueKind::Global(id, spine) = ty.kind() else {
@@ -278,40 +270,16 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         };
         let kind = whnf(self.kernel, &kind)?;
         Ok(match kind.kind() {
-            ValueKind::Ctor(ctor, _) => {
-                Some(*ctor) == builtins.ctor(Known::InvariantKindCtorAtomic)
-                    || Some(*ctor) == builtins.ctor(Known::InvariantKindCtorSequential)
-            }
-            _ => true,
-        })
-    }
-
-    /// The `cells` of `ty` when it is an `Opened` whose kind is written
-    /// `.Sequential(cells)` (`lang.md` 4.8).
-    fn cells_of(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
-        let ty = whnf(self.kernel, ty)?;
-        let ValueKind::Global(id, spine) = ty.kind() else {
-            return Ok(None);
-        };
-        if Some(*id) != builtins.global(Known::InvariantOpened) {
-            return Ok(None);
-        }
-        let kind = match spine.as_slice() {
-            [Elim::App(args)] => args.get(1).cloned(),
-            _ => None,
-        };
-        let Some(kind) = kind else {
-            return Ok(None);
-        };
-        let kind = whnf(self.kernel, &kind)?;
-        Ok(match kind.kind() {
             ValueKind::Ctor(ctor, fields)
                 if Some(*ctor) == builtins.ctor(Known::InvariantKindCtorSequential) =>
             {
-                fields.last().cloned()
+                cells.extend(fields.last().cloned());
+                true
             }
-            _ => None,
+            ValueKind::Ctor(ctor, _) => {
+                Some(*ctor) == builtins.ctor(Known::InvariantKindCtorAtomic)
+            }
+            _ => true,
         })
     }
 
@@ -353,51 +321,31 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         }
     }
 
-    /// The `cells` of each `.Sequential(cells)` `Opened` that a value of the
-    /// type `ty` gives, read as [`Walk::gives`] counts them.
-    fn gives_cells(
+    /// How many `Opened`s that follow the rule a value of the type `ty`
+    /// gives: `ty` itself, or the fields of a tuple type that are not held
+    /// at `0`. The `cells` of each `.Sequential(cells)` one are added to
+    /// `cells`.
+    fn gives(
         &mut self,
         cx: &Context,
         ty: &Value,
         at: Origin,
-        found: &mut Vec<Value>,
-    ) -> Result<(), Refusal> {
-        if self.follows(ty)? {
-            found.extend(self.cells_of(ty)?);
-            return Ok(());
-        }
-        let ty = whnf(self.kernel, ty)?;
-        let ValueKind::TupleTy(telescope, _) = ty.kind() else {
-            return Ok(());
-        };
-        let list = binders(self.kernel, telescope, at)?;
-        let (inner, vars) = open_binders(self.kernel, cx, telescope)?;
-        for (number, binder) in list.iter().enumerate() {
-            let earlier = vars.get(..number).unwrap_or(&[]);
-            let field = binder_type(self.kernel, telescope, binder, earlier)?;
-            if class::counting(self.kernel, &inner, binder.written, &field)? == Class::Zero {
-                continue;
-            }
-            enter(self.kernel, at)?;
-            let walked = self.gives_cells(&inner, &field, at, found);
-            leave(self.kernel);
-            walked?;
-        }
-        Ok(())
-    }
-
-    /// How many `Opened`s that follow the rule a value of the type `ty`
-    /// gives: `ty` itself, or the fields of a tuple type that are not held
-    /// at `0`.
-    fn gives(&mut self, cx: &Context, ty: &Value, at: Origin) -> Result<u32, Refusal> {
+        cells: &mut Vec<Value>,
+    ) -> Result<u32, Refusal> {
         enter(self.kernel, at)?;
-        let found = self.gives_in(cx, ty, at);
+        let found = self.gives_in(cx, ty, at, cells);
         leave(self.kernel);
         found
     }
 
-    fn gives_in(&mut self, cx: &Context, ty: &Value, at: Origin) -> Result<u32, Refusal> {
-        if self.follows(ty)? {
+    fn gives_in(
+        &mut self,
+        cx: &Context,
+        ty: &Value,
+        at: Origin,
+        cells: &mut Vec<Value>,
+    ) -> Result<u32, Refusal> {
+        if self.follows(ty, cells)? {
             return Ok(1);
         }
         let ty = whnf(self.kernel, ty)?;
@@ -413,7 +361,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             if class::counting(self.kernel, &inner, binder.written, &field)? == Class::Zero {
                 continue;
             }
-            found = found.saturating_add(self.gives(&inner, &field, at)?);
+            found = found.saturating_add(self.gives(&inner, &field, at, cells)?);
         }
         Ok(found)
     }
@@ -607,9 +555,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         for binder in list {
             let ty = eval(self.kernel, inner.env(), binder.ty)?;
             let class = class::counting(self.kernel, &inner, binder.written, &ty)?;
-            if class != Class::Zero && self.follows(&ty)? {
+            if class != Class::Zero && self.follows(&ty, &mut cells)? {
                 held = held.saturating_add(1);
-                cells.extend(self.cells_of(&ty)?);
             }
             inner = inner.push(Local {
                 ty,
@@ -649,18 +596,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         }
         self.runs(*state, at)?;
         let result = eval(self.kernel, &cx.env().extend(&values), data.result)?;
-        let given = self.gives(cx, &result, at)?;
+        let given = self.gives(cx, &result, at, &mut Vec::new())?;
         state.held = state.held.saturating_add(given);
         self.runs(*state, at)?;
-        let (mut inner, held, cells) = self.open_state(cx, data.telescope, at)?;
-        let ty = typing::self_type(self.kernel, cx, id, at)?;
-        inner = inner.push(Local {
-            ty,
-            definition: None,
-        });
-        let mut body = State::holding(held);
-        self.keep(&mut body, cells);
-        self.walk(&inner, data.body, Class::One, &mut body)
+        self.function(cx, data.telescope, Some(id), data.body, at)
     }
 
     // ---- calls --------------------------------------------------------------
@@ -714,9 +653,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             };
             let class = times(scale, class);
             self.walk(cx, arg, class, state)?;
-            if class != Class::Zero && self.follows(&ty)? {
+            if class != Class::Zero && self.follows(&ty, &mut closed)? {
                 taken = taken.saturating_add(1);
-                closed.extend(self.cells_of(&ty)?);
             }
             values.push(eval(self.kernel, cx.env(), arg)?);
         }
@@ -725,8 +663,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             Kind::Erased => 0,
             Kind::Runs | Kind::Tracked => {
                 let result = open(self.kernel, &closure, &values, at)?;
-                self.gives_cells(cx, &result, at, &mut opened)?;
-                self.gives(cx, &result, at)?
+                self.gives(cx, &result, at, &mut opened)?
             }
         };
         // The `cells` of the sequential invariants that are open before the
