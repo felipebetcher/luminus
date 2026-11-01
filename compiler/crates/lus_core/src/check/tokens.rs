@@ -74,10 +74,9 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use super::typing::{Locals, class_above, type_of_at, typed_against};
+use super::typing::{Locals, class_above, same, type_of_at, typed_against};
 use super::{CheckCode, CheckError, Datum};
 use crate::class::{self, Class4, class_of, fits};
-use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, apply_at, eval_at, force_at, form_value, global_value, project_at};
@@ -661,24 +660,6 @@ pub fn stated_arm(
 ) -> Result<Option<Option<CtorId>>, CoreError> {
     let names = Names::of(cx)?;
     arm_of(cx, &names, ty, content, rec)
-}
-
-/// Whether two values at `depth` convert, with nothing unknown solved by the
-/// question.
-fn same(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    one: &Value,
-    other: &Value,
-    rec: u32,
-) -> Result<bool, CoreError> {
-    let at = ConvAt {
-        depth,
-        mode: ConvMode::Full,
-        origin: Origin::CHECKER,
-    };
-    Ok(convert_at(cx, levels, at, one, other, &mut NoSolving, rec)?.is_equal())
 }
 
 // ---- records ----------------------------------------------------------------------
@@ -2286,7 +2267,7 @@ impl At<'_> {
 /// # Cost
 ///
 /// One rule for the form, over the terms it holds, each typed with
-/// [`type_of_at`] and compared with [`convert_at`] where the rule asks. What a
+/// [`type_of_at`] and compared with [`crate::conv::convert_at`] where the rule asks. What a
 /// rule reads of a record is the whole of it: `record_of` evaluates the type of
 /// every field, and `crate::check::tokens::Record::classes` walks the class of
 /// each. The rules of a cut, a mend and an address of a field also compute the
