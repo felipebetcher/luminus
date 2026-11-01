@@ -323,12 +323,10 @@ impl Lowering<'_> {
                 Ok(())
             }
             _ => {
-                if w.copy.is_none() {
-                    w.copy = Some(self.externs.memcpy(w.leaves, origin, self.current)?);
-                }
+                self.ready_memcpy(w, origin)?;
                 let mut kept = Vec::with_capacity(writes.len());
                 for (slot, value, lay) in &writes {
-                    let between = one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)?;
+                    let between = w.slot(lay.clone(), origin)?;
                     copy_held(w, between, *value, lay, origin)?;
                     kept.push((*slot, between, lay));
                 }
@@ -1462,7 +1460,7 @@ pub(super) fn load_all(
     for (path, ty) in paths {
         let at = leaf_address(w, base, path, origin)?;
         if let Some(lay) = held_at(path) {
-            let slot = one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)?;
+            let slot = w.slot(lay.clone(), origin)?;
             copy_held(w, slot, at, lay, origin)?;
             out.push(slot);
             continue;

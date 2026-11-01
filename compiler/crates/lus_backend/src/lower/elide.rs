@@ -31,8 +31,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::rir::verify::successors;
 use crate::rir::{
-    CArg, End, FuncId, Function, Lay, LayoutId, Op, Program, StructDef, SymbolId, ValueId,
+    CArg, End, FuncId, Function, Inst, Lay, LayoutId, Op, Program, StructDef, SymbolId, ValueId,
 };
 
 /// What a parameter of a function is, as the lowering made it.
@@ -87,13 +88,9 @@ pub fn elide(program: &mut Program, roles: &Roles) {
 fn drop_sizes(function: &mut Function) {
     let index = Index::of(function);
     for block in &mut function.blocks {
-        block.insts.retain(|inst| {
-            !matches!(inst.op, Op::SizeOf(_))
-                || inst
-                    .results
-                    .iter()
-                    .any(|value| !index.uses(*value).is_empty())
-        });
+        block
+            .insts
+            .retain(|inst| !matches!(inst.op, Op::SizeOf(_)) || !index.unused(inst));
     }
 }
 
@@ -124,6 +121,11 @@ impl Symbols {
             };
         }
         found
+    }
+
+    /// Whether a symbol is `memcpy` or `memmove`.
+    fn copies(&self, symbol: &SymbolId) -> bool {
+        self.copy.contains(symbol) || self.moves.contains(symbol)
     }
 }
 
@@ -226,7 +228,6 @@ impl Index {
     fn of(function: &Function) -> Self {
         let mut defs = BTreeMap::new();
         let mut uses: BTreeMap<ValueId, Vec<At>> = BTreeMap::new();
-        let mut next = Vec::with_capacity(function.blocks.len());
         for (b, block) in function.blocks.iter().enumerate() {
             for (value, _) in &block.params {
                 defs.insert(*value, (b, None));
@@ -243,13 +244,23 @@ impl Index {
             for value in end_operands(&block.end) {
                 uses.entry(value).or_default().push((b, end));
             }
-            next.push(targets(&block.end));
         }
-        Index { defs, uses, next }
+        Index {
+            defs,
+            uses,
+            next: successors(function),
+        }
     }
 
     fn uses(&self, value: ValueId) -> &[At] {
         self.uses.get(&value).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether nothing uses what an instruction gives.
+    fn unused(&self, inst: &Inst) -> bool {
+        inst.results
+            .iter()
+            .all(|value| self.uses(*value).is_empty())
     }
 
     /// The instruction that defines a value, if one does.
@@ -263,14 +274,8 @@ impl Index {
     /// Whether `later` may run after `at` in one call: later in the same
     /// block, or in a block reached from it.
     fn after(&self, at: At) -> impl Fn(At) -> bool + '_ {
-        let mut reached = BTreeSet::new();
-        let mut queue: VecDeque<usize> = self.next.get(at.0).cloned().unwrap_or_default().into();
-        while let Some(block) = queue.pop_front() {
-            if reached.insert(block) {
-                queue.extend(self.next.get(block).cloned().unwrap_or_default());
-            }
-        }
-        move |later: At| reached.contains(&later.0) || (later.0 == at.0 && later.1 > at.1)
+        // Until a place in no block: one that never runs.
+        self.after_until(at, (usize::MAX, 0))
     }
 
     /// Whether `later` may run after `at` before the place `again` runs
@@ -293,13 +298,9 @@ impl Index {
     }
 }
 
-/// The blocks an end goes to.
-fn targets(end: &End) -> Vec<usize> {
-    match end {
-        End::Jump { to, .. } => vec![to.index() as usize],
-        End::Switch { arms, .. } => arms.iter().map(|(_, to)| to.index() as usize).collect(),
-        End::Return(_) | End::TailCall { .. } | End::Unreachable => Vec::new(),
-    }
+/// The instruction at a place, when one is there.
+fn inst_at(function: &Function, at: At) -> Option<&Inst> {
+    function.blocks.get(at.0)?.insts.get(at.1)
 }
 
 /// The values an end uses.
@@ -512,40 +513,32 @@ impl Ask<'_> {
     /// A `memcpy` or `memmove` of a block onto itself, which changes nothing: a cell
     /// read and written back once the two are one block.
     fn onto_itself(&self, function: &Function, index: &Index, at: At) -> Option<Change> {
-        let inst = function.blocks.get(at.0)?.insts.get(at.1)?;
+        let inst = inst_at(function, at)?;
         let Op::CallSymbol { symbol, args } = &inst.op else {
             return None;
         };
         let [CArg::Leaf(to), CArg::Leaf(from), CArg::Leaf(_)] = args.as_slice() else {
             return None;
         };
-        let unused = inst
-            .results
-            .iter()
-            .all(|value| index.uses(*value).is_empty());
-        let copies = self.symbols.copy.contains(symbol) || self.symbols.moves.contains(symbol);
+        let unused = index.unused(inst);
+        let copies = self.symbols.copies(symbol);
         (copies && to == from && unused).then(|| Change::one(vec![at], *to, *to))
     }
 
     /// The `memcpy` or `memmove` at a place, when it copies one whole layout and nothing
     /// reads what it gives back.
     fn copy_at(&self, function: &Function, index: &Index, at: At) -> Option<Whole> {
-        let inst = function.blocks.get(at.0)?.insts.get(at.1)?;
+        let inst = inst_at(function, at)?;
         let Op::CallSymbol { symbol, args } = &inst.op else {
             return None;
         };
-        if !self.symbols.copy.contains(symbol) && !self.symbols.moves.contains(symbol) {
+        if !self.symbols.copies(symbol) {
             return None;
         }
         let [CArg::Leaf(to), CArg::Leaf(from), CArg::Leaf(size)] = args.as_slice() else {
             return None;
         };
-        if to == from
-            || inst
-                .results
-                .iter()
-                .any(|value| !index.uses(*value).is_empty())
-        {
+        if to == from || !index.unused(inst) {
             return None;
         }
         let (_, Op::SizeOf(lay)) = index.def(function, *size)? else {
@@ -662,11 +655,7 @@ impl Ask<'_> {
             return true;
         };
         for at in index.uses(value) {
-            let Some(inst) = function
-                .blocks
-                .get(at.0)
-                .and_then(|block| block.insts.get(at.1))
-            else {
+            let Some(inst) = inst_at(function, *at) else {
                 return false;
             };
             let Op::FieldAddr {
@@ -708,11 +697,7 @@ impl Ask<'_> {
     /// bounds, which the same holds of.
     fn stays_in(&self, function: &Function, index: &Index, value: ValueId, lay: &Lay) -> bool {
         index.uses(value).iter().all(|at| {
-            let Some(inst) = function
-                .blocks
-                .get(at.0)
-                .and_then(|block| block.insts.get(at.1))
-            else {
+            let Some(inst) = inst_at(function, *at) else {
                 return false;
             };
             let derived = |lay: &Lay| {
@@ -735,8 +720,7 @@ impl Ask<'_> {
                     to, value: written, ..
                 } => *to == value && *written != value,
                 Op::CallSymbol { symbol, args } => {
-                    let copies =
-                        self.symbols.copy.contains(symbol) || self.symbols.moves.contains(symbol);
+                    let copies = self.symbols.copies(symbol);
                     let fills = self.symbols.fill.contains(symbol);
                     let [CArg::Leaf(to), CArg::Leaf(from), CArg::Leaf(size)] = args.as_slice()
                     else {
@@ -746,10 +730,7 @@ impl Ask<'_> {
                         index.def(function, *size),
                         Some((_, Op::SizeOf(copied))) if copied == lay
                     );
-                    let unused = inst
-                        .results
-                        .iter()
-                        .all(|result| index.uses(*result).is_empty());
+                    let unused = index.unused(inst);
                     let placed = match (copies, fills) {
                         (true, _) => *size != value && (*to == value) != (*from == value),
                         (false, true) => *to == value && *from != value && *size != value,
@@ -958,8 +939,7 @@ impl Ask<'_> {
                             CArg::Struct(..) | CArg::Block(_) => None,
                         })
                         .collect();
-                    let copies =
-                        self.symbols.copy.contains(symbol) || self.symbols.moves.contains(symbol);
+                    let copies = self.symbols.copies(symbol);
                     let fills = self.symbols.fill.contains(symbol);
                     if !(copies || fills) || leaves.len() != 3 {
                         out.extend(handed_to_c(args, value).map(|access| (at, access)));
