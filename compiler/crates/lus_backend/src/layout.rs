@@ -382,9 +382,7 @@ fn round_up(value: u64, align: u64) -> Result<u64, LayoutError> {
 pub struct Layouts {
     target: Target,
     /// By the index of a `LayoutId`.
-    layouts: Vec<SizeAlign>,
-    /// By the index of a `LayoutId`. Every id names a struct.
-    structs: Vec<Option<StructLayout>>,
+    structs: Vec<StructLayout>,
     /// By the index of a `VariantId`.
     variants: Vec<VariantLayout>,
 }
@@ -414,7 +412,7 @@ impl Layouts {
     /// The size and alignment of a struct layout, or `None` when no layout has
     /// that id.
     pub fn of_layout(&self, id: LayoutId) -> Option<SizeAlign> {
-        self.layouts.get(id.index() as usize).copied()
+        self.of_struct(id).map(StructLayout::size_align)
     }
 
     /// The size and alignment of what a place in memory holds. An array is its
@@ -435,7 +433,7 @@ impl Layouts {
 
     /// The fields of a struct layout, or `None` when no layout has that id.
     pub fn of_struct(&self, id: LayoutId) -> Option<&StructLayout> {
-        self.structs.get(id.index() as usize)?.as_ref()
+        self.structs.get(id.index() as usize)
     }
 
     /// A variant in memory, or `None` when no variant has that id.
@@ -450,26 +448,18 @@ impl Layouts {
 /// does not fit in a machine word is `Overflow`.
 pub fn lay_alone(program: &Program, target: Target, lay: &Lay) -> Result<SizeAlign, LayoutError> {
     let mut walk = Walk::new(program, target)?;
-    let (inner, times) = lay.innermost();
-    let one = match inner {
-        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
-            if let Ty::Variant(id) = ty {
-                walk.visit(variant_node(*id, walk.layout_count))?;
-            }
-            walk.of_ty(*ty)?
+    match lay.innermost().0 {
+        Lay::Leaf(Ty::Variant(id))
+        | Lay::Bounded {
+            of: Ty::Variant(id),
+            ..
+        } => {
+            walk.visit(variant_node(*id, walk.layout_count))?;
         }
-        Lay::Struct(id) => {
-            walk.visit(id.index() as usize)?;
-            walk.laid_out_layout(*id)?
-        }
-        // `innermost` never stops at an array.
-        Lay::Array { .. } | Lay::Unaligned(_) => return Err(LayoutError::Overflow),
-    };
-    let size = times
-        .and_then(|times| one.size.checked_mul(times))
-        .ok_or(LayoutError::Overflow)?;
-    let align = if lay.is_unaligned() { 1 } else { one.align };
-    Ok(SizeAlign::new(size, align))
+        Lay::Struct(id) => walk.visit(id.index() as usize)?,
+        Lay::Leaf(_) | Lay::Bounded { .. } | Lay::Array { .. } | Lay::Unaligned(_) => {}
+    }
+    walk.of_field(lay)
 }
 
 /// Where a field of the constructor `ctor` of the variant `id` sits in a
@@ -490,11 +480,7 @@ pub fn arm_offset(
 ) -> Result<Option<u64>, LayoutError> {
     let mut walk = Walk::new(program, target)?;
     walk.visit(variant_node(id, walk.layout_count))?;
-    let laid = walk
-        .variants
-        .get(id.index() as usize)
-        .and_then(Option::as_ref)
-        .ok_or(LayoutError::UnknownVariant(id))?;
+    let laid = walk.laid_variant(id)?;
     let def = program.variant(id).ok_or(LayoutError::UnknownVariant(id))?;
     let (Some(one), Some(payload)) = (def.ctor(ctor), laid.ctor(ctor)) else {
         return Ok(None);
@@ -516,14 +502,13 @@ pub fn arm_offset(
         }
         None => payload.offset(field),
     };
-    match inside {
-        Some(inside) => laid
-            .payload_offset
-            .checked_add(inside)
-            .map(Some)
-            .ok_or(LayoutError::Overflow),
-        None => Ok(None),
-    }
+    inside
+        .map(|inside| {
+            laid.payload_offset
+                .checked_add(inside)
+                .ok_or(LayoutError::Overflow)
+        })
+        .transpose()
 }
 
 /// One scalar of a constant as it sits in read-only static data.
@@ -696,39 +681,23 @@ impl Layouts {
             todo.push((*at, datum));
             while let Some((at, datum)) = todo.pop() {
                 let (variant, ctor, fields) = match datum {
-                    Datum::I64(word) => {
-                        out.push((at, Scalar::Word(*word)));
-                        continue;
-                    }
-                    Datum::Int { ty, bits } => {
-                        out.push((at, Scalar::Int(*ty, *bits)));
-                        continue;
-                    }
-                    Datum::Null => {
-                        out.push((at, Scalar::Null));
-                        continue;
-                    }
-                    Datum::String(id) => {
-                        out.push((at, Scalar::String(*id)));
-                        continue;
-                    }
-                    Datum::Data(id) => {
-                        out.push((at, Scalar::Data(*id)));
-                        continue;
-                    }
-                    Datum::Code(id) => {
-                        out.push((at, Scalar::Code(*id)));
-                        continue;
-                    }
-                    Datum::Declared(_) | Datum::Field { .. } | Datum::Elem { .. } => {
-                        out.push((at, self.static_address(datum)?));
-                        continue;
-                    }
                     Datum::Make {
                         variant,
                         ctor,
                         fields,
                     } => (*variant, *ctor, fields),
+                    _ => {
+                        let scalar = match datum {
+                            Datum::I64(word) => Scalar::Word(*word),
+                            Datum::Int { ty, bits } => Scalar::Int(*ty, *bits),
+                            Datum::Null => Scalar::Null,
+                            Datum::String(id) => Scalar::String(*id),
+                            Datum::Code(id) => Scalar::Code(*id),
+                            _ => self.static_address(datum)?,
+                        };
+                        out.push((at, scalar));
+                        continue;
+                    }
                 };
                 let layout = self.of_variant(variant)?;
                 if let Some(niche) = layout.niche {
@@ -797,7 +766,6 @@ struct Walk<'a> {
     /// The children of each node, by node number.
     children: Vec<Vec<usize>>,
     colours: Vec<Colour>,
-    layouts: Vec<Option<SizeAlign>>,
     structs: Vec<Option<StructLayout>>,
     variants: Vec<Option<VariantLayout>>,
 }
@@ -809,6 +777,14 @@ impl<'a> Walk<'a> {
         let layout_count = program.layouts.len();
         let variant_count = program.variants.len();
         let mut children = Vec::with_capacity(layout_count + variant_count);
+        let struct_node = |id: &LayoutId| {
+            let index = id.index() as usize;
+            if index < layout_count {
+                Ok(index)
+            } else {
+                Err(LayoutError::UnknownLayout(*id))
+            }
+        };
         for layout in &program.layouts {
             let mut kids = Vec::new();
             for field in &layout.fields {
@@ -819,13 +795,7 @@ impl<'a> Walk<'a> {
                     // struct that holds it.
                     Lay::Leaf(Ty::Variant(id)) => kids.push(variant_node(*id, layout_count)),
                     Lay::Leaf(_) | Lay::Bounded { .. } | Lay::Array { .. } | Lay::Unaligned(_) => {}
-                    Lay::Struct(id) => {
-                        let index = id.index() as usize;
-                        if index >= layout_count {
-                            return Err(LayoutError::UnknownLayout(*id));
-                        }
-                        kids.push(index);
-                    }
+                    Lay::Struct(id) => kids.push(struct_node(id)?),
                 }
             }
             children.push(kids);
@@ -842,11 +812,7 @@ impl<'a> Walk<'a> {
                 // the variant, as one a struct holds is.
                 for lay in ctor.memory.iter().flatten() {
                     if let Lay::Struct(id) = lay.innermost().0 {
-                        let index = id.index() as usize;
-                        if index >= layout_count {
-                            return Err(LayoutError::UnknownLayout(*id));
-                        }
-                        kids.push(index);
+                        kids.push(struct_node(id)?);
                     }
                 }
             }
@@ -867,7 +833,6 @@ impl<'a> Walk<'a> {
             layout_count,
             children,
             colours: vec![Colour::White; layout_count + variant_count],
-            layouts: vec![None; layout_count],
             structs: vec![None; layout_count],
             variants: vec![None; variant_count],
         })
@@ -878,23 +843,18 @@ impl<'a> Walk<'a> {
         for node in 0..self.colours.len() {
             self.visit(node)?;
         }
-        let mut layouts = Vec::with_capacity(self.layout_count);
-        for (index, found) in self.layouts.iter().enumerate() {
-            // Every node is black by now, so each of these is filled in.
-            let found = found.ok_or_else(|| LayoutError::UnknownLayout(layout_id(index)))?;
-            layouts.push(found);
-        }
-        let mut variants = Vec::with_capacity(self.variants.len());
-        for (index, found) in self.variants.iter().enumerate() {
-            let found = found
-                .clone()
-                .ok_or_else(|| LayoutError::UnknownVariant(variant_id(index)))?;
-            variants.push(found);
-        }
+        // Every node is black by now, so each of these is filled in.
+        let structs = (self.structs.into_iter().enumerate())
+            .map(|(index, found)| found.ok_or_else(|| LayoutError::UnknownLayout(layout_id(index))))
+            .collect::<Result<_, _>>()?;
+        let variants = (self.variants.into_iter().enumerate())
+            .map(|(index, found)| {
+                found.ok_or_else(|| LayoutError::UnknownVariant(variant_id(index)))
+            })
+            .collect::<Result<_, _>>()?;
         Ok(Layouts {
             target: self.target,
-            layouts,
-            structs: self.structs,
+            structs,
             variants,
         })
     }
@@ -952,8 +912,11 @@ impl<'a> Walk<'a> {
         for field in &layout.fields {
             sizes.push(self.of_field(field)?);
         }
-        let found = struct_layout(&sizes)?;
-        self.put_layout(index, found.size_align(), Some(found))
+        *self
+            .structs
+            .get_mut(index)
+            .ok_or(LayoutError::UnknownLayout(id))? = Some(struct_layout(&sizes)?);
+        Ok(())
     }
 
     /// Lays out one variant (`lang.md` 5): with no tag, the largest payload
@@ -1148,10 +1111,7 @@ impl<'a> Walk<'a> {
                 })
             }
             Lay::Leaf(Ty::Variant(id)) => self
-                .variants
-                .get(id.index() as usize)
-                .and_then(Option::as_ref)
-                .ok_or(LayoutError::UnknownVariant(*id))?
+                .laid_variant(*id)?
                 .free()
                 .and_then(|niche| niche.moved(base)),
             // Proofs beside the integer leave it `lo ..= hi`, and the values
@@ -1170,11 +1130,7 @@ impl<'a> Walk<'a> {
                     .program
                     .layout(*id)
                     .ok_or(LayoutError::UnknownLayout(*id))?;
-                let laid = self
-                    .structs
-                    .get(id.index() as usize)
-                    .and_then(Option::as_ref)
-                    .ok_or(LayoutError::UnknownLayout(*id))?;
+                let laid = self.laid_struct(*id)?;
                 let mut at = Vec::with_capacity(laid.offsets.len());
                 for offset in &laid.offsets {
                     at.push(base.checked_add(*offset).ok_or(LayoutError::Overflow)?);
@@ -1258,11 +1214,7 @@ impl<'a> Walk<'a> {
                     .program
                     .layout(*id)
                     .ok_or(LayoutError::UnknownLayout(*id))?;
-                let laid = self
-                    .structs
-                    .get(id.index() as usize)
-                    .and_then(Option::as_ref)
-                    .ok_or(LayoutError::UnknownLayout(*id))?;
+                let laid = self.laid_struct(*id)?;
                 for (field, at) in def.fields.iter().zip(&laid.offsets) {
                     let at = base.checked_add(*at).ok_or(LayoutError::Overflow)?;
                     self.leaf_offsets_into(field, at, out, next)?;
@@ -1292,17 +1244,7 @@ impl<'a> Walk<'a> {
     /// The size and alignment of a type whose variants are laid out already.
     fn of_ty(&self, ty: Ty) -> Result<SizeAlign, LayoutError> {
         match ty {
-            Ty::Variant(id) => {
-                let index = id.index() as usize;
-                let found = self
-                    .variants
-                    .get(index)
-                    .and_then(Option::as_ref)
-                    // The walk paints every child black first, so a variant
-                    // read here is laid out; this keeps the function total.
-                    .ok_or(LayoutError::UnknownVariant(id))?;
-                Ok(found.size_align())
-            }
+            Ty::Variant(id) => self.laid_variant(id).map(VariantLayout::size_align),
             scalar => self
                 .target
                 .scalar(scalar)
@@ -1310,33 +1252,26 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The size and alignment of a layout that is laid out already.
-    fn laid_out_layout(&self, id: LayoutId) -> Result<SizeAlign, LayoutError> {
-        self.layouts
+    /// A struct that is laid out already.
+    fn laid_struct(&self, id: LayoutId) -> Result<&StructLayout, LayoutError> {
+        self.structs
             .get(id.index() as usize)
-            .and_then(|found| *found)
+            .and_then(Option::as_ref)
             .ok_or(LayoutError::UnknownLayout(id))
     }
 
-    /// Stores what one layout came out as.
-    fn put_layout(
-        &mut self,
-        index: usize,
-        size: SizeAlign,
-        fields: Option<StructLayout>,
-    ) -> Result<(), LayoutError> {
-        let id = layout_id(index);
-        let slot = self
-            .layouts
-            .get_mut(index)
-            .ok_or(LayoutError::UnknownLayout(id))?;
-        *slot = Some(size);
-        let slot = self
-            .structs
-            .get_mut(index)
-            .ok_or(LayoutError::UnknownLayout(id))?;
-        *slot = fields;
-        Ok(())
+    /// A variant that is laid out already. The walk paints every child black
+    /// first, so a variant read here is laid out; the error keeps this total.
+    fn laid_variant(&self, id: VariantId) -> Result<&VariantLayout, LayoutError> {
+        self.variants
+            .get(id.index() as usize)
+            .and_then(Option::as_ref)
+            .ok_or(LayoutError::UnknownVariant(id))
+    }
+
+    /// The size and alignment of a layout that is laid out already.
+    fn laid_out_layout(&self, id: LayoutId) -> Result<SizeAlign, LayoutError> {
+        self.laid_struct(id).map(StructLayout::size_align)
     }
 
     /// The error for a node the walk met a second time on its own stack.
@@ -1361,18 +1296,12 @@ impl<'a> Walk<'a> {
 
     /// A node number as a layout index, or as a variant index.
     fn split(&self, node: usize) -> Result<usize, usize> {
-        match node.checked_sub(self.layout_count) {
-            None => Ok(node),
-            Some(index) => Err(index),
-        }
+        node.checked_sub(self.layout_count).map_or(Ok(node), Err)
     }
 
     fn colour(&self, node: usize) -> Colour {
-        match self.colours.get(node) {
-            Some(colour) => *colour,
-            // A node number always comes from the vectors above.
-            None => Colour::Black,
-        }
+        // A node number always comes from the vectors above.
+        self.colours.get(node).copied().unwrap_or(Colour::Black)
     }
 
     fn paint(&mut self, node: usize, colour: Colour) {
