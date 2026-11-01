@@ -53,6 +53,4 @@ the archive.
 ## Working here
 
 - Decide what you can yourself; ask only what you cannot.
-- Delegate only to this repo's agents, `opus` and `sonnet`; each carries its
-  model and effort.
 - `compiler/check.sh` runs format, lints and every test.

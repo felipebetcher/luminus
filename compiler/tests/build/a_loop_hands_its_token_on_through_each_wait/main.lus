@@ -1,0 +1,66 @@
+// A loop whose turn gives a token state to a request, and takes it back from
+// the reply before `self`: where the step resumes, the part after the
+// `await` hands it on to the loop's part, where the next turn starts
+// (lang.md 2.5, 2.14).
+// Each turn waits for a connection to a listener that no one connects to,
+// until a deadline a millisecond away, and counts down.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+(Descriptor, Open, Instant, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+// The instant a millisecond from now, or never where the clock fails.
+soon = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration = 1000000))
+};
+
+// One less, still at most `top`.
+down = function (top: u64, left: u64, below: Le(nat(left), nat(top)), more: Lt(0, nat(left))) -> (left: u64, below: Le(nat(left), nat(top))) {
+    (left = left - 1)
+};
+
+waits = async function (file: Descriptor, top: u64, open: Open(file, .NonBlocking))
+    -> (left: u64, below: Le(nat(left), nat(top)), open: Open(file, .NonBlocking)) {
+    loop (left: u64 = top, below: Le(nat(left), nat(top)), ran: List(Event) = .Nil, host: Host(append(ran, done)), held: Open(file, .NonBlocking)) unbounded {
+        .Yes = 0 < left else { .No { (left, open = held) } };
+        (left = next, below = under) = down(top, left, below = below);
+        (until) = soon();
+        .Ready(result = got, open = back) =
+            driver.ready(file, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = held, free = .Unit).await;
+        match got {
+            .Ok { puts(text = "a connection came"); }
+            .Error { puts(text = "a wait reached its deadline"); }
+        };
+        self(left = next, below = under, held = back)
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = .Opened(file = f, open = o)) =
+        system.listen_tcp(at = .Endpoint(address = system.loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(waits, (file = f, top = 2, open = o))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = waits(file = f, top = 2, open = o), at = cell, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (left = n, open = back)) = memory.move_out(at = cell.result.ref);
+    match n == 0 {
+        .Yes { puts(text = "the loop counted down and gave the listener back"); }
+        .No { puts(text = "the loop gave another count"); }
+    };
+    system.close_descriptor(file = f, open = back);
+    memory.free(at = cell);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

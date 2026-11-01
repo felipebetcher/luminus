@@ -1,0 +1,13 @@
+// `W(T)` has no layout where `T` is a variable (lang.md 2.10): at a `T` of no
+// constructor `.A` is never built, and `W(T)` is `.B` alone, and elsewhere it
+// has a tag. So `Filled` of a value of it does not compute, though it holds
+// no array, and no fact in scope gives it (lang.md 3.1). The value is held at
+// `0`, so it is not in hand either: a value built of numbers, `.B(n = 1)`,
+// would be, and is filled whatever the layout (2.10).
+
+W = type (T: Type) {
+    A(x: 0 T),
+    B(n: u64),
+};
+
+b_filled = function (T: Type, b: 0 W(T)) -> Filled(b) { _ };   //~ ERROR LUS4005

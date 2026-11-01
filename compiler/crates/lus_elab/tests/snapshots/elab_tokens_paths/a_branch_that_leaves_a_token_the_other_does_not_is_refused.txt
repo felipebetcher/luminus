@@ -1,10 +1,10 @@
-error[LUS4023]: tokens differ where paths meet: this branch does not leave `make().token`, a `tokens.Token`, which the branch that ends at line 5 leaves
+error[LUS4023]: tokens differ where paths meet: this branch does not leave `make().token`, a `Token`, which the branch that ends at line 5 leaves
  --> main.lus:6:16
   |
 6 |         .False { }
   |                ^^^
   = token: make().token
-  = type: tokens.Token
+  = type: Token
   = leaves: line 5
 note: this branch leaves `make().token`
  --> main.lus:5:15

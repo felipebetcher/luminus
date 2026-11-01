@@ -3,8 +3,10 @@
 // struct in memory, with `store` and `load` of a variant type.
 // What it stands for: `Option(Option(u64))` of prelude.lus, and a record with
 // an Option field written to a cell (std/memory.lus). A variant in memory
-// is one word for the tag and then the leaves of the largest constructor
-// (lang.md 5), so OptionI64 is 16 bytes and Cell is 24.
+// is a tag of one byte and then the leaves of the largest constructor where
+// their alignment puts them (lang.md 5), so OptionI64 is 16 bytes and Cell is
+// 24. OptionOption keeps `nothing` in a value the tag of OptionI64 never
+// holds, so it is 16 bytes too.
 // What it prints: 7, none and `outer none` from the three values in registers,
 // then 5 and 7 read back from memory.
 

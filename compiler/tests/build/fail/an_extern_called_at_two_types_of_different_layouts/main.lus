@@ -8,7 +8,7 @@ extern byte_in: function () -> u8;
 
 extern show: function (T: * Type, x: T) -> u64;
 
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     small: u8 = byte_in();
     first = show(x = small, T = u8);
     second = show(x = first, T = u64);   //~ ERROR LUS6006

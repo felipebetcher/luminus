@@ -115,6 +115,18 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// True when `term` is a call that is no term, or a form of memory that
     /// makes or takes a token: it runs where it is written (rule 6 of
     /// `lang.md` 1.3, 2.15).
+    ///
+    /// # Cost
+    ///
+    /// Constant time: two lookups in the store and one in the signature.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::Run::acts`, a call that is no term, `lang.md` 1.3.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::eval`].
     pub(super) fn acts(&self, term: TermId) -> bool {
         let store = self.kernel.store;
         match store.term(term) {
@@ -128,6 +140,14 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     }
 
     /// The empty list of elements of type `elem`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::resume`], [`Machine::list`].
     pub(super) fn nil(&self, elem: &Value, at: Origin) -> Result<Value, Refusal> {
         match self
             .kernel
@@ -141,6 +161,14 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     }
 
     /// `item` in front of `list`, a list of elements of type `elem`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::resume`], [`Machine::list`].
     pub(super) fn cons(
         &self,
         elem: &Value,
@@ -174,6 +202,16 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
 
     /// The next element of `[a, b]`, after `done`: each runs, in order. With
     /// none left, the list of them.
+    ///
+    /// # Cost
+    ///
+    /// One frame pushed for each element, each element evaluated once. When none is
+    /// left the list is built once, with a step counted for each element, so linear
+    /// in the number of elements.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::eval`], [`Machine::resume`].
     pub(super) fn next_item(
         &mut self,
         elem: Value,
@@ -211,6 +249,19 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
 
     /// The cell of a local (`lang.md` 2.10): its address, the access to it,
     /// and its frame mark, three symbols. The cell is empty.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one step, three tokens and one [`crate::memory::Memory::open`].
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::new_cell`, the cell of a local, `lang.md`
+    /// 2.10.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::eval`].
     pub(super) fn cell(&mut self, at: Origin) -> Result<Next, Refusal> {
         self.tick()?;
         let place = self.token(at)?;
@@ -229,6 +280,21 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     }
 
     /// The end of the cell of a local: the cell of that frame mark is gone.
+    ///
+    /// # Cost
+    ///
+    /// One step, one lazy evaluation of the mark, one [`crate::memory::Memory::close`], and the
+    /// values the cell held are collected and dropped by [`discard`]: linear in the
+    /// nodes the cell held.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::end_frame`, the end of the cell of a local,
+    /// `lang.md` 2.10.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::eval`].
     pub(super) fn end(&mut self, frame: TermId, env: &Env, at: Origin) -> Result<Next, Refusal> {
         self.tick()?;
         let mark = self.lazy(env, frame)?;
@@ -463,9 +529,22 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// The cell and the path inside it of the address `value`: a symbol the
     /// memory made, a place `index` or `slice` gave, or the address of a
     /// field of one (`lang.md` 2.10, 2.15). `None` for any other value.
+    ///
+    /// # Cost
+    ///
+    /// Follows the chain of field addresses, one step for each, and clones the path
+    /// kept for a place: linear in the depth of the address.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::memory_call`], [`Machine::place_call`],
+    /// [`Machine::cut_record`].
     pub(super) fn place_of(&self, value: &Value) -> Option<(Lvl, Vec<Step>)> {
         match value.kind() {
-            ValueKind::FieldAt(base, field) => {
+            // The field of a constructor in a cell is that field of the
+            // value the cell holds: only an access cut at that constructor
+            // reaches it (`lang.md` 2.10).
+            ValueKind::FieldAt(base, field) | ValueKind::ArmAt(base, _, field) => {
                 let (cell, mut path) = self.place_of(base)?;
                 path.push(Step::Field(usize::try_from(*field).ok()?));
                 Some((cell, path))
@@ -553,6 +632,26 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// or one store, and the tokens it gives. `None` when `id` is none of
     /// them. At an address that is no cell of this memory the call is stuck
     /// at its extern.
+    ///
+    /// # Cost
+    ///
+    /// One step. A read clones the whole content of the cell ([`crate::memory::Memory::get_place`])
+    /// and rebuilds the value read from it, so it costs the size of the cell and of
+    /// the value; a write turns the value into contents, one cell for each element of
+    /// a list, and puts them ([`crate::memory::Memory::put_place`]), which walks the slots of what it
+    /// replaces and of what it puts. The length of an array is read by
+    /// [`crate::eval::closed_number`], and by another clone of the cell when that
+    /// fails. So a loop that reads each of the `n` cells of an array by index costs
+    /// the square of `n`.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::run_memory`, the reads and writes of the
+    /// memory library on the checker's memory, `lang.md` 2.15.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::call_global`].
     pub(super) fn memory_call(
         &mut self,
         id: GlobalId,
@@ -644,13 +743,32 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// of it, which reads and writes then reach. `alloca` makes an array of
     /// the run, and `move_array` moves the cells of one array into another,
     /// which it leaves empty. `None` when `id` is none of them.
+    ///
+    /// # Cost
+    ///
+    /// `index` and `slice` cost one step and two tokens, and add one entry to the
+    /// table of places of the run, which is never emptied, so a loop that calls
+    /// `index` `n` times holds `n` entries; the length of the array may clone the
+    /// cell. `alloca` makes `count` empty cells at once, at most `MAX_SLOTS`
+    /// ([`crate::memory::MAX_SLOTS`]). `move_array` counts `len` steps, clones the
+    /// source ([`crate::memory::Memory::get_place`]), and puts two arrays of `len` cells, each walking
+    /// the slots of what it replaces: linear in `len`.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::run_memory`, the places, the stack arrays and
+    /// the moves of the memory library on the checker's memory, `lang.md` 2.15.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::call_global`].
     pub(super) fn place_call(
         &mut self,
         id: GlobalId,
         args: &[Value],
         at: Origin,
     ) -> Result<Option<Next>, Refusal> {
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let id = Some(id);
         let stuck = |machine: &Self| {
             let Some(id) = id else {
@@ -781,7 +899,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         from: u64,
         at: Origin,
     ) -> Result<Option<Next>, Refusal> {
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let (made, id) = match sliced {
             true => (
                 builtins.global(Known::MemoryAtOffset),
@@ -836,7 +954,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// `.Refl` of `Eq(Ref(ty), place, place)`, the equation `index` gives
     /// for the address `place` of a cell of type `ty`.
     fn cell_equation(&mut self, ty: &Value, place: &Value) -> Result<Option<Value>, Refusal> {
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let (Some(reference), Some(eq)) = (
             builtins.global(Known::MemoryRef),
             builtins.type_con(Known::PreludeEq),
@@ -954,10 +1072,21 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     }
 
     /// The cut of a record (`lang.md` 2.10), bound to the tuple type `ty`
-    /// of its pieces: the shell, then for each field that is not erased,
-    /// the access to it where it is in the program, or the token it holds.
+    /// of its pieces: for each field that is not erased, the access to it
+    /// where it is in the program, or the token it holds, then the shell.
     /// The record is read where the shell says it is. `None` when no record
     /// of this memory is there.
+    ///
+    /// # Cost
+    ///
+    /// One step, a [`crate::eval::whnf`] of `ty`, and one [`Machine::record_at`],
+    /// which clones the whole cell and, for each field of the record, evaluates its
+    /// type under the fields before it and its class: quadratic in the number of
+    /// fields.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::eval`].
     pub(super) fn cut_record(&mut self, ty: &Value, at: Origin) -> Result<Option<Value>, Refusal> {
         self.tick()?;
         let ty = apart(self.kernel, |kernel| eval::whnf(kernel, ty))?;
@@ -965,11 +1094,14 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             return Ok(None);
         };
         let list = eval::binders(self.kernel, telescope, at)?;
-        let Some(first) = list.first() else {
+        let Some((last, before)) = list.split_last() else {
             return Ok(None);
         };
+        // The shell comes last and names the tokens before it; the record
+        // and its address, which are read here, name none of them.
+        let earlier = eval::fresh(self.cx.depth(), before.len());
         let shell_ty = apart(self.kernel, |kernel| {
-            let shell = eval::binder_type(kernel, telescope, first, &[])?;
+            let shell = eval::binder_type(kernel, telescope, last, &earlier)?;
             eval::whnf(kernel, &shell)
         })?;
         let shell_id = self.kernel.signature.builtins().global(Known::MemoryShell);
@@ -991,7 +1123,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             return Err(self.malformed(at));
         };
         self.shells.insert(symbol, (cell, path, record));
-        let mut pieces = vec![shell];
+        let mut pieces = Vec::new();
         for (class, value) in fields {
             match class {
                 lus_core::ids::Class::Zero => {}
@@ -1002,6 +1134,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                 _ => pieces.push(self.token(at)?),
             }
         }
+        pieces.push(shell);
         Ok(Some(Value::new(ValueKind::Tuple(pieces.into()))))
     }
 
@@ -1009,6 +1142,16 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// piece for each field that is not erased. Each token is put back in
     /// its field, and what is in the program was written in place. It
     /// gives the access to the record.
+    ///
+    /// # Cost
+    ///
+    /// One step, one lazy evaluation for each part, one [`Machine::record_at`] (as in
+    /// [`Machine::cut_record`]) and one [`crate::memory::Memory::put_place`] for each tracked field,
+    /// each walking the slots of what it replaces and puts.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::eval`].
     pub(super) fn mend_record(
         &mut self,
         parts: Range<TermId>,
@@ -1055,6 +1198,15 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
 
     /// True when the global `id`, of type `ty`, is a tracked function: it
     /// emits no code (`lang.md` 2.5).
+    ///
+    /// # Cost
+    ///
+    /// One lookup after the first time a global is asked, kept for the run; the first
+    /// costs one [`crate::class::kind_of_function`] of `ty`.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::call_global`].
     pub(super) fn is_tracked(&mut self, id: GlobalId, ty: &Value) -> Result<bool, Refusal> {
         if let Some(&tracked) = self.tracked.get(&id) {
             return Ok(tracked);
@@ -1070,6 +1222,15 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
 
     /// What a call of a tracked function of type `ty` on `args` gives: a
     /// token, or a tuple of them when its result is a tuple.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::eval::open`] of the result and one [`crate::eval::whnf`], a
+    /// clone of the binders of a tuple result, and one token for each field.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::apply`], [`Machine::call_global`].
     pub(super) fn tokens(
         &mut self,
         ty: &Value,

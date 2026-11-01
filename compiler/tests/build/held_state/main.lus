@@ -8,12 +8,12 @@
 // jump that ends the frame: such a binder is in a slot its first caller
 // owns, and the jump writes the next value there the same way.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 
 last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
 // The state goes round three times unchanged: nothing is written.
-kept = function (host: Host) -> (host) {
+kept = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     data: Array(u64, 5000) = [7; 5000];
     total: u64 = loop (values: Array(u64, 5000) = data, i: u64 = 0) {
         match i < 3 { .Yes { self(values, i = i + 1) } .No { last(values) } }
@@ -22,7 +22,7 @@ kept = function (host: Host) -> (host) {
 };
 
 // Each turn gives the state a new array.
-renewed = function (host: Host) -> (host) {
+renewed = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     data: Array(u64, 5000) = [7; 5000];
     total: u64 = loop (values: Array(u64, 5000) = data, i: u64 = 0) {
         match i < 3 { .Yes { self(values = [i; 5000], i = i + 1) } .No { last(values) } }
@@ -31,7 +31,7 @@ renewed = function (host: Host) -> (host) {
 };
 
 // Two states swap three times.
-swapped = function (host: Host) -> (host) {
+swapped = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     left: Array(u64, 5000) = [1; 5000];
     right: Array(u64, 5000) = [2; 5000];
     total: u64 = loop (a: Array(u64, 5000) = left, b: Array(u64, 5000) = right, i: u64 = 0) {
@@ -48,11 +48,11 @@ down = function (values: Array(u64, 5000), n: u64) -> u64 {
     }
 };
 
-recursed = function (host: Host) -> (host) {
+recursed = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     match down(values = [7; 5000], n = 3) == 0 { .Yes { puts(text = "a jump to the same function writes its slot in place"); } .No { puts(text = "the jump is wrong"); } };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     kept();
     renewed();
     swapped();

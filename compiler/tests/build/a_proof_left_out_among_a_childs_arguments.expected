@@ -1,0 +1,8 @@
+the client connected
+the client wrote the line
+the server accepted the connection
+the server read a line
+the server wrote the line back
+the client read the echo
+the echo is the line
+exit 0

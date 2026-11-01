@@ -59,12 +59,14 @@ theories/machine.v
 theories/wide.v
 theories/layout.v
 theories/types.v
+theories/recursive.v
 theories/variants.v
 theories/access.v
 theories/instructions.v
 theories/heap.v
 theories/frozen.v
 theories/builtin.v
+theories/variant_cells.v
 theories/adequacy.v
 theories/memory_map.v
 theories/erasure.v

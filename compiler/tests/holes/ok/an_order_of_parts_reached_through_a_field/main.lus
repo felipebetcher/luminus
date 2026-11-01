@@ -1,0 +1,16 @@
+// A field of a record is a function that gives a proposition, and the hole
+// is that proposition at a value: `rules.Inv(.Some(value = 1))` is
+// `PartLe(1, 1)` once applied. The order of parts is read where its call
+// stands, before it unfolds to its cross products (lang.md 3.1), however
+// many calls unfold to it.
+
+(Part, PartLe) = std.memory;
+
+Rules = * type { Rules(Inv: function (state: Option(Part)) -> 0 Type) };
+
+rules: Rules = .Rules(Inv = function (state) { match state { .None { Unit } .Some(value = p) { PartLe(p, 1) } } });
+
+one = function (k: u64) -> u64 {
+    h: rules.Inv(.Some(value = 1)) = _;
+    k
+};

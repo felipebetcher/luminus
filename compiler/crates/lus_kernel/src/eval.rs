@@ -42,12 +42,22 @@ pub const MAX_DEPTH: u32 = 10_000;
 
 /// The depth of a walk over the terms of the store that runs no evaluation
 /// and keeps its own count, against `MAX_DEPTH` as evaluation is.
+///
+/// # Invariants
+///
+/// The count only moves by [`Depth::enter`] and [`Depth::leave`], and neither
+/// wraps: it saturates at both ends.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Depth(u32);
 
 impl Depth {
     /// One step deeper. False past `MAX_DEPTH`, where the walk refuses
     /// with `Why::Limit`.
+    ///
+    /// # Called by
+    ///
+    /// The walks of [`crate::ending`] and [`crate::positivity`], which keep a [`Depth`]
+    /// of their own.
     #[must_use]
     pub(crate) fn enter(&mut self) -> bool {
         self.0 = self.0.saturating_add(1);
@@ -60,11 +70,26 @@ impl Depth {
     }
 }
 
+/// What conversion found of a pair of values, and the two values.
+pub(crate) type Compared = (crate::conv::Answer, (Value, Value));
+
 /// What `whnf` and `eval` have computed, by term and environment identity,
 /// and the counters of the limits. It lives for the check of one global, but
 /// for the count of variables of closures, and keeps no answer of
-/// conversion: a cache of conversion could close a relation that is not
+/// conversion past the outermost conversion that found it: a cache of
+/// conversion across conversions could close a relation that is not
 /// transitive.
+///
+/// # Invariants
+///
+/// An entry of `whnf` or `evals` keeps its [`Env`] beside the value, so the
+/// address it is keyed by is never handed to another environment while the
+/// entry lives. The count of variables of closures is never reset, not by
+/// [`Cache::clear`] either, so two closures never share a variable. `heights`
+/// and `held` are kept across globals, since the top level and the goal of a
+/// hole do not change during a check. `kept` holds the answers of one
+/// outermost conversion, by the addresses of the two values, and is emptied
+/// when it ends.
 #[derive(Debug, Default)]
 pub struct Cache {
     /// The weak head normal form of a term under an environment, keyed by
@@ -122,6 +147,11 @@ pub struct Cache {
     /// True while conversion compares what two calls of one head unfold
     /// to, after their arguments were found to differ.
     pub(crate) arguments_differ: bool,
+    /// What the outermost conversion running found of each pair of calls it
+    /// compared, by the addresses of the two values and the depth, with the
+    /// two values kept so that no other value takes an address while the
+    /// conversion runs.
+    pub(crate) kept: FxMap<(usize, usize, u32), Compared>,
     /// The place that asked for the conversion running, which the level
     /// constraints it finds name.
     pub(crate) place: Origin,
@@ -133,6 +163,11 @@ pub struct Cache {
     /// whether a value is one of `bound_values`, and while a decided hole is
     /// checked.
     pub(crate) reading_bound: bool,
+    /// For each value a call that is no term gave, the call and the
+    /// environment it stood under: the value is that call's under those
+    /// values, and another reading of the same call under values that
+    /// convert is the same value (rule 6 of `lang.md` 1.3).
+    pub(crate) bound: BTreeMap<Lvl, (TermId, Env)>,
 }
 
 impl Cache {
@@ -144,16 +179,31 @@ impl Cache {
     /// Forgets everything, when the check of a global ends, but the count of
     /// variables of closures handed out, which values kept past this still
     /// hold (see `placeholders`).
+    ///
+    /// # Cost
+    ///
+    /// Drops the entries of the value maps, the pairs conversion kept and the
+    /// pending level equalities, so
+    /// linear in what the check of the global kept; the counters are reset in
+    /// constant time. `heights` and `held` stay.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::check_rest`], [`crate::typing::check_global`],
+    /// [`crate::typing::check_type_con`], [`crate::typing::check_ctor`],
+    /// [`crate::order::check_orders`].
     pub fn clear(&mut self) {
         self.whnf.clear();
         self.evals.clear();
         self.numbers.clear();
+        self.bound.clear();
         self.depth = 0;
         self.steps = 0;
         self.busy = 0;
         self.levels.clear();
         self.conv_nesting = 0;
         self.arguments_differ = false;
+        self.kept.clear();
         self.place = Origin::CHECKER;
         self.bound_values.clear();
         self.reading_bound = false;
@@ -175,6 +225,15 @@ impl Cache {
     /// the first of which is returned. They are the kernel's alone. When
     /// they run out, the next step of the kernel refuses with `Why::Limit`;
     /// `placeholders` refuses at once.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a few checked additions.
+    ///
+    /// # Called by
+    ///
+    /// [`placeholders`], `crate::typing::lam_type`,
+    /// `crate::typing::type_con_type`, `crate::arith::negation`.
     pub fn placeholders(&mut self, count: u32) -> Lvl {
         let first = FIRST_PLACEHOLDER.checked_add(self.placeholders);
         let next = self.placeholders.checked_add(count);
@@ -196,6 +255,17 @@ impl Cache {
 
 /// `count` variables that stand for binders inside a `Closure::Value`, the
 /// first of which is returned, or `Why::Limit` when they ran out.
+///
+/// # Cost
+///
+/// Constant time, one call of [`Cache::placeholders`].
+///
+/// # Called by
+///
+/// `crate::forms::cell_type`, `crate::forms::cut_type`,
+/// `crate::typing::ctor_type`, [`new_value`],
+/// `crate::arith::Translation::guarded_by`, `crate::size::unified`,
+/// `crate::size::built`.
 pub fn placeholders<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     count: u32,
@@ -211,6 +281,15 @@ pub fn placeholders<S: Terms>(
 /// One step deeper, or `Why::Limit` past `MAX_DEPTH`. Every recursive
 /// function of the kernel goes through this and `leave`, so no input can
 /// exhaust the stack below that depth.
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Called by
+///
+/// `crate::conv::compare`, [`crate::formation`], [`crate::typing::type_of`],
+/// `crate::typing::captured_paths`, [`facts`], [`eval`].
 pub(crate) fn enter<S: Terms>(kernel: &mut Kernel<'_, S>, at: Origin) -> Result<(), Refusal> {
     if kernel.cache.depth >= MAX_DEPTH || kernel.cache.exhausted {
         return Err(kernel.refuse(at, Why::Limit));
@@ -223,6 +302,14 @@ pub(crate) fn enter<S: Terms>(kernel: &mut Kernel<'_, S>, at: Origin) -> Result<
 /// One step deeper and back up at once, for a term read off its context
 /// with nothing below it: false where `enter` would refuse, which the full
 /// walk then does.
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Called by
+///
+/// [`eval`], for a variable that its environment holds.
 pub(crate) fn leaf<S: Terms>(kernel: &mut Kernel<'_, S>) -> bool {
     if kernel.cache.depth >= MAX_DEPTH || kernel.cache.exhausted {
         return false;
@@ -239,6 +326,15 @@ pub(crate) fn leave<S: Terms>(kernel: &mut Kernel<'_, S>) {
 /// The start of an `eval`, a `whnf`, a `conv` or a substitution. The first
 /// one to start counts its steps from zero, and the ones it runs count
 /// against the same limit.
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Called by
+///
+/// [`eval`], [`Substituting::value`], [`crate::conv::conv`],
+/// `crate::cells::held_by_name`.
 pub(crate) fn begin<S: Terms>(kernel: &mut Kernel<'_, S>) {
     if kernel.cache.busy == 0 {
         kernel.cache.steps = 0;
@@ -253,6 +349,15 @@ pub(crate) fn end<S: Terms>(kernel: &mut Kernel<'_, S>) {
 
 /// Counts one step against `MAX_STEPS`, or refuses with `Why::Limit` past
 /// it. A program the kernel cannot finish is not one it said yes to.
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Called by
+///
+/// [`apply`], [`project`], [`take_apart`], [`make_ctor`],
+/// `crate::conv::compare`.
 pub(crate) fn step<S: Terms>(kernel: &mut Kernel<'_, S>, at: Origin) -> Result<(), Refusal> {
     kernel.cache.steps = kernel.cache.steps.saturating_add(1);
     kernel.cache.work = kernel.cache.work.saturating_add(1);
@@ -277,6 +382,34 @@ fn place<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Origin {
 /// none, so its value is kept for the run: one value stands for every
 /// evaluation of it. A term that makes a new value each time it is
 /// evaluated, as a call that is no term does, is evaluated each time.
+///
+/// # Cost
+///
+/// A variable the environment holds, and a term whose value is kept, cost one
+/// lookup. Any other term is evaluated once per subterm, so linear in the size
+/// of the term, plus one [`apply`], [`project`] or [`take_apart`] for each
+/// call, projection and `match` in it; the cost of those is theirs. The first
+/// evaluation of a term also reads its facts, one walk of everything below it,
+/// kept in the table `terms` of the [`Kernel`] for the run. It never unfolds a
+/// global or a `Fix`: a call stays a head and a spine for [`whnf`] to unfold. A
+/// term under a binder is evaluated again at each call of its closure, not once.
+///
+/// # Invariants
+///
+/// `env` holds a value for every variable the term names past its own binders,
+/// else the term is [`Why::Malformed`]. Counts its steps through [`begin`] and
+/// [`step`] and its depth through [`enter`]; never keeps a value that handed
+/// out variables of closures.
+///
+/// # Mirrors
+///
+/// [`lus_core::eval::eval_at`], the evaluation of a term, `lang.md` 2.3.
+///
+/// # Called by
+///
+/// [`crate::typing::checked_type`], `crate::typing::type_of_term`,
+/// `crate::conv::matches`, `crate::conv::fixes`,
+/// [`crate::statics::check_cell`].
 pub fn eval<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
@@ -324,6 +457,16 @@ const KEPT_CALLS: usize = 1024;
 /// again under the same environment, which gives the same value. A value
 /// that handed out variables of closures is not kept, since evaluated again
 /// it would hand out others (see `placeholders`).
+///
+/// # Cost
+///
+/// One [`eval`] and, for a call, one insert into the kept calls. When the
+/// kept calls reach `KEPT_CALLS` (1024) they are all dropped at once, so an
+/// insert costs at most that many drops, spread over as many inserts.
+///
+/// # Called by
+///
+/// [`crate::action::value_of`].
 pub(crate) fn eval_kept<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
@@ -346,6 +489,13 @@ pub(crate) fn eval_kept<S: Terms>(
 }
 
 /// What evaluation learned of a term of the store.
+///
+/// # Invariants
+///
+/// `loose` and `closes` are those of the whole term below, not of its head
+/// alone. `value` is set only for a term that is `shared`, and only from an
+/// evaluation that handed out no variable of closures, so it is the same at
+/// every evaluation.
 #[derive(Clone, Debug)]
 pub(crate) struct TermFacts {
     /// One past the highest de Bruijn index the term names past its own
@@ -432,7 +582,7 @@ fn eval_term<S: Terms>(
         Term::Global(id) => global_value(kernel, id),
         Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Few::new())),
         Term::Ctor(id) => make_ctor(kernel, id, Few::new(), at)?,
-        Term::Meta(_) => return Err(kernel.refuse(at, Why::Meta)),
+        Term::Meta(_) | Term::MetaIn(..) => return Err(kernel.refuse(at, Why::Meta)),
         Term::Sort(level, class) => {
             Value::new(ValueKind::Sort(kernel.levels.of_core(level), class))
         }
@@ -464,7 +614,15 @@ fn eval_term<S: Terms>(
             for &arg in store.terms(args) {
                 values.push(eval(kernel, env, arg)?);
             }
-            apply(kernel, &fun, values, at)?
+            // A call of an action that no equation computes gives the value
+            // of this call under this environment (rule 6 of `lang.md` 1.3).
+            match is_bare_action(kernel, &fun) {
+                true => match machine_on_literals(kernel, &fun, &values)? {
+                    Some(value) => value,
+                    None => new_value_for(kernel, at, term, env)?,
+                },
+                false => apply(kernel, &fun, values, at)?,
+            }
         }
         Term::Let(id) => {
             let Some(data) = store.let_data(id) else {
@@ -541,11 +699,18 @@ fn eval_form<S: Terms>(
     at: Origin,
 ) -> Result<Value, Refusal> {
     Ok(match form {
-        Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) => new_value(kernel, at)?,
+        Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..) => {
+            new_value(kernel, at)?
+        }
         Form::Frame(cell) => Value::new(ValueKind::Frame(eval(kernel, env, cell)?)),
         Form::Field(record, field, _) => {
             Value::new(ValueKind::FieldAt(eval(kernel, env, record)?, field))
         }
+        Form::Arm(cell, ctor, field) => {
+            Value::new(ValueKind::ArmAt(eval(kernel, env, cell)?, ctor, field))
+        }
+        // A view is the address it views (`lang.md` 2.10).
+        Form::View(place, _) => eval(kernel, env, place)?,
         Form::Bytes(id) => Value::new(ValueKind::Bytes(id)),
         Form::Frozen(id) => Value::new(ValueKind::FrozenStr(id)),
         Form::ConstantRef(id) => Value::new(ValueKind::ConstantAt(id)),
@@ -590,6 +755,19 @@ pub(crate) fn make_ctor<S: Terms>(
 
 /// How many parameters the type of a constructor has, and how many fields
 /// the constructor has.
+///
+/// # Cost
+///
+/// Constant time: four lookups in the store and the signature.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::ctor_arity`, the arity of a constructor, `lang.md` 2.4.
+///
+/// # Called by
+///
+/// [`take_apart`], [`project`], [`apply`], `crate::conv::unfold_lazily`,
+/// `crate::strict::Machine::call_global`.
 pub fn ctor_shape<S: Terms>(kernel: &Kernel<'_, S>, id: CtorId) -> Option<(usize, usize)> {
     let decl = kernel.signature.ctor(id)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
@@ -668,6 +846,24 @@ fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
 /// `fun` called with `args`. A function substitutes; a constructor or a type
 /// former takes the arguments it still waits for; a stuck head keeps the
 /// call in its spine.
+///
+/// # Cost
+///
+/// A function costs [`binder_count`] and one [`open`], which evaluates its body
+/// or substitutes into it. A constructor or a type former copies the arguments
+/// it holds and the new ones: linear in their number. A stuck head copies its
+/// spine once to add the call, so linear in the length of the spine, and a
+/// chain of `n` calls on one stuck head costs the square of `n`. A loop that
+/// may be an action asks [`crate::action::loop_acts_at`] once.
+///
+/// # Mirrors
+///
+/// [`lus_core::eval::apply_at`], the call of a value, `lang.md` 2.3.
+///
+/// # Called by
+///
+/// [`eval`], [`replay`], `crate::matching::take_apart`,
+/// `crate::conv::eta`, `crate::strict::Machine::call_global`.
 pub fn apply<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     fun: &Value,
@@ -728,8 +924,14 @@ pub fn apply<S: Terms>(
         }
         // A call of an action never reduces, and what it gives is a new
         // value that only its result type speaks of: two calls with the same
-        // arguments are two calls (rule 6 of `lang.md` 1.3).
-        _ if is_bare_action(kernel, fun) => new_value(kernel, at),
+        // arguments are two calls (rule 6 of `lang.md` 1.3). A machine
+        // extern on literals computes by its equation first: a value read
+        // where the cell's content is known is that content, and reading is
+        // knowing (`lang.md` 2.10, 2.15).
+        _ if is_bare_action(kernel, fun) => match machine_on_literals(kernel, fun, &args)? {
+            Some(value) => Ok(value),
+            None => new_value(kernel, at),
+        },
         // So does a loop that is an action: it is a function called where it
         // is written (`lang.md` 2.14).
         ValueKind::Fix(id, env, spine)
@@ -744,6 +946,78 @@ pub fn apply<S: Terms>(
     }
 }
 
+/// The value a call of a machine extern names by its equation, where its
+/// integers read as literals (`lang.md` 2.15); `None` for any other callee,
+/// or where no equation applies.
+///
+/// # Cost
+///
+/// One lookup of the extern, then [`equation`], which reads each literal
+/// argument once.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::builtin_call`, which tries the equation of a machine
+/// extern before a call stays as it is written.
+///
+/// # Called by
+///
+/// [`eval`], [`apply`].
+fn machine_on_literals<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    fun: &Value,
+    args: &Few<Value>,
+) -> Result<Option<Value>, Refusal> {
+    let ValueKind::Global(id, spine) = fun.kind() else {
+        return Ok(None);
+    };
+    if !spine.is_empty() {
+        return Ok(None);
+    }
+    let Some(which) = machine(kernel, *id) else {
+        return Ok(None);
+    };
+    let args: Vec<Value> = args.iter().cloned().collect();
+    equation(kernel, which, *id, &args)
+}
+
+/// The value of the call `term`, which is no term, under `env`: a new
+/// value only its type speaks of, which stands for that call under those
+/// values. The same call read again under this very environment is the
+/// same value, and conversion takes one read under values that convert as
+/// the same too ([`crate::conv`]). The core reads such a binding as a
+/// `Head::Bound` under its environment (rule 6 of `lang.md` 1.3).
+///
+/// # Cost
+///
+/// One scan of the values kept for calls in this global, then one
+/// [`new_value`] where none is the same.
+///
+/// # Called by
+///
+/// [`eval`], `crate::action::value_of`.
+pub(crate) fn new_value_for<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    at: Origin,
+    term: TermId,
+    env: &Env,
+) -> Result<Value, Refusal> {
+    let kept = kernel
+        .cache
+        .bound
+        .iter()
+        .find(|(_, (call, under))| *call == term && under.same(env))
+        .map(|(lvl, _)| *lvl);
+    if let Some(lvl) = kept {
+        return Ok(Value::var(lvl));
+    }
+    let value = new_value(kernel, at)?;
+    if let ValueKind::Var(lvl, _) = value.kind() {
+        kernel.cache.bound.insert(*lvl, (term, env.clone()));
+    }
+    Ok(value)
+}
+
 /// True when `value` is an action with nothing waiting on it: the next call
 /// of it is no term (rule 6 of `lang.md` 1.3).
 fn is_bare_action<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
@@ -755,6 +1029,15 @@ fn is_bare_action<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
 
 /// A value no other value is: a variable of the kernel's own, which no
 /// context and no closure holds. It is what a call that is no term gives.
+///
+/// # Cost
+///
+/// Constant time: one [`placeholders`] and one insert into the `given` table of
+/// the [`Kernel`].
+///
+/// # Called by
+///
+/// [`crate::action::value_of`], [`eval_form`], [`apply`].
 pub(crate) fn new_value<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     at: Origin,
@@ -766,6 +1049,11 @@ pub(crate) fn new_value<S: Terms>(
 
 /// True when the `Fix` is a loop with no binder: the term stands for the
 /// loop running, not for a function.
+///
+/// # Called by
+///
+/// [`apply`], [`push_all`], [`crate::action::loop_acts_at`],
+/// `crate::strict::Machine::eval`.
 pub fn is_stateless_loop<S: Terms>(kernel: &Kernel<'_, S>, id: FixId) -> bool {
     kernel.store.fix_data(id).is_some_and(|data| {
         data.kind == FixKind::Loop && kernel.store.telescope_len(data.telescope) == 0
@@ -774,6 +1062,20 @@ pub fn is_stateless_loop<S: Terms>(kernel: &Kernel<'_, S>, id: FixId) -> bool {
 
 /// The field `field` of `value`: of a tuple, of a constructor applied to its
 /// fields. On a stuck head the projection waits in its spine.
+///
+/// # Cost
+///
+/// A tuple field is a constant lookup. A constructor adds one [`ctor_shape`].
+/// A stuck head copies its spine once, so linear in the spine.
+///
+/// # Mirrors
+///
+/// [`lus_core::eval::project_at`], the projection of a field, `lang.md` 2.13.
+///
+/// # Called by
+///
+/// [`eval`], [`replay`], `crate::forms::Instance::of`, `crate::marks::Walk::shape`,
+/// `crate::typing::proj_type`.
 pub fn project<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -808,6 +1110,23 @@ pub fn project<S: Terms>(
 /// constructor with the fields in the environment, the `zero` or `succ`
 /// branch of a literal, the branch of a tuple, or the catch-all. On a stuck
 /// head the `match` waits in its spine.
+///
+/// # Cost
+///
+/// Looks for the branch by a linear scan of the branches, then extends
+/// `env` with the fields and the proofs of the branch, once
+/// ([`crate::matching::proofs`]), and runs one [`eval`] of the body. A stuck
+/// head copies its spine once, so linear in the spine. Nothing of the other
+/// branches is evaluated.
+///
+/// # Mirrors
+///
+/// [`lus_core::eval::match_value`], the branch a match takes on its scrutinee,
+/// `lang.md` 2.6.
+///
+/// # Called by
+///
+/// [`eval`], [`replay`].
 pub fn take_apart<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     scrutinee: &Value,
@@ -882,6 +1201,18 @@ pub fn take_apart<S: Terms>(
 }
 
 /// Runs the eliminations of a spine on a value, first one first.
+///
+/// # Cost
+///
+/// One [`apply`], [`project`] or [`take_apart`] per elimination, and before
+/// each a check by [`push_all`] whether the head is stuck, which then copies the
+/// rest of the spine once and stops. So linear in the length of the spine,
+/// plus the cost of each elimination it runs.
+///
+/// # Called by
+///
+/// [`subst_kind`], [`unfold_global`], [`unfold_fix`], [`machine_rule`],
+/// [`literal_rule`], [`layout_rule`], [`repeat_rule`].
 pub fn replay<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: Value,
@@ -908,6 +1239,17 @@ pub fn replay<S: Terms>(
 
 /// The binders of a telescope, its second part included. A constructor's
 /// copies of its type's parameters are erased and implicit (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// Clones the list of binders on every call, so linear in the number of
+/// binders. [`binder_count`] says the length without making the list.
+///
+/// # Called by
+///
+/// `crate::conv::telescopes`, `crate::forms::record_of`,
+/// `crate::typing::tuple_type`, `crate::typing::proj_type`,
+/// `crate::strict::Machine::apply`.
 pub fn binders<S: Terms>(
     kernel: &Kernel<'_, S>,
     telescope: &Telescope,
@@ -939,6 +1281,17 @@ pub fn binders<S: Terms>(
 /// The declared type of the global `id`, evaluated. The type is closed and
 /// the signature never changes, so it is evaluated once for the run and the
 /// same value is given at every mention.
+///
+/// # Cost
+///
+/// The first mention of a global costs one [`eval`] of its type; every
+/// other is one lookup and a clone of the value. The table of kept types is
+/// as long as the highest global asked.
+///
+/// # Called by
+///
+/// [`crate::typing::global_type`], [`crate::typing::checked_type`],
+/// [`crate::class::waiting_match`], `crate::order::key_levels`.
 pub fn declared_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
@@ -976,6 +1329,15 @@ fn global_value<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Value {
 
 /// How many binders a telescope has, its second part included, as
 /// [`binders`] gives them, without making the list.
+///
+/// # Cost
+///
+/// Constant time: reads the length of one or two telescopes of the store.
+///
+/// # Called by
+///
+/// [`apply`], `crate::conv::eta`, [`crate::size::check_table`],
+/// `crate::typing::array_asked`.
 pub fn binder_count<S: Terms>(
     kernel: &Kernel<'_, S>,
     telescope: &Telescope,
@@ -1000,6 +1362,20 @@ pub fn binder_count<S: Terms>(
 
 /// The type of `binder`, one of the binders of `telescope`, with the values
 /// of the binders before it.
+///
+/// # Cost
+///
+/// For a telescope typing made, a map of `earlier` and one [`substitute`] into
+/// the stored type. For one still in the store, `earlier` is pushed on the
+/// environment, once, and the type is evaluated by [`eval`]. Either way it is
+/// linear in `earlier`, so a caller that reads the types of all the binders of a
+/// telescope in turn, as `crate::forms::record_of` and
+/// `crate::conv::telescopes` do, pays the square of the number of binders.
+///
+/// # Called by
+///
+/// `crate::forms::record_of`, `crate::forms::is_cell_type`,
+/// `crate::conv::telescopes`, `crate::cells::given_values`.
 pub fn binder_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     telescope: &Telescope,
@@ -1061,6 +1437,18 @@ fn facts<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts
 }
 
 /// What a closure stands for with `args` for its binders.
+///
+/// # Cost
+///
+/// A closure of a term extends its environment by `args`, linear in their
+/// number, and evaluates the body once by [`eval`]. A closure of a value
+/// checks the arity, builds a map of `args` and runs one [`substitute`] over the
+/// stored value.
+///
+/// # Called by
+///
+/// [`apply`], `crate::conv::structural`, `crate::cells::given_values`,
+/// `crate::typing::app_type`, `crate::typing::array_asked`.
 pub fn open<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     closure: &Closure,
@@ -1092,6 +1480,15 @@ pub fn open<S: Terms>(
 
 /// `count` variables at the levels `depth`, `depth + 1`, and so on: what a
 /// comparison or a check puts for binders it goes under.
+///
+/// # Cost
+///
+/// Makes `count` values, linear in `count`.
+///
+/// # Called by
+///
+/// `crate::conv::matches`, `crate::matching::take_apart`,
+/// `crate::typing::ask_sorts`, `crate::typing::array_asked`.
 pub fn fresh(depth: Lvl, count: usize) -> Vec<Value> {
     (0..count)
         .map(|at| {
@@ -1123,6 +1520,21 @@ struct Substitution<'m> {
 ///
 /// It is how a `Closure::Value` is opened, how the type of a `Lam` is made one,
 /// and how a context whose variables got definitions is read again.
+///
+/// # Cost
+///
+/// Walks every part of `value` that may mention a variable of `map`, once for
+/// each distinct node (the work is memoised by address, so a part shared in many
+/// places is rewritten once), with a map lookup at each variable. A part that
+/// mentions none costs nothing. Each replacement reached is run on the
+/// eliminations waiting on it ([`replay`]), which can reduce. The memo is
+/// built for this call alone: a caller that substitutes many values one after
+/// another walks what they share again each time, and [`Substituting`] is for it.
+///
+/// # Called by
+///
+/// [`open`], [`binder_type`], `crate::matching::unify_typed`,
+/// `crate::matching::take_apart`, `crate::matching::ctor_branch`.
 pub fn substitute<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -1133,10 +1545,20 @@ pub fn substitute<S: Terms>(
 
 /// One substitution over several values: what the values share is rewritten
 /// once, and they share it after as they did before.
+///
+/// # Invariants
+///
+/// Every entry of the memo keeps the value it was keyed by, so the address it
+/// names is not reused while the entry lives. The map is not changed after
+/// `new`.
 pub(crate) struct Substituting<'m>(Substitution<'m>);
 
 impl<'m> Substituting<'m> {
     /// The substitution of `map`, with nothing rewritten yet.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: two empty tables.
     pub(crate) fn new(map: &'m BTreeMap<Lvl, Value>) -> Self {
         Substituting(Substitution {
             map,
@@ -1146,6 +1568,16 @@ impl<'m> Substituting<'m> {
     }
 
     /// `value` under the substitution, as [`substitute`] gives it.
+    ///
+    /// # Cost
+    ///
+    /// As [`substitute`], less what an earlier call of this substitution already
+    /// rewrote: a node reached twice, by this value or an earlier one, is
+    /// rewritten once.
+    ///
+    /// # Called by
+    ///
+    /// [`substitute`], `crate::matching::refine`.
     pub(crate) fn value<S: Terms>(
         &mut self,
         kernel: &mut Kernel<'_, S>,
@@ -1286,6 +1718,13 @@ fn subst_kind<S: Terms>(
                 return Ok(value.clone());
             }
             ValueKind::FieldAt(made, *field)
+        }
+        ValueKind::ArmAt(at, ctor, field) => {
+            let made = subst_value(kernel, work, at)?;
+            if made.same(at) {
+                return Ok(value.clone());
+            }
+            ValueKind::ArmAt(made, *ctor, *field)
         }
         ValueKind::Pi(telescope, closure, class) => {
             let made = subst_telescope(kernel, work, telescope)?;
@@ -1495,6 +1934,31 @@ fn subst_env<S: Terms>(
 /// The weak head normal form of `value`: its head unfolded and its waiting
 /// eliminations run as far as the rules of evaluation go. More than
 /// `MAX_STEPS` steps refuse with `Why::Limit`.
+///
+/// # Cost
+///
+/// A value asked before is one lookup: the form found is kept with the value.
+/// Otherwise one [`whnf_to`], which takes one [`unfold_once`] for each head it
+/// unfolds, and each of those tries the rules for a machine extern, a literal
+/// builtin, a layout, a kept list and a definition in turn. Only the head is
+/// stepped; the arguments are not walked. The body of a global is evaluated and
+/// reduced once per check of a global ([`whnf_term`]), not once per unfolding.
+///
+/// # Invariants
+///
+/// Never writes to the store. The head it returns is not one [`reducible`]
+/// would say can change.
+///
+/// # Mirrors
+///
+/// [`lus_core::value::Lazy::get`], the unfolding of a transparent global to its
+/// body, `lang.md` 2.2.
+///
+/// # Called by
+///
+/// `crate::conv::unfold_lazily`, `crate::cells::named_at`,
+/// `crate::forms::sized_type`, `crate::held::is_inside`,
+/// [`crate::depth::goal_on_depth`].
 pub fn whnf<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Value, Refusal> {
     // A value and what `whnf` reads never change, so the form found is kept
     // with the value: a value asked again costs nothing.
@@ -1510,6 +1974,16 @@ pub fn whnf<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Value
 /// a call of one of `heads`: such a call is given back as it stands. It is
 /// how a proposition that is a function with a body, as `IntLe` is, is read
 /// by its name (`lang.md` 3.1).
+///
+/// # Cost
+///
+/// As [`whnf`], without the memo on the value, and one scan of `heads` (at most a
+/// few names) for each head it steps through.
+///
+/// # Called by
+///
+/// [`whnf`], `crate::arith::read_proposition`, [`kept_list`],
+/// `crate::cells::named_cells`, [`crate::size::rep_value`].
 pub(crate) fn whnf_to<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -1530,6 +2004,16 @@ pub(crate) fn whnf_to<S: Terms>(
 /// which computes on what `splat` and `insert` give, or a
 /// transparent `Fix` that is called or is a loop with no binder. Conversion
 /// never calls two such values different without unfolding them.
+///
+/// # Cost
+///
+/// Constant time: a fixed number of lookups in the signature, among them
+/// [`machine`], which scans the lists of the machine externs.
+///
+/// # Called by
+///
+/// `crate::conv::compare_values`, `crate::conv::unfold_height`,
+/// [`closed_number`].
 pub fn reducible<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     match value.kind() {
         ValueKind::Global(id, spine) => {
@@ -1555,6 +2039,20 @@ pub fn reducible<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
 /// True when a call of this global unfolds to its body: a transparent
 /// definition that has one and is no action, whose call is no term (rule 6
 /// of `lang.md` 1.3).
+///
+/// # Cost
+///
+/// Constant time: lookups in the signature.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::global_value`, when a global is glued to its body,
+/// `lang.md` 1.3.
+///
+/// # Called by
+///
+/// [`reducible`], [`global_height`], `crate::conv::same_call`,
+/// `crate::class::Walk::call_that_waits`.
 pub fn unfoldable<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     !kernel.is_action(id)
         && kernel.signature.global(id).is_some_and(|decl| {
@@ -1566,6 +2064,18 @@ pub fn unfoldable<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
 
 /// The weak head normal form of `term` under `env`, from the cache when this
 /// term was seen under this very environment in the check of this global.
+///
+/// # Cost
+///
+/// A hit is one lookup. A miss is one [`eval`] and one [`whnf`] of its value, and
+/// an insert that keeps the environment alive until the check of the global
+/// ends ([`Cache::clear`]).
+///
+/// # Called by
+///
+/// [`unfold_global`], `crate::typing::tuple_type`,
+/// [`crate::typing::is_value_form`], `crate::marks::Walk::count_term`,
+/// `crate::atomic::Walk::walk_term`.
 pub fn whnf_term<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
@@ -1589,6 +2099,16 @@ pub fn whnf_term<S: Terms>(
 /// too. `None` when the head takes no step: no definition, no rule, or a
 /// value that is no call. It is how a call that no rule of 3.1 reads is
 /// read through its definition (`lang.md` 3.1).
+///
+/// # Cost
+///
+/// One [`unfold_once`], then, when it stepped, the loop of [`whnf_to`] on what
+/// it gave.
+///
+/// # Called by
+///
+/// `crate::arith::Translation::through_definition`,
+/// `crate::arith::Translation::int_through_definition`.
 pub(crate) fn unfold_once_to<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -1645,6 +2165,20 @@ fn unfold_head<S: Terms>(
 /// `lang.md` 3.1 does, asks the same call for its step more than once:
 /// first to test it for a closed number, then to read it. A step taken again
 /// would give a new value, and every step under it would be taken again.
+///
+/// # Cost
+///
+/// Tries the rules of a machine extern, a literal builtin, a layout, a lane,
+/// a kept list and a definition in turn, and one fires: [`equation`],
+/// [`compute`], a layout, [`kept_list`], or an [`unfold_global`] or
+/// [`unfold_fix`], which evaluates a body and then [`replay`]s the rest of the
+/// spine. Each rule that does not fire costs a few lookups. A head whose spine
+/// grows past `MAX_DEPTH` refuses with [`Why::Limit`].
+///
+/// # Called by
+///
+/// [`unfold_head`], [`unfold_once_to`], `crate::conv::unfold_lazily`,
+/// `crate::cells::held_by_name_at`.
 pub(crate) fn unfold_once<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -1713,6 +2247,23 @@ fn step_at_head<S: Terms>(
 /// highest global its body names, and any other head is 0. Conversion
 /// unfolds the higher of two heads first, since it unfolds toward the
 /// lower.
+///
+/// # Cost
+///
+/// A global is read once per run: the first call walks every term its body
+/// reaches, and the heights of the globals it names, each once; later calls are
+/// one lookup. A `Fix` is not kept: every call walks the whole body of the
+/// `Fix` again, so `crate::conv::unfold_lazily` pays the size of the body each
+/// time it compares two calls of local functions.
+///
+/// # Mirrors
+///
+/// [`lus_core::signature::Signature::height`], the height of a global,
+/// `lang.md` 2.2.
+///
+/// # Called by
+///
+/// `crate::conv::unfold_lazily`, `crate::conv::unfold_height`.
 pub(crate) fn height<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<u32, Refusal> {
     match value.kind() {
         ValueKind::Global(id, _) => global_height(kernel, *id),
@@ -1826,6 +2377,15 @@ fn constant_type<S: Terms>(
 
 /// True when `value` names a constant: its name, or a field of it read by
 /// projections. A type names such a value by its name (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// Constant, plus the [`declared_type`] of the global (kept after the first
+/// mention) and one [`whnf`] of it (kept with the value).
+///
+/// # Called by
+///
+/// `crate::cells::named_at`, `crate::cells::held_by_name_at`.
 pub(crate) fn names_constant<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -1966,7 +2526,7 @@ fn repeat_rule<S: Terms>(
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let Some(reads) = reads_kept(kernel, id) else {
         return Ok(None);
     };
@@ -2021,6 +2581,12 @@ fn reads_kept<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Reads> {
 
 /// A list the checker keeps as calls (`lang.md` 2.11): `replicate(of,
 /// count, item)` with a closed `count`, under writes at closed indices.
+///
+/// # Invariants
+///
+/// `writes` runs outermost first, so the first write at an index is the one
+/// that stands. Its indices may be at or past `count`; [`Kept::below`] is
+/// asked below `count` only.
 pub(crate) struct Kept {
     /// The type of the copies, `Content(T)` under a write.
     pub(crate) of: Value,
@@ -2036,6 +2602,14 @@ impl Kept {
     /// `index` wrote, or the copy where none did. A write at an index from
     /// the count on changes nothing, as `update` of the prelude does not,
     /// and is never found here.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the writes, linear in their number.
+    ///
+    /// # Called by
+    ///
+    /// [`of_kept`], `crate::conv::repeats`.
     pub(crate) fn below(&self, index: &BigUint) -> &Value {
         self.writes
             .iter()
@@ -2049,12 +2623,22 @@ impl Kept {
 /// than a call of `replicate` or `update`, or, where `read` is false, taken
 /// as it stands too. Only the calls are read, never a cell, so the cost is
 /// the number of writes.
+///
+/// # Cost
+///
+/// Linear in the number of writes: one [`closed_number`] for each index, and, when
+/// `read` is true, one [`whnf_to`] for each list the writes are over. No cell of
+/// the list is made.
+///
+/// # Called by
+///
+/// [`repeat_rule`], `crate::conv::repeats`.
 pub(crate) fn kept_list<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     list: &Value,
     read: bool,
 ) -> Result<Option<Kept>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let Some(replicate) = builtins.global(Known::PreludeReplicate) else {
         return Ok(None);
     };
@@ -2110,7 +2694,7 @@ fn of_kept<S: Terms>(
     kept: &Kept,
     index: Option<&Value>,
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     match reads {
         Reads::Length => Ok(Some(Value::new(ValueKind::Nat(kept.count.clone())))),
         Reads::Contents => {
@@ -2420,6 +3004,24 @@ fn compute<S: Terms>(
 /// body, which counts in unary: that is what keeps a sum of a big literal
 /// and a constant one step, and `pow2(bits(.W64))` one number (`lang.md`
 /// 2.11).
+///
+/// # Cost
+///
+/// Peels the `succ` layers in a loop, one step for each, so linear in the
+/// length of the chain and with no stack. A call of a builtin is one
+/// [`compute`] on its arguments, each read by [`closed_number`] again, and the
+/// arithmetic is on the bits of the number: `pow2` builds at most `MAX_POW2` bits.
+/// Any other call that [`reducible`] says can change costs one [`whnf`].
+///
+/// # Mirrors
+///
+/// `lus_core::eval::closed_number`, the closed number a value reads as,
+/// `lang.md` 2.11.
+///
+/// # Called by
+///
+/// [`crate::forms::part_fraction`], `crate::arith::read_number`,
+/// `crate::size::array_layout`, [`kept_list`], [`compute`].
 pub(crate) fn closed_number<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -2434,7 +3036,7 @@ fn read_closed<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<BigUint>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     // The `succ`s peeled so far. They are counted in a loop, so a long chain
     // costs no stack.
     let mut peeled = BigUint::ZERO;
@@ -2562,6 +3164,16 @@ const CHECKED: [Operation; 7] = [
 ];
 
 /// Which machine extern this global is, when the library named it.
+///
+/// # Cost
+///
+/// Constant time: it scans, in turn, the lists of the operations, the
+/// wrapping and checked forms, the conversions, the named operations and the
+/// floats, each of a fixed length.
+///
+/// # Called by
+///
+/// [`reducible`], [`machine_rule`], `crate::strict::Machine::call_global`.
 pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine> {
     let builtins = kernel.signature.builtins();
     let named = |global: &Option<GlobalId>| *global == Some(id);
@@ -2656,6 +3268,21 @@ fn machine_rule<S: Terms>(
 /// names on `args` (`lang.md` 2.11, 2.15), or `None` when the call has no
 /// equation that applies. Whether a call reduces is read off signatures,
 /// never off a body.
+///
+/// # Cost
+///
+/// Dispatches to one of the equations of [`crate::integers`] or
+/// [`crate::floats::float`]; the cost is that function's, which reads
+/// each literal argument once.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::machine_call`, the equation of a machine extern on
+/// literals, `lang.md` 2.15.
+///
+/// # Called by
+///
+/// [`machine_rule`], `crate::strict::Machine::call_global`.
 pub fn equation<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     which: Machine,
@@ -2688,6 +3315,15 @@ pub enum Hole {
 }
 
 /// Which proof of an equation the decided hole `id` is, when it is one.
+///
+/// # Cost
+///
+/// Constant time: a few comparisons and one scan of the seven checked forms.
+///
+/// # Called by
+///
+/// `crate::typing::decided_type`, `crate::typing::app_type`,
+/// `crate::conv::decided_goal`.
 pub fn equation_hole<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> Option<Hole> {
     let equations = kernel.signature.builtins().equations;
     let known = [
@@ -2708,6 +3344,10 @@ pub fn equation_hole<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> Option<
 
 /// The proof the `.Error` of the checked form of `operation` holds: the
 /// decided hole the library names for it, or `None` when it names none.
+///
+/// # Called by
+///
+/// [`crate::integers::checked`].
 pub(crate) fn misses_hole<S: Terms>(
     kernel: &Kernel<'_, S>,
     operation: Operation,
@@ -2720,6 +3360,14 @@ pub(crate) fn misses_hole<S: Terms>(
 /// The extern whose equation gives the proof `hole`, when the proof is
 /// applied to `count` arguments: four, the two keys first, as an operation
 /// or a checked form of the eight types takes them (`lang.md` 2.11).
+///
+/// # Cost
+///
+/// Constant time: a fixed scan of the operations.
+///
+/// # Called by
+///
+/// [`hole_type`], `crate::typing::equation_proof_type`.
 pub fn hole_extern<S: Terms>(kernel: &Kernel<'_, S>, hole: Hole, count: usize) -> Option<GlobalId> {
     let builtins = kernel.signature.builtins();
     let of = |operation: Operation| {
@@ -2749,6 +3397,17 @@ pub fn hole_extern<S: Terms>(kernel: &Kernel<'_, S>, hole: Hole, count: usize) -
 /// the literals do not satisfy the equation, so that the proof would state
 /// what is false, or when the extern is not declared as `machine.lus`
 /// declares it.
+///
+/// # Cost
+///
+/// Reads the literals once, then one [`result_type`] of the extern, and one
+/// [`only_field_type`] or [`sum_or_not`] on it: each a few evaluations and
+/// reductions of types of the extern's own declaration, whose size does not
+/// depend on the program.
+///
+/// # Called by
+///
+/// `crate::typing::equation_proof_type`, `crate::conv::decided_goal`.
 pub fn hole_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     hole: Hole,
@@ -2787,6 +3446,20 @@ pub fn hole_type<S: Terms>(
 
 /// The result type of the extern `id` at `args`, in weak head normal form, or
 /// `None` when its type is not a function of that many binders.
+///
+/// # Cost
+///
+/// One [`declared_type`], two [`whnf`], one [`binder_count`] and one [`open`].
+///
+/// # Mirrors
+///
+/// `lus_core::eval::result_type`, the result type of an extern at its
+/// arguments, `lang.md` 2.15.
+///
+/// # Called by
+///
+/// [`hole_type`], [`crate::integers::operation`],
+/// [`crate::integers::wrapping`], [`crate::integers::named`].
 pub(crate) fn result_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
@@ -2809,6 +3482,15 @@ pub(crate) fn result_type<S: Terms>(
 
 /// The pair of `first` and `.Refl`, when `ty` is a tuple type of two fields
 /// whose second, at `first`, is an equality whose sides convert.
+///
+/// # Cost
+///
+/// One [`binders`], one [`binder_type`], one [`whnf`] and one [`refl_of`].
+///
+/// # Called by
+///
+/// [`crate::integers::operation`], [`crate::integers::wrapping`],
+/// [`crate::integers::checked`], [`crate::integers::conversion`].
 pub(crate) fn refl_pair<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -2829,6 +3511,14 @@ pub(crate) fn refl_pair<S: Terms>(
 /// The tuple of `firsts` and `.Refl`, when `ty` is a tuple type of one more
 /// field than `firsts` whose last, at them, is an equality whose sides
 /// convert: `(low, high, .Refl)` of `mul_wide`.
+///
+/// # Cost
+///
+/// One [`binders`], one [`binder_type`], one [`whnf`] and one [`refl_of`].
+///
+/// # Called by
+///
+/// [`crate::integers::named`].
 pub(crate) fn refl_tuple<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -2857,6 +3547,21 @@ pub(crate) fn refl_tuple<S: Terms>(
 /// `.Refl` of the equality `ty`, when `ty` is the prelude's `Eq` and its one
 /// constructor, at the parameters of `ty`, has the indices of `ty`: the sides
 /// convert.
+///
+/// # Cost
+///
+/// One [`eval`] and one [`crate::conv::conv`] for each index of the equality,
+/// and a copy of the parameters.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::refl_of`, the reflexivity proof of an equality whose sides
+/// convert, `lang.md` 2.15.
+///
+/// # Called by
+///
+/// [`refl_pair`], [`refl_tuple`], [`decide_same`],
+/// `crate::strict::cells::Machine::cell_equation`.
 pub(crate) fn refl_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -2907,6 +3612,14 @@ pub(crate) type Answer = (CtorId, Value);
 /// A type former of two constructors of one field each and no index, applied
 /// in `ty`: its parameters as given, and each constructor with its field's
 /// type at them.
+///
+/// # Cost
+///
+/// Two [`eval`] and two [`whnf`]: one for the type of each field.
+///
+/// # Called by
+///
+/// [`sum_or_not`].
 pub(crate) fn two_answers<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -3006,6 +3719,14 @@ fn only_field_type<S: Terms>(
 
 /// `.Yes(proof)` when `holds`, `.No(proof)` otherwise, of the decision `ty`,
 /// or `None` when there is no proof to put in it.
+///
+/// # Cost
+///
+/// Constant, and a copy of the parameters of `ty`.
+///
+/// # Called by
+///
+/// [`crate::integers::operation`], [`crate::arith::decides_under`].
 pub(crate) fn decide<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -3023,6 +3744,14 @@ pub(crate) fn decide<S: Terms>(
 
 /// `.Yes(.Refl)` of the decision `ty` whose proposition is an equality of two
 /// equal literals: `.Refl` is built only when its sides convert.
+///
+/// # Cost
+///
+/// One [`whnf`] and one [`refl_of`].
+///
+/// # Called by
+///
+/// [`crate::integers::operation`].
 pub(crate) fn decide_same<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -3044,6 +3773,14 @@ pub(crate) fn decide_same<S: Terms>(
 
 /// The result `ty` of a checked sum: its parameters, then `.Ok`, the
 /// constructor whose field is a pair, and `.Error`, the other.
+///
+/// # Cost
+///
+/// One [`two_answers`].
+///
+/// # Called by
+///
+/// [`hole_type`], [`crate::integers::checked`].
 pub(crate) fn sum_or_not<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -3065,6 +3802,15 @@ pub(crate) fn sum_or_not<S: Terms>(
 /// that was running back after it. The strict evaluator counts its steps
 /// against its own limit and calls the rules of this module for single
 /// steps, which would otherwise add up to one count across its whole run.
+///
+/// # Cost
+///
+/// Constant overhead around `run`; the cost is the closure's.
+///
+/// # Called by
+///
+/// `crate::strict::Machine::call_global`, `crate::strict::Machine::read_back`,
+/// `crate::strict::Machine::resume`, `crate::strict::cells::Machine::record_at`.
 pub(crate) fn apart<'a, T, S: Terms>(
     kernel: &mut Kernel<'a, S>,
     run: impl FnOnce(&mut Kernel<'a, S>) -> Result<T, Refusal>,
@@ -3081,6 +3827,21 @@ pub(crate) fn apart<'a, T, S: Terms>(
 /// A call of a builtin a literal rule computes, on arguments that read as
 /// closed numbers or as literals, computed in binary, or `None` when the
 /// global is none of those or an argument does not read so (`lang.md` 2.11).
+///
+/// # Cost
+///
+/// One [`compute`]: each argument is read by [`closed_number`] once, and the
+/// arithmetic is on the bits of the numbers.
+///
+/// # Mirrors
+///
+/// [`lus_core::eval::reduce_builtin`], the literal rules of the builtins,
+/// `lang.md` 2.11.
+///
+/// # Called by
+///
+/// `crate::strict::Machine::call_global`, `crate::strict::Machine::resume`,
+/// [`crate::floats::is_literal_call`].
 pub(crate) fn literal_call<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
@@ -3094,6 +3855,11 @@ pub(crate) fn literal_call<S: Terms>(
 
 /// True when a literal rule computes calls of this global: a function of
 /// `Nat` that counts, `int_diff`, `nat` or `int`.
+///
+/// # Called by
+///
+/// `crate::strict::Machine::call_global`, `crate::strict::Machine::head`,
+/// `crate::strict::Machine::global`, `crate::strict::Machine::replayable`.
 pub(crate) fn is_literal_builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     builtin(kernel, id).is_some()
 }

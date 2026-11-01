@@ -65,7 +65,9 @@ use super::action::{binds_a_new_value, call_in_erased};
 use super::atomic::{self, Binder, Call, Function, FunctionAt, Runs, Seen, Taken, is_opened};
 use super::chosen::{chosen, holds_chosen, in_the_program, on_no_definition};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
-use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
+use super::ends::{
+    erased_may_not_end_at, global_may_not_end, holds_may_not_end, runtime_may_not_end_at,
+};
 use super::erased::is_zero_function;
 use super::tokens::{form_type, is_frame};
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
@@ -76,7 +78,7 @@ use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin};
-use crate::ids::{TelescopeId, TermId};
+use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::objective::{Objective, objective_captured};
@@ -111,6 +113,14 @@ pub struct UsageError {
 impl UsageError {
     /// The name this error is about when it is a mention of an erased
     /// definition, whose cause the error shows (`lang.md` 1.2).
+    ///
+    /// # Cost
+    ///
+    /// One scan of the data of the error, linear in the few entries it shows.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::erased::with_cause`.
     pub fn erased_definition(&self) -> Option<GlobalId> {
         if self.kind != Some(ErasedKind::ErasedDefinition) {
             return None;
@@ -188,6 +198,48 @@ const FACT_FIELDS: u32 = 3;
 /// and `loop_marks` from the classes it finds, growing both to the ids it
 /// meets. The errors come in the order of the walk; the driver sorts them by
 /// span.
+///
+/// # Cost
+///
+/// One walk of the body with `crate::check::usage::Walk::count`, then one pass
+/// of `crate::check::atomic::check` over it. The walk visits each node once,
+/// and each node pays for more than the visit:
+///
+/// - A call types its callee with [`type_of_at`] and evaluates every argument
+///   whole with `eval_at` before it counts that argument, which evaluates its
+///   own arguments again; a call nested `d` deep in arguments is evaluated `d`
+///   times.
+/// - A binding evaluates its type and its value whole, unless the value is a
+///   call that gives a new value, and walks the value with
+///   `binds_a_new_value`; when the binding is held at `0` it walks it again
+///   with `runtime_may_not_end_at`.
+/// - A term at scale `0` is not counted, and is read three times instead: for
+///   what may not end, for a lambda that captures a fact, and for a call that
+///   is no term.
+/// - Each variable that leaves scope is checked leaf by leaf: its slot, tree
+///   included, is cloned and every leaf of the tree is walked, with a class
+///   walk of each field type.
+/// - A lambda, a local function, a loop and each branch of a `match` count
+///   their body apart. They take the tree of every variable in scope and merge
+///   it back with [`crate::check::count::Tree::times`] and
+///   [`crate::check::count::Tree::combine`] once per variable in scope, so such
+///   a body costs the number of variables in scope as well as its own size. A
+///   `match` of `b` branches in a scope of `w` variables costs `b * w`
+///   combines, and each hypothesis of a branch clones the whole [`Locals`].
+/// - A lambda also reads its whole body with `mentions_outside` for the facts
+///   it captures, so lambdas nested to depth `d` read the innermost body `d`
+///   times.
+///
+/// The cost is therefore not linear in the size of the body: it is the size
+/// times the variables in scope at the places that join trees, plus the nesting
+/// terms above. A term nested past [`MAX_DEPTH`] is `TooDeep`.
+///
+/// # Invariants
+///
+/// Never changes a term; the types it asks of [`type_of_at`] write nodes to the
+/// store. Writes `let_marks` and `loop_marks` of `info`, growing them to the
+/// ids it meets. No variable is left in scope or in the program when it
+/// returns.
 pub fn check_body(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -201,6 +253,23 @@ pub fn check_body(
 /// declared type too: the type says whether the function is tracked, and at
 /// which class its result is held (`lang.md` 1.2). A global with no body
 /// has nothing to count, and only its type is read: [`check_declared`].
+///
+/// # Cost
+///
+/// For a global with a body, one [`check_body`] on it, whose cost is above; the
+/// declared type is evaluated once with `eval_at`. For a global with no body,
+/// it opens the telescope of the declared type once with
+/// `crate::check::usage::Walk::open_telescope` and reads the result as an
+/// erased position: linear in the binders and the type.
+///
+/// # Mirrors
+///
+/// `lus_kernel::marks::check_marks` checks this again: the uses of every binder
+/// counted against the class it is held at (`lang.md` 1.1).
+///
+/// # Called by
+///
+/// [`crate::check::erased::check_group`].
 pub fn check_global(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -254,6 +323,17 @@ fn check_declared(
 /// LUS4028 in the body of an erased definition. Nothing of it is counted,
 /// but a lambda in it is a function value, and a lemma may give one: it
 /// captures no fact that is not objective there either (`lang.md` 2.5).
+///
+/// # Cost
+///
+/// One walk of the body with `crate::check::usage::Walk::facts_in`, which goes
+/// under every binder with its type and reads each lambda and local function
+/// once with `mentions_outside`; nothing is counted. Lambdas nested to depth
+/// `d` read the innermost body `d` times.
+///
+/// # Called by
+///
+/// [`crate::check::erased::check_group`].
 pub fn captures_in_erased(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -266,7 +346,12 @@ pub fn captures_in_erased(
     };
     let before = cx.set_here(cx.signature().module(id));
     let mut walk = Walk::new(cx, levels, info);
-    let walked = walk.facts_in(body, 0);
+    let walked = match walk.cx.store().term(body) {
+        // A `type` holds its lambdas in the types of its parameters and of
+        // the fields of its constructors, which are no term of the body.
+        Some(Term::TypeCon(former)) => walk.facts_of_former(former),
+        _ => walk.facts_in(body, 0),
+    };
     let errors = walk.errors;
     cx.leave_program(Lvl(0));
     cx.set_here(before);
@@ -377,10 +462,14 @@ struct Leaf {
     held: Class,
     /// What was counted there.
     uses: Uses,
-    /// Whether what stands there is the `Mask` of the first thread or
-    /// the access to a cell of static memory, which `main` may leave
-    /// (`lang.md` 4.2).
+    /// Whether what stands there is the `Mask` or the `Blocking` of the
+    /// first thread or the access to a cell of static memory, which `main`
+    /// may leave (`lang.md` 4.2).
     first_root: bool,
+    /// The cell of static memory whose access or `Shell` stands there with
+    /// a content that may not stay at the `}` of `main`: neither `.Uninit`
+    /// nor of class `*` (`lang.md` 4.2).
+    dies: Option<GlobalId>,
 }
 
 /// One walk over the body of one definition.
@@ -392,6 +481,10 @@ struct Walk<'a> {
     locals: Locals,
     /// What has been counted, one for each level of `locals`.
     slots: Vec<Slot>,
+    /// What the scopes around a body the walk counts apart had counted of
+    /// their binders, outermost first: with `slots`, every use on the path
+    /// to where the walk stands.
+    apart: Vec<Vec<Tree>>,
     /// What the walk refuses, in the order it found it.
     errors: Vec<UsageError>,
     /// The nearest place the source wrote around where the walk stands. An
@@ -465,6 +558,7 @@ impl<'a> Walk<'a> {
             info,
             locals: Locals::new(),
             slots: Vec::new(),
+            apart: Vec::new(),
             errors: Vec::new(),
             standing: Origin::CHECKER,
             loops: Vec::new(),
@@ -721,7 +815,7 @@ impl<'a> Walk<'a> {
             | Term::Str(_)
             | Term::Decided(_) => Ok(Flow::Normal),
             // No metavariable should reach the core.
-            Term::Meta(_) => Err(CoreError::BadId),
+            Term::Meta(_) | Term::MetaIn(..) => Err(CoreError::BadId),
             // A type is an erased position wherever it stands (`lang.md` 1.3).
             Term::Sort(..) | Term::Pi(_, _, _) | Term::TupleTy(_, _) | Term::Array(..) => {
                 self.erased_position(term, next)?;
@@ -785,12 +879,23 @@ impl<'a> Walk<'a> {
             Form::Cell(_) => return Err(CoreError::Malformed),
             // An address is a value of the program. A tracked function
             // holds it at `0`, and only mentions it.
-            Form::Field(at, ..) => match self.tracked {
+            Form::Field(at, ..) | Form::Arm(at, ..) => match self.tracked {
                 true => self.erased_position(at, rec)?,
                 false => {
                     self.count(at, scale, rec)?;
                 }
             },
+            // A view is the address it views; the access that states what
+            // the cell holds is only mentioned (`lang.md` 2.10).
+            Form::View(at, access) => {
+                self.erased_position(access, rec)?;
+                match self.tracked {
+                    true => self.erased_position(at, rec)?,
+                    false => {
+                        self.count(at, scale, rec)?;
+                    }
+                }
+            }
             Form::End(frame, access) => {
                 self.see_cell(term, origin, Class::One, atomic::FRAME);
                 self.no_code_here(origin);
@@ -802,6 +907,13 @@ impl<'a> Walk<'a> {
             }
             Form::Cut(access) => {
                 self.count(access, token, rec)?;
+            }
+            // The some-type and the values of its parameters are erased.
+            Form::Empty(access, parts) => {
+                self.count(access, token, rec)?;
+                for part in self.cx.store().terms(parts).to_vec() {
+                    self.erased_position(part, rec)?;
+                }
             }
             Form::Mend(content, parts) => {
                 self.erased_position(content, rec)?;
@@ -886,6 +998,11 @@ impl<'a> Walk<'a> {
     /// A use of what the cell of a local gives: by a field, and of the
     /// frame mark by the end of the cell only (`lang.md` 2.10). Anything
     /// else is LUS4001, reported here, and counted as the use it is.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::forms::frame_mark_ends` checks this again: the frame mark
+    /// of a cell is used once, by the end of the cell only (`lang.md` 2.10).
     fn cell_use(&mut self, path: &Path, level: Lvl) {
         let is_cell = self
             .slots
@@ -942,7 +1059,7 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<(), CoreError> {
         let found =
-            term_may_not_end_at(self.cx.store(), self.cx.signature(), self.info, term, rec)?;
+            erased_may_not_end_at(self.cx.store(), self.cx.signature(), self.info, term, rec)?;
         if let Some(origin) = found {
             let at = match origin.is_checker() {
                 true => fallback,
@@ -988,9 +1105,11 @@ impl<'a> Walk<'a> {
     fn computed(&mut self, written: TermId, rec: u32) -> Result<(), CoreError> {
         let here = self.slots.len();
         let saved = self.take_trees(here);
+        self.apart.push(saved);
         let outside = std::mem::replace(&mut self.checker, true);
         let counted = self.count(written, Class::One, rec);
         self.checker = outside;
+        let saved = self.apart.pop().ok_or(CoreError::BadId)?;
         self.put_trees(saved);
         counted.map(|_| ())
     }
@@ -1189,6 +1308,11 @@ impl<'a> Walk<'a> {
     /// the telescope opened on the arguments (`lang.md` 1.3, rule 2). A
     /// `loop` is a `Fix` applied where it is written, so its first values are
     /// the arguments of such a call (`lang.md` 2.14).
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::action::calls_tracked`, a call of a tracked function counts
+    /// its tokens (rule 6 of `lang.md` 1.3).
     fn app(
         &mut self,
         term: TermId,
@@ -1275,6 +1399,18 @@ impl<'a> Walk<'a> {
             }
         }
         for (arg, binder) in args.iter().zip(&opened) {
+            // A key of a call that runs is the instance the callee is built
+            // for: a record that holds a definition that may not end is given
+            // there, and runs where the callee projects it. A constructor
+            // holds what it is given, a parameter of its type included
+            // (`lang.md` 2.8).
+            if let Some(Term::Global(id)) = self.cx.store().term(*arg) {
+                let holds = holds_may_not_end(self.cx.store(), self.cx.signature(), self.info, id);
+                let endless = holds || global_may_not_end(self.info, id);
+                if (builds && endless) || (binder.key && scale != Class::Zero && holds) {
+                    continue;
+                }
+            }
             let position = match builds {
                 true => self.field_position(scale, binder.written, &binder.ty)?,
                 false => {
@@ -1692,6 +1828,15 @@ impl<'a> Walk<'a> {
     /// class of its type is `1` or `tracked`, the value used once that the
     /// value returns is dropped, which is the error of `lang.md` 1.1 at the
     /// binding (`lang.md` 2.7).
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::held::bindings_of_main` checks this again: the tokens main
+    /// holds from its first statement (`lang.md` 4.2).
+    /// `lus_kernel::typing::binding_scale` checks this again: the scale a
+    /// binding's value is counted at (`lang.md` 2.7).
+    /// `lus_kernel::typing::binding_scale_in` checks this again: the scale a
+    /// binding's value is counted at, in a tracked position (`lang.md` 2.7).
     fn binding(
         &mut self,
         id: LetId,
@@ -1780,9 +1925,10 @@ impl<'a> Walk<'a> {
         if let Some(slot) = self.slots.last_mut() {
             slot.cell = cell.is_some();
         }
-        // The `Mask` of the first thread is bound around the body of
-        // `main` and nowhere else (`lang.md` 4.8).
+        // The `Mask` and the `Blocking` of the first thread are bound
+        // around the body of `main` and nowhere else (`lang.md` 4.2, 4.8).
         let first_root = self.cx.signature().builtins().first_root;
+        let first_blocking = self.cx.signature().builtins().first_blocking;
         // The access to each cell of static memory and the `Device` of each
         // declared value are bound there too (`lang.md` 4.2).
         let signature = self.cx.signature();
@@ -1790,6 +1936,7 @@ impl<'a> Walk<'a> {
             self.cx.store().term(data.value),
             Some(Term::Global(global))
                 if Some(global) == first_root
+                    || Some(global) == first_blocking
                     || signature.static_of_access(global).is_some()
                     || signature.value_of_device(global).is_some()
         );
@@ -1883,11 +2030,16 @@ impl<'a> Walk<'a> {
         let next = rec.saturating_add(1);
         if tree.fields().is_empty() {
             let first_root = self.is_first_root(base, ty, next)?;
+            let dies = match first_root {
+                true => self.static_that_dies(base, ty, next)?,
+                false => None,
+            };
             out.push(Leaf {
                 names: names.clone(),
                 held,
                 uses: tree.rest().clone(),
                 first_root,
+                dies,
             });
             return Ok(());
         }
@@ -1911,6 +2063,10 @@ impl<'a> Walk<'a> {
                 _ => {
                     let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
                     let first_root = self.is_first_root(&field_base, &field_ty, next)?;
+                    let dies = match first_root {
+                        true => self.static_that_dies(&field_base, &field_ty, next)?,
+                        false => None,
+                    };
                     out.push(Leaf {
                         names: names.clone(),
                         held: here,
@@ -1919,6 +2075,7 @@ impl<'a> Walk<'a> {
                             _ => tree.rest().clone(),
                         },
                         first_root,
+                        dies,
                     });
                 }
             }
@@ -1999,7 +2156,8 @@ impl<'a> Walk<'a> {
             let tree = delta.get_mut(at).ok_or(CoreError::BadId)?;
             let leaves = self.leaves_of(tree, (level, slot.class), &ty, rec)?;
             let leaves = keep_of(leaves, flow);
-            self.report_leaves(&slot, &leaves, branch.body);
+            let future = self.is_future(&ty, rec)?;
+            self.report_leaves(&slot, &leaves, branch.body, future);
             let used = leaves
                 .iter()
                 .find(|leaf| leaf.held != Class::Zero && !leaf.uses.count.is_none());
@@ -2034,14 +2192,20 @@ impl<'a> Walk<'a> {
         let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
         let leaves = self.leaves_of(&slot.tree, (level, class), &ty, rec)?;
         let leaves = keep_of(leaves, flow);
-        self.report_leaves(&slot, &leaves, scope);
+        let future = self.is_future(&ty, rec)?;
+        self.report_leaves(&slot, &leaves, scope, future);
         Ok(())
     }
 
     /// Whether a value of type `ty` is the `Mask` of the first thread,
-    /// `Mask(invariant.first, .Top)`, the access to a cell of static memory,
-    /// or a tuple of nothing else: what a call that gives one back gives
-    /// (`lang.md` 4.2 and 4.8).
+    /// `Mask(invariant.first, .Top)`, a `Blocking`, the access to a cell of
+    /// static memory, or a tuple of nothing else: what a call that gives one
+    /// back gives (`lang.md` 4.2 and 4.8).
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::held::may_leave` checks this again: the tokens main may
+    /// leave at its closing brace (`lang.md` 4.2).
     fn is_first_root(&mut self, base: &Value, ty: &Value, rec: u32) -> Result<bool, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
@@ -2060,7 +2224,8 @@ impl<'a> Walk<'a> {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
                 };
-                let [_, at, _, _] = &args[..] else {
+                // An access has four arguments and a shell five.
+                let [_, at, _, _, ..] = &args[..] else {
                     return Ok(false);
                 };
                 inside_static(self.cx, at, rec)
@@ -2068,6 +2233,15 @@ impl<'a> Walk<'a> {
             // A `Device`, whatever its address and its part: a register
             // does not end (`lang.md` 4.2).
             Value::TypeCon(id, _) if Some(id) == builtins.type_con(Known::DeviceDevice) => Ok(true),
+            // The `Blocking` of the first thread ends with the thread
+            // (`lang.md` 4.2).
+            Value::Rigid(Head::Global(id), spine)
+                if builtins.first_blocking.is_some()
+                    && Some(id) == builtins.global(Known::EffectsBlocking)
+                    && spine.is_empty() =>
+            {
+                Ok(true)
+            }
             // The `Mask` of the first thread at `.Top`: every invariant of
             // the thread is closed, and the mask ends with the thread
             // (`lang.md` 4.2).
@@ -2108,16 +2282,114 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Whether a type is a `Future` of `driver.lus`: a value of it used no
+    /// time is a future that never ran, which the error says (`lang.md`
+    /// 2.5).
+    fn is_future(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        let Some(future) = self.cx.signature().builtins().type_con(Known::DriverFuture) else {
+            return Ok(false);
+        };
+        Ok(matches!(force_at(self.cx, ty.clone(), rec)?, Value::TypeCon(id, _) if id == future))
+    }
+
+    /// The cell of static memory of a token of type `ty` that `main` may
+    /// leave, when what it leaves there may not stay: an access to an
+    /// address inside the cell, or the `Shell` of a record there, whose
+    /// content is not `.Uninit` and whose type is not of class `*`. A value
+    /// used once in such a cell at the `}` of `main` would be dropped there,
+    /// as one in the cell of a local would at its `}` (`lang.md` 4.2). A
+    /// tuple of tokens gives the first of its fields that does.
+    ///
+    /// # Cost
+    ///
+    /// One [`force_at`] of the type; for an access or a `Shell` the walk of
+    /// [`static_cell_of`] outwards from the address, one [`force_at`] of the
+    /// content, and one class walk of the type of the cell when it is full;
+    /// for a tuple the same for each field.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::held::dies_in_static` checks this again: what a cell of
+    /// static memory may hold at the `}` of `main` (`lang.md` 4.2).
+    fn static_that_dies(
+        &mut self,
+        base: &Value,
+        ty: &Value,
+        rec: u32,
+    ) -> Result<Option<GlobalId>, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let builtins = *self.cx.signature().builtins();
+        match force_at(self.cx, ty.clone(), rec)? {
+            Value::Rigid(Head::Global(id), spine)
+                if Some(id) == builtins.global(Known::MemoryAccess)
+                    || Some(id) == builtins.global(Known::MemoryShell) =>
+            {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(None);
+                };
+                let [cell_ty, at, content, _, ..] = &args[..] else {
+                    return Ok(None);
+                };
+                let Some(cell) = static_cell_of(self.cx, at, rec)? else {
+                    return Ok(None);
+                };
+                let empty = matches!(
+                    force_at(self.cx, content.clone(), rec)?,
+                    Value::Ctor(ctor, _) if Some(ctor) == builtins.ctor(Known::PreludeContentCtorUninit)
+                );
+                if empty {
+                    return Ok(None);
+                }
+                let depth = self.locals.depth();
+                let lookup = |level: Lvl| self.locals.ty(level).cloned();
+                let seen = crate::class::Locals::Lookup(depth, &lookup);
+                let class = crate::class::class_of(self.cx, seen, cell_ty)?;
+                Ok(match class {
+                    crate::class::Class4::Many => None,
+                    _ => Some(cell),
+                })
+            }
+            forced @ Value::TupleTy(..) => {
+                let fields = self.record_fields(&forced, next)?;
+                for (at, name) in fields.iter().enumerate() {
+                    let number = u32::try_from(at).unwrap_or(u32::MAX);
+                    let (_, field_ty) = field_type_at(self.cx, base, &forced, number, next)?;
+                    let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
+                    if let Some(cell) = self.static_that_dies(&field_base, &field_ty, next)? {
+                        return Ok(Some(cell));
+                    }
+                }
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Reports every leaf that does not fit the class its path is held at.
     ///
-    /// `scope` is the term the binder is in scope over.
-    fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf], scope: TermId) {
+    /// `scope` is the term the binder is in scope over; `future` says that
+    /// the binder is a `Future`.
+    fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf], scope: TermId, future: bool) {
         for leaf in leaves {
             let want = leaf.held;
             // The `Mask` of the first thread and the access to a cell of
             // static memory may die unused at the `}` of `main`
             // (`lang.md` 4.2).
             let left = self.in_main && leaf.first_root && want.used_once();
+            // An access left there whose cell holds a value used once would
+            // drop it: the cell ends `main` empty or holding a value of class
+            // `*`, as the cell of a local ends at its `}` (`lang.md` 4.2).
+            if let (true, Count::Zero, Some(cell)) = (left, leaf.uses.count, leaf.dies) {
+                let error = CheckError::new(slot.origin, CheckCode::CellCannotDie)
+                    .with("cell", Datum::Global(cell))
+                    .with("path", Datum::Path(slot.name, leaf.names.clone()))
+                    .met_after(scope);
+                self.push_error(UsageError { error, kind: None });
+                continue;
+            }
             let limit = match left {
                 true => Limit::AtMostOne,
                 false => Limit::from(want),
@@ -2153,6 +2425,9 @@ impl<'a> Walk<'a> {
             // use the scope holds (`lang.md` section 8).
             if leaf.uses.count == Count::Zero {
                 error = error.met_after(scope);
+                if future && leaf.names.is_empty() {
+                    error = error.with("future", Datum::Text("yes"));
+                }
             }
             self.push_error(UsageError {
                 error,
@@ -2211,6 +2486,7 @@ impl<'a> Walk<'a> {
             self.no_choice(telescope, here, origin, rec)?;
         }
         let saved = self.take_trees(here);
+        self.apart.push(saved);
         // The result of the type, at the binders of the lambda.
         let result = match &expected {
             Some((closure, _))
@@ -2267,6 +2543,7 @@ impl<'a> Walk<'a> {
         self.tracked = outside;
         self.in_main = in_main;
         let delta = self.take_trees(here);
+        let saved = self.apart.pop().ok_or(CoreError::BadId)?;
         self.put_trees(saved);
         let (delta, captured) = self.captures(delta, origin, rec)?;
         self.merge(delta, scale, rec)?;
@@ -2461,6 +2738,52 @@ impl<'a> Walk<'a> {
         walked
     }
 
+    /// LUS4028 for each lambda in the types of a `type`: its parameters, its
+    /// indices, and the fields of each constructor, each read under the ones
+    /// before it (`lang.md` 2.5). A family in the type of a field of a record
+    /// that mentions a parameter of a function type there captures it, as a
+    /// lambda in any type does. The scope is left as it was found.
+    ///
+    /// # Cost
+    ///
+    /// One [`Walk::facts_in`] of each binder type of the parameters, the
+    /// indices and every constructor's fields, with one evaluation of each to
+    /// bring it into scope. The kernel reads the same lambdas where it types
+    /// the telescopes of the `type`.
+    ///
+    /// # Called by
+    ///
+    /// [`captures_in_erased`].
+    fn facts_of_former(&mut self, former: TypeConId) -> Result<(), CoreError> {
+        let decl = self
+            .cx
+            .signature()
+            .type_con(former)
+            .ok_or(CoreError::BadId)?;
+        let (params, indices, ctors) = (decl.params, decl.indices, decl.ctors.clone());
+        let here = self.locals.len();
+        let origin = Origin::CHECKER;
+        let walked = (|| {
+            self.open_types(params, origin, 0)?;
+            let opened = self.locals.len();
+            self.open_types(indices, origin, 0)?;
+            self.shrink(opened);
+            for ctor in ctors {
+                let fields = self
+                    .cx
+                    .signature()
+                    .ctor(ctor)
+                    .ok_or(CoreError::BadId)?
+                    .fields;
+                self.open_types(fields, origin, 0)?;
+                self.shrink(opened);
+            }
+            Ok(())
+        })();
+        self.shrink(here);
+        walked
+    }
+
     /// The walk of [`Walk::facts_in`], which may leave binders in scope.
     fn facts_under(&mut self, term: TermId, rec: u32) -> Result<(), CoreError> {
         let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
@@ -2497,6 +2820,15 @@ impl<'a> Walk<'a> {
                 self.open_types(telescope, origin, rec)?;
                 self.facts_in(body, rec)
             }
+            // A function type and a tuple type capture nothing, but a lambda
+            // in the type of a binder or a field, or in the result, mentions
+            // the binders before it as variables of its enclosing scope
+            // (`lang.md` 2.5): they are opened with their types.
+            Term::Pi(telescope, result, _) => {
+                self.open_types(telescope, origin, rec)?;
+                self.facts_in(result, rec)
+            }
+            Term::TupleTy(telescope, _) => self.open_types(telescope, origin, rec),
             Term::Fix(id) => {
                 let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
                 let here = self.locals.len();
@@ -2665,7 +2997,7 @@ impl<'a> Walk<'a> {
         Ok(facts)
     }
 
-    /// The facts `Objective` that the value `base` of type `ty` is or holds
+    /// The facts `Objective` or `Capturable` that the value `base` of type `ty` is or holds
     /// in a field, `fields` fields deep already.
     fn objective_facts_of(
         &mut self,
@@ -2675,14 +3007,14 @@ impl<'a> Walk<'a> {
         known: &mut Vec<Value>,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let former = self
-            .cx
-            .signature()
-            .builtins()
-            .global(Known::PreludeObjective);
-        if super::nosize::is_fact_of(self.cx, former, ty, rec)? {
-            known.push(ty.clone());
-            return Ok(());
+        let builtins = *self.cx.signature().builtins();
+        // A capture is held at `0`, so a fact `Capturable` answers for it
+        // as one `Objective` does (`lang.md` 2.5).
+        for former in [Known::PreludeObjective, Known::PreludeCapturable] {
+            if super::nosize::is_fact_of(self.cx, builtins.global(former), ty, rec)? {
+                known.push(ty.clone());
+                return Ok(());
+            }
         }
         if fields >= FACT_FIELDS {
             return Ok(());
@@ -2816,7 +3148,9 @@ impl<'a> Walk<'a> {
                 continue;
             }
             let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
-            if slot.code || slot.class == Class::Zero {
+            // A key is a closed value in each copy of the body, as the
+            // lambda is, so it is no capture (`lang.md` 2.5, 2.15).
+            if slot.code || slot.key || slot.class == Class::Zero {
                 continue;
             }
             let level = Lvl(count(at));
@@ -3122,6 +3456,7 @@ impl<'a> Walk<'a> {
         // program (`lang.md` 2.8, rule 6 of 1.3).
         self.cx.leave_program(self_level);
         let saved = self.take_trees(here);
+        self.apart.push(saved);
         if data.kind == FixKind::Loop {
             self.loops.push((here, Vec::new()));
         }
@@ -3149,6 +3484,7 @@ impl<'a> Walk<'a> {
         }
         self.shrink(here);
         let delta = self.take_trees(here);
+        let saved = self.apart.pop().ok_or(CoreError::BadId)?;
         self.put_trees(saved);
         let (delta, captured) = match data.kind {
             FixKind::Function => self.captures(delta, origin, rec)?,
@@ -3191,7 +3527,29 @@ impl<'a> Walk<'a> {
         let Some(path) = self.read_path(data.scrutinee, rec)? else {
             return Err(CoreError::Malformed);
         };
-        let class = self.path_class(&path, rec)?;
+        // A `match` on an address takes apart the value in the cell, which
+        // is erased: it reads the tag through the address, and the access
+        // that states the value is only mentioned (`lang.md` 2.6).
+        let class = match data.place {
+            Some(place) => {
+                self.erased_position(data.scrutinee, rec)?;
+                self.erased_position(place.access, rec)?;
+                // The access says what the cell holds only while it is the
+                // token the path has: one used before the `match` says what
+                // the cell held then (`lang.md` 2.6).
+                if !self.unused_on_path(place.access, rec)? {
+                    return Err(CoreError::Malformed);
+                }
+                match self.tracked {
+                    true => self.erased_position(place.at, rec)?,
+                    false => {
+                        self.count(place.at, scale, rec)?;
+                    }
+                }
+                Class::Zero
+            }
+            None => self.path_class(&path, rec)?,
+        };
         // A top-level name is never counted, but an erased one may not be
         // mentioned at runtime at all (`lang.md` 2.2).
         if let Base::Global(global) = path.base {
@@ -3203,11 +3561,31 @@ impl<'a> Walk<'a> {
         if self.watches() {
             let taken = Taken {
                 origin,
-                branches: class.in_program() && !at_most_one_fits(&data),
+                branches: (class.in_program() || data.place.is_some()) && !at_most_one_fits(&data),
             };
             self.seen.matches.insert(id, taken);
         }
         self.branches((id, &data), (&path, class, tail), origin, scale, rec)
+    }
+
+    /// Whether a token, named by its path, was used nowhere on the path to
+    /// where the walk stands: in the body it counts, or in a scope around
+    /// a body it counts apart.
+    fn unused_on_path(&self, token: TermId, rec: u32) -> Result<bool, CoreError> {
+        let Some(path) = self.read_path(token, rec)? else {
+            return Ok(false);
+        };
+        let Base::Var(level) = path.base else {
+            return Ok(false);
+        };
+        let fields: Vec<u32> = path.fields.iter().map(|(number, _)| *number).collect();
+        let at = level.0 as usize;
+        let here = self.slots.get(at).map(|slot| &slot.tree);
+        let around = self.apart.iter().filter_map(|trees| trees.get(at));
+        Ok(here
+            .into_iter()
+            .chain(around)
+            .all(|tree| tree.total_at(&fields).is_none()))
     }
 
     /// The branches of a `match`, once its scrutinee is read.
@@ -3272,7 +3650,7 @@ impl<'a> Walk<'a> {
                 .is_some_and(|slot| slot.key),
             Base::Global(_) => false,
         };
-        if class == Class::Zero && reads && !any && !on_key {
+        if class == Class::Zero && reads && !any && !on_key && data.place.is_none() {
             let mut error = CheckError::new(origin, CheckCode::RuntimeMatchOnErased).with(
                 "value",
                 Datum::Path(
@@ -3322,12 +3700,14 @@ impl<'a> Walk<'a> {
             // scrutinee (`lang.md` 2.6).
             let stands = self.origin_of(default);
             let saved = self.take_trees(width);
+            self.apart.push(saved);
             self.tail = tail;
             let flow = self.count(default, scale, rec)?;
             if flow == Flow::Neutral {
                 self.seen.stops.insert((id, count(written.len())));
             }
             let delta = self.take_trees(width);
+            let saved = self.apart.pop().ok_or(CoreError::BadId)?;
             self.put_trees(saved);
             let delta = excuse(delta, flow, rec)?;
             joined = Some(fold(joined, delta, stands, rec)?);
@@ -3365,6 +3745,7 @@ impl<'a> Walk<'a> {
         let width = self.slots.len();
         let names = self.branch_names(branch)?;
         let saved = self.take_trees(width);
+        self.apart.push(saved);
         let entered = enter_branch_at(self.cx, self.levels, &mut self.locals, *data, *branch, rec)?;
         // A field of a key is a field of a closed value, chosen in each copy
         // of the body (`lang.md` 2.15).
@@ -3448,6 +3829,7 @@ impl<'a> Walk<'a> {
         leave_branch(self.cx, &mut self.locals, entered);
         self.cx.leave_program(Lvl(count(width)));
         let delta = self.take_trees(width);
+        let saved = self.apart.pop().ok_or(CoreError::BadId)?;
         self.put_trees(saved);
         let delta = self.close_refined((data, branch), delta, flow, rec)?;
         Ok((delta, flow))
@@ -3659,16 +4041,28 @@ fn either(left: Flow, right: Flow) -> Flow {
 /// Whether an address is that of a cell of static memory, or of a field, a
 /// cell or a range inside one (`lang.md` 4.2).
 fn inside_static(cx: &Cx, at: &Value, rec: u32) -> Result<bool, CoreError> {
+    Ok(static_cell_of(cx, at, rec)?.is_some())
+}
+
+/// The cell of static memory an address is in: the cell itself, or the one a
+/// field, a cell or a range is inside (`lang.md` 4.2).
+///
+/// # Cost
+///
+/// One [`force_at`] for each step outwards from the address, linear in its
+/// nesting.
+fn static_cell_of(cx: &Cx, at: &Value, rec: u32) -> Result<Option<GlobalId>, CoreError> {
     let builtins = *cx.signature().builtins();
     let mut at = force_at(cx, at.clone(), rec)?;
     for _ in 0..MAX_DEPTH {
         let inner = match &at {
             Value::Rigid(Head::Global(cell), spine) if spine.is_empty() => {
-                return Ok(cx.signature().static_cell(*cell).is_some());
+                return Ok(cx.signature().static_cell(*cell).map(|_| *cell));
             }
             Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
-                crate::value::FormValue::Field(base, ..) => base.clone(),
-                _ => return Ok(false),
+                crate::value::FormValue::Field(base, ..)
+                | crate::value::FormValue::Arm(base, ..) => base.clone(),
+                _ => return Ok(None),
             },
             // A cell, a range, or the same address at another type: each
             // names its base third.
@@ -3678,18 +4072,18 @@ fn inside_static(cx: &Cx, at: &Value, rec: u32) -> Result<bool, CoreError> {
                     || Some(*id) == builtins.global(Known::MemoryRetype) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
-                    return Ok(false);
+                    return Ok(None);
                 };
                 match args.get(2) {
                     Some(base) => base.clone(),
-                    None => return Ok(false),
+                    None => return Ok(None),
                 }
             }
-            _ => return Ok(false),
+            _ => return Ok(None),
         };
         at = force_at(cx, inner, rec)?;
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// The leaves a check reads. When control never gets past the body, one thing

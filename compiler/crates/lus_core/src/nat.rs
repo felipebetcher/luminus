@@ -5,22 +5,55 @@
 pub use num_bigint::BigUint;
 
 /// `a + b`.
+///
+/// # Cost
+///
+/// Linear in the number of digits of the larger.
+///
+/// # Called by
+///
+/// `crate::eval::ctor_value`, `crate::eval::closed_number`, `crate::eval::builtin_call`.
 pub fn add(a: &BigUint, b: &BigUint) -> BigUint {
     a + b
 }
 
 /// `a - b`, and zero when `b` is the larger: `sub` of the prelude truncates.
+///
+/// # Cost
+///
+/// Linear in the number of digits of the larger.
+///
+/// # Called by
+///
+/// `crate::eval::builtin_call`.
 pub fn sub(a: &BigUint, b: &BigUint) -> BigUint {
     if a >= b { a - b } else { BigUint::ZERO }
 }
 
 /// `a / 2`, rounded down.
+///
+/// # Cost
+///
+/// Linear in the number of digits of `a`: a shift.
+///
+/// # Called by
+///
+/// `crate::eval::builtin_call`.
 pub fn half(a: &BigUint) -> BigUint {
     a >> 1u32
 }
 
 /// `a / b`, rounded down, and zero when `b` is zero: `div` of the prelude is
 /// total.
+///
+/// # Cost
+///
+/// Quadratic in the number of digits of the larger, by long division; constant
+/// when `b` is zero.
+///
+/// # Called by
+///
+/// `crate::eval::builtin_call`.
 pub fn div(a: &BigUint, b: &BigUint) -> BigUint {
     if *b == BigUint::ZERO {
         BigUint::ZERO
@@ -31,6 +64,15 @@ pub fn div(a: &BigUint, b: &BigUint) -> BigUint {
 
 /// What is left of `a` after `div(a, b)`, and `a` when `b` is zero: `rem` of
 /// the prelude is total.
+///
+/// # Cost
+///
+/// Quadratic in the number of digits of the larger, by long division; one clone
+/// of `a` when `b` is zero.
+///
+/// # Called by
+///
+/// `crate::eval::builtin_call`.
 pub fn rem(a: &BigUint, b: &BigUint) -> BigUint {
     if *b == BigUint::ZERO {
         a.clone()
@@ -44,6 +86,15 @@ pub fn rem(a: &BigUint, b: &BigUint) -> BigUint {
 pub const MAX_POW2_WIDTH: u32 = 65_536;
 
 /// `2` to the power `w`, or `None` for a `w` past [`MAX_POW2_WIDTH`].
+///
+/// # Cost
+///
+/// Linear in `w`, at most [`MAX_POW2_WIDTH`] bits: it builds a number of `w + 1`
+/// bits. A `w` past the bound is refused before anything is built.
+///
+/// # Called by
+///
+/// `crate::eval::builtin_call`.
 pub fn pow2(w: &BigUint) -> Option<BigUint> {
     let width = u32::try_from(w).ok()?;
     (width <= MAX_POW2_WIDTH).then(|| BigUint::from(1u32) << width)
@@ -51,6 +102,16 @@ pub fn pow2(w: &BigUint) -> Option<BigUint> {
 
 /// The number before `a`, or `None` for zero. It is how a `match` on a closed
 /// number finds what `succ` holds.
+///
+/// # Cost
+///
+/// Linear in the number of digits of `a`: one subtraction, which allocates a new
+/// number.
+///
+/// # Called by
+///
+/// [`crate::eval::match_value`], `crate::strict::Run::branch`,
+/// `lus_elab::literal::typed`, `lus_elab::matching::same_constructor`.
 pub fn pred(a: &BigUint) -> Option<BigUint> {
     if *a == BigUint::ZERO {
         None

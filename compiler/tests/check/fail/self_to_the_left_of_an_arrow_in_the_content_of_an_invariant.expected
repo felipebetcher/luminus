@@ -1,0 +1,9 @@
+error[LUS5004]: a type mentions itself where it is not strictly positive
+  --> compiler/tests/check/fail/self_to_the_left_of_an_arrow_in_the_content_of_an_invariant/main.lus:12:25
+   |
+12 |     Node(n: Name, fact: Invariant(n, (k: 0 function (x: Self) -> u64), .Atomic, 1)),   //~ ERROR LUS5004
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = field: fact
+   = occurrence: Bad
+   = rule: to the left of an arrow
+1 error

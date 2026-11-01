@@ -1,0 +1,15 @@
+// `Slot` has the niche shape: one word, which keeps its tag in the address
+// its field holds, and the cut gave that field out. The shell holds no byte
+// of the tag, so the `match` on the address cannot read through it, and the
+// error says to add `#[tagged(u8)]` (lang.md 2.10, section 5).
+
+(Ref, Shell) = std.memory;
+
+Slot = type { Empty, Full(at: Ref(u64)) };
+
+full = function (slot: Ref(Slot), s: 0 Slot, shell: Shell(slot, .Init(s))) -> (k: u64, shell) {
+    match slot {   //~ ERROR LUS4018
+        .Full { (k = 1) }
+        .Empty { (k = 0) }
+    }
+};

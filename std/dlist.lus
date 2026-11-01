@@ -8,10 +8,11 @@
 // two addresses point to each node, and one access is all there is.
 //
 // The rights are in a list that the header holds `tracked`: one entry for each
-// node, in the order of the list, with the access to the node and the Alloc
-// that frees it. A list of tokens has no bytes. Beside it the header holds
-// three facts: the list of entries starts at `head`, ends at `tail`, and is
-// chained, each node pointing to the one before it and to the one after it.
+// node, in the order of the list, with the access to the node and the right
+// to free it, which the allocator of the list declares. A list of tokens has
+// no bytes. Beside it the header holds three facts: the list of entries starts
+// at `head`, ends at `tail`, and is chained, each node pointing to the one
+// before it and to the one after it.
 //
 // The front of the list is the first entry. The back is the last one, so the
 // functions of the back take the list of entries apart to its end. That walk
@@ -21,18 +22,19 @@
 // Every function that allocates or frees takes the allocator as a key and its
 // state as a token, as chain.lus does.
 
-(Ref, Access, Alloc, Region, Allocator, heap, malloc) = std.memory;
+(Ref, Access, Allocator, malloc) = std.memory;
 
 // Both links are copied, so a Node is of class `*`, and a cell that holds one
-// is freed as it is.
-Node = type {
+// is freed as it is. The type is exported, since what an allocator asks of a
+// cell is asked of it (`fits`), and its constructor is not.
+pub Node = type {
     Node(item: u64, prev: Option(Ref(Self)), next: Option(Ref(Self))),
 };
 
 // The rights to one node: the access to its cell, which says what the node
-// holds, and the Alloc that frees it.
-Entry = type (id: Region) {
-    Entry(at: Ref(Node), value: 0 Node, access: Access(at, value), alloc: Alloc(at, id)),
+// holds, and the right to free it, `A.Owned(at, 1)`.
+Entry = type (A: Allocator, inst: A.Instance) {
+    Entry(at: Ref(Node), value: 0 Node, access: Access(at, value), alloc: A.Owned(inst, at, 1)),
 };
 
 // ---- What a list of entries says -------------------------------------------
@@ -40,7 +42,7 @@ Entry = type (id: Region) {
 // `*`, so each writes `0 function` (lang.md 1.2).
 
 // The address of the first node, or `after` where there is none.
-first_or = 0 function (id: Region, nodes: List(Entry(id)), after: Option(Ref(Node)))
+first_or = 0 function (A: 0 Allocator, inst: A.Instance, nodes: List(Entry(A, inst)), after: Option(Ref(Node)))
     -> Option(Ref(Node)) {
     match nodes {
         .Nil { after }
@@ -49,7 +51,7 @@ first_or = 0 function (id: Region, nodes: List(Entry(id)), after: Option(Ref(Nod
 };
 
 // The address of the last node, or `before` where there is none.
-last_or = 0 function (id: Region, before: Option(Ref(Node)), nodes: List(Entry(id)))
+last_or = 0 function (A: 0 Allocator, inst: A.Instance, before: Option(Ref(Node)), nodes: List(Entry(A, inst)))
     -> Option(Ref(Node)) {
     match nodes {
         .Nil { before }
@@ -61,16 +63,17 @@ last_or = 0 function (id: Region, before: Option(Ref(Node)), nodes: List(Entry(i
 // back to `before`, each to the node before it and to the node after it, and
 // the last points on to `after`.
 Chained = 0 type (
-    id: Region,
-    nodes: List(Entry(id)),
+    A: Allocator,
+    inst: A.Instance,
+    nodes: List(Entry(A, inst)),
     before: Option(Ref(Node)),
     after: Option(Ref(Node)),
     items: List(u64),
 ) {
-    Done(from: Option(Ref(Node)), to: Option(Ref(Node))): Self(.Nil, from, to, .Nil, id = id),
+    Done(from: Option(Ref(Node)), to: Option(Ref(Node))): Self(.Nil, from, to, .Nil, A = A, inst = inst),
     Link(
-        entry: 0 Entry(id),
-        rest: 0 List(Entry(id)),
+        entry: 0 Entry(A, inst),
+        rest: 0 List(Entry(A, inst)),
         from: Option(Ref(Node)),
         to: Option(Ref(Node)),
         item: u64,
@@ -86,9 +89,10 @@ Chained = 0 type (
 // once, so a function that only mentions one writes `0`.
 
 first_snoc = function (
-    id: Region,
-    init: List(Entry(id)),
-    last: 0 Entry(id),
+    A: 0 Allocator,
+    inst: A.Instance,
+    init: List(Entry(A, inst)),
+    last: 0 Entry(A, inst),
     after: Option(Ref(Node)),
 ) -> Eq(first_or(snoc(init, last), after), first_or(init, .Some(value = last.at))) {
     match init {
@@ -98,10 +102,11 @@ first_snoc = function (
 };
 
 last_snoc = function (
-    id: Region,
+    A: 0 Allocator,
+    inst: A.Instance,
     before: Option(Ref(Node)),
-    init: List(Entry(id)),
-    last: 0 Entry(id),
+    init: List(Entry(A, inst)),
+    last: 0 Entry(A, inst),
 ) -> Eq(last_or(before, snoc(init, last)), .Some(value = last.at)) {
     match init {
         .Nil { .Refl }
@@ -111,9 +116,10 @@ last_snoc = function (
 
 // A list after a node has a last node.
 last_some = function (
-    id: Region,
+    A: 0 Allocator,
+    inst: A.Instance,
     at: Ref(Node),
-    nodes: List(Entry(id)),
+    nodes: List(Entry(A, inst)),
     none: Eq(last_or(.Some(value = at), nodes), .None),
 ) -> Empty {
     match nodes {
@@ -124,9 +130,10 @@ last_some = function (
 
 // A chain that points on to a node, and that node, are a chain.
 chain_snoc = function (
-    id: Region,
-    init: List(Entry(id)),
-    last: 0 Entry(id),
+    A: 0 Allocator,
+    inst: A.Instance,
+    init: List(Entry(A, inst)),
+    last: 0 Entry(A, inst),
     before: Option(Ref(Node)),
     after: Option(Ref(Node)),
     items: List(u64),
@@ -155,9 +162,10 @@ chain_snoc = function (
 // What a chain that ends in `last` says: the chain before it points on to it,
 // and it holds the last item.
 Ended = 0 type (
-    id: Region,
-    init: List(Entry(id)),
-    last: Entry(id),
+    A: Allocator,
+    inst: A.Instance,
+    init: List(Entry(A, inst)),
+    last: Entry(A, inst),
     before: Option(Ref(Node)),
     after: Option(Ref(Node)),
     items: List(u64),
@@ -172,9 +180,10 @@ Ended = 0 type (
 };
 
 chain_unsnoc = function (
-    id: Region,
-    init: List(Entry(id)),
-    last: 0 Entry(id),
+    A: 0 Allocator,
+    inst: A.Instance,
+    init: List(Entry(A, inst)),
+    last: 0 Entry(A, inst),
     before: Option(Ref(Node)),
     after: Option(Ref(Node)),
     items: List(u64),
@@ -213,7 +222,7 @@ chain_unsnoc = function (
 // `function (list) { snoc(list, last) }` says it too, but that lambda
 // captures `last`, which holds an `Access` (lang.md 2.5). Here `last` is a
 // binder, so nothing is captured.
-snoc_same = function (id: Region, a: List(Entry(id)), b: List(Entry(id)), last: 0 Entry(id), same: Eq(a, b))
+snoc_same = function (A: 0 Allocator, inst: A.Instance, a: List(Entry(A, inst)), b: List(Entry(A, inst)), last: 0 Entry(A, inst), same: Eq(a, b))
     -> Eq(snoc(a, last), snoc(b, last)) {
     match same {
         .Refl { .Refl }
@@ -221,8 +230,8 @@ snoc_same = function (id: Region, a: List(Entry(id)), b: List(Entry(id)), last: 
 };
 
 // An entry goes at the end.
-add_last = tracked function (id: Region, init: tracked List(Entry(id)), last: Entry(id))
-    -> (nodes: tracked List(Entry(id)), same: Eq(nodes, snoc(init, last))) {
+add_last = tracked function (A: 0 Allocator, inst: A.Instance, init: tracked List(Entry(A, inst)), last: Entry(A, inst))
+    -> (nodes: tracked List(Entry(A, inst)), same: Eq(nodes, snoc(init, last))) {
     match init {
         .Nil { (nodes = .Cons(last, .Nil)) }
         .Cons(entry, rest) {
@@ -233,10 +242,10 @@ add_last = tracked function (id: Region, init: tracked List(Entry(id)), last: En
 };
 
 // The last entry comes off a list that is not empty.
-split_last = tracked function (id: Region, first: Entry(id), rest: tracked List(Entry(id)))
+split_last = tracked function (A: 0 Allocator, inst: A.Instance, first: Entry(A, inst), rest: tracked List(Entry(A, inst)))
     -> (
-        init: tracked List(Entry(id)),
-        last: Entry(id),
+        init: tracked List(Entry(A, inst)),
+        last: Entry(A, inst),
         same: Eq(.Cons(first, rest), snoc(init, last)),
     ) {
     match rest {
@@ -250,8 +259,9 @@ split_last = tracked function (id: Region, first: Entry(id), rest: tracked List(
 
 // A chain of no item holds no entry.
 no_items = tracked function (
-    id: Region,
-    nodes: tracked List(Entry(id)),
+    A: 0 Allocator,
+    inst: A.Instance,
+    nodes: tracked List(Entry(A, inst)),
     before: 0 Option(Ref(Node)),
     after: 0 Option(Ref(Node)),
     chained: Chained(nodes, before, after, .Nil),
@@ -264,8 +274,9 @@ no_items = tracked function (
 
 // A chain that starts at no node holds no entry and no item.
 no_first = tracked function (
-    id: Region,
-    nodes: tracked List(Entry(id)),
+    A: 0 Allocator,
+    inst: A.Instance,
+    nodes: tracked List(Entry(A, inst)),
     before: 0 Option(Ref(Node)),
     items: List(u64),
     starts: Eq(first_or(nodes, .None), .None),
@@ -282,8 +293,9 @@ no_first = tracked function (
 
 // A chain that ends at no node holds no entry and no item.
 no_last = tracked function (
-    id: Region,
-    nodes: tracked List(Entry(id)),
+    A: 0 Allocator,
+    inst: A.Instance,
+    nodes: tracked List(Entry(A, inst)),
     after: 0 Option(Ref(Node)),
     items: List(u64),
     ends: Eq(last_or(.None, nodes), .None),
@@ -299,11 +311,12 @@ no_last = tracked function (
 };
 
 // The first node of a chain that starts at `at`: its access, with what the
-// chain says it holds, its Alloc, and the chain after it.
+// chain says it holds, its right to free, and the chain after it.
 take_first = tracked function (
-    id: Region,
+    A: 0 Allocator,
+    inst: A.Instance,
     at: Ref(Node),
-    nodes: tracked List(Entry(id)),
+    nodes: tracked List(Entry(A, inst)),
     before: 0 Option(Ref(Node)),
     items: List(u64),
     starts: Eq(first_or(nodes, .None), .Some(value = at)),
@@ -311,9 +324,9 @@ take_first = tracked function (
 ) -> (
     item: 0 u64,
     tail: List(u64),
-    rest: tracked List(Entry(id)),
+    rest: tracked List(Entry(A, inst)),
     access: Access(at, .Node(item, prev = before, next = first_or(rest, .None))),
-    alloc: Alloc(at, id),
+    alloc: A.Owned(inst, at, 1),
     same: Eq(items, .Cons(item, tail)),
     ends: Eq(last_or(before, nodes), last_or(.Some(value = at), rest)),
     more: Chained(rest, .Some(value = at), .None, tail),
@@ -331,25 +344,29 @@ take_first = tracked function (
 };
 
 // The last node of a chain that ends at `at`: its access, with what the chain
-// says it holds, its Alloc, and the chain before it.
+// says it holds, its right to free, and the chain before it.
 take_last = tracked function (
-    id: Region,
+    A: 0 Allocator,
+    inst: A.Instance,
     at: Ref(Node),
-    nodes: tracked List(Entry(id)),
+    nodes: tracked List(Entry(A, inst)),
     after: 0 Option(Ref(Node)),
     items: List(u64),
     ends: Eq(last_or(.None, nodes), .Some(value = at)),
     chained: Chained(nodes, .None, after, items),
 ) -> (
-    init: tracked List(Entry(id)),
+    init: tracked List(Entry(A, inst)),
     front: List(u64),
     item: 0 u64,
     access: Access(at, .Node(item, prev = last_or(.None, init), next = after)),
-    alloc: Alloc(at, id),
+    alloc: A.Owned(inst, at, 1),
     same: Eq(items, snoc(front, item)),
     starts: Eq(first_or(nodes, after), first_or(init, .Some(value = at))),
     more: Chained(init, .None, .Some(value = at), front),
 ) {
+    // A lambda below names the instance: it is objective by the law of the
+    // record (lang.md 3.8).
+    instance_objective = A.objective_instance;
     match nodes {
         .Nil { match ends { } }
         .Cons(first, others) {
@@ -384,11 +401,11 @@ take_last = tracked function (
 // Two words in the program and the tokens of its nodes, so a DList is used
 // once. Its constructor is private (lang.md 4.1).
 
-pub DList = type (items: List(u64), id: Region = heap) {
+pub DList = type (items: List(u64), A: Allocator = malloc, inst: A.Instance = A.home(.Unit)) {
     DList(
         head: Option(Ref(Node)),
         tail: Option(Ref(Node)),
-        nodes: tracked List(Entry(id)),
+        nodes: tracked List(Entry(A, inst)),
         first: Eq(head, first_or(nodes, .None)),
         last: Eq(tail, last_or(.None, nodes)),
         chained: Chained(nodes, .None, .None, items),
@@ -396,12 +413,12 @@ pub DList = type (items: List(u64), id: Region = heap) {
 };
 
 // Nothing is allocated: an empty DList is two zero words, and holds no token.
-pub empty = function (id: Region) -> DList(.Nil, id) {
+pub empty = function (A: 0 Allocator, inst: A.Instance) -> DList(.Nil, A, inst) {
     .DList(head = .None, tail = .None, nodes = .Nil, chained = .Done)
 };
 
 // An empty DList owns no memory. No test runs.
-pub free = function (id: Region, list: DList(.Nil, id)) {
+pub free = function (A: 0 Allocator, inst: A.Instance, list: DList(.Nil, A, inst)) {
     .DList(chained = linked) = list;
     no_items();
 };
@@ -412,17 +429,19 @@ pub free = function (id: Region, list: DList(.Nil, id)) {
 
 pub push_front = function (
     items: List(u64),
-    id: Region,
-    A: const Allocator(id) = malloc,
-    state: A.State,
-    list: DList(items, id),
+    A: const Allocator,
+    inst: A.Instance,
+    state: A.State(inst),
+    list: DList(items, A, inst),
     item: u64,
+    fits: A.Fits(Node),
 ) -> (
     state,
-    pushed: Result(DList(.Cons(item, items), id), (list: DList(items, id), item: u64)),
+    pushed: Result(DList(.Cons(item, items), A, inst), (list: DList(items, A, inst), item: u64)),
 ) {
-    .Some(value = (at = p)) = A.alloc(T = Node).made else {
-        .None { (pushed = .Error(reason = (list, item))) }
+    (state = left, made = cell) = A.alloc(state, T = Node, inst = inst, fits = fits);
+    .Some(value = (at = p)) = cell else {
+        .None { (state = left, pushed = .Error(reason = (list, item))) }
     };
     .DList(head, tail, nodes = entries, chained = linked) = list;
     mut p.deref = .Node(item, prev = .None, next = head);
@@ -431,7 +450,7 @@ pub push_front = function (
             // No first node: the list held nothing, and the new node is its
             // first and its last.
             (empty = none) = no_first(nodes = entries);
-            (pushed = .Ok(value = .DList(
+            (state = left, pushed = .Ok(value = .DList(
                 head = .Some(value = p),
                 tail = .Some(value = p),
                 nodes = .Cons(.Entry(at = p), .Nil),
@@ -449,8 +468,8 @@ pub push_front = function (
             .Refl = split;
             mut old.prev = .Some(value = p);
             // Each entry is built from the access to its node as the write
-            // left it, and from its Alloc.
-            (pushed = .Ok(value = .DList(
+            // left it, and from its right to free.
+            (state = left, pushed = .Ok(value = .DList(
                 head = .Some(value = p),
                 tail,
                 nodes = .Cons(.Entry(at = p), .Cons(.Entry(at = old), others)),
@@ -467,11 +486,11 @@ pub push_front = function (
 pub pop_front = function (
     item: 0 u64,
     rest: List(u64),
-    id: Region,
-    A: const Allocator(id) = malloc,
-    state: A.State,
-    list: DList(.Cons(item, rest), id),
-) -> (state, got: u64, same: Eq(got, item), list: DList(rest, id)) {
+    A: const Allocator,
+    inst: A.Instance,
+    state: A.State(inst),
+    list: DList(.Cons(item, rest), A, inst),
+) -> (state, got: u64, same: Eq(got, item), list: DList(rest, A, inst)) {
     .DList(head, tail, chained = linked) = list;
     // A chain that holds an item starts at a node.
     .Some(value = p) = head else {
@@ -487,12 +506,12 @@ pub pop_front = function (
     .Refl = split;
     got = p.item;
     next = p.next;
-    A.free(at = p);
+    (state = freed) = A.free(state, at = p, inst = inst);
     match next {
         .None {
             // No node after it: the list holds nothing now.
             (empty = none) = no_first(nodes = others);
-            (got, list = .DList(head = .None, tail = .None, nodes = .Nil, chained = .Done))
+            (state = freed, got, list = .DList(head = .None, tail = .None, nodes = .Nil, chained = .Done))
         }
         .Some(value = second) {
             // The node after it is the first now, and points back to none.
@@ -503,7 +522,7 @@ pub pop_front = function (
             ) = take_first(at = second, nodes = others, chained = beyond);
             .Refl = split_second;
             mut second.prev = .None;
-            (got, list = .DList(
+            (state = freed, got, list = .DList(
                 head = .Some(value = second),
                 tail,
                 nodes = .Cons(.Entry(at = second), beyond_second),
@@ -519,17 +538,22 @@ pub pop_front = function (
 
 pub push_back = function (
     items: List(u64),
-    id: Region,
-    A: const Allocator(id) = malloc,
-    state: A.State,
-    list: DList(items, id),
+    A: const Allocator,
+    inst: A.Instance,
+    state: A.State(inst),
+    list: DList(items, A, inst),
     item: u64,
+    fits: A.Fits(Node),
 ) -> (
     state,
-    pushed: Result(DList(snoc(items, item), id), (list: DList(items, id), item: u64)),
+    pushed: Result(DList(snoc(items, item), A, inst), (list: DList(items, A, inst), item: u64)),
 ) {
-    .Some(value = (at = p)) = A.alloc(T = Node).made else {
-        .None { (pushed = .Error(reason = (list, item))) }
+    // A lambda below names the instance: it is objective by the law of the
+    // record (lang.md 3.8).
+    instance_objective = A.objective_instance;
+    (state = left, made = cell) = A.alloc(state, T = Node, inst = inst, fits = fits);
+    .Some(value = (at = p)) = cell else {
+        .None { (state = left, pushed = .Error(reason = (list, item))) }
     };
     .DList(head, tail, nodes = entries, chained = linked) = list;
     mut p.deref = .Node(item, prev = tail, next = .None);
@@ -537,7 +561,7 @@ pub push_back = function (
         .None {
             (empty = none) = no_last(nodes = entries);
             .Refl = none;
-            (pushed = .Ok(value = .DList(
+            (state = left, pushed = .Ok(value = .DList(
                 head = .Some(value = p),
                 tail = .Some(value = p),
                 nodes = .Cons(.Entry(at = p), .Nil),
@@ -556,8 +580,8 @@ pub push_back = function (
             mut old.next = .Some(value = p);
             // The two entries, each named, since the facts below speak of
             // them. They go to the end of the list one after the other.
-            old_entry: tracked Entry(id) = .Entry(at = old);
-            new_entry: tracked Entry(id) = .Entry(at = p);
+            old_entry: tracked Entry(A, inst) = .Entry(at = old);
+            new_entry: tracked Entry(A, inst) = .Entry(at = p);
             (same = one) = add_last(last = old_entry);
             (same = two) = add_last(last = new_entry);
             joined = trans(snoc_same(new_entry, sym(one)), sym(two));
@@ -582,7 +606,7 @@ pub push_back = function (
             start_same = cong(function (list) { first_or(list, .None) }, joined);
             new_last = last_snoc(.None, snoc(shorter, old_entry), new_entry);
             end_same = cong(function (list) { last_or(.None, list) }, joined);
-            (pushed = .Ok(value = .DList(
+            (state = left, pushed = .Ok(value = .DList(
                 head,
                 tail = .Some(value = p),
             )))
@@ -597,18 +621,21 @@ pub push_back = function (
 
 pub pop_back = function (
     items: List(u64),
-    id: Region,
-    A: const Allocator(id) = malloc,
-    state: A.State,
+    A: const Allocator,
+    inst: A.Instance,
+    state: A.State(inst),
     some: Lt(0, length(items)),
-    list: DList(items, id),
+    list: DList(items, A, inst),
 ) -> (
     state,
     got: u64,
     front: List(u64),
     same: Eq(items, snoc(front, got)),
-    list: DList(front, id),
+    list: DList(front, A, inst),
 ) {
+    // A lambda below names the instance: it is objective by the law of the
+    // record (lang.md 3.8).
+    instance_objective = A.objective_instance;
     .DList(head, tail, nodes = entries, chained = linked) = list;
     // A chain that holds an item ends at a node.
     .Some(value = p) = tail else {
@@ -625,13 +652,14 @@ pub pop_back = function (
     );
     got = p.item;
     before = p.prev;
-    A.free(at = p);
+    (state = freed) = A.free(state, at = p, inst = inst);
     match before {
         .None {
             // No node before it: the list holds nothing now.
             (empty = none) = no_last(nodes = shorter);
             .Refl = none;
             (
+                state = freed,
                 got,
                 list = .DList(head = .None, tail = .None, nodes = .Nil, chained = .Done),
                 front = .Nil,
@@ -646,7 +674,7 @@ pub pop_back = function (
             ) = take_last(at = second, nodes = shorter, chained = inner);
             .Refl = split_second;
             mut second.next = .None;
-            second_entry: tracked Entry(id) = .Entry(at = second);
+            second_entry: tracked Entry(A, inst) = .Entry(at = second);
             (same = joined) = add_last(last = second_entry);
             link = chain_snoc(second_entry, innermost, _, after = .None);
             relinked = cast(
@@ -660,6 +688,7 @@ pub pop_back = function (
             new_last = last_snoc(.None, least, second_entry);
             end_same = cong(function (list) { last_or(.None, list) }, joined);
             (
+                state = freed,
                 got,
                 list = .DList(
                     head,

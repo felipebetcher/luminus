@@ -1,0 +1,59 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the masks keep it"
+string s1 = "the masks lose it"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 0
+    jump b1(v0)
+b1(v1: i64):
+    v2 = const 2
+    v3 = compare ult i64 v1, v2 : Dec
+    switch v3 { Yes => b2, No => b3 }
+b2():
+    v4 = int addnuw i64 v1, v1
+    v5 = call main_dlow(v1)
+    v6 = compare eq i64 v5, v4 : Dec
+    switch v6 { Yes => b4, No => b5 }
+b3():
+    return
+b4():
+    v7 = string s0
+    v8 = callsymbol puts(v7)
+    jump b6()
+b5():
+    v9 = string s1
+    v10 = callsymbol puts(v9)
+    jump b6()
+b6():
+    v11 = const 1
+    v12 = int addnuw i64 v1, v11
+    jump b1(v12)
+}
+
+function main_dlow(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 4294967295
+    v2 = int and i64 v0, v1
+    v3 = const 2147483647
+    v4 = int and i64 v0, v3
+    v5 = const 10
+    v6 = compare ult i64 v2, v5 : Dec
+    switch v6 { Yes => b1, No => b2 }
+b1():
+    v7 = const 10
+    v8 = compare ult i64 v4, v7 : Dec
+    switch v8 { Yes => b3, No => b4 }
+b2():
+    v11 = const 0
+    return v11
+b3():
+    v9 = int addnuw i64 v2, v4
+    return v9
+b4():
+    v10 = const 0
+    return v10
+}
+
+main = main_dmain

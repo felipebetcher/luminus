@@ -1,0 +1,6 @@
+slept once
+slept twice
+the parent spawned the task
+the parent joined the task
+the task ended with 2
+exit 0

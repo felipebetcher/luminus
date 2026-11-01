@@ -1,0 +1,21 @@
+// A call of an async function builds its future and runs nothing. A future
+// is a `1 type`, so one left on the floor is the usage error of a value used
+// once: nothing ran (lang.md 2.5).
+
+(Event, Host, puts) = std.effects;
+driver = std.driver;
+system = std.system;
+
+nap = async function (times: u64) -> u64 {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { 0 } };
+    .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = 1000000)).await;
+    match slept {
+        .Ok { puts(text = "slept"); }
+        .Error { puts(text = "the sleep failed"); }
+    };
+    times
+};
+
+dropped = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+    fut = nap(times = 3);   //~ ERROR LUS4001
+};

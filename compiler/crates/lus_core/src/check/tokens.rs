@@ -89,7 +89,7 @@ use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
 use crate::strict;
 use crate::term::{Binder, CELL_FRAME, Form, SortClass, Term, Written};
-use crate::value::{Args, Closure, Env, FormValue, Former, Head, Lazy, Value};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Former, Head, Lazy, Value};
 
 /// The name of a field the checker made, which the source never writes.
 const NO_NAME: Name = Name(0);
@@ -127,10 +127,18 @@ pub enum Refused {
     /// A cut or a mend of a record whose constructor the definition does not
     /// see (`lang.md` 2.9 and 2.10).
     NotVisible,
+    /// A mend of a variant to another constructor than its shell keeps:
+    /// another constructor is written whole, into the empty cell (`lang.md`
+    /// 2.10).
+    AnotherArm,
 }
 
 impl Refused {
     /// The row of `lang.md` section 8 the refusal is.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the refusal.
     pub fn code(self) -> CheckCode {
         match self {
             Refused::NotInProgram | Refused::NoCell(_) => CheckCode::NoPlace,
@@ -139,12 +147,22 @@ impl Refused {
             }
             Refused::CannotDie => CheckCode::CellCannotDie,
             Refused::ContentNotKnown => CheckCode::CellNotFull,
-            Refused::AnotherContent(_) | Refused::AnotherToken(_) => CheckCode::ContentDiffers,
+            Refused::AnotherContent(_) | Refused::AnotherToken(_) | Refused::AnotherArm => {
+                CheckCode::ContentDiffers
+            }
             Refused::NotVisible => CheckCode::OpenedOutsideItsModule,
         }
     }
 
     /// What the refusal says.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the refusal, giving a fixed text.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::memory::field_has_a_cell`.
     pub fn text(self) -> &'static str {
         match self {
             Refused::NotInProgram => {
@@ -178,10 +196,18 @@ impl Refused {
                 "the constructor of the record is not visible here, so its access is not cut \
                  into its fields, nor mended from them"
             }
+            Refused::AnotherArm => {
+                "the cell is mended at the constructor its shell keeps: another constructor is \
+                 written whole, into the empty cell"
+            }
         }
     }
 
     /// The field the refusal is about, when it is about one.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the refusal.
     pub fn field(self) -> Option<u32> {
         match self {
             Refused::NoCell(field)
@@ -194,6 +220,15 @@ impl Refused {
     }
 
     /// The refusal as the error of a pass, at the place the form stands.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it builds one [`CheckError`] with at most one datum and the
+    /// note.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::Walk::judge`.
     pub fn error(self, origin: Origin) -> CheckError {
         let error = CheckError::new(origin, self.code());
         let error = match self.field() {
@@ -219,6 +254,9 @@ struct Names {
     content: TypeConId,
     uninit: CtorId,
     init: CtorId,
+    /// `Gave` of `memory.lus` and `Unit`, which name the tokens a cut gave
+    /// out in its shell; `None` in a signature with neither.
+    gave: Option<(GlobalId, TypeConId)>,
 }
 
 impl Names {
@@ -241,6 +279,9 @@ impl Names {
             init: builtins
                 .ctor(Known::PreludeContentCtorInit)
                 .ok_or(CoreError::BadId)?,
+            gave: builtins
+                .global(Known::MemoryGave)
+                .zip(builtins.type_con(Known::PreludeUnit)),
         })
     }
 }
@@ -275,6 +316,16 @@ fn arguments(
 }
 
 /// `Ref(ty)`, the type of the address of a cell of `ty`.
+///
+/// # Cost
+///
+/// One [`apply_at`] of the global `Ref` to the type. The type is shared, not
+/// copied, so the cost does not grow with its size.
+///
+/// # Called by
+///
+/// [`crate::check::typing::type_of_at`], `lus_elab::memory::ref_of`,
+/// `lus_elab::operator::string`.
 pub fn ref_of(cx: &Cx, ty: Value, rec: u32) -> Result<Value, CoreError> {
     let former = cx
         .signature()
@@ -286,6 +337,15 @@ pub fn ref_of(cx: &Cx, ty: Value, rec: u32) -> Result<Value, CoreError> {
 
 /// What an address of this type points to: `T` for a `Ref(T)`, and `None`
 /// for any other type.
+///
+/// # Cost
+///
+/// One [`force_at`] of the type, and a match on the head against `Ref`.
+///
+/// # Called by
+///
+/// `crate::check::tokens::At::frame`, `crate::check::tokens::At::field`,
+/// `crate::check::tokens::At::mend`, `lus_elab::memory::pointee`.
 pub fn pointee(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     let Some(former) = cx.signature().builtins().global(Known::MemoryRef) else {
         return Ok(None);
@@ -293,45 +353,194 @@ pub fn pointee(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError
     Ok(arguments(cx, ty, former, 1, rec)?.and_then(|args| args.first().cloned()))
 }
 
-/// The four arguments of an `Access` or of a `Shell`: the type of the cell,
-/// its address, its content and the part.
+/// The arguments of an `Access` or of a `Shell`: the type of the cell, its
+/// address, its content and the part, and for a shell the tokens its cut
+/// gave out (`lang.md` 2.10).
 #[derive(Clone)]
 struct Token {
     ty: Value,
     at: Value,
     content: Value,
     part: Value,
+    /// The `taken` of a shell; `None` for an access.
+    taken: Option<Value>,
 }
 
 /// The parts of a type that is `former` applied to a type, an address, a
-/// content and a part. Anything else is a form built wrong.
+/// content and a part, and for a shell what its cut gave out. Anything else
+/// is a form built wrong.
 fn token(cx: &Cx, ty: &Value, former: GlobalId, rec: u32) -> Result<Token, CoreError> {
-    let args = arguments(cx, ty, former, 4, rec)?.ok_or(CoreError::Malformed)?;
-    match args.as_ref() {
-        [ty, at, content, part] => Ok(Token {
-            ty: ty.clone(),
-            at: at.clone(),
-            content: content.clone(),
-            part: part.clone(),
-        }),
-        _ => Err(CoreError::Malformed),
+    let forced = force_at(cx, ty.clone(), rec)?;
+    let args = Former::from(former)
+        .arguments(&forced)
+        .ok_or(CoreError::Malformed)?;
+    let (ty, at, content, part, taken) = match args.as_ref() {
+        [ty, at, content, part] => (ty, at, content, part, None),
+        [ty, at, content, part, taken] => (ty, at, content, part, Some(taken.clone())),
+        _ => return Err(CoreError::Malformed),
+    };
+    Ok(Token {
+        ty: ty.clone(),
+        at: at.clone(),
+        content: content.clone(),
+        part: part.clone(),
+        taken,
+    })
+}
+
+/// The tokens a shell names, in order: its `taken` written out as
+/// `Gave(T, token, rest)` down to `Unit` (`lang.md` 2.10). `None` where it
+/// is not written out, so it names none.
+///
+/// # Cost
+///
+/// One force of each link of the chain: linear in the number of tokens, at
+/// most [`MAX_DEPTH`].
+///
+/// # Called by
+///
+/// [`At::mend`], `lus_elab::moves::mend`.
+pub fn shell_taken(cx: &Cx, taken: &Value, rec: u32) -> Result<Option<Vec<Value>>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(gave), Some(unit)) = (
+        builtins.global(Known::MemoryGave),
+        builtins.type_con(Known::PreludeUnit),
+    ) else {
+        return Ok(None);
+    };
+    let mut tokens = Vec::new();
+    let mut chain = taken.clone();
+    for _ in 0..MAX_DEPTH {
+        let forced = force_at(cx, chain, rec)?;
+        if let Value::TypeCon(id, _) = &forced
+            && *id == unit
+        {
+            return Ok(Some(tokens));
+        }
+        let Some(args) = Former::Global(gave).arguments(&forced) else {
+            return Ok(None);
+        };
+        let [_, token, rest] = args.as_ref() else {
+            return Err(CoreError::Malformed);
+        };
+        tokens.push(token.clone());
+        chain = rest.clone();
     }
+    Err(CoreError::TooDeep)
+}
+
+/// Whether any token of this type is the one a content names, its type
+/// being all there is of it (`lang.md` 2.10): a type of an `extern` former
+/// none of whose arguments is a `tracked Type`, which has no constructor to
+/// tell two apart, a declared type of one constructor with no field, whose
+/// one value is that constructor, or a tuple of such types. A variable, a
+/// projection of one, and anything else a later instance fills in is none
+/// of these. `depth` is where the type stands: a tuple's fields are read
+/// under variables past it.
+///
+/// # Cost
+///
+/// One force of the type and a look at the binders of the former's type,
+/// or at the constructors of the declared type.
+///
+/// # Called by
+///
+/// [`At::mend`], [`At::cut_tuple`], `lus_elab::moves::holds_every_piece`.
+pub fn whole_by_type(cx: &Cx, depth: Lvl, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let (id, spine) = match force_at(cx, ty.clone(), rec)? {
+        Value::TupleTy(closure, _) => {
+            let binders = cx
+                .store()
+                .telescope(closure.telescope)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            let mut env = closure.env.clone();
+            let mut level = depth;
+            for binder in &binders {
+                let field = eval_at(cx, &env, binder.ty, rec)?;
+                if !whole_by_type(cx, level, &field, rec.saturating_add(1))? {
+                    return Ok(false);
+                }
+                env = env.push(Value::var(level));
+                level = Lvl(level.0.saturating_add(1));
+            }
+            return Ok(true);
+        }
+        Value::Rigid(Head::Global(id), spine) => (id, spine),
+        Value::TypeCon(type_con, _) => {
+            let Some(decl) = cx.signature().type_con(type_con) else {
+                return Ok(false);
+            };
+            let [ctor] = decl.ctors.as_slice() else {
+                return Ok(false);
+            };
+            let Some(ctor) = cx.signature().ctor(*ctor) else {
+                return Ok(false);
+            };
+            return Ok(cx
+                .store()
+                .telescope(ctor.fields)
+                .is_some_and(|fields| fields.is_empty()));
+        }
+        _ => return Ok(false),
+    };
+    if !spine.iter().all(|elim| matches!(elim, Elim::App(_))) {
+        return Ok(false);
+    }
+    let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
+    if decl.kind != GlobalKind::Extern {
+        return Ok(false);
+    }
+    let store = cx.store();
+    let Some(Term::Pi(telescope, _, _)) = store.term(decl.ty) else {
+        return Ok(spine.is_empty());
+    };
+    let binders = store.telescope(telescope).ok_or(CoreError::BadId)?;
+    Ok(binders.iter().all(|binder| {
+        !matches!(
+            store.term(binder.ty),
+            Some(Term::Sort(_, SortClass::Tracked))
+        )
+    }))
 }
 
 impl Token {
-    /// The type of the token of that former.
+    /// The type of the token of that former: an access takes no `taken`.
     fn ty(&self, cx: &Cx, former: GlobalId, rec: u32) -> Result<Value, CoreError> {
-        let args = vec![
+        let mut args = vec![
             self.ty.clone(),
             self.at.clone(),
             self.content.clone(),
             self.part.clone(),
         ];
+        args.extend(self.taken.clone());
         applied(cx, former, args, rec)
+    }
+
+    /// The same token as an access: what a shell is mended into.
+    fn access(self) -> Token {
+        Token {
+            taken: None,
+            ..self
+        }
     }
 }
 
 /// The part 1, the whole: `.Whole(0)` (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// Constant: it builds the constructor `.Whole(0)`, with one lookup in the
+/// signature.
+///
+/// # Called by
+///
+/// `crate::valid::kept`, `lus_elab::memory::ends`,
+/// `lus_elab::memory::is_whole`, `lus_elab::moves::mend`,
+/// `lus_elab::facts::asked_of_pair`.
 pub fn whole(cx: &Cx) -> Result<Value, CoreError> {
     let whole = cx
         .signature()
@@ -364,6 +573,94 @@ fn held(cx: &Cx, names: &Names, content: &Value, rec: u32) -> Result<Held, CoreE
         },
         _ => Held::Stuck,
     })
+}
+
+/// Whether a value is the constructor `ctor` applied, in weak head normal
+/// form.
+fn is_ctor(cx: &Cx, value: &Value, ctor: CtorId, rec: u32) -> Result<bool, CoreError> {
+    Ok(matches!(force_at(cx, value.clone(), rec)?, Value::Ctor(id, _) if id == ctor))
+}
+
+/// Whether a cell of this type holds a `type` of several constructors, none
+/// of which refines an index: a variant, whose fields are those of the
+/// constructor it holds (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// One [`force_at`] of the type, and one lookup of each of its constructors.
+///
+/// # Called by
+///
+/// [`arm_of`], [`cut_pieces`], `lus_elab::memory::with_place`,
+/// `lus_elab::matching::in_place`.
+pub fn variant(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    let Value::TypeCon(id, _) = force_at(cx, ty.clone(), rec)? else {
+        return Ok(false);
+    };
+    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    if decl.ctors.len() < 2 {
+        return Ok(false);
+    }
+    for ctor in &decl.ctors {
+        let ctor = cx.signature().ctor(*ctor).ok_or(CoreError::BadId)?;
+        if !ctor.result_indices.is_empty() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Which record a cell of `ty` holding `content` is the cells of: `Some(None)`
+/// for a record, `Some(Some(ctor))` for a variant whose content is `.Init`
+/// of that constructor applied, and `None` for a variant whose content
+/// states no constructor and for any other type (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// [`variant`], then one [`force_at`] of the content and of its value.
+///
+/// # Called by
+///
+/// `At::pieces`, [`cut_pieces`], `lus_elab::moves::record_ctor`.
+fn arm_of(
+    cx: &Cx,
+    names: &Names,
+    ty: &Value,
+    content: &Value,
+    rec: u32,
+) -> Result<Option<Option<CtorId>>, CoreError> {
+    if !variant(cx, ty, rec)? {
+        return Ok(Some(None));
+    }
+    let Held::Full(value) = held(cx, names, content, rec)? else {
+        return Ok(None);
+    };
+    let Value::Ctor(ctor, _) = force_at(cx, value, rec)? else {
+        return Ok(None);
+    };
+    Ok(Some(Some(ctor)))
+}
+
+/// The constructor the content of a cell of `ty` states, where the cell
+/// holds a variant (`lang.md` 2.10): `Some(None)` for a cell of a record,
+/// `Some(Some(ctor))` for a variant whose content is `.Init` of `ctor`
+/// applied, and `None` where the content states no constructor.
+///
+/// # Cost
+///
+/// As [`arm_of`].
+///
+/// # Called by
+///
+/// `lus_elab::memory::with_place`, `lus_elab::moves::record_ctor`.
+pub fn stated_arm(
+    cx: &Cx,
+    ty: &Value,
+    content: &Value,
+    rec: u32,
+) -> Result<Option<Option<CtorId>>, CoreError> {
+    let names = Names::of(cx)?;
+    arm_of(cx, &names, ty, content, rec)
 }
 
 /// Whether two values at `depth` convert, with nothing unknown solved by the
@@ -422,6 +719,23 @@ struct Record {
 /// named `self`, and every other field is erased. No field of the source
 /// has that name, so a tuple type written by hand, `(k: 0 u64, v: Point)`,
 /// is a record whatever its marks.
+///
+/// # Cost
+///
+/// Constant: the name of the last binder against the name the signature keeps
+/// for a some-type, then [`leaves_out`].
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::is_some_type` checks this again: the binders of a tuple
+/// type are those of a some-type (`lang.md` 2.13).
+///
+/// # Called by
+///
+/// `crate::conv::Conversion::shapes`, `crate::check::tokens::record_of`,
+/// `lus_elab::memory::value_written`, `lus_elab::memory::params_asked`,
+/// `lus_elab::moves::packed_as_asked`, `lus_elab::moves::constructed`,
+/// `lus_elab::names::some_type_former`.
 pub fn is_some_type(cx: &Cx, binders: &[Binder]) -> bool {
     let Some(value) = cx.signature().builtins().some_value else {
         return false;
@@ -432,6 +746,14 @@ pub fn is_some_type(cx: &Cx, binders: &[Binder]) -> bool {
 /// True for binders that have the marks of a some-type: every field is
 /// written `0` but the last. The marks alone do not tell one: a tuple type
 /// written by hand may have them, and [`is_some_type`] reads the name.
+///
+/// # Cost
+///
+/// One scan of the binders, linear in their number; it reads marks only.
+///
+/// # Called by
+///
+/// [`is_some_type`].
 pub fn leaves_out(binders: &[Binder]) -> bool {
     match binders.split_last() {
         Some((last, left)) => {
@@ -445,6 +767,18 @@ pub fn leaves_out(binders: &[Binder]) -> bool {
 
 /// The one constructor of the record a cell of this type holds, read
 /// through a some-type, or `None` when it holds no record.
+///
+/// # Cost
+///
+/// One loop turn for each some-type the cell's type is read through, at most
+/// [`MAX_DEPTH`]. A turn forces the type with [`force_at`], copies the binders
+/// of its tuple type, pushes one variable for each binder left out, and
+/// evaluates the type of the last binder once with [`eval_at`]. It is linear in
+/// the number of binders over the some-types nested.
+///
+/// # Called by
+///
+/// `crate::check::tokens::At::sees_record`.
 pub fn record_ctor(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<CtorId>, CoreError> {
     let mut current = ty.clone();
     for _ in 0..MAX_DEPTH {
@@ -481,7 +815,16 @@ pub fn record_ctor(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<CtorId>, Core
 }
 
 /// The record a cell of this type holds, or `None` when it holds none.
-fn record_of(cx: &Cx, ty: &Value, under: Under<'_>, rec: u32) -> Result<Option<Record>, CoreError> {
+/// `arm` is the constructor of a type of several whose fields are meant: a
+/// cell of such a type holds the record of the constructor its content
+/// states (`lang.md` 2.10). `None` asks a record of one constructor.
+fn record_of(
+    cx: &Cx,
+    ty: &Value,
+    under: Under<'_>,
+    arm: Option<CtorId>,
+    rec: u32,
+) -> Result<Option<Record>, CoreError> {
     let telescope = |id| cx.store().telescope(id).map(<[Binder]>::to_vec);
     let mut entries: Vec<Entry> = Vec::new();
     let mut current = ty.clone();
@@ -518,11 +861,13 @@ fn record_of(cx: &Cx, ty: &Value, under: Under<'_>, rec: u32) -> Result<Option<R
             }
             Value::TypeCon(id, args) => {
                 let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-                let [only] = decl.ctors.as_slice() else {
-                    return Ok(None);
+                let chosen = match (arm, decl.ctors.as_slice()) {
+                    (None, [only]) => *only,
+                    (Some(arm), ctors) if ctors.len() > 1 && ctors.contains(&arm) => arm,
+                    _ => return Ok(None),
                 };
                 let params = cx.store().telescope_len(decl.params) as usize;
-                let ctor = *cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
+                let ctor = *cx.signature().ctor(chosen).ok_or(CoreError::BadId)?;
                 let Some(given) = args.get(..params) else {
                     return Ok(None);
                 };
@@ -658,14 +1003,15 @@ fn cell_of(
     depth: Lvl,
     cell: &Value,
     field: usize,
+    arm: Option<CtorId>,
     rec: u32,
 ) -> Result<CellType, CoreError> {
-    let fresh = record_of(cx, cell, Under::Fresh(depth), rec)?.ok_or(CoreError::Malformed)?;
+    let fresh = record_of(cx, cell, Under::Fresh(depth), arm, rec)?.ok_or(CoreError::Malformed)?;
     let left_out = fresh.left_out(cx, depth, field, rec)?;
     // The types again, with what the cell leaves out standing at the place
     // it has among the binders of the tuple type.
-    let named =
-        record_of(cx, cell, Under::Among(depth, &left_out), rec)?.ok_or(CoreError::Malformed)?;
+    let named = record_of(cx, cell, Under::Among(depth, &left_out), arm, rec)?
+        .ok_or(CoreError::Malformed)?;
     let own = named.params.saturating_add(field);
     if left_out.is_empty() {
         let ty = named.field(field)?.ty.clone();
@@ -711,9 +1057,18 @@ enum Piece {
         ty: Value,
         at: Value,
         holds: Option<Vec<Value>>,
+        /// How many entries the type of the cell leaves out.
+        left_out: usize,
     },
-    /// A token the content holds, by its type.
-    Token { field: usize, name: Name, ty: Value },
+    /// A token the content holds: its type, its value in that content, and
+    /// its value in the content that states the record, where it is full.
+    Token {
+        field: usize,
+        name: Name,
+        ty: Value,
+        value: Value,
+        stated: Option<Value>,
+    },
 }
 
 /// Where a judgment stands.
@@ -755,9 +1110,13 @@ impl At<'_> {
         class_of(self.cx, class::Locals::Lookup(depth, &lookup), ty)
     }
 
-    /// The address of a field of the record at `at`.
-    fn field_at(at: &Value, field: usize, name: Name) -> Value {
-        form_value(FormValue::Field(at.clone(), count(field), name))
+    /// The address of a field of the record at `at`, or of the constructor
+    /// `arm` in the cell there.
+    fn field_at(at: &Value, arm: Option<CtorId>, field: usize, name: Name) -> Value {
+        match arm {
+            Some(ctor) => form_value(FormValue::Arm(at.clone(), ctor, count(field))),
+            None => form_value(FormValue::Field(at.clone(), count(field), name)),
+        }
     }
 
     /// A value written out as a type names it (`lang.md` 2.10): an array
@@ -908,26 +1267,101 @@ impl At<'_> {
 
     /// What the cut of an access to a record gives for each field that is
     /// not erased, in order.
-    fn pieces(&mut self, whole: &Token) -> Result<Result<Vec<Piece>, Refused>, CoreError> {
+    ///
+    /// `stated` is the content that states the erased entries of the record:
+    /// the content of the access for a cut, the content of the shell for a
+    /// mend. Where it is `.Init`, the cell of a field whose type names erased
+    /// entries only is of its type at the values `stated` has there, as the
+    /// address of that field is (`lang.md` 2.10). Otherwise those entries
+    /// are left out and the cell is of a some-type.
+    fn pieces(
+        &mut self,
+        whole: &Token,
+        stated: &Value,
+    ) -> Result<Result<Vec<Piece>, Refused>, CoreError> {
         let depth = self.depth();
-        let fresh = record_of(self.cx, &whole.ty, Under::Fresh(depth), self.rec)?
+        // A cell of a type of several constructors is the record of the one
+        // `stated` holds (`lang.md` 2.10).
+        let Some(arm) = arm_of(self.cx, &self.names, &whole.ty, stated, self.rec)? else {
+            return Ok(Err(Refused::ContentNotKnown));
+        };
+        if let Some(ctor) = arm
+            && !self.cx.sees(ctor)
+        {
+            return Ok(Err(Refused::NotVisible));
+        }
+        let fresh = record_of(self.cx, &whole.ty, Under::Fresh(depth), arm, self.rec)?
             .ok_or(CoreError::Malformed)?;
         let full = match held(self.cx, &self.names, &whole.content, self.rec)? {
             Held::Stuck => return Ok(Err(Refused::ContentNotKnown)),
             Held::Empty => None,
-            Held::Full(value) => Some(
-                record_of(self.cx, &whole.ty, Under::Value(&value), self.rec)?
-                    .ok_or(CoreError::Malformed)?,
-            ),
+            Held::Full(value) => {
+                // The content of a variant is of the constructor that is
+                // cut: the shell keeps its tag (`lang.md` 2.10). Its fields
+                // are read off that constructor, not projected from the
+                // name it is written as.
+                let value = match arm {
+                    Some(ctor) => {
+                        if !is_ctor(self.cx, &value, ctor, self.rec)? {
+                            return Ok(Err(Refused::AnotherArm));
+                        }
+                        force_at(self.cx, value, self.rec)?
+                    }
+                    None => value,
+                };
+                Some(
+                    record_of(self.cx, &whole.ty, Under::Value(&value), arm, self.rec)?
+                        .ok_or(CoreError::Malformed)?,
+                )
+            }
+        };
+        let fixed = match held(self.cx, &self.names, stated, self.rec)? {
+            Held::Full(value) => {
+                let value = match arm {
+                    Some(_) => force_at(self.cx, value, self.rec)?,
+                    None => value,
+                };
+                Some(
+                    record_of(self.cx, &whole.ty, Under::Value(&value), arm, self.rec)?
+                        .ok_or(CoreError::Malformed)?,
+                )
+            }
+            Held::Empty | Held::Stuck => None,
         };
         let classes = fresh.classes(self.cx, self.locals)?;
+        // An entry is erased when the type leaves it out or its field is of
+        // class `0`: the shell keeps it, at the value the content states.
+        let erased = |at: usize| {
+            at < fresh.params || classes.get(at.saturating_sub(fresh.params)) == Some(&Class::Zero)
+        };
+        let erased: Vec<bool> = (0..fresh.entries.len()).map(erased).collect();
         let at_one = self.is_whole(&whole.part)?;
         let mut pieces = Vec::new();
         for (field, class) in classes.into_iter().enumerate() {
             let name = fresh.field(field)?.name;
             match (class, &full) {
                 (Class::One | Class::Many, _) => {
-                    let cell = cell_of(self.cx, depth, &whole.ty, field, self.rec)?;
+                    let cell = cell_of(self.cx, depth, &whole.ty, field, arm, self.rec)?;
+                    let names_erased_only = !cell.left_out.is_empty()
+                        && cell
+                            .left_out
+                            .iter()
+                            .all(|at| erased.get(*at) == Some(&true));
+                    if let (true, Some(fixed)) = (names_erased_only, &fixed) {
+                        let holds = match &full {
+                            Some(full) => Some(vec![full.field(field)?.value.clone()]),
+                            None => None,
+                        };
+                        pieces.push(Piece::Cell {
+                            field,
+                            name,
+                            ty: fixed.field(field)?.ty.clone(),
+                            at: Self::field_at(&whole.at, arm, field, name),
+                            holds,
+                            left_out: 0,
+                        });
+                        continue;
+                    }
                     let holds = match &full {
                         Some(full) => {
                             let own = full.params.saturating_add(field);
@@ -944,14 +1378,20 @@ impl At<'_> {
                         field,
                         name,
                         ty: cell.ty,
-                        at: Self::field_at(&whole.at, field, name),
+                        at: Self::field_at(&whole.at, arm, field, name),
                         holds,
+                        left_out: cell.left_out.len(),
                     });
                 }
                 // An empty cell holds no token, and an erased field is kept
                 // by the shell.
                 (Class::Tracked, Some(full)) => {
                     let ty = full.field(field)?.ty.clone();
+                    let value = full.field(field)?.value.clone();
+                    let stated = match &fixed {
+                        Some(fixed) => Some(fixed.field(field)?.value.clone()),
+                        None => None,
+                    };
                     let ty = match at_one {
                         true => ty,
                         false => match self.scaled(&ty, &whole.part)? {
@@ -961,7 +1401,13 @@ impl At<'_> {
                             }
                         },
                     };
-                    pieces.push(Piece::Token { field, name, ty });
+                    pieces.push(Piece::Token {
+                        field,
+                        name,
+                        ty,
+                        value,
+                        stated,
+                    });
                 }
                 _ => {}
             }
@@ -1006,6 +1452,17 @@ impl At<'_> {
             args.push(crate::part::computed(self.cx, scaled, self.rec)?);
             return applied(self.cx, former, args, self.rec).map(Some);
         }
+        // The token of an allocator has a part too, its last argument: the
+        // record's `split` and `join` are its moves (`lang.md` 4.7).
+        let lookup = |level: Lvl| self.locals.ty(level).cloned();
+        if let Some((head, mut args)) = allocator_token(self.cx, &lookup, ty, self.rec)? {
+            let Some(inner) = args.pop() else {
+                return Ok(None);
+            };
+            let scaled = applied(self.cx, part_of, vec![outer.clone(), inner], self.rec)?;
+            args.push(crate::part::computed(self.cx, scaled, self.rec)?);
+            return Ok(Some(head.with_args(args)));
+        }
         Ok(None)
     }
 
@@ -1025,6 +1482,7 @@ impl At<'_> {
                     at: at.clone(),
                     content: self.content(ty, held.as_ref()),
                     part: part.clone(),
+                    taken: None,
                 }
                 .ty(self.cx, self.names.access, self.rec)
             }
@@ -1170,16 +1628,183 @@ impl At<'_> {
     fn field(&mut self, at: TermId, field: u32) -> Result<Judged, CoreError> {
         let ty = self.type_of(at)?;
         let pointed = pointee(self.cx, &ty, self.rec)?.ok_or(CoreError::Malformed)?;
+        self.field_of(&pointed, None, field)
+    }
+
+    /// `Arm(at, ctor, i)`: the address of the cell of a field in the
+    /// program of the constructor `ctor`, in a cell of a type of several
+    /// constructors (`lang.md` 2.10). The address names the field whatever
+    /// the cell holds: only an access cut at that constructor is at it.
+    fn arm(&mut self, at: TermId, ctor: CtorId, field: u32) -> Result<Judged, CoreError> {
+        let ty = self.type_of(at)?;
+        let pointed = pointee(self.cx, &ty, self.rec)?.ok_or(CoreError::Malformed)?;
+        self.field_of(&pointed, Some(ctor), field)
+    }
+
+    /// The type of the address of a field in the program of the record a
+    /// cell of `pointed` holds, of the constructor `arm` where it is a type
+    /// of several.
+    fn field_of(
+        &mut self,
+        pointed: &Value,
+        arm: Option<CtorId>,
+        field: u32,
+    ) -> Result<Judged, CoreError> {
         let depth = self.depth();
-        let record = record_of(self.cx, &pointed, Under::Fresh(depth), self.rec)?
+        let record = record_of(self.cx, pointed, Under::Fresh(depth), arm, self.rec)?
             .ok_or(CoreError::Malformed)?;
         let classes = record.classes(self.cx, self.locals)?;
         let class = classes.get(field as usize).ok_or(CoreError::Malformed)?;
         if !class.in_program() {
             return Ok(Err(Refused::NoCell(field)));
         }
-        let cell = cell_of(self.cx, depth, &pointed, field as usize, self.rec)?;
+        let cell = cell_of(self.cx, depth, pointed, field as usize, arm, self.rec)?;
         ref_of(self.cx, cell.ty, self.rec).map(Ok)
+    }
+
+    /// `View(place, access)` (`lang.md` 2.10, 3.4): the address of a cell of
+    /// a some-type, at the parameters its content packs. The access, or the
+    /// shell of its cut, is at that address and states `.Init(value)`; or it
+    /// is an access at the full type, which `Empty` gave, and the address is
+    /// at that type. The type is a `Ref` of the
+    /// type of `value.self`, which names `value`'s erased fields where the
+    /// some-type left them out. With no such access the address stays one of
+    /// the some-type, as 2.3 has it.
+    fn view(&mut self, place: TermId, access: TermId) -> Result<Judged, CoreError> {
+        let ty = self.type_of(place)?;
+        let pointed = pointee(self.cx, &ty, self.rec)?.ok_or(CoreError::Malformed)?;
+        let pointed = force_at(self.cx, pointed, self.rec)?;
+        let Value::TupleTy(closure, None) = &pointed else {
+            return Err(CoreError::Malformed);
+        };
+        let binders = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let value_name = self.cx.signature().builtins().some_value;
+        let Some((last, left)) = binders.split_last() else {
+            return Err(CoreError::Malformed);
+        };
+        let some = Some(last.name) == value_name
+            && left.iter().all(|binder| binder.written == Written::Ghost);
+        if !some {
+            return Err(CoreError::Malformed);
+        }
+        // The access to the cell, or the shell its cut left, which keeps the
+        // erased fields at the content the cell had (`lang.md` 2.10).
+        let found = self.type_of(access)?;
+        let held_token = match token(self.cx, &found, self.names.access, self.rec) {
+            Ok(whole) => whole,
+            Err(_) => token(self.cx, &found, self.names.shell, self.rec)?,
+        };
+        let address = self.value(place)?;
+        if !self.same(&held_token.at, &address)? {
+            return Err(CoreError::Malformed);
+        }
+        // A token at the full type, which an empty cell was taken to, says
+        // which type the cell has: the address is at that one.
+        if !self.same(&held_token.ty, &pointed)? {
+            return ref_of(self.cx, held_token.ty, self.rec).map(Ok);
+        }
+        let Held::Full(value) = held(self.cx, &self.names, &held_token.content, self.rec)? else {
+            return Err(CoreError::Malformed);
+        };
+        let number = u32::try_from(left.len()).map_err(|_| CoreError::Malformed)?;
+        let (_, inner) =
+            crate::check::typing::field_type_at(self.cx, &value, &pointed, number, self.rec)?;
+        ref_of(self.cx, inner, self.rec).map(Ok)
+    }
+
+    /// `Empty(access, some, params)` (`lang.md` 2.10): an empty cell of the
+    /// some-type `some` is an empty cell of its full type at `params`, the
+    /// values of the parameters it leaves out, and back; a full cell is one
+    /// at the values its content packs. The access is at one of the two
+    /// types; the access at the other is at the same address and part. An
+    /// empty cell says `.Uninit` of that type. A full cell of the some-type,
+    /// whose content packs `params` and then a value, says `.Init` of that
+    /// value at the full type; a full cell of the full type says `.Init` of
+    /// `params` and its value at the some-type. Each value is checked against
+    /// the type of its parameter.
+    fn empty(&mut self, access: TermId, parts: &[TermId]) -> Result<Judged, CoreError> {
+        let [some, params @ ..] = parts else {
+            return Err(CoreError::Malformed);
+        };
+        let found = self.type_of(access)?;
+        let given = token(self.cx, &found, self.names.access, self.rec)?;
+        let held = held(self.cx, &self.names, &given.content, self.rec)?;
+        if matches!(held, Held::Stuck) {
+            return Err(CoreError::Malformed);
+        }
+        let some_ty = self.value(*some)?;
+        let Value::TupleTy(closure, None) = force_at(self.cx, some_ty.clone(), self.rec)? else {
+            return Err(CoreError::Malformed);
+        };
+        let binders = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let Some((last, left)) = binders.split_last() else {
+            return Err(CoreError::Malformed);
+        };
+        if !is_some_type(self.cx, &binders) || left.len() != params.len() {
+            return Err(CoreError::Malformed);
+        }
+        let mut env = closure.env.clone();
+        let mut values = Vec::with_capacity(params.len());
+        for (binder, param) in left.iter().zip(params) {
+            let ty = eval_at(self.cx, &env, binder.ty, self.rec)?;
+            if !typed_against(self.cx, self.levels, self.locals, *param, &ty, self.rec)? {
+                return Err(CoreError::Malformed);
+            }
+            let value = self.value(*param)?;
+            env = env.push(value.clone());
+            values.push(value);
+        }
+        let full = eval_at(self.cx, &env, last.ty, self.rec)?;
+        let to_full = if self.same(&given.ty, &some_ty)? {
+            true
+        } else if self.same(&given.ty, &full)? {
+            false
+        } else {
+            return Err(CoreError::Malformed);
+        };
+        let other = match to_full {
+            true => full,
+            false => some_ty,
+        };
+        let content = match held {
+            Held::Full(packed) if to_full => {
+                // A full cell is taken only at the parameters its content
+                // packs, and its value is of the full type there.
+                for (number, (binder, value)) in left.iter().zip(&values).enumerate() {
+                    let field = u32::try_from(number).map_err(|_| CoreError::TooDeep)?;
+                    let packs = project_at(self.cx, packed.clone(), field, binder.name, self.rec)?;
+                    if !self.same(&packs, value)? {
+                        return Err(CoreError::Malformed);
+                    }
+                }
+                let field = u32::try_from(left.len()).map_err(|_| CoreError::TooDeep)?;
+                let value = project_at(self.cx, packed, field, last.name, self.rec)?;
+                self.content(&other, Some(&value))
+            }
+            Held::Full(value) => {
+                values.push(value);
+                let packed = Value::Tuple(Lazy::ready(other.clone()), Rc::from(values));
+                self.content(&other, Some(&packed))
+            }
+            Held::Empty | Held::Stuck => self.content(&other, None),
+        };
+        Token {
+            ty: other,
+            content,
+            ..given
+        }
+        .ty(self.cx, self.names.access, self.rec)
+        .map(Ok)
     }
 
     /// Whether the definition being checked sees the constructor of the
@@ -1207,17 +1832,104 @@ impl At<'_> {
         if !self.sees_record(&whole.ty)? {
             return Ok(Err(Refused::NotVisible));
         }
-        let pieces = match self.pieces(&whole)? {
+        let pieces = match self.pieces(&whole, &whole.content)? {
             Ok(pieces) => pieces,
             Err(refused) => return Ok(Err(refused)),
         };
-        let shell = whole.ty(self.cx, self.names.shell, self.rec)?;
-        let mut fields = vec![(NO_NAME, shell)];
+        let mut fields = Vec::with_capacity(pieces.len());
         for piece in &pieces {
             let (Piece::Cell { name, .. } | Piece::Token { name, .. }) = piece;
-            fields.push((*name, self.piece_type(piece, &whole.part)?));
+            let token = matches!(piece, Piece::Token { .. });
+            fields.push((*name, self.piece_type(piece, &whole.part)?, token));
         }
-        self.tokens(fields).map(Ok)
+        self.cut_tuple(fields, &whole).map(Ok)
+    }
+
+    /// The tuple a cut gives (`lang.md` 2.10): what it gives for each field,
+    /// in order, then the shell, whose `taken` names the tokens among them
+    /// by the binders that hold them, each with its type. No piece names
+    /// another. The types are values the closure holds after the pieces'
+    /// own: the type of each piece, then the four arguments the shell has
+    /// of the access, then `Unit`.
+    fn cut_tuple(
+        &mut self,
+        fields: Vec<(Name, Value, bool)>,
+        whole: &Token,
+    ) -> Result<Value, CoreError> {
+        let (gave, unit) = self.names.gave.ok_or(CoreError::BadId)?;
+        let k = fields.len();
+        let mut held: Vec<Value> = fields.iter().map(|(_, ty, _)| ty.clone()).collect();
+        held.extend([
+            whole.ty.clone(),
+            whole.at.clone(),
+            whole.content.clone(),
+            whole.part.clone(),
+            Value::TypeCon(unit, Rc::from(Vec::new())),
+        ]);
+        let n = held.len();
+        let add = |cx: &mut Cx, term| cx.store_mut().add(term, Origin::CHECKER);
+        // Under the binders before it, the type of piece `i` is the value
+        // `i` places past the first, which is always this index.
+        let own = add(self.cx, Term::Var(Ix(count(n).saturating_sub(1))));
+        let mut binders: Vec<Binder> = Vec::with_capacity(k + 1);
+        for (name, field, _) in &fields {
+            let written = match self.class(field)? {
+                Class4::Tracked => Written::None,
+                _ => Written::Tracked,
+            };
+            binders.push(Binder::new(*name, own, written, false));
+        }
+        // Under the `k` pieces, a value `p` of the closure and the piece `j`.
+        let value_at = |p: usize| Ix(count(n + k).saturating_sub(1).saturating_sub(count(p)));
+        let piece_at = |j: usize| Ix(count(k).saturating_sub(1).saturating_sub(count(j)));
+        let mut named = Vec::new();
+        for (j, (_, ty, token)) in fields.iter().enumerate() {
+            // A token whose type is all there is of it needs no name.
+            if *token && !self.whole_by_type(ty)? {
+                named.push(j);
+            }
+        }
+        // `Gave(T, token, rest)` from the last token to the first, on `Unit`.
+        let mut taken = add(self.cx, Term::Var(value_at(k + 4)));
+        for j in named.into_iter().rev() {
+            let ty = add(self.cx, Term::Var(value_at(j)));
+            let made = add(self.cx, Term::Var(piece_at(j)));
+            let head = add(self.cx, Term::Global(gave));
+            let args = self.cx.store_mut().add_terms(&[ty, made, taken]);
+            taken = add(self.cx, Term::App(head, args));
+        }
+        let mut args = Vec::with_capacity(5);
+        for p in k..k + 4 {
+            args.push(add(self.cx, Term::Var(value_at(p))));
+        }
+        args.push(taken);
+        let head = add(self.cx, Term::Global(self.names.shell));
+        let args = self.cx.store_mut().add_terms(&args);
+        let shell = add(self.cx, Term::App(head, args));
+        binders.push(Binder::new(NO_NAME, shell, Written::None, false));
+        let telescope = self.cx.store_mut().add_telescope(&binders);
+        let body = add(self.cx, Term::TupleTy(telescope, None));
+        Ok(Value::TupleTy(
+            Closure {
+                env: Env::empty().extend(held),
+                telescope,
+                body,
+            },
+            None,
+        ))
+    }
+
+    /// The tokens a shell names, in order; see [`shell_taken`].
+    fn taken(&self, taken: Option<&Value>) -> Result<Option<Vec<Value>>, CoreError> {
+        match taken {
+            Some(taken) => shell_taken(self.cx, taken, self.rec),
+            None => Ok(Some(Vec::new())),
+        }
+    }
+
+    /// See [`whole_by_type`].
+    fn whole_by_type(&self, ty: &Value) -> Result<bool, CoreError> {
+        whole_by_type(self.cx, self.depth(), ty, self.rec)
     }
 
     /// `Mend(content, shell, fields)`: the access to the record, holding
@@ -1254,24 +1966,54 @@ impl At<'_> {
         }
         let whole = Token {
             content: self.value(content)?,
-            ..shell.clone()
+            ..shell.clone().access()
         };
         // The erased fields of a record are chosen again by its whole
         // access only: below part 1 the shell gives its content back.
         if !self.same(&whole.content, &shell.content)? && !self.is_whole(&shell.part)? {
             return Ok(Err(Refused::NotWhole));
         }
-        let pieces = match self.pieces(&whole)? {
+        let pieces = match self.pieces(&whole, &shell.content)? {
             Ok(pieces) => pieces,
             Err(refused) => return Ok(Err(refused)),
         };
         if pieces.len() != fields.len() {
             return Err(CoreError::Malformed);
         }
+        let named = self.taken(shell.taken.as_ref())?.unwrap_or_default();
+        let mut tokens = named.iter();
         for (piece, given) in pieces.iter().zip(fields) {
             let found = self.type_of(*given)?;
             if let Some(refused) = self.fits(piece, &found, &whole.part)? {
                 return Ok(Err(refused));
+            }
+            // A token holds what the content of the shell has there only
+            // where it is the one the shell names; any other holds what it
+            // is, and the content gives the field that token (`lang.md`
+            // 2.10).
+            if let Piece::Token {
+                field,
+                ty,
+                value,
+                stated,
+                ..
+            } = piece
+            {
+                let given = self.value(*given)?;
+                let is_named = match self.whole_by_type(ty)? {
+                    true => true,
+                    false => match tokens.next() {
+                        Some(token) => self.same(&given, token)?,
+                        None => false,
+                    },
+                };
+                let as_stated = match (is_named, stated) {
+                    (true, Some(stated)) => self.same(value, stated)?,
+                    _ => false,
+                };
+                if !as_stated && !self.same(value, &given)? {
+                    return Ok(Err(Refused::AnotherToken(count(*field))));
+                }
             }
         }
         whole.ty(self.cx, self.names.access, self.rec).map(Ok)
@@ -1311,8 +2053,8 @@ impl At<'_> {
             .type_con(Known::DeviceDevice)
             .ok_or(CoreError::BadId)?;
         let depth = self.depth();
-        let fresh =
-            record_of(self.cx, ty, Under::Fresh(depth), self.rec)?.ok_or(CoreError::Malformed)?;
+        let fresh = record_of(self.cx, ty, Under::Fresh(depth), None, self.rec)?
+            .ok_or(CoreError::Malformed)?;
         let classes = fresh.classes(self.cx, self.locals)?;
         let mut pieces = Vec::new();
         for (field, class) in classes.into_iter().enumerate() {
@@ -1320,8 +2062,8 @@ impl At<'_> {
                 continue;
             }
             let name = fresh.field(field)?.name;
-            let cell = cell_of(self.cx, depth, ty, field, self.rec)?;
-            let args = vec![cell.ty, Self::field_at(at, field, name), part.clone()];
+            let cell = cell_of(self.cx, depth, ty, field, None, self.rec)?;
+            let args = vec![cell.ty, Self::field_at(at, None, field, name), part.clone()];
             pieces.push((field, name, applied(self.cx, device, args, self.rec)?));
         }
         if pieces.is_empty() {
@@ -1540,6 +2282,36 @@ impl At<'_> {
 
 /// The type of a built-in form of memory under the binders of `locals`, or
 /// why it is refused there.
+///
+/// # Cost
+///
+/// One rule for the form, over the terms it holds, each typed with
+/// [`type_of_at`] and compared with [`convert_at`] where the rule asks. What a
+/// rule reads of a record is the whole of it: `record_of` evaluates the type of
+/// every field, and `crate::check::tokens::Record::classes` walks the class of
+/// each. The rules of a cut, a mend and an address of a field also compute the
+/// type of the cell of each field in the program with `cell_of`, which reads
+/// the record twice and quotes the types of the fields it names; so cutting or
+/// mending a record of `n` fields reads the record at least `n` times,
+/// quadratic in `n`. A mend adds one [`typed_against`] of the content and one
+/// conversion for each field. `Cell`, `Frame` and the literal forms type one or
+/// two terms and take a class. Writes the nodes of the types it builds into the
+/// store.
+///
+/// # Invariants
+///
+/// `locals` is left as it was found. A refusal is data, `Err(Refused)` inside
+/// `Ok`; a form built wrong is a `CoreError`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::type_of_form` checks this again: the type of a built-in
+/// form of memory, read off its parts (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`crate::check::typing::type_of_at`], `crate::check::usage::Walk::judge`,
+/// `lus_elab::memory::form_judged`.
 pub fn form_type(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1563,10 +2335,16 @@ pub fn form_type(
         Form::Frame(place) => at.frame(place),
         Form::End(frame, access) => at.end(frame, access),
         Form::Field(place, field, _) => at.field(place, field),
+        Form::Arm(place, ctor, field) => at.arm(place, ctor, field),
+        Form::View(place, access) => at.view(place, access),
         Form::Cut(access) => at.cut(access),
         Form::Mend(content, parts) => {
             let parts = at.cx.store().terms(parts).to_vec();
             at.mend(content, &parts)
+        }
+        Form::Empty(access, parts) => {
+            let parts = at.cx.store().terms(parts).to_vec();
+            at.empty(access, &parts)
         }
         Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
         Form::ConstantRef(global) | Form::ConstantFrozen(global) => at.constant(form, global),
@@ -1577,6 +2355,103 @@ pub fn form_type(
         Form::Sized(..) => return Err(CoreError::Malformed),
     }?;
     Ok(judged)
+}
+
+/// Whether the cell a `match` on an address reads its tag from fits its
+/// scrutinee (`lang.md` 2.6): the address is a `Ref` of the type of the
+/// scrutinee, and the access, of any part, is at that address and states
+/// `.Init` of the scrutinee. The token may also be the shell of a cut of
+/// that access, where [`shell_keeps_tag`] says the shell holds what the
+/// `match` reads (`lang.md` 2.10). The token is only mentioned.
+///
+/// # Cost
+///
+/// The types of the address and of the token, and three conversions. A
+/// shell adds one [`shell_keeps_tag`].
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::check_place` checks this again (`lang.md` 2.6).
+///
+/// # Called by
+///
+/// [`crate::check::typing::type_of_at`].
+pub fn place_fits(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    place: crate::term::InPlace,
+    (scrutinee, scrutinee_ty): (TermId, &Value),
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let names = Names::of(cx)?;
+    let mut at = At {
+        cx,
+        levels,
+        locals,
+        names,
+        rec: rec.saturating_add(1),
+    };
+    let address_ty = at.type_of(place.at)?;
+    let Some(pointed) = pointee(at.cx, &address_ty, at.rec)? else {
+        return Ok(false);
+    };
+    if !at.same(&pointed, scrutinee_ty)? {
+        return Ok(false);
+    }
+    let found = at.type_of(place.access)?;
+    let held = match token(at.cx, &found, names.access, at.rec) {
+        Ok(held) => held,
+        Err(_) => match token(at.cx, &found, names.shell, at.rec) {
+            Ok(held) => {
+                let depth = at.locals.depth();
+                let locals = &*at.locals;
+                let lookup = |level: Lvl| locals.ty(level).cloned();
+                let seen = class::Locals::Lookup(depth, &lookup);
+                if !shell_keeps_tag(at.cx, seen, &pointed)? {
+                    return Ok(false);
+                }
+                held
+            }
+            _ => return Ok(false),
+        },
+    };
+    let address = at.value(place.at)?;
+    let value = at.value(scrutinee)?;
+    let content = at.content(&pointed, Some(&value));
+    Ok(at.same(&held.ty, &pointed)?
+        && at.same(&held.at, &address)?
+        && at.same(&held.content, &content)?)
+}
+
+/// Whether the shell of a cut of a cell of `ty` holds what a `match` on the
+/// address reads (`lang.md` 2.10): the layout of `ty` is known under
+/// `seen`, and is the tag shape, whose tag is bytes of its own at offset 0
+/// that no field covers, or has no tag, so that the `match` reads nothing.
+/// A type of the niche shape keeps its tag in a field the cut gave out, and
+/// the shell holds no byte of it. A layout that is not known may be that
+/// one.
+///
+/// # Cost
+///
+/// One [`crate::layout::laid`] of `ty`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::shell_keeps_tag` checks this again (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`place_fits`], `lus_elab::memory::place_of_match`.
+pub fn shell_keeps_tag(cx: &Cx, seen: class::Locals<'_>, ty: &Value) -> Result<bool, CoreError> {
+    Ok(matches!(
+        crate::layout::laid(cx, seen, ty)?,
+        Some(
+            crate::layout::Laid::Tagged(..)
+                | crate::layout::Laid::Record(..)
+                | crate::layout::Laid::Untagged(..)
+        )
+    ))
 }
 
 /// One piece of the cut of an access to a record by field.
@@ -1599,11 +2474,25 @@ pub struct CutPiece {
 /// What the cut of a token of type `access`, an `Access` to a record, gives
 /// for each field that is not erased, in order, under the binders of
 /// `locals`. It is what a mend to that content takes after the shell.
+/// `stated` is the content of that shell, which states the erased entries;
+/// `None` reads them off the content of the access.
+///
+/// # Cost
+///
+/// One cut of the access: the record read under fresh variables, once more
+/// under the content when it is `.Init`, a class walk for each field, and
+/// `cell_of` for each field in the program, quadratic in the number of fields
+/// as [`form_type`] says.
+///
+/// # Called by
+///
+/// `lus_elab::moves::pieces_of`.
 pub fn cut_pieces(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,
     access: &Value,
+    stated: Option<&Value>,
     rec: u32,
 ) -> Result<Result<Vec<CutPiece>, Refused>, CoreError> {
     if rec >= MAX_DEPTH {
@@ -1618,28 +2507,32 @@ pub fn cut_pieces(
         rec: rec.saturating_add(1),
     };
     let whole = token(at.cx, access, names.access, at.rec)?;
-    if record_of(at.cx, &whole.ty, Under::Fresh(at.depth()), at.rec)?.is_none() {
+    let stated = stated.cloned().unwrap_or_else(|| whole.content.clone());
+    // A type of several constructors is a record where `stated` holds one.
+    let Some(arm) = arm_of(at.cx, &names, &whole.ty, &stated, at.rec)? else {
+        return match variant(at.cx, &whole.ty, at.rec)? {
+            true => Ok(Err(Refused::ContentNotKnown)),
+            false => Err(CoreError::Malformed),
+        };
+    };
+    if record_of(at.cx, &whole.ty, Under::Fresh(at.depth()), arm, at.rec)?.is_none() {
         return Err(CoreError::Malformed);
     }
-    let pieces = match at.pieces(&whole)? {
+    let pieces = match at.pieces(&whole, &stated)? {
         Ok(pieces) => pieces,
         Err(refused) => return Ok(Err(refused)),
     };
     let mut out = Vec::with_capacity(pieces.len());
     for piece in &pieces {
         let ty = at.piece_type(piece, &whole.part)?;
-        let (field, name, cell) = match piece {
-            Piece::Cell { field, name, .. } => (*field, *name, true),
-            Piece::Token { field, name, .. } => (*field, *name, false),
-        };
-        let left_out = match cell {
-            true => {
-                let depth = at.depth();
-                cell_of(at.cx, depth, &whole.ty, field, at.rec)?
-                    .left_out
-                    .len()
-            }
-            false => 0,
+        let (field, name, cell, left_out) = match piece {
+            Piece::Cell {
+                field,
+                name,
+                left_out,
+                ..
+            } => (*field, *name, true, *left_out),
+            Piece::Token { field, name, .. } => (*field, *name, false, 0),
         };
         out.push(CutPiece {
             field: count(field),
@@ -1656,6 +2549,16 @@ pub fn cut_pieces(
 /// gives for each field in the program, in order, under the binders of
 /// `locals`: the number of the field, its name and the `Device` of its
 /// cell. It is what the mend of the record takes.
+///
+/// # Cost
+///
+/// The record read once under fresh variables, a class walk for each field, and
+/// `cell_of` for each field in the program: quadratic in the number of fields,
+/// as [`form_type`] says.
+///
+/// # Called by
+///
+/// `lus_elab::moves::pieces_of`.
 pub fn device_pieces(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1686,20 +2589,31 @@ pub fn device_pieces(
 /// holds, under `depth` variables: the type of the field, or the tuple type
 /// of what it names and of the field. `None` when the cell holds no record,
 /// or one with no such field.
+///
+/// # Cost
+///
+/// The record read once under fresh variables, and then `cell_of` for the one
+/// field: the record read twice more, and the types of the entries the field
+/// names quoted once each.
+///
+/// # Called by
+///
+/// `lus_elab::memory::with_place`.
 pub fn cell_type(
     cx: &mut Cx,
     depth: Lvl,
     cell: &Value,
     field: u32,
+    arm: Option<CtorId>,
     rec: u32,
 ) -> Result<Option<Value>, CoreError> {
-    let Some(record) = record_of(cx, cell, Under::Fresh(depth), rec)? else {
+    let Some(record) = record_of(cx, cell, Under::Fresh(depth), arm, rec)? else {
         return Ok(None);
     };
     if record.fields() <= field as usize {
         return Ok(None);
     }
-    cell_of(cx, depth, cell, field as usize, rec).map(|cell| Some(cell.ty))
+    cell_of(cx, depth, cell, field as usize, arm, rec).map(|cell| Some(cell.ty))
 }
 
 /// Whether the cell of a field of the record a cell of type `cell` holds
@@ -1707,14 +2621,25 @@ pub fn cell_type(
 /// them, so the type of its cell is the some-type [`cell_type`] gives, and
 /// the field is the value of it. `false` when the cell holds no record, or
 /// one with no such field.
+///
+/// # Cost
+///
+/// The record read once under fresh variables, and then the entries the type of
+/// the field names, each quoted once with [`quote_at`] and walked once for the
+/// names it holds.
+///
+/// # Called by
+///
+/// `lus_elab::memory::with_place`.
 pub fn names_others(
     cx: &mut Cx,
     depth: Lvl,
     cell: &Value,
     field: u32,
+    arm: Option<CtorId>,
     rec: u32,
 ) -> Result<bool, CoreError> {
-    let Some(record) = record_of(cx, cell, Under::Fresh(depth), rec)? else {
+    let Some(record) = record_of(cx, cell, Under::Fresh(depth), arm, rec)? else {
         return Ok(false);
     };
     if record.fields() <= field as usize {
@@ -1723,8 +2648,119 @@ pub fn names_others(
     Ok(!record.left_out(cx, depth, field as usize, rec)?.is_empty())
 }
 
+/// Whether the type of a field of the record a cell of type `cell` holds
+/// names erased entries only, parameters left out of the type of the record
+/// or fields of class `0`, and names at least one (`lang.md` 2.10). Such a
+/// field is at the values an access or a shell that states the content has
+/// there: the cut of the access gives its cell at that type.
+/// `false` when the cell holds no record, or one with no such field.
+///
+/// # Cost
+///
+/// The record read once under fresh variables, the class of each field once,
+/// and then the entries the type of the field names, as [`names_others`].
+///
+/// # Called by
+///
+/// `lus_elab::memory::stated_field`.
+pub fn names_erased_only(
+    cx: &mut Cx,
+    locals: &Locals,
+    cell: &Value,
+    field: u32,
+    arm: Option<CtorId>,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let depth = locals.depth();
+    let Some(record) = record_of(cx, cell, Under::Fresh(depth), arm, rec)? else {
+        return Ok(false);
+    };
+    if record.fields() <= field as usize {
+        return Ok(false);
+    }
+    let classes = record.classes(cx, locals)?;
+    let left_out = record.left_out(cx, depth, field as usize, rec)?;
+    let erased = |at: usize| {
+        at < record.params || classes.get(at.saturating_sub(record.params)) == Some(&Class::Zero)
+    };
+    Ok(!left_out.is_empty() && left_out.into_iter().all(erased))
+}
+
 /// Whether a path names the frame mark of a cell: the field a `Cell` gives
 /// it at.
 pub fn is_frame(fields: &[u32]) -> bool {
     fields.first() == Some(&CELL_FRAME)
+}
+
+/// The place of the field `Owned` in the one constructor of `Allocator` of
+/// `memory.lus`: its fields are `Instance`, `State`, then `Owned` (`lang.md` 4.7).
+const OWNED: u32 = 2;
+
+/// A token of an allocator, `A.Owned(inst, T, at, part)` with `A` a variable
+/// whose type is `Allocator` of `memory.lus`: the variable with the
+/// projection, and the four arguments. Its part is its last argument, and the record's
+/// `split` and `join` split and join it, so a cut below part 1 gives it at
+/// its part scaled, as it gives an `Alloc` (`lang.md` 2.10, 3.7, 4.7).
+///
+/// # Cost
+///
+/// One `force_at` of `ty`, and where it is a variable projected and
+/// applied, one `force_at` of the type of that variable.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::allocator_token` checks this again: the token of an
+/// allocator has a part (`lang.md` 4.7).
+///
+/// # Called by
+///
+/// `crate::check::tokens::At::scaled`, `crate::check::nosize::Parts::leaf`.
+pub(crate) fn allocator_token(
+    cx: &Cx,
+    type_of: &dyn Fn(Lvl) -> Option<Value>,
+    ty: &Value,
+    rec: u32,
+) -> Result<Option<(OwnedHead, Vec<Value>)>, CoreError> {
+    let Some(allocator) = cx.signature().builtins().type_con(Known::MemoryAllocator) else {
+        return Ok(None);
+    };
+    let Value::Rigid(Head::Var(level), spine) = force_at(cx, ty.clone(), rec)? else {
+        return Ok(None);
+    };
+    let [Elim::Proj(field, name), Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    if *field != OWNED || args.len() != 4 {
+        return Ok(None);
+    }
+    let Some(record) = type_of(level) else {
+        return Ok(None);
+    };
+    match force_at(cx, record, rec)? {
+        Value::TypeCon(id, _) if id == allocator => Ok(Some((
+            OwnedHead {
+                level,
+                field: *field,
+                name: *name,
+            },
+            args.to_vec(),
+        ))),
+        _ => Ok(None),
+    }
+}
+
+/// The head of a token of an allocator: the variable of the record and the
+/// projection to its `Owned`.
+pub(crate) struct OwnedHead {
+    level: Lvl,
+    field: u32,
+    name: Name,
+}
+
+impl OwnedHead {
+    /// The token at these arguments.
+    fn with_args(&self, args: Vec<Value>) -> Value {
+        let spine = vec![Elim::Proj(self.field, self.name), Elim::App(Rc::from(args))];
+        Value::Rigid(Head::Var(self.level), spine.into())
+    }
 }

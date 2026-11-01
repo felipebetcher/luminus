@@ -6,6 +6,10 @@ size = function (T: Type) { size_of(layout(T)); }
 align erased : function (T: Type) -> Nat
 roles align(T positional)
 align = function (T: Type) { align_of(layout(T)); }
+extern size_word : function (T: Type) -> (n: usize, same: Eq(Nat, nat(W64, n), size(T)))
+roles size_word(T implicit)
+extern align_word : function (T: Type) -> (n: usize, same: Eq(Nat, nat(W64, n), align(T)))
+roles align_word(T implicit)
 extern retype : function (T: Type, U: Type, at: Ref(T), fits: Le(size(U), size(T))) -> Ref(U)
 roles retype(T implicit, U implicit, at named, fits implicit)
 extern retype_same erased : function (T: Type, at: Ref(T), fits: Le(size(T), size(T))) -> Eq(Ref(T), retype(T, T, at, fits), at)
@@ -98,8 +102,10 @@ extern Access erased : function (T: Type, at: Ref(T), content: Content(T), part:
 roles Access(T implicit, at positional, content positional, part defaulted)
 extern Frozen erased : function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type
 roles Frozen(T implicit, at positional, content positional)
-extern Shell erased : function (T: Type, at: Ref(T), content: Content(T), part: Part = 1) -> tracked Type
-roles Shell(T implicit, at positional, content positional, part defaulted)
+extern Gave : function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type
+roles Gave(T implicit, token positional, rest positional)
+extern Shell erased : function (T: Type, at: Ref(T), content: Content(T), part: Part = 1, taken: Type = Unit) -> tracked Type
+roles Shell(T implicit, at positional, content positional, part defaulted, taken defaulted)
 extern read : function (T: * Type, at: Ref(T), content: Content(T), part: Part, full: Full(T, content), access: Access(T, at, content, part)) -> (got: T, same: Eq(Content(T), Init(T, got), content), access'1: Access(T, at, content, part))
 roles read(T implicit, at named, content implicit, part implicit, full implicit, access found)
 extern move_out : function (T: 1 Type, at: Ref(T), content: Content(T), full: Full(T, content), access: Access(T, at, content, 1)) -> (got: T, same: Eq(Content(T), Init(T, got), content), access'1: Access(T, at, Uninit(T), 1))
@@ -135,6 +141,8 @@ extern address : function (T: Type, at: Ref(T)) -> u64
 roles address(T implicit, at named)
 extern address_retype erased : function (T: Type, U: Type, at: Ref(T), fits: Le(size(U), size(T))) -> Eq(u64, address(U, retype(T, U, at, fits)), address(T, at))
 roles address_retype(T implicit, U positional, at positional, fits positional)
+extern address_offset erased : function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat, k: Nat, within: Le(add(i, k), n)) -> Eq(Nat, nat(W64, address(Array(T, k), at_offset(T, n, at, i, k))), add(nat(W64, address(Array(T, n), at)), mul(i, size(T))))
+roles address_offset(T implicit, n implicit, at positional, i positional, k positional, within positional)
 extern eq_ref : function (T: Type, a: Ref(T), b: Ref(T)) -> Dec(Eq(u64, address(T, a), address(T, b)))
 roles eq_ref(T implicit, a named, b named)
 extern with_address : function (T: Type, at: Ref(T), a: u64, not_null: Not(Eq(Nat, nat(W64, a), 0)), fits: Lt(add(nat(W64, a), size(T)), pow2(64))) -> (to: Ref(T), same: Eq(u64, address(T, to), a))
@@ -156,8 +164,10 @@ Region erased : Type
 Region = Region
 heap erased : Region
 heap = Malloc
-Heap erased : Type
-Heap = Heap
+extern heap_instance erased : Name
+Heap erased : function (inst: Name = heap_instance) -> Type
+roles Heap(inst defaulted)
+Heap = function (inst: Name = heap_instance) { Heap(inst); }
 libc erased : Region
 libc = Libc
 extern Alloc erased : function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type
@@ -168,31 +178,48 @@ extern split_alloc : tracked function (T: Type, at: Ref(T), by: Region, p: Part,
 roles split_alloc(T implicit, at named, by implicit, p implicit, q implicit, alloc found)
 extern join_alloc : tracked function (T: Type, at: Ref(T), by: Region, p: Part, q: Part, left: Alloc(T, at, by, p), right: Alloc(T, at, by, q)) -> (alloc: Alloc(T, at, by, part_sum(p, q)))
 roles join_alloc(T implicit, at named, by implicit, p implicit, q implicit, left found, right found)
-extern alloc : function (T: 1 Type, state: Heap) -> (state'1: Heap, made: Option((at: Ref(T), access: Access(T, at, Uninit(T), 1), alloc: Alloc(T, at, heap, 1))))
-roles alloc(T implicit, state found)
-extern alloc_array : function (T: 1 Type, state: Heap, count: usize) -> (state'1: Heap, made: Option((at: Ref(Array(T, nat(W64, count))), access: Access(Array(T, nat(W64, count)), at, Init(Array(T, nat(W64, count)), [Uninit(T); nat(W64, count)]), 1), alloc: Alloc(Array(T, nat(W64, count)), at, heap, 1))))
-roles alloc_array(T implicit, state found, count named)
-extern resize_array : function (T: 1 Type, n: Nat, state: Heap, at: Ref(Array(T, n)), cells: 0 Array(T, n), count: usize, spare: Eq(List(Content(T)), drop(Content(T), nat(W64, count), cells), [Uninit(T); sub(n, nat(W64, count))]), access: Access(Array(T, n), at, Init(Array(T, n), cells), 1), alloc: Alloc(Array(T, n), at, heap, 1)) -> (state'1: Heap, made: Result((to: Ref(Array(T, nat(W64, count))), access'1: Access(Array(T, nat(W64, count)), to, Init(Array(T, nat(W64, count)), append(Content(T), take(Content(T), nat(W64, count), cells), [Uninit(T); sub(nat(W64, count), n)])), 1), alloc'1: Alloc(Array(T, nat(W64, count)), to, heap, 1)), (access'1: Access(Array(T, n), at, Init(Array(T, n), cells), 1), alloc'1: Alloc(Array(T, n), at, heap, 1))))
-roles resize_array(T implicit, n implicit, state found, at named, cells implicit, count named, spare implicit, access found, alloc found)
-extern free : function (T: 1 Type, state: Heap, at: Ref(T), access: Access(T, at, Uninit(T), 1), alloc: Alloc(T, at, heap, 1)) -> (state'1: Heap)
-roles free(T implicit, state found, at named, access found, alloc found)
-extern free_array : function (T: 1 Type, n: Nat, state: Heap, at: Ref(Array(T, n)), access: Access(Array(T, n), at, Init(Array(T, n), [Uninit(T); n]), 1), alloc: Alloc(Array(T, n), at, heap, 1)) -> (state'1: Heap)
-roles free_array(T implicit, n implicit, state found, at named, access found, alloc found)
+extern alloc : function (T: 1 Type, inst: Name, state: Heap(inst), fits: Unit) -> (state'1: Heap(inst), made: Option((at: Ref(T), access: Access(T, at, Uninit(T), 1), alloc: Alloc(T, at, heap, 1))))
+roles alloc(T implicit, inst implicit, state found, fits implicit)
+extern alloc_array : function (T: 1 Type, inst: Name, state: Heap(inst), count: usize, fits: Unit) -> (state'1: Heap(inst), made: Option((at: Ref(Array(T, nat(W64, count))), access: Access(Array(T, nat(W64, count)), at, Init(Array(T, nat(W64, count)), [Uninit(T); nat(W64, count)]), 1), alloc: Alloc(Array(T, nat(W64, count)), at, heap, 1))))
+roles alloc_array(T implicit, inst implicit, state found, count named, fits implicit)
+extern resize_array : function (T: 1 Type, n: Nat, inst: Name, state: Heap(inst), at: Ref(Array(T, n)), cells: 0 Array(T, n), count: usize, spare: Eq(List(Content(T)), drop(Content(T), nat(W64, count), cells), [Uninit(T); sub(n, nat(W64, count))]), access: Access(Array(T, n), at, Init(Array(T, n), cells), 1), alloc: Alloc(Array(T, n), at, heap, 1), fits: Unit) -> (state'1: Heap(inst), made: Result((to: Ref(Array(T, nat(W64, count))), access'1: Access(Array(T, nat(W64, count)), to, Init(Array(T, nat(W64, count)), append(Content(T), take(Content(T), nat(W64, count), cells), [Uninit(T); sub(nat(W64, count), n)])), 1), alloc'1: Alloc(Array(T, nat(W64, count)), to, heap, 1)), (access'1: Access(Array(T, n), at, Init(Array(T, n), cells), 1), alloc'1: Alloc(Array(T, n), at, heap, 1))))
+roles resize_array(T implicit, n implicit, inst implicit, state found, at named, cells implicit, count named, spare implicit, access found, alloc found, fits implicit)
+extern free : function (T: 1 Type, inst: Name, state: Heap(inst), at: Ref(T), access: Access(T, at, Uninit(T), 1), alloc: Alloc(T, at, heap, 1)) -> (state'1: Heap(inst))
+roles free(T implicit, inst implicit, state found, at named, access found, alloc found)
+extern free_array : function (T: 1 Type, n: Nat, inst: Name, state: Heap(inst), at: Ref(Array(T, n)), access: Access(Array(T, n), at, Init(Array(T, n), [Uninit(T); n]), 1), alloc: Alloc(Array(T, n), at, heap, 1)) -> (state'1: Heap(inst))
+roles free_array(T implicit, n implicit, inst implicit, state found, at named, access found, alloc found)
 extern free_libc : function (T: 1 Type, at: Ref(T), access: Access(T, at, Uninit(T), 1), alloc: Alloc(T, at, libc, 1)) -> Unit
 roles free_libc(T implicit, at named, access found, alloc found)
 extern move_array : function (T: 1 Type, n: Nat, count: usize, same: Eq(Nat, nat(W64, count), n), cells: 0 Array(T, n), source: Ref(Array(T, n)), target: Ref(Array(T, n)), from: Access(Array(T, n), source, Init(Array(T, n), cells), 1), to: Access(Array(T, n), target, Init(Array(T, n), [Uninit(T); n]), 1)) -> (from'1: Access(Array(T, n), source, Init(Array(T, n), [Uninit(T); n]), 1), to'1: Access(Array(T, n), target, Init(Array(T, n), cells), 1))
 roles move_array(T implicit, n implicit, count named, same implicit, cells implicit, source named, target named, from found, to found)
-Allocator erased : function (id: Region) -> Type
-roles Allocator(id positional)
-Allocator = function (id: Region) { Allocator(id); }
-malloc : Allocator(heap)
-malloc = Allocator(heap, Heap, alloc, alloc_array, resize_array, free, free_array)
-checker_heap : function () -> Heap
+Allocator erased : Type
+Allocator = Allocator
+HeapState erased : function (inst: Name) -> tracked Type
+roles HeapState(inst positional)
+HeapState = function (inst: Name) { Heap(inst); }
+HeapAlloc erased : function (inst: Name, T: Type, at: Ref(T), part: Part) -> tracked Type
+roles HeapAlloc(inst positional, T implicit, at positional, part positional)
+HeapAlloc = function (inst: Name, T: Type, at: Ref(T), part: Part) { Alloc(T, at, heap, part); }
+HeapFits erased : function (T: Type) -> 0 Type
+roles HeapFits(T positional)
+HeapFits = function (T: Type) { Unit; }
+heap_split : tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, alloc: Alloc(T, at, heap, part_sum(p, q))) -> (left: Alloc(T, at, heap, p), right: Alloc(T, at, heap, q))
+roles heap_split(inst implicit, T implicit, at named, p implicit, q implicit, alloc found)
+heap_split = function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, alloc: Alloc(T, at, heap, part_sum(p, q))) { split_alloc(T, at, heap, p, q, alloc); }
+heap_join : tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, left: Alloc(T, at, heap, p), right: Alloc(T, at, heap, q)) -> (alloc: Alloc(T, at, heap, part_sum(p, q)))
+roles heap_join(inst implicit, T implicit, at named, p implicit, q implicit, left found, right found)
+heap_join = function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, left: Alloc(T, at, heap, p), right: Alloc(T, at, heap, q)) { join_alloc(T, at, heap, p, q, left, right); }
+heap_leak : tracked function (inst: Name, T: Type, at: Ref(T), part: Part, alloc: Alloc(T, at, heap, part)) -> Unit
+roles heap_leak(inst implicit, T implicit, at named, part implicit, alloc found)
+heap_leak = function (inst: Name, T: Type, at: Ref(T), part: Part, alloc: Alloc(T, at, heap, part)) { leak(T, at, heap, part, alloc); }
+malloc : Allocator
+malloc = Allocator(Name, HeapState, HeapAlloc, HeapFits, alloc, alloc_array, resize_array, free, free_array, heap_split, heap_join, heap_leak, function (inst: Name, T: Type, at: Ref(T), part: Part, plain: NoMask(T)) { _; }, function (inst: Name, T: Type, at: Ref(T), part: Part) { _; }, function (inst: Name, T: Type, at: Ref(T), part: Part) { _; }, _, function (here: Unit) { heap_instance; })
+checker_heap : function () -> Heap(heap_instance)
 roles checker_heap()
-checker_heap = function () { Heap; }
-close_checker_heap : function (heap: Heap) -> Unit
+checker_heap = function () { Heap(heap_instance); }
+close_checker_heap : function (heap: Heap(heap_instance)) -> Unit
 roles close_checker_heap(heap found)
-close_checker_heap = function (heap: Heap) { match heap as _ return Unit { Heap with (_: 0 Eq(Heap, heap, Heap)) => Unit, }; }
+close_checker_heap = function (heap: Heap(heap_instance)) { match heap as _ return Unit { Heap with (_: 0 Eq(Heap(heap_instance), heap, Heap(heap_instance))) => Unit, }; }
 extern static : function (T: 1 Type, value: const T) -> Ref(T)
 roles static(T implicit, value named)
 extern alloca : function (T: 1 Type, count: usize) -> (at: Ref(Array(T, nat(W64, count))), access: Access(Array(T, nat(W64, count)), at, Uninit(Array(T, nat(W64, count))), 1))
@@ -257,4 +284,4 @@ roles Part.Frac(whole positional, rest positional)
 roles Region.Malloc()
 roles Region.Libc()
 roles Heap.Heap()
-roles Allocator.Allocator(State implicit, alloc named, alloc_array named, resize named, free named, free_array named)
+roles Allocator.Allocator(Instance implicit, State implicit, Owned implicit, Fits implicit, alloc named, alloc_array named, resize named, free named, free_array named, split implicit, join implicit, leak implicit, plain implicit, objective implicit, shallow implicit, objective_instance implicit, home implicit)

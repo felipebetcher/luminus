@@ -226,7 +226,9 @@ pub(crate) fn diagnostic(
             .with_data("type", Data::str(ty_text.clone()));
             match why {
                 NoLayout::StuckOnErased(_) => made.with_data("stuck_on", Data::str(on)),
-                NoLayout::LengthRuns(_) => made.with_data("length", Data::str(on)),
+                NoLayout::LengthRuns(_) | NoLayout::SizeRuns(_) => {
+                    made.with_data("length", Data::str(on))
+                }
                 _ => made,
             }
         }
@@ -524,6 +526,9 @@ fn no_layout_message(
             "the type has no size, so a value of it occupies no place in memory".to_string()
         }
         NoLayout::LengthRuns(_) => format!("`{ty}` has no layout here: `{on}` runs; allocate it"),
+        NoLayout::SizeRuns(_) => format!(
+            "`{ty}` has no size here: `{on}` runs; multiply the size of an element by `{on}`"
+        ),
         NoLayout::BareStr => "`Str` has no size of its own: hold it behind a `Ref`".to_string(),
         NoLayout::TooLarge => {
             "the type takes `2^64` bytes or more, so no cell of it ends below `2^64`".to_string()
@@ -841,7 +846,7 @@ pub flip = function (b: Bit) -> Bit {
         assert_eq!(none.data, vec![("expected", Data::str(expected))]);
         assert_eq!(
             MAIN_TYPE,
-            "function (host: Host) -> (host), or -> Exited, or -> Result((host: Host), Exited)"
+            "function (host: Host(.Nil)) -> (host: Host(_)), or -> Exited, or -> Result((host: Host(_)), Exited)"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1014,46 +1019,50 @@ pub flip = function (b: Bit) -> Bit {
     /// asked instead (`lang.md` 2.2).
     #[test]
     fn the_kernel_and_the_backend_hold_the_same_declared_types() {
-        let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../std");
-        let path = std.to_string_lossy().into_owned();
-        let session = crate::session_of(
-            &[("std".to_string(), path.clone())],
-            &[path],
-            crate::build::default_target(),
-        );
-        let run = lus_elab::elaborate(&session);
-        let cx = run.ctx().cx();
-        let signature = cx.signature();
-        let names = crate::build::qualified_names(&session, &run);
-        let mut declared = 0;
-        for index in 0..signature.global_count() {
-            let id = GlobalId::new(index);
-            if signature.global(id).map(|decl| decl.kind) != Some(GlobalKind::Extern) {
-                continue;
-            }
-            declared += 1;
-            assert_eq!(
-                lus_kernel::size::laid_out(signature, id),
-                lus_backend::lower::leaves::in_table(cx, id),
-                "{}",
-                names(id)
+        lus_testkit::with_big_stack(|| {
+            let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../std");
+            let path = std.to_string_lossy().into_owned();
+            let session = crate::session_of(
+                &[("std".to_string(), path.clone())],
+                &[path],
+                crate::build::default_target(),
             );
-        }
-        assert!(declared > 0);
+            let run = lus_elab::elaborate(&session);
+            let cx = run.ctx().cx();
+            let signature = cx.signature();
+            let names = crate::build::qualified_names(&session, &run);
+            let mut declared = 0;
+            for index in 0..signature.global_count() {
+                let id = GlobalId::new(index);
+                if signature.global(id).map(|decl| decl.kind) != Some(GlobalKind::Extern) {
+                    continue;
+                }
+                declared += 1;
+                assert_eq!(
+                    lus_kernel::size::laid_out(signature, id),
+                    lus_backend::lower::leaves::in_table(cx, id),
+                    "{}",
+                    names(id)
+                );
+            }
+            assert!(declared > 0);
+        });
     }
 
     /// Runs `check` on the signature of the real `std/`, elaborated as its
     /// own root and input.
-    fn with_the_library(check: impl FnOnce(&lus_core::signature::Signature)) {
-        let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../std");
-        let path = std.to_string_lossy().into_owned();
-        let session = crate::session_of(
-            &[("std".to_string(), path.clone())],
-            &[path],
-            crate::build::default_target(),
-        );
-        let run = lus_elab::elaborate(&session);
-        check(run.ctx().cx().signature());
+    fn with_the_library(check: impl FnOnce(&lus_core::signature::Signature) + Send) {
+        lus_testkit::with_big_stack(|| {
+            let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../std");
+            let path = std.to_string_lossy().into_owned();
+            let session = crate::session_of(
+                &[("std".to_string(), path.clone())],
+                &[path],
+                crate::build::default_target(),
+            );
+            let run = lus_elab::elaborate(&session);
+            check(run.ctx().cx().signature());
+        });
     }
 
     #[test]

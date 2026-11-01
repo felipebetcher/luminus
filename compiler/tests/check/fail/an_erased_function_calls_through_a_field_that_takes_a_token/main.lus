@@ -1,0 +1,12 @@
+// `lemma` gives a fact and takes nothing used once, so it is erased and
+// nothing in it runs. The call through `b.go` takes a token, so it is no
+// term and stands in code only (rule 6 of lang.md 1.3), whatever `b` holds:
+// were it a term, a `go` that never ends would prove `Empty`.
+
+Tok = tracked type { Tok };
+
+Box = * type { Box(go: function (t: Tok) -> (t: Tok, no: Empty)) };
+
+lemma = function (b: Box, t: 0 Tok) -> Empty {
+    b.go(t = t).no   //~ ERROR LUS4021
+};

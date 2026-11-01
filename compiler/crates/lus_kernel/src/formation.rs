@@ -6,10 +6,10 @@
 //! names, a function type, a frame mark, and what it reads where its rules
 //! do not decide. Those are the tables below the walk.
 //!
-//! The walk asks whether a type is clear of what the judgment looks for, and
-//! a type is clear when each of its parts is: it is objective, it splits, it
-//! mentions no mask, or it holds no code address. `depth` finds every part clear and lists the
-//! bounds it meets on the way, in the order of the type.
+//! The walk asks whether a type is clear of what the judgment looks for, and a
+//! type is clear when each of its parts is: it is objective, it splits, it
+//! mentions no mask, or it holds no code address. `depth` finds every part
+//! clear and lists the bounds it meets on the way, in the order of the type.
 //!
 //! A `type` met again inside its own walk is `Self` only at the same former
 //! and all the same parameters, the value parameters included, compared by
@@ -21,10 +21,11 @@
 //! (3.6), which is a refusal.
 
 use lus_core::store::Terms;
+use num_bigint::BigUint;
 use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, GlobalId, Lvl, MatchId, Origin, TypeConId};
+use lus_core::ids::{Class, GlobalId, Ix, Lvl, MatchId, Origin, TypeConId};
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
@@ -35,7 +36,7 @@ use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf};
 use crate::typing::{Context, Local};
 use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, forms, objective};
+use crate::{Kernel, Refusal, Why, forms, matching, objective};
 
 /// How many instances of one former, or of one `match` that does not
 /// reduce, the walk holds open at once. One more is refused with
@@ -75,8 +76,9 @@ pub(crate) enum Judgment<'f> {
     /// binder chosen at compile time: a key, a `Type` binder or a binder of
     /// a family of types (2.15).
     NoChoice,
-    /// `depth` (3.6).
-    Depth,
+    /// `depth` (3.6), with the facts on a depth the hole reads: each
+    /// `Le(depth(P), e)` or a function type that ends in one.
+    Depth(&'f [Value]),
     /// `NoMask` (4.8), with the facts the hole reads.
     NoMask(&'f [Value]),
     /// That a field of a `type` stores no mask (4.8, LUS4025): the walk of
@@ -95,19 +97,198 @@ pub(crate) enum Held {
 }
 
 /// One walk: the judgment, and the bounds `depth` met.
+///
+/// # Invariants
+///
+/// `reading` holds the formers and stuck `match`es the walk stands inside, the
+/// outermost first, and is pushed and popped in pairs: on `Ok` it is as it was on
+/// entry. `bounds` is written only by the judgment [`Judgment::Depth`]. `reads`
+/// never goes down, so it bounds the work of the whole walk, not of one part.
+/// `endless` is set only when `MAX_OPEN` or `MAX_READS` stopped the walk,
+/// and cleared where the first `match` that does not reduce, under a
+/// judgment of what a type mentions, takes that as no mention.
+///
+/// # Mirrors
+///
+/// `lus_core::walk::Walk`, the walk over the formation of a type of
+/// `lang.md` 3.6 to 3.8 and 4.8.
 pub(crate) struct Walk<'f> {
     judgment: Judgment<'f>,
     pub(crate) bounds: Vec<(Context, Value)>,
     /// What is being read, the outermost first: each former at the
-    /// parameters that make `Self`, and each `match` that does not reduce.
-    reading: Vec<(Head, Value)>,
+    /// parameters that make `Self`, and each `match` that does not reduce,
+    /// with the depth of the context it was opened in.
+    reading: Vec<(Head, Value, Lvl)>,
     /// True once a reach met the limit of 3.6: it does not end.
     endless: bool,
     /// How many types the walk has read.
     reads: u32,
+    /// True once a fact in scope said the judgment of a part.
+    answered: bool,
+    /// True once a `match` was taken as `Self` on a piece where other terms
+    /// it closes over differ too ([`on_a_piece`]).
+    assumed: bool,
+    /// The depth of the context the walk was asked in: a variable at or
+    /// above it is one the walk opened.
+    start: Option<Lvl>,
+    /// Each `type`, at parameters that name no variable the walk opened,
+    /// that was read to its end: met again, it adds nothing (`lang.md`
+    /// 3.6).
+    read_through: Vec<(TypeConId, Value)>,
+}
+
+/// True when two applications of one former have, at some place, two
+/// parameters that no conversion makes one: in head normal form each is a
+/// variable with its eliminations, and the variables or the numbers of
+/// eliminations differ. A former that grows a parameter at each step, as
+/// `Self(add(lo, k))` does, meets each open instance with a longer chain of
+/// calls; conversion compares two such chains call by call before it
+/// unfolds them, and the head normal forms differ at once.
+///
+/// # Cost
+///
+/// One [`whnf`] of each parameter, kept with the value, so a parameter met
+/// again costs nothing. Then a comparison of two variables and two lengths
+/// per place.
+///
+/// # Invariants
+///
+/// True only where [`crate::conv::conv`] of the two is false: two stuck
+/// variables are the same only at the same variable and spines of one
+/// length (`lang.md` 2.3).
+///
+/// # Called by
+///
+/// `Walk::again`.
+fn apart<S: Terms>(kernel: &mut Kernel<'_, S>, held: &Value, key: &Value) -> Result<bool, Refusal> {
+    let (ValueKind::TypeCon(one, held), ValueKind::TypeCon(other, given)) =
+        (held.kind(), key.kind())
+    else {
+        return Ok(false);
+    };
+    if one != other || held.len() != given.len() {
+        return Ok(false);
+    }
+    for (left, right) in held.iter().zip(given.iter()) {
+        let (left, right) = (whnf(kernel, left)?, whnf(kernel, right)?);
+        if let (ValueKind::Var(at, spine), ValueKind::Var(other_at, other_spine)) =
+            (left.kind(), right.kind())
+            && (at != other_at || spine.len() != other_spine.len())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The variable a `match` that does not reduce takes apart, when it is a
+/// variable with nothing applied, and the environment of the `match`.
+///
+/// # Cost
+///
+/// Constant: one look at the value and its spine.
+///
+/// # Called by
+///
+/// `crate::formation::on_a_piece`.
+fn stuck_on_variable(value: &Value) -> Option<(Lvl, MatchId, Env)> {
+    let ValueKind::Var(lvl, spine) = value.kind() else {
+        return None;
+    };
+    match spine.as_slice() {
+        [Elim::Match(id, env)] => Some((*lvl, *id, env.clone())),
+        _ => None,
+    }
+}
+
+/// `Some` when `key` is the `match` `held` again, taking apart a piece of
+/// what `held` takes apart: a variable that a branch of `held` bound, under
+/// the context of depth `opened` that `held` was opened in, with the rest of
+/// its environment the same. That is a recursive definition called on a
+/// piece of its argument, as `AllFull` of the prelude calls itself on the
+/// tail of its list: what it gives there is what it gives on the whole, by
+/// induction on the value taken apart, so it is `Self` and adds nothing, as a
+/// `type` met again at the same parameters does (`lang.md` 3.6).
+///
+/// With `past` true, another value of the environment may differ too, where
+/// it reduces on neither side: read where no fact compares it with anything,
+/// the branches read the same whichever value it is. The answer is then
+/// `Some(true)`, and a fact that answers after it stops the walk.
+///
+/// # Cost
+///
+/// One [`conv`] per term the `match` closes over, and one more where the two
+/// differ.
+///
+/// # Invariants
+///
+/// Answers yes only where `key` takes apart a variable bound at or above
+/// `opened`, so a `match` on a value from outside the walk is read again.
+///
+/// # Mirrors
+///
+/// `lus_core::walk::Walk::on_a_piece`, a `match` met again on a piece of what
+/// it takes apart (`lang.md` 3.6).
+///
+/// # Called by
+///
+/// `crate::formation::Walk::again`.
+fn on_a_piece<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    held: &Value,
+    opened: Lvl,
+    key: &Value,
+    past: bool,
+) -> Result<Option<bool>, Refusal> {
+    let (Some((whole, id, before)), Some((piece, again, after))) =
+        (stuck_on_variable(held), stuck_on_variable(key))
+    else {
+        return Ok(None);
+    };
+    if id != again || piece.0 < opened.0 || before.len() != after.len() {
+        return Ok(None);
+    }
+    let whole = Value::var(whole);
+    let mut differs = false;
+    for at in 0..before.len() {
+        let (Some(one), Some(other)) = (before.get(Ix(at)), after.get(Ix(at))) else {
+            return Ok(None);
+        };
+        if conv(kernel, cx.depth(), one, other)? {
+            continue;
+        }
+        // Where the two differ, `held` has the whole and `key` a variable
+        // bound inside the walk of `held`.
+        let inside = matches!(other.kind(), ValueKind::Var(lvl, spine) if spine.is_empty() && lvl.0 >= opened.0);
+        if inside && conv(kernel, cx.depth(), one, &whole)? {
+            continue;
+        }
+        if !past || !neutral(kernel, one)? || !neutral(kernel, other)? {
+            return Ok(None);
+        }
+        differs = true;
+    }
+    Ok(Some(differs))
+}
+
+/// True when `value` reduces no further: in weak head normal form it is a
+/// variable, a global that does not unfold, a local function waiting or a
+/// decided hole, each with what waits on it.
+fn neutral<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<bool, Refusal> {
+    let normal = whnf(kernel, value)?;
+    Ok(matches!(
+        normal.kind(),
+        ValueKind::Var(..) | ValueKind::Global(..) | ValueKind::Fix(..) | ValueKind::Decided(..)
+    ))
 }
 
 impl<'f> Walk<'f> {
+    /// Starts a walk for `judgment`, with nothing open and no bound met.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: allocates nothing.
     pub(crate) fn new(judgment: Judgment<'f>) -> Self {
         Walk {
             judgment,
@@ -115,17 +296,56 @@ impl<'f> Walk<'f> {
             reading: Vec::new(),
             endless: false,
             reads: 0,
+            answered: false,
+            assumed: false,
+            start: None,
+            read_through: Vec::new(),
         }
     }
 
     /// True when the type `ty`, under the locals of `cx`, is clear, one
     /// step deeper: a type nested past the kernel's depth is `Why::Limit`.
+    ///
+    /// # Cost
+    ///
+    /// Reads the type as a tree, once: a `type` constructor by constructor and
+    /// field by field, a function type or a tuple type at its binders and
+    /// result, a stuck `match` branch by branch. Each part costs a
+    /// [`crate::eval::whnf`] of its own and, for each binder of a telescope,
+    /// one [`crate::eval::binder_type`] and one push on a context (shared,
+    /// constant time). A `type` or a stuck `match` met again is compared with
+    /// each instance of its head that is open, by `apart` and then, where no
+    /// parameter is apart, by [`crate::conv::conv`]: at
+    /// most `MAX_OPEN` (64) open at once, else [`Why::Limit`]. A walk reads at
+    /// most `MAX_READS` (65 536) types in all, else [`Why::Limit`], so a former
+    /// that grows its parameters at each step costs up to that many reads.
+    /// Under `NoChoice`, `NoMask` and `Stored` each part first asks its class,
+    /// a [`crate::class::class_of`], and is clear at a class that holds no
+    /// value in the program.
+    /// Under `Objective`, `NoMask` and `Splits` each part asks each fact in
+    /// `known` before the rules, and each fact that is a function type is
+    /// opened and matched against the part by `says`, with a
+    /// [`crate::conv::conv`] for each fit. Every judgment but
+    /// `Depth` stops at the first part that is not clear.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::walk::Walk::judge`, the walk of `lang.md` 3.6 to 3.8 and 4.8.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::depth::reaches`], [`crate::objective::objective`],
+    /// [`crate::objective::captured`], [`crate::formation::no_mask`],
+    /// [`crate::forms::splits`].
     pub(crate) fn read<S: Terms>(
         &mut self,
         kernel: &mut Kernel<'_, S>,
         cx: &Context,
         ty: &Value,
     ) -> Result<bool, Refusal> {
+        if self.start.is_none() {
+            self.start = Some(cx.depth());
+        }
         self.reads = self.reads.saturating_add(1);
         if self.reads > MAX_READS {
             self.endless = true;
@@ -155,11 +375,47 @@ impl<'f> Walk<'f> {
         {
             return Ok(true);
         }
+        // A type of class `0` has no value in the program and stores
+        // nothing, so it mentions no `Mask` (`lang.md` 4.8). A tuple type is
+        // read field by field, each asked on its own, so its class is not
+        // asked whole: on a tuple that doubles at each level that would read
+        // the same fields again at each.
+        if matches!(self.judgment, Judgment::NoMask(_) | Judgment::Stored)
+            && !matches!(
+                normal.kind(),
+                ValueKind::TupleTy(..) | ValueKind::Pi(..) | ValueKind::Array(..)
+            )
+            && class::class_of(kernel, cx, &normal)? == Class4::Zero
+        {
+            return Ok(true);
+        }
+        // A fact in scope decides any part it holds at, the whole type
+        // included, before the rules look at it (`lang.md` 3).
+        if self.said_here(kernel, cx, ty, &normal)? {
+            // A fact reads the terms of the part, which an induction past
+            // terms that differ takes to be read by nothing (3.6).
+            if self.assumed {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+            }
+            self.answered = true;
+            return Ok(true);
+        }
         // A `match` that does not reduce is clear when each of its branches
         // is.
         if let Some((id, bodies)) = class::waiting_match(kernel, cx, &normal)? {
             let head = Head::Match(id);
-            return self.again(kernel, cx, head, normal.clone(), |walk, kernel| {
+            // The first such `match`, where the judgment is what a type
+            // mentions: one whose reach does not end, a family that calls
+            // itself on other terms for ever, mentions none, and the rest
+            // of the type is read with the reads it took given back
+            // (`lang.md` 4.8).
+            let first = matches!(self.judgment, Judgment::NoMask(_) | Judgment::Stored)
+                && !self
+                    .reading
+                    .iter()
+                    .any(|(held, _, _)| matches!(held, Head::Match(_)));
+            let reads = self.reads;
+            let answer = self.again(kernel, cx, head, normal.clone(), |walk, kernel| {
                 for (inner, body) in &bodies {
                     if !walk.read(kernel, inner, body)? {
                         return Ok(false);
@@ -167,6 +423,12 @@ impl<'f> Walk<'f> {
                 }
                 Ok(true)
             });
+            if first && answer.is_err() && self.endless {
+                self.endless = false;
+                self.reads = reads.saturating_add(1);
+                return Ok(true);
+            }
+            return answer;
         }
         let array = kernel.signature.builtins().global(Known::PreludeArray);
         match normal.kind() {
@@ -192,7 +454,7 @@ impl<'f> Walk<'f> {
             // thread, and not in the program (`lang.md` 2.10).
             ValueKind::Frame(_) => Ok(matches!(
                 self.judgment,
-                Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice | Judgment::Depth
+                Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice | Judgment::Depth(_)
             )),
             ValueKind::Pi(telescope, closure, _) => {
                 self.function(kernel, cx, &normal, telescope, closure)
@@ -214,8 +476,38 @@ impl<'f> Walk<'f> {
                     return self.open(kernel, cx, ty, &normal);
                 };
                 let key = Value::new(ValueKind::TypeCon(*id, params.to_vec().into()));
+                // A `type` read to its end already, at the same parameters,
+                // reaches nothing it did not reach there (`lang.md` 3.6).
+                // Parameters that name a variable the walk opened name
+                // another value at each place: they are remembered with each
+                // such variable renamed by its place among them, the
+                // outermost first, so a reading at parameters that differ
+                // only in those variables is the one made there.
+                let start = self.start.unwrap_or(cx.depth());
+                let opened: Vec<Lvl> = (start.0..cx.depth().0)
+                    .map(Lvl)
+                    .filter(|level| params.iter().any(|param| matching::mentions(param, *level)))
+                    .collect();
+                let remembered = match opened.is_empty() {
+                    true => key.clone(),
+                    false => {
+                        let map: BTreeMap<Lvl, Value> = opened
+                            .iter()
+                            .zip(start.0..)
+                            .map(|(level, at)| (*level, Value::var(Lvl(at))))
+                            .collect();
+                        eval::substitute(kernel, &key, &map)?
+                    }
+                };
+                for (held, of) in &self.read_through {
+                    if held == id && conv(kernel, cx.depth(), of, &remembered)? {
+                        return Ok(true);
+                    }
+                }
                 let env = Env::new().extend(params);
-                self.again(kernel, cx, Head::Former(*id), key, |walk, kernel| {
+                let former = *id;
+                let kept = remembered;
+                let answer = self.again(kernel, cx, Head::Former(*id), key, |walk, kernel| {
                     for ctor in ctors {
                         let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields)
                         else {
@@ -227,7 +519,11 @@ impl<'f> Walk<'f> {
                         }
                     }
                     Ok(true)
-                })
+                })?;
+                if answer {
+                    self.read_through.push((former, kept));
+                }
+                Ok(answer)
             }
             _ => self.open(kernel, cx, ty, &normal),
         }
@@ -261,8 +557,9 @@ impl<'f> Walk<'f> {
     }
 
     /// Reads what `key`, of head `head`, gives by `read`, unless `key` is
-    /// being read already and converts with what it is now: then it is
-    /// `Self`, and adds nothing.
+    /// being read already and converts with what it is now, or is a `match`
+    /// read already met again on a piece of what it takes apart
+    /// ([`on_a_piece`]): then it is `Self`, and adds nothing.
     fn again<S: Terms>(
         &mut self,
         kernel: &mut Kernel<'_, S>,
@@ -272,11 +569,17 @@ impl<'f> Walk<'f> {
         read: impl FnOnce(&mut Self, &mut Kernel<'_, S>) -> Result<bool, Refusal>,
     ) -> Result<bool, Refusal> {
         let mut open = 0;
-        for (held_head, held) in &self.reading {
+        for (held_head, held, opened) in &self.reading {
             if *held_head != head {
                 continue;
             }
-            if conv(kernel, cx.depth(), held, &key)? {
+            if !apart(kernel, held, &key)? && conv(kernel, cx.depth(), held, &key)? {
+                return Ok(true);
+            }
+            if matches!(head, Head::Match(_))
+                && let Some(past) = on_a_piece(kernel, cx, held, *opened, &key, !self.answered)?
+            {
+                self.assumed |= past;
                 return Ok(true);
             }
             open += 1;
@@ -285,7 +588,7 @@ impl<'f> Walk<'f> {
             self.endless = true;
             return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
         }
-        self.reading.push((head, key));
+        self.reading.push((head, key, cx.depth()));
         let answer = read(self, kernel);
         self.reading.pop();
         answer
@@ -300,9 +603,10 @@ impl<'f> Walk<'f> {
             // Every field, the erased ones included: a fact held in a
             // content is part of it (3.8).
             // `NoMask` reads what the walk of 3.6 reads (4.8).
-            Judgment::Objective(..) | Judgment::Depth | Judgment::NoMask(_) | Judgment::Stored => {
-                true
-            }
+            Judgment::Objective(..)
+            | Judgment::Depth(_)
+            | Judgment::NoMask(_)
+            | Judgment::Stored => true,
             // A field written `0` is only mentioned, and holds no token.
             Judgment::Splits(_) => written != Written::Ghost,
             // The fields in the program only.
@@ -323,7 +627,7 @@ impl<'f> Walk<'f> {
         id: GlobalId,
         spine: &[Elim],
     ) -> Result<Option<bool>, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         let args = match spine {
             [Elim::App(args)] => args.as_slice(),
             _ => &[],
@@ -380,15 +684,18 @@ impl<'f> Walk<'f> {
             }
             // A declared type holds no code address.
             Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => return Ok(Some(true)),
-            Judgment::Depth => return self.reached(kernel, cx, id, spine).map(|()| Some(true)),
+            Judgment::Depth(_) => return self.reached(kernel, cx, id, spine).map(|()| Some(true)),
             // A `Mask` and an `Opened` are what it looks for. An `Invariant` reaches nothing, and the `Give` and
             // the `Get` of a `Trade` are the binder and the result of its
             // step, which are not read. Any other reaches what its
             // parameters that are types reach (4.8, 3.6).
             Judgment::NoMask(_) | Judgment::Stored => {
+                // A `Blocking` is of the thread that holds it, as its
+                // `Mask` is, and is never stored either (4.2).
                 let masks = [
                     builtins.global(Known::InvariantMask),
                     builtins.global(Known::InvariantOpened),
+                    builtins.global(Known::EffectsBlocking),
                 ];
                 if masks.contains(&Some(id)) {
                     return Ok(Some(false));
@@ -418,7 +725,7 @@ impl<'f> Walk<'f> {
         id: GlobalId,
         spine: &[Elim],
     ) -> Result<(), Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         match spine {
             _ if Some(id) == builtins.global(Known::InvariantInvariant) => return Ok(()),
             // `.At(b)` reaches `b`. `.Top` is above every level and no `Nat`
@@ -555,7 +862,7 @@ impl<'f> Walk<'f> {
             }
             // One that is erased or tracked reaches what the types of its
             // binders and its result reach.
-            Judgment::Depth => {
+            Judgment::Depth(_) => {
                 if class::class_of(kernel, cx, normal)? == Class4::Zero
                     && let Some((inner, vars)) = self.fields(kernel, cx, telescope, None)?
                 {
@@ -576,9 +883,37 @@ impl<'f> Walk<'f> {
         }
     }
 
+    /// True when a fact in scope says the judgment of `ty`, whose weak head
+    /// normal form is `normal`: `J(ty)`, or a function type that ends in `J`
+    /// at an instance that is `ty`. Only `Objective`, `NoMask` and `Splits`
+    /// read facts so.
+    fn said_here<S: Terms>(
+        &self,
+        kernel: &mut Kernel<'_, S>,
+        cx: &Context,
+        ty: &Value,
+        normal: &Value,
+    ) -> Result<bool, Refusal> {
+        let (known, said): (&[Value], Said<S>) = match self.judgment {
+            Judgment::Objective(known, Held::AsIs) => (known, objective::objective_of),
+            // Held at `0`, a fact `Capturable` says it too (2.5).
+            Judgment::Objective(known, Held::AtZero) => (known, objective::captured_of),
+            Judgment::NoMask(known) => (known, no_mask_of),
+            Judgment::Splits(known) => (known, forms::splits_of),
+            _ => return Ok(false),
+        };
+        for fact in known {
+            if says(kernel, cx, fact, said, &[ty, normal])? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// What the rules do not decide: a variable, an application of one, a
     /// call that does not reduce. `ty` is the type as it stands and
-    /// `normal` its weak head normal form.
+    /// `normal` its weak head normal form. The facts in scope were asked
+    /// of it already, by [`Walk::said_here`].
     fn open<S: Terms>(
         &mut self,
         kernel: &mut Kernel<'_, S>,
@@ -586,40 +921,42 @@ impl<'f> Walk<'f> {
         ty: &Value,
         normal: &Value,
     ) -> Result<bool, Refusal> {
-        let (known, said): (&[Value], Said<S>) = match self.judgment {
-            Judgment::Objective(known, _) => (known, objective::objective_of),
-            Judgment::NoMask(known) => (known, no_mask_of),
+        match self.judgment {
+            Judgment::Objective(..) | Judgment::NoMask(_) => Ok(false),
             // What the walk does not read is not read for a field: a type
             // variable there is checked where the type is applied (4.8).
-            Judgment::Stored => return Ok(true),
-            // A type variable `T: * Type` or `T: 0 Type` holds no token.
-            Judgment::Splits(known) => {
-                if matches!(normal.kind(), ValueKind::Var(..))
+            Judgment::Stored => Ok(true),
+            // A type variable `T: * Type` or `T: 0 Type` holds no token. The
+            // token of an allocator has a part, as an `Alloc` has (3.7, 4.7).
+            Judgment::Splits(_) => {
+                if forms::allocator_token(kernel, cx, normal)?.is_some() {
+                    return Ok(true);
+                }
+                Ok(matches!(normal.kind(), ValueKind::Var(..))
                     && matches!(
                         class::class_of(kernel, cx, normal)?,
                         Class4::Many | Class4::Zero
-                    )
-                {
-                    return Ok(true);
-                }
-                (known, forms::splits_of)
+                    ))
             }
             // A type variable holds no code address.
-            Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => return Ok(true),
-            // Nothing computes it: its depth is an atom of 3.1.
-            Judgment::Depth => {
+            Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => Ok(true),
+            // Nothing computes it. A fact that bounds its depth by
+            // `depth(Q)` makes it the walk of `Q` here. With no such fact
+            // its depth is an atom of 3.1, and so it is where the bound of
+            // a fact is no `depth(Q)`.
+            Judgment::Depth(known) => {
+                for fact in known {
+                    let Some(bound) = bound_by(kernel, cx, fact, &[ty, normal])? else {
+                        continue;
+                    };
+                    if let Some(of) = depth_argument(kernel, &bound)? {
+                        return self.read(kernel, cx, &of);
+                    }
+                }
                 self.atom(kernel, cx, normal);
-                return Ok(true);
-            }
-        };
-        // A fact in scope says it of that very type, or of a family of
-        // types at the instance that is this one.
-        for fact in known {
-            if says(kernel, cx, fact, said, &[ty, normal])? {
-                return Ok(true);
+                Ok(true)
             }
         }
-        Ok(false)
     }
 }
 
@@ -628,6 +965,20 @@ impl<'f> Walk<'f> {
 /// a function type whose result is a sort, at any number of binders.
 /// `keys` says whether a key counts: in a function the checker runs, a
 /// binder written `const T` is no key.
+///
+/// # Cost
+///
+/// One [`chosen`] over the telescope, so it reads every binder; it does not stop
+/// at the first one chosen.
+///
+/// # Mirrors
+///
+/// `lus_core::check::chosen::chosen_in`, the binders chosen at compile time of
+/// `lang.md` 2.15.
+///
+/// # Called by
+///
+/// [`crate::formation::Walk::function`].
 pub(crate) fn chooses<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -639,6 +990,22 @@ pub(crate) fn chooses<S: Terms>(
 
 /// The places of the binders of `telescope`, under `cx`, that are chosen at
 /// compile time, as [`chooses`] reads them.
+///
+/// # Cost
+///
+/// Linear in the binders of `telescope`: for each, one [`crate::eval::binder_type`]
+/// and one push on a cloned context, and one [`crate::eval::whnf`] with an
+/// `open_binders` and an `open` per `Pi` in a binder's type, to see whether it is
+/// a family of types. It walks no term, only the types of the binders.
+///
+/// # Mirrors
+///
+/// `lus_core::check::chosen::chosen_in`, the binders chosen at compile time of
+/// `lang.md` 2.15.
+///
+/// # Called by
+///
+/// [`crate::formation::chooses`], `crate::typing::written_in_place`.
 pub(crate) fn chosen<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -689,6 +1056,23 @@ fn is_family<S: Terms>(
 /// a binder chosen at compile time, itself or in a field in the program at
 /// any depth (`lang.md` 2.15). No value of such a function type is in the
 /// program: it is held at `0`, or is a key or a field of one.
+///
+/// # Cost
+///
+/// One [`Walk::read`] of `ty` with the judgment `NoChoice`, which stops at the
+/// first function type that runs with a choice. A type of class `0` or
+/// `tracked` is not read through, and each `type` it does read asks
+/// [`crate::class::class_of`].
+///
+/// # Mirrors
+///
+/// `lus_core::check::chosen::holds_chosen`, a value of the type holds a function
+/// type with a binder chosen at compile time (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `crate::typing::open_binder`, `crate::typing::gives_no_choice`,
+/// `crate::typing::let_body`.
 pub(crate) fn holds_choice<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -739,6 +1123,127 @@ fn says<S: Terms>(
         }
     }
     Ok(false)
+}
+
+/// `P` and `e` when `fact` is `Le(depth(P), e)` or `Lt(depth(P), .Succ(e))`.
+fn depth_at_most<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    fact: &Value,
+) -> Result<Option<(Value, Value)>, Refusal> {
+    let builtins = kernel.signature.builtins();
+    let Some(le) = builtins.type_con(Known::PreludeLe) else {
+        return Ok(None);
+    };
+    let normal = whnf(kernel, fact)?;
+    let ValueKind::TypeCon(id, args) = normal.kind() else {
+        return Ok(None);
+    };
+    let [left, bound] = args.as_slice() else {
+        return Ok(None);
+    };
+    if *id != le {
+        return Ok(None);
+    }
+    if let Some(of) = depth_argument(kernel, left)? {
+        return Ok(Some((of, bound.clone())));
+    }
+    // `Lt(depth(P), .Succ(e))` unfolds to `Le(.Succ(depth(P)), .Succ(e))`,
+    // the goal form of a depth: `P` reaches no more than `e` (3.6).
+    let (Some(left), Some(bound)) = (succ_of(kernel, left)?, succ_of(kernel, bound)?) else {
+        return Ok(None);
+    };
+    Ok(depth_argument(kernel, &left)?.map(|of| (of, bound)))
+}
+
+/// `n` when `value` is `.Succ(n)`, a constructor or a number above zero.
+fn succ_of<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Option<Value>, Refusal> {
+    let Some(succ) = kernel.signature.builtins().ctor(Known::PreludeNatCtorSucc) else {
+        return Ok(None);
+    };
+    let normal = whnf(kernel, value)?;
+    Ok(match normal.kind() {
+        ValueKind::Ctor(ctor, fields) if *ctor == succ => fields.last().cloned(),
+        ValueKind::Nat(number) if *number > BigUint::ZERO => {
+            Some(Value::new(ValueKind::Nat(number - BigUint::from(1u32))))
+        }
+        _ => None,
+    })
+}
+
+/// `Q` when `bound` is `depth(Q)`.
+fn depth_argument<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    bound: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let Some(depth) = kernel.signature.builtins().global(Known::PreludeDepth) else {
+        return Ok(None);
+    };
+    let normal = whnf(kernel, bound)?;
+    Ok(match normal.kind() {
+        ValueKind::Global(id, spine) if *id == depth => match spine.as_slice() {
+            [Elim::App(args)] => match args.as_slice() {
+                [of] => Some(of.clone()),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// The bound `e` that a fact on a depth, `Le(depth(P), e)` or a function
+/// type ending in one, gives the part of a type that `parts` are forms of,
+/// read under `cx` (`lang.md` 3.6). Its result is matched against the part
+/// with its parameters as the unknowns, as [`says`] matches a fact, and the
+/// instance found has to convert to the part. `None` when the fact is of
+/// another form or does not cover the part.
+///
+/// # Cost
+///
+/// As [`says`]: the parameters of the fact opened once, one `fit` of `P`
+/// against each form of the part, and one conversion for each fit; then one
+/// substitution of `e`.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::nosize::depth_bound_by`], the bound a fact on a depth
+/// gives a part that nothing computes (`lang.md` 3.6).
+///
+/// # Called by
+///
+/// `Walk::open`, for the judgment `depth`.
+fn bound_by<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    fact: &Value,
+    parts: &[&Value],
+) -> Result<Option<Value>, Refusal> {
+    let base = cx.depth();
+    let mut inner = cx.clone();
+    let mut result = fact.clone();
+    let (of, bound) = loop {
+        if let Some(found) = depth_at_most(kernel, &result)? {
+            break found;
+        }
+        let normal = whnf(kernel, &result)?;
+        let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
+            return Ok(None);
+        };
+        let (deeper, vars) = class::open_binders(kernel, &inner, telescope)?;
+        result = open(kernel, closure, &vars, Origin::CHECKER)?;
+        inner = deeper;
+    };
+    for part in parts {
+        let mut found = BTreeMap::new();
+        if !fit(kernel, inner.depth(), base, &of, part, &mut found, true)? {
+            continue;
+        }
+        let instance = eval::substitute(kernel, &of, &found)?;
+        if conv(kernel, inner.depth(), &instance, part)? {
+            return Ok(Some(eval::substitute(kernel, &bound, &found)?));
+        }
+    }
+    Ok(None)
 }
 
 /// Matches `pattern` against `target`: each variable at or above `base`
@@ -825,6 +1330,11 @@ fn fit_heads<S: Terms>(
                 .zip(right_args.iter().cloned())
                 .collect()
         }
+        // An array type, at its element and its length.
+        (ValueKind::Array(left, left_len), ValueKind::Array(right, right_len)) => vec![
+            (left.clone(), right.clone()),
+            (left_len.clone(), right_len.clone()),
+        ],
         (ValueKind::Ctor(left, left_args), ValueKind::Ctor(right, right_args))
             if left == right && left_args.len() == right_args.len() =>
         {
@@ -844,26 +1354,55 @@ fn fit_heads<S: Terms>(
     Ok(true)
 }
 
-/// The arguments of two spines of applications, pair by pair; `None` when
-/// they differ in shape or hold anything but applications.
+/// The arguments of two spines of applications and projections, pair by
+/// pair; `None` when they differ in shape, project two fields, or hold a
+/// `match`. A projection of one field on both sides pairs nothing, so a fact
+/// on the former of a record, `function (at: Ref(U)) -> Objective(A.Owned(at,
+/// 1))`, fits that former applied (`lang.md` 3, "The `decided` term").
+///
+/// # Cost
+///
+/// Linear in the two spines, one clone per argument.
+///
+/// # Mirrors
+///
+/// `lus_core::check::nosize::covers_with`, which matches a fact of the form
+/// of a judgment against a part of a type.
+///
+/// # Called by
+///
+/// `fit_heads`, for two heads that are one variable or one global.
 fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
     if left.len() != right.len() {
         return None;
     }
     let mut pairs = Vec::new();
     for (left, right) in left.iter().zip(right) {
-        let (Elim::App(left), Elim::App(right)) = (left, right) else {
-            return None;
-        };
-        if left.len() != right.len() {
-            return None;
+        match (left, right) {
+            (Elim::App(left), Elim::App(right)) if left.len() == right.len() => {
+                pairs.extend(left.iter().cloned().zip(right.iter().cloned()));
+            }
+            (Elim::Proj(left), Elim::Proj(right)) if left == right => {}
+            _ => return None,
         }
-        pairs.extend(left.iter().cloned().zip(right.iter().cloned()));
     }
     Some(pairs)
 }
 
 /// `S` when `fact` is `NoMask(S)`.
+///
+/// # Cost
+///
+/// One [`crate::eval::whnf`] of `fact`.
+///
+/// # Mirrors
+///
+/// [`lus_core::depth::no_mask_of`], reading the fact of `lang.md` 4.8 that a
+/// type mentions no mask.
+///
+/// # Called by
+///
+/// [`crate::formation::Walk::open`], `crate::arith::prove_goal`.
 pub fn no_mask_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     fact: &Value,
@@ -888,6 +1427,19 @@ pub fn no_mask_of<S: Terms>(
 /// `Opened` by the judgment of `lang.md` 4.8.
 /// `known` are the facts the hole reads, each the type of one: a
 /// `NoMask(X)` among them says it of `X`.
+///
+/// # Cost
+///
+/// One [`Walk::read`] of `ty` with the judgment `NoMask` and the facts in `known`,
+/// which stops at the first `Mask` or `Opened`.
+///
+/// # Mirrors
+///
+/// [`lus_core::depth::no_mask`], the judgment of `lang.md` 4.8.
+///
+/// # Called by
+///
+/// `crate::arith::prove_goal`.
 pub fn no_mask<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -900,6 +1452,22 @@ pub fn no_mask<S: Terms>(
 /// Checks that no field of a constructor of the type former `id` stores a
 /// `Mask` or an `Opened` (`lang.md` 4.8, LUS4025):
 /// each field is read under the parameters and the fields before it.
+///
+/// # Cost
+///
+/// For each constructor, one [`crate::eval::binder_type`] and one fresh
+/// [`Walk`] with the judgment `Stored` for each field, so one [`Walk::read`] per
+/// field, and each walk has its own count of reads. The context is built by
+/// pushing one local per field, so the walks share its locals.
+///
+/// # Mirrors
+///
+/// [`lus_core::depth::stored`], a type that is kept mentions no mask or open
+/// invariant (`lang.md` 4.8).
+///
+/// # Called by
+///
+/// [`crate::check_rest`], [`crate::check_former`].
 pub(crate) fn check_former_stored<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TypeConId,

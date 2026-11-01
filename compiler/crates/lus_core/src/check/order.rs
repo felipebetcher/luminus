@@ -37,6 +37,10 @@ pub enum Order {
 
 impl Order {
     /// The name of its constructor.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one match.
     pub fn name(self) -> &'static str {
         match self {
             Order::Relaxed => "Relaxed",
@@ -48,6 +52,10 @@ impl Order {
     }
 
     /// The constructor as a program writes it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one match.
     pub fn written(self) -> &'static str {
         match self {
             Order::Relaxed => ".Relaxed",
@@ -59,6 +67,11 @@ impl Order {
     }
 
     /// The order a constructor is, when it is one of `Order`.
+    ///
+    /// # Cost
+    ///
+    /// Constant: reads the five constructors of `Order` from the builtins and
+    /// compares each with `ctor`.
     pub fn of(builtins: &Builtins, ctor: CtorId) -> Option<Order> {
         [
             (builtins.ctor(Known::AtomicOrderCtorRelaxed), Order::Relaxed),
@@ -85,6 +98,8 @@ const READ: &[Order] = &[Order::Relaxed, Order::Acquire, Order::Sequential];
 const WRITE: &[Order] = &[Order::Relaxed, Order::Release, Order::Sequential];
 /// What a fence admits: it orders something.
 const FENCE: &[Order] = &[Order::Acquire, Order::Release, Order::Sequential];
+/// What the store of a rising cell admits: it releases (`lang.md` 4.10).
+const RISE: &[Order] = &[Order::Release, Order::Sequential];
 
 /// The orders an instruction admits at one of its keys (`lang.md` 4.10), by
 /// the place of the instruction in `Builtins::instructions` (`load`,
@@ -92,11 +107,20 @@ const FENCE: &[Order] = &[Order::Acquire, Order::Release, Order::Sequential];
 /// among its keys. `None` where any order is admitted: the `success` of a
 /// compare and exchange, and the `order` of an update in place, whose other
 /// key, `op`, is no order.
+///
+/// # Cost
+///
+/// Constant: one match on the two places.
+///
+/// # Called by
+///
+/// [`Walk::call`], `lus_elab::call::orders_admitted`.
 pub fn admitted(instruction: usize, key: usize) -> Option<&'static [Order]> {
     match (instruction, key) {
-        (0, 0) | (2, 1) => Some(READ),
+        (0, 0) | (2, 1) | (5, 0) => Some(READ),
         (1, 0) => Some(WRITE),
         (4, 0) => Some(FENCE),
+        (6, 0) => Some(RISE),
         _ => None,
     }
 }
@@ -147,6 +171,14 @@ type Instance = (GlobalId, Vec<KeyForm>);
 
 /// What each function refuses at each value of its keys that the walks met,
 /// kept across the groups of a run: a function is judged at one value once.
+///
+/// # Invariants
+///
+/// An entry of `instances` holds all that its function refuses at those keys:
+/// an instance that met an open outer one is not stored, because it knows
+/// only part of that. `open` is empty between two calls of [`check_global`]
+/// and holds, during a walk, exactly the instances being walked, outermost
+/// first.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Orders {
     instances: BTreeMap<Instance, Vec<Refused>>,
@@ -159,6 +191,29 @@ pub struct Orders {
 /// LUS4026 at each call in the body of a global that gives an instruction an
 /// order it does not admit, itself or through a function called with its
 /// keys closed there.
+///
+/// # Cost
+///
+/// Walks the body of the global once, reading each node's running parts with
+/// [`running_parts_under`] and asking [`erased_part`] of each. At each call
+/// of a function with keys it evaluates the key arguments with `eval_at`,
+/// twice in a walk of an instance. A call with keys closed through the
+/// caller's keys walks the callee again, once per distinct function and key
+/// values: the answer is kept in [`Orders`] across calls of this function.
+/// An instance that met an open outer instance is not kept, so it is walked
+/// again where it is met outside. The cost is then the body of the global
+/// plus the bodies of the instances it reaches, each once, and more for the
+/// instances in a cycle of forward declarations.
+///
+/// # Mirrors
+///
+/// `lus_kernel::order::check_orders` checks this again: an atomic instruction
+/// takes only the orders its list admits, through every instance (`lang.md`
+/// 4.10).
+///
+/// # Called by
+///
+/// [`crate::check::erased::check_group`].
 pub fn check_global(
     cx: &Cx,
     orders: &mut Orders,
@@ -283,6 +338,11 @@ impl Walk<'_> {
 
     /// Judges one call: of an instruction, at each order it is given, or of
     /// a function with keys, at the values they are given.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::order::KeyCall` checks this again: a call of a global with
+    /// keys, judged where it runs with its keys (`lang.md` 4.10).
     fn call(
         &mut self,
         scope: &Scope,

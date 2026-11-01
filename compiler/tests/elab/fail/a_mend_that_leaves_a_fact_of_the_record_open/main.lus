@@ -1,0 +1,16 @@
+// The write of `len` mends the access to `q` (lang.md 2.10), and the mend
+// is the constructor at the fields as they are then, with its erased fields
+// found. `late` at the new `len` is a proposition no hypothesis answers:
+// the one in scope speaks of the old `len` (lang.md 2.3).
+
+(Ref, Access) = std.memory;
+
+Q = type (T: 1 Type, n: Nat) {
+    Q(len: u64, slots: Array(T, n),
+      late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit))
+};
+
+set = function (T: 1 Type, n: Nat, q: Ref(Q(T, n)), held: 0 Q(T, n), access: Access(q, held))
+    -> (after: 0 Q(T, n), access: Access(q, after)) {    //~ ERROR LUS2002
+    mut q.len = 7;
+};

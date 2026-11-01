@@ -55,6 +55,26 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
 
     /// A call of an allocator of `memory.lus` in this memory. `None` when
     /// `id` is none of them.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the five allocators. `alloc` and `alloc_array` cost one step, three
+    /// tokens and one [`crate::memory::Memory::open`], and for an array one [`crate::memory::Memory::put`] of
+    /// `count` empty cells (at most `MAX_SLOTS`). `free` and `free_array` close the
+    /// cell and collect what it held: linear in its nodes. `resize_array` closes the
+    /// old array, counts `count` steps, drops the cells past the new end, and puts
+    /// `count` cells: linear in the larger of the two lengths. Each ends by reading
+    /// the result type of the extern once ([`crate::eval::open`] and
+    /// [`crate::eval::whnf`]) to name `.Some` or `.Ok`.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::run_memory`, the allocators of the memory
+    /// library on the checker's memory, `lang.md` 2.15.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::call_global`].
     pub(super) fn heap_call(
         &mut self,
         id: GlobalId,
@@ -65,11 +85,11 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             return Ok(None);
         };
         let arity = match call {
-            Call::Alloc => 2,
-            Call::AllocArray => 3,
-            Call::Free => 5,
-            Call::FreeArray => 6,
-            Call::Resize => 9,
+            Call::Alloc => 4,
+            Call::AllocArray => 5,
+            Call::Free => 6,
+            Call::FreeArray => 7,
+            Call::Resize => 11,
         };
         if args.len() != arity {
             return Err(self.kernel.refuse(at, Why::Arity));
@@ -77,7 +97,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         match call {
             Call::Alloc => self.allocate(id, args, None, at).map(Some),
             Call::AllocArray => {
-                let ValueKind::Integer(_, count) = args[2].kind() else {
+                let ValueKind::Integer(_, count) = args[3].kind() else {
                     return Ok(Some(Next::Stuck(self.waiting(id, args.to_vec()))));
                 };
                 self.allocate(id, args, Some(*count), at).map(Some)
@@ -85,8 +105,8 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             Call::Resize => self.resize(id, args, at).map(Some),
             Call::Free | Call::FreeArray => {
                 let (state, alloc) = match call {
-                    Call::Free => (&args[1], &args[4]),
-                    _ => (&args[2], &args[5]),
+                    Call::Free => (&args[2], &args[5]),
+                    _ => (&args[3], &args[6]),
                 };
                 let Some(mark) = address(alloc) else {
                     return Ok(Some(Next::Stuck(self.waiting(id, args.to_vec()))));
@@ -141,7 +161,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             Err(Fault::Wrong) => return Err(self.malformed(at)),
         }
         let made = self.some(id, args, vec![place, access, alloc], at)?;
-        let given = Value::new(ValueKind::Tuple(few![args[1].clone(), made]));
+        let given = Value::new(ValueKind::Tuple(few![args[2].clone(), made]));
         Ok(Next::Go(Control::Return(given)))
     }
 
@@ -151,11 +171,11 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// and `Alloc`.
     fn resize(&mut self, id: GlobalId, args: &[Value], at: Origin) -> Result<Next, Refusal> {
         let stuck = |machine: &Self| Ok(Next::Stuck(machine.waiting(id, args.to_vec())));
-        let ValueKind::Integer(_, count) = args[5].kind() else {
+        let ValueKind::Integer(_, count) = args[6].kind() else {
             return stuck(self);
         };
         let count = *count;
-        let Some(mark) = address(&args[8]) else {
+        let Some(mark) = address(&args[9]) else {
             return stuck(self);
         };
         if count > crate::memory::MAX_SLOTS {
@@ -203,8 +223,8 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             Err(Fault::Limit) => return Err(self.kernel.refuse(at, Why::Limit)),
             Err(Fault::Wrong) => return Err(self.malformed(at)),
         }
-        let made = self.first_of(id, args, 2, vec![place, access, alloc], at)?;
-        let given = Value::new(ValueKind::Tuple(few![args[2].clone(), made]));
+        let made = self.first_of(id, args, 3, vec![place, access, alloc], at)?;
+        let given = Value::new(ValueKind::Tuple(few![args[3].clone(), made]));
         Ok(Next::Go(Control::Return(given)))
     }
 
@@ -217,7 +237,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         parts: Vec<Value>,
         at: Origin,
     ) -> Result<Value, Refusal> {
-        self.first_of(id, args, 1, parts, at)
+        self.first_of(id, args, 2, parts, at)
     }
 
     /// The first constructor of one field of the type the result of `id` on

@@ -8,6 +8,6 @@ extern keep: function (T: Type, x: T) -> u64;
 
 pass = function (T: Type, x: T) -> u64 { keep(x) };   //~ ERROR LUS6008
 
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     exit(status = pass(x = 5, T = Nat))
 };

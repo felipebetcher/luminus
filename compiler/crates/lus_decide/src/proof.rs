@@ -1746,9 +1746,22 @@ fn argument_type(
 /// is brought there by `array_eq` of the prelude. Each list owes its length
 /// there, and both stood at that position in a call the checker took. At
 /// every other position the argument's own type is the declared one by
-/// conversion, and it is kept as the term reads it. `None` where the
-/// position declares an array and the argument is neither an array nor a
-/// list: no proof rather than one the core refuses.
+/// conversion, and it is kept as the term reads it, with one exception the
+/// other way: an erased array given for a list of cells stands there as that
+/// list (`lang.md` 2.10), and where the chain proves its equation at the
+/// list, `cong` is taken at the list. `None` where the position declares an
+/// array and the argument is neither an array nor a list: no proof rather
+/// than one the core refuses.
+///
+/// # Cost
+///
+/// One evaluation and one forcing of the declared type and of the argument's
+/// type. Where an array stands for a list, one [`type_of_at`] of the chain
+/// and one conversion of the type it is an equation at.
+///
+/// # Called by
+///
+/// `congruence`.
 fn at_declared(
     run: &mut Proofs<'_>,
     (a, b): (TermId, TermId),
@@ -1757,7 +1770,11 @@ fn at_declared(
 ) -> Result<Option<(TermId, TermId)>, CoreError> {
     let env = Env::empty().extend((0..run.depth.0).map(|level| Value::var(Lvl(level))));
     let want = eval_at(run.cx, &env, declared, 0)?;
-    let Value::Array(array) = force_at(run.cx, want, 0)? else {
+    let Value::Array(array) = force_at(run.cx, want.clone(), 0)? else {
+        let have = eval_at(run.cx, &env, node_ty, 0)?;
+        if matches!(force_at(run.cx, have, 0)?, Value::Array(_)) && proves_at(run, made, &want)? {
+            return Ok(Some((declared, made)));
+        }
         return Ok(Some((node_ty, made)));
     };
     let have = eval_at(run.cx, &env, node_ty, 0)?;
@@ -1775,6 +1792,40 @@ fn at_declared(
         }
         _ => Ok(None),
     }
+}
+
+/// Whether the proof `made` is an equation at the type `ty`: its type is
+/// `Eq(X, a, b)` with `X` convertible with `ty`.
+///
+/// # Cost
+///
+/// One [`type_of_at`] of the proof, one forcing, and one conversion.
+///
+/// # Called by
+///
+/// `at_declared`.
+fn proves_at(run: &mut Proofs<'_>, made: TermId, ty: &Value) -> Result<bool, CoreError> {
+    let Some(eq) = run
+        .cx
+        .signature()
+        .builtins()
+        .type_con(library::Known::PreludeEq)
+    else {
+        return Ok(false);
+    };
+    let found = type_of_at(run.cx, run.levels, run.locals, made, 0)?;
+    let Value::TypeCon(id, args) = force_at(run.cx, found, 0)? else {
+        return Ok(false);
+    };
+    let Some(first) = args.first().filter(|_| id == eq) else {
+        return Ok(false);
+    };
+    let at = ConvAt {
+        depth: run.depth,
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    Ok(convert(run.cx, run.levels, at, first, ty, &mut NoSolving)?.is_equal())
 }
 
 /// The value the head of a curried call stands for.

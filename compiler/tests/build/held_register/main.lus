@@ -13,7 +13,7 @@ device = std.device;
 extern BLOCK: Ref(Array(u64, 5000));
 extern block_last: function () -> u64;
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     device.write(at = BLOCK, value = [7; 5000]);
     exit(status = block_last())
 };

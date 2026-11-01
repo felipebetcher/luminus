@@ -17,7 +17,10 @@
 //!   `bound`;
 //! - an `Invariant` reaches nothing;
 //! - a type variable, an application of a variable and a call that does not
-//!   reduce reach `depth` of themselves, which nothing computes;
+//!   reduce reach what `Q` reaches, where a fact in scope, `Le(depth(P),
+//!   depth(Q))` or `Lt(depth(P), .Succ(depth(Q)))` or a function type that
+//!   ends in one, has `P` that part at an instance. With no such fact they
+//!   reach `depth` of themselves, which nothing computes;
 //! - any other type reaches nothing.
 //!
 //! The same walk says whether a type mentions a `Mask` or an `Opened`, which
@@ -60,19 +63,46 @@ pub struct Reach {
 
 /// Everything the type `ty`, which stands under `locals`, reaches, in the
 /// order the walk meets it: the fields in order, the constructors in order,
-/// and a `type` met again at other parameters read where it stands.
+/// and a `type` met again at other parameters read where it stands. `known`
+/// are the types of the facts on a depth in scope, `Le(depth(P), e)` or a
+/// function type that ends in one, read where a part nothing computes
+/// stands; the second answer is the places in `known` of those that bounded
+/// a part.
 ///
 /// `levels` takes the edges that comparing the parameters of a `type` with
 /// those it was met at records. A reach that does not end is `TooDeep`.
+///
+/// # Cost
+///
+/// One [`Walk::judge`] of `ty` with the rules of `depth`: it reads the whole
+/// formation of the type once, as [`Walk::judge`] says, and collects one
+/// [`Reach`] per `Mask`, `Trade` or atom it meets. A [`Reach`] clones the
+/// names of the variables and fields the part stands under. Clones `ty` once.
+///
+/// # Mirrors
+///
+/// `lus_kernel::depth::reaches` checks this again: the bounds of a Mask that a
+/// type reaches, in the order the type gives them (`lang.md` 3.6).
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::depth_hole`,
+/// `crate::arith::translate::Translation::depth_bounds`.
 pub fn reaches(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: Locals<'_>,
     ty: &Value,
-) -> Result<Vec<Reach>, CoreError> {
-    let mut walk = Walk::new(cx, levels, locals, Depth::default());
+    known: &[Value],
+) -> Result<(Vec<Reach>, Vec<usize>), CoreError> {
+    let depth = Depth {
+        found: Vec::new(),
+        known: known.to_vec(),
+        used: Vec::new(),
+    };
+    let mut walk = Walk::new(cx, levels, locals, depth);
     walk.judge(ty.clone(), 0)?;
-    Ok(walk.rules.found)
+    Ok((walk.rules.found, walk.rules.used))
 }
 
 /// The first `Mask` or `Opened` that the type `ty`
@@ -80,6 +110,25 @@ pub fn reaches(
 /// answer is the mention. A family of types is read under its binders. A
 /// part that nothing computes is not a mention: it is asked of where the
 /// type is given.
+///
+/// # Cost
+///
+/// Forces `ty` once per lambda it is under, at most [`MAX_DEPTH`] of
+/// them, closing each body with fresh variables ([`close_body`], one per
+/// family). Then one [`Walk::judge`] with the rules of what a type mentions,
+/// which stops at the first `Mask` or `Opened`. At each type it reads it
+/// calls [`Walk::class_of_whole`], a class walk of that type, and goes no
+/// further into one of class `0`. A reach that does not end (`TooDeep`) is no mention and
+/// gives `None`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::formation::check_former_stored` checks this again: no field of
+/// a type stores a Mask or an Opened (`lang.md` 4.8).
+///
+/// # Called by
+///
+/// `lus_elab::top::never_stored`.
 pub fn stored(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -155,6 +204,25 @@ impl NoMask {
 /// mentions none when one of them says so at an instance (`lang.md`
 /// section 3).
 /// `levels` takes the edges that comparing two types records.
+///
+/// # Cost
+///
+/// One [`Walk::judge`] of `ty`, which stops at the first part that is not
+/// decided. For each type it meets, it calls [`Walk::class_of_whole`] and goes
+/// no further into one of class `0`, and asks every fact in `known` through
+/// [`Walk::said`]: a [`crate::check::nosize::covers_with`] per fact, so a type
+/// read costs the number of facts in scope times a conversion. Clones `ty`
+/// once. A `match` whose reach does not end mentions none and the walk goes
+/// on; any other reach that does not end is `TooDeep`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::formation::no_mask` checks this again: a type mentions no Mask
+/// or Opened (`lang.md` 4.8).
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::no_mask_hole`.
 pub fn no_mask(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -168,6 +236,19 @@ pub fn no_mask(
 }
 
 /// The `S` of a type that is `NoMask(S)`.
+///
+/// # Cost
+///
+/// One [`argument_of`]: a forcing of `ty` and a look at its spine.
+///
+/// # Mirrors
+///
+/// `lus_kernel::formation::no_mask_of` checks this again: the S of a fact
+/// NoMask(S) (`lang.md` 4.8).
+///
+/// # Called by
+///
+/// `lus_elab::holes::shape_of`.
 pub fn no_mask_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     argument_of(
         cx,
@@ -178,6 +259,15 @@ pub fn no_mask_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreEr
 }
 
 /// The `P` of a value that is `depth(P)`.
+///
+/// # Cost
+///
+/// One [`argument_of`]: a forcing of `value` and a look at its spine.
+///
+/// # Called by
+///
+/// `lus_elab::holes::shape_of`,
+/// `crate::arith::translate::Translation::depth_bounds`.
 pub fn depth_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     argument_of(
         cx,
@@ -188,10 +278,15 @@ pub fn depth_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreE
 }
 
 /// The rules of `depth`.
-#[derive(Default)]
 struct Depth {
     /// What was reached so far.
     found: Vec<Reach>,
+    /// The type of each fact on a depth in scope, `Le(depth(P), e)` or a
+    /// function type that ends in one.
+    known: Vec<Value>,
+    /// The places in `known` of the facts that bounded a part, in the order
+    /// first used.
+    used: Vec<usize>,
 }
 
 /// Records one thing the type reaches, where the walk stands.
@@ -204,6 +299,30 @@ fn reach(walk: &mut Walk<'_, Depth>, bound: Value, ty: Value, computed: bool) {
         under,
         path,
     });
+}
+
+/// A part that nothing computes reaches what a fact on its depth in scope
+/// bounds it by, `depth(Q)`, read where it stands: the walk of `Q` there
+/// (`lang.md` 3.6). With no such fact it reaches `depth` of itself. A fact
+/// whose bound is no `depth(Q)` is no bound of a part: it is a fact of 3.1.
+fn bounded(walk: &mut Walk<'_, Depth>, ty: Value, rec: u32) -> Result<(), CoreError> {
+    let depth = walk.level();
+    let known = walk.rules.known.clone();
+    for (number, fact) in known.iter().enumerate() {
+        let Some(bound) =
+            crate::check::nosize::depth_bound_by(walk.cx, walk.levels, depth, (fact, &ty), rec)?
+        else {
+            continue;
+        };
+        let Some(of) = depth_of(walk.cx, &bound, rec)? else {
+            continue;
+        };
+        if !walk.rules.used.contains(&number) {
+            walk.rules.used.push(number);
+        }
+        return walk.judge(of, rec);
+    }
+    atom(walk, ty)
 }
 
 /// A part that nothing computes reaches `depth` of itself.
@@ -245,7 +364,7 @@ impl Rules for Depth {
             .body
             .is_some()
         {
-            return atom(walk, whole);
+            return bounded(walk, whole, rec);
         }
         // An `Invariant` is a fact, and what its content reaches is behind
         // its level.
@@ -294,9 +413,9 @@ impl Rules for Depth {
 
     /// A type variable, an application of a variable, and a field of a
     /// declared value are atoms. Any other type reaches nothing.
-    fn leaf(walk: &mut Walk<'_, Depth>, whole: Value, _: u32) -> Result<(), CoreError> {
+    fn leaf(walk: &mut Walk<'_, Depth>, whole: Value, rec: u32) -> Result<(), CoreError> {
         match whole {
-            Value::Rigid(Head::Var(_) | Head::Global(_), _) => atom(walk, whole),
+            Value::Rigid(Head::Var(_) | Head::Global(_), _) => bounded(walk, whole, rec),
             _ => Ok(()),
         }
     }
@@ -333,6 +452,8 @@ impl Rules for Mentions<'_> {
 
     const SELF_AT: SelfAt = SelfAt::All;
 
+    const ENDLESS_MATCH_ADDS_NOTHING: bool = true;
+
     fn neutral() -> NoMask {
         NoMask::Yes
     }
@@ -341,8 +462,14 @@ impl Rules for Mentions<'_> {
         answer.is_yes()
     }
 
-    /// A fact in scope says it of the whole type, whatever it is made of.
+    /// A type of class `0` has no value in the program and stores nothing,
+    /// so it mentions none (`lang.md` 4.8): a fact such as `Filled(state)`
+    /// is not read through. Otherwise a fact in scope says it of the whole
+    /// type, whatever it is made of.
     fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        if walk.class_of_whole(ty, rec)? == Some(Class4::Zero) {
+            return Ok(true);
+        }
         let former = walk.cx.signature().builtins().global(Known::PreludeNoMask);
         let known = walk.rules.known;
         walk.said(former, known, ty, rec)
@@ -366,9 +493,12 @@ impl Rules for Mentions<'_> {
         {
             return Ok(unread(walk, whole));
         }
+        // A `Blocking` is of the thread that holds it, as its `Mask` is: it is
+        // never stored either (`lang.md` 4.2, 4.8).
         let never = [
             builtins.global(Known::InvariantMask),
             builtins.global(Known::InvariantOpened),
+            builtins.global(Known::EffectsBlocking),
         ];
         if never.contains(&Some(id)) {
             return Ok(NoMask::No(part(walk, whole)));

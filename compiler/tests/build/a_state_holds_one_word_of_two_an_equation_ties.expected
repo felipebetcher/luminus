@@ -1,0 +1,6 @@
+the literal is 2 again after the await
+the second name is the parameter after the await
+the field is read off the record after the await
+the address of the field is found again after the await
+the computed value is held across the await
+exit 0

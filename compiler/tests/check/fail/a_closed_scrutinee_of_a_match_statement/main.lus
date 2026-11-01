@@ -8,6 +8,6 @@
 
 id = function (x: u64) -> u64 { x };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     match id(x = 7) == 0 { .Yes { } .No { puts(text = "wrong"); } };   //~ ERROR LUS2028
 };

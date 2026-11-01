@@ -1,0 +1,29 @@
+// The words of a block from `lo` on, chunk by chunk: each level holds the
+// next at `add(lo, k)`, so the walk of what a field mentions never meets
+// `Self` and reads on to the limit of lang.md 3.6 (4.8). `State` holds it
+// at 0, and is declared at once.
+
+(Host, puts) = std.effects;
+(Ref, Access, at_offset) = std.memory;
+
+Chunk = 0 type {
+    Back(k: Nat),
+};
+
+Holds = tracked type (words: Nat, block: Ref(Array(u64, words)), lo: Nat, chunks: List(Chunk)) {
+    End: Self(block, lo, .Nil),
+    Back(
+        k: Nat,
+        after: List(Chunk),
+        cells: Access(at_offset(block, lo, count = k), [.Uninit; k]),
+        more: Self(block, add(lo, k), after),
+    ): Self(block, lo, .Cons(.Back(k), after)),
+};
+
+State = type (words: Nat, block: Ref(Array(u64, words))) {
+    State(top: u64, chunks: List(Chunk), holds: Holds(block, 0, chunks)),
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    puts(text = "declared");
+};

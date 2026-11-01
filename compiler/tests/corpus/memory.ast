@@ -1,3 +1,10 @@
+(let
+  (tuple
+    (field_pat
+      (name Name)))
+  (path
+    (name std)
+    ghost))
 (extern (pub) Ref
   (type
     (function
@@ -41,6 +48,56 @@
                 (name layout)
                 (arg
                   (name T))))))))))
+(extern (pub) size_word
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (result
+        (tuple_type
+          (binder n
+            (type
+              (name usize)))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name n))))
+                (arg
+                  (call
+                    (name size)
+                    (arg
+                      (name T))))))))))))
+(extern (pub) align_word
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (result
+        (tuple_type
+          (binder n
+            (type
+              (name usize)))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name n))))
+                (arg
+                  (call
+                    (name align)
+                    (arg
+                      (name T))))))))))))
 (extern (pub) retype
   (type
     (function
@@ -4993,6 +5050,23 @@
       (result
         (mark 0
           (type))))))
+(extern (pub) Gave
+  (type
+    (function
+      (binder T
+        (type
+          (mark tracked
+            (type))))
+      (binder token
+        (type
+          (mark 0
+            (name T))))
+      (binder rest
+        (type
+          (type)))
+      (result
+        (mark 0
+          (type))))))
 (extern (pub) Shell
   (type
     (function
@@ -5016,6 +5090,11 @@
           (name Part))
         (default
           (number 1)))
+      (binder taken
+        (type
+          (type))
+        (default
+          (name Unit)))
       (result
         (mark tracked
           (type))))))
@@ -5976,6 +6055,85 @@
               (name address)
               (arg
                 (name at)))))))))
+(extern (pub) address_offset
+  (type
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (name n)))))))
+      (binder i
+        (type
+          (name Nat)))
+      (binder k
+        (type
+          (name Nat)))
+      (binder within
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (name i))
+                (arg
+                  (name k))))
+            (arg
+              (name n)))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (call
+                  (name address)
+                  (arg at
+                    (call
+                      (name at_offset)
+                      (arg
+                        (name at))
+                      (arg
+                        (name i))
+                      (arg count
+                        (name k))))))))
+          (arg
+            (call
+              (name add)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (call
+                      (name address)
+                      (arg
+                        (name at))))))
+              (arg
+                (call
+                  (name mul)
+                  (arg
+                    (name i))
+                  (arg
+                    (call
+                      (name size)
+                      (arg
+                        (name T)))))))))))))
 (extern (pub) eq_ref
   (type
     (function
@@ -6628,9 +6786,18 @@
   (type
     (name Region))
   (ctor Malloc))
+(extern (pub) heap_instance
+  (type
+    (name Name)))
 (def (pub) Heap
   (mark tracked
     (type_def
+      (params
+        (binder inst
+          (type
+            (name Name))
+          (default
+            (name heap_instance))))
       (ctor_decl (pub) Heap))))
 (def (pub) libc
   (type
@@ -6815,9 +6982,18 @@
         (type
           (mark 1
             (type))))
+      (binder inst
+        (type
+          (name Name)))
       (binder state
         (type
-          (name Heap)))
+          (call
+            (name Heap)
+            (arg
+              (name inst)))))
+      (binder fits
+        (type
+          (name Unit)))
       (result
         (tuple_type
           (given state)
@@ -6854,12 +7030,21 @@
         (type
           (mark 1
             (type))))
+      (binder inst
+        (type
+          (name Name)))
       (binder state
         (type
-          (name Heap)))
+          (call
+            (name Heap)
+            (arg
+              (name inst)))))
       (binder count
         (type
           (name usize)))
+      (binder fits
+        (type
+          (name Unit)))
       (result
         (tuple_type
           (given state)
@@ -6912,9 +7097,15 @@
       (binder n
         (type
           (name Nat)))
+      (binder inst
+        (type
+          (name Name)))
       (binder state
         (type
-          (name Heap)))
+          (call
+            (name Heap)
+            (arg
+              (name inst)))))
       (binder at
         (type
           (call
@@ -6978,6 +7169,9 @@
             (name Alloc)
             (arg
               (name at)))))
+      (binder fits
+        (type
+          (name Unit)))
       (result
         (tuple_type
           (given state)
@@ -7061,9 +7255,15 @@
         (type
           (mark 1
             (type))))
+      (binder inst
+        (type
+          (name Name)))
       (binder state
         (type
-          (name Heap)))
+          (call
+            (name Heap)
+            (arg
+              (name inst)))))
       (binder at
         (type
           (call
@@ -7097,9 +7297,15 @@
       (binder n
         (type
           (name Nat)))
+      (binder inst
+        (type
+          (name Name)))
       (binder state
         (type
-          (name Heap)))
+          (call
+            (name Heap)
+            (arg
+              (name inst)))))
       (binder at
         (type
           (call
@@ -7255,16 +7461,51 @@
 (def (pub) Allocator
   (mark *
     (type_def
-      (params
-        (binder id
-          (type
-            (name Region))))
       (ctor_decl (pub) Allocator
         (fields
+          (binder Instance
+            (type
+              (mark 0
+                (type))))
           (binder State
             (type
-              (mark tracked
-                (type))))
+              (function
+                (binder inst
+                  (type
+                    (name Instance)))
+                (result
+                  (mark 1
+                    (type))))))
+          (binder Owned
+            (type
+              (function
+                (binder inst
+                  (type
+                    (name Instance)))
+                (binder T
+                  (type
+                    (type)))
+                (binder at
+                  (type
+                    (call
+                      (name Ref)
+                      (arg
+                        (name T)))))
+                (binder part
+                  (type
+                    (name Part)))
+                (result
+                  (mark tracked
+                    (type))))))
+          (binder Fits
+            (type
+              (function
+                (binder T
+                  (type
+                    (type)))
+                (result
+                  (mark 0
+                    (type))))))
           (binder alloc
             (type
               (function
@@ -7272,9 +7513,21 @@
                   (type
                     (mark 1
                       (type))))
+                (binder inst
+                  (type
+                    (name Instance)))
                 (binder state
                   (type
-                    (name State)))
+                    (call
+                      (name State)
+                      (arg
+                        (name inst)))))
+                (binder fits
+                  (type
+                    (call
+                      (name Fits)
+                      (arg
+                        (name T)))))
                 (result
                   (tuple_type
                     (given state)
@@ -7301,11 +7554,13 @@
                               (binder alloc
                                 (type
                                   (call
-                                    (name Alloc)
+                                    (name Owned)
+                                    (arg
+                                      (name inst))
                                     (arg
                                       (name at))
                                     (arg
-                                      (name id)))))))))))))))
+                                      (number 1)))))))))))))))
           (binder alloc_array
             (type
               (function
@@ -7313,12 +7568,24 @@
                   (type
                     (mark 1
                       (type))))
+                (binder inst
+                  (type
+                    (name Instance)))
                 (binder state
                   (type
-                    (name State)))
+                    (call
+                      (name State)
+                      (arg
+                        (name inst)))))
                 (binder count
                   (type
                     (name usize)))
+                (binder fits
+                  (type
+                    (call
+                      (name Fits)
+                      (arg
+                        (name T)))))
                 (result
                   (tuple_type
                     (given state)
@@ -7358,11 +7625,13 @@
                               (binder alloc
                                 (type
                                   (call
-                                    (name Alloc)
+                                    (name Owned)
+                                    (arg
+                                      (name inst))
                                     (arg
                                       (name at))
                                     (arg
-                                      (name id)))))))))))))))
+                                      (number 1)))))))))))))))
           (binder resize
             (type
               (function
@@ -7373,9 +7642,15 @@
                 (binder n
                   (type
                     (name Nat)))
+                (binder inst
+                  (type
+                    (name Instance)))
                 (binder state
                   (type
-                    (name State)))
+                    (call
+                      (name State)
+                      (arg
+                        (name inst)))))
                 (binder at
                   (type
                     (call
@@ -7436,11 +7711,19 @@
                 (binder alloc
                   (type
                     (call
-                      (name Alloc)
+                      (name Owned)
+                      (arg
+                        (name inst))
                       (arg
                         (name at))
                       (arg
-                        (name id)))))
+                        (number 1)))))
+                (binder fits
+                  (type
+                    (call
+                      (name Fits)
+                      (arg
+                        (name T)))))
                 (result
                   (tuple_type
                     (given state)
@@ -7498,11 +7781,13 @@
                               (binder alloc
                                 (type
                                   (call
-                                    (name Alloc)
+                                    (name Owned)
+                                    (arg
+                                      (name inst))
                                     (arg
                                       (name to))
                                     (arg
-                                      (name id)))))))
+                                      (number 1)))))))
                           (arg
                             (tuple_type
                               (binder access
@@ -7516,11 +7801,13 @@
                               (binder alloc
                                 (type
                                   (call
-                                    (name Alloc)
+                                    (name Owned)
+                                    (arg
+                                      (name inst))
                                     (arg
                                       (name at))
                                     (arg
-                                      (name id)))))))))))))))
+                                      (number 1)))))))))))))))
           (binder free
             (type
               (function
@@ -7528,9 +7815,15 @@
                   (type
                     (mark 1
                       (type))))
+                (binder inst
+                  (type
+                    (name Instance)))
                 (binder state
                   (type
-                    (name State)))
+                    (call
+                      (name State)
+                      (arg
+                        (name inst)))))
                 (binder at
                   (type
                     (call
@@ -7548,11 +7841,13 @@
                 (binder alloc
                   (type
                     (call
-                      (name Alloc)
+                      (name Owned)
+                      (arg
+                        (name inst))
                       (arg
                         (name at))
                       (arg
-                        (name id)))))
+                        (number 1)))))
                 (result
                   (tuple_type
                     (given state))))))
@@ -7566,9 +7861,15 @@
                 (binder n
                   (type
                     (name Nat)))
+                (binder inst
+                  (type
+                    (name Instance)))
                 (binder state
                   (type
-                    (name State)))
+                    (call
+                      (name State)
+                      (arg
+                        (name inst)))))
                 (binder at
                   (type
                     (call
@@ -7593,20 +7894,526 @@
                 (binder alloc
                   (type
                     (call
-                      (name Alloc)
+                      (name Owned)
+                      (arg
+                        (name inst))
                       (arg
                         (name at))
                       (arg
-                        (name id)))))
+                        (number 1)))))
                 (result
                   (tuple_type
-                    (given state)))))))))))
+                    (given state))))))
+          (binder split
+            (type
+              (mark tracked
+                (function
+                  (binder inst
+                    (type
+                      (name Instance)))
+                  (binder T
+                    (type
+                      (type)))
+                  (binder at
+                    (type
+                      (call
+                        (name Ref)
+                        (arg
+                          (name T)))))
+                  (binder p
+                    (type
+                      (name Part)))
+                  (binder q
+                    (type
+                      (name Part)))
+                  (binder alloc
+                    (type
+                      (call
+                        (name Owned)
+                        (arg
+                          (name inst))
+                        (arg
+                          (name at))
+                        (arg
+                          (call
+                            (name part_sum)
+                            (arg
+                              (name p))
+                            (arg
+                              (name q)))))))
+                  (result
+                    (tuple_type
+                      (binder left
+                        (type
+                          (call
+                            (name Owned)
+                            (arg
+                              (name inst))
+                            (arg
+                              (name at))
+                            (arg
+                              (name p)))))
+                      (binder right
+                        (type
+                          (call
+                            (name Owned)
+                            (arg
+                              (name inst))
+                            (arg
+                              (name at))
+                            (arg
+                              (name q)))))))))))
+          (binder join
+            (type
+              (mark tracked
+                (function
+                  (binder inst
+                    (type
+                      (name Instance)))
+                  (binder T
+                    (type
+                      (type)))
+                  (binder at
+                    (type
+                      (call
+                        (name Ref)
+                        (arg
+                          (name T)))))
+                  (binder p
+                    (type
+                      (name Part)))
+                  (binder q
+                    (type
+                      (name Part)))
+                  (binder left
+                    (type
+                      (call
+                        (name Owned)
+                        (arg
+                          (name inst))
+                        (arg
+                          (name at))
+                        (arg
+                          (name p)))))
+                  (binder right
+                    (type
+                      (call
+                        (name Owned)
+                        (arg
+                          (name inst))
+                        (arg
+                          (name at))
+                        (arg
+                          (name q)))))
+                  (result
+                    (tuple_type
+                      (binder alloc
+                        (type
+                          (call
+                            (name Owned)
+                            (arg
+                              (name inst))
+                            (arg
+                              (name at))
+                            (arg
+                              (call
+                                (name part_sum)
+                                (arg
+                                  (name p))
+                                (arg
+                                  (name q)))))))))))))
+          (binder leak
+            (type
+              (mark tracked
+                (function
+                  (binder inst
+                    (type
+                      (name Instance)))
+                  (binder T
+                    (type
+                      (type)))
+                  (binder at
+                    (type
+                      (call
+                        (name Ref)
+                        (arg
+                          (name T)))))
+                  (binder part
+                    (type
+                      (name Part)))
+                  (binder alloc
+                    (type
+                      (call
+                        (name Owned)
+                        (arg
+                          (name inst))
+                        (arg
+                          (name at))
+                        (arg
+                          (name part)))))))))
+          (binder plain
+            (type
+              (function
+                (binder inst
+                  (type
+                    (name Instance)))
+                (binder T
+                  (type
+                    (type)))
+                (binder at
+                  (type
+                    (call
+                      (name Ref)
+                      (arg
+                        (name T)))))
+                (binder part
+                  (type
+                    (name Part)))
+                (binder plain
+                  (type
+                    (call
+                      (name NoMask)
+                      (arg
+                        (name T)))))
+                (result
+                  (call
+                    (name NoMask)
+                    (arg
+                      (call
+                        (name Owned)
+                        (arg
+                          (name inst))
+                        (arg
+                          (name at))
+                        (arg
+                          (name part)))))))))
+          (binder objective
+            (type
+              (function
+                (binder inst
+                  (type
+                    (name Instance)))
+                (binder T
+                  (type
+                    (type)))
+                (binder at
+                  (type
+                    (call
+                      (name Ref)
+                      (arg
+                        (name T)))))
+                (binder part
+                  (type
+                    (name Part)))
+                (result
+                  (call
+                    (name Objective)
+                    (arg
+                      (call
+                        (name Owned)
+                        (arg
+                          (name inst))
+                        (arg
+                          (name at))
+                        (arg
+                          (name part)))))))))
+          (binder shallow
+            (type
+              (function
+                (binder inst
+                  (type
+                    (name Instance)))
+                (binder T
+                  (type
+                    (type)))
+                (binder at
+                  (type
+                    (call
+                      (name Ref)
+                      (arg
+                        (name T)))))
+                (binder part
+                  (type
+                    (name Part)))
+                (result
+                  (call
+                    (name Lt)
+                    (arg
+                      (call
+                        (name depth)
+                        (arg
+                          (call
+                            (name Owned)
+                            (arg
+                              (name inst))
+                            (arg
+                              (name at))
+                            (arg
+                              (name part))))))
+                    (arg
+                      (call
+                        (ctor Succ)
+                        (arg
+                          (call
+                            (name depth)
+                            (arg
+                              (name T)))))))))))
+          (binder objective_instance
+            (type
+              (call
+                (name Objective)
+                (arg
+                  (name Instance)))))
+          (binder home
+            (type
+              (function
+                (binder here
+                  (type
+                    (name Unit)))
+                (result
+                  (name Instance))))))))))
+(def (pub) HeapState
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (result
+      (mark tracked
+        (type)))
+    (body
+      (block
+        (tail
+          (call
+            (name Heap)
+            (arg
+              (name inst))))))))
+(def (pub) HeapAlloc
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder T
+      (type
+        (type)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name T)))))
+    (binder part
+      (type
+        (name Part)))
+    (result
+      (mark tracked
+        (type)))
+    (body
+      (block
+        (tail
+          (call
+            (name Alloc)
+            (arg
+              (name at))
+            (arg
+              (name heap))
+            (arg
+              (name part))))))))
+(def (pub) HeapFits
+  (function
+    (binder T
+      (type
+        (type)))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (name Unit))))))
+(def heap_split
+  (mark tracked
+    (function
+      (binder inst
+        (type
+          (name Name)))
+      (binder T
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder p
+        (type
+          (name Part)))
+      (binder q
+        (type
+          (name Part)))
+      (binder alloc
+        (type
+          (call
+            (name Alloc)
+            (arg
+              (name at))
+            (arg
+              (name heap))
+            (arg
+              (call
+                (name part_sum)
+                (arg
+                  (name p))
+                (arg
+                  (name q)))))))
+      (result
+        (tuple_type
+          (binder left
+            (type
+              (call
+                (name Alloc)
+                (arg
+                  (name at))
+                (arg
+                  (name heap))
+                (arg
+                  (name p)))))
+          (binder right
+            (type
+              (call
+                (name Alloc)
+                (arg
+                  (name at))
+                (arg
+                  (name heap))
+                (arg
+                  (name q)))))))
+      (body
+        (block
+          (tail
+            (call
+              (name split_alloc)
+              (arg
+                (name at))
+              (arg by
+                (name heap))
+              (arg p
+                (name p))
+              (arg q
+                (name q)))))))))
+(def heap_join
+  (mark tracked
+    (function
+      (binder inst
+        (type
+          (name Name)))
+      (binder T
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder p
+        (type
+          (name Part)))
+      (binder q
+        (type
+          (name Part)))
+      (binder left
+        (type
+          (call
+            (name Alloc)
+            (arg
+              (name at))
+            (arg
+              (name heap))
+            (arg
+              (name p)))))
+      (binder right
+        (type
+          (call
+            (name Alloc)
+            (arg
+              (name at))
+            (arg
+              (name heap))
+            (arg
+              (name q)))))
+      (result
+        (tuple_type
+          (binder alloc
+            (type
+              (call
+                (name Alloc)
+                (arg
+                  (name at))
+                (arg
+                  (name heap))
+                (arg
+                  (call
+                    (name part_sum)
+                    (arg
+                      (name p))
+                    (arg
+                      (name q)))))))))
+      (body
+        (block
+          (tail
+            (call
+              (name join_alloc)
+              (arg
+                (name at))
+              (arg by
+                (name heap))
+              (arg p
+                (name p))
+              (arg q
+                (name q)))))))))
+(def heap_leak
+  (mark tracked
+    (function
+      (binder inst
+        (type
+          (name Name)))
+      (binder T
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder part
+        (type
+          (name Part)))
+      (binder alloc
+        (type
+          (call
+            (name Alloc)
+            (arg
+              (name at))
+            (arg
+              (name heap))
+            (arg
+              (name part)))))
+      (body
+        (block
+          (tail
+            (call
+              (name leak)
+              (arg
+                (name at))
+              (arg by
+                (name heap))
+              (arg part
+                (name part)))))))))
 (def (pub) malloc
   (type
-    (call
-      (name Allocator)
-      (arg
-        (name heap))))
+    (name Allocator))
   (call
     (ctor Allocator)
     (arg
@@ -7618,7 +8425,29 @@
     (arg
       (name free))
     (arg
-      (name free_array))))
+      (name free_array))
+    (arg Instance
+      (name Name))
+    (arg State
+      (name HeapState))
+    (arg Owned
+      (name HeapAlloc))
+    (arg Fits
+      (name HeapFits))
+    (arg split
+      (name heap_split))
+    (arg join
+      (name heap_join))
+    (arg leak
+      (name heap_leak))
+    (arg home
+      (lambda
+        (field_pat
+          (name here))
+        (body
+          (block
+            (tail
+              (name heap_instance))))))))
 (def (pub) checker_heap
   (function
     (result

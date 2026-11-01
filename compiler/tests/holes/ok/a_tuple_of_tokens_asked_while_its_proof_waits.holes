@@ -1,0 +1,9 @@
+hole compiler/tests/holes/ok/a_tuple_of_tokens_asked_while_its_proof_waits/main.lus:16:30
+  goal Le(1, 9)
+  decided
+hole compiler/tests/holes/ok/a_tuple_of_tokens_asked_while_its_proof_waits/main.lus:17:37
+  goal Le(1, 9)
+  decided
+hole compiler/tests/holes/ok/a_tuple_of_tokens_asked_while_its_proof_waits/main.lus:18:18
+  goal Le(1, 9)
+  decided

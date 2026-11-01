@@ -46,6 +46,13 @@ use crate::path::{Field, fields_of};
 /// One fact a hole may use: how a reader names it, the proof term, and the
 /// type it proves. Both terms stand under the binders of the hole's
 /// metavariable.
+///
+/// # Invariants
+///
+/// `term` and `ty` stand under the binders of the metavariable of the hole that
+/// read them, not under the locals of the scope they came from. When `kept` is
+/// set, both are the terms of the two values it holds, written under those
+/// binders.
 #[derive(Clone, Debug)]
 pub struct Hypothesis {
     /// The name of the local, or the path to the field: `vector.len_ok`.
@@ -115,6 +122,16 @@ const MAX_QUOTED: usize = 40;
 
 /// How an error lists a fact with no name (`lang.md` 3.1): "the `proof` bound
 /// by `_` at line 12".
+///
+/// # Cost
+///
+/// One [`line_of`], a binary search of the line starts of the file, and for most
+/// origins one [`quoted`]. It formats one string; nothing in it walks a term.
+///
+/// # Called by
+///
+/// [`crate::hypotheses::ScopeRead::of`],
+/// [`crate::hypotheses::facts_of_a_statement`].
 pub fn origin_text(ctx: &Ctx, origin: Anonymous) -> String {
     match origin {
         Anonymous::Pattern {
@@ -165,11 +182,31 @@ pub fn origin_text(ctx: &Ctx, origin: Anonymous) -> String {
 }
 
 /// The 1-based line a place starts on.
+///
+/// # Cost
+///
+/// A binary search of the line starts of the file: logarithmic in the number of
+/// lines.
+///
+/// # Called by
+///
+/// [`crate::hypotheses::origin_text`], `crate::tokens::went_text`,
+/// `crate::meets::exits_differ`, `crate::memory::full`.
 pub(crate) fn line_of(ctx: &Ctx, at: Loc) -> u32 {
     ctx.session().sources.position(at.file, at.span.start).line
 }
 
 /// The source text of a place, when it is short and on one line.
+///
+/// # Cost
+///
+/// Trims the text of the place, so linear in the length of the place, and copies
+/// at most `MAX_QUOTED` bytes; a longer text, or one of several lines, gives
+/// nothing.
+///
+/// # Called by
+///
+/// [`crate::hypotheses::origin_text`].
 pub(crate) fn quoted(ctx: &Ctx, at: Loc) -> Option<String> {
     let text = ctx.session().sources.text(at.file);
     let found = text.get(at.span.start as usize..at.span.end as usize)?;
@@ -197,6 +234,11 @@ const MAX_BEYOND: u32 = 256;
 /// of a path into a record. A goal not proved under it is not decided,
 /// since a fact past it may be the one that proves the goal, so it is
 /// written down for the error of the hole (LUS9002).
+///
+/// # Invariants
+///
+/// `notes` holds each sentence once, whichever local reached the limit that says
+/// it: [`InScope::note`] is the only way a note is added.
 #[derive(Clone, Debug, Default)]
 pub struct InScope {
     /// The facts, in scope order.
@@ -222,6 +264,16 @@ impl InScope {
 ///
 /// Nothing here depends on the goal, so one read serves every goal asked
 /// in one scope. A stated fact is read the first time a goal reads it.
+///
+/// # Invariants
+///
+/// Nothing in it depends on the goal, so one read serves every goal asked in
+/// the scope it was read in. `stated` is in scope order, and `spoken` keeps,
+/// for each of the two kinds of stated fact a goal may leave out, how the
+/// hypotheses of `first` speak of its names: it is worked out the first time a
+/// goal asks and is the same for every goal after. A read is stale once a
+/// local, a record a rebind opened, a token used, a definition in force or a
+/// solution changes.
 pub struct ScopeRead {
     /// The hypotheses that every goal reads, and the limits their reading
     /// met.
@@ -260,6 +312,33 @@ impl ScopeRead {
     /// over, as a local that says nothing about the goal is. A hole that
     /// then has too few facts is a counterexample and an error of its own
     /// (`lang.md` 3.1).
+    ///
+    /// # Cost
+    ///
+    /// Reads every local in scope at the site, once, so a site under `n` locals
+    /// costs at least `n`. For each local it asks `is_goal_form` of its type,
+    /// and then:
+    ///
+    /// - a proof moves under the binders of the metavariable: two
+    ///   [`lus_core::quote::quote`] of the value and the type, one
+    ///   [`lus_core::eval::eval`] of each in the environment of the site, and
+    ///   two quotes again to write them, so four quotes of whole values for
+    ///   each hypothesis; one kept with its local costs two quotes;
+    /// - a record is read field by field down to `MAX_FIELDS` (3) deep, with one
+    ///   projection and one `eval` for each field, and past that depth
+    ///   `could_hold_a_fact` looks at up to `MAX_BEYOND` (256) more fields.
+    ///
+    /// The facts the checker states of a token are only gathered here; they are
+    /// read when a goal asks, by [`ScopeRead::for_goal`].
+    /// [`crate::equal_types::is_known`] walks the type of each record whose
+    /// fields it keeps, so such a local costs a walk of its type besides.
+    /// `crate::ctx::Ctx::read_scope` keeps one read and reuses it while nothing
+    /// it read from changes, so a site is read again when the scope changed,
+    /// not once for each hole.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::read_scope`, `crate::ctx::Ctx::read_again_is`.
     pub fn of(ctx: &mut Ctx, site: &HoleSite) -> ScopeRead {
         let mut found = InScope::default();
         let mut stated = Vec::new();
@@ -392,7 +471,29 @@ impl ScopeRead {
             };
             let known = crate::equal_types::is_known(ctx, &local.ty).unwrap_or(false)
                 && own.is_none_or(|own| crate::equal_types::is_known(ctx, &own).unwrap_or(false));
-            if let Some(kept) = kept.filter(|_| !through && known && ctx.cx().work_left() > 0) {
+            // A read that names a name the checker gave after the local
+            // reads what that level holds here, which a later hole may hold
+            // another local at: it is not kept (`lang.md` 4.2). The facts
+            // stand under the binders of the hole, of which `places` are at
+            // or below the local. Nor is a read that names an unknown, which
+            // a later solution makes another read.
+            let past = |ctx: &mut Ctx, (facts, _): &(Vec<(String, Value, Value)>, Vec<String>)| {
+                let values: Vec<Value> = facts
+                    .iter()
+                    .flat_map(|(_, value, ty)| [value.clone(), ty.clone()])
+                    .collect();
+                let open = values.iter().any(|value| {
+                    ctx.quote(value).map_or(true, |term| {
+                        lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
+                    })
+                });
+                open || crate::facts::levels_of(ctx, &values).map_or(true, |levels| {
+                    levels.iter().any(|level| level.0 as usize >= places)
+                })
+            };
+            if let Some(kept) = kept
+                .filter(|kept| !through && known && ctx.cx().work_left() > 0 && !past(ctx, kept))
+            {
                 crate::tokens::keep_fields(ctx, at, &local, &defs, places, kept);
             }
         }
@@ -408,6 +509,19 @@ impl ScopeRead {
     /// the two kinds of stated fact, whether the goal reads it: two goals
     /// that answer the same read the same hypotheses. A goal that is not
     /// known yet may mention anything, and reads them all.
+    ///
+    /// # Cost
+    ///
+    /// Clones the hypotheses every goal reads, so linear in them. For each
+    /// stated fact it decides whether the goal reads it: `speaks_of` searches
+    /// the goal and then the hypotheses with a budget of `MAX_MENTIONS` (4096)
+    /// values, the hypotheses once for all goals (kept in `spoken`), and a
+    /// stated fact is read, with [`ScopeRead::of`]'s own cost for one local,
+    /// the first time a goal reads it and kept after.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::read_site`, `crate::ctx::Ctx::read_again_is`.
     pub fn for_goal(
         &self,
         ctx: &mut Ctx,
@@ -934,7 +1048,12 @@ fn moved(
     let through = ctx.cx().def_reads() != reads;
     let term = written_under(ctx, site, &moved_value)?;
     let ty = written_under(ctx, site, &moved_ty)?;
-    let kept = match through || ctx.cx().work_left() == 0 {
+    // An unknown the fact names may be solved after this hole, and a read
+    // then computes what its solution makes of the fact, where what was kept
+    // would still name the call the unknown stood in: it is not kept.
+    let open = lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
+        || lus_core::zonk::has_unsolved_meta(ctx.cx(), ty).is_some();
+    let kept = match through || open || ctx.cx().work_left() == 0 {
         true => None,
         false => crate::tokens::keep_fact(ctx, at, local, defs, places, (moved_value, moved_ty)),
     };
@@ -991,6 +1110,9 @@ fn fields_again_are(
     let mark = ctx.cx().store().mark();
     let mut now = InScope::default();
     let mut read = Some((Vec::new(), Vec::new()));
+    // What was kept names no name the checker gave after it, so the scope
+    // is read again with every value written out (`lang.md` 4.2).
+    ctx.cx().names_off();
     if let Some((term, value)) = root_of(ctx, site, local) {
         let text = ctx.text_of(local.name);
         let root = Root::of(false, at, local, defs);
@@ -1004,6 +1126,7 @@ fn fields_again_are(
             &mut read,
         );
     }
+    ctx.cx().names_back_on();
     let cut = ctx.cx().work_left() == 0;
     let names = |name: Name| name.0.to_string();
     let text = |ctx: &mut Ctx, value: &Value| {
@@ -1076,6 +1199,16 @@ fn written_under(ctx: &mut Ctx, site: &HoleSite, moved: &Value) -> Option<TermId
 /// The value of a term of the binders of a metavariable, in a scope that
 /// stands under those binders and sometimes under more. A value names its
 /// binders by level, so one read here stands at any greater depth.
+///
+/// # Cost
+///
+/// One [`lus_core::eval::eval`] of the term in [`fresh_env`] of the arity, so
+/// the cost of that evaluation; the environment is shared, not built.
+///
+/// # Called by
+///
+/// `crate::holes::Decide::read_hypotheses`, `crate::holes::closing`,
+/// `crate::holes::equal_pairs`, [`crate::hypotheses::refinements`].
 pub(crate) fn value_of(cx: &Cx, arity: Lvl, term: TermId) -> Option<Value> {
     lus_core::eval::eval(cx, &fresh_env(arity), term).ok()
 }
@@ -1086,6 +1219,22 @@ pub(crate) fn value_of(cx: &Cx, arity: Lvl, term: TermId) -> Option<Value> {
 /// depth and shared: the environment of `count` binders is the one of
 /// `count - 1` with one more variable, and an `Env` is a persistent list
 /// whose pushes share what was there.
+///
+/// # Cost
+///
+/// The first call that asks for `count` binders pushes the variables the thread
+/// has not made yet; every other call clones a shared list, constant time.
+///
+/// # Invariants
+///
+/// The environments are kept for the life of the thread and are never changed:
+/// the one of `count` binders is the one of `count - 1` with one variable
+/// pushed.
+///
+/// # Called by
+///
+/// [`crate::hypotheses::value_of`], `crate::holes::Decide::prepared_scope`,
+/// `crate::holes::parts_of_goal`, `crate::holes::unfolding_env`.
 pub(crate) fn fresh_env(count: Lvl) -> Env {
     thread_local! {
         static FRESH: RefCell<Vec<Env>> = RefCell::new(vec![Env::empty()]);
@@ -1110,18 +1259,61 @@ pub(crate) fn fresh_env(count: Lvl) -> Env {
 /// under the binders of the metavariable, which number them again, so the
 /// refinements are moved with them. One that cannot be moved is dropped: the
 /// goal is then decided without it and fails with a counterexample.
+///
+/// # Cost
+///
+/// For each binder of the site that a branch defined, one clone of the
+/// definition, one move under the binders (a [`lus_core::quote::quote`], an
+/// [`lus_core::eval::eval`] and a second quote) and one [`value_of`]. Linear in
+/// the binders of the site and the size of their definitions; none for a binder
+/// no branch defined, which costs a lookup. A name moved under the same
+/// binders before it for an earlier site is taken as it was moved then
+/// ([`crate::ctx::Ctx::moved_names`]), so a name costs its move once in a block.
+///
+/// # Called by
+///
+/// `crate::ctx::Ctx::read_scope`, `crate::ctx::Ctx::ask_once`,
+/// `crate::ctx::Ctx::read_again_is`.
 pub fn refinements(ctx: &mut Ctx, site: &HoleSite) -> Vec<(Lvl, Value)> {
     let mut found = Vec::new();
+    // The binders before each one, as one number: a name moved under the
+    // same binders before it is the same value.
+    let mut before: u64 = 0;
     for (at, level) in site.binders.iter().enumerate() {
-        let Some(value) = ctx.cx().def(*level).cloned() else {
-            continue;
+        let below = before;
+        before = before.rotate_left(5).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(level.0);
+        // A name is the definition of its binder too: one step, written
+        // over the names before it and never with itself, so a hole reads
+        // a long index as a name and its one equation (`lang.md` 3.1, 4.2).
+        let (value, named) = match ctx.cx().def(*level).cloned() {
+            Some(value) => (value, false),
+            None => match ctx.cx().name_of(*level).cloned() {
+                Some(value) => (value, true),
+                None => continue,
+            },
         };
-        let Some(term) = under_the_binders(ctx, site, &value) else {
+        let key = ctx
+            .local_at(*level)
+            .map(|local| (*level, local.pushed(), at, below));
+        if let Some(moved) = key
+            .filter(|_| named)
+            .and_then(|key| ctx.moved_names.get(&key).cloned())
+        {
+            found.push((Lvl(u32::try_from(at).unwrap_or(u32::MAX)), moved));
+            continue;
+        }
+        let was = ctx.cx().hide_name(named.then_some(*level));
+        let term = under_the_binders(ctx, site, &value);
+        ctx.cx().hide_name(was);
+        let Some(term) = term else {
             continue;
         };
         let Some(moved) = value_of(ctx.cx(), site.arity, term) else {
             continue;
         };
+        if let Some(key) = key.filter(|_| named) {
+            ctx.moved_names.insert(key, moved.clone());
+        }
         found.push((Lvl(u32::try_from(at).unwrap_or(u32::MAX)), moved));
     }
     found

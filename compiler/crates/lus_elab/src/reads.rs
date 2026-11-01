@@ -99,8 +99,10 @@ struct Reading {
 /// What the decision read of one hypothesis.
 #[derive(Clone, Default)]
 pub(crate) struct FactRead {
-    /// Its type as a report writes it.
-    pub shown: Option<String>,
+    /// Its type as a report writes it, with the names in scope it was
+    /// written under: a binder of the type that one of them names is
+    /// written apart from it, as `at'1`.
+    pub shown: Option<(u64, String)>,
     /// Whether its type holds no read of a content, when that was asked.
     pub no_read: Option<bool>,
     /// Its proof written with every solution, once that and its type hold

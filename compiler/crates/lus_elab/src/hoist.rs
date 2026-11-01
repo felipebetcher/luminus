@@ -85,19 +85,9 @@ pub fn point(
 /// there is in code where it stands, as the call a statement binds itself
 /// is: what it gives is the value of the block. So it is not bound in front,
 /// and the cells that end before the value is given end before the call
-/// (`lang.md` 2.10, 2.14).
-pub fn tail_point(
-    ctx: &mut Ctx,
-    tail: ExprId,
-    expected: Option<&Value>,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
-    tail_point_with(ctx, tail, (expected, Root::Expected), body)
-}
-
-/// The same where what `body` makes is not the value of the tail alone: the
-/// type of what it makes, and the type of the value, which an operator of
-/// two literals that is the value takes.
+/// (`lang.md` 2.10, 2.14). What `body` makes need not be the value of the
+/// tail alone: `made` is the type of what it makes, and `value` the type of
+/// the value, which an operator of two literals that is the value takes.
 pub fn tail_point_of(
     ctx: &mut Ctx,
     tail: ExprId,
@@ -107,7 +97,7 @@ pub fn tail_point_of(
     tail_point_with(ctx, tail, (made, Root::Given(value)), body)
 }
 
-/// [`tail_point`] and [`tail_point_of`].
+/// [`tail_point_of`], and the same where what `body` makes is the value.
 fn tail_point_with(
     ctx: &mut Ctx,
     tail: ExprId,
@@ -913,6 +903,7 @@ fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
                 branches,
                 default: None,
                 on_a_binding: false,
+                place: None,
             });
             ctx.add(Term::Match(id), binding.origin)
         }
@@ -937,7 +928,9 @@ fn one_call(ctx: &mut Ctx, expr: ExprId) -> Elab<Binding> {
     let origin = ctx.origin_of_expr(expr);
     ctx.stand_in_code(expr);
     let (value, result) = crate::expr::infer(ctx, expr)?;
-    let ty = ctx.quote(&result)?;
+    // The type of the binding is written with the names in force, so an
+    // index built over many statements is one name here (`lang.md` 4.2).
+    let ty = ctx.quote_named(&result)?;
     let name = crate::tokens::name_of_call(ctx, expr, value);
     let level = ctx.push_bound(None, name, result.clone(), None);
     ctx.set_in_front(expr, Some(InFront::Part(level, result)));
@@ -1128,11 +1121,19 @@ fn tuple_of_value_and_equation(
     let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
         Some(eq) => {
             let tuple = Value::Tuple(Lazy::ready(result.clone()), fields.into());
-            let args = vec![result.clone(), Value::var(bound), tuple];
+            let args = vec![result.clone(), Value::var(bound), tuple.clone()];
             let ty = Value::TypeCon(eq, args.into());
             let term = ctx.quote(&ty)?;
             let name = ctx.no_name();
             ctx.push_bound(None, name, ty, Some(Mark::Erased));
+            // In the branch the scrutinee is its constructor, a name refined
+            // in the whole context (`lang.md` 2.6), as the kernel reads the
+            // `match`: a fact read off a field of the binding is the fact of
+            // that field. The hypothesis above speaks of the binding before
+            // the branch refines it.
+            if ctx.cx().def(bound).is_none() {
+                ctx.cx_mut().push_def(bound, tuple);
+            }
             vec![Binder::new(name, term, Written::Ghost, false)]
         }
         None => Vec::new(),

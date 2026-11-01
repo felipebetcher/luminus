@@ -1,0 +1,48 @@
+// A call of an async function builds its future and runs nothing: the
+// arguments and the equation that they are the ones it names (lang.md 2.5).
+// Taking the future apart ends it; the sleep in the body never happens.
+
+(Event, Host, Exited, puts) = std.effects;
+(Instant, Duration, never) = std.system;
+(Future) = std.driver;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+nap = async function (times: u64) -> u64 {
+    (until) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    match slept {
+        .Ok { puts(text = "slept"); }
+        .Error { puts(text = "the sleep failed"); }
+    };
+    times
+};
+
+// With no parameters the future holds `.Args`.
+rest = async function () -> u64 {
+    (until) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    match slept {
+        .Ok { puts(text = "rested"); }
+        .Error { puts(text = "the rest failed"); }
+    };
+    1
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    .Future(args = held) = nap(times = 3);
+    match held.times == 3 {
+        .Yes { puts(text = "the future holds its arguments, and nothing ran"); }
+        .No { puts(text = "the future holds other arguments"); }
+    };
+    .Future(args = none) = rest();
+    .Ok(value = { })
+};

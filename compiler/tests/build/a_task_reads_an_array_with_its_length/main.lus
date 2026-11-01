@@ -1,0 +1,75 @@
+// An async function takes the address of an array with its length: the
+// type of the address names the length, and the type of the fact that
+// `count` is that length names both. Across the `await`, the state keeps
+// them, equal as one tuple to the arguments the task started with (lang.md
+// 2.5, 2.13), and after it the task reads them and gives the address back,
+// at the type the length still names.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Loop, TaskCell) = std.driver;
+(Instant, Duration, never) = std.system;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+counted = async function (n: Nat, values: Ref(Array(u64, n)), count: u64, count_ok: Eq(nat(count), n))
+    -> (count: u64, at: Ref(Array(u64, n))) {
+    (until) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    match slept {
+        .Ok { puts(text = "slept with the array's address kept"); }
+        .Error { puts(text = "the sleep failed"); }
+    };
+    (count, at = values)
+};
+
+count_four = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Loop(inline, inst, thread),
+    values: Ref(Array(u64, 4)),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result((rt: Loop(inline, inst, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(counted, (values, count = 4, n = 4, count_ok = .Refl))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = counted(values, count = 4, n = 4, count_ok = .Refl), at = cell, rt, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result.count == 4 {
+        .Yes { puts(text = "the task gave the length and the address back"); }
+        .No { puts(text = "the task gave another length"); }
+    };
+    memory.free(at = cell);
+    .Ok(value = (rt = again))
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    data: Array(u64, 4) = [3, 9, 4, 1];
+    .Some(value = (rt = here)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = count_four(rt = here, values = data.ref) else {
+        .Error(reason) { .Error(reason) }
+    };
+    driver.close(rt = after);
+    close_heap();
+    .Ok(value = { })
+};

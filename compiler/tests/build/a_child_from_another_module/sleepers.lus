@@ -1,0 +1,30 @@
+// An async function of a module of its own, which another module awaits.
+
+(Event, Host, puts) = std.effects;
+(Instant, Duration, never) = std.system;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+pub naps = async function () -> u64 {
+    (until = first) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until = first).await;
+    match slept {
+        .Ok { puts(text = "slept once"); }
+        .Error { puts(text = "the first sleep failed"); }
+    };
+    (until = second) = wake_at(duration = short);
+    .Sleep(result = again) = driver.sleep_until(until = second).await;
+    match again {
+        .Ok { puts(text = "slept twice"); }
+        .Error { puts(text = "the second sleep failed"); }
+    };
+    2
+};

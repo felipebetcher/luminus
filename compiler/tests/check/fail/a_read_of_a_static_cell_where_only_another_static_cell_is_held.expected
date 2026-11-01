@@ -1,8 +1,8 @@
-error[LUS4018]: there is no access here: no `memory.Access(counter, _, _)` is in scope for `access`
+error[LUS4018]: there is no access here: no `Access(counter, _, _)` is in scope for `access`
   --> compiler/tests/check/fail/a_read_of_a_static_cell_where_only_another_static_cell_is_held/main.lus:13:12
    |
 13 |     (got = counter.deref, read)   //~ ERROR LUS4018
    |            ^^^^^^^^^^^^^
    = binder: access
-   = request: memory.Access(counter, _, _)
+   = request: Access(counter, _, _)
 1 error

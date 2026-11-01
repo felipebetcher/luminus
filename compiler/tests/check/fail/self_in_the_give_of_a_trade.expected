@@ -1,0 +1,10 @@
+error[LUS5004]: a type mentions itself where it is not strictly positive
+ --> compiler/tests/check/fail/self_in_the_give_of_a_trade/main.lus:9:12
+  |
+9 |     Bad(t: Trade(Self, Unit)),   //~ ERROR LUS5004
+  |            ^^^^^^^^^^^^^^^^^
+  = field: t
+  = occurrence: Bad
+  = rule: in an argument of `f` that it does not read as a value of the type
+  = function: Trade
+1 error

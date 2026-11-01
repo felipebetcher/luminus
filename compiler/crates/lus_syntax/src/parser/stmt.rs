@@ -3,7 +3,7 @@
 
 use lus_diag::span::Span;
 
-use crate::ast::{Expr, ExprId, Ident, Pat, Range, Stmt, StmtId};
+use crate::ast::{Attr, Expr, ExprId, Ident, MachinePart, Pat, Range, Stmt, StmtId};
 use crate::parser::cursor::Shape;
 use crate::parser::pat::PatPlace;
 use crate::parser::{
@@ -18,7 +18,17 @@ impl Parser<'_> {
         let mut stmts = Vec::new();
         while !self.at_kind(TokenKind::Eof) {
             let before = self.mark();
-            stmts.push(self.top_statement());
+            let stmt = self.top_statement();
+            let parts = match *self.builder.stmt(stmt) {
+                Stmt::Def {
+                    value: Some(function),
+                    ..
+                } => MachinePart::of_async(self.builder.tree(), function),
+                _ => Vec::new(),
+            };
+            self.machine_parts(stmt, &parts, &mut stmts);
+            stmts.push(stmt);
+            self.machine_parts(stmt, MachinePart::AFTER.as_slice(), &mut stmts);
             // Nothing below can leave the parser where it was, but a statement
             // that took no token would loop for ever, so the cursor moves.
             if self.mark() == before {
@@ -26,6 +36,42 @@ impl Parser<'_> {
             }
         }
         self.builder.add_stmt_list(&stmts)
+    }
+
+    /// The definitions of `parts` of the machine of an async function, each
+    /// bound to its part: `name#plain`, `name#Frame` and the rest of
+    /// [`MachinePart::of_async`] before its own, which is the record of them
+    /// and has them in scope; [`MachinePart::AFTER`] after it, public where
+    /// the record is, since a call of the function in another module is a
+    /// call of `name#future`.
+    fn machine_parts(&mut self, stmt: StmtId, parts: &[MachinePart], stmts: &mut Vec<StmtId>) {
+        let Stmt::Def {
+            is_pub,
+            name,
+            value: Some(function),
+            ..
+        } = *self.builder.stmt(stmt)
+        else {
+            return;
+        };
+        if !matches!(self.builder.expr(function), Expr::Async(_)) {
+            return;
+        }
+        let span = self.builder.stmt_span(stmt);
+        let text = self.interner.get(name.sym).to_string();
+        for &part in parts {
+            let sym = self.interner.intern(&format!("{text}{}", part.suffix()));
+            let value = self
+                .builder
+                .add_expr(Expr::Machine { function, part }, name.span);
+            let def = Stmt::Def {
+                is_pub: is_pub && MachinePart::AFTER.contains(&part),
+                name: Ident::new(sym, name.span),
+                ty: None,
+                value: Some(value),
+            };
+            stmts.push(self.builder.add_stmt(def, span));
+        }
     }
 
     /// One statement of the top level, with its recovery.
@@ -44,10 +90,56 @@ impl Parser<'_> {
         }
     }
 
+    /// One statement of the top level, after the attributes written before
+    /// it. The attributes are read before whatever statement follows, and
+    /// the names phase says which statement takes them (`lang.md` 2.2), so
+    /// a misplaced one is a clear error there rather than a syntax error
+    /// here. The span of the statement starts after them.
+    fn top_statement_kind(&mut self, start: Span) -> Parsed<StmtId> {
+        if !self.at_kind(TokenKind::Hash) {
+            return self.top_statement_after_attributes(start);
+        }
+        let list_start = self.here();
+        let attrs = self.attributes()?;
+        let list = list_start.join(self.last_span());
+        let start = self.here();
+        let stmt = self.top_statement_after_attributes(start)?;
+        self.builder.add_attributes(stmt, &attrs, list);
+        Ok(stmt)
+    }
+
+    /// `#[attr, ...]`, where `attr` is `name [(expr, ...)]` (`lang.md` 2.1).
+    fn attributes(&mut self) -> Parsed<Vec<Attr>> {
+        self.bump();
+        self.expect_only(TokenKind::LBracket)?;
+        self.comma_list(TokenKind::RBracket, Self::attribute)
+    }
+
+    /// One attribute: a name, and the arguments in parentheses when they are
+    /// written.
+    fn attribute(&mut self) -> Parsed<Attr> {
+        let name = self.name()?;
+        if !self.at_kind(TokenKind::LParen) {
+            let args = self.builder.add_expr_list(&[]);
+            return Ok(Attr {
+                name,
+                args,
+                span: name.span,
+            });
+        }
+        let args = self.nested(|parser| {
+            parser.bump();
+            parser.comma_list(TokenKind::RParen, Self::expression)
+        })?;
+        let args = self.builder.add_expr_list(&args);
+        let span = name.span.join(self.last_span());
+        Ok(Attr { name, args, span })
+    }
+
     /// One statement of the top level: an `extern`, a definition, a forward
     /// declaration, or the tuple pattern that takes names from a module.
     /// Anything else is LUS0005, or LUS0001 when it is no statement at all.
-    fn top_statement_kind(&mut self, start: Span) -> Parsed<StmtId> {
+    fn top_statement_after_attributes(&mut self, start: Span) -> Parsed<StmtId> {
         let is_pub = self.eat(TokenKind::KwPub).is_some();
         match self.peek() {
             TokenKind::KwExtern => {
@@ -443,6 +535,8 @@ fn starts_an_expression(kind: TokenKind) -> bool {
             | TokenKind::KwSelfType
             | TokenKind::KwConst
             | TokenKind::KwTracked
+            | TokenKind::KwAsync
+            | TokenKind::KwAwait
             | TokenKind::Name
             | TokenKind::Underscore
             | TokenKind::Number

@@ -1,0 +1,155 @@
+// A task given a deadline, in a group of one seat on `inline`. The group is
+// joined with the deadline, not shielded. Where `next` then finds the member
+// not ended, the group stops it and joins it again, shielded and with no
+// deadline, so the join ends only with the member, which unwinds and ends
+// (lang.md 4.11). On `inline` the member ends inside its spawn, before the
+// deadline.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Alloc) = std.memory;
+(TaskCell, GroupCell, Group, Shielded) = std.driver;
+(join_next) = std.group;
+(inline) = std.inline;
+(Instant) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+// The member: it yields twice and gives 7. A stop ends its yield, and it
+// gives 0.
+slow = async function (turns: u32) -> u64 {
+    loop (left: u32 = turns, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = 0 < left else { .No { 7 } };
+        .Yield(result = yielded) = driver.yield_now().await;
+        .Ok = yielded else { .Error { 0 } };
+        self(left = left - 1)
+    }
+};
+
+// A group whose members the loop does not name.
+Held = tracked type (gc: Ref(GroupCell(slow, 1))) {
+    Held(seated: List(Option(slow.Args)), group: Group(gc, seated)),
+};
+
+// Spawns the member, then joins the group until `deadline`; past it, stops
+// the member and joins it shielded. It gives the member's result.
+watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: Group(gc, driver.empty_seats(1, A = slow.Args)), deadline: Instant)
+    -> u64 {
+    loop (
+        item: u32 = 0,
+        stopped: u32 = 0,
+        total: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held(gc) = .Held(seated = driver.empty_seats(1, A = slow.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match item < 1 {
+            .Yes {
+                (placed = got) = driver.place(at = gc, fut = slow(turns = 2), F = slow, n = 1, group = group);
+                // A fresh group of one seat has it free.
+                .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+                    .Error(reason = (fut = back, group = full)) {
+                        .Future = back;
+                        self(item = 1, stopped, total, held = .Held(seated = seated, group = full))
+                    }
+                };
+                .Spawn(key, held = promised) = driver.member_spawn(
+                    cell = seat,
+                    run,
+                    step,
+                    F = slow,
+                    front = gc.front.ref,
+                    ids = ids,
+                    part = memory.part_half(kept),
+                    sid = sid,
+                    first = first,
+                    begun = begun,
+                    seen = seen,
+                    n = nm,
+                    stake = sealed,
+                    words = words,
+                    ender = ender,
+                    waiter = waiter,
+                ).await;
+                (group = again) = driver.placed(at = gc, s, F = slow, n = 1, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                self(item = 1, stopped, total, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (turns = 2))), group = again))
+            }
+            .No {
+                // Before the stop, the join ends at the deadline, or with a
+                // stop of this task; after it, only with the member.
+                until: Instant = match stopped == 0 {
+                    .Yes { deadline }
+                    .No { system.never }
+                };
+                guard: Shielded = match stopped == 0 {
+                    .Yes { .No }
+                    .No { .Yes }
+                };
+                (group = looked) = join_next(at = gc, bound = .Bound(until, shielded = guard), group = group).await;
+                (next = answer) = driver.next(at = gc, F = slow, n = 1, group = looked);
+                match answer {
+                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = slow.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = slow, n = 1, args = got_args, joining = joining, result = emptied);
+                        match stopped == 0 {
+                            .Yes { puts(text = "the task ended before its deadline"); }
+                            .No { puts(text = "the stopped task ended"); }
+                        };
+                        self(item, stopped, total = value, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                    }
+                    .NotYet(group = waiting) {
+                        match stopped == 0 {
+                            // The deadline passed: the member is stopped.
+                            .Yes {
+                                puts(text = "the deadline passed");
+                                (group = halted) = driver.stop_all(at = gc, F = slow, n = 1, group = waiting);
+                                .CancelAll = driver.cancel_all(head = gc.front.head.ref).await;
+                                self(item, stopped = 1, total, held = .Held(seated = seated, group = halted))
+                            }
+                            .No { self(item, stopped, total, held = .Held(seated = seated, group = waiting)) }
+                        }
+                    }
+                    .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                        .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                        (group = again) = driver.rejoined(F = slow, n = 1, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(item, stopped, total, held = .Held(seated = seated, group = again))
+                    }
+                    .Drained(group = empty_group, empty = empty) {
+                        driver.close_group(at = gc, F = slow, n = 1, group = empty_group, empty = empty);
+                        open_heap();
+                        memory.free(at = gc, alloc = cell_alloc);
+                        close_heap();
+                        total
+                    }
+                }
+            }
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { .Error(reason = exit(status = 1)) } };
+    deadline = system.after(now, duration = 1000000);
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(slow, 1)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    (group = opened) = driver.open_group(at = gc, count = 1, F = slow, n = 1);
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(watch, (gc, deadline, owned = owned, opened = opened))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = watch(gc, deadline, owned = owned, opened = opened), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 7 {
+        .Yes { puts(text = "the group gave 7"); }
+        .No { puts(text = "the group gave another value"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again, D = inline);
+    close_heap();
+    .Ok(value = { })
+};

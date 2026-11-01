@@ -1,0 +1,22 @@
+// The checker binds the content of the cells to a name of its own where
+// the access is placed (lang.md 4.2). The source never wrote that name, so
+// the error writes the content it stands for: `replicate(8, 0)`, from
+// `[0; 8]`, against the `[1; 8]` the state starts at.
+
+(Access) = std.memory;
+
+fill = function (seed: u64) -> u64 {
+    cells: Array(u64, 8) = [0; 8];
+    done: (items: 0 Array(u64, 8), access: Access(cells.ref, items)) = loop (   //~ ERROR LUS3002
+        i: u64 = 0,
+        items: 0 Array(u64, 8) = [1; 8],
+        access: Access(cells.ref, items),
+    ) {
+        .Yes = i < 8 else {
+            .No { }
+        };
+        mut cells[i] = seed;
+        self(i = i + 1)
+    };
+    seed
+};

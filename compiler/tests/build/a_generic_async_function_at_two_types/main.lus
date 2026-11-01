@@ -1,0 +1,66 @@
+// An async function with a key: its type binder `T` is a parameter of the
+// machine, and each instance is a machine of its own (lang.md 2.5). The parent
+// awaits it at `u64` and at `u8`, each in a slot of its own callee, and each
+// instance sleeps once and gives back what it was given.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+(ThreadId, Mask) = std.invariant;
+(Machine, TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+// ---- A generic child ---------------------------------------------------------
+
+ident = async function (T: * Type, x: T) -> T {
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
+    puts(text = "the generic child slept");
+    x
+};
+
+// ---- The parent ---------------------------------------------------------------
+
+parent = async function () -> u64 {
+    first = ident(x = 5, T = u64).await;
+    small = ident(x = 3, T = u8).await;
+    match small == 3 {
+        .Yes { puts(text = "the u8 instance gave 3"); }
+        .No { puts(text = "the u8 instance gave another value"); }
+    };
+    first
+};
+
+// ---- The program ------------------------------------------------------------
+
+run_parent = function (
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result((root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+    (made = opened) = driver.open(D = inline);
+    .Some(value = (rt, inst = inst)) = opened else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(parent, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = back)) = driver.block_on(fut = parent(), at = cell, rt, D = inline, F = parent, send = .Unit) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result == 5 {
+        .Yes { puts(text = "the parent gave 5"); }
+        .No { puts(text = "the parent gave another result"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = back, D = inline);
+    .Ok(value = { })
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok = run_parent() else { .Error(reason) { .Error(reason) } };
+    close_heap();
+    .Ok(value = { })
+};

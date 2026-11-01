@@ -1,0 +1,145 @@
+// A task spawned by the root opens a group of one seat, places a leaf in it
+// and drains it. The type of the root's cell holds the spawned task's frame,
+// which holds the group's cell, its seats and the leaf's cell: a type read
+// once at each of its parameters, however often it is named, so a tree of
+// tasks is as deep as the checker goes (lang.md 3.6).
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+leaf = async function (base: u64) -> u64 {
+    base
+};
+
+(Ref, Alloc) = std.memory;
+(GroupCell, Group) = std.driver;
+(join_next) = std.group;
+
+Held_leaf = tracked type (gc: Ref(GroupCell(leaf, 1))) {
+    Held(seated: List(Option(leaf.Args)), group: Group(gc, seated)),
+};
+
+// Places one leaf from `base` in a group of one seat, and gives what it gives.
+mid = async function (base: u64) -> u64 {
+    open_heap();
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(leaf, 1)).made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    close_heap();
+    (group = opened) = driver.open_group(at = gc, count = 1, F = leaf, n = 1);
+    loop (
+        item: u64 = 0,
+        sum: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held_leaf(gc) = .Held(seated = driver.empty_seats(1, A = leaf.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match item < 1 {
+            .Yes {
+                x = add_wrap(a = base, b = item).sum;
+                (placed = got) = driver.place(at = gc, fut = leaf(base = x), F = leaf, n = 1, group = group);
+                .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+                    .Error(reason = (fut = back, group = full)) {
+                        .Future = back;
+                        self(item = 1, sum, held = .Held(seated = seated, group = full))
+                    }
+                };
+                .Spawn(key, held = promised) = driver.member_spawn(
+                    cell = seat,
+                    run,
+                    step,
+                    F = leaf,
+                    front = gc.front.ref,
+                    ids = ids,
+                    part = memory.part_half(kept),
+                    sid = sid,
+                    first = first,
+                    begun = begun,
+                    seen = seen,
+                    n = nm,
+                    stake = sealed,
+                    words = words,
+                    ender = ender,
+                    waiter = waiter,
+                ).await;
+                (group = again) = driver.placed(at = gc, s, F = leaf, n = 1, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                self(item = item + 1, sum, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (base = x))), group = again))
+            }
+            .No {
+                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
+                (next = answer) = driver.next(at = gc, F = leaf, n = 1, group = looked);
+                match answer {
+                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = leaf.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = leaf, n = 1, args = got_args, joining = joining, result = emptied);
+                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                    }
+                    .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
+                    .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                        .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                        (group = again) = driver.rejoined(F = leaf, n = 1, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(item, sum, held = .Held(seated = seated, group = again))
+                    }
+                    .Drained(group = empty_group, empty = empty) {
+                        driver.close_group(at = gc, F = leaf, n = 1, group = empty_group, empty = empty);
+                        open_heap();
+                        memory.free(at = gc, alloc = cell_alloc);
+                        close_heap();
+                        sum
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Spawns `mid` and joins it.
+spawner = async function () -> u64 {
+    (heap = mine) = open_heap();
+    (made, state = after) = memory.alloc(T = TaskCell(mid, (base = 7)), state = mine);
+    .Some(value = (at = cell, access = cell_access, alloc = owned)) = made else {
+        .None {
+            close_heap(heap = after);
+            0
+        }
+    };
+    close_heap(heap = after);
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = mid(base = 7), at = cell, F = mid, args = (base = 7), cell = cell_access);
+    .Spawn(key, held = promised) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = cell, key, held = promised);
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    driver.ended(at = cell, held = back, joined = driver.surely(joined));
+    (got) = memory.move_out(at = cell.result.ref);
+    open_heap();
+    memory.free(at = cell);
+    close_heap();
+    got
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(spawner, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = spawner(), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 7 {
+        .Yes { puts(text = "the spawned task gave 7"); }
+        .No { puts(text = "the spawned task gave another number"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

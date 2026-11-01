@@ -1,3 +1,3 @@
 fresh : function (x: u64) -> u64
 roles fresh(x named)
-fresh = function (x: u64) { { _: (_: Unit, token: Token) = { tokens.decide(x): Bool = decide(x); match tokens.decide(x) as _ return (_'1: Unit, token: Token) { False with (_: 0 Eq(Bool, decide(x), False)) => { make(): (token: Token) = make(); { _'1: Unit = Unit; (_'1, make().token); }; }, True with (_: 0 Eq(Bool, decide(x), True)) => { make(): (token: Token) = make(); { _'1: Unit = Unit; (_'1, make().token); }; }, }; }; { _'1: Unit = _._; spend(_.token, x); }; }; }
+fresh = function (x: u64) { { _: (_: Unit, token: Token) = { decide(x): Bool = decide(x); match decide(x) as _ return (_'1: Unit, token: Token) { False with (_: 0 Eq(Bool, decide(x), False)) => { make(): (token: Token) = make(); { _'1: Unit = Unit; (_'1, make().token); }; }, True with (_: 0 Eq(Bool, decide(x), True)) => { make(): (token: Token) = make(); { _'1: Unit = Unit; (_'1, make().token); }; }, }; }; { _'1: Unit = _._; spend(_.token, x); }; }; }

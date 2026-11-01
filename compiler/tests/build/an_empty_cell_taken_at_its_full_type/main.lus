@@ -1,0 +1,90 @@
+// A slot for a task whose arguments are not known when the record is made:
+// a cell of the some-type `TaskCell(F = echo)`. Empty, it is an empty cell of
+// the full type at any arguments (lang.md 2.10): the task is started in it at
+// its arguments, `block_on` over those exact arguments runs it, and once its
+// fields are emptied the cell is taken back at the some-type and freed.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access) = std.memory;
+(ThreadId, Mask) = std.invariant;
+(Machine, Asking, Step, Wake, Frame, NoSlots, AfterOf, TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+// ---- A task that gives its state --------------------------------------------
+// Its arguments are its first state, it asks nothing, and its one step moves
+// the state to the result.
+
+echo_output = function (args: 0 u64) -> Type { u64 };
+echo_state = function (args: 0 u64) -> Type { u64 };
+echo_awaiting = function (args: 0 u64, at: Ref(Frame(u64, NoSlots)), state: 0 u64) -> Option(Asking) { .None };
+echo_slots = function (args: 0 u64) -> Type { NoSlots };
+echo_access = function (args: 0 u64, at: Ref(Frame(u64, NoSlots)), state: 0 u64) -> tracked Type {
+    (cell: Access(at.state.ref, .Init(state)), slots: Access(at.slots.ref, .Uninit))
+};
+
+echo_start = function (args: u64, at: Ref(Frame(u64, NoSlots)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
+    -> (state: 0 u64, filled: Filled(state), fresh: Eq(echo_awaiting(args, at, state), .None), slots: echo_access(args, at, state)) {
+    mut at.state = args;
+    (state = args, fresh = .Refl)
+};
+
+echo_step = function (
+    args: 0 u64,
+    at: Ref(Frame(u64, NoSlots)),
+    out: Ref(u64),
+    state: 0 u64,
+    own: (filled: Filled(state), result: Access(out, .Uninit), slots: echo_access(args, at, state)),
+    got: Wake(echo_awaiting(args, at, state)),
+    thread: ThreadId,
+    done: List(Event),
+    host: Host(done),
+    root: Mask(thread, .Top),
+) -> Result(
+    (
+        host: Host(append(_, done)),
+        next: Step,
+        after: 0 u64,
+        own: AfterOf(echo_state, echo_output, echo_slots, echo_awaiting, echo_access, args, at, out, next, after),
+        root: Mask(thread, .Top),
+    ),
+    Exited,
+) {
+    (filled = full, result = slot, slots = (cell = cell, slots = kids)) = own;
+    .Start = got else { .Replied(same = same) { match same { } } };
+    (got = value) = memory.move_out(at = at.state.ref);
+    mut out.deref = value;
+    .Ok(value = (next = .Done, after = state))
+};
+
+echo: Machine = .Machine(start = echo_start, step = echo_step, Args = u64, Output = echo_output, State = echo_state, Slots = echo_slots, Awaiting = echo_awaiting, SlotAccess = echo_access);
+
+// ---- The slot ---------------------------------------------------------------
+
+Parent = type { Parent(count: u64, slot: TaskCell(F = echo)) };
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (at = parent)) = memory.alloc(T = Parent).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    mut parent.count = 1;
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    // `block_on` asks a cell of `TaskCell(echo, 7)`: the empty slot is taken
+    // at those arguments, and its fields stay at them while the task runs.
+    .Ok(value = (rt = again)) = driver.block_on(fut = .Future(args = 7, same = .Refl), at = parent.slot.ref, rt = here, D = inline, F = echo, args = 7) else {
+        .Error(reason) { .Error(reason) }
+    };
+    driver.close(rt = again);
+    (got = seven) = memory.move_out(at = parent.slot.result.ref);
+    match seven == 7 {
+        .Yes { puts(text = "the child ran in the slot at its arguments"); }
+        .No { puts(text = "the child gave another result"); }
+    };
+    // Every field of the slot is empty now: it is taken back at the
+    // some-type, and the record is whole.
+    memory.free(at = parent);
+    close_heap();
+    .Ok(value = { })
+};

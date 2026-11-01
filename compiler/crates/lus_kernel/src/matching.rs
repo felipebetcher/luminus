@@ -46,6 +46,34 @@ pub enum Fit {
 /// `ty` is in weak head normal form: the type former applied to its
 /// parameters and indices. The fields of the constructor are the variables
 /// at the levels right after the context, as a branch binds them.
+///
+/// # Cost
+///
+/// One unification of the constructor against the indices of `ty`, with nothing
+/// kept between calls. It reads the shape of the constructor, makes one
+/// variable for each field, evaluates each result index of the constructor and
+/// the type of each index of the former on both sides, and then takes the
+/// equations one at a time (at most the kernel's step limit). Each equation
+/// substitutes both sides whole, takes the `whnf` of both, runs a full
+/// [`crate::conv::conv`], and, when one side is a variable, an occurrence check
+/// over the other. Each binding is applied again to every binding made before
+/// it, so `b` bindings cost `b` squared substitutions. A caller that asks it of
+/// every constructor of a type pays that for each one, and the constructors a
+/// `match` reaches are asked again by every pass that opens its branches.
+///
+/// # Invariants
+///
+/// Never writes the context. The fields of the constructor stand at the levels
+/// right after `cx`, and no other variable is solved.
+///
+/// # Mirrors
+///
+/// `lus_elab::matching::probe`, whether a constructor fits the indices of the
+/// scrutinee's type by index unification, `lang.md` 2.6.
+///
+/// # Called by
+///
+/// [`reached`].
 pub fn fits<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -59,6 +87,14 @@ pub fn fits<S: Terms>(
 }
 
 /// What the unification of a constructor that fits leaves.
+///
+/// # Invariants
+///
+/// The substitution is idempotent: each value of `bindings` has every later
+/// binding applied to it, so none mentions a variable the list binds, and the
+/// list is in the order the variables were bound. `open` holds the first
+/// equation no rule decided and every one after it, in order, with the bindings
+/// applied to both sides and to the types; nothing after the first is read.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Solution {
     /// Each variable the unification bound, by level, and what it was bound
@@ -186,6 +222,38 @@ fn field_types<S: Terms>(
 /// the constructors that fit, in constructor order and each once
 /// (`Why::Coverage` else), and each branch checks against the motive at its
 /// constructor. A refusal that belongs to the whole `match` stands at `at`.
+///
+/// # Cost
+///
+/// Evaluates the scrutinee and the motive once, and takes the `whnf` of the
+/// type. For a type former it then unifies every constructor of the type, fits
+/// or not, and checks the branches against them by scans over constructors and
+/// branches, so coverage costs the number of constructors times the number of
+/// branches. Each branch then costs: the pieces it takes apart (the parameters
+/// and the fields substituted), two rebuilds of the whole context ([`refine`],
+/// once for the context the body stands in and once for the one the hypotheses
+/// are read in, each reading the type and the definition of every local), one
+/// class read and one check of erasure for each field, a typing of each
+/// hypothesis with up to three conversions, and then the check of the body by
+/// [`crate::typing::check`], whose cost is the body's. So a `match` of `b`
+/// branches under `n` locals costs `b` times `2n` substitutions before any body
+/// is read, and a body that holds `m` matches costs `m` times that again, each
+/// nested one rebuilding the context its own branch stands in.
+///
+/// # Invariants
+///
+/// Reads the table `kernel.sorts_asked` for the sort the `match` stands for.
+/// Writes `kernel.refinements` for each branch, keeping the first answer for a
+/// body typed twice at one depth.
+///
+/// # Mirrors
+///
+/// `lus_elab::matching::inductive`, which finds the constructors that fit, the
+/// branches in source order and the constructors that have none, `lang.md` 2.6.
+///
+/// # Called by
+///
+/// `crate::typing::match_type`.
 pub fn type_of_match<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -572,6 +640,21 @@ fn scrutinee_side<S: Terms>(
 /// `refl`, since a value that reduced to the constructor is equal to it,
 /// and its type's indices are the constructor's. A hypothesis whose type is
 /// not an `Eq` is `Why::Malformed` at `at`.
+///
+/// # Cost
+///
+/// Linear in the hypotheses: for each, one evaluation of its type under the
+/// proofs before it and one `whnf`. Nothing is kept.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::branch_proofs`, the proofs a branch taken on a
+/// constructor gives its hypotheses, each the only constructor of its equality
+/// type, `lang.md` 2.6.
+///
+/// # Called by
+///
+/// [`crate::eval::take_apart`], `crate::strict::Machine::take_apart`.
 pub(crate) fn proofs<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
@@ -1152,6 +1235,12 @@ fn refine<S: Terms>(
 
 /// What a branch that takes the scrutinee apart stands under, for a walk
 /// of a term that typing accepted.
+///
+/// # Invariants
+///
+/// `outer` stands at the depth of the context around the `match`; the fields
+/// are at the levels after it, in the order the constructor or tuple type
+/// declares them, and each field's type is read in `outer`.
 pub(crate) struct BranchScope {
     /// The context around the `match`, as the branch reads it.
     pub(crate) outer: Context,
@@ -1176,6 +1265,26 @@ pub(crate) struct BranchField {
 /// is not defined again: the fields are the parts of that value (2.7).
 /// `ty` is the scrutinee's type in weak head normal form, and `taking` the
 /// constructor with the parameters of its type, or `None` for a tuple.
+///
+/// # Cost
+///
+/// Evaluates the scrutinee, unifies the constructor once (see [`fits`]), takes
+/// the scrutinee apart, and rebuilds the whole context with [`refine`], reading
+/// the type and the definition of every local of `cx` once. It then reads the
+/// type of each field twice, under the bindings of the branch and before them.
+/// Nothing is kept, so every walk that opens a branch pays this again.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::typing::enter_branch_at`], the scope of a branch that
+/// takes the scrutinee apart: its fields, what the unification of the indices
+/// defines, and the definition of the scrutinee, `lang.md` 2.6. The core pushes
+/// the definitions on a stack and pops them when the branch ends; this builds a
+/// new context.
+///
+/// # Called by
+///
+/// [`open_branch`].
 pub(crate) fn branch_scope<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1211,6 +1320,23 @@ pub(crate) type FieldReader<'f, T, S> =
 /// where the branch knows its value. `each` reads a field in the context
 /// before it, and says how the field is closed there and what the walk
 /// keeps of it.
+///
+/// # Cost
+///
+/// One [`branch_scope`], with its rebuild of the whole context, then a call of
+/// `each` and one push of a local for each field. Called once for each branch
+/// of each `match` by every walk that opens branches, so a body with `m`
+/// matches of `b` branches under `n` locals costs `m` times `b` times `n` in
+/// each of those walks.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::typing::enter_branch_at`], the scope a walk over a
+/// checked body reads a branch in, `lang.md` 2.6.
+///
+/// # Called by
+///
+/// `crate::atomic::Walk::branch`, `crate::marks::Walk::open_branch`.
 pub(crate) fn open_branch<T, S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1241,6 +1367,12 @@ pub(crate) fn open_branch<T, S: Terms>(
 }
 
 /// What `reached` gives.
+///
+/// # Invariants
+///
+/// `ctors` is in the order the type declares its constructors, each at most
+/// once. `params` are the first arguments of the type, as many as the former
+/// has parameters.
 pub(crate) struct Reached {
     /// Each constructor reached, with whether it has a branch of its own.
     pub(crate) ctors: Vec<(CtorId, bool)>,
@@ -1253,6 +1385,24 @@ pub(crate) struct Reached {
 /// does, and one the catch-all stands for that fits the type. With them,
 /// the parameters of the type. `ty` is in weak head normal form, a type
 /// former applied.
+///
+/// # Cost
+///
+/// For each constructor of the type, a scan of the branches, and, when there is
+/// a catch-all and the constructor has no branch, one [`fits`], which is a
+/// whole unification. So with a catch-all it unifies every constructor that has
+/// no branch of its own, once for each call, and the same `match` is asked
+/// again by each pass that walks it.
+///
+/// # Mirrors
+///
+/// `lus_elab::matching::fits`, which constructors a pattern match reaches:
+/// those with a branch and those the catch-all stands for that fit the type,
+/// rule 5 of `lang.md` 1.3 and 2.6.
+///
+/// # Called by
+///
+/// `crate::atomic::Walk::matched`, `crate::marks::Walk::count_match`.
 pub(crate) fn reached<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1308,6 +1458,31 @@ pub(crate) enum Unified {
 /// (`lang.md` 2.6, 3.3), and it and the equations after it are what a branch
 /// has as hypotheses. `depth` is above every variable the values mention,
 /// for the conversions it asks.
+///
+/// # Cost
+///
+/// Takes the equations from a stack, one at a time, at most the kernel's step
+/// limit. Each one substitutes both sides whole with the bindings so far, takes
+/// the `whnf` of both, runs a full [`crate::conv::conv`], and when one side is
+/// a variable that may be solved, an occurrence check over the other with
+/// [`mentions`] and, if it holds there, [`crate::forms::occurring`]. Two
+/// applications of one constructor give one equation for each field. Each
+/// binding is applied again to every earlier one, so `b` bindings cost `b`
+/// squared substitutions. The equations after an open one are only substituted.
+///
+/// # Invariants
+///
+/// Never writes the context. Only variables that `solvable` accepts are bound.
+///
+/// # Mirrors
+///
+/// [`lus_core::index_unify::unify_indices_at`], the unification of the five
+/// rules of `lang.md` 2.6: solve a variable, split two applications of one
+/// constructor, clash two different ones, and stop at an equation no rule fits.
+///
+/// # Called by
+///
+/// [`take_apart`], `crate::size::unified`.
 pub(crate) fn unify<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -1634,6 +1809,22 @@ fn read_in<S: Terms>(
 /// its arguments, or the environments of its closures. The walk keeps its own
 /// stack, visits a shared part once, and leaves out a part that knows it
 /// does not mention the variable.
+///
+/// # Cost
+///
+/// One walk of the value and the environments of its closures with its own
+/// stack, visiting a shared part once, by address. A part whose reach says it
+/// cannot hold the variable is left out unvisited, so a value that cannot
+/// mention it costs constant time.
+///
+/// # Mirrors
+///
+/// `lus_core::index_unify::occurs`, whether a variable occurs in a term, the
+/// first rule of `lang.md` 2.6.
+///
+/// # Called by
+///
+/// `crate::order::check_calls`.
 pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
     enum Item {
         Value(Value),
@@ -1704,6 +1895,7 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     ValueKind::Array(..)
                     | ValueKind::Frame(_)
                     | ValueKind::FieldAt(..)
+                    | ValueKind::ArmAt(..)
                     | ValueKind::ValueAt(..)
                     | ValueKind::FrozenValue(..) => {
                         stack.extend(value.memory_parts().into_iter().map(Item::Value));
@@ -1759,6 +1951,15 @@ impl Shape {
 }
 
 /// The result indices of `ctor` at these parameters and fields.
+///
+/// # Cost
+///
+/// One evaluation of each result index of the constructor, under the parameters
+/// and fields. Nothing is kept.
+///
+/// # Called by
+///
+/// [`unify_ctor`], `crate::size::unified`.
 pub(crate) fn result_indices<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ctor: CtorId,

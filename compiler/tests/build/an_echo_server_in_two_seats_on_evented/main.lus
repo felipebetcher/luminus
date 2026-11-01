@@ -1,0 +1,366 @@
+// An echo server on the loopback, on `evented`, with a handler per
+// connection in a group of two seats. Where both seats are taken, the server
+// joins a handler first, closes its connection and frees its seat (lang.md
+// 4.11). A handler is an async function that awaits `read_line` into a
+// buffer of its own and then `write_all` from the same buffer: the access
+// the read gives back is the one the write takes.
+//
+// The client is `main`, around the server's task. It connects four sockets
+// and sends a line on three of them before it runs the server; the
+// connections and the lines wait in the kernel until the server takes them.
+// The fourth sends nothing, so its handler waits on its read. The server's
+// accept ends at a deadline; the server then stops its handlers, so that
+// read ends `.Cancelled`, joins every one, and closes each connection and
+// the listener. `main` then reads the three echoes and checks each.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Alloc) = std.memory;
+(TaskCell, GroupCell, Group) = std.driver;
+(join_next) = std.group;
+(evented) = std.evented;
+(Descriptor, Open, Endpoint, Instant, Duration, never, loopback) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+io = std.io;
+
+// How long the server accepts.
+brief: Duration = 200000000;
+
+// The deadline `duration` from now, or never where the clock fails.
+deadline = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// A socket that does not block, with its token.
+Socket = type { Socket(file: Descriptor, open: Open(file, .NonBlocking)) };
+
+// Closes a socket.
+hang_up = function (done: List(Event), host: Host(done), conn: Socket) -> (host: Host(append(_, done))) {
+    .Socket(file, open = given) = conn;
+    system.close_descriptor(file, open = given);
+};
+
+// ---- The server -----------------------------------------------------------
+
+// Writes zeros over an empty buffer: its cells then, that they are full,
+// and the access.
+zero = function (room: Ref(Array(u8, 16)), access: Access(room, .Uninit))
+    -> (cells: 0 Array(u8, 16), full: Filled(cells), access: Access(room, cells)) {
+    (access = zeroed) = memory.write(at = room, value = [0; 16], access = access);
+    (cells = [0; 16], access = zeroed)
+};
+
+// Gives an empty buffer back to the heap.
+let_go = function (done: List(Event), host: Host(done), room: Ref(Array(u8, 16)), heap: memory.Heap, access: Access(room, .Uninit), owned: Alloc(room)) -> (host: Host(done)) {
+    (state = left) = memory.free(at = room, state = heap, access = access, alloc = owned);
+    close_heap(heap = left);
+};
+
+// Echoes a line on a connection, with a buffer of its own on the heap: it
+// awaits `read_line` into the buffer, then `write_all` of what came from the
+// same buffer. Each child's result is at the arguments the handler passed,
+// so the access the read gives back is the one the write takes. It gives 1
+// where the line came and went back whole, 0 where the read or the write
+// stopped or failed, and the connection back.
+handle = async function (conn: Socket) -> (echoed: u64, conn: Socket) {
+    .Socket(file, open = given) = conn;
+    (heap = mine) = open_heap();
+    (made, state = after_alloc) = memory.alloc(T = Array(u8, 16), state = mine);
+    .Some(value = (at = room, access = empty, alloc = owned)) = made else {
+        .None {
+            close_heap(heap = after_alloc);
+            (echoed = 0, conn = .Socket(file, open = given))
+        }
+    };
+    (cells = blank, full = filled, access = zeroed) = zero(room, access = empty);
+    (filled = long, result = line, below = under, after = heard, full = got_full, open = read_open, access = read_access) =
+        io.read_line(file, size = 16, buffer = room, held = 0, delimiter = 10, bound = driver.no_bound, before = blank, full = filled, open = given, access = zeroed).await;
+    (sent, result = went, open = wrote_open, access = wrote_access) =
+        io.write_all(file, size = 16, buffer = room, count = long, bound = driver.no_bound, cells = heard, full = got_full, within = under, open = read_open, access = read_access).await;
+    (access = gone) = memory.forget(at = room, access = wrote_access);
+    let_go(room, heap = after_alloc, access = gone, owned = owned);
+    all_went: u64 = match line {
+        .Ok {
+            match went {
+                .Ok {
+                    match sent == long {
+                        .Yes { 1 }
+                        .No { 0 }
+                    }
+                }
+                .Error { 0 }
+            }
+        }
+        .Error { 0 }
+    };
+    (echoed = all_went, conn = .Socket(file, open = wrote_open))
+};
+
+// A group whose members the loop does not name.
+Held = tracked type (gc: Ref(GroupCell(handle, 2))) {
+    Held(seated: 0 List(Option(handle.Args)), group: Group(gc, seated)),
+};
+
+// Whether a turn of the server accepts: it does while it is not stopping
+// and a seat is free.
+accepts = function (stopping: u64, live: u64) -> u64 {
+    match stopping == 0 {
+        .Yes {
+            match live < 2 {
+                .Yes { 1 }
+                .No { 0 }
+            }
+        }
+        .No { 0 }
+    }
+};
+
+// One less live member, never below none.
+less = function (live: u64) -> u64 {
+    match 0 < live {
+        .Yes { live - 1 }
+        .No { 0 }
+    }
+};
+
+// The server: accepts on `listener` until its accept fails, which it does
+// at `late`. Then it stops its handlers, joins every one and closes its
+// connection, ends the group and closes the listener. It gives how many
+// lines its handlers echoed and how many connections it closed.
+serve = async function (
+    gc: Ref(GroupCell(handle, 2)),
+    listener: Socket,
+    late: Instant,
+    owned: Alloc(gc),
+    opened: Group(gc, driver.empty_seats(2, A = handle.Args)),
+) -> (echoed: u64, closed: u64) {
+    .Socket(file = ear, open = listening) = listener;
+    loop (
+        stopping: u64 = 0,
+        live: u64 = 0,
+        echoed: u64 = 0,
+        closed: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held(gc) = .Held(seated = driver.empty_seats(2, A = handle.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        usable: Open(ear, .NonBlocking) = listening,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match accepts(stopping, live) == 1 {
+            .Yes {
+                .Accept(result = taken, file = heard, open = back) = driver.accept(file = ear, bound = .Bound(until = late, shielded = .No), open = usable).await;
+                heard_is: Eq(heard, ear) = .Refl;
+                match taken {
+                    // The deadline ends the accept: the server stops the
+                    // handlers, and the next turns join them.
+                    .Error {
+                        puts(text = "the server stops its handlers");
+                        (group = stopped) = driver.stop_all(at = gc, F = handle, n = 2, group = group);
+                        .CancelAll = driver.cancel_all(head = gc.front.head.ref).await;
+                        .Refl = heard_is;
+                        self(stopping = 1, live, echoed, closed, held = .Held(seated = seated, group = stopped), usable = back)
+                    }
+                    .Ok(value = .Accepted(file = c, open = co)) {
+                        conn: Socket = .Socket(file = c, open = co);
+                        (placed = got) = driver.place(at = gc, fut = handle(conn), F = handle, n = 2, group = group);
+                        match got {
+                            .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) {
+                                .Spawn(key, held = promised) = driver.member_spawn(
+                                    cell = seat,
+                                    run,
+                                    step,
+                                    F = handle,
+                                    front = gc.front.ref,
+                                    ids = ids,
+                                    part = memory.part_half(kept),
+                                    sid = sid,
+                                    first = first,
+                                    begun = begun,
+                                    seen = seen,
+                                    n = nm,
+                                    stake = sealed,
+                                    words = words,
+                                    ender = ender,
+                                    waiter = waiter,
+                                ).await;
+                                .Refl = heard_is;
+                                (group = again) = driver.placed(at = gc, s, F = handle, n = 2, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                                (sum = more) = add_wrap(a = live, b = 1);
+                                self(stopping, live = more, echoed, closed, held = .Held(group = again), usable = back)
+                            }
+                            // No seat is free, which a turn that accepts
+                            // rules out: the connection is closed.
+                            .Error(reason = (fut = refused, group = full)) {
+                                .Future(args = (conn = turned)) = refused;
+                                hang_up(conn = turned);
+                                (sum = more) = add_wrap(a = closed, b = 1);
+                                .Refl = heard_is;
+                                self(stopping, live, echoed, closed = more, held = .Held(seated = seated, group = full), usable = back)
+                            }
+                        }
+                    }
+                }
+            }
+            .No {
+                (next = answer) = driver.next(at = gc, F = handle, n = 2, group = group);
+                match answer {
+                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                        (got = (echoed = did, conn = gone), access = emptied) = memory.move_out(at = done_cell.result.ref, T = handle.Output(got_args), access = finished);
+                        hang_up(conn = gone);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = handle, n = 2, args = got_args, joining = joining, result = emptied);
+                        (sum = lines) = add_wrap(a = echoed, b = did);
+                        (sum = ends) = add_wrap(a = closed, b = 1);
+                        self(stopping, live = less(live), echoed = lines, closed = ends, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                    }
+                    // No live member has ended yet: the turn waits until one
+                    // does, and looks again.
+                    .NotYet(group = waiting) {
+                        (group = looked) = join_next(at = gc, bound = driver.forever, group = waiting).await;
+                        self(stopping, live, echoed, closed, held = .Held(seated = seated, group = looked))
+                    }
+                    .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                        .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                        (group = again) = driver.rejoined(F = handle, n = 2, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(stopping, live, echoed, closed, held = .Held(seated = seated, group = again))
+                    }
+                    .Drained(group = empty_group, empty = empty) {
+                        match stopping == 0 {
+                            .Yes { self(stopping, live = 0, echoed, closed, held = .Held(seated = seated, group = empty_group)) }
+                            .No {
+                                driver.close_group(at = gc, F = handle, n = 2, group = empty_group, empty = empty);
+                                system.close_descriptor(file = ear, open = usable);
+                                open_heap();
+                                memory.free(at = gc, alloc = cell_alloc);
+                                close_heap();
+                                (echoed, closed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// ---- The client -----------------------------------------------------------
+
+// A socket connected to `at`, that does not block, on which the line of
+// `mark` went where `mark` is not 0, or none where a step failed. A line is
+// five bytes: `mark`, `ing`, and `\n`.
+dial = function (done: List(Event), host: Host(done), may: Blocking, at: Endpoint, mark: u8)
+    -> (host: Host(append(_, done)), may, made: Option(Socket)) {
+    .Ok(value = .Opened(file, open = blocking)) = system.connect_tcp(to = at).result else { .Error { (made = .None) } };
+    .Ok(value = given) = system.set_nonblocking(file, open = blocking).result else {
+        .Error(reason = (open = back)) {
+            system.close_descriptor(file, open = back);
+            (made = .None)
+        }
+    };
+    .Yes = mark == 0 else {
+        .No {
+            line: Array(u8, 5) = [mark, 105, 110, 103, 10];
+            (result, open = after) = system.send_bytes(file, buffer = line.ref, count = 5, waits = .NonBlocking, open = given, may = .Unit);
+            .Ok(value = wrote) = result else {
+                .Error {
+                    system.close_descriptor(file, open = after);
+                    (made = .None)
+                }
+            };
+            .Yes = wrote.written == 5 else {
+                .No {
+                    system.close_descriptor(file, open = after);
+                    (made = .None)
+                }
+            };
+            (made = .Some(value = .Socket(file, open = after)))
+        }
+    };
+    (made = .Some(value = .Socket(file, open = given)))
+};
+
+// Waits for the echo on a connection, reads it, checks it against the line
+// of `mark` and closes the connection. It gives 1 where the echo is the
+// line.
+hear = function (done: List(Event), host: Host(done), may: Blocking, conn: Option(Socket), mark: u8) -> (host: Host(append(_, done)), may, same: u64) {
+    .Some(value = .Socket(file, open = given)) = conn else { .None { (same = 0) } };
+    (result = readable, open = waited) = system.wait_until(file, interest = .Readable, until = never, open = given);
+    .Ok = readable else {
+        .Error {
+            system.close_descriptor(file, open = waited);
+            (same = 0)
+        }
+    };
+    buffer: Array(u8, 16) = [0; 16];
+    (result = got, open = read) = system.receive_bytes(file, buffer = buffer.ref, size = 16, waits = .NonBlocking, open = waited, may = .Unit);
+    system.close_descriptor(file, open = read);
+    .Ok(value = came) = got else { .Error { (same = 0) } };
+    .Yes = came.count == 5 else { .No { (same = 0) } };
+    .Yes = buffer[0] == mark else { .No { (same = 0) } };
+    .Yes = buffer[4] == 10 else { .No { (same = 0) } };
+    (same = 1)
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = .Opened(file = ear, open = listening)) = system.listen_tcp(at = .Endpoint(address = loopback, port = 0), backlog = 4, mode = .NonBlocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    (result = found, open = named) = system.local_endpoint(socket = ear, open = listening);
+    .Ok(value = at) = found else { .Error { .Error(reason = exit(status = 1)) } };
+    listener: Socket = .Socket(file = ear, open = named);
+
+    // Three lines on three connections, and a fourth that sends none.
+    (made = d1) = dial(at, mark = 112);
+    (made = d2) = dial(at, mark = 107);
+    (made = d3) = dial(at, mark = 114);
+    (made = d4) = dial(at, mark = 0);
+
+    (until = late) = deadline(duration = brief);
+    .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(handle, 2)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    (group = opened) = driver.open_group(at = gc, count = 2, F = handle, n = 2);
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(serve, (gc, listener, late, owned = owned, opened = opened))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = serve(gc, listener, late, owned = owned, opened = opened), at = root, rt = here, D = evented) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (echoed = lines, closed = ends)) = memory.move_out(at = root.result.ref);
+    memory.free(at = root);
+    driver.close(rt = again);
+
+    (same = e1) = hear(conn = d1, mark = 112);
+    (same = e2) = hear(conn = d2, mark = 107);
+    (same = e3) = hear(conn = d3, mark = 114);
+    match d4 {
+        .Some(value = quiet) { hang_up(conn = quiet); }
+        .None { }
+    };
+    match e1 == 1 {
+        .Yes { puts(text = "the first line came back"); }
+        .No { puts(text = "another first line came back"); }
+    };
+    match e2 == 1 {
+        .Yes { puts(text = "the second line came back"); }
+        .No { puts(text = "another second line came back"); }
+    };
+    match e3 == 1 {
+        .Yes { puts(text = "the third line came back"); }
+        .No { puts(text = "another third line came back"); }
+    };
+    match lines == 3 {
+        .Yes { puts(text = "the server echoed three lines"); }
+        .No { puts(text = "the server echoed another count of lines"); }
+    };
+    match ends == 4 {
+        .Yes { puts(text = "the server closed four connections"); }
+        .No { puts(text = "the server closed another count of connections"); }
+    };
+    close_heap();
+    .Ok(value = { })
+};

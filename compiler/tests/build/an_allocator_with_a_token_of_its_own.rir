@@ -1,0 +1,313 @@
+variant Option_i64_i64_ptr { None; Some(Vec); }
+variant Maybe { Yes; No; }
+variant Dec { Yes; No; }
+variant niche Option_ptr { None; Some(ptr); }
+variant u64_checked { value(i64); overflow; }
+variant Result_i64 { Ok(i64); Error; }
+variant ptr_test { equal; differ; }
+variant niche Result_ptr { Ok(ptr); Error; }
+layout Vec = struct { i64, i64, ptr }
+layout tuple = struct { Vec }
+symbol puts(const ptr) -> int
+symbol malloc(i64) -> ptr
+symbol memmove(ptr, const ptr, i64) -> ptr
+symbol free(ptr)
+symbol realloc(ptr, i64) -> ptr
+string s0 = "out of memory"
+string s1 = "7 and 9 came back"
+string s2 = "the items are wrong"
+string s3 = "out of memory"
+string s4 = "out of memory"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 0
+    v1 = call std_dvec_dnew_d1(v0)
+    switch v1 { None => b1, Some => b2 }
+b1():
+    v5 = string s0
+    v6 = callsymbol puts(v5)
+    return
+b2(v2: i64, v3: i64, v4: ptr):
+    v7 = slot tuple
+    v8 = fieldaddr v7, tuple, 0
+    v9 = fieldaddr v8, Vec, 0
+    store v9, v2
+    v10 = fieldaddr v7, tuple, 0
+    v11 = fieldaddr v10, Vec, 1
+    store v11, v3
+    v12 = fieldaddr v7, tuple, 0
+    v13 = fieldaddr v12, Vec, 2
+    store v13, v4
+    v14 = call std_dvec_dgrow_d2(v7)
+    switch v14 { Yes => b3, No => b4 }
+b3():
+    v15 = const 7
+    call std_dvec_dpush_d3(v7, v15)
+    v16 = call std_dvec_dgrow_d2(v7)
+    switch v16 { Yes => b5, No => b6 }
+b4():
+    v49 = string s4
+    v50 = callsymbol puts(v49)
+    v51 = fieldaddr v7, tuple, 0
+    v52 = fieldaddr v51, Vec, 0
+    v53 = load v52 : i64
+    v54 = fieldaddr v7, tuple, 0
+    v55 = fieldaddr v54, Vec, 1
+    v56 = load v55 : i64
+    v57 = fieldaddr v7, tuple, 0
+    v58 = fieldaddr v57, Vec, 2
+    v59 = load v58 : ptr
+    call std_dvec_dfree_d6(v53, v56, v59)
+    return
+b5():
+    v17 = const 9
+    call std_dvec_dpush_d3(v7, v17)
+    v18 = const 0
+    v19 = call std_dvec_dget_d4(v7, v18)
+    v20 = const 1
+    v21 = call std_dvec_dget_d4(v7, v20)
+    v22 = int addnuw i64 v19, v21
+    v23 = const 16
+    v24 = compare eq i64 v22, v23 : Dec
+    switch v24 { Yes => b7, No => b8 }
+b6():
+    v38 = string s3
+    v39 = callsymbol puts(v38)
+    call std_dvec_dclear_d5(v7)
+    v40 = fieldaddr v7, tuple, 0
+    v41 = fieldaddr v40, Vec, 0
+    v42 = load v41 : i64
+    v43 = fieldaddr v7, tuple, 0
+    v44 = fieldaddr v43, Vec, 1
+    v45 = load v44 : i64
+    v46 = fieldaddr v7, tuple, 0
+    v47 = fieldaddr v46, Vec, 2
+    v48 = load v47 : ptr
+    call std_dvec_dfree_d6(v42, v45, v48)
+    return
+b7():
+    v25 = string s1
+    v26 = callsymbol puts(v25)
+    jump b9()
+b8():
+    v27 = string s2
+    v28 = callsymbol puts(v27)
+    jump b9()
+b9():
+    call std_dvec_dclear_d5(v7)
+    v29 = fieldaddr v7, tuple, 0
+    v30 = fieldaddr v29, Vec, 0
+    v31 = load v30 : i64
+    v32 = fieldaddr v7, tuple, 0
+    v33 = fieldaddr v32, Vec, 1
+    v34 = load v33 : i64
+    v35 = fieldaddr v7, tuple, 0
+    v36 = fieldaddr v35, Vec, 2
+    v37 = load v36 : ptr
+    call std_dvec_dfree_d6(v31, v34, v37)
+    return
+}
+
+function std_dvec_dnew_d1(v0: i64) -> (Option_i64_i64_ptr) total {
+b0(v0: i64):
+    v1 = call main_dhand__out__array_d7(v0)
+    switch v1 { None => b1, Some => b2 }
+b1():
+    v3 = make Option_i64_i64_ptr.None()
+    return v3
+b2(v2: ptr):
+    v4 = const 0
+    v5 = make Option_i64_i64_ptr.Some(v4, v0, v2)
+    return v5
+}
+
+function std_dvec_dgrow_d2(v0: ptr nonnull) -> (Maybe) total {
+b0(v0: ptr):
+    v1 = fieldaddr v0, Vec, 0
+    v2 = load v1 : i64
+    v3 = fieldaddr v0, Vec, 1
+    v4 = load v3 : i64
+    v5 = compare ult i64 v2, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
+b1():
+    v6 = make Maybe.Yes()
+    return v6
+b2():
+    v7 = checked add i64 v4, v4 : u64_checked
+    switch v7 { value => b3, overflow => b4 }
+b3(v8: i64):
+    v10 = int addnuw i64 v4, v4
+    v11 = make Result_i64.Ok(v10)
+    jump b5(v11)
+b4():
+    v12 = make Result_i64.Error()
+    jump b5(v12)
+b5(v9: Result_i64):
+    switch v9 { Ok => b6, Error => b7 }
+b6(v13: i64):
+    v14 = const 1
+    v15 = int addnuw i64 v13, v14
+    v16 = call std_dvec_dresize__to_d8(v0, v15)
+    switch v16 { Yes => b8, No => b9 }
+b7():
+    v19 = make Maybe.No()
+    return v19
+b8():
+    v17 = make Maybe.Yes()
+    return v17
+b9():
+    v18 = make Maybe.No()
+    return v18
+}
+
+function std_dvec_dpush_d3(v0: ptr nonnull, v1: i64) -> () total {
+b0(v0: ptr, v1: i64):
+    v2 = fieldaddr v0, Vec, 0
+    v3 = load v2 : i64
+    v4 = fieldaddr v0, Vec, 2
+    v5 = load v4 : ptr
+    v6 = elemaddr inbounds v5, i64, v3
+    store v6, v1
+    v7 = const 1
+    v8 = int addnuw i64 v3, v7
+    v9 = fieldaddr v0, Vec, 0
+    store v9, v8
+    return
+}
+
+function std_dvec_dget_d4(v0: ptr nonnull, v1: i64) -> (i64) total {
+b0(v0: ptr, v1: i64):
+    v2 = fieldaddr v0, Vec, 2
+    v3 = load v2 : ptr
+    v4 = elemaddr inbounds v3, i64, v1
+    v5 = load v4 : i64
+    return v5
+}
+
+function std_dvec_dclear_d5(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = fieldaddr v0, Vec, 0
+    v2 = const 0
+    store v1, v2
+    return
+}
+
+function std_dvec_dfree_d6(v0: i64, v1: i64, v2: ptr nonnull) -> () total {
+b0(v0: i64, v1: i64, v2: ptr):
+    call main_dtake__back__array_d9(v2)
+    return
+}
+
+function main_dhand__out__array_d7(v0: i64) -> (Option_ptr) total {
+b0(v0: i64):
+    v3 = sizeof i64
+    v4 = checked mul i64 v3, v0 : u64_checked
+    switch v4 { value => b4, overflow => b1 }
+b1():
+    v9 = make Option_ptr.None()
+    jump b3(v9)
+b2():
+    v10 = make Option_ptr.Some(v6)
+    jump b3(v10)
+b3(v1: Option_ptr):
+    switch v1 { None => b5, Some => b6 }
+b4(v2: i64):
+    v5 = int mulnuw i64 v3, v0
+    v6 = callsymbol malloc(v5)
+    v7 = null
+    v8 = equal v6, v7 : ptr_test
+    switch v8 { equal => b1, differ => b2 }
+b5():
+    v12 = make Option_ptr.None()
+    return v12
+b6(v11: ptr):
+    v13 = make Option_ptr.Some(v11)
+    return v13
+}
+
+function std_dvec_dresize__to_d8(v0: ptr nonnull, v1: i64) -> (Maybe) total {
+b0(v0: ptr, v1: i64):
+    v2 = fieldaddr v0, Vec, 0
+    v3 = load v2 : i64
+    v4 = fieldaddr v0, Vec, 1
+    v5 = load v4 : i64
+    v6 = fieldaddr v0, Vec, 2
+    v7 = load v6 : ptr
+    v8 = call main_dresize_d10(v7, v1)
+    switch v8 { Ok => b1, Error => b2 }
+b1(v9: ptr):
+    v10 = fieldaddr v0, Vec, 1
+    store v10, v1
+    v11 = fieldaddr v0, Vec, 2
+    store v11, v9
+    v12 = make Maybe.Yes()
+    return v12
+b2():
+    v13 = call main_dhand__out__array_d7(v1)
+    switch v13 { None => b3, Some => b4 }
+b3():
+    v15 = make Maybe.No()
+    return v15
+b4(v14: ptr):
+    v16 = const 0
+    v17 = elemaddr inbounds v14, i64, v16
+    v18 = sizeof i64
+    v19 = int mul i64 v18, v5
+    v20 = callsymbol memmove(v17, v7, v19)
+    call main_dtake__back__array_d9(v7)
+    v21 = fieldaddr v0, Vec, 1
+    store v21, v1
+    v22 = fieldaddr v0, Vec, 2
+    store v22, v14
+    v23 = make Maybe.Yes()
+    return v23
+}
+
+function main_dtake__back__array_d9(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    callsymbol free(v0)
+    return
+}
+
+function main_dresize_d10(v0: ptr nonnull, v1: i64) -> (Result_ptr) total {
+b0(v0: ptr, v1: i64):
+    v4 = sizeof i64
+    v5 = checked mul i64 v4, v1 : u64_checked
+    switch v5 { value => b1, overflow => b6 }
+b1(v2: i64):
+    v6 = int mulnuw i64 v4, v1
+    v7 = const 0
+    v8 = compare eq i64 v6, v7 : ptr_test
+    switch v8 { equal => b3, differ => b2 }
+b2():
+    v13 = callsymbol realloc(v0, v6)
+    v14 = null
+    v15 = equal v13, v14 : ptr_test
+    switch v15 { equal => b6, differ => b5 }
+b3():
+    v9 = callsymbol malloc(v7)
+    v10 = null
+    v11 = equal v9, v10 : ptr_test
+    switch v11 { equal => b6, differ => b4 }
+b4():
+    callsymbol free(v0)
+    v12 = make Result_ptr.Ok(v9)
+    jump b7(v12)
+b5():
+    v16 = make Result_ptr.Ok(v13)
+    jump b7(v16)
+b6():
+    v17 = make Result_ptr.Error()
+    jump b7(v17)
+b7(v3: Result_ptr):
+    switch v3 { Ok => b8, Error => b9 }
+b8(v18: ptr):
+    v19 = make Result_ptr.Ok(v18)
+    return v19
+b9():
+    v20 = make Result_ptr.Error()
+    return v20
+}
+
+main = main_dmain

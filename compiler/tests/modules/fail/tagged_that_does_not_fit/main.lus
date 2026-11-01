@@ -1,0 +1,31 @@
+// `tagged` fits only before the definition of a `type` that needs a tag and
+// is not declared `0` or `tracked`, takes one argument, `u8`, `u16`, `u32`
+// or `u64`, and is written once (lang.md 2.2). Each that does not fit is one
+// LUS1015, located at that attribute, or at the second of a pair.
+
+Flag = type { Yes, No };
+
+#[tagged]   //~ ERROR LUS1015
+Bare = type { Empty, Full(n: Flag) };
+
+#[tagged(u7)]   //~ ERROR LUS1015
+Odd = type { Empty, Full(n: Flag) };
+
+#[tagged(u8, u16)]   //~ ERROR LUS1015
+Two = type { Empty, Full(n: Flag) };
+
+#[tagged(u8)]   //~ ERROR LUS1015
+Alone = type { Only(n: Flag) };
+
+#[tagged(u8)]   //~ ERROR LUS1015
+Erased = 0 type { Empty, Full(n: Flag) };
+
+#[tagged(u8)]   //~ ERROR LUS1015
+pick = function (x: Flag) -> Flag { x };
+
+#[tagged(u8), tagged(u16)]   //~ ERROR LUS1015
+Again = type { Empty, Full(n: Flag) };
+
+// An attribute of compilation before a `type` does not fit either.
+#[inline]   //~ ERROR LUS1015
+Fast = type { Empty, Full(n: Flag) };

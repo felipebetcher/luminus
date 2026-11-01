@@ -1,0 +1,25 @@
+[package]
+name = "bench-async"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# A project of its own: no parent workspace takes it in.
+[workspace]
+
+[lib]
+name = "bench_async"
+path = "src/lib.rs"
+
+[features]
+# Counts the allocations of one spawn, for `task_cell_bytes`; off in the
+# builds that are measured.
+cell-sizes = []
+
+[dependencies]
+tokio = { version = "=1.54.1", features = ["rt", "rt-multi-thread", "time", "net", "io-util", "sync", "macros"] }
+futures = "=0.3.34"
+
+# No [profile.release]: the release defaults (opt-level 3, no LTO,
+# codegen-units 16, panic = unwind) are kept on purpose, so the numbers are
+# what a user gets from a plain `cargo build --release`.

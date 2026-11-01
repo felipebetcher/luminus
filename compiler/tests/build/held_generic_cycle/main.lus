@@ -34,7 +34,7 @@ swap = function (A: * Type, B: * Type, values: Array(A, 5000), other: B, n: u64,
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     wide: u64 = ping(seed = 7, values = [7; 5000], n = 4, fuel = wf_nat());
     match wide == 7 { .Yes { puts(text = "a jump between two instances at u64 writes their slots"); } .No { puts(text = "the instances at u64 are wrong"); } };
     narrow: u32 = ping(seed = 3, values = [3; 5000], n = 3, fuel = wf_nat());

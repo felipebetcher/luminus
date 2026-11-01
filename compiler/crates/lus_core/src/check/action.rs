@@ -63,6 +63,30 @@ use crate::value::{Closure, Env, Value};
 /// declarations, or one definition. The groups are run callees first, so a
 /// mention outside the group is read from the signature as it stands. Each
 /// action is written to the signature, which is where evaluation reads it.
+///
+/// # Cost
+///
+/// Calls [`action_by_type`] and [`erased_by_type`] once per member, then
+/// hands the members whose type does not settle them to [`close_over_group`].
+/// A round calls [`runs_an_action`] once on the whole body of each member not
+/// yet an action, so the bodies are walked once per round. Each round but the
+/// last marks a member, so a group of `m` members is walked at most `m + 1`
+/// times over; a group of one costs one walk, or two when its body is an
+/// action. Nothing is cached between groups.
+///
+/// # Invariants
+///
+/// Only adds to the actions of the signature, never removes one: that is what
+/// lets [`close_over_group`] end.
+///
+/// # Mirrors
+///
+/// `lus_kernel::action::check_action` checks this again: which globals are
+/// actions: by their type, or by what their body runs (`lang.md` 1.3).
+///
+/// # Called by
+///
+/// `lus_elab::passes::one_group`, `lus_elab::top::actions_of`.
 pub fn fill_actions(cx: &mut Cx, group: &[GlobalId]) -> Result<(), CoreError> {
     // The body of each member that its type does not settle.
     let mut bodies = Vec::with_capacity(group.len());
@@ -72,9 +96,13 @@ pub fn fill_actions(cx: &mut Cx, group: &[GlobalId]) -> Result<(), CoreError> {
         if by_type {
             cx.signature_mut().set_action(id)?;
         }
+        // A function the checker runs is computed at every call, and the
+        // call stands for the value form it gives: its body runs nowhere in
+        // the program (`lang.md` 1.3, 2.15).
         let open = !by_type
             && decl.kind == GlobalKind::Def
             && !cx.signature().is_ghost(id)
+            && !cx.signature().runs_in_checker(id)
             && !erased_by_type(cx, decl.ty)?;
         bodies.extend(decl.body.filter(|_| open).map(|body| (id, body)));
     }
@@ -107,6 +135,15 @@ pub fn fill_actions(cx: &mut Cx, group: &[GlobalId]) -> Result<(), CoreError> {
 /// neither is what its type erases: a function whose result is a type,
 /// whatever its binders are, and one that has no such binder. A type that
 /// is no function type is the type of no call.
+///
+/// # Cost
+///
+/// Evaluates the type once with [`eval_at`], then one [`acts_by_type`], which
+/// opens the binders of the type one by one. Does not walk any body.
+///
+/// # Called by
+///
+/// [`fill_actions`], `lus_elab::ctx::Ctx::declare_global`.
 pub fn action_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
     // The type is closed and is read inside a branch too: its binders are
@@ -121,6 +158,26 @@ pub fn action_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
 /// whatever its head (rule 6 of `lang.md` 1.3). A binder or a result of
 /// a class known to be `1` counts as one declared `tracked` does: a type
 /// known to be used once (rule 2).
+///
+/// # Cost
+///
+/// Opens the binders of each `Pi` of the type through a `Reading`, one
+/// `crate::check::function_type::Reading::next` per `Pi` of a curried type, and asks `used_once` of the
+/// type of each binder and of the result. It stops at the first binder used
+/// once. The cost is the number of binders times the cost of classifying
+/// each type; the type is cloned once.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::takes_or_gives_once` checks this again: a function type
+/// takes or gives a value used once (`lang.md` 1.3).
+/// `lus_kernel::class::takes_or_gives_once_in` checks this again: a function
+/// type under variables takes or gives a value used once (`lang.md` 1.3).
+///
+/// # Called by
+///
+/// [`action_by_type`], [`callee_acts`], [`loop_acts_by_type`],
+/// `crate::check::closed::Walk::app`, `lus_elab::hoist::acts_by_type`.
 pub fn acts_by_type(
     cx: &Cx,
     depth: Lvl,
@@ -171,6 +228,21 @@ pub fn acts_by_type(
 /// (rule 6 of `lang.md` 1.3): the callee is a variable, or a field of one,
 /// whose type the environment knows, and that type is a function type that
 /// acts. A callee the environment knows no type of is not read.
+///
+/// # Cost
+///
+/// One [`path_type`], which reads the type of the variable and projects it
+/// field by field, then one [`acts_by_type`] on that type.
+///
+/// # Mirrors
+///
+/// `lus_kernel::action::acts_through` checks this again: a call through a
+/// parameter or field of a key whose type takes or gives a value used once
+/// (`lang.md` 1.3).
+///
+/// # Called by
+///
+/// `crate::eval::call_gives_a_new_value`, [`Scan::call`].
 pub fn callee_acts(cx: &Cx, env: &Env, callee: &Value, rec: u32) -> Result<bool, CoreError> {
     let Some(ty) = path_type(cx, env, callee, rec)? else {
         return Ok(false);
@@ -217,6 +289,39 @@ fn path_type(cx: &Cx, env: &Env, path: &Value, rec: u32) -> Result<Option<Value>
 /// here, and their arguments are read as ones that run. A call through a
 /// variable, or a field of one, is a mention of an action when the type of
 /// its callee acts: the binders the term brings carry their types for it.
+///
+/// # Cost
+///
+/// Walks the running parts of the term once, in written order, stopping at
+/// the first mention. At each node it calls [`projected`], which follows a
+/// chain of projections, and for a call through a variable it evaluates and
+/// forces the callee and classifies its type. At each running part it calls
+/// [`running_parts_under`], which allocates, and [`typed_under`], which
+/// evaluates the type of each binder the part goes under: a `match` with `b`
+/// branches evaluates and forces its scrutinee `b` times, once per branch.
+/// A part found to hold a mention is then checked with [`erased_part`], which
+/// asks the declared type of a global callee once and keeps the answer in the
+/// signature. A global that is not an action is not unfolded here. Nothing
+/// else is memoized.
+///
+/// Whole body per call: [`fill_actions`] calls it once per member per round,
+/// and evaluation calls it once per binding that it asks
+/// [`binds_a_new_value`] of and once per function body in
+/// `crate::eval::code_in`, so a
+/// block with `n` bindings walks each binding's value once, and a value
+/// that holds a block holds the walk of that block as well.
+///
+/// # Mirrors
+///
+/// `lus_kernel::running::mentions` checks this again: what a term runs, so
+/// whether it is an action (`lang.md` 1.3).
+/// `lus_kernel::action::loop_acts_at` checks this again: a loop is an action
+/// when its type or its body says so (`lang.md` 2.14).
+///
+/// # Called by
+///
+/// [`fill_actions`], `crate::eval::call_gives_a_new_value`,
+/// `crate::eval::code_in`.
 pub fn runs_an_action(
     cx: &Cx,
     env: &Env,
@@ -298,6 +403,18 @@ pub fn runs_an_action(
 /// `0`, an argument of a former or of a decided hole, or an argument for a
 /// binder of a global held at `0`. A call gives its callee first, and then
 /// its arguments; a binding gives its value first.
+///
+/// # Cost
+///
+/// Constant for a binding or a call whose callee is not a global. For a
+/// global callee it reads the declared type once, with [`erased_arguments`],
+/// and keeps the flags in the signature, so each later call of the same
+/// global is a lookup. A walk that calls it for each part of each node asks
+/// the same global many times, and pays for it once.
+///
+/// # Called by
+///
+/// [`runs_an_action`], [`crate::check::order::check_global`].
 pub(crate) fn erased_part(cx: &Cx, node: Term, at: usize) -> Result<bool, CoreError> {
     let store = cx.store();
     match node {
@@ -429,6 +546,11 @@ fn projected(
 /// (rule 6 of `lang.md` 1.3). A loop of no state is read the same way, by
 /// its result. A local function is a value where it is written, and its
 /// call is read by its type where it is called.
+///
+/// # Mirrors
+///
+/// `lus_kernel::action::loop_acts_by_type` checks this again: a loop read as a
+/// function type that takes or gives a value used once (`lang.md` 2.14).
 fn loop_acts_by_type(
     cx: &Cx,
     env: &Env,
@@ -457,6 +579,16 @@ fn loop_acts_by_type(
 /// its binders, the body of a `Let` under one, a branch under its fields and
 /// its hypotheses, and the body of a `Fix` under its binders and the
 /// function itself (`term.rs`).
+///
+/// # Cost
+///
+/// Reads the one node and returns a new vector, one entry per running part.
+/// A `match` reads the fields of each branch with [`branch_fields`]; every
+/// other node is read by [`running_parts`]. Does not walk below the node.
+///
+/// # Called by
+///
+/// [`runs_an_action`], [`crate::check::order::check_global`].
 pub(crate) fn running_parts_under(
     store: &TermStore,
     signature: &Signature,
@@ -470,7 +602,12 @@ pub(crate) fn running_parts_under(
         }
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
-            let mut parts = vec![(data.scrutinee, false, 0)];
+            // A `match` on an address runs the address, and its scrutinee is
+            // the erased value in the cell (`lang.md` 2.6).
+            let mut parts = match data.place {
+                Some(place) => vec![(place.at, false, 0)],
+                None => vec![(data.scrutinee, false, 0)],
+            };
             for branch in store.branches(data.branches) {
                 let fields = branch_fields(store, signature, branch)?;
                 let under = fields.saturating_add(store.telescope_len(branch.hypotheses));
@@ -625,6 +762,17 @@ fn fresh_under(env: &Env, count: u32) -> Env {
 /// calls with equal arguments are two values. The value stands under the
 /// binders of `locals`. It is evaluation's own test, asked where a pass
 /// brings the binding into scope.
+///
+/// # Cost
+///
+/// One [`gives_a_new_value`], which evaluates the value and walks it with
+/// [`runs_an_action`]. Every caller asks it of each binding, once, as the
+/// binding comes into scope.
+///
+/// # Called by
+///
+/// [`crate::check::typing::push_let`], `crate::check::usage::Walk::binding`,
+/// `crate::check::closed::Walk::visit`.
 pub fn binds_a_new_value(
     cx: &Cx,
     locals: &Locals,
@@ -666,6 +814,24 @@ pub struct NoTerm {
 /// `cong` does; so does every binder the term brings itself, which an
 /// erased position holds at `0`. A call through such a variable, and a call
 /// that is given one, is a term here.
+///
+/// # Cost
+///
+/// Walks the term once with [`Scan::term`], in written order, stopping at the
+/// first hit, and reading each node's parts with [`children`]. A call
+/// evaluates its callee with [`eval_at`] and asks [`code_given_written`] of a
+/// global, or [`callee_acts`] and [`Scan::through_unknown`] of a path; a binding
+/// evaluates its type and its value. A call nested in the arguments of
+/// another is judged once for each, and each call hands its arguments to
+/// [`code_given_written`], whose cost depends on what it reads of them.
+/// `crate::check::usage::Walk::position_at` asks it for each erased position,
+/// so a term that holds erased positions nested in one another is walked once
+/// for each. `crate::check::erased::action_in_erased` asks it once for the body
+/// of each erased definition.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::position_at`, `crate::check::erased::action_in_erased`.
 pub fn call_in_erased(
     cx: &Cx,
     locals: &Locals,
@@ -757,6 +923,22 @@ impl Scan<'_> {
                     }));
                 }
             }
+            // The binders of a function stand for themselves, each at the
+            // type it is declared, so a call through one, or through a field
+            // of one, is read by its type (rule 6 of `lang.md` 1.3). The
+            // default of a binder is not read, as below.
+            Term::Lam(telescope, body) => {
+                let binders = self
+                    .cx
+                    .store()
+                    .telescope(telescope)
+                    .ok_or(CoreError::BadId)?
+                    .to_vec();
+                let (inner, env) = (self.inner, self.env.clone());
+                let found = self.under_typed(&binders, body, next);
+                self.leave(inner, env);
+                return found;
+            }
             // A loop is called where it is written (`lang.md` 2.14): one
             // that takes or gives a value used once is a call that is no
             // term.
@@ -792,6 +974,25 @@ impl Scan<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// The types of `binders`, then `body` under them, each binder a
+    /// variable of the type it is declared.
+    fn under_typed(
+        &mut self,
+        binders: &[crate::term::Binder],
+        body: TermId,
+        rec: u32,
+    ) -> Result<Option<NoTerm>, CoreError> {
+        for binder in binders {
+            if let Some(found) = self.term(binder.ty, rec)? {
+                return Ok(Some(found));
+            }
+            let ty = eval_at(self.cx, &self.env, binder.ty, rec)?;
+            self.env = self.env.push_typed(Value::var(self.level()), ty);
+            self.inner = self.inner.saturating_add(1);
+        }
+        self.term(body, rec)
     }
 
     /// Whether one call is no term.

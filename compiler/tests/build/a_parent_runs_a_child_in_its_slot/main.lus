@@ -1,0 +1,217 @@
+// A task written by hand that awaits an async function through a slot of its
+// frame: the child's machine runs inside the parent's, and its state stays in
+// the slot (lang.md 2.5, 2.10). The slot is empty at the start, so it is taken
+// at the arguments the child starts with; while the child waits, the parent
+// holds what the cut of the slot leaves at the child's state, and waits on
+// what the child waits on; when the child ends, its result is the parent's,
+// and the slot is emptied and taken back at the some-type. The request lies
+// in the child's mail, in its frame, in the parent's slot: the parent keeps
+// what the child waits on, and what it holds of the slot says that it is
+// what the child's family says of the child's slot.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Shell) = std.memory;
+(ThreadId, Mask) = std.invariant;
+(Machine, Asking, Step, Wake, Frame, Slot, AfterOf, TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant, Duration, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+naps = async function () -> u64 {
+    (until = first) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until = first).await;
+    match slept {
+        .Ok { puts(text = "slept once"); }
+        .Error { puts(text = "the first sleep failed"); }
+    };
+    (until = second) = wake_at(duration = short);
+    .Sleep(result = again) = driver.sleep_until(until = second).await;
+    match again {
+        .Ok { puts(text = "slept twice"); }
+        .Error { puts(text = "the second sleep failed"); }
+    };
+    2
+};
+
+// ---- The parent, written by hand ----------------------------------------------
+
+// The parent takes no argument.
+PArgs = * type { PArgs };
+
+// The parent's slots: one, for naps.
+Kids0 = type { Kids0(c0: Slot(F = naps)) };
+
+// Before the child starts, or while it runs at the state `s`, which its slot
+// holds, and waits on `w`.
+PState = * type { PStart, PAwait(s: 0 naps.State(.Args), w: Asking) };
+
+// What the parent waits on: what naps waits on in the state it is in.
+parent_awaiting = function (args: 0 PArgs, at: Ref(Frame(PState, Kids0)), state: 0 PState) -> Option(Asking) {
+    match state {
+        .PStart { .None }
+        .PAwait(w = w) { .Some(value = w) }
+    }
+};
+
+parent_output = function (args: 0 PArgs) -> Type { u64 };
+parent_state = function (args: 0 PArgs) -> Type { PState };
+parent_slots = function (args: 0 PArgs) -> Type { Kids0 };
+
+// What the parent holds of its frame: the cell of its state, and of its
+// slots the empty record at the start; while naps runs, what the cut of the
+// slot leaves, what naps holds of its own frame at its state, and that naps
+// waits on what the state keeps.
+parent_access = function (args: 0 PArgs, at: Ref(Frame(PState, Kids0)), state: 0 PState) -> tracked Type {
+    (
+        cell: Access(at.state.ref, .Init(state)),
+        slots: match state {
+            .PStart { Access(at.slots.ref, .Uninit) }
+            .PAwait(s = s, w = w) {
+                (
+                    record: Shell(at.slots.ref, .Uninit),
+                    slot: Shell(at.slots.c0.ref, .Uninit, T = Slot(naps, .Args)),
+                    frame: Shell(at.slots.c0.frame.ref, .Uninit, T = Frame(naps.State(.Args), naps.Slots(.Args))),
+                    result: Access(at.slots.c0.result.ref, .Uninit, T = naps.Output(.Args)),
+                    kids: naps.SlotAccess(.Args, at.slots.c0.frame.ref, s),
+                    asks: Eq(naps.Awaiting(.Args, at.slots.c0.frame.ref, s), .Some(value = w)),
+                )
+            }
+        },
+    )
+};
+
+parent_start = function (args: PArgs, at: Ref(Frame(PState, Kids0)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
+    -> (state: 0 PState, filled: Filled(state), fresh: Eq(parent_awaiting(args, at, state), .None), slots: parent_access(args, at, state)) {
+    (access = written) = memory.write(at = at.state.ref, value = .PStart);
+    (state = .PStart, fresh = .Refl, slots = (cell = written, slots = empty))
+};
+
+parent_step = function (
+    args: 0 PArgs,
+    at: Ref(Frame(PState, Kids0)),
+    out: Ref(u64),
+    state: 0 PState,
+    own: (filled: Filled(state), result: Access(out, .Uninit), slots: parent_access(args, at, state)),
+    got: Wake(parent_awaiting(args, at, state)),
+    thread: ThreadId,
+    done: List(Event),
+    host: Host(done),
+    root: Mask(thread, .Top),
+) -> Result(
+    (
+        host: Host(append(_, done)),
+        next: Step,
+        after: 0 PState,
+        own: AfterOf(parent_state, parent_output, parent_slots, parent_awaiting, parent_access, args, at, out, next, after),
+        root: Mask(thread, .Top),
+    ),
+    Exited,
+) {
+    (filled = full, result = slot, slots = (cell = cell, slots = kids)) = own;
+    (got = phase, same = read) = memory.read(at = at.state.ref);
+    match phase {
+        .PStart {
+            .Refl = read;
+            .Start = got else { .Replied(same = same) { match same { } } };
+            child: Ref(Slot(naps, .Args)) = at.slots.c0.ref;
+            (state = first, filled = whole, fresh = none, slots = held) = driver.start_machine(args = .Args, at = child.frame.ref, F = naps);
+            .Ok(value = (next, after = a, own = left)) = driver.step_machine(
+                at = child.frame.ref,
+                out = child.result.ref,
+                got = .Start(none = none),
+                F = naps,
+                args = .Args,
+                state = first,
+                own = (filled = whole, slots = held),
+            ) else {
+                .Error(reason) { .Error(reason) }
+            };
+            match next {
+                .Wait(kind = k, box = b, op = o, bound = d, access = asking) {
+                    mut at.state = .PAwait(s = a, w = .Asking(k, o, d, b));
+                    .Ok(value = (next = .Wait(kind = k, box = b, op = o, bound = d, access = asking), after = .PAwait(s = a, w = .Asking(k, o, d, b))))
+                }
+                .Done {
+                    (got = r) = memory.move_out(at = child.result.ref);
+                    driver.emptied(at = at.slots.ref);
+                    memory.move_out(at = at.state.ref);
+                    mut out.deref = r;
+                    .Ok(value = (next = .Done, after = phase))
+                }
+            }
+        }
+        .PAwait(s = s, w = w) {
+            .Refl = read;
+            child: Ref(Slot(naps, .Args)) = at.slots.c0.ref;
+            (record = r_shell, slot = s_shell, frame = f_shell, result = c_result, kids = c_kids, asks = c_asks) = kids;
+            (got = woke) = driver.woken_as(got, same = c_asks);
+            .Ok(value = (next, after = a, own = left)) = driver.step_machine(
+                at = child.frame.ref,
+                out = child.result.ref,
+                got = woke,
+                F = naps,
+                args = .Args,
+                state = s,
+                own = (result = c_result, slots = c_kids),
+            ) else {
+                .Error(reason) { .Error(reason) }
+            };
+            match next {
+                .Wait(kind = k, box = b, op = o, bound = d, access = asking) {
+                    mut at.state = .PAwait(s = a, w = .Asking(k, o, d, b));
+                    .Ok(value = (next = .Wait(kind = k, box = b, op = o, bound = d, access = asking), after = .PAwait(s = a, w = .Asking(k, o, d, b))))
+                }
+                .Done {
+                    (got = r) = memory.move_out(at = child.result.ref);
+                    driver.emptied(at = at.slots.ref);
+                    memory.move_out(at = at.state.ref);
+                    mut out.deref = r;
+                    .Ok(value = (next = .Done, after = phase))
+                }
+            }
+        }
+    }
+};
+
+parent: Machine = .Machine(
+    start = parent_start,
+    step = parent_step,
+    Args = PArgs,
+    Output = parent_output,
+    State = parent_state,
+    Slots = parent_slots,
+    Awaiting = parent_awaiting,
+    SlotAccess = parent_access,
+);
+
+// ---- The program ------------------------------------------------------------
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    none: PArgs = .PArgs;
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(parent, none)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = .Future(args = none, same = .Refl), at = cell, rt = here, D = inline, F = parent, args = none) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result == 2 {
+        .Yes { puts(text = "the parent ended with what naps gave"); }
+        .No { puts(text = "the parent gave another result"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

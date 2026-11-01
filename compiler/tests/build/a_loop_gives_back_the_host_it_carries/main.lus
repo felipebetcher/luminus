@@ -1,0 +1,26 @@
+// A loop that is a statement, not the end of the body, carries the Host as
+// a state and gives it back beside its value. The Host it gives back stands
+// at the trace the loop started from, behind what the loop did, which is a
+// field of its value, so the body writes on after it (lang.md 2.6, 2.14, 4.2).
+
+(Event, Host, puts) = std.effects;
+
+count = function (done: List(Event), host: Host(done), limit: u64) -> (got: u64, host: Host(append(_, done))) {
+    puts(text = "before");
+    got: u64 = loop (i: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, .Cons(.Put("before"), done)))) {
+        .Yes = i < limit else { .No { i } };
+        puts(text = "turn");
+        self(i = i + 1)
+    };
+    puts(text = "after");
+    (got)
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    limits: Array(u64, 1) = [2];
+    (got) = count(limit = limits[0]);
+    match got == 2 {
+        .Yes { puts(text = "two turns"); }
+        .No { puts(text = "another count"); }
+    };
+};

@@ -22,6 +22,6 @@ read = function (w: const Bool, p: Pick(w)) -> u64 {
     }
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     exit(status = read(p = .Wide(low = six()), w = .Yes) ^ read(p = .Narrow(small = six()), w = .No))
 };

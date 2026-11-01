@@ -46,6 +46,30 @@ pub struct GlobalDecl {
     pub kind: GlobalKind,
 }
 
+/// Whether the calls of a function are inlined, as the attributes of its
+/// definition ask (`lang.md` 2.2).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Inlining {
+    /// The optimizer decides.
+    #[default]
+    Default,
+    /// `inline`: every call is inlined.
+    Always,
+    /// `noinline`: no call is.
+    Never,
+}
+
+/// How the code of a global is compiled, as the attributes of its
+/// definition ask (`lang.md` 2.2). Nothing the checker reads: a program with
+/// its attributes taken out is the same program.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Compile {
+    /// Whether its calls are inlined.
+    pub inline: Inlining,
+    /// `cold`: it is called rarely.
+    pub cold: bool,
+}
+
 /// A cell of static memory (`lang.md` 2.2): what the definition that made it
 /// gave `memory.static`. The cell itself is a declared value of type
 /// `Ref(T)`, a name with no body, since its address is a new one that only
@@ -64,6 +88,12 @@ pub struct StaticCell {
 }
 
 /// An inductive type former.
+///
+/// # Invariants
+///
+/// `ctors` is in declaration order and only [`Signature::add_ctor`] fills it;
+/// [`Signature::add_type_con`] empties it. The position of a constructor in it
+/// is its `number`.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct TypeConDecl {
     /// The name, for printing only.
@@ -79,9 +109,20 @@ pub struct TypeConDecl {
     pub class: Option<Class>,
     /// Its constructors, in declaration order. `add_ctor` fills this.
     pub ctors: Vec<CtorId>,
+    /// The width in bytes of its tag when its definition says
+    /// `#[tagged(W)]`: it then has the tag shape at that width, never the
+    /// niche shape (`lang.md` 2.2, 5).
+    pub tagged: Option<u32>,
 }
 
 /// One constructor of one type former.
+///
+/// # Invariants
+///
+/// `number` is the position of the constructor in [`TypeConDecl::ctors`] of its
+/// type, and [`Signature::add_ctor`] sets it. `fields` stands under the
+/// parameters of the type and `result_indices` under the parameters and the
+/// fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct CtorDecl {
     /// The name, for printing only.
@@ -115,6 +156,10 @@ pub enum Visible {
 impl Visible {
     /// Whether a definition of the module `here` sees it. A definition the
     /// run gives no module sees every constructor.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one match.
     pub fn from(self, here: Option<u32>) -> bool {
         match (self, here) {
             (Visible::Everywhere, _) | (_, None) => true,
@@ -126,6 +171,18 @@ impl Visible {
 /// The names the checker treats specially (`lang.md` 2.11). Each one is set
 /// when the file of `std/` that the table of `library.rs` names declares it.
 /// When one is not set, none of the rules that need it fire.
+///
+/// # Invariants
+///
+/// `version` goes up on every [`Builtins::set`] and [`Builtins::clear`], so a
+/// reader that keeps a table over this one reads it again when `version`
+/// moves. A name that is not set makes none of the rules that need it fire.
+/// It is `Copy`, and a [`SignatureMark`] holds a copy of it, one slot for each
+/// name of the table.
+///
+/// # Called by
+///
+/// [`Signature::builtins`], [`Signature::builtins_mut`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Builtins {
     /// What the library declared for each name of the table, by the name.
@@ -144,6 +201,10 @@ pub struct Builtins {
     /// reaches: it is in scope in `main` from its first statement, and
     /// `main` may leave it (`lang.md` 4.2 and 4.8).
     pub first_root: Option<GlobalId>,
+    /// The `Blocking` of the first thread, which no name of a program
+    /// reaches: it is in scope in `main` from its first statement, and
+    /// `main` may leave it (`lang.md` 4.2).
+    pub first_blocking: Option<GlobalId>,
 }
 
 impl Default for Builtins {
@@ -154,6 +215,7 @@ impl Default for Builtins {
             some_value: None,
             equations: Equations::default(),
             first_root: None,
+            first_blocking: None,
         }
     }
 }
@@ -166,6 +228,10 @@ impl Builtins {
     }
 
     /// The global the library declared for a name of the table.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: an index and a match.
     pub fn global(&self, known: Known) -> Option<GlobalId> {
         match self.found(known)? {
             Found::Global(id) => Some(id),
@@ -174,6 +240,10 @@ impl Builtins {
     }
 
     /// The type former the library declared for a name of the table.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: an index and a match.
     pub fn type_con(&self, known: Known) -> Option<TypeConId> {
         match self.found(known)? {
             Found::Type(id) => Some(id),
@@ -182,6 +252,10 @@ impl Builtins {
     }
 
     /// The constructor the library declared for a name of the table.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: an index and a match.
     pub fn ctor(&self, known: Known) -> Option<CtorId> {
         match self.found(known)? {
             Found::Ctor(id) => Some(id),
@@ -215,6 +289,17 @@ impl Builtins {
     }
 
     /// The name of the table a global is, when it is one.
+    ///
+    /// # Cost
+    ///
+    /// Scans the table of names from the first, so linear in the number of names of
+    /// [`Known::ALL`], one [`Builtins::global`] for each, and it stops at the first
+    /// match. It keeps nothing; [`crate::eval::Cx::known_of`] keeps a table by global
+    /// and calls this once for each change of `version`.
+    ///
+    /// # Called by
+    ///
+    /// [`Builtins::computed`], [`crate::eval::Cx::known_of`].
     pub fn known_of(&self, id: GlobalId) -> Option<Known> {
         Known::ALL
             .iter()
@@ -236,11 +321,31 @@ impl Builtins {
     /// computes on literals, when `id` is one (`lang.md` 2.11 and 2.15). It is the one list of
     /// them that evaluation, strict evaluation and the table of what never
     /// reduces read.
+    ///
+    /// # Cost
+    ///
+    /// One [`Builtins::known_of`], so linear in the number of names of the table,
+    /// then one [`Builtins::computed_of`]. It does this on every call.
+    ///
+    /// # Called by
+    ///
+    /// `crate::strict::Run::has_rule`, `crate::strict::Run::keys_of_rule`,
+    /// [`crate::check::closed::no_equation`].
     pub fn computed(&self, id: GlobalId) -> Option<Computed> {
         Builtins::computed_of(self.known_of(id)?)
     }
 
     /// The same, of the name of the table a global is.
+    ///
+    /// # Cost
+    ///
+    /// Searches each group of names for `known` with `position`: linear in the sizes
+    /// of the groups of [`Known`], at most once each. It allocates nothing.
+    ///
+    /// # Called by
+    ///
+    /// [`Builtins::computed`], `crate::eval::machine_call`,
+    /// [`crate::eval::owes_what_fails`].
     pub fn computed_of(known: Known) -> Option<Computed> {
         let at = |group: &[Known]| group.iter().position(|one| *one == known);
         match known {
@@ -297,6 +402,10 @@ impl Computed {
     /// an operation on floats with the sign and the width of the integer of
     /// a conversion. `nat` and `int` read the keys off their literal, which
     /// comes last, and `bits_of` reads its precision with its float.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match, and the `keys` of the operation it holds.
     pub fn keys(self) -> usize {
         match self {
             Computed::Nat | Computed::Int => 0,
@@ -340,6 +449,17 @@ enum Undo {
 /// A point in the history of a [`Signature`], which it can be taken back to:
 /// how many globals, formers and constructors it held, the builtins, and how
 /// many changes to older entries it had written down.
+///
+/// # Invariants
+///
+/// `globals`, `type_cons` and `ctors` are the lengths of the three vectors at the
+/// mark, `builtins` the table at the mark, and `undo` the length of the log. It
+/// is valid for the signature it was taken from, while no rewind has gone
+/// below it.
+///
+/// # Called by
+///
+/// [`Signature::mark`], [`Signature::rewind`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct SignatureMark {
     globals: usize,
@@ -359,6 +479,23 @@ struct Watch {
 }
 
 /// Everything the core knows about the top level of a program.
+///
+/// # Invariants
+///
+/// `ghosts`, `modules`, `checker_runs`, `variadic`, `c_symbols`, `objective`,
+/// `statics`, `devices`, `actions` and `compiles` are keyed by global, and every key is
+/// below the length of `globals`: a rewind drops the keys of a global it drops.
+/// `undo` holds, oldest first, the entries below `watch` as they were before each
+/// change, so a rewind puts back what a change took.
+///
+/// `formulas`, `held_formulas`, `code_binders` and `erased_binders` are caches
+/// with one cell for each type former or global, and any change to a former, a
+/// constructor, the type or the body of a global, or the builtins, empties them
+/// all. `heights` is emptied only when a body is replaced or put back.
+///
+/// # Called by
+///
+/// [`crate::eval::Cx`], `lus_elab::ctx::Ctx`.
 #[derive(Clone, Default)]
 pub struct Signature {
     globals: Vec<GlobalDecl>,
@@ -377,6 +514,10 @@ pub struct Signature {
     /// The same, as a value held `tracked` reads its fields: there a
     /// `0 type` has the class its fields give (`lang.md` 2.4).
     held_formulas: Vec<OnceLock<ClassFormula>>,
+    /// The same, with only what is known counted: a field whose class only
+    /// counts as one, by the sort of a variable or of a field, adds nothing
+    /// (rule 2 of `lang.md` 1.3).
+    known_formulas: Vec<OnceLock<ClassFormula>>,
     /// The top-level definitions written `0 T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
@@ -395,6 +536,9 @@ pub struct Signature {
     /// The actions: a call of one is no term, so evaluation never unfolds
     /// it (rule 6 of `lang.md` 1.3).
     actions: Vec<bool>,
+    /// How each global is compiled, one for each global. Typing reads none
+    /// of it (`lang.md` 2.2).
+    compiles: Vec<Compile>,
     /// The cells of static memory, each with what its definition gave
     /// (`lang.md` 2.2).
     statics: BTreeMap<GlobalId, StaticCell>,
@@ -435,9 +579,20 @@ impl Signature {
     // ---- globals -----------------------------------------------------------
 
     /// Adds a definition or a declaration.
+    ///
+    /// # Cost
+    ///
+    /// Five pushes, one for the declaration, one for how it is compiled and
+    /// one for each cache cell: constant time, amortised. It does not empty
+    /// the class formulas.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::declare_global`.
     pub fn add_global(&mut self, decl: GlobalDecl) -> GlobalId {
         let id = GlobalId::new(count(self.globals.len()));
         self.globals.push(decl);
+        self.compiles.push(Compile::default());
         self.code_binders.push(OnceLock::new());
         self.erased_binders.push(OnceLock::new());
         self.heights.push(OnceLock::new());
@@ -450,6 +605,26 @@ impl Signature {
     /// own height is asked counts as `0`. Conversion unfolds the higher of two
     /// calls first, so that the two meet at one head before either unfolds
     /// past it.
+    ///
+    /// # Cost
+    ///
+    /// Reads the height from the cache when it is there. Otherwise it walks the whole
+    /// body of the global once, node by node, through [`crate::children::children`],
+    /// and asks itself the height of each other global the body names, so it walks
+    /// the bodies of every global the body reaches, down to `HEIGHT_DEPTH` deep. A
+    /// global met again while it is asked counts `0`. A height is kept only when no
+    /// definition it read was missing a body; one that is not kept is walked again at
+    /// the next call, and the walk takes the size of the bodies it reaches.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::eval::height` checks this again: the definitional height of
+    /// a global (`lang.md` 2.2).
+    ///
+    /// # Called by
+    ///
+    /// `crate::conv::Conversion::higher`, where two glued calls are compared: it asks the height of
+    /// each of the two heads.
     pub fn height(&self, store: &TermStore, id: GlobalId) -> u32 {
         let mut asking = Vec::new();
         self.height_asking(store, id, &mut asking).0
@@ -521,6 +696,18 @@ impl Signature {
     /// Gives a body to a global that was declared without one. A forward
     /// declaration gets its body this way. Setting it twice is an error and
     /// never a panic.
+    ///
+    /// # Cost
+    ///
+    /// One lookup and a write, then [`Signature::forget_class_formulas`], which
+    /// clears and allocates four vectors with a cell for each global and each type
+    /// former. So it is linear in the size of the signature on every call, and the
+    /// elaborator calls it once for each definition: a file of `n` definitions costs
+    /// the square of `n` in these calls, and loses every class formula.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::define`, `lus_elab::inductive::type_body`.
     pub fn set_global_body(&mut self, id: GlobalId, body: TermId) -> Result<(), CoreError> {
         let decl = self
             .globals
@@ -544,6 +731,12 @@ impl Signature {
     /// signature but that body stays exact: the declarations, the builtins,
     /// the ghosts, modules, actions, statics, devices, objective answers and
     /// known names. Only the caches that read a body are emptied.
+    ///
+    /// # Cost
+    ///
+    /// One write, then [`Signature::forget_class_formulas`] and
+    /// [`Signature::forget_heights`]: linear in the number of globals and type
+    /// formers.
     #[cfg(any(test, feature = "testing"))]
     pub fn replace_global_body(&mut self, id: GlobalId, body: TermId) -> Result<(), CoreError> {
         let decl = self
@@ -559,6 +752,15 @@ impl Signature {
     /// Makes a global with no body a declared value: the name of a cell of
     /// static memory, which a declared type or a forward declaration made a
     /// definition before its value came (`lang.md` 2.2).
+    ///
+    /// # Cost
+    ///
+    /// One write, then [`Signature::forget_class_formulas`]: linear in the number of
+    /// globals and type formers, on every call.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::statics::define`.
     pub fn set_global_declared(&mut self, id: GlobalId) -> Result<(), CoreError> {
         let decl = self
             .globals
@@ -579,6 +781,16 @@ impl Signature {
     /// end of a definition, with the type it declared and every metavariable
     /// that the body solved written out: a stored type never holds a solved
     /// meta.
+    ///
+    /// # Cost
+    ///
+    /// One write, then [`Signature::forget_class_formulas`]: linear in the number of
+    /// globals and type formers, on every call. The elaborator calls it once for
+    /// each definition.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::zonk_global_ty`.
     pub fn set_global_ty(&mut self, id: GlobalId, ty: TermId) -> Result<(), CoreError> {
         let decl = self
             .globals
@@ -597,6 +809,14 @@ impl Signature {
     /// erased and has no place in code (`lang.md` 1.2). The elaborator says
     /// so as it declares the global, so a rewind to before the declaration
     /// takes it back with the global.
+    ///
+    /// # Cost
+    ///
+    /// One insert into a table: logarithmic in its size.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::define`.
     pub fn set_ghost(&mut self, id: GlobalId) -> Result<(), CoreError> {
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
@@ -612,6 +832,14 @@ impl Signature {
 
     /// Says which module the global is defined in. The elaborator says so as
     /// it declares the global, so a rewind takes it back with the global.
+    ///
+    /// # Cost
+    ///
+    /// One insert into a table: logarithmic in its size.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::declare_global`.
     pub fn set_module(&mut self, id: GlobalId, module: u32) -> Result<(), CoreError> {
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
@@ -629,6 +857,14 @@ impl Signature {
     /// written `const U` (`lang.md` 2.15). The elaborator says so as it
     /// declares the global, so a rewind to before the declaration takes it
     /// back with the global.
+    ///
+    /// # Cost
+    ///
+    /// One insert into a table: logarithmic in its size.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::mark_checker_function`.
     pub fn set_runs_in_checker(&mut self, id: GlobalId) -> Result<(), CoreError> {
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
@@ -645,6 +881,14 @@ impl Signature {
     /// Marks a declared C function as written with `...` after `fixed` of its
     /// binders (`lang.md` 5). The elaborator says so as it declares the
     /// global, so a rewind to before the declaration takes it back with it.
+    ///
+    /// # Cost
+    ///
+    /// One insert into a table: logarithmic in its size.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::mark_variadic`.
     pub fn set_variadic(&mut self, id: GlobalId, fixed: u32) -> Result<(), CoreError> {
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
@@ -656,6 +900,10 @@ impl Signature {
     /// Names the C symbol of a declaration written `= "symbol"`
     /// (`lang.md` 2.2). The elaborator says so once the global is declared,
     /// so a rewind to before the declaration takes it back with it.
+    ///
+    /// # Cost
+    ///
+    /// One insert into a table: logarithmic in its size.
     pub fn set_c_symbol(&mut self, id: GlobalId, symbol: Name) -> Result<(), CoreError> {
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
@@ -679,6 +927,14 @@ impl Signature {
     /// Makes a declared value a cell of static memory (`lang.md` 2.2). The
     /// elaborator says so as it declares the cell and its access, so a
     /// rewind to before the declaration takes it back with them.
+    ///
+    /// # Cost
+    ///
+    /// Two inserts into tables: logarithmic in their size.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::statics::define`.
     pub fn set_static(&mut self, id: GlobalId, cell: StaticCell) -> Result<(), CoreError> {
         let count = self.globals.len();
         if id.index() as usize >= count || cell.access.index() as usize >= count {
@@ -709,6 +965,14 @@ impl Signature {
     /// declared value no name of a program reaches (`lang.md` 4.2). The
     /// elaborator says so as it declares the `Device`, so a rewind to before
     /// the declaration takes it back with it.
+    ///
+    /// # Cost
+    ///
+    /// Two inserts into tables: logarithmic in their size.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::devices::declare`.
     pub fn set_device(&mut self, value: GlobalId, device: GlobalId) -> Result<(), CoreError> {
         let count = self.globals.len();
         if value.index() as usize >= count || device.index() as usize >= count {
@@ -740,6 +1004,15 @@ impl Signature {
     /// table of actions says so here, since evaluation reads the signature
     /// and no table of a pass. A rewind to before the declaration takes it
     /// back with the global.
+    ///
+    /// # Cost
+    ///
+    /// One write; the table grows to the global, so linear in the gap the first time
+    /// it reaches a new global and constant after.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::check::action::fill_actions`], `lus_elab::ctx::Ctx::declare_global`.
     pub fn set_action(&mut self, id: GlobalId) -> Result<(), CoreError> {
         let at = id.index() as usize;
         if self.globals.get(at).is_none() {
@@ -759,6 +1032,41 @@ impl Signature {
         }
     }
 
+    /// Says how a global is compiled, from the attributes of its definition
+    /// (`lang.md` 2.2). The attributes are fixed by the source, so setting
+    /// them again gives the same value and a rewind need not put back an
+    /// older one; a rewind to before the declaration takes it back with the
+    /// global.
+    ///
+    /// # Cost
+    ///
+    /// One write: constant time.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::item_statement`.
+    pub fn set_compile(&mut self, id: GlobalId, compile: Compile) -> Result<(), CoreError> {
+        let slot = self
+            .compiles
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        *slot = compile;
+        Ok(())
+    }
+
+    /// How a global is compiled. A global no attribute was written on, and
+    /// an id the signature does not hold, gives the default.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one index.
+    pub fn compile(&self, id: GlobalId) -> Compile {
+        self.compiles
+            .get(id.index() as usize)
+            .copied()
+            .unwrap_or_default()
+    }
+
     /// Says whether a declared type of the library is objective, where its
     /// class alone does not say it (`lang.md` 3.8).
     pub fn set_objective(&mut self, id: GlobalId, objective: bool) {
@@ -772,6 +1080,10 @@ impl Signature {
     }
 
     /// True when the global is an action.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one index.
     pub fn is_action(&self, id: GlobalId) -> bool {
         self.actions
             .get(id.index() as usize)
@@ -781,12 +1093,26 @@ impl Signature {
 
     /// True when the signature holds an action. With none, every call of a
     /// definition whose arguments are closed is a term.
+    ///
+    /// # Cost
+    ///
+    /// Scans the whole table of actions: linear in the number of globals, on every
+    /// call.
     pub fn has_actions(&self) -> bool {
         self.actions.contains(&true)
     }
 
     /// Which binders of a global may hold a code address, when a call asked
     /// since the last change to the declarations.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one index and a read of the cell. It gives the slice and copies
+    /// nothing.
+    ///
+    /// # Called by
+    ///
+    /// `crate::eval::code_given_by`.
     pub fn code_binders(&self, id: GlobalId) -> Option<&[bool]> {
         Some(
             self.code_binders
@@ -806,6 +1132,15 @@ impl Signature {
 
     /// Which binders of a global hold their argument at `0`, when a call
     /// asked since the last change to the declarations.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one index and a read of the cell. It gives the slice and copies
+    /// nothing.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::check::action::erased_part`].
     pub fn erased_binders(&self, id: GlobalId) -> Option<&[bool]> {
         Some(
             self.erased_binders
@@ -832,6 +1167,15 @@ impl Signature {
 
     /// Adds a type former. Its list of constructors starts empty, and
     /// `add_ctor` fills it in declaration order.
+    ///
+    /// # Cost
+    ///
+    /// One push, then [`Signature::forget_class_formulas`]: linear in the number of
+    /// globals and type formers, on every call.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::inductive::declare`.
     pub fn add_type_con(&mut self, mut decl: TypeConDecl) -> TypeConId {
         decl.ctors.clear();
         let id = TypeConId::new(count(self.type_cons.len()));
@@ -854,6 +1198,16 @@ impl Signature {
     /// telescope: giving telescopes of the same lengths as the ones that are
     /// there is the caller's duty. `zonk_telescope` gives one binder for one
     /// binder, and `zonk_type_con` checks the lengths before it calls this.
+    ///
+    /// # Cost
+    ///
+    /// One lookup, a clone of the declaration when it is older than the last mark,
+    /// then [`Signature::forget_class_formulas`]: linear in the number of globals and
+    /// type formers.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::zonk::zonk_type_con`].
     pub fn set_type_con_telescopes(
         &mut self,
         id: TypeConId,
@@ -873,6 +1227,30 @@ impl Signature {
         Ok(())
     }
 
+    /// Gives a type former the width in bytes of its tag that `#[tagged(W)]`
+    /// fixes (`lang.md` 2.2, 5). The elaborator does this once its
+    /// constructors are in, before anything reads its layout.
+    ///
+    /// # Cost
+    ///
+    /// One lookup, and a clone of the declaration when it is older than the
+    /// last mark.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::inductive::type_body`.
+    pub fn set_type_con_tagged(&mut self, id: TypeConId, width: u32) -> Result<(), CoreError> {
+        let decl = self
+            .type_cons
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.type_cons {
+            self.undo.push(Undo::TypeCon(id, decl.clone()));
+        }
+        decl.tagged = Some(width);
+        Ok(())
+    }
+
     /// How many type formers the signature holds.
     pub fn type_con_count(&self) -> u32 {
         count(self.type_cons.len())
@@ -882,6 +1260,17 @@ impl Signature {
 
     /// Adds a constructor to the type it names and gives it the next number in
     /// that type. A type the signature does not hold is an error.
+    ///
+    /// # Cost
+    ///
+    /// One clone of the owner's declaration when it is older than the last mark, two
+    /// pushes, then [`Signature::forget_class_formulas`]: linear in the number of
+    /// globals and type formers, once for each constructor, so a type of `k`
+    /// constructors costs `k` times that.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::inductive::add_constructors`.
     pub fn add_ctor(&mut self, mut decl: CtorDecl) -> Result<CtorId, CoreError> {
         let owner = self
             .type_cons
@@ -907,6 +1296,15 @@ impl Signature {
     /// same reason and under the same duty as `set_type_con_telescopes`: the
     /// caller gives a telescope of the same length, and the type this
     /// constructor belongs to, its name and its number stay as they were.
+    ///
+    /// # Cost
+    ///
+    /// One lookup and a write, then [`Signature::forget_class_formulas`]: linear in
+    /// the number of globals and type formers.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::zonk::zonk_type_con`].
     pub fn set_ctor_telescopes(
         &mut self,
         id: CtorId,
@@ -927,6 +1325,10 @@ impl Signature {
     }
 
     /// Says where a constructor is visible (`lang.md` 2.9).
+    ///
+    /// # Cost
+    ///
+    /// One lookup and a write. It leaves the caches as they are.
     pub fn set_ctor_visible(&mut self, id: CtorId, visible: Visible) -> Result<(), CoreError> {
         let decl = self
             .ctors
@@ -975,6 +1377,20 @@ impl Signature {
         }
     }
 
+    /// The class formula of a type former with only what is known counted,
+    /// when one was computed since the last change to the formers.
+    pub fn known_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
+        self.known_formulas.get(id.index() as usize)?.get()
+    }
+
+    /// Keeps the class formula of a type former with only what is known
+    /// counted, as [`Signature::keep_class_formula`] keeps the other.
+    pub fn keep_known_formula(&self, id: TypeConId, formula: ClassFormula) {
+        if let Some(cell) = self.known_formulas.get(id.index() as usize) {
+            let _ = cell.set(formula);
+        }
+    }
+
     /// Empties every cached class formula, one cell for each type former.
     fn forget_class_formulas(&mut self) {
         self.formulas.clear();
@@ -982,6 +1398,9 @@ impl Signature {
             .resize_with(self.type_cons.len(), OnceLock::new);
         self.held_formulas.clear();
         self.held_formulas
+            .resize_with(self.type_cons.len(), OnceLock::new);
+        self.known_formulas.clear();
+        self.known_formulas
             .resize_with(self.type_cons.len(), OnceLock::new);
         // Whether a binder holds a code address is read off the class of
         // its type.
@@ -1007,9 +1426,70 @@ impl Signature {
         &self.builtins
     }
 
+    /// Writes each term, telescope, list and decided hole of the signature
+    /// that stands past the mark of `tail` again from that mark: the store
+    /// went back to the mark, and what a definition made that nothing reads
+    /// is gone (`TermStore::cut_back`).
+    ///
+    /// # Cost
+    ///
+    /// One look at each global, cell, type, constructor and equation of the
+    /// signature, and one copy of what each reaches past the mark.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::compact_definition`.
+    pub fn relocate(
+        &mut self,
+        store: &mut crate::store::TermStore,
+        tail: &mut crate::store::Tail,
+    ) -> Result<(), CoreError> {
+        for decl in &mut self.globals {
+            decl.ty = tail.term(store, decl.ty)?;
+            if let Some(body) = decl.body {
+                decl.body = Some(tail.term(store, body)?);
+            }
+        }
+        for cell in self.statics.values_mut() {
+            cell.ty = tail.term(store, cell.ty)?;
+            cell.value = tail.term(store, cell.value)?;
+        }
+        for decl in &mut self.type_cons {
+            decl.params = tail.telescope(store, decl.params)?;
+            decl.indices = tail.telescope(store, decl.indices)?;
+        }
+        for decl in &mut self.ctors {
+            decl.fields = tail.telescope(store, decl.fields)?;
+            decl.result_indices = tail.list(store, decl.result_indices, 0)?;
+        }
+        let equations = &mut self.builtins.equations;
+        for decided in [
+            &mut equations.lt_yes,
+            &mut equations.lt_no,
+            &mut equations.eq_no,
+        ]
+        .into_iter()
+        .chain(equations.misses.iter_mut())
+        {
+            if let Some(id) = *decided {
+                *decided = Some(tail.decided(store, id)?);
+            }
+        }
+        Ok(())
+    }
+
     /// The names the checker treats specially, to set them as the prelude and
     /// `machine.lus` are read. It empties every class formula: `Str`
     /// decides a class.
+    ///
+    /// # Cost
+    ///
+    /// [`Signature::forget_class_formulas`] on every call, even if the caller
+    /// changes nothing: linear in the number of globals and type formers.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::note_known`, `lus_elab::top::declare_first_root`.
     pub fn builtins_mut(&mut self) -> &mut Builtins {
         self.forget_class_formulas();
         &mut self.builtins
@@ -1020,6 +1500,15 @@ impl Signature {
     /// The point the signature stands at now, for [`Signature::rewind`]. From
     /// here on a change to an entry that is already there is written down, so
     /// that the rewind can put back what it was.
+    ///
+    /// # Cost
+    ///
+    /// Copies the table of builtins, one slot for each name of [`Known`], and reads
+    /// a few lengths. Nothing else is copied and no table is walked.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::Cx::mark_signature`].
     pub fn mark(&mut self) -> SignatureMark {
         let mark = SignatureMark {
             globals: self.globals.len(),
@@ -1036,9 +1525,45 @@ impl Signature {
         mark
     }
 
+    /// Whether an entry was added or changed since `mark`, or a builtin set.
+    ///
+    /// # Cost
+    ///
+    /// Reads a few lengths and compares the table of builtins.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::Cx::rewind_signature`].
+    pub fn changed_since(&self, mark: &SignatureMark) -> bool {
+        self.undo.len() != mark.undo
+            || self.globals.len() != mark.globals
+            || self.type_cons.len() != mark.type_cons
+            || self.ctors.len() != mark.ctors
+            || self.builtins != mark.builtins
+    }
+
     /// Takes back every entry added since `mark` and every change to an older
     /// one, the newest first, and the builtins as they were. Every class
     /// formula is computed again, as after any change.
+    ///
+    /// # Cost
+    ///
+    /// Pops one entry of `undo` for each change since `mark`. Then it runs `retain`
+    /// over every table keyed by global, a walk of the whole table even when nothing
+    /// was added, and calls [`Signature::forget_class_formulas`], which allocates
+    /// four vectors with a cell for each global and type former. A rewind therefore
+    /// costs the size of the signature, not what was added since the mark, and it
+    /// costs that on every call; the elaborator takes one at each backtrack. The
+    /// heights are cut back, or all emptied if a body was put back.
+    ///
+    /// # Invariants
+    ///
+    /// Afterwards every cache is empty and every class formula is computed again on
+    /// the next use.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::Cx::rewind_signature`].
     pub fn rewind(&mut self, mark: SignatureMark) {
         let mut bodies_changed = false;
         while self.undo.len() > mark.undo {
@@ -1076,6 +1601,7 @@ impl Signature {
         self.c_symbols
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.actions.truncate(mark.globals);
+        self.compiles.truncate(mark.globals);
         self.objective
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.statics
@@ -1106,6 +1632,18 @@ impl Signature {
     /// of the library that `earlier` left unset may be set since, to
     /// something new: no term of `earlier` can mention it. What is computed
     /// on demand and kept is not compared.
+    ///
+    /// # Cost
+    ///
+    /// Compares the whole of `earlier` with this signature: the builtins, the
+    /// vectors of globals, formers and constructors by equality, every global for
+    /// `is_action`, and each table keyed by global. It is linear in the size of the
+    /// signature, on every call. It reads no cache.
+    ///
+    /// # Called by
+    ///
+    /// `lus_cli::pipeline::Copy::module`, `lus_cli::pipeline::Copy::end`: once for
+    /// each piece.
     pub fn extends(&self, earlier: &Signature) -> bool {
         let globals = earlier.globals.len();
         let old_global = |id: &GlobalId| (id.index() as usize) < globals;
@@ -1121,10 +1659,14 @@ impl Signature {
             .zip(theirs.found.iter())
             .all(|(now, was)| set_since(*now, *was, new))
             && set_since(mine.first_root, theirs.first_root, |id| !old_global(&id))
+            && set_since(mine.first_blocking, theirs.first_blocking, |id| {
+                !old_global(&id)
+            })
             && mine.some_value == theirs.some_value
             && equations_extend(&mine.equations, &theirs.equations);
         builtins
             && self.globals.get(..globals) == Some(earlier.globals.as_slice())
+            && self.compiles.get(..globals) == Some(earlier.compiles.as_slice())
             && self.type_cons.get(..earlier.type_cons.len()) == Some(earlier.type_cons.as_slice())
             && self.ctors.get(..earlier.ctors.len()) == Some(earlier.ctors.as_slice())
             && (0..globals).all(|at| {
@@ -1206,6 +1748,7 @@ mod tests {
             level: LevelId::new(0),
             class: None,
             ctors: Vec::new(),
+            tagged: None,
         })
     }
 

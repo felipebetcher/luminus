@@ -92,6 +92,61 @@ pub fn scalar_types(program: &Program, ty: Ty) -> Result<Vec<&'static str>, Emit
     }
 }
 
+/// Whether each LLVM scalar of a value of one runtime type is always defined,
+/// in the order of [`scalar_types`]. A slot of a variant is when every
+/// constructor puts a scalar there that is itself always defined: a slot that
+/// some constructor leaves alone holds `poison`, as its bytes in memory are
+/// padding (`lang.md` 5), and so does a slot that holds a slot of a variant
+/// held in a field, where that variant is of a constructor that leaves it
+/// alone. The depth is that of the variants held, which [`slots_of`] bounds.
+pub fn scalars_defined(program: &Program, ty: Ty) -> Result<Vec<bool>, EmitError> {
+    let Ty::Variant(id) = ty else {
+        return Ok(vec![true]);
+    };
+    let slots = slots_of(program, id)?;
+    if slots.niche().is_some() {
+        return Ok(vec![true]);
+    }
+    let def = variant_def(program, id)?;
+    let mut always = vec![true; slots.slots().len()];
+    for (number, ctor) in def.ctors.iter().enumerate() {
+        let places = slots
+            .ctor(u32::try_from(number).unwrap_or(u32::MAX))
+            .ok_or_else(|| {
+                EmitError::Broken(format!("`{}` has no constructor {number}", def.name))
+            })?;
+        let mut taken = vec![false; always.len()];
+        for (field, place) in ctor.fields.iter().zip(places) {
+            for (slot, defined) in place.iter().zip(scalars_defined(program, *field)?) {
+                if let Some(seen) = taken.get_mut(*slot) {
+                    *seen = true;
+                }
+                if !defined && let Some(holds) = always.get_mut(*slot) {
+                    *holds = false;
+                }
+            }
+        }
+        for (holds, seen) in always.iter_mut().zip(taken) {
+            *holds &= seen;
+        }
+    }
+    let mut out = Vec::with_capacity(always.len() + 1);
+    out.push(true);
+    out.extend(always);
+    Ok(out)
+}
+
+/// True when every scalar of a whole list of results is always defined, so
+/// that the result may be said `noundef`.
+pub fn results_defined(program: &Program, results: &[Ty]) -> Result<bool, EmitError> {
+    for ty in results {
+        if scalars_defined(program, *ty)?.contains(&false) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The one LLVM type of a runtime type. A variant that holds a field is a list
 /// of scalars and has none, so asking for it is a mistake of the emitter and
 /// not of the program; it says so and does not panic.
@@ -371,11 +426,13 @@ mod tests {
                 name: "Dec".to_string(),
                 ctors: vec![bare("yes"), bare("no")],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "Colour".to_string(),
                 ctors: vec![bare("red"), bare("green"), bare("blue")],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "OptionI64".to_string(),
@@ -388,6 +445,7 @@ mod tests {
                     bare("none"),
                 ],
                 untagged: false,
+                tagged: None,
             },
         ];
         program
@@ -415,6 +473,63 @@ mod tests {
     }
 
     #[test]
+    fn a_slot_a_constructor_leaves_alone_is_not_said_defined() {
+        let mut program = program();
+        assert_eq!(
+            scalars_defined(&program, Ty::Variant(VariantId::new(2))),
+            Ok(vec![true, false])
+        );
+        assert_eq!(
+            scalars_defined(&program, Ty::Variant(VariantId::new(1))),
+            Ok(vec![true])
+        );
+        assert_eq!(scalars_defined(&program, Ty::I64), Ok(vec![true]));
+        assert_eq!(
+            results_defined(&program, &[Ty::I64, Ty::Variant(VariantId::new(1))]),
+            Ok(true)
+        );
+        assert_eq!(
+            results_defined(&program, &[Ty::Variant(VariantId::new(2))]),
+            Ok(false)
+        );
+        // A slot that every constructor uses is always defined.
+        program.variants.push(VariantDef {
+            name: "EitherI64".to_string(),
+            ctors: ["left", "right"]
+                .map(|name| CtorDef {
+                    name: name.to_string(),
+                    fields: vec![Ty::I64],
+                    memory: None,
+                })
+                .to_vec(),
+            untagged: false,
+            tagged: None,
+        });
+        assert_eq!(
+            scalars_defined(&program, Ty::Variant(VariantId::new(3))),
+            Ok(vec![true, true])
+        );
+        // Both constructors put the `OptionI64` in the same slots, but its
+        // number is `poison` where it is `none`.
+        program.variants.push(VariantDef {
+            name: "EitherOption".to_string(),
+            ctors: ["left", "right"]
+                .map(|name| CtorDef {
+                    name: name.to_string(),
+                    fields: vec![Ty::Variant(VariantId::new(2))],
+                    memory: None,
+                })
+                .to_vec(),
+            untagged: false,
+            tagged: None,
+        });
+        assert_eq!(
+            scalars_defined(&program, Ty::Variant(VariantId::new(4))),
+            Ok(vec![true, true, false])
+        );
+    }
+
+    #[test]
     fn a_variant_no_definition_has_is_broken() {
         let program = program();
         assert!(matches!(
@@ -435,11 +550,13 @@ mod tests {
                     memory: None,
                 }],
                 untagged: false,
+                tagged: None,
             },
             VariantDef {
                 name: "None".to_string(),
                 ctors: Vec::new(),
                 untagged: false,
+                tagged: None,
             },
         ];
         for index in [0, 1] {
@@ -650,7 +767,7 @@ mod tests {
         };
         assert_eq!(
             symbol_declaration(&program, &linux, &give).as_deref(),
-            Ok("declare { i64, i64 } @give(i64 noundef, i64 noundef)")
+            Ok("declare { i8, i64 } @give(i8 noundef, i64 noundef)")
         );
         // It is not one LLVM type on this side of the boundary.
         assert!(matches!(

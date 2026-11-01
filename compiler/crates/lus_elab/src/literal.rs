@@ -63,6 +63,42 @@ pub(crate) fn settle(ctx: &mut Ctx) -> Elab<()> {
     crate::call::settle_units(ctx)
 }
 
+/// The literals that waited and whose type is fixed now, each typed at it;
+/// the others wait on. A goal that reads one of them waits while it stands
+/// for the literal, so a step that asks such a goal before the end of the
+/// definition, as the length a list owes where an array is asked, types
+/// them first (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// One force of the type of each literal that waits, and one [`typed`] for
+/// each whose type is fixed.
+///
+/// # Called by
+///
+/// `crate::expr::array_of_length`.
+pub(crate) fn settle_known(ctx: &mut Ctx) -> Elab<()> {
+    for literal in ctx.take_deferred_literals() {
+        let forced = ctx.force(&literal.expected)?;
+        if matches!(forced, Value::Flex(..)) || waits_on_unknown(ctx, &forced)? {
+            ctx.defer_literal(literal);
+            continue;
+        }
+        let was = ctx.enter_scope(literal.scope.clone());
+        let origin = ctx.origin_of_expr(literal.expr);
+        let made = typed(
+            ctx,
+            (literal.expr, literal.digits, literal.negative),
+            &literal.expected,
+            Waits::No,
+        )
+        .and_then(|term| ctx.solve_for(origin, &literal.stands_for, term));
+        ctx.enter_scope(was);
+        made?;
+    }
+    Ok(())
+}
+
 /// The literal at the type it is expected at.
 fn typed(
     ctx: &mut Ctx,
@@ -394,6 +430,7 @@ fn by_case(
         branches,
         default: None,
         on_a_binding: false,
+        place: None,
     });
     Ok(ctx.add(Term::Match(id), origin))
 }

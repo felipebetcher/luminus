@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `memory.Access(held.buf, append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)))` is in scope for `s.buf_access`
+error[LUS4018]: there is no access here: no `Access(held.buf, append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)))` is in scope for `s.buf_access`
   --> main.lus:50:28
    |
 50 |         step = function () { },
    |                            ^^^
    = binder: s.buf_access
-   = request: memory.Access(held.buf, append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)))
+   = request: Access(held.buf, append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)))

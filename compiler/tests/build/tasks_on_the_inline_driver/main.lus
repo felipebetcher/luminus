@@ -1,0 +1,182 @@
+// A task written by hand, a `Machine` whose start and step are plain
+// functions, spawned by an async parent and joined. The driver performs every
+// request at once on the thread that asks, so the spawn runs the task to its
+// end and the join finds it ended. What a step asks in each state is
+// `naps_awaiting`, so the reply it is handed down is the reply to that
+// request: the equation in the `Wake` refutes any other (lang.md 2.6, 4.11).
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Shell, Heap) = std.memory;
+(ThreadId, Mask) = std.invariant;
+(Machine, Asking, SleepMail, Step, Wake, Frame, AfterOf, TaskCell, Future) = std.driver;
+(inline) = std.inline;
+(Instant) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+Times = type { Times(first: Instant, second: Instant) };
+
+// Where the task stands: before its first step, asleep until `asked` with
+// the second sleep to come, or asleep the second time.
+Nap = type {
+    Fresh(first: Instant, second: Instant),
+    Once(asked: Instant, second: Instant),
+    Twice(asked: Instant),
+};
+
+// The slots of the task: the mail of a sleep, where each of its requests
+// lies.
+Naps = type { Naps(mail: SleepMail) };
+
+nap_until = function (until: Instant, at: Ref(Naps)) -> Asking { .Asking(.Sleep, .Sleep, .Bound(until, shielded = .No), at.mail.ref) };
+
+naps_awaiting = function (args: 0 Times, at: Ref(Frame(Nap, Naps)), state: 0 Nap) -> Option(Asking) {
+    match state {
+        .Fresh { .None }
+        .Once(asked) { .Some(value = nap_until(asked, at.slots.ref)) }
+        .Twice(asked) { .Some(value = nap_until(asked, at.slots.ref)) }
+    }
+};
+
+naps_output = function (args: 0 Times) -> Type { u64 };
+naps_state = function (args: 0 Times) -> Type { Nap };
+naps_slots = function (args: 0 Times) -> Type { Naps };
+
+// What the task holds of its frame: the cell of its state, and of its slots
+// all of them before it asks; the shell while the mail holds its request,
+// which is the driver's.
+naps_access = function (args: 0 Times, at: Ref(Frame(Nap, Naps)), state: 0 Nap) -> tracked Type {
+    (
+        cell: Access(at.state.ref, .Init(state)),
+        slots: match state {
+            .Fresh { Access(at.slots.ref, .Uninit) }
+            .Once { (record: Shell(at.slots.ref, .Uninit)) }
+            .Twice { (record: Shell(at.slots.ref, .Uninit)) }
+        },
+    )
+};
+
+naps_start = function (args: Times, at: Ref(Frame(Nap, Naps)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
+    -> (state: 0 Nap, filled: Filled(state), fresh: Eq(naps_awaiting(args, at, state), .None), slots: naps_access(args, at, state)) {
+    .Times(first, second) = args;
+    (access = written) = memory.write(at = at.state.ref, value = .Fresh(first, second));
+    (state = .Fresh(first, second), fresh = .Refl, slots = (cell = written, slots = empty))
+};
+
+naps_step = function (
+    args: 0 Times,
+    at: Ref(Frame(Nap, Naps)),
+    out: Ref(u64),
+    state: 0 Nap,
+    own: (filled: Filled(state), result: Access(out, .Uninit), slots: naps_access(args, at, state)),
+    got: Wake(naps_awaiting(args, at, state)),
+    thread: ThreadId,
+    done: List(Event),
+    host: Host(done),
+    root: Mask(thread, .Top),
+) -> Result(
+    (
+        host: Host(append(_, done)),
+        next: Step,
+        after: 0 Nap,
+        own: AfterOf(naps_state, naps_output, naps_slots, naps_awaiting, naps_access, args, at, out, next, after),
+        root: Mask(thread, .Top),
+    ),
+    Exited,
+) {
+    (filled = full, result = slot, slots = (cell = cell, slots = kids)) = own;
+    (got = phase, same = read) = memory.read(at = at.state.ref);
+    match phase {
+        .Fresh(first, second) {
+            .Refl = read;
+            .Start = got else { .Replied(same = same) { match same { } } };
+            mut at.state = .Once(asked = first, second);
+            (access = asking) = memory.write(at = at.slots.mail.ref, value = .Asked(op = .Sleep, bound = .Bound(until = first, shielded = .No)));
+            .Ok(value = (next = .Wait(kind = .Sleep, box = at.slots.mail.ref, access = asking), after = .Once(asked = first, second)))
+        }
+        .Once(asked, second) {
+            .Refl = read;
+            .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
+            .Refl = told;
+            (got = answer) = memory.move_out(at = at.slots.mail.reply.ref);
+            .Sleep(result = slept) = answer;
+            match slept {
+                .Ok { puts(text = "slept once"); }
+                .Error { puts(text = "the first sleep failed"); }
+            };
+            mut at.state = .Twice(asked = second);
+            (access = asking) = memory.write(at = at.slots.mail.ref, value = .Asked(op = .Sleep, bound = .Bound(until = second, shielded = .No)));
+            .Ok(value = (next = .Wait(kind = .Sleep, box = at.slots.mail.ref, access = asking), after = .Twice(asked = second)))
+        }
+        .Twice(asked) {
+            .Refl = read;
+            .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
+            .Refl = told;
+            (got = answer) = memory.move_out(at = at.slots.mail.reply.ref);
+            .Sleep(result = slept) = answer;
+            match slept {
+                .Ok { puts(text = "slept twice"); }
+                .Error { puts(text = "the second sleep failed"); }
+            };
+            memory.move_out(at = at.state.ref);
+            mut out.deref = 2;
+            .Ok(value = (next = .Done, after = phase))
+        }
+    }
+};
+
+naps: Machine = .Machine(start = naps_start, step = naps_step, Args = Times, Output = naps_output, State = naps_state, Slots = naps_slots, Awaiting = naps_awaiting, SlotAccess = naps_access);
+
+// ---- An async parent that spawns it -----------------------------------------
+
+parent = async function (times: Times) -> u64 {
+    (heap = mine) = open_heap();
+    (made, state = heap) = memory.alloc(T = TaskCell(naps, times), state = mine);
+    .Some(value = (at = child, access = cell, alloc = owned)) = made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = .Future(args = times, same = .Refl), at = child, F = naps, args = times, cell = cell);
+    .Spawn(key, held = promised) =
+        driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = child, key, held = promised);
+    puts(text = "the parent spawned the task");
+    // No deadline and no stop reach this join, so it gives what ended
+    // (lang.md 4.11).
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    puts(text = "the parent joined the task");
+    driver.ended(at = child, held = back, joined = driver.surely(joined));
+    (got) = memory.move_out(at = child.result.ref);
+    memory.free(at = child);
+    close_heap();
+    got
+};
+
+// ---- The program ------------------------------------------------------------
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { .Error(reason = exit(status = 1)) } };
+    first = system.after(now, duration = 1000000);
+    second = system.after(now = first, duration = 1000000);
+    times: Times = .Times(first, second);
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, (times))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = parent(times), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 2 {
+        .Yes { puts(text = "the task ended with 2"); }
+        .No { puts(text = "the task gave another result"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

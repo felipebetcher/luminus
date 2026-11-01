@@ -35,7 +35,7 @@ larger = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,
     (value)
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     a: u64 = 3;
     b: u64 = 7;
     (value) = larger(a = a.ref, b = b.ref);

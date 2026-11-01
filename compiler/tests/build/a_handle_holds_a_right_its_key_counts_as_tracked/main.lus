@@ -1,0 +1,29 @@
+// A record whose field is a former of a key: `O.Right(n)` only counts as
+// `tracked`, by the sort the key declares, so `Hold(O, n)` is not known to be
+// used once and `through` is no action by its type (rule 2 and rule 6 of
+// lang.md 1.3). Its body calls `O.pass`, whose type takes nothing known to be
+// used once either, so it is no action by its body. The checker and the
+// kernel agree on that.
+
+(Host, puts) = std.effects;
+
+Ops = * type {
+    Ops(
+        Right: function (n: Nat) -> tracked Type,
+        pass: function (n: Nat, right: Right(n)) -> (right, more: Right(n)),
+    ),
+};
+
+Hold = type (O: Ops, n: Nat) { Hold(at: u64, right: O.Right(n)) };
+
+through = function (O: const Ops, n: Nat, on: Hold(O, n)) -> (on, more: Hold(O, n)) {
+    .Hold(at, right = r) = on;
+    (right = back, more = second) = O.pass(right = r);
+    (on = .Hold(at, right = back), more = .Hold(at, right = second))
+};
+
+// What is checked is the entry of `through` in the table of actions, which
+// the checker and the kernel each work out. No instance of it is built.
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    puts(text = "through is no action");
+};

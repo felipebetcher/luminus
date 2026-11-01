@@ -45,6 +45,25 @@ fn refusals(run: &Run) -> Result<Vec<Refused>, Vec<String>> {
         "--format".to_string(),
         "json".to_string(),
     ];
+    // A case of more than one file names its other files from the root
+    // `case`, its own directory.
+    for input in &run.inputs {
+        let Some(dir) = input.parent() else {
+            continue;
+        };
+        let sources = std::fs::read_dir(dir)
+            .map(|files| {
+                files
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "lus"))
+                    .count()
+            })
+            .unwrap_or(0);
+        if sources > 1 && input.file_name().is_some_and(|file| file == "main.lus") {
+            args.push("--root".to_string());
+            args.push(format!("case={}", dir.to_string_lossy()));
+        }
+    }
     args.extend(
         run.inputs
             .iter()
@@ -235,6 +254,60 @@ fn the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget() {
         assert!(kernel < 300.0, "{err}");
         assert!(total < 1000.0, "{err}");
     }
+}
+
+/// A `type` that holds itself further on at each level never meets `Self`,
+/// and the walk of what a field mentions reads it to the limit of `lang.md`
+/// 3.6 (4.8). Each level is compared with every one still open, so that work
+/// has to stay small for the declaration to be checked at once, by the
+/// checker and by the kernel.
+fn a_type_that_holds_itself_further_on_is_declared_at_once() {
+    let repo = lus_testkit::repo_root();
+    let std_root = format!("std={}", repo.join("std").to_string_lossy());
+    let file = repo
+        .join("compiler/tests/build/a_type_that_holds_itself_further_on_at_each_level/main.lus")
+        .to_string_lossy()
+        .into_owned();
+    let args: Vec<String> = ["check", "--root", &std_root, &file, "--timings"]
+        .iter()
+        .map(|arg| (*arg).to_string())
+        .collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = lus_testkit::with_big_stack(|| lus_cli::run(&args, &mut out, &mut err));
+    let err = String::from_utf8_lossy(&err).into_owned();
+    assert_eq!(status, 0, "{}{err}", String::from_utf8_lossy(&out));
+    let types = lap(&err, "types and holes");
+    let kernel = lap(&err, "kernel");
+    println!("types and holes {types:.1} ms, kernel {kernel:.1} ms");
+    assert!(types < 10_000.0, "{err}");
+    assert!(kernel < 10_000.0, "{err}");
+}
+
+/// A loop whose array state starts from a closed `[0; 256]`: its `Filled`
+/// at the entry is a tuple 256 deep, which the read of the scope goes down
+/// once. Both checkers take it at once.
+fn a_loop_over_a_closed_array_is_checked_at_once() {
+    let repo = lus_testkit::repo_root();
+    let std_root = format!("std={}", repo.join("std").to_string_lossy());
+    let file = repo
+        .join("compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus")
+        .to_string_lossy()
+        .into_owned();
+    let args: Vec<String> = ["check", "--root", &std_root, &file, "--timings"]
+        .iter()
+        .map(|arg| (*arg).to_string())
+        .collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = lus_testkit::with_big_stack(|| lus_cli::run(&args, &mut out, &mut err));
+    let err = String::from_utf8_lossy(&err).into_owned();
+    assert_eq!(status, 0, "{}{err}", String::from_utf8_lossy(&out));
+    let types = lap(&err, "types and holes");
+    let kernel = lap(&err, "kernel");
+    println!("types and holes {types:.1} ms, kernel {kernel:.1} ms");
+    assert!(types < 10_000.0, "{err}");
+    assert!(kernel < 10_000.0, "{err}");
 }
 
 /// The integer types of a library of a test, as `machine.lus` declares
@@ -566,9 +639,15 @@ const MASKS: [(&str, &str); 4] = [
     (
         "prelude.lus",
         "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-         pub Unit = 0 type { pub Unit };\n",
+         pub Unit = 0 type { pub Unit };\n\
+         pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n",
     ),
-    ("effects.lus", "pub extern Host: tracked Type;\n"),
+    (
+        "effects.lus",
+        "(List) = std.prelude;\n\
+         pub Event = 0 type { pub Slept };\n\
+         pub extern Host: function (done: List(Event)) -> tracked Type;\n",
+    ),
     (
         "invariant.lus",
         "(Nat) = std.prelude;\n\
@@ -585,13 +664,14 @@ const MASKS: [(&str, &str); 4] = [
 /// first statement, and `main` may leave it (`lang.md` 4.2, 4.8): the one it
 /// was given, and the one a call gives back.
 fn the_kernel_lets_main_leave_the_mask_of_the_first_thread() {
-    let names = "(Host) = std.effects;\n\
+    let names = "(Event, Host) = std.effects;\n\
          (pass) = std.invariant;\n";
-    let untouched = format!("{names}main = function (host: Host) -> (host) {{\n}};\n");
+    let untouched =
+        format!("{names}main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n}};\n");
     let codes = lus_testkit::with_big_stack(|| codes_of("root_left", &MASKS, &untouched));
     assert_eq!(codes, Vec::<String>::new());
     let given_back = format!(
-        "{names}main = function (host: Host) -> (host) {{\n\
+        "{names}main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   pass();\n\
          }};\n"
     );
@@ -1185,8 +1265,8 @@ fn an_array_parameter_is_in_hand_where_the_body_calls_itself() {
 fn an_array_state_of_a_loop_is_read_at_an_index() {
     accepted_over_the_library(
         "array_state_of_a_loop",
-        "(Host, exit, Exited) = std.effects;\n\
-         main = function (host: Host) -> Exited {\n\
+        "(Event, Host, exit, Exited) = std.effects;\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   total: u64 = loop (i: u64 = 0, sum: u64 = 0, values: Array(u64, 4) = [1; 4]) {\n\
          \x20       match i < 4 {\n\
          \x20           .Yes {\n\
@@ -1319,9 +1399,9 @@ fn a_goal_waits_only_on_an_unknown_it_reads() {
 fn a_const_array_is_named_as_the_contents_of_its_cells() {
     accepted_over_the_library(
         "const_array_named",
-        "(Host) = std.effects;\n\
+        "(Event, Host) = std.effects;\n\
          make = function () -> Array(u64, 4) { [7; 4] };\n\
-         g = function (host: Host) -> (host) { data: Array(u64, 4) = const make(); };\n",
+         g = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { data: Array(u64, 4) = const make(); };\n",
     );
 }
 
@@ -1332,10 +1412,10 @@ fn a_const_array_is_read_where_it_is_computed() {
     accepted_over_the_library(
         "const_array_read",
         "(Ref) = std.memory;\n\
-         (Host, exit, Exited) = std.effects;\n\
+         (Event, Host, exit, Exited) = std.effects;\n\
          make = function () -> Array(u64, 4) { [7; 4] };\n\
-         copied = function (host: Host) -> (host) { data: Array(u64, 4) = const make(); x = data; };\n\
-         main = function (host: Host) -> Exited {\n\
+         copied = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { data: Array(u64, 4) = const make(); x = data; };\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   data: Array(u64, 4) = const make();\n\
          \x20   exit(status = data[3])\n\
          };\n",
@@ -1694,6 +1774,14 @@ fn main() {
         support::plain(
             "the_kernel_refuses_nothing_the_checker_accepts",
             the_kernel_refuses_nothing_the_checker_accepts,
+        ),
+        support::plain(
+            "a_loop_over_a_closed_array_is_checked_at_once",
+            a_loop_over_a_closed_array_is_checked_at_once,
+        ),
+        support::plain(
+            "a_type_that_holds_itself_further_on_is_declared_at_once",
+            a_type_that_holds_itself_further_on_is_declared_at_once,
         ),
         support::plain(
             "the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget",

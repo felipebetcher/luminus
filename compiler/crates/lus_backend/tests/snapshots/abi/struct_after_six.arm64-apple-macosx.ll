@@ -124,8 +124,8 @@ b0:
   %t.48 = call i64 @lus_cell_after_six(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, i64 noundef 6, ptr noundef %t.47)
   %v14 = freeze i64 %t.48
   call fastcc void @f.print_line(i64 noundef %v14)
-  %t.49 = zext i1 true to i64
-  store i64 %t.49, ptr %t.6, align 8
+  %t.49 = zext i1 true to i8
+  store i8 %t.49, ptr %t.6, align 1
   %t.50 = load i64, ptr %t.6, align 8
   %t.51 = freeze i64 %t.50
   %t.52 = call i64 @lus_flag_after_six(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, i64 noundef 6, i64 noundef %t.51)

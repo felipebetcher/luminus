@@ -1,0 +1,87 @@
+#!/bin/bash
+# Provisions a cloud session's machine for this repository. It is the setup
+# script of the cloud environment, which runs as root on Ubuntu 24.04 once,
+# before the first session, and whose result is cached as a snapshot of the
+# disk when it ends within about five minutes. `scripts/session-start.sh` runs
+# it again in a session where the machine was not provisioned.
+#
+# What it installs, and why:
+# - clang 21 from apt.llvm.org. The backend prints LLVM IR as text for LLVM 21
+#   and calls `clang` to optimize, assemble and link (docs/compiler.md 3.8).
+#   Ubuntu 24.04 ships clang 18. `clang` on the path becomes clang 21, and
+#   `ld.lld` lld 21, which compiler/.cargo/config.toml links with.
+# - GNU time, for the measurements `compiler/bench.sh` reads.
+# - the Rust toolchain of `compiler/rust-toolchain.toml`, through rustup.
+# - cargo-nextest, which `compiler/check.sh` runs the tests with.
+# - the crates of the workspace, fetched, and as much of a build of the tests
+#   as fits in the time the cache allows, in `/opt/luminus/target`, which the
+#   session links as `compiler/target`.
+#
+# The network of the environment has to reach, beyond the default list:
+#   apt.llvm.org    get.nexte.st
+set -eu
+export DEBIAN_FRONTEND=noninteractive
+
+repo=${CLAUDE_PROJECT_DIR:-}
+if [ -z "$repo" ] || [ ! -f "$repo/compiler/rust-toolchain.toml" ]; then
+    repo=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd || true)
+fi
+if [ ! -f "$repo/compiler/rust-toolchain.toml" ]; then
+    repo=$PWD
+fi
+echo "setup: machine $(uname -m), repository ${repo}"
+
+# ---- clang 21 ----------------------------------------------------------------
+if ! clang-21 --version >/dev/null 2>&1; then
+    apt-get update
+    apt-get install -y --no-install-recommends wget gnupg ca-certificates time zstd
+    wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+    echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" \
+        > /etc/apt/sources.list.d/llvm21.list
+    apt-get update
+    apt-get install -y --no-install-recommends clang-21 lld-21 libc6-dev
+fi
+update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 210
+update-alternatives --set clang /usr/bin/clang-21
+# compiler/.cargo/config.toml links with lld on Linux: `ld.lld` on the path.
+update-alternatives --install /usr/bin/ld.lld ld.lld /usr/bin/ld.lld-21 210
+update-alternatives --set ld.lld /usr/bin/ld.lld-21
+command -v /usr/bin/time >/dev/null || apt-get install -y --no-install-recommends time
+clang --version | head -1
+
+# ---- Rust ----------------------------------------------------------------------
+export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
+export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
+export PATH="$CARGO_HOME/bin:$PATH"
+if ! command -v rustup >/dev/null 2>&1; then
+    wget -qO- https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
+fi
+channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$repo/compiler/rust-toolchain.toml")
+rustup toolchain install "$channel" --profile minimal -c rustfmt -c clippy
+rustup default "$channel"
+cargo --version
+
+# ---- cargo-nextest -------------------------------------------------------------
+if ! command -v cargo-nextest >/dev/null 2>&1; then
+    if wget -qO- https://get.nexte.st/latest/linux | tar zxf - -C "$CARGO_HOME/bin"; then
+        echo "setup: cargo-nextest from get.nexte.st"
+    else
+        echo "setup: get.nexte.st not reachable; check.sh needs cargo-nextest, install it in the session"
+    fi
+fi
+
+# ---- the build directory -------------------------------------------------------
+# The build cache workflow publishes one build directory for every session;
+# scripts/build-cache.sh downloads it into /opt/luminus/target, which the
+# session links as `compiler/target`. Where none can be downloaded, the
+# crates are fetched and built for as long as the cache's budget leaves.
+mkdir -p /opt/luminus/target
+export CARGO_TARGET_DIR=/opt/luminus/target
+cd "$repo/compiler"
+owner_repo=$(git remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]##; s#\.git$##')
+if ! bash "$repo/scripts/build-cache.sh" "${owner_repo:-enjoylifefully/luminus}"; then
+    echo "setup: building instead"
+    cargo fetch
+    timeout 200 sh -c 'cargo build --profile checked -p lus_cli --bin lus && cargo build --profile checked -p lus_cli --tests' || true
+fi
+echo "setup: done"

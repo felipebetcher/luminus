@@ -1,0 +1,9 @@
+error[LUS5004]: a type mentions itself where it is not strictly positive
+ --> compiler/tests/check/fail/a_match_on_a_value_whose_type_holds_self/main.lus:9:38
+  |
+9 |     Bad(before: Option(Self), below: match before { .None { u64 } .Some(value) { Self } }),   //~ ERROR LUS5004
+  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = field: below
+  = occurrence: Bad
+  = rule: under a `match` that is stuck on what is being defined, or on the type of what it reads
+1 error

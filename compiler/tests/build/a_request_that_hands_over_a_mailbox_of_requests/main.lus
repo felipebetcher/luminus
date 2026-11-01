@@ -1,0 +1,65 @@
+// A request that may hand over a mailbox of requests: the cell of a request
+// is in the content of an invariant that a request carries. The type of the
+// request stands in the arguments of `Access` inside one of its own fields,
+// where the `.Init` of the content repeats the `T` of `Access` (lang.md 2.4).
+// The program puts a request in a mailbox, hands the mailbox over in another
+// request, and takes the first one back out of it.
+
+(Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access) = std.memory;
+(Name) = std.ghost;
+(Invariant, Stake) = std.invariant;
+(View, In, At) = std.atomic;
+memory = std.memory;
+invariant = std.invariant;
+atomic = std.atomic;
+
+Request: Type;
+
+Op = type {
+    Ping(count: u64),
+    Hand(
+        box: Ref(Option(Request)),
+        n: Name,
+        v: View,
+        saw: In(v),
+        stake: Stake(n, 1),
+        fact: Invariant(n, At((want: 0 Option(Request), access: Access(box, .Init(want))), v), .Atomic, 1),
+    ),
+};
+
+Request = type { Request(op: Op) };
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (at = box)) = memory.alloc(T = Option(Request)).made else { .None { .Error(reason = exit(status = 1)) } };
+    first: Option(Request) = .Some(value = .Request(op = .Ping(count = 7)));
+    (access = full) = memory.write(at = box, value = first);
+    (v = v, saw = saw, kept = kept) = atomic.at_intro(
+        P = (want: 0 Option(Request), access: Access(box, .Init(want))),
+        held = (want = first, access = full),
+    );
+    (name = n, handle = fact, left = stake) = invariant.create(
+        P = function (name) { At((want: 0 Option(Request), access: Access(box, .Init(want))), v) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (kept: At((want: 0 Option(Request), access: Access(box, .Init(want))), v)),
+        kind = .Atomic,
+        level = 1,
+        fill = function (name = own) { },
+    );
+    handed: Request = .Request(op = .Hand(box, n = n, v = v, saw = saw, stake = stake, fact = fact));
+    .Request(op) = handed;
+    .Hand(box = got, saw = seen, stake = whole, fact = held) = op else { .Ping { .Error(reason = exit(status = 1)) } };
+    (inside = packed) = invariant.cancel(handle = held, stake = whole);
+    (held = (access = back)) = atomic.at_elim(saw = seen, kept = packed);
+    (got = taken, access = empty) = memory.move_out(at = got, access = back);
+    .Some(value = .Request(op = inner)) = taken else { .None { .Error(reason = exit(status = 1)) } };
+    .Ping(count) = inner else { .Hand { .Error(reason = exit(status = 1)) } };
+    match count == 7 {
+        .Yes { puts(text = "the mailbox held the ping of 7"); }
+        .No { puts(text = "the mailbox held another ping"); }
+    };
+    memory.free(at = got, access = empty);
+    close_heap();
+    .Ok(value = { })
+};

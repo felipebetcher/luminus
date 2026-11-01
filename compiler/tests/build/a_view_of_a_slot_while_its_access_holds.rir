@@ -1,0 +1,103 @@
+variant niche Option_ptr { None; Some(ptr); }
+variant ptr_test { equal; differ; }
+variant Dec { Yes; No; }
+layout Header = struct { i64, i64, i64 }
+layout TaskCell = struct { Header, i64, i64 }
+layout tuple = struct { TaskCell }
+layout Parent = struct { i64, tuple }
+symbol malloc(i64) -> ptr
+symbol exit(int)
+symbol puts(const ptr) -> int
+symbol free(ptr)
+string s0 = "the view read the state of the task in the slot"
+string s1 = "the view read another state"
+
+function main_dmain() -> () {
+b0():
+    v1 = sizeof Parent
+    v2 = callsymbol malloc(v1)
+    v3 = null
+    v4 = equal v2, v3 : ptr_test
+    switch v4 { equal => b1, differ => b2 }
+b1():
+    v5 = make Option_ptr.None()
+    jump b3(v5)
+b2():
+    v6 = make Option_ptr.Some(v2)
+    jump b3(v6)
+b3(v0: Option_ptr):
+    switch v0 { None => b4, Some => b5 }
+b4():
+    v8 = const 1
+    callsymbol exit(v8)
+    unreachable
+b5(v7: ptr):
+    v9 = fieldaddr v7, Parent, 0
+    v10 = const 1
+    store v9, v10
+    v11 = const 0
+    v12 = const 0
+    v13 = const 0
+    v14 = const 0
+    v15 = const 7
+    v16 = fieldaddr v7, Parent, 1
+    v17 = fieldaddr v16, tuple, 0
+    v18 = fieldaddr v17, TaskCell, 0
+    v19 = fieldaddr v18, Header, 0
+    store v19, v11
+    v20 = fieldaddr v16, tuple, 0
+    v21 = fieldaddr v20, TaskCell, 0
+    v22 = fieldaddr v21, Header, 1
+    store v22, v12
+    v23 = fieldaddr v16, tuple, 0
+    v24 = fieldaddr v23, TaskCell, 0
+    v25 = fieldaddr v24, Header, 2
+    store v25, v13
+    v26 = fieldaddr v16, tuple, 0
+    v27 = fieldaddr v26, TaskCell, 1
+    store v27, v14
+    v28 = fieldaddr v16, tuple, 0
+    v29 = fieldaddr v28, TaskCell, 2
+    store v29, v15
+    v30 = fieldaddr v7, Parent, 1
+    v31 = call main_dstate__of(v30)
+    v32 = const 7
+    v33 = compare eq i64 v31, v32 : Dec
+    switch v33 { Yes => b6, No => b7 }
+b6():
+    v34 = string s0
+    v35 = callsymbol puts(v34)
+    jump b8()
+b7():
+    v36 = string s1
+    v37 = callsymbol puts(v36)
+    jump b8()
+b8():
+    v38 = fieldaddr v7, Parent, 1
+    v39 = fieldaddr v38, TaskCell, 0
+    v40 = fieldaddr v39, Header, 0
+    v41 = load v40 : i64
+    v42 = fieldaddr v39, Header, 1
+    v43 = load v42 : i64
+    v44 = fieldaddr v39, Header, 2
+    v45 = load v44 : i64
+    v46 = fieldaddr v7, Parent, 1
+    v47 = fieldaddr v46, TaskCell, 1
+    v48 = load v47 : i64
+    v49 = fieldaddr v7, Parent, 1
+    v50 = fieldaddr v49, TaskCell, 2
+    v51 = load v50 : i64
+    v52 = fieldaddr v7, Parent, 1
+    v53 = fieldaddr v52, TaskCell, 2
+    callsymbol free(v7)
+    return
+}
+
+function main_dstate__of(v0: ptr noalias readonly nonnull) -> (i64) total {
+b0(v0: ptr):
+    v1 = fieldaddr v0, TaskCell, 2
+    v2 = load v1 : i64
+    return v2
+}
+
+main = main_dmain

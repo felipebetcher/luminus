@@ -1,0 +1,65 @@
+// An async function that spawns a task and joins it at `forever`, awaited
+// as a child of another. The join may not end, so the spawner's step may not
+// end; its `start` and its `step` take tokens, so only code that runs calls
+// them, and its machine stands where the parent awaits it (lang.md 2.5, 2.8).
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+leaf = async function (x: u64) -> u64 {
+    puts(text = "the leaf ran");
+    x
+};
+
+// Spawns a leaf and joins it.
+spawner = async function () -> u64 {
+    (heap = mine) = open_heap();
+    (made, state = after) = memory.alloc(T = TaskCell(leaf, (x = 7)), state = mine);
+    .Some(value = (at = cell, access = cell_access, alloc = owned)) = made else {
+        .None {
+            close_heap(heap = after);
+            0
+        }
+    };
+    close_heap(heap = after);
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = leaf(x = 7), at = cell, F = leaf, args = (x = 7), cell = cell_access);
+    .Spawn(key, held = promised) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = cell, key, held = promised);
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    driver.ended(at = cell, held = back, joined = driver.surely(joined));
+    (got) = memory.move_out(at = cell.result.ref);
+    open_heap();
+    memory.free(at = cell);
+    close_heap();
+    got
+};
+
+// Awaits the spawner as a child: its step joins at `forever`, so it may not
+// end, and its machine is the child's all the same (lang.md 2.8).
+parent = async function () -> u64 {
+    got = spawner().await;
+    match got == 7 {
+        .Yes { puts(text = "the parent got 7"); }
+        .No { puts(text = "the parent got another value"); }
+    };
+    got
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

@@ -16,7 +16,7 @@ memory = std.memory;
 bytes = std.bytes;
 (Unaligned) = std.bytes;
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     word: u64 = 0;
     buffer = bytes.bytes_of(at = word.ref);
     (piece) = memory.slice(at = buffer, from = 1, count = 4);

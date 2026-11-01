@@ -17,6 +17,10 @@
 //! - a type variable of any sort, an application of a variable or of a
 //!   projection, and a call that does not reduce are not decided: a fact
 //!   `Objective` of that part in scope answers.
+//!
+//! Held at `0`, as what a lambda captures is, a declared type of class
+//! `tracked` counts as objective, and a fact `Capturable` of a part answers
+//! as well (`lang.md` 2.5).
 
 use crate::class::{Class4, Locals};
 use crate::error::CoreError;
@@ -49,6 +53,16 @@ impl Objective {
 }
 
 /// A part of a type that was asked about.
+///
+/// # Invariants
+///
+/// `ty` stands under the variables `under` names, past those of the type that
+/// was asked about, and `path` is the name of each field the walk entered to
+/// reach it. Both are outermost first.
+///
+/// # Called by
+///
+/// [`objective`], [`objective_captured`].
 #[derive(Clone, Debug)]
 pub struct Part {
     /// The part.
@@ -67,6 +81,24 @@ pub struct Part {
 /// or of a function type that ends in one: a part that the rules do not
 /// decide is objective when one of them says so at an instance (`lang.md`
 /// section 3). `levels` takes the edges that comparing two types records.
+///
+/// # Cost
+///
+/// Runs [`crate::walk::Walk::judge`] once over `ty`: one walk over the formation
+/// of the type, which forces it and reads each field of each constructor it
+/// reaches, up to the limits of that walk. It stops at the first part that is
+/// not objective. Where a fact may settle a part, it makes one conversion for
+/// each of the facts in `known`, so the facts in scope multiply the cost of
+/// every part. `ty` is cloned once, and sharing keeps that cheap.
+///
+/// # Mirrors
+///
+/// `lus_kernel::objective::objective` checks this again: a content any thread
+/// opens does not depend on what a thread has seen (`lang.md` 3.8).
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::objective_hole`.
 pub fn objective(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -90,6 +122,21 @@ pub fn objective(
 /// there (`lang.md` 2.5): as [`objective`], but the value is held at `0`,
 /// and a token held at `0` is no resource and gives no fact, so a declared
 /// type of class `tracked` counts as objective.
+///
+/// # Cost
+///
+/// The same as [`objective`]: one [`crate::walk::Walk::judge`] over `ty`, with
+/// `known` compared at every part a fact may settle.
+///
+/// # Mirrors
+///
+/// `lus_kernel::objective::captured` checks this again: what a lambda captures
+/// is objective, held at 0 (`lang.md` 2.5).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::facts_mentioned`, for each lambda that captures a value;
+/// `lus_elab::holes::Decide::objective_hole`, for a goal of Capturable.
 pub fn objective_captured(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -111,6 +158,21 @@ pub fn objective_captured(
 
 /// The `P` of a type that is `Objective(P)`, which is what a fact in scope
 /// says is objective.
+///
+/// # Cost
+///
+/// One [`crate::walk::argument_of`]: a force of `ty` that does not unfold the
+/// former, and at most one more force to the head. It reads the one argument and
+/// walks nothing else.
+///
+/// # Mirrors
+///
+/// `lus_kernel::objective::objective_of` checks this again: the P of a fact
+/// Objective(P) (`lang.md` 3.8).
+///
+/// # Called by
+///
+/// `lus_elab::holes::shape_of`.
 pub fn objective_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     argument_of(
         cx,
@@ -118,6 +180,30 @@ pub fn objective_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, Core
         ty,
         rec,
     )
+}
+
+/// The `P` of a type that is `Capturable(P)` or `Objective(P)`: what a fact
+/// in scope says is objective held at `0`.
+///
+/// # Cost
+///
+/// At most two [`crate::walk::argument_of`], each a force of `ty` that does
+/// not unfold the former.
+///
+/// # Mirrors
+///
+/// `lus_kernel::objective::captured_of` checks this again: the P of a fact
+/// a capture at 0 reads (`lang.md` 2.5, 3.8).
+///
+/// # Called by
+///
+/// `lus_elab::holes::shape_of`.
+pub fn capturable_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+    let former = cx.signature().builtins().global(Known::PreludeCapturable);
+    match argument_of(cx, former, ty, rec)? {
+        Some(of) => Ok(Some(of)),
+        None => objective_of(cx, ty, rec),
+    }
 }
 
 /// The rules of `Objective`: the type of each fact of its form in scope.
@@ -150,14 +236,17 @@ impl Rules for Judge<'_> {
     }
 
     /// A fact in scope says it of the whole type, whatever it is made of.
+    /// Held at `0`, a fact `Capturable` says it too.
     fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-        let former = walk
-            .cx
-            .signature()
-            .builtins()
-            .global(Known::PreludeObjective);
+        let builtins = *walk.cx.signature().builtins();
         let known = walk.rules.known;
-        walk.said(former, known, ty, rec)
+        if walk.said(builtins.global(Known::PreludeObjective), known, ty, rec)? {
+            return Ok(true);
+        }
+        if !walk.rules.held_at_zero {
+            return Ok(false);
+        }
+        walk.said(builtins.global(Known::PreludeCapturable), known, ty, rec)
     }
 
     fn declared(

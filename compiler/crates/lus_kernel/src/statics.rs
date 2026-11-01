@@ -27,6 +27,22 @@ use crate::{Kernel, Refusal, Why};
 /// of them, where the number is inside the array or one past its end. It is
 /// a value form: a symbol and a constant offset that the
 /// linker resolves, so nothing in it runs and nothing in it is used.
+///
+/// # Cost
+///
+/// Reads the term down its path once: a `Field` or an `at_cell` has one child that
+/// matters, so it is linear in the length of the path. A name asks
+/// [`points_to`], which evaluates the declared type of the global and puts it in
+/// weak head normal form.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::closed::is_static_address`], the address inside static
+/// memory of `lang.md` 2.15.
+///
+/// # Called by
+///
+/// `crate::marks::Walk::count_term`, [`crate::typing::is_value_form`].
 pub fn is_address_form<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     term: TermId,
@@ -47,7 +63,11 @@ pub fn is_address_form<S: Terms>(
             Some(lus_core::term::Form::ConstantRef(_) | lus_core::term::Form::ValueRef(..)) => {
                 Ok(true)
             }
-            Some(lus_core::term::Form::Field(record, ..)) => is_address_form(kernel, record),
+            // The field of a constructor in a cell is at a constant offset
+            // too, whatever the cell holds (`lang.md` 2.10).
+            Some(
+                lus_core::term::Form::Field(record, ..) | lus_core::term::Form::Arm(record, ..),
+            ) => is_address_form(kernel, record),
             _ => Ok(false),
         },
         Some(Term::App(head, args)) => {
@@ -86,6 +106,22 @@ pub fn is_address_form<S: Terms>(
 /// name of a cell of static memory, the address of a field inside one of
 /// them, or that of the element at a number inside the array. It is a
 /// value form a `const` may give: a symbol and a constant offset.
+///
+/// # Cost
+///
+/// Peels the value one field or one element at a time, calling
+/// [`crate::eval::whnf`] on each, so linear in the length of the address path;
+/// the declared type of a name is read by [`points_to`].
+///
+/// # Mirrors
+///
+/// [`lus_core::check::closed::is_static_address_value`], the address inside static
+/// memory of `lang.md` 2.15.
+///
+/// # Called by
+///
+/// `crate::strict::same_form`, `crate::strict::Machine::read_back`,
+/// `crate::strict::cells::Machine::address_inside`.
 pub fn is_address_value<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -94,7 +130,7 @@ pub fn is_address_value<S: Terms>(
     loop {
         let next = match at.kind() {
             ValueKind::ConstantAt(_) | ValueKind::ValueAt(..) => return Ok(true),
-            ValueKind::FieldAt(record, _) => record.clone(),
+            ValueKind::FieldAt(record, _) | ValueKind::ArmAt(record, ..) => record.clone(),
             ValueKind::Global(id, spine) if spine.is_empty() => {
                 let declared = kernel
                     .signature
@@ -129,6 +165,17 @@ pub fn is_address_value<S: Terms>(
 }
 
 /// The type `T` when the declared type of the global `id` is `Ref(T)`.
+///
+/// # Cost
+///
+/// One [`crate::eval::eval`] of the declared type of `id` and one
+/// [`crate::eval::whnf`] of the result.
+///
+/// # Called by
+///
+/// `crate::forms::constant_type`, `crate::held::check_device`,
+/// [`crate::statics::is_address_form`],
+/// [`crate::statics::is_address_value`].
 pub(crate) fn points_to<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
@@ -159,6 +206,25 @@ pub(crate) fn points_to<S: Terms>(
 /// `Ref(T)`; what it starts with is a value form of `T`; and its access is
 /// a declared value of type `Access(cell, value)`, whole. Gives the terms
 /// of the cell, which mention no token `main` holds.
+///
+/// # Cost
+///
+/// Types the held type of the cell and the value it starts with once each, with
+/// [`crate::typing::is_type`] and [`crate::typing::check`], then reads the value
+/// as a value form once with [`crate::typing::is_value_form`]. It evaluates the
+/// type, the value and the declared types of the name and of the access, and
+/// compares two pairs with [`crate::conv::conv`]. The cost is that of those
+/// calls on the cell's own terms; nothing here repeats for each use of the
+/// cell.
+///
+/// # Mirrors
+///
+/// `lus_elab::statics::define`, which makes the cell and its access for
+/// `lang.md` 2.2, 2.15 and 4.2.
+///
+/// # Called by
+///
+/// `crate::held::check_kind`.
 pub(crate) fn check_cell<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,

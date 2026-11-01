@@ -1,0 +1,31 @@
+// A `type` met again at the same parameters reaches nothing it did not
+// reach where it was first read (lang.md 3.6). `D17(T)` names `D0(T)`
+// 2^17 times: read as a tree, past the limits of the checker and of the
+// kernel; read once each, eighteen `type`s and one `Ref(T)`, which
+// reaches what `T` reaches.
+
+(Ref) = std.memory;
+
+D0 = type (T: Type) { D0(at: Ref(T)) };
+D1 = type (T: Type) { D1(a: D0(T), b: D0(T)) };
+D2 = type (T: Type) { D2(a: D1(T), b: D1(T)) };
+D3 = type (T: Type) { D3(a: D2(T), b: D2(T)) };
+D4 = type (T: Type) { D4(a: D3(T), b: D3(T)) };
+D5 = type (T: Type) { D5(a: D4(T), b: D4(T)) };
+D6 = type (T: Type) { D6(a: D5(T), b: D5(T)) };
+D7 = type (T: Type) { D7(a: D6(T), b: D6(T)) };
+D8 = type (T: Type) { D8(a: D7(T), b: D7(T)) };
+D9 = type (T: Type) { D9(a: D8(T), b: D8(T)) };
+D10 = type (T: Type) { D10(a: D9(T), b: D9(T)) };
+D11 = type (T: Type) { D11(a: D10(T), b: D10(T)) };
+D12 = type (T: Type) { D12(a: D11(T), b: D11(T)) };
+D13 = type (T: Type) { D13(a: D12(T), b: D12(T)) };
+D14 = type (T: Type) { D14(a: D13(T), b: D13(T)) };
+D15 = type (T: Type) { D15(a: D14(T), b: D14(T)) };
+D16 = type (T: Type) { D16(a: D15(T), b: D15(T)) };
+D17 = type (T: Type) { D17(a: D16(T), b: D16(T)) };
+
+below = function (T: Type, level: Nat, under: Lt(depth(T), level)) -> u64 {
+    fact: Lt(depth(D17(T)), level) = _;
+    0
+};

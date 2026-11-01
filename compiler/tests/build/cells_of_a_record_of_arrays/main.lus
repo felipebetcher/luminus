@@ -14,7 +14,7 @@ constant = function () -> u64 {
     at.deref
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     p: Grid = .Grid(a = 5, rows = [[6, 7], [8, 9]]);
     at = p.rows[1][1].ref;
     local = at.deref;

@@ -23,7 +23,7 @@ use lus_core::zonk::{has_unsolved_meta, zonk, zonk_type_con};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
 use lus_diag::span::Loc;
-use lus_syntax::ast::{Expr, ExprId, Mark, Stmt, StmtId};
+use lus_syntax::ast::{Expr, ExprId, MachinePart, Mark, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
 use crate::ctx::{Ctx, Definition, Position, SourceExpr};
@@ -65,6 +65,13 @@ pub struct Defined {
 /// order, so these ranges put the definitions of a run in the order the
 /// passes over the core need: what is mentioned is declared before what
 /// mentions it.
+///
+/// # Invariants
+///
+/// `globals` and `type_cons` are half-open ranges of ids, `first` to one past
+/// the last, and are empty when the module declared none. Ids are handed out in
+/// order, so the ranges of two modules never overlap, and a module's range
+/// comes after the ranges of the modules it imports.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Declared {
     /// The module.
@@ -79,16 +86,32 @@ pub struct Declared {
 /// each by the expression that writes it (`lang.md` 2.14). The same sources
 /// name the same expressions, so a run of them may start from what another
 /// run found.
+///
+/// # Invariants
+///
+/// The recursions of one item are in the order of the statement that makes them.
+/// The same sources name the same expressions, so a run may start from the fuels
+/// of another run of them.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Fuels(BTreeMap<ItemRef, Vec<SourceExpr>>);
 
 impl Fuels {
     /// How many recursions were given a fuel.
+    ///
+    /// # Cost
+    ///
+    /// Adds up the lists of every item that has fuels: linear in those items,
+    /// on every call.
     pub fn len(&self) -> usize {
         self.0.values().map(Vec::len).sum()
     }
 
     /// True when no recursion was given a fuel.
+    ///
+    /// # Cost
+    ///
+    /// One [`Fuels::len`], so linear in the items that have fuels even where
+    /// the first one would answer.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -96,6 +119,15 @@ impl Fuels {
 
 /// What one run of the elaborator leaves: the errors, what was not checked,
 /// and everything the dump needs.
+///
+/// # Invariants
+///
+/// `definitions` has one entry for each item that has a global, in the order of
+/// the modules and then of the statements: a forward declaration and its
+/// definition are one entry, made where the declaration stands. `declared` has
+/// one entry for each module that was checked, in the order of the modules, and
+/// its ranges cover the ids of `definitions`. `failed` holds the items that
+/// gave an error, and each item gives at most one (`lang.md` section 8).
 pub struct Elaboration<'s> {
     ctx: Ctx<'s>,
     diagnostics: Vec<Diagnostic>,
@@ -189,6 +221,11 @@ impl<'s> Elaboration<'s> {
 pub type Left<'a, 's> = dyn FnMut(&mut Elaboration<'s>, &Declared, bool) + 'a;
 
 /// Elaborates every module of a session that is checked.
+///
+/// # Cost
+///
+/// One [`elaborate_with`] with nothing to prepare: the cost of elaborating the
+/// whole program.
 pub fn elaborate(session: &Session) -> Elaboration<'_> {
     elaborate_with(session, |_| {})
 }
@@ -199,6 +236,25 @@ pub fn elaborate(session: &Session) -> Elaboration<'_> {
 /// is how something the source has no words for yet reaches a name: the run
 /// still checks what the source says about the item and keeps the global that
 /// is there.
+///
+/// # Cost
+///
+/// Elaborates every module that is checked, each item once and in source order,
+/// and then checks the levels of the whole run once and the `pub` signatures
+/// once. An item is taken back and elaborated again for each recursion the
+/// structural check refuses and gives a fuel (`lang.md` 2.14), so a statement
+/// costs its elaboration times the attempts it makes. Each item also scans the
+/// list of definitions made so far to see whether it has an entry, so the items
+/// of a program cost their number squared there. A definition that follows its
+/// forward declaration and turns out an action while another definition
+/// mentions it is found by walking the body of every other definition made so
+/// far, and the whole run is made again from the start with that fact known: at
+/// most once for each such forward declaration, since actions only grow. The
+/// diagnostics are sorted at the end.
+///
+/// # Called by
+///
+/// [`elaborate`], and the driver of the command line.
 pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaboration<'_> {
     elaborate_all(session, Fuels::default(), prepare, &mut |_, _, _| {})
 }
@@ -211,20 +267,36 @@ pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaborat
 /// declaration waits: its body comes with a later statement of its module,
 /// which may change the signature until then. A run made again from the
 /// start (see [`elaborate_all`]) hands its first module again.
+///
+/// # Cost
+///
+/// As [`elaborate_with`], and `left` is called once for each statement and once
+/// for each module, with the run so far; what `left` does is added to each. A
+/// run made again from the start hands its first module again.
+///
+/// # Called by
+///
+/// The driver of the command line.
 pub fn elaborate_each<'s>(session: &'s Session, left: &mut Left<'_, 's>) -> Elaboration<'s> {
-    elaborate_all(session, Fuels::default(), |_| {}, left)
+    elaborate_all(
+        session,
+        Fuels::default(),
+        |ctx| ctx.compact_definitions(),
+        left,
+    )
 }
 
 /// Elaborates every module of a session, each statement starting from the
-/// fuels another run of the same sources found for it. A run that finds no
+/// fuels another run of the same sources found for it, with the context set
+/// up by `prepare` first, as [`elaborate_with`] does. A run that finds no
 /// more has nothing to take back, and makes what a run that took its
 /// attempts back made.
-pub fn elaborate_from<'s>(session: &'s Session, fuels: &Fuels) -> Elaboration<'s> {
-    elaborate_all(session, fuels.clone(), |_| {}, &mut |_, _, _| {})
-}
-
-/// [`elaborate_from`], with the context set up by `prepare` first, as
-/// [`elaborate_with`] does.
+///
+/// # Cost
+///
+/// One clone of the fuels given, `prepare`, and then as [`elaborate_with`]:
+/// a run that starts from the fuels another run found has no recursion to
+/// take back, so each statement is elaborated once.
 pub fn elaborate_from_with<'s>(
     session: &'s Session,
     fuels: &Fuels,
@@ -373,6 +445,34 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         global,
     });
     let first_new_type = run.ctx.cx().signature().type_con_count();
+    // A part of an async function, or the record of them, is elaborated from
+    // the tree the checker builds for it (`lang.md` 2.5).
+    let lowered = match made {
+        Made::Defined(_, value) => machine_part(&run.ctx, value),
+        Made::Declared(..) => None,
+    };
+    // The other parts of an async function read what the `await`s of the
+    // plain function saw, which its definition writes out last, so those
+    // terms stay in the store. The others are built before the part that
+    // first asks for them begins, and stay below its mark.
+    let read_later = matches!(
+        lowered,
+        Some((_, crate::machine::Part::Of(MachinePart::Plain)))
+    );
+    let made = match lowered {
+        Some((function, part)) => match crate::machine::prepare(&mut run.ctx, function, part) {
+            Ok((tree, number, ty, value)) => {
+                run.ctx.set_lowered(Some((tree, number, value)));
+                Made::Defined(ty, value)
+            }
+            Err(error) => {
+                failed(run, item, &error, loc);
+                run.ctx.end_definition();
+                return;
+            }
+        },
+        None => made,
+    };
     let attempt = Attempt {
         item,
         name: text,
@@ -380,7 +480,24 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         made,
         first_new_type,
     };
+    let mark = run.ctx.cx().store().mark();
+    let first_meta = run.ctx.cx().metas().count();
     let outcome = until_it_ends(run, &attempt);
+    run.ctx.set_lowered(None);
+    // What the `await`s of a plain function saw is written out while its
+    // unknowns still read their scopes.
+    let outcome = match (outcome, lowered) {
+        (Ok(()), Some((function, crate::machine::Part::Of(MachinePart::Plain)))) => {
+            crate::machine::settle_seen(&mut run.ctx, function)
+        }
+        (outcome, _) => outcome,
+    };
+    // What the definition made that the signature does not reach is read no
+    // more: the store is cut back to where it began.
+    let outcome = match outcome {
+        Ok(()) if run.ctx.compacts() && !read_later => run.ctx.compact_definition(mark, first_meta),
+        other => other,
+    };
     if let Err(error) = outcome {
         failed(run, item, &error, loc);
     } else if global.is_some() && matches!(attempt.made, Made::Defined(..)) {
@@ -403,6 +520,29 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
             failed(run, item, &ElabError::Core(error), loc);
         }
     }
+    // How the code of the definition is compiled (`lang.md` 2.2). The names
+    // phase refuses a statement whose attributes do not fit, so none gets
+    // here; were one to, it would ask nothing.
+    if let Some(global) = run.ctx.global_of_item(item)
+        && let Some(ast) = run.ctx.ast()
+        && !ast.attributes(stmt).is_empty()
+    {
+        let session = run.ctx.session();
+        let file = session.module(run.ctx.module()).map(|module| module.file);
+        let (asked, misfits) = match file {
+            Some(file) => crate::items::read_attributes(session, ast, file, stmt),
+            None => (crate::items::Asked::default(), Vec::new()),
+        };
+        if misfits.is_empty()
+            && let Err(error) = run
+                .ctx
+                .cx_mut()
+                .signature_mut()
+                .set_compile(global, asked.compile)
+        {
+            failed(run, item, &ElabError::Core(error), loc);
+        }
+    }
     // A definition that failed keeps its declared type, so it is in the dump
     // with no body. A forward declaration and its definition are one item and
     // one entry.
@@ -418,6 +558,17 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         });
     }
     run.ctx.end_definition();
+}
+
+/// The async function and the part a definition's value stands for: a part
+/// the parser wrote a definition of, or the program's own definition, which
+/// is the record of the parts (`lang.md` 2.5).
+fn machine_part(ctx: &Ctx, value: ExprId) -> Option<(ExprId, crate::machine::Part)> {
+    match ctx.expr(value) {
+        Expr::Machine { function, part } => Some((function, crate::machine::Part::Of(part))),
+        Expr::Async(_) => Some((value, crate::machine::Part::Record)),
+        _ => None,
+    }
 }
 
 /// A definition that follows its forward declaration and turned out an
@@ -902,6 +1053,13 @@ fn failed(run: &mut Elaboration, item: ItemRef, error: &ElabError, loc: lus_diag
     // An item that failed has had its one error already, so the passes over
     // the core say nothing more about it (`lang.md` section 8).
     run.failed.insert(item);
+    // A part of an async function stopped by another part's error is not
+    // listed: the error said it (`lang.md` 2.5 and section 8).
+    if let ElabError::NotChecked(NotCheckedBecause::Item(other)) = error
+        && crate::machine::same_machine(&run.ctx, item, *other)
+    {
+        return;
+    }
     if let ElabError::NotChecked(because) = error {
         let name = item_name(run, item);
         // What is listed is the first name the definition mentions that has
@@ -923,6 +1081,7 @@ fn failed(run: &mut Elaboration, item: ItemRef, error: &ElabError, loc: lus_diag
         return;
     }
     if let Some(diagnostic) = run.ctx.diagnostic(error, loc) {
+        let diagnostic = crate::machine::explained(&run.ctx, item, diagnostic);
         run.diagnostics.push(diagnostic);
     }
 }
@@ -1231,6 +1390,14 @@ fn check_classes(ctx: &mut Ctx) -> Elab<()> {
 
 /// What LUS2019 says of a binder written `1` whose type at a call is not in
 /// the program (`lang.md` 1.2).
+///
+/// # Cost
+///
+/// Constant time: one format.
+///
+/// # Called by
+///
+/// `crate::call::note_class_checks`, [`crate::top::check_classes`].
 pub(crate) fn marked_misfit(binder: &str, ty: &str, class: &str) -> String {
     format!(
         "`{binder}` is written `1`, so its type is in the program at each call, and here it is `{ty}`, of class `{class}`"
@@ -1238,12 +1405,23 @@ pub(crate) fn marked_misfit(binder: &str, ty: &str, class: &str) -> String {
 }
 
 /// Why LUS4025 stands (`lang.md` 4.8).
-const NEVER_STORED: &str =
-    "a mask or an open invariant is a binder or a result of a function, and nothing else";
+const NEVER_STORED: &str = "a mask, an open invariant or a `Blocking` is a binder or a result of a function, and nothing else";
 
 /// LUS4025: a type that is kept mentions a `Mask` or an `Opened`, which are
-/// binders and results of functions and nothing else (`lang.md` 4.8). `scope` is the types and the names of the variables
-/// `ty` stands under, and `kept` says where it is kept.
+/// binders and results of functions and nothing else (`lang.md` 4.8). `scope`
+/// is the types and the names of the variables `ty` stands under, and `kept`
+/// says where it is kept.
+///
+/// # Cost
+///
+/// One [`lus_core::depth::stored`] of the type: it forces the type once for each
+/// lambda it is under and then makes one walk of its formation that stops at the
+/// first `Mask` or `Opened`. Where it finds one, it prints the type twice with
+/// [`Ctx::show_under`], which is linear in the size of the type.
+///
+/// # Called by
+///
+/// `crate::inductive::constructor`.
 pub fn never_stored(
     ctx: &mut Ctx,
     scope: (&[Value], &[Name]),
@@ -1471,6 +1649,34 @@ fn declare_first_root(ctx: &mut Ctx, mask: GlobalId) {
     ctx.cx_mut().signature_mut().builtins_mut().first_root = Some(global);
 }
 
+/// Declares the `Blocking` of the first thread once the library has
+/// declared `Blocking`. As the `Mask` above, no name of a program reaches
+/// it: it is bound around the body of `main`, and nowhere else (`lang.md`
+/// 4.2).
+///
+/// # Cost
+///
+/// Two terms and one global, once per run.
+///
+/// # Called by
+///
+/// [`note_known`].
+fn declare_first_blocking(ctx: &mut Ctx, blocking: GlobalId) {
+    let ty = ctx.add(Term::Global(blocking), Origin::CHECKER);
+    let name = ctx.made_name("Blocking");
+    let global = ctx.declare_global(
+        None,
+        GlobalDecl {
+            name,
+            ty,
+            body: None,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Extern,
+        },
+    );
+    ctx.cx_mut().signature_mut().builtins_mut().first_blocking = Some(global);
+}
+
 /// What the checker knows by name (`lang.md` 2.11).
 pub enum Builtin {
     /// A definition, an `extern` or an `axiom`.
@@ -1485,6 +1691,17 @@ pub enum Builtin {
 /// definition being elaborated is, when it is one: a name of the file of
 /// `std/` the table gives, and of no other file (`lang.md` 2.9 and 2.11).
 /// Gives the name of the table when it was one.
+///
+/// # Cost
+///
+/// One lookup of the name in the table of the library, logarithmic in the table,
+/// and one [`note_known`] when the name is there. Nothing for a definition that
+/// is not in a file of `std/`.
+///
+/// # Called by
+///
+/// [`crate::top::declare`], [`crate::top::define`],
+/// `crate::inductive::builtins`.
 pub fn note_builtin(ctx: &mut Ctx, what: Builtin) -> Option<Known> {
     let definition = ctx.definition().copied()?;
     let known = {
@@ -1503,6 +1720,17 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) -> Option<Known> {
 /// Says to the signature that the library declared `known` as `found`, and
 /// notes what the elaborator reads of it beside the builtins. False, and
 /// nothing is noted, when `found` is not of the kind the table gives.
+///
+/// # Cost
+///
+/// One write to the table of builtins, and for a name of the library that says
+/// more, a constant number of writes to the signature. A name of the `machine`
+/// file also makes a few decided holes and terms for its equations
+/// (`lang.md` 2.15), as many as the extern has parts of its result.
+///
+/// # Called by
+///
+/// [`note_builtin`], `crate::inductive::builtins`.
 pub fn note_known(ctx: &mut Ctx, known: Known, found: Found) -> bool {
     let of_its_kind = matches!(
         (known.kind(), found),
@@ -1532,6 +1760,9 @@ pub fn note_known(ctx: &mut Ctx, known: Known, found: Found) -> bool {
     }
     if known == Known::InvariantMask {
         declare_first_root(ctx, id);
+    }
+    if known == Known::EffectsBlocking {
+        declare_first_blocking(ctx, id);
     }
     // A failure here leaves the proofs unset, and then the rules that need
     // them do not fire: the call stays stuck, as with no equation.
@@ -1632,11 +1863,29 @@ fn item_of(session: &Session, module: ModuleId, stmt: StmtId) -> Option<ItemRef>
 }
 
 /// LUS2006: the universe levels of the run go around a cycle (`lang.md` 1.4).
+/// The types the checker wrote in the bodies join the graph first: they are
+/// types of the program as much as the ones the source wrote.
 fn universe_cycle(run: &mut Elaboration) {
+    let count = run.ctx.cx().signature().global_count();
+    let globals: Vec<GlobalId> = (0..count).map(GlobalId::new).collect();
+    let (cx, levels) = run.ctx.core_mut();
+    // A body the checker cannot read here is one a pass over the core
+    // reports.
+    let _ = lus_core::check::written::check_group(cx, levels, &globals);
     let Err(cycle) = run.ctx.levels().check() else {
         return;
     };
-    let Some(first) = cycle.edges().first().copied() else {
+    // The cycle is shown where it closes: at the definition checked last,
+    // the program's own where the cycle goes through it, as the library is
+    // checked first.
+    let Some(first) = cycle
+        .edges()
+        .iter()
+        .filter(|edge| !edge.origin.is_checker())
+        .max_by_key(|edge| edge.origin.0)
+        .or(cycle.edges().first())
+        .copied()
+    else {
         return;
     };
     let mut names: Vec<String> = Vec::new();

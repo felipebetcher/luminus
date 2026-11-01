@@ -87,6 +87,10 @@ table! {
     /// on what a thread has seen (`lang.md` 3.8).
     PreludeObjective: "prelude" "Objective" Global;
     ///
+    /// `Capturable` of the prelude, which says that a type is objective
+    /// held at `0`, as what a lambda captures is (`lang.md` 2.5, 3.8).
+    PreludeCapturable: "prelude" "Capturable" Global;
+    ///
     /// `NoMask` of the prelude, which says that a type mentions no `Mask`
     /// or `Opened` (`lang.md` 4.8).
     PreludeNoMask: "prelude" "NoMask" Global;
@@ -141,6 +145,9 @@ table! {
     ///
     /// `Eq` of the prelude, a `type`.
     PreludeEq: "prelude" "Eq" Type;
+    ///
+    /// Its one constructor.
+    PreludeEqCtorRefl: "prelude" "Refl" Ctor(PreludeEq);
     ///
     /// `sym` of the prelude, which reads an equality the other way round.
     PreludeSym: "prelude" "sym" Global;
@@ -328,6 +335,14 @@ table! {
     /// taken changed too, that change comes out of the mend.
     PreludeMendUpdateAfter: "prelude" "mend_update_after" Global;
     ///
+    /// `mend_same` of the prelude: the pieces around a cell, with that cell
+    /// two equal contents, are equal.
+    PreludeMendSame: "prelude" "mend_same" Global;
+    ///
+    /// `updated_alike` of the prelude: two equal lists written at one index
+    /// are equal.
+    PreludeUpdatedAlike: "prelude" "updated_alike" Global;
+    ///
     /// `array_eq` of the prelude: an equation between two lists is one
     /// between the arrays they are.
     PreludeArrayEq: "prelude" "array_eq" Global;
@@ -345,6 +360,17 @@ table! {
     ///
     /// `length_update` of the prelude, a step of the contents.
     PreludeLengthUpdate: "prelude" "length_update" Global;
+    ///
+    /// `cons_same`, `append_assoc` and `append_same` of the prelude: the
+    /// steps of the proof that a trace of the `Host` is `append(did, done)`
+    /// (`lang.md` 4.2).
+    PreludeConsSame: "prelude" "cons_same" Global;
+    PreludeAppendAssoc: "prelude" "append_assoc" Global;
+    PreludeAppendSame: "prelude" "append_same" Global;
+    /// `append_nil_front` of the prelude: a step of the trace of the Host.
+    PreludeAppendNilFront: "prelude" "append_nil_front" Global;
+    /// `append_cons_front` of the prelude: a step of the trace of the Host.
+    PreludeAppendConsFront: "prelude" "append_cons_front" Global;
     ///
     /// `length_append` of the prelude, a step of the contents.
     PreludeLengthAppend: "prelude" "length_append" Global;
@@ -482,7 +508,7 @@ table! {
     PreludeLayoutCtorUntagged: "prelude" "Untagged" Ctor(PreludeLayout);
     PreludeLayoutCtorChoice: "prelude" "Choice" Ctor(PreludeLayout);
     PreludeLayoutCtorLast: "prelude" "Last" Ctor(PreludeLayout);
-    PreludeLayoutCtorOneWord: "prelude" "OneWord" Ctor(PreludeLayout);
+    PreludeLayoutCtorNiche: "prelude" "Niche" Ctor(PreludeLayout);
     ///
     /// `Lex.LexFirst`: the first measure goes down.
     PreludeLexCtorFirst: "prelude" "LexFirst" Ctor(PreludeLex);
@@ -737,6 +763,14 @@ table! {
     /// (`lang.md` 2.10).
     MemoryAlign: "memory" "align" Global;
     ///
+    /// `size_word` of `memory.lus`, the size of a type as a word of the
+    /// program, which the backend fills in at each instance.
+    MemorySizeWord: "memory" "size_word" Global;
+    ///
+    /// `align_word` of `memory.lus`, the alignment of a type as a word of the
+    /// program, which the backend fills in at each instance.
+    MemoryAlignWord: "memory" "align_word" Global;
+    ///
     /// `Ref` of `memory.lus`, the former of the type of an address: one word,
     /// never null, of class `*` whatever it points to (`lang.md` 2.10).
     MemoryRef: "memory" "Ref" Global;
@@ -749,6 +783,10 @@ table! {
     /// allocation (`lang.md` 4.2).
     MemoryAlloc: "memory" "Alloc" Global;
     ///
+    /// `Allocator` of `memory.lus`, the record of an allocator, whose field
+    /// `Owned` is the right to free a cell it gave (`lang.md` 4.7).
+    MemoryAllocator: "memory" "Allocator" Type;
+    ///
     /// `Frozen` of `memory.lus`, the fact that a part of the access to a
     /// cell is gone for good (`lang.md` 4.6).
     MemoryFrozen: "memory" "Frozen" Global;
@@ -757,6 +795,10 @@ table! {
     /// its fields are taken. Only the cut by field makes one and only the
     /// mend takes one.
     MemoryShell: "memory" "Shell" Global;
+    ///
+    /// `Gave` of `memory.lus`, the tokens a cut gave out as the `taken` of
+    /// a `Shell` names them, a type that nothing has (`lang.md` 2.10).
+    MemoryGave: "memory" "Gave" Global;
     ///
     /// `read` of `memory.lus`, a read at a type of class `*`: what `p.deref`
     /// stands for where a value is expected (`lang.md` 2.10).
@@ -1030,6 +1072,10 @@ table! {
     /// The token `main` takes and gives back (`lang.md` 5).
     EffectsHost: "effects" "Host" Global;
     EffectsPuts: "effects" "puts" Global;
+    ///
+    /// `Blocking` of `effects.lus`, the right to wait on another agent, of
+    /// which `main` holds one from its first statement (`lang.md` 4.2).
+    EffectsBlocking: "effects" "Blocking" Global;
     EffectsExit: "effects" "exit" Global;
     ///
     /// `Exited` of `effects.lus`, what `exit` gives: a type with no
@@ -1156,6 +1202,14 @@ table! {
     AtomicSeqCompareExchange: "atomic" "seq_compare_exchange" Global;
     AtomicSeqRmw: "atomic" "seq_rmw" Global;
     ///
+    /// `rise_load` of `atomic.lus`, the load of a rising cell (`lang.md`
+    /// 4.10).
+    AtomicRiseLoad: "atomic" "rise_load" Global;
+    ///
+    /// `rise_store` of `atomic.lus`, the one write of a rising cell, a store
+    /// at `.Release` or `.Sequential` (`lang.md` 4.10).
+    AtomicRiseStore: "atomic" "rise_store" Global;
+    ///
     /// `Seen` of `atomic.lus`, what a thread has seen of an atomic cell, a
     /// token with a part (`lang.md` 4.10).
     AtomicSeen: "atomic" "Seen" Global;
@@ -1167,6 +1221,10 @@ table! {
     AtomicJoinSeen: "atomic" "join_seen" Global;
     AtomicCell: "atomic" "Cell" Global;
     AtomicSeqCell: "atomic" "SeqCell" Global;
+    ///
+    /// `RiseCell` of `atomic.lus`, a rising cell with its state, objective
+    /// as a `Cell` is (`lang.md` 4.10).
+    AtomicRiseCell: "atomic" "RiseCell" Global;
     AtomicWrote: "atomic" "Wrote" Global;
     AtomicIn: "atomic" "In" Global;
     AtomicTurn: "atomic" "Turn" Global;
@@ -1185,6 +1243,16 @@ table! {
     ProphecyProphecy: "prophecy" "Prophecy" Global;
     // `ghost.lus`
     GhostOwn: "ghost" "Own" Global;
+    // `driver.lus`
+    ///
+    /// `Future` of `driver.lus`, what a call of an async function gives: an
+    /// `await` on a value of it runs the machine it names (`lang.md` 2.5).
+    DriverFuture: "driver" "Future" Type;
+    ///
+    /// `Op` of `driver.lus`, the operation of a request: an `await` on a
+    /// request whose operation it cannot see switches on its constructors
+    /// (`lang.md` 2.5).
+    DriverOp: "driver" "Op" Type;
 }
 
 impl Known {
@@ -1347,13 +1415,16 @@ impl Known {
         Known::MachineConvertWrap,
     ];
 
-    /// The atomic instructions of `lang.md` 4.10 that take an order.
-    pub const INSTRUCTIONS: [Known; 5] = [
+    /// The atomic instructions of `lang.md` 4.10 over a `Cell` and a
+    /// `RiseCell`, and the fence: each takes an order.
+    pub const INSTRUCTIONS: [Known; 7] = [
         Known::AtomicLoad,
         Known::AtomicStore,
         Known::AtomicCompareExchange,
         Known::AtomicRmw,
         Known::AtomicFence,
+        Known::AtomicRiseLoad,
+        Known::AtomicRiseStore,
     ];
 
     /// The sequential atomic instructions of `lang.md` 4.10, in the order of
@@ -1378,7 +1449,7 @@ impl Known {
         Known::PreludeLayoutCtorUntagged,
         Known::PreludeLayoutCtorChoice,
         Known::PreludeLayoutCtorLast,
-        Known::PreludeLayoutCtorOneWord,
+        Known::PreludeLayoutCtorNiche,
     ];
 
     /// The constructors of `Scalar` of the prelude (`lang.md` 3.5).
@@ -1435,6 +1506,17 @@ impl Known {
     /// of the library: `module` is the path of the file under the root
     /// `std`. A constructor is found through its type, by
     /// [`Known::ctors_of`].
+    ///
+    /// # Cost
+    ///
+    /// The first call builds a map of every name of the table that is not a
+    /// constructor, by `(module, name)`, once for the whole run: linear in
+    /// [`Known::COUNT`] times the logarithm of it. Every call after it is one lookup
+    /// in that map, logarithmic in the table.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::note_builtin`.
     pub fn of(module: &str, name: &str) -> Option<Known> {
         static BY_NAME: OnceLock<BTreeMap<(&'static str, &'static str), Known>> = OnceLock::new();
         let by_name = BY_NAME.get_or_init(|| {
@@ -1448,6 +1530,12 @@ impl Known {
     }
 
     /// The constructors of the table of the type `self`.
+    ///
+    /// # Cost
+    ///
+    /// A lazy iterator over the whole table: consuming it reads every name of
+    /// [`Known::ALL`] and calls [`Known::kind`] on each, so linear in
+    /// [`Known::COUNT`], whatever the number of constructors the type has.
     pub fn ctors_of(self) -> impl Iterator<Item = Known> {
         Known::ALL
             .iter()
@@ -1459,6 +1547,19 @@ impl Known {
     /// answers by name and not by its class (`lang.md` 3.8): a token that
     /// every thread holds as it is, or a fact that says what its thread has
     /// seen.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one match on the name.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::objective::by_name` checks this again: the declared types
+    /// of the library that Objective answers by name (`lang.md` 3.8).
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::note_known`.
     pub fn objective(self) -> Option<bool> {
         match self {
             Known::InvariantInvariant
@@ -1468,6 +1569,7 @@ impl Known {
             | Known::MemoryAlloc
             | Known::AtomicCell
             | Known::AtomicSeqCell
+            | Known::AtomicRiseCell
             | Known::AtomicWrote
             | Known::ProphecyProphecy
             | Known::ThreadsThread => Some(true),
@@ -1485,6 +1587,14 @@ impl Known {
 
     /// True for a declared fact of the library that speaks of a token that
     /// is gone or shared, which the search reads (`lang.md` 4.6).
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one match on the name.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::note_known`.
     pub fn is_read_fact(self) -> bool {
         matches!(
             self,

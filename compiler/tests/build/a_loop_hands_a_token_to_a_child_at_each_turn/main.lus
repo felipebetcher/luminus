@@ -1,0 +1,55 @@
+// A loop whose state is a token that each turn gives to a child it awaits,
+// and takes back from the child's result before `self`. The future took the
+// token before the stop, so the state keeps none: where the step resumes,
+// the part after the `await` hands the token on to the loop's part from what
+// the child gave back (lang.md 2.5, 2.14). After the loop the token comes
+// back to `main`, which takes it apart.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+// A token that is used once, of no bytes.
+Ticket = tracked type (n: u64) { Ticket };
+
+// Yields once, and gives the ticket back.
+pass = async function (k: u64, t: Ticket(3)) -> (k: u64, t: Ticket(3)) {
+    .Yield(result = yielded) = driver.yield_now().await;
+    (k)
+};
+
+// Hands the ticket to `pass` `turns` times, and gives it back with the turns
+// that were left.
+count = async function (turns: u64, start: Ticket(3)) -> (left: u64, t: Ticket(3)) {
+    loop (left: u64 = turns, ran: List(Event) = .Nil, held: Ticket(3) = start, host: Host(append(ran, done))) {
+        .Yes = 0 < left else { .No { (left, t = held) } };
+        next = left - 1;
+        (k = got, t = again) = pass(k = next, t = held).await;
+        self(left = next, held = again)
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    ticket: Ticket(3) = .Ticket;
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(count, (turns = 3, start = ticket))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = count(turns = 3, start = ticket), at = cell, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (left = n, t = back)) = memory.move_out(at = cell.result.ref);
+    match n == 0 {
+        .Yes { puts(text = "the loop handed the ticket on to its end"); }
+        .No { puts(text = "the loop ended early"); }
+    };
+    .Ticket = back;
+    puts(text = "the ticket came back to main");
+    memory.free(at = cell);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

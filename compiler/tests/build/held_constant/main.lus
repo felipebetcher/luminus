@@ -4,7 +4,7 @@
 // there, the block of a held array, and no copy is made: `last` reads it
 // where it stands, and `.ref` is the same address.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 
 sevens: Array(u64, 5000) = [7; 5000];
 
@@ -16,16 +16,16 @@ last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
 count_of = function (pair: (values: Array(u64, 5000), count: u64)) -> u64 { pair.count };
 
-mentioned = function (host: Host) -> (host) {
+mentioned = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     match last(values = sevens) == 7 { .Yes { puts(text = "a constant of 5000 words is read in its data"); } .No { puts(text = "the constant is wrong"); } };
 };
 
-record = function (host: Host) -> (host) {
+record = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     match last(values = counted.values) == 9 { .Yes { puts(text = "so is the array of a record"); } .No { puts(text = "the record's array is wrong"); } };
     match count_of(pair = counted) == 5000 { .Yes { puts(text = "and its word is loaded"); } .No { puts(text = "the record's word is wrong"); } };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     mentioned();
     record();
 };

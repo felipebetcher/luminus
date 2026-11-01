@@ -54,6 +54,12 @@ pub struct Told {
 
 /// The answers found so far, by function and binder. One table serves a
 /// whole program: an answer never changes once it is found.
+///
+/// # Invariants
+///
+/// An entry is `None` while its function is being walked, so a function
+/// reached again through a cycle of calls reads the least answer. Once
+/// [`Table::told`] returns, every entry it made holds its final answer.
 #[derive(Default, Debug)]
 pub struct Table {
     found: HashMap<(GlobalId, u32), Option<Summary>>,
@@ -61,6 +67,10 @@ pub struct Table {
 
 impl Table {
     /// A table with nothing in it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: an empty map.
     pub fn new() -> Table {
         Table::default()
     }
@@ -68,6 +78,22 @@ impl Table {
     /// What may be said of each binder of a definition, in order. A binder
     /// that is no `Ref`, and every binder of what is no function with a
     /// body, has nothing said of it.
+    ///
+    /// # Cost
+    ///
+    /// For each binder of type `Ref` not yet in the table, one walk of the
+    /// body of the function with [`Table::summary`], reading the terms as
+    /// they are written, once, and evaluating nothing. A call met in the walk
+    /// asks for the summary of the callee at the binder it passes the
+    /// address to, so a callee is walked once for each of its binders that
+    /// an address reaches, and never again: the answers are kept for the whole
+    /// program. A function reached again while it is walked is answered no
+    /// without a walk. Callees are followed up to `MAX_NESTING` deep. A
+    /// function with `r` `Ref` binders costs `r` walks of its body.
+    ///
+    /// # Invariants
+    ///
+    /// Reads `store` and `signature` and changes only the table.
     pub fn told(
         &mut self,
         store: &TermStore,
@@ -339,7 +365,9 @@ fn made_from(store: &TermStore, builtins: &Builtins, term: TermId, ix: u32, rec:
     match store.term(term) {
         Some(Term::Var(Ix(found))) => found == ix,
         Some(Term::Form(id)) => match store.form(id) {
-            Some(Form::Field(base, ..)) => made_from(store, builtins, base, ix, next),
+            Some(Form::Field(base, ..) | Form::Arm(base, ..) | Form::View(base, _)) => {
+                made_from(store, builtins, base, ix, next)
+            }
             _ => false,
         },
         Some(Term::App(head, args)) => {
@@ -412,6 +440,9 @@ fn same_address(store: &TermStore, left: TermId, right: TermId, shift: u32, rec:
         (Term::Form(one), Term::Form(other)) => match (store.form(one), store.form(other)) {
             (Some(Form::Field(one, number, _)), Some(Form::Field(other, same, _))) => {
                 number == same && same_address(store, one, other, shift, next)
+            }
+            (Some(Form::Arm(one, ctor, number)), Some(Form::Arm(other, arm, same))) => {
+                ctor == arm && number == same && same_address(store, one, other, shift, next)
             }
             _ => false,
         },
@@ -554,6 +585,7 @@ impl Walk<'_> {
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)
+            | Term::MetaIn(..)
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..)
@@ -655,7 +687,9 @@ impl Walk<'_> {
                 }
                 Abs::Clean
             }
-            Form::Field(base, ..) => match self.abs(base, rec) {
+            // A view is the address it views.
+            Form::View(base, _) => self.abs(base, rec),
+            Form::Field(base, ..) | Form::Arm(base, ..) => match self.abs(base, rec) {
                 Abs::Clean => Abs::Clean,
                 Abs::Addr => Abs::Addr,
                 Abs::Mention => Abs::Mention,
@@ -665,6 +699,14 @@ impl Walk<'_> {
             Form::Cut(access) => match self.abs(access, rec) {
                 Abs::Clean => Abs::Clean,
                 _ => Abs::Mixed,
+            },
+            // The access at the other type is the access.
+            Form::Empty(access, _) => match self.abs(access, rec) {
+                Abs::Tok => {
+                    self.uses();
+                    Abs::Tok
+                }
+                other => other,
             },
             Form::Mend(_, parts) => {
                 let parts = self.all(parts, rec);
@@ -697,25 +739,31 @@ impl Walk<'_> {
         let Some(binders) = self.store.telescope(telescope) else {
             return Abs::Mixed;
         };
-        let Some((record, false)) = binders
-            .first()
-            .and_then(|shell| token_address(self.store, &self.builtins, shell.ty))
-        else {
+        // The shell is the last field of a cut, under the binders of the
+        // pieces before it (`lang.md` 2.10).
+        let Some((shell, pieces)) = binders.split_last() else {
             return Abs::Mixed;
         };
-        let mut fields = vec![Abs::Tok];
-        for (place, binder) in binders.iter().enumerate().skip(1) {
+        let Some((record, false)) = token_address(self.store, &self.builtins, shell.ty) else {
+            return Abs::Mixed;
+        };
+        let under = pieces.len();
+        let mut fields = Vec::with_capacity(binders.len());
+        for (place, binder) in pieces.iter().enumerate() {
             let of_record = token_address(self.store, &self.builtins, binder.ty)
                 .and_then(|(at, _)| match self.store.term(at)? {
                     Term::Form(id) => match self.store.form(id)? {
-                        Form::Field(base, ..) => Some(base),
+                        Form::Field(base, ..) | Form::Arm(base, ..) => Some(base),
                         _ => None,
                     },
                     _ => None,
                 })
-                .is_some_and(|base| same_address(self.store, base, record, count(place), 0));
+                .is_some_and(|base| {
+                    same_address(self.store, record, base, count(under - place), 0)
+                });
             fields.push(if of_record { Abs::Tok } else { Abs::Mixed });
         }
+        fields.push(Abs::Tok);
         Abs::Agg(fields)
     }
 

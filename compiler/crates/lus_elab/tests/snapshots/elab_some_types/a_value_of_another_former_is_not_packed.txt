@@ -1,8 +1,8 @@
-error[LUS2001]: type mismatch: expected `shelf.Shelf(T = u64)`, found `shelf.Stack(items)`
+error[LUS2001]: type mismatch: expected `Shelf(T = u64)`, found `Stack(items)`
  --> main.lus:5:5
   |
 5 |     stack
   |     ^^^^^
-  = expected: shelf.Shelf(T = u64)
-  = found: shelf.Stack(items)
-  = difference: at = the whole type, expected = shelf.Shelf(T = u64), found = shelf.Stack(items)
+  = expected: Shelf(T = u64)
+  = found: Stack(items)
+  = difference: at = the whole type, expected = Shelf(T = u64), found = Stack(items)

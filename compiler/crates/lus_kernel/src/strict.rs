@@ -54,7 +54,7 @@ use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, FixId, GlobalId, Lvl, MatchId, Origin, TermId};
+use lus_core::ids::{Class, FixId, GlobalId, Ix, Lvl, MatchId, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Form, PiClass, Range, Term, Unfold, Written};
@@ -112,6 +112,30 @@ pub enum Outcome {
 /// Evaluates `term`, of type `ty`, strictly in `cx`, within the limit of
 /// `lang.md` 2.15. The variables of `cx` that have a value are read at it;
 /// the others are stuck.
+///
+/// # Cost
+///
+/// One run of the machine, then one read of the result. The run takes one step
+/// for each reduction, a call, an unfolding, a `match` branch, a projection or a
+/// rule on literals, and a cell of an array read, written or built is a step
+/// too, so the steps are bounded by [`MAX_STRICT_STEPS`] and the pending
+/// evaluations by [`MAX_NESTING`], with [`Why::Limit`] past either. A global body
+/// or declared type is evaluated once for the run and kept. Each call reads, for
+/// every argument, the binders of the callee ([`crate::eval::binders`] clones the
+/// whole list each time), so a call costs the square of its arity; and each
+/// erased `let` walks every distinct term of its value to find what may not end,
+/// each time the `let` is run, so a loop that runs one turns the walk once per
+/// turn. The read of the result visits every part once, by the class of its type
+/// ([`crate::class::class_of`] for each part).
+///
+/// # Mirrors
+///
+/// `lus_core::strict::evaluate`, the strict evaluation of a constant, `lang.md`
+/// 2.15.
+///
+/// # Called by
+///
+/// [`normalize_within`], [`agrees`].
 pub fn normalize<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -122,6 +146,19 @@ pub fn normalize<S: Terms>(
 }
 
 /// The same, within `limit` steps.
+///
+/// # Cost
+///
+/// As [`normalize`], with `limit` for [`MAX_STRICT_STEPS`].
+///
+/// # Mirrors
+///
+/// `lus_core::strict::evaluate`, the strict evaluation of a constant, `lang.md`
+/// 2.15.
+///
+/// # Called by
+///
+/// [`normalize`].
 pub fn normalize_within<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -130,6 +167,31 @@ pub fn normalize_within<S: Terms>(
     limit: u64,
 ) -> Result<Outcome, Refusal> {
     let at = kernel.store.origin(term).unwrap_or(Origin::CHECKER);
+    // The fields of an erased proof of one constructor are symbols in a
+    // first run, so that the fuel of a turn keeps nothing of the turns
+    // before it. A run that leaves one in its result, or stops, is run again
+    // with each such proof reduced.
+    match run_strict(kernel, cx, term, ty, limit, at, true)? {
+        (outcome, false) => return Ok(outcome),
+        (Outcome::Value(value), true) => discard([value]),
+        (_, true) => {}
+    }
+    run_strict(kernel, cx, term, ty, limit, at, false).map(|(outcome, _)| outcome)
+}
+
+/// One strict run of [`normalize_within`], with the fields of an erased
+/// proof of one constructor read apart from it or not, and whether the run
+/// is to be made again without: it read them apart and left one in its
+/// result, or stopped, or was refused.
+fn run_strict<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+    ty: &Value,
+    limit: u64,
+    at: Origin,
+    apart_fields: bool,
+) -> Result<(Outcome, bool), Refusal> {
     let mut machine = Machine {
         kernel,
         cx,
@@ -146,16 +208,29 @@ pub fn normalize_within<S: Terms>(
         steps: 0,
         limit,
         at,
+        apart_fields,
+        apart: BTreeSet::new(),
     };
-    let value = match machine.run(Control::Eval(term, cx.env().clone()))? {
-        Ok(value) => value,
-        Err(stuck) => return Ok(Outcome::Stuck(stuck)),
+    let ran = machine.run(Control::Eval(term, cx.env().clone()));
+    let again = !machine.apart.is_empty();
+    let value = match ran {
+        Ok(Ok(value)) => value,
+        Ok(Err(stuck)) => return Ok((Outcome::Stuck(stuck), again)),
+        Err(_) if again => return Ok((Outcome::Stuck(Stuck::Other), true)),
+        Err(refusal) => return Err(refusal),
     };
     match machine.read_back(&value, ty) {
-        Ok(None) => Ok(Outcome::Value(value)),
+        Ok(None) => {
+            let again = again && holds_symbol(&value, &machine.apart);
+            Ok((Outcome::Value(value), again))
+        }
         Ok(Some(stuck)) => {
             discard([value]);
-            Ok(Outcome::Stuck(stuck))
+            Ok((Outcome::Stuck(stuck), again))
+        }
+        Err(_) if again => {
+            discard([value]);
+            Ok((Outcome::Stuck(Stuck::Other), true))
         }
         Err(refusal) => {
             discard([value]);
@@ -164,11 +239,40 @@ pub fn normalize_within<S: Terms>(
     }
 }
 
+/// True when a value holds one of `symbols` anywhere, in an erased part or
+/// in what a function captured too.
+fn holds_symbol(value: &Value, symbols: &BTreeSet<Lvl>) -> bool {
+    let mut todo = vec![value.clone()];
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut envs: BTreeSet<usize> = BTreeSet::new();
+    while let Some(value) = todo.pop() {
+        if !seen.insert(value.address()) {
+            continue;
+        }
+        if symbol(&value).is_some_and(|level| symbols.contains(&level)) {
+            return true;
+        }
+        children_of(&value, &mut envs, &mut todo);
+    }
+    false
+}
+
 /// True when `term`, evaluated strictly, is the value form `form`: what a
 /// `const` computes is what the elaborator wrote in its place. What runs in
 /// the two is compared part by part, with a list of its own, so a deep value
 /// form costs no stack; a type, a function and an erased part are compared
 /// by conversion.
+///
+/// # Cost
+///
+/// One [`normalize`], one [`crate::eval::eval`] of `form`, and one comparison
+/// that visits each pair of parts once, with a [`crate::class::class_of`] of the
+/// type of each pair and a [`crate::conv::conv`] for each type, function, erased
+/// part or address. Both values are then dropped by [`discard`].
+///
+/// # Called by
+///
+/// `crate::typing::const_at`.
 pub fn agrees<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -186,14 +290,44 @@ pub fn agrees<S: Terms>(
             return Err(refusal);
         }
     };
+    // A call of a function the checker runs is a value form that stands for
+    // what it computes (`lang.md` 2.15): it is read as that.
+    let written = match calls_a_checker_function(kernel, form) {
+        true => match apart(kernel, |kernel| eval::whnf(kernel, &written)) {
+            Ok(reduced) => reduced,
+            Err(refusal) => {
+                discard([value, written]);
+                return Err(refusal);
+            }
+        },
+        false => written,
+    };
     let same = same_form(kernel, cx, &value, &written, ty);
     discard([value, written]);
     same
 }
 
+/// Whether a term is a call of a function the checker runs.
+fn calls_a_checker_function<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
+    let Some(Term::App(head, _)) = kernel.store.term(term) else {
+        return false;
+    };
+    matches!(kernel.store.term(head), Some(Term::Global(global)) if kernel.signature.runs_in_checker(global))
+}
+
 /// Drops values one node at a time, parents before children, so that a
 /// value thousands of constructors deep costs no stack: when a node goes, the
 /// nodes under it are still held by the list, and each goes in its own turn.
+///
+/// # Cost
+///
+/// Visits every distinct node once, with a set of addresses and a list of its
+/// own: linear in the number of nodes, times the logarithm of that number for
+/// the set.
+///
+/// # Called by
+///
+/// [`normalize_within`], [`agrees`], [`Machine::drop`].
 pub fn discard(values: impl IntoIterator<Item = Value>) {
     let mut stack: Vec<(Value, bool)> = values.into_iter().map(|value| (value, false)).collect();
     let mut seen: BTreeSet<usize> = BTreeSet::new();
@@ -260,6 +394,7 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
         ValueKind::Array(..)
         | ValueKind::Frame(_)
         | ValueKind::FieldAt(..)
+        | ValueKind::ArmAt(..)
         | ValueKind::ValueAt(..)
         | ValueKind::FrozenValue(..) => {
             out.extend(value.memory_parts());
@@ -421,6 +556,28 @@ fn same_form<S: Terms>(
                 true
             }
             _ if is_data(&one) || is_data(&other) || waits(&other) => false,
+            // Two lambdas of one term are one function when what they
+            // captured is one: the body is code, and a call in it that is no
+            // term gives a new value at each run, so two runs of it are not
+            // compared (`lang.md` 1.3, 2.15).
+            (
+                ValueKind::Lam(
+                    left,
+                    Closure::Term {
+                        env: mine,
+                        term: body,
+                    },
+                ),
+                ValueKind::Lam(
+                    right,
+                    Closure::Term {
+                        env: theirs,
+                        term: other_body,
+                    },
+                ),
+            ) if body == other_body && left.id == right.id && mine.len() == theirs.len() => {
+                same_captures(kernel, cx, mine, theirs)?
+            }
             // A function, a type, the name of a function or an extern value.
             _ => converts(kernel, cx, &one, &other)?,
         };
@@ -463,6 +620,34 @@ fn parts<'v, S: Terms>(
 }
 
 /// Conversion, with a count of steps of its own.
+/// Whether two environments of one lambda's term hold values that convert,
+/// place by place.
+///
+/// # Cost
+///
+/// One [`converts`] per variable of the environments.
+///
+/// # Called by
+///
+/// [`same_form`].
+fn same_captures<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    mine: &Env,
+    theirs: &Env,
+) -> Result<bool, Refusal> {
+    for ix in 0..mine.len() {
+        let (Some(one), Some(other)) = (mine.get(Ix(ix)), theirs.get(Ix(ix))) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let (one, other) = (one.clone(), other.clone());
+        if !converts(kernel, cx, &one, &other)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn converts<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -650,6 +835,11 @@ struct Machine<'k, 'a, 'c, S: Terms> {
     limit: u64,
     /// Where a refusal of the whole evaluation stands.
     at: Origin,
+    /// Whether the fields of an erased proof of one constructor that has
+    /// not reduced are symbols, without reducing it.
+    apart_fields: bool,
+    /// The symbols made so.
+    apart: BTreeSet<Lvl>,
 }
 
 // The frames and the values kept may hold a long list the run built, which
@@ -781,7 +971,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 }
                 None => return Err(self.malformed(at)),
             },
-            Term::Meta(_) => return Err(self.kernel.refuse(at, Why::Meta)),
+            Term::Meta(_) | Term::MetaIn(..) => return Err(self.kernel.refuse(at, Why::Meta)),
             Term::App(fun, args) => {
                 self.push(Frame::Fun {
                     args,
@@ -855,7 +1045,13 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                     at,
                     forced: false,
                 })?;
-                Control::Eval(data.scrutinee, env)
+                // A `match` on an address takes apart the value its access
+                // says the cell holds: erased, and read lazily, as the tag
+                // the cell holds is that value's (`lang.md` 2.6).
+                match data.place {
+                    Some(_) => Control::Return(self.lazy(&env, data.scrutinee)?),
+                    None => Control::Eval(data.scrutinee, env),
+                }
             }
             Term::Global(id) => return self.global(id),
             Term::Fix(id) => {
@@ -1500,7 +1696,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         // `checker_heap` gives the `Heap` of the checker's memory, a token
         // of its own, and `close_checker_heap` takes it back and gives the
         // one value of `Unit` (`lang.md` 2.15).
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         if Some(id) == builtins.global(Known::MemoryCheckerHeap) && args.is_empty() {
             self.tick()?;
             let heap = eval::new_value(self.kernel, at)?;
@@ -1660,11 +1856,22 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         let branches = store.branches(data.branches);
         // What still waits here is erased: a proof, as the fuel of a loop
         // is. It is read as the checker reads erased code (`lang.md` 2.15).
-        let scrutinee = if waits(&scrutinee) && symbol(&scrutinee).is_none() {
-            apart(self.kernel, |kernel| eval::whnf(kernel, &scrutinee))?
-        } else {
-            scrutinee
-        };
+        // A type of one constructor with no field has one branch, whatever
+        // the proof reduces to, and nothing of it runs (`lang.md` 1.3, rule
+        // 5): it is not read. A proof of an equation between two lists the
+        // run builds, as a `cast` of an access a loop writes holds, would
+        // otherwise be computed at each turn, over the whole list.
+        let nothing_to_read = self.only_ctor(data.type_con).is_some();
+        // In a run that reads its fields apart, an erased proof of one
+        // constructor is not reduced either: each field is a symbol.
+        let apart_here = self.apart_fields && self.erased_one_ctor(data.type_con);
+        let scrutinee =
+            if waits(&scrutinee) && symbol(&scrutinee).is_none() && !nothing_to_read && !apart_here
+            {
+                apart(self.kernel, |kernel| eval::whnf(kernel, &scrutinee))?
+            } else {
+                scrutinee
+            };
         let taken = match scrutinee.kind() {
             ValueKind::Ctor(ctor, args) => {
                 let Some((params, _)) = eval::ctor_shape(self.kernel, *ctor) else {
@@ -1705,6 +1912,13 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                     .find(|branch| branch.ctor == Some(ctor))
                     .map(|branch| (branch, Vec::new())),
                 None => match self.token_fields(data.type_con, &scrutinee, at)? {
+                    Some((ctor, fields)) if apart_here => {
+                        self.apart.extend(fields.iter().filter_map(symbol));
+                        branches
+                            .iter()
+                            .find(|branch| branch.ctor == Some(ctor))
+                            .map(|branch| (branch, fields))
+                    }
                     Some((ctor, fields)) => branches
                         .iter()
                         .find(|branch| branch.ctor == Some(ctor))
@@ -1743,6 +1957,14 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         };
         let fields = self.kernel.signature.ctor(only)?.fields;
         (self.kernel.store.telescope_len(fields) == 0).then_some(only)
+    }
+
+    /// Whether a type former is declared `0` and has exactly one
+    /// constructor, whatever its fields.
+    fn erased_one_ctor(&self, type_con: Option<lus_core::ids::TypeConId>) -> bool {
+        type_con
+            .and_then(|id| self.kernel.signature.type_con(id))
+            .is_some_and(|decl| decl.class == Some(Class::Zero) && decl.ctors.len() == 1)
     }
 
     /// The fields of a scrutinee with nothing to read, of a type of one

@@ -11,6 +11,13 @@ hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:31:25
   hypothesis more_cols: Less(col, cols)
   hypothesis the hypothesis of the branch `.Yes(proof = more_cols)` at line 28: Eq(lt(a = col, b = cols), Yes)
   decided
+hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:29:30
+  goal Fits(Add, row, 1)
+  hypothesis more_rows: Less(row, rows)
+  hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 25: Eq(lt(a = row, b = rows), Yes)
+  hypothesis the `refutation` that `.No` leaves out at line 29: Not(Less(col, cols))
+  hypothesis the hypothesis of the branch `.No` at line 29: Eq(lt(a = col, b = cols), No)
+  decided
 hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:31:52
   goal Lex(Lt, Lt, (sub(nat(rows), nat(row)), sub(nat(cols), nat(sum))), (sub(nat(rows), nat(row)), sub(nat(cols), nat(col))))
   hypothesis more_rows: Less(row, rows)
@@ -18,13 +25,6 @@ hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:31:52
   hypothesis more_cols: Less(col, cols)
   hypothesis the hypothesis of the branch `.Yes(proof = more_cols)` at line 28: Eq(lt(a = col, b = cols), Yes)
   hypothesis the `same` of `col + 1` at line 31: Is(Add, sum, col, 1)
-  decided
-hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:29:30
-  goal Fits(Add, row, 1)
-  hypothesis more_rows: Less(row, rows)
-  hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 25: Eq(lt(a = row, b = rows), Yes)
-  hypothesis the `refutation` that `.No` leaves out at line 29: Not(Less(col, cols))
-  hypothesis the hypothesis of the branch `.No` at line 29: Eq(lt(a = col, b = cols), No)
   decided
 hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:29:66
   goal Lex(Lt, Lt, (sub(nat(rows), nat(sum)), sub(nat(cols), 0)), (sub(nat(rows), nat(row)), sub(nat(cols), nat(col))))

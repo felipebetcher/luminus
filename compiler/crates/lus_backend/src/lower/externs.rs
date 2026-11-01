@@ -170,19 +170,20 @@
 use std::collections::BTreeMap;
 
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, close_body, force};
+use lus_core::eval::{Cx, apply, close_body, eval, force};
 use lus_core::float::FloatOp;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
-use lus_core::value::Value;
+use lus_core::term::Term;
+use lus_core::value::{Args, Env, Value};
 
 use super::body::memory::{
     Access, HeldParts, LeafPaths, held_at, held_parts, holds_held, is_unaligned, leaf_paths,
 };
 use super::elide::Role;
-use super::erase::{Presence, open_fields};
+use super::erase::{Presence, core_error, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout, VariadicWrong, no_layout};
 use crate::layout::Target;
@@ -190,8 +191,8 @@ use crate::rir::build::{Body, BuildError, Builder, is_name};
 use crate::rir::verify::{crosses, holds_code, holds_float, holds_vector};
 use crate::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FloatArith, FloatCompare,
-    FloatTest, FuncId, IntOp, Lay, LayoutId, Op, Order, Program, ReduceOp, SignOp, SymbolId, Ty,
-    UnaryOp, ValueId, VariantId, VectorTy, WideOp, Wrap, is_c_scalar, passes_unpromoted,
+    FloatTest, FuncId, IntOp, Lay, LayoutId, Op, Order, Program, ReduceOp, Rmw, SignOp, SymbolId,
+    Ty, UnaryOp, ValueId, VariantId, VectorTy, WideOp, Wrap, is_c_scalar, passes_unpromoted,
 };
 
 /// What an extern of the table lowers to: an instruction of `lang.md` 5, or
@@ -241,8 +242,8 @@ pub enum Row {
     /// `compare_exchange(at, expected, desired, success, failure, ..)` of
     /// `atomic.lus`: `AtomicExchange`.
     AtomicCompareExchange,
-    /// `rmw(at, by, op, order, ..)` of `atomic.lus`: `AtomicAdd` or
-    /// `AtomicSub`, as the key `op` says.
+    /// `rmw(at, by, op, order, ..)` of `atomic.lus`: `AtomicRmw` by the
+    /// operation the key `op` names.
     AtomicRmw,
     /// `fence(order, ..)` of `atomic.lus`: `Fence`.
     AtomicFence,
@@ -254,9 +255,12 @@ pub enum Row {
     /// `seq_compare_exchange(at, expected, desired, ..)` of `atomic.lus`:
     /// `AtomicExchange` at `seqcell` for both outcomes.
     SeqCompareExchange,
-    /// `seq_rmw(at, by, op, ..)` of `atomic.lus`: `AtomicAdd` or
-    /// `AtomicSub` at `seqcell`, as the key `op` says.
+    /// `seq_rmw(at, by, op, ..)` of `atomic.lus`: `AtomicRmw` at `seqcell`,
+    /// by the operation the key `op` names.
     SeqRmw,
+    /// `rise_store(at, value, order, ..)` of `atomic.lus`: `AtomicStore` at
+    /// `release` or `seqcst`, the orders it admits.
+    RiseStore,
     /// `read(T, at, part, device, plain)` of `device.lus`: a volatile load of
     /// each leaf of `T`.
     DeviceRead,
@@ -283,6 +287,12 @@ pub enum Row {
     ByteValue,
     /// `retype(T, U, at)` of `memory.lus`: the address given.
     Same,
+    /// `size_word(T)` of `memory.lus`: the size of `T` in bytes, a constant
+    /// of the instance.
+    SizeWord,
+    /// `align_word(T)` of `memory.lus`: the alignment of `T`, a constant of
+    /// the instance.
+    AlignWord,
     /// `pack(T, item)` and `unpack(T, item)` of `bytes.lus`: `item`, leaf by
     /// leaf.
     Whole,
@@ -717,7 +727,7 @@ enum IntegerShape {
 }
 
 /// Each extern of the library that is not of the integers, and its row.
-const FIXED: [(Known, Row); 44] = [
+const FIXED: [(Known, Row); 48] = [
     (Known::MemoryAllocFunction, Row::Alloc),
     (Known::MemoryAllocArray, Row::AllocArray),
     (Known::MemoryResizeArray, Row::Resize),
@@ -745,6 +755,8 @@ const FIXED: [(Known, Row); 44] = [
     (Known::AtomicSeqStore, Row::SeqStore),
     (Known::AtomicSeqCompareExchange, Row::SeqCompareExchange),
     (Known::AtomicSeqRmw, Row::SeqRmw),
+    (Known::AtomicRiseLoad, Row::AtomicLoad),
+    (Known::AtomicRiseStore, Row::RiseStore),
     (Known::DeviceRead, Row::DeviceRead),
     (Known::DeviceWrite, Row::DeviceWrite),
     (Known::ProphecyResolve, Row::ProphecyResolve),
@@ -754,6 +766,8 @@ const FIXED: [(Known, Row); 44] = [
     (Known::MemoryFromExposed, Row::FromExposed),
     (Known::MemoryEqRef, Row::EqRef),
     (Known::MemoryRetype, Row::Same),
+    (Known::MemorySizeWord, Row::SizeWord),
+    (Known::MemoryAlignWord, Row::AlignWord),
     (Known::BytesNumber, Row::ByteNumber),
     (Known::BytesValue, Row::ByteValue),
     (Known::BytesPack, Row::Whole),
@@ -1176,7 +1190,7 @@ impl Externs {
             },
             Row::AtomicRmw => match ask.orders()?[..] {
                 [order] => Kind::AtomicArith {
-                    sub: ask.subtracts()?,
+                    op: ask.rmw_op()?,
                     order,
                 },
                 _ => return Err(ask.not_admitted()),
@@ -1200,8 +1214,12 @@ impl Externs {
                 dec: ask.found_and_decision()?,
             },
             Row::SeqRmw => Kind::AtomicArith {
-                sub: ask.subtracts()?,
+                op: ask.rmw_op()?,
                 order: Order::SequentialCell,
+            },
+            Row::RiseStore => match ask.orders()?[..] {
+                [order @ (Order::Release | Order::Sequential)] => Kind::AtomicStore { order },
+                _ => return Err(ask.not_admitted()),
             },
             Row::Address => Kind::Address,
             Row::WithAddress => Kind::WithAddress,
@@ -1213,6 +1231,8 @@ impl Externs {
             Row::ByteNumber => Kind::ByteOf,
             Row::ByteValue => Kind::NumberOf,
             Row::Same => Kind::Same,
+            Row::SizeWord => Kind::Word(ask.layout_number(Known::MemorySize)?),
+            Row::AlignWord => Kind::Word(ask.layout_number(Known::MemoryAlign)?),
             Row::Whole => Kind::Whole,
             Row::CopyBytes => Kind::CopyBytes {
                 memcpy: self.fixed(ask, Fixed::Memcpy)?,
@@ -2454,6 +2474,47 @@ impl Ask<'_, '_> {
             .ok_or_else(|| self.internal("the type argument of an extern is not given"))
     }
 
+    /// `size(T)` or `align(T)` of `memory.lus`, by `known`, at the type
+    /// argument of the call, as the checker computes it from the table of
+    /// layouts (`lang.md` 5): the number `size_word` and `align_word` owe by
+    /// their equation. The type is closed at an instance, so it computes
+    /// where it has a layout. One that has none at the instance, as
+    /// `Array(u64, nat(count))` with `count` a value that runs, is LUS6002
+    /// at the call, as it is wherever the build lays a type out.
+    fn layout_number(&mut self, known: Known) -> Result<u64, LowerError> {
+        let element = self.element()?;
+        self.sized_lay(self.call.depth, &element)
+            .map_err(|error| match error {
+                LowerError::NoLayout {
+                    origin,
+                    ty,
+                    why: NoLayout::LengthRuns(length),
+                    ty_text,
+                    why_text,
+                } => LowerError::NoLayout {
+                    origin,
+                    ty,
+                    why: NoLayout::SizeRuns(length),
+                    ty_text,
+                    why_text,
+                },
+                other => other,
+            })?;
+        let origin = self.call.origin;
+        let fail = |error| core_error(origin, error);
+        let Some(id) = self.cx.signature().builtins().global(known) else {
+            return Err(self.internal("the size or the alignment of a type is not declared"));
+        };
+        let head = self.cx.store_mut().add(Term::Global(id), origin);
+        let head = eval(self.cx, &Env::empty(), head).map_err(fail)?;
+        let applied = apply(self.cx, head, Args::from(vec![element])).map_err(fail)?;
+        match force(self.cx, applied).map_err(fail)? {
+            Value::Nat(number) => u64::try_from(&number)
+                .map_err(|_| self.internal("a size or an alignment past 64 bits")),
+            _ => Err(self.internal("the size or the alignment of a closed type does not compute")),
+        }
+    }
+
     /// What a place of `T` holds in memory, or `None` when `T` has no size and
     /// a place of it takes no byte.
     fn element_lay(&mut self) -> Result<Option<Lay>, LowerError> {
@@ -2575,11 +2636,11 @@ impl Ask<'_, '_> {
         Ok(orders)
     }
 
-    /// Whether the key `op` of an update in place names `.Sub`: a
+    /// The operation the key `op` of an update in place names: a
     /// constructor of `Rmw` of `atomic.lus`, closed at every instance
     /// (`lang.md` 2.15 and 4.10), and the one key of the call that is no
     /// order.
-    fn subtracts(&mut self) -> Result<bool, LowerError> {
+    fn rmw_op(&mut self) -> Result<Rmw, LowerError> {
         for arg in self.call.args {
             let (Presence::Erased, Some(value)) = (arg.presence, &arg.value) else {
                 continue;
@@ -2595,15 +2656,16 @@ impl Ask<'_, '_> {
                 .ctor(ctor)
                 .map(|decl| (self.names)(decl.name))
                 .ok_or_else(|| self.internal("a key names a constructor the signature lacks"))?;
-            let sub = match name.as_str() {
-                "Add" => false,
-                "Sub" => true,
-                _ => continue,
+            let Some(op) = Rmw::ALL
+                .into_iter()
+                .find(|op| name.eq_ignore_ascii_case(op.text()))
+            else {
+                continue;
             };
             if !fields.is_empty() {
                 return Err(self.internal("an operation with fields"));
             }
-            return Ok(sub);
+            return Ok(op);
         }
         Err(self.internal("an update in place with no operation"))
     }
@@ -2758,7 +2820,7 @@ impl Ask<'_, '_> {
             held = of;
         }
         Ok(Some(match held {
-            Lay::Leaf(leaf) => CType::Leaf(*leaf),
+            Lay::Leaf(leaf) | Lay::Bounded { of: leaf, .. } => CType::Leaf(*leaf),
             Lay::Struct(id) => CType::Struct(*id),
             Lay::Array { .. } | Lay::Unaligned(_) => {
                 return Err(LowerError::ArrayToC {
@@ -3104,6 +3166,8 @@ enum Kind {
     },
     /// The address given, moved.
     Same,
+    /// A word that is a constant of the instance.
+    Word(u64),
     /// The value given, every leaf of it: the same bits at another type.
     Whole,
     Alloc(Alloc),
@@ -3177,9 +3241,9 @@ enum Kind {
         failure: Order,
         dec: VariantId,
     },
-    /// `rmw`: an add, or a subtract when `sub` says so.
+    /// `rmw`: the update by the operation `op`.
     AtomicArith {
-        sub: bool,
+        op: Rmw,
         order: Order,
     },
     Fence {
@@ -3211,6 +3275,23 @@ enum Kind {
         /// How a held array of the result is copied out of the block.
         copy: Mover,
     },
+}
+
+/// The operation a checked one is where its result fits, with the flag that
+/// says it does not wrap; none for a division or a remainder, whose test is
+/// of the divisor.
+fn exact_of(op: CheckedOp, signed: bool) -> Option<IntOp> {
+    let wrap = if signed {
+        Wrap::NotSigned
+    } else {
+        Wrap::NotUnsigned
+    };
+    match op {
+        CheckedOp::Add => Some(IntOp::Add(wrap)),
+        CheckedOp::Sub => Some(IntOp::Sub(wrap)),
+        CheckedOp::Mul => Some(IntOp::Mul(wrap)),
+        _ => None,
+    }
 }
 
 impl Plan {
@@ -3472,7 +3553,8 @@ impl Plan {
                     b,
                     option: *checked,
                 })?;
-                out.answer_of(at, found, *ty, *answer)?
+                let exact = exact_of(*op, *signed).map(|op| (op, a, b));
+                out.answer_of(at, found, *ty, *answer, exact)?
             }
             Kind::Convert { from, signed, to } => {
                 let [a] = out.ones()?;
@@ -3498,12 +3580,13 @@ impl Plan {
                     a,
                     option: *checked,
                 })?;
-                out.answer_of(at, found, to.0, *answer)?
+                out.answer_of(at, found, to.0, *answer, None)?
             }
             Kind::Same => {
                 let [from] = out.ones()?;
                 value(vec![from])
             }
+            Kind::Word(number) => value(out.op(Op::ConstI64(*number))?),
             Kind::Whole => {
                 let [from] = out.operands()?;
                 value(from.to_vec())
@@ -3737,20 +3820,13 @@ impl Plan {
                     dec: *dec,
                 })?)
             }
-            Kind::AtomicArith { sub, order } => {
+            Kind::AtomicArith { op, order } => {
                 let [cell, by] = out.ones()?;
-                let order = *order;
-                value(out.op(match sub {
-                    true => Op::AtomicSub {
-                        at: cell,
-                        by,
-                        order,
-                    },
-                    false => Op::AtomicAdd {
-                        at: cell,
-                        by,
-                        order,
-                    },
+                value(out.op(Op::AtomicRmw {
+                    op: *op,
+                    at: cell,
+                    by,
+                    order: *order,
                 })?)
             }
             Kind::Fence { order } => {
@@ -4050,7 +4126,7 @@ impl<'a> Emit<'_, 'a> {
         }
         let next = rec.saturating_add(1);
         match lay {
-            Lay::Leaf(ty) => {
+            Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
                 let value = self.value(Op::Load {
                     from,
                     ty: *ty,
@@ -4413,23 +4489,33 @@ impl<'a> Emit<'_, 'a> {
     /// switch on the value `found`, whose first constructor holds one leaf
     /// of the type `held`, that makes the program's `Result` or `Option` of
     /// it, and a block where both meet.
+    ///
+    /// With `exact`, the arm where the result fits computes it again as that
+    /// operation, which says it does not wrap: the test the switch made is
+    /// the proof, and the flag lets the optimizer use it past the arm. The
+    /// value the switch passed is then left unused.
     fn answer_of(
         &mut self,
         at: BlockId,
         found: ValueId,
         held: Ty,
         answer: Answer,
+        exact: Option<(IntOp, ValueId, ValueId)>,
     ) -> Result<Lowered, LowerError> {
-        let sum = found;
+        let ty = held;
         let (fits, held) = self.block(&[held])?;
         let (over, _) = self.block(&[])?;
         let (join, result) = self.block(&[Ty::Variant(answer.variant)])?;
         self.at(at)?;
         self.end(End::Switch {
-            on: sum,
+            on: found,
             arms: vec![(0, fits), (1, over)],
         })?;
         self.at(fits)?;
+        let held = match exact {
+            Some((op, a, b)) => vec![self.value(Op::Int { op, ty, a, b })?],
+            None => held,
+        };
         self.make(answer.variant, answer.held, held, join)?;
         self.at(over)?;
         self.make(answer.variant, answer.empty, Vec::new(), join)?;
@@ -4443,7 +4529,8 @@ impl<'a> Emit<'_, 'a> {
 
     /// The size in bytes of `count` cells of `lay`, checked against
     /// overflow: a switch to `fits`, whose parameter is the product, or to
-    /// `over`. The open block ends.
+    /// `over`. The open block ends. It gives the two factors, which
+    /// [`Self::exact_bytes`] multiplies again in `fits`.
     fn checked_bytes(
         &mut self,
         lay: Option<Lay>,
@@ -4451,7 +4538,7 @@ impl<'a> Emit<'_, 'a> {
         checked: VariantId,
         fits: BlockId,
         over: BlockId,
-    ) -> Result<(), LowerError> {
+    ) -> Result<(ValueId, ValueId), LowerError> {
         let size = match lay {
             Some(lay) => self.value(Op::SizeOf(lay))?,
             None => self.value(Op::ConstI64(0))?,
@@ -4467,6 +4554,20 @@ impl<'a> Emit<'_, 'a> {
         self.end(End::Switch {
             on: product,
             arms: vec![(0, fits), (1, over)],
+        })?;
+        Ok((size, count))
+    }
+
+    /// The product of the two factors [`Self::checked_bytes`] tested, in the
+    /// block where it fits: a `mul` that does not wrap, which the test
+    /// proves, so the optimizer knows the size is the exact product and, for
+    /// cells of one byte or more, zero only where the count is.
+    fn exact_bytes(&mut self, (size, count): (ValueId, ValueId)) -> Result<ValueId, LowerError> {
+        self.value(Op::Int {
+            op: IntOp::Mul(Wrap::NotUnsigned),
+            ty: Ty::I64,
+            a: size,
+            b: count,
         })
     }
 
@@ -4490,10 +4591,11 @@ impl<'a> Emit<'_, 'a> {
         let (call, bytes) = match checked {
             Some(checked) => {
                 let [count] = self.ones()?;
-                let (call, bytes) = self.block_of_one(Ty::I64)?;
+                let (call, _) = self.block_of_one(Ty::I64)?;
                 self.at(at)?;
-                self.checked_bytes(lay, count, checked, call, none)?;
-                (call, bytes)
+                let factors = self.checked_bytes(lay, count, checked, call, none)?;
+                self.at(call)?;
+                (call, self.exact_bytes(factors)?)
             }
             None => {
                 let [] = self.ones()?;
@@ -4553,7 +4655,7 @@ impl<'a> Emit<'_, 'a> {
             answer,
         } = plan.clone();
         let [buf, count] = self.ones()?;
-        let (fits, bytes) = self.block_of_one(Ty::I64)?;
+        let (fits, _) = self.block_of_one(Ty::I64)?;
         let (call, _) = self.block(&[])?;
         let (empty, _) = self.block(&[])?;
         let (freed, _) = self.block(&[])?;
@@ -4561,8 +4663,9 @@ impl<'a> Emit<'_, 'a> {
         let (failed, _) = self.block(&[])?;
         let (join, result) = self.block(&[Ty::Variant(answer.variant)])?;
         self.at(at)?;
-        self.checked_bytes(lay, count, checked, fits, failed)?;
+        let factors = self.checked_bytes(lay, count, checked, fits, failed)?;
         self.at(fits)?;
+        let bytes = self.exact_bytes(factors)?;
         let zero = self.value(Op::ConstI64(0))?;
         let nothing = self.value(Op::IntCompare {
             op: Compare::Equal,
@@ -4645,7 +4748,10 @@ impl<'a> Emit<'_, 'a> {
             return Err(self.internal("a constructor given other leaves than its fields hold"));
         }
         let slot = self.value(Op::Slot(parts.lay.clone()))?;
-        if let Some(variant) = parts.tag {
+        // The niche shape has no tag: its niche is written after the fields.
+        if let Some(variant) = parts.tag
+            && parts.niche.is_none()
+        {
             let tag = self.value(Op::Make {
                 variant,
                 ctor,
@@ -4677,6 +4783,29 @@ impl<'a> Emit<'_, 'a> {
                     })?;
                 }
             }
+        }
+        // A constructor of the niche shape that is not the one held is its
+        // value in the niche (`lang.md` 5).
+        if let Some(niche) = &parts.niche
+            && let Some(bits) = niche.taken(ctor as usize)
+        {
+            let index = self.value(Op::ConstI64(niche.at))?;
+            let at = self.value(Op::ElemAddr {
+                base: slot,
+                of: Lay::Leaf(Ty::Byte),
+                index,
+                in_bounds: true,
+            })?;
+            let value = match niche.ty() {
+                Ty::Ptr => self.value(Op::ConstNull)?,
+                ty => self.value(Op::Const { ty, bits })?,
+            };
+            self.op(Op::Store {
+                to: at,
+                value,
+                volatile: false,
+                unaligned: true,
+            })?;
         }
         self.end(End::Jump {
             to: join,

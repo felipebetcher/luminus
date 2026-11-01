@@ -26,7 +26,7 @@ row_first = function (i: u64, g: const Array(Array(u64, 2), 2), inside: Lt(nat(i
 };
 any = function (i: u64, s: const Array(u64, 4), inside: Lt(nat(i), 4)) -> u64 { s[i] };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     a = at(i = 2, p = table);
     b = rest_at(i = 1, p = pair);
     c = row_first(i = 1, g = grid);

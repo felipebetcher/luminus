@@ -19,7 +19,7 @@
 (Host, puts) = std.effects;
 bytes = std.bytes;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // 0x0102030405060708: each byte holds its own place, from 8 at the low end.
     word: u64 = 72623859790382856;
     raw = bytes.bytes_of(at = word.ref);

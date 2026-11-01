@@ -1,7 +1,7 @@
-error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `tokens.Token`, of class `tracked`: a token is not in the program, and it is used once already
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `Token`, of class `tracked`: a token is not in the program, and it is used once already
  --> main.lus:2:27
   |
 2 | extern held: function (x: 1 Token) -> u64;
   |                           ^^^^^^^
-  = type: tokens.Token
+  = type: Token
   = class: tracked

@@ -1,0 +1,39 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "done"
+string s1 = "turn"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 3
+    v1 = slot [i64; 1]
+    v2 = const 0
+    v3 = elemaddr inbounds v1, i64, v2
+    store v3, v0
+    v4 = const 0
+    v5 = elemaddr inbounds v1, i64, v4
+    v6 = load v5 : i64
+    call main_dtimes(v6)
+    v7 = string s0
+    v8 = callsymbol puts(v7)
+    return
+}
+
+function main_dtimes(v0: i64) -> () total {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v1)
+b1(v2: i64):
+    v3 = compare ult i64 v2, v0 : Dec
+    switch v3 { Yes => b2, No => b3 }
+b2():
+    v4 = string s1
+    v5 = callsymbol puts(v4)
+    v6 = const 1
+    v7 = int addnuw i64 v2, v6
+    jump b1(v7)
+b3():
+    return
+}
+
+main = main_dmain

@@ -6,7 +6,7 @@
 //
 // `held_tagless_to_c.c` defines the functions C runs.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 
 Pick = type (wide: Bool) {
     Wide(low: u64, high: u64): Self(.Yes),
@@ -27,20 +27,20 @@ small_of = function (picked: Pick(.No)) -> u32 {
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-given = function (host: Host, low: u64) -> (host) {
+given = function (done: List(Event), host: Host(done), low: u64) -> (host: Host(append(_, done))) {
     match wide_sum(pick = .Wide(low, high = 2)) == 42 { .Yes { puts(text = "C reads a pick as its bytes"); } .No { puts(text = "the pick C read is wrong"); } };
 };
 
-taken = function (host: Host, small: u32) -> (host) {
+taken = function (done: List(Event), host: Host(done), small: u32) -> (host: Host(append(_, done))) {
     match small_of(picked = narrow_of(small)) == 8 { .Yes { puts(text = "C gives back a pick as its bytes"); } .No { puts(text = "the pick C gave back is wrong"); } };
 };
 
-held = function (host: Host, count: u64) -> (host) {
+held = function (done: List(Event), host: Host(done), count: u64) -> (host: Host(append(_, done))) {
     counted: Counted = (count, pick = .Wide(low = 30, high = 9));
     match counted_sum(counted) == 42 { .Yes { puts(text = "C reads a record that holds a pick"); } .No { puts(text = "the record C read is wrong"); } };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     given(low = 40);
     taken(small = 7);
     held(count = 3);

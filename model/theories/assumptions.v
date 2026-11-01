@@ -3,7 +3,7 @@
     assumed, and no proof is left open; but for the arithmetic of floats,
     which stands on the axioms of the real numbers of Rocq's library. *)
 
-From luminus Require Import instructions heap frozen builtin adequacy example.
+From luminus Require Import instructions heap frozen builtin variant_cells adequacy example.
 
 (** The reads and the writes. *)
 Print Assumptions read.
@@ -81,12 +81,26 @@ Print Assumptions record_cut_mend.
 Print Assumptions record_uninit_cut_mend.
 Print Assumptions record_mend_whole.
 Print Assumptions record_uninit_mend_whole.
+Print Assumptions variant_cut_mend.
+Print Assumptions variant_mend_whole.
+Print Assumptions variant_uninit_mend_whole.
+Print Assumptions variant_shell_tag.
+Print Assumptions shell_reads_tag.
+Print Assumptions untagged_cut_mend.
+Print Assumptions untagged_mend_whole.
+Print Assumptions untagged_uninit_mend_whole.
+Print Assumptions niche_cut_mend.
+Print Assumptions niche_mend_whole.
+Print Assumptions niche_uninit_mend_whole.
 Print Assumptions shell_split.
 Print Assumptions shell_agree.
 Print Assumptions token_out.
 Print Assumptions access_token_out.
 Print Assumptions alloc_token_out.
 Print Assumptions whole_token_out.
+Print Assumptions token_one_value.
+Print Assumptions whole_token_one_value.
+Print Assumptions shell_named_erased.
 Print Assumptions whole_token_not_below.
 Print Assumptions accesses_token.
 Print Assumptions accesses_whole_token.
@@ -400,15 +414,28 @@ Print Assumptions widths.pattern_from_numbers.
 Print Assumptions widths.integer_bytes_num_bytes.
 Print Assumptions widths.from_numbers_decode.
 
-(** The types of several constructors, with a tag, with none and in one
-    word, the layout of a type with a tag as the checker computes it, and
-    their codes in the content of an invariant. *)
+(** The types of several constructors, of the tag shape, with no tag and
+    of the niche shape, the layout of a type with a tag as the checker
+    computes it, the numbers a tag, an address, an integer under a proof
+    and a record leave out, and their codes in the content of an
+    invariant. *)
 From luminus Require variants.
 Print Assumptions variants.tagged.
 Print Assumptions variants.untagged.
 Print Assumptions variants.tagged_records_layout.
-Print Assumptions variants.one_word.
+Print Assumptions variants.niche.
+Print Assumptions variants.tagged_leaves_out.
+Print Assumptions variants.ref_leaves_out.
+Print Assumptions variants.digits_inj.
+Print Assumptions variants.digits_avoid.
+Print Assumptions variants.taken_outside.
+Print Assumptions variants.integer_leaves_out.
+Print Assumptions variants.integer_leaves_out_taken.
+Print Assumptions variants.integer_leaves_out_zero.
+Print Assumptions variants.record_leaves_out.
+Print Assumptions variants.record_ref_leaves_out.
+Print Assumptions variants.niche_free_leaves_out.
 From luminus.invariants Require tokens.
 Print Assumptions tokens.tinterp_tagged.
 Print Assumptions tokens.tinterp_untagged.
-Print Assumptions tokens.tinterp_one_word.
+Print Assumptions tokens.tinterp_niche.

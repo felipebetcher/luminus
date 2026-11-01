@@ -1,0 +1,10 @@
+error[LUS3001]: an arithmetic hole fails: the field `ok` of `at.value.ref` does not hold where the record is asked whole: this hole has to prove `Le(18446744073709551616, 10)`, and these numbers break it
+  --> compiler/tests/check/fail/a_field_written_with_a_value_its_proof_rules_out/main.lus:15:15
+   |
+15 |         .Some {   //~ ERROR LUS3001
+   |               ^^^^^^^^^^^^^^^^^^^^^
+   = goal: Le(18446744073709551616, 10)
+   = hypotheses: the `ok` that `mut at.value.n = 18446744073709551615;` leaves out at line 16
+   = counterexample: nat(old.value.n) = 0
+   = field: ok
+1 error

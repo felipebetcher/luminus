@@ -3,8 +3,10 @@
 //! seen.
 //!
 //! The judgment looks at the type, by the walk of [`crate::formation`].
-//! What its rules do not decide is objective when a fact in scope says so
-//! of that very type. What a lambda captures is read held at `0` (2.5).
+//! A part of it is objective when a fact in scope says so of that very
+//! part, the whole type included, before the rules look at it (`lang.md`
+//! 3). What a lambda captures is read held at `0` (2.5),
+//! where a fact `Capturable` says it as well as one `Objective`.
 
 use lus_core::library::Known;
 use lus_core::store::Terms;
@@ -16,6 +18,19 @@ use crate::value::{Elim, Value, ValueKind};
 use crate::{Kernel, Refusal};
 
 /// `P` when `fact` is `Objective(P)`.
+///
+/// # Cost
+///
+/// One [`crate::eval::whnf`] of `fact`.
+///
+/// # Mirrors
+///
+/// [`lus_core::objective::objective_of`], reading the objective fact of
+/// `lang.md` 3.8.
+///
+/// # Called by
+///
+/// `crate::formation::Walk::open`, `crate::arith::prove_goal`.
 pub(crate) fn objective_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     fact: &Value,
@@ -36,9 +51,54 @@ pub(crate) fn objective_of<S: Terms>(
     })
 }
 
+/// `P` when `fact` is `Capturable(P)` or `Objective(P)`: what a fact says
+/// of a type held at `0`.
+///
+/// # Cost
+///
+/// At most two [`crate::eval::whnf`] of `fact`.
+///
+/// # Mirrors
+///
+/// [`lus_core::objective::capturable_of`], reading the facts a capture at
+/// 0 reads (`lang.md` 2.5, 3.8).
+///
+/// # Called by
+///
+/// `crate::formation::Walk::open`, `crate::arith::prove_goal`.
+pub(crate) fn captured_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    fact: &Value,
+) -> Result<Option<Value>, Refusal> {
+    if let Some(capturable) = kernel.signature.builtins().global(Known::PreludeCapturable) {
+        let normal = whnf(kernel, fact)?;
+        if let ValueKind::Global(id, spine) = normal.kind()
+            && *id == capturable
+            && let [Elim::App(args)] = spine.as_slice()
+            && let [of] = args.as_slice()
+        {
+            return Ok(Some(of.clone()));
+        }
+    }
+    objective_of(kernel, fact)
+}
+
 /// The answer of `Objective` for a declared type of the library that the
 /// list of `lang.md` 3.8 names, and `None` for one it leaves to its class.
 /// The kernel reads the list here, apart from the elaborator's table.
+///
+/// # Cost
+///
+/// Constant time: one match on the name.
+///
+/// # Mirrors
+///
+/// [`lus_core::library::Known::objective`], the list of declared types of
+/// `lang.md` 3.8 that the objective judgment answers by name.
+///
+/// # Called by
+///
+/// `crate::formation::Walk::declared`.
 pub(crate) fn by_name(known: Known) -> Option<bool> {
     match known {
         // An `At(Q, v)` is objective whatever `Q` is. A `Prophecy` and a
@@ -52,6 +112,7 @@ pub(crate) fn by_name(known: Known) -> Option<bool> {
         | Known::MemoryAlloc
         | Known::AtomicCell
         | Known::AtomicSeqCell
+        | Known::AtomicRiseCell
         | Known::AtomicWrote
         | Known::ProphecyProphecy
         | Known::ThreadsThread => Some(true),
@@ -72,6 +133,21 @@ pub(crate) fn by_name(known: Known) -> Option<bool> {
 /// True when the type `ty`, under the locals of `cx`, is objective by the
 /// judgment of `lang.md` 3.8. `known` are the facts the hole reads, each the
 /// type of one: an `Objective(X)` among them says it of `X`.
+///
+/// # Cost
+///
+/// One [`Walk::read`] of `ty` with the facts in `known` in scope. Each part
+/// asks each fact in turn, and a fact may be a function type
+/// that is opened and matched against the part, so that part costs one
+/// [`crate::conv::conv`] for each fact that fits.
+///
+/// # Mirrors
+///
+/// [`lus_core::objective::objective`], the judgment of `lang.md` 3.8.
+///
+/// # Called by
+///
+/// `crate::arith::prove_goal`.
 pub fn objective<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -86,6 +162,19 @@ pub fn objective<S: Terms>(
 /// a part whose type is a declared type of class `tracked` counts as
 /// objective. A type of fields is still read through them, and a type
 /// variable still needs its fact in `known`.
+///
+/// # Cost
+///
+/// As [`objective`]: one [`Walk::read`] of `ty`, with the value held at `0`.
+///
+/// # Mirrors
+///
+/// [`lus_core::objective::objective_captured`], what a lambda captures in
+/// `lang.md` 2.5.
+///
+/// # Called by
+///
+/// `crate::typing::objective_captures`.
 pub fn captured<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

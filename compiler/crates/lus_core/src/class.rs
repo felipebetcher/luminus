@@ -55,6 +55,13 @@
 //! the signature knowing, an unknown of the elaborator, a global waiting
 //! for its body or a name the checker knows that is not set yet, is not
 //! kept.
+//!
+//! A field whose type is a parameter applied, projected or taken apart, as
+//! `D.Running(at)` is, waits on the parameter itself and not on its class:
+//! it is a type only once the parameter is given. The class of an applied
+//! type is computed after substitution (rule 2 of `lang.md` 1.3), so such a
+//! field is kept in the formula as [`ClassFormula::Field`] and read at each
+//! instance, with the arguments in place of the parameters.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,6 +96,15 @@ pub enum Class4 {
 impl Class4 {
     /// The class a count is made at: an unknown class counts as `1`, since
     /// what is not known is treated as owned.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one match.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::class::Class4::counted` checks this again: the class a use
+    /// is counted at when the class is not known (`lang.md` 1.3).
     pub fn counts_as(self) -> Class {
         match self {
             Class4::Zero => Class::Zero,
@@ -102,6 +118,15 @@ impl Class4 {
     /// every class. A token beside bytes, or beside a part of unknown class,
     /// which counts as `1`, is `1`. An unknown class, which may be `1`, is
     /// above `*`, and `0` adds nothing.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one match on the two classes.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::class::Class4::join` checks this again: the class of a
+    /// whole made of two parts (`lang.md` 2.4).
     pub fn join(self, other: Class4) -> Class4 {
         match (self, other) {
             (Class4::One, _) | (_, Class4::One) => Class4::One,
@@ -151,6 +176,16 @@ pub enum ClassFormula {
     /// `0`, and the class of the inner formula otherwise: the class of `[T; n]`
     /// (`lang.md` 2.10), which holds nothing when `n` is `0`.
     NonEmpty(u32, Box<ClassFormula>),
+    /// The class of the field at `place`, from zero, of the constructor
+    /// `ctor`, read at the arguments: its type waits on a parameter itself,
+    /// as `D.Running(at)` does, and is a type only once the parameter is
+    /// given (rule 2 of `lang.md` 1.3).
+    Field {
+        /// The constructor.
+        ctor: CtorId,
+        /// The place of the field among its fields.
+        place: u32,
+    },
 }
 
 /// Whether a type of class `class` is a member of a sort of class `sort`
@@ -159,6 +194,15 @@ pub enum ClassFormula {
 /// `tracked Type` those of class `tracked` or `0`, the types that are not,
 /// and `* Type` those of class `*`. An unknown class is taken as `1`: it is
 /// what a type variable of bare `Type` is.
+///
+/// # Cost
+///
+/// Constant: one match.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::fits` checks this again: a type belongs to a sort of a
+/// given class (`lang.md` 1.3).
 pub fn fits(class: Class4, sort: SortClass) -> bool {
     match sort {
         SortClass::Any => true,
@@ -182,6 +226,10 @@ impl Locals<'_> {
     /// No variable: the type is closed, and its binders are opened from the
     /// first level. It is for a reader that runs with no definition of a
     /// branch in force; any other takes [`Locals::closed_in`].
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn closed() -> Locals<'static> {
         Locals::Types(&[])
     }
@@ -190,11 +238,20 @@ impl Locals<'_> {
     /// the type are opened past every local a branch defined. A closed type
     /// is read inside a branch too, and a binder opened at the level of a
     /// local the branch defined would be read as that local (`lang.md` 2.6).
+    ///
+    /// # Cost
+    ///
+    /// Constant: reads the depth the checker is past the local definitions of a
+    /// branch.
     pub fn closed_in(cx: &Cx) -> Locals<'static> {
         Locals::Lookup(cx.past_defs(), &no_local)
     }
 
     /// How many variables there are.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub(crate) fn depth(&self) -> u32 {
         match self {
             Locals::Types(types) => count(types.len()),
@@ -203,6 +260,11 @@ impl Locals<'_> {
     }
 
     /// The type of the variable at this level.
+    ///
+    /// # Cost
+    ///
+    /// Constant for [`Locals::Types`]: one clone of the type, which shares it. For
+    /// [`Locals::Lookup`] it is one call of the caller's lookup.
     pub(crate) fn type_of(&self, level: Lvl) -> Option<Value> {
         match self {
             Locals::Types(types) => types.get(level.0 as usize).cloned(),
@@ -219,6 +281,36 @@ fn no_local(_: Lvl) -> Option<Value> {
 /// The class of a type that stands under `locals`. The type is forced
 /// first, so a definition that returns a type has the class of what it
 /// returns.
+///
+/// # Cost
+///
+/// One [`Walk::class`] of the type, which forces it and reads its head. A
+/// function type opens its binders and reads the result once, and each
+/// binder's type once when the result does not settle the class. A tuple type
+/// reads each field once. A type former reads its [`ClassFormula`], kept in
+/// the signature, and applies it to the arguments it names, one class per
+/// argument used, and one [`Walk::field_at`] per field whose type waits on a
+/// parameter itself, which evaluates the types of the fields before it
+/// again. When the former is not yet in the signature its formula is
+/// computed once with [`structural`] and kept, which can be a fixed point over
+/// every former it reaches. A former of more than one constructor that is not
+/// in the program yet is also asked [`needs_tag`], which unifies the result
+/// indices of every pair of its constructors. A stuck `match` reads the class
+/// of each branch body, with [`branch_bodies`] evaluating each one. A variable
+/// or a declared global evaluates the type it stands at and walks the `Pi`s
+/// of its spine. The type is cloned once. Asked of every binder by each count,
+/// so a function of `n` binders costs `n` of these walks.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::class_of` checks this again: the class of a type
+/// (`lang.md` 1.3).
+///
+/// # Called by
+///
+/// `crate::valid::Walk::class`, `crate::layout::Walk::class`,
+/// `crate::filled::Types::class`, `crate::walk::Walk::class`,
+/// [`known_class_of`].
 pub fn class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     let found = walk.class(ty.clone(), 0)?;
@@ -229,6 +321,24 @@ pub fn class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreE
 /// Whether the former `id` at the arguments `args`, under `locals`, needs a
 /// tag (`lang.md` 3.3): it has more than one constructor whose result types
 /// may unify.
+///
+/// # Cost
+///
+/// One [`Walk::needs_tag`]: for each constructor it evaluates the result indices
+/// under the arguments, then unifies them with those of each constructor before
+/// it, so a former of `c` constructors costs `c * (c - 1) / 2` unifications of
+/// the index lists, each stopping at the first equation that no rule fits.
+/// Nothing is kept: [`class_of`] asks it once for each application of such a
+/// former that is not already in the program.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::untagged` checks this again: a type of several
+/// constructors needs a tag when two result types may unify (`lang.md` 3.3).
+///
+/// # Called by
+///
+/// `crate::layout::Walk::former`, `crate::check::usage::Walk::no_tag`.
 pub fn needs_tag(
     cx: &Cx,
     locals: Locals<'_>,
@@ -236,6 +346,117 @@ pub fn needs_tag(
     args: &[Value],
 ) -> Result<bool, CoreError> {
     Walk::new(cx, locals, None).needs_tag(id, args, 0)
+}
+
+/// What the unification of the result indices of two constructors comes
+/// to, with the fields of both as the only unknowns (`lang.md` 2.10).
+#[derive(Clone, Debug)]
+pub(crate) enum Unified {
+    /// Two different constructors or numbers meet, or a field is set against
+    /// a term that holds it under a constructor: the two never unify.
+    Clash,
+    /// Every equation was solved or dropped, with none left open.
+    Done,
+    /// The first equation no rule decides, its two sides, and the fields
+    /// solved before it, each by its level.
+    Stopped(Value, Value, BTreeMap<Lvl, Value>),
+}
+
+/// The unification of two lists of result indices by the rules of `lang.md`
+/// 2.6, left to right, where only a variable at `fields` or above is solved:
+/// those are the fields of the two constructors. A variable below `fields`
+/// is one the parameters name, and stands as it is (`lang.md` 2.10). The
+/// unification stops at the first equation no rule decides, as
+/// `Walk::may_unify` does.
+///
+/// # Cost
+///
+/// One pass over the equations, each split at a constructor into one
+/// equation per field. Each step puts the definitions made so far into both
+/// sides, and an occurs check reads the side a field is set against once.
+/// The steps are bounded by `MAX_DEPTH`.
+///
+/// # Invariants
+///
+/// Every level in the map of [`Unified::Stopped`] is at `fields` or above,
+/// and no definition in it names its own level.
+///
+/// # Called by
+///
+/// [`crate::layout::decided`], whose mirror in the kernel checks this
+/// again.
+pub(crate) fn unify_fields(
+    cx: &Cx,
+    left: &[Value],
+    right: &[Value],
+    fields: Lvl,
+    depth: Lvl,
+) -> Result<Unified, CoreError> {
+    let walk = Walk::new(cx, Locals::closed(), None);
+    let mut made: BTreeMap<Lvl, Value> = BTreeMap::new();
+    let mut queue: std::collections::VecDeque<(Value, Value)> =
+        left.iter().cloned().zip(right.iter().cloned()).collect();
+    let solvable = |value: &Value| variable(value).filter(|level| level.0 >= fields.0);
+    let mut steps = 0u32;
+    while let Some((one, other)) = queue.pop_front() {
+        if steps >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        steps = steps.saturating_add(1);
+        let one = walk.put_in(&one, &made, steps)?;
+        let other = walk.put_in(&other, &made, steps)?;
+        if walk.equal(&one, &other, steps)? {
+            continue;
+        }
+        let (level, against) = match (solvable(&one), solvable(&other)) {
+            // Two fields: the one bound later takes the definition.
+            (Some(level), Some(theirs)) => {
+                match level.0 >= theirs.0 {
+                    true => made.insert(level, other),
+                    false => made.insert(theirs, one),
+                };
+                continue;
+            }
+            (Some(level), None) => (level, other),
+            (None, Some(level)) => (level, one),
+            (None, None) => {
+                // A variable of the parameters against anything but itself
+                // is decided by no rule.
+                if variable(&one).is_some() || variable(&other).is_some() {
+                    return Ok(Unified::Stopped(one, other, made));
+                }
+                if let (Value::Nat(_), Value::Nat(_)) = (&one, &other) {
+                    return Ok(Unified::Clash);
+                }
+                let (Some(first), Some(second)) = (
+                    crate::index_unify::as_constructor(cx, &one),
+                    crate::index_unify::as_constructor(cx, &other),
+                ) else {
+                    return Ok(Unified::Stopped(one, other, made));
+                };
+                if first.ctor != second.ctor {
+                    return Ok(Unified::Clash);
+                }
+                if first.fields.len() != second.fields.len() {
+                    return Ok(Unified::Stopped(one, other, made));
+                }
+                for pair in first.fields.into_iter().zip(second.fields).rev() {
+                    queue.push_front(pair);
+                }
+                continue;
+            }
+        };
+        match crate::index_unify::occurs(cx, level, depth, &against, true, steps)? {
+            crate::index_unify::Occurs::Absent => {
+                made.insert(level, against);
+            }
+            crate::index_unify::Occurs::UnderCtor => return Ok(Unified::Clash),
+            crate::index_unify::Occurs::Elsewhere => {
+                return Ok(Unified::Stopped(Value::var(level), against, made));
+            }
+        }
+    }
+    Ok(Unified::Done)
 }
 
 /// A type that a sort does not hold, where a type of that sort is expected.
@@ -259,6 +480,16 @@ pub struct Misfit {
 /// `match` that does not reduce belongs to the sort when each of its
 /// branches does (`lang.md` 1.4): it is checked branch by branch, and the
 /// branch the sort does not hold is what is given.
+///
+/// # Cost
+///
+/// One [`Walk::misfit`] of the type: one [`class_of`] of it, and for a `match`
+/// that does not reduce one [`class_of`] of each branch body, with
+/// [`branch_bodies`] evaluating each. The type is cloned once.
+///
+/// # Called by
+///
+/// `lus_elab::top::check_classes`.
 pub fn misfit(
     cx: &Cx,
     locals: Locals<'_>,
@@ -275,6 +506,21 @@ pub fn misfit(
 /// so `Thread(R)`, `Heap` and a `type` with such a field are known to be
 /// used once, and a bare `T` is not. It is what "declared of class `1` or
 /// `tracked`" reads (`lang.md` 1.2).
+///
+/// # Cost
+///
+/// The same walk as [`class_of`], with the flag that skips what is not known:
+/// a variable or a call that does not reduce is not looked up, so it is cheaper
+/// than [`class_of`] on a type that holds one.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::Class4::known_once` checks this again: a type is known
+/// to be used once whatever its type variables stand for (`lang.md` 1.2).
+///
+/// # Called by
+///
+/// `crate::check::erased::used_once_under`, `lus_elab::roles::known_once`.
 pub fn known_class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     walk.known = true;
@@ -287,6 +533,21 @@ pub fn known_class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class, 
 /// written; a field is no such binder there, so the type has the class its
 /// own fields give, at every depth: the tail of a `List(Entry)` held
 /// `tracked` holds its tokens as the head does.
+///
+/// # Cost
+///
+/// The same walk as [`class_of`], reading each `0 type` by its fields: the
+/// structural formula of a former is kept in a table of its own, so a former
+/// is read once and its formula applied to the arguments afterwards.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::class_held` checks this again: the class of a type as a
+/// value held tracked reads it (`lang.md` 2.4).
+///
+/// # Called by
+///
+/// [`crate::check::typing::class_above`], [`crate::check::typing::held_at`].
 pub fn class_held_tracked(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     walk.held = true;
@@ -299,15 +560,62 @@ pub fn class_held_tracked(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Cla
 /// field in the program that may hold one (`lang.md` 2.5). A type variable
 /// and a declared type hold none that is known. It is what rule 6 of
 /// `lang.md` 1.3 reads to know which arguments of a call have to be closed.
+///
+/// # Cost
+///
+/// One [`Walk::holds_code`] of the type: forces it and, for a tuple type, a
+/// `type` or an array, reads each field once. A type seen again on the walk
+/// is read once, by the list of formers the walk stands inside. Each field is
+/// evaluated and classified with [`class_of`] where it is not written `0`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::holds_code` checks this again: a value of a type may
+/// hold a code address (`lang.md` 2.5).
+///
+/// # Called by
+///
+/// `crate::eval::code_binders`.
 pub fn holds_code_address(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<bool, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     let mut seen = Vec::new();
     walk.holds_code(ty.clone(), &mut seen, 0)
 }
 
+/// The class of the field at `place` of the constructor `ctor`, with the
+/// parameters of its former given by `args`, which stand under `locals`:
+/// what a [`ClassFormula::Field`] gives at those arguments (rule 2 of
+/// `lang.md` 1.3).
+///
+/// # Cost
+///
+/// One evaluation of the type of each field up to `place`, and one
+/// [`class_of`] walk of the last.
+///
+/// # Called by
+///
+/// `lus_elab::roles::structural_class`.
+pub fn field_class(
+    cx: &Cx,
+    locals: Locals<'_>,
+    ctor: CtorId,
+    place: u32,
+    args: &[Value],
+) -> Result<Class4, CoreError> {
+    let mut walk = Walk::new(cx, locals, None);
+    Ok(walk.field_at(ctor, place, args, 0)?.base)
+}
+
 /// The class formula of a type former: its declared class, or the
 /// structural one. It is computed once and kept in the signature until a
 /// former changes.
+///
+/// # Cost
+///
+/// A lookup when the former declares a class or its formula is kept in the
+/// signature. Otherwise one [`structural`], which is a fixed point over the
+/// former and every former its fields reach, and is kept afterwards unless it
+/// read something that may still change.
 pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     if let Some(class) = decl.class {
@@ -328,15 +636,35 @@ pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
 /// former is applied, since whether two constructors unify is read at the
 /// arguments. It is the fixed point over every former whose class is not
 /// known yet, and each of those is kept in the signature.
+///
+/// # Cost
+///
+/// A fixed point: rounds until no guess rises, at most `MAX_DEPTH` of them, each
+/// reading every field of every constructor of every former in the guess,
+/// with one `Walk` per former. A former that mentions itself or another is
+/// added to the guesses once. Each round evaluates the type of each field again.
+/// The formulas it computed are kept in the signature unless one read an
+/// unknown of the elaborator, a global with no body yet or a name not set.
+///
+/// # Called by
+///
+/// [`formula`], `lus_elab::roles::structural_class`.
 pub fn structural(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
-    structural_as(cx, id, false)
+    structural_as(cx, id, false, false)
 }
 
 /// [`structural`], read as a value in the program reads the fields, or as
-/// one held `tracked` does.
-fn structural_as(cx: &Cx, id: TypeConId, held: bool) -> Result<ClassFormula, CoreError> {
+/// one held `tracked` does, and with every class counted or only what is
+/// known.
+fn structural_as(
+    cx: &Cx,
+    id: TypeConId,
+    held: bool,
+    known: bool,
+) -> Result<ClassFormula, CoreError> {
     let mut fixpoint = Fixpoint {
         held,
+        known,
         ..Fixpoint::default()
     };
     fixpoint.guesses.insert(id, Sym::zero());
@@ -371,9 +699,10 @@ fn structural_as(cx: &Cx, id: TypeConId, held: bool) -> Result<ClassFormula, Cor
     if !fixpoint.tainted {
         for (former, guess) in &fixpoint.guesses {
             let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
-            match (held, declared) {
-                (false, None) => cx.signature().keep_class_formula(*former, guess.formula()),
-                (true, None | Some(Class::Zero)) => {
+            match (held, known, declared) {
+                (false, false, None) => cx.signature().keep_class_formula(*former, guess.formula()),
+                (false, true, None) => cx.signature().keep_known_formula(*former, guess.formula()),
+                (true, false, None | Some(Class::Zero)) => {
                     cx.signature().keep_held_formula(*former, guess.formula());
                 }
                 _ => {}
@@ -397,10 +726,14 @@ struct Fixpoint {
     tainted: bool,
     /// Whether the fields are read as a value held `tracked` reads them.
     held: bool,
+    /// Whether only what is known is counted.
+    known: bool,
 }
 
 /// The class of the fields of every constructor of a former, over fresh
-/// variables for its parameters, which stand for themselves.
+/// variables for its parameters, which stand for themselves. A field whose
+/// class waits on a parameter itself is the part that reads it at the
+/// instance (rule 2 of `lang.md` 1.3).
 fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let params = cx
@@ -409,9 +742,10 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
         .ok_or(CoreError::BadId)?
         .to_vec();
     let ctors = decl.ctors.clone();
-    let held = fixpoint.held;
+    let (held, known) = (fixpoint.held, fixpoint.known);
     let mut walk = Walk::new(cx, Locals::closed_in(cx), Some(fixpoint));
     walk.held = held;
+    walk.known = known;
     walk.own = Some(id);
     walk.params = count(params.len());
     let mut env = Env::empty();
@@ -429,7 +763,7 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
             .ok_or(CoreError::BadId)?
             .to_vec();
         let mut pushed = 0;
-        let class = walk.fields(&fields, env.clone(), &mut pushed, 0);
+        let class = walk.ctor_fields(ctor, &fields, env.clone(), &mut pushed);
         walk.close(pushed);
         found = found.join(class?);
     }
@@ -439,8 +773,9 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
 /// A class that may still wait on the arguments of the former being
 /// computed: the join of `base`, of the classes of the arguments at
 /// `params`, of `Tag` of those at `tagged`, of `Runs` of those at `runs`, of
-/// `Takes` of those at `takes`, and of `NonEmpty` of the class in `arrays` at
-/// each length. It is kept in a normal
+/// `Takes` of those at `takes`, of `NonEmpty` of the class in `arrays` at
+/// each length, and of the fields at `fields` read at the instance. It is
+/// kept in a normal
 /// form, so that two equal classes compare equal and the fixed point sees
 /// when nothing moves.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -453,6 +788,14 @@ struct Sym {
     /// The class of the elements of an array whose length is the parameter at
     /// the key: `*` when that length is `0`, this class otherwise.
     arrays: BTreeMap<u32, Sym>,
+    /// The fields, by constructor and place, whose class is read at the
+    /// instance ([`ClassFormula::Field`]).
+    fields: BTreeSet<(CtorId, u32)>,
+    /// Whether the class waits on a parameter itself, and not only on its
+    /// class: what is read is a parameter applied, projected or taken apart.
+    /// The rest of the class is then what it counts as with the parameter
+    /// not given, and the field that holds it is read at the instance.
+    open: bool,
 }
 
 impl Sym {
@@ -468,6 +811,8 @@ impl Sym {
             runs: BTreeSet::new(),
             takes: BTreeSet::new(),
             arrays: BTreeMap::new(),
+            fields: BTreeSet::new(),
+            open: false,
         }
     }
 
@@ -475,6 +820,7 @@ impl Sym {
     /// is the class of `T`.
     fn array(length: u32, elem: Sym) -> Sym {
         let mut sym = Sym::zero();
+        sym.open = elem.open;
         sym.arrays.insert(length, elem);
         sym
     }
@@ -485,12 +831,27 @@ impl Sym {
         sym
     }
 
+    /// The field at `place` of `ctor`, read at the instance.
+    fn field(ctor: CtorId, place: u32) -> Sym {
+        let mut sym = Sym::zero();
+        sym.fields.insert((ctor, place));
+        sym
+    }
+
+    /// This class, marked as waiting on a parameter itself when `open` is.
+    fn opened(mut self, open: bool) -> Sym {
+        self.open |= open;
+        self
+    }
+
     fn join(mut self, other: Sym) -> Sym {
         self.base = self.base.join(other.base);
         self.params.extend(other.params);
         self.tagged.extend(other.tagged);
         self.runs.extend(other.runs);
         self.takes.extend(other.takes);
+        self.fields.extend(other.fields);
+        self.open |= other.open;
         // Two arrays of one length are `*` at zero and the join of their
         // classes elsewhere.
         for (length, elem) in other.arrays {
@@ -511,9 +872,10 @@ impl Sym {
         if self == Sym::zero() {
             return self;
         }
+        let open = self.open;
         if self.base != Class4::Zero || !self.arrays.is_empty() {
             // An array is `*` at length `0`.
-            return Sym::constant(Class4::Many);
+            return Sym::constant(Class4::Many).opened(open);
         }
         let mut runs = self.runs;
         runs.extend(self.params);
@@ -521,6 +883,7 @@ impl Sym {
         Sym {
             runs,
             takes: self.takes,
+            open,
             ..Sym::zero()
         }
     }
@@ -532,7 +895,7 @@ impl Sym {
     /// its elements are.
     fn tag(mut self) -> Sym {
         if self.base == Class4::Tracked {
-            return Sym::constant(Class4::One);
+            return Sym::constant(Class4::One).opened(self.open);
         }
         let params = std::mem::take(&mut self.params);
         self.tagged.extend(params);
@@ -555,9 +918,9 @@ impl Sym {
             Class4::Zero | Class4::Many | Class4::Unknown => false,
         };
         if once {
-            return Sym::constant(Class4::Many);
+            return Sym::constant(Class4::Many).opened(self.open);
         }
-        let mut found = Sym::zero();
+        let mut found = Sym::zero().opened(self.open);
         found.takes = self.params;
         found.takes.extend(self.tagged);
         // An array of no element is `*`, which takes nothing; at any other
@@ -574,10 +937,12 @@ impl Sym {
     /// class, both at least `*`; the tag of a parameter there too, since
     /// what is in the program needs none; the own class of a parameter whose
     /// tag is there; and a `Runs` of such a parameter, which is `*` only
-    /// where the tag is in the program.
+    /// where the tag is in the program. A class that waits on a parameter
+    /// itself stays marked so under `1`: the `1` may be what that part only
+    /// counts as.
     fn normal(mut self) -> Sym {
         if self.base == Class4::One {
-            return Sym::constant(Class4::One);
+            return Sym::constant(Class4::One).opened(self.open);
         }
         if matches!(self.base, Class4::Many | Class4::Unknown) {
             self.runs.clear();
@@ -623,6 +988,11 @@ impl Sym {
                 .iter()
                 .map(|(&length, elem)| ClassFormula::NonEmpty(length, Box::new(elem.formula()))),
         );
+        parts.extend(
+            self.fields
+                .iter()
+                .map(|&(ctor, place)| ClassFormula::Field { ctor, place }),
+        );
         if parts.len() > 1 {
             return ClassFormula::Max(parts);
         }
@@ -655,6 +1025,11 @@ struct Walk<'a, 'f> {
     /// first: a branch that is one of them again adds nothing to what the
     /// other branches share.
     matches: Vec<MatchId>,
+    /// The fields the walk is reading at an instance, by constructor and
+    /// place, the outermost first: a field met again inside its own type
+    /// adds nothing to it, as a former met again inside its own fixed point
+    /// starts at `0`.
+    reading: Vec<(CtorId, u32)>,
 }
 
 impl<'a, 'f> Walk<'a, 'f> {
@@ -669,6 +1044,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             own: None,
             known: false,
             matches: Vec::new(),
+            reading: Vec::new(),
         }
     }
 
@@ -975,13 +1351,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         let mut found = Sym::zero();
         for binder in binders {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
-            let class = match binder.written {
-                Written::Ghost => Sym::zero(),
-                Written::Once => Sym::constant(Class4::One),
-                Written::Tracked => self.marked_tracked(ty.clone(), rec)?,
-                Written::None => self.class(ty.clone(), rec)?,
-            };
-            found = found.join(class);
+            found = found.join(self.field_class(binder.written, ty.clone(), rec)?);
             env = env.push(Value::var(self.level()));
             self.inner.push(Some(ty));
             *pushed = pushed.saturating_add(1);
@@ -989,20 +1359,134 @@ impl<'a, 'f> Walk<'a, 'f> {
         Ok(found)
     }
 
+    /// The class one field adds under the mark written on it: a field
+    /// written `0` adds nothing, one written `1` adds `1`, and one written
+    /// `tracked` adds what [`Walk::marked_tracked`] says.
+    fn field_class(&mut self, written: Written, ty: Value, rec: u32) -> Result<Sym, CoreError> {
+        match written {
+            Written::Ghost => Ok(Sym::zero()),
+            Written::Once => Ok(Sym::constant(Class4::One)),
+            Written::Tracked => self.marked_tracked(ty, rec),
+            Written::None => self.class(ty, rec),
+        }
+    }
+
+    /// The class the fields of the constructor `ctor` give, during the
+    /// structural computation of its former: as [`Walk::fields`] gives it,
+    /// but a field whose class waits on a parameter itself adds the part
+    /// that reads it at the instance (rule 2 of `lang.md` 1.3).
+    fn ctor_fields(
+        &mut self,
+        ctor: CtorId,
+        binders: &[Binder],
+        mut env: Env,
+        pushed: &mut usize,
+    ) -> Result<Sym, CoreError> {
+        let mut found = Sym::zero();
+        for (place, binder) in binders.iter().enumerate() {
+            let ty = eval_at(self.cx, &env, binder.ty, 0)?;
+            let class = self.field_class(binder.written, ty.clone(), 0)?;
+            found = found.join(match class.open {
+                true => Sym::field(ctor, count(place)),
+                false => class,
+            });
+            env = env.push(Value::var(self.level()));
+            self.inner.push(Some(ty));
+            *pushed = pushed.saturating_add(1);
+        }
+        Ok(found)
+    }
+
+    /// The class of the field at `place` of the constructor `ctor`, with its
+    /// parameters given by `args` and each field before it a fresh variable
+    /// of its type there (rule 2 of `lang.md` 1.3). A field met again while
+    /// it is read adds nothing.
+    ///
+    /// # Cost
+    ///
+    /// One evaluation of the type of each field up to `place`, and one walk
+    /// of the class of the last. It is paid at every class asked of an
+    /// instance of a former whose formula holds the field, which only a
+    /// field whose type waits on a parameter itself gives.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::class::Walk::field_at` checks this again: the class of a
+    /// field read at the instance (`lang.md` 1.3).
+    fn field_at(
+        &mut self,
+        ctor: CtorId,
+        place: u32,
+        args: &[Value],
+        rec: u32,
+    ) -> Result<Sym, CoreError> {
+        if self.reading.contains(&(ctor, place)) {
+            return Ok(Sym::zero());
+        }
+        let decl = *self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+        let former = self
+            .cx
+            .signature()
+            .type_con(decl.type_con)
+            .ok_or(CoreError::BadId)?;
+        let params = self.cx.store().telescope_len(former.params) as usize;
+        // A former short of a parameter is no type yet.
+        let Some(given) = args.get(..params) else {
+            return Ok(Sym::constant(Class4::One));
+        };
+        let fields = self
+            .cx
+            .store()
+            .telescope(decl.fields)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let Some((last, before)) = fields.get(..=place as usize).and_then(<[_]>::split_last) else {
+            return Err(CoreError::BadId);
+        };
+        let mut env = Env::empty().extend(given.iter().cloned());
+        let mut pushed = 0;
+        let mut found = Ok(());
+        for binder in before {
+            match eval_at(self.cx, &env, binder.ty, rec) {
+                Ok(ty) => {
+                    env = env.push(Value::var(self.level()));
+                    self.inner.push(Some(ty));
+                    pushed += 1;
+                }
+                Err(error) => {
+                    found = Err(error);
+                    break;
+                }
+            }
+        }
+        self.reading.push((ctor, place));
+        let found = found
+            .and_then(|()| eval_at(self.cx, &env, last.ty, rec))
+            .and_then(|ty| self.field_class(last.written, ty, rec));
+        self.reading.pop();
+        self.close(pushed);
+        found
+    }
+
     /// What a field written `tracked` adds: `tracked`, and nothing where its
     /// type is of class `0` or `*` here. A mark is read at each instance:
     /// at `0` the field holds a fact, and at `*` it only mentions a value
     /// that has nothing to count (`lang.md` 1.2). A class that waits on a
-    /// parameter is not known to be either, and counts as `tracked`.
+    /// parameter is not known to be either, and counts as `tracked`. The
+    /// mark says the field is used once, so the class its type counts as
+    /// answers even where only what is known counts (rule 6 of `lang.md`
+    /// 1.3).
     fn marked_tracked(&mut self, ty: Value, rec: u32) -> Result<Sym, CoreError> {
         let around = std::mem::replace(&mut self.held, true);
+        let known = std::mem::replace(&mut self.known, false);
         let found = self.class(ty, rec);
         self.held = around;
+        self.known = known;
         let found = found?;
         Ok(
             match found == Sym::zero() || found == Sym::constant(Class4::Many) {
                 true => Sym::zero(),
-                false => Sym::constant(Class4::Tracked),
+                false => Sym::constant(Class4::Tracked).opened(found.open),
             },
         )
     }
@@ -1018,9 +1502,15 @@ impl<'a, 'f> Walk<'a, 'f> {
             Some(class) => return Ok(Sym::constant(class.into())),
             None => {}
         }
-        let kept = match self.held {
-            true => self.cx.signature().held_formula(id),
-            false => self.cx.signature().class_formula(id),
+        // Only what is known counts: a field that only counts as a class, by
+        // the sort of a parameter or of a field of one, adds nothing, so the
+        // formula of every class does not answer (rule 2 of `lang.md` 1.3).
+        let known = self.known;
+        let kept = match (self.held, known) {
+            (true, false) => self.cx.signature().held_formula(id),
+            (false, false) => self.cx.signature().class_formula(id),
+            (false, true) => self.cx.signature().known_formula(id),
+            (true, true) => None,
         };
         let held = self.held;
         let formula = match kept {
@@ -1035,7 +1525,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                         ClassFormula::Constant(Class::Zero)
                     }
                 },
-                None => structural_as(self.cx, id, held)?,
+                None => structural_as(self.cx, id, held, known)?,
             },
         };
         let found = self.instance(&formula, args, rec)?;
@@ -1135,6 +1625,11 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// Equal is read on what the rules read, constructors, numbers and
     /// variables: two other terms that only compute to one value are an
     /// equation no rule fits, which keeps a tag.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::size::may_unify` checks this again: the result indices of
+    /// two constructors unify or may unify (`lang.md` 2.6).
     fn may_unify(
         &self,
         left: &[Value],
@@ -1316,12 +1811,24 @@ impl<'a, 'f> Walk<'a, 'f> {
                     _ => self.instance(inner, args, next),
                 }
             }
+            ClassFormula::Field { ctor, place } => self.field_at(*ctor, *place, args, next),
         }
     }
 
     /// A value stuck on a variable, a global with no body, or a definition
     /// that does not unfold.
     fn stuck(&mut self, head: Head, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
+        // A parameter of the former being computed, applied, projected or
+        // taken apart, is a type only once the parameter is given: what it
+        // is here is only what it counts as, and the field that holds it is
+        // read at the instance (rule 2 of `lang.md` 1.3).
+        let waits =
+            !spine.is_empty() && matches!(head, Head::Var(level) if self.param_of(level).is_some());
+        Ok(self.stuck_here(head, spine, rec)?.opened(waits))
+    }
+
+    /// [`Walk::stuck`], as the value stands.
+    fn stuck_here(&mut self, head: Head, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
         // A `match` that does not reduce has the class its branches share.
         if let Some(Elim::Match(id, env)) = spine.last() {
             return self.branches(*id, env, rec);
@@ -1384,6 +1891,8 @@ impl<'a, 'f> Walk<'a, 'f> {
         };
         for (at, elim) in spine.iter().enumerate() {
             ty = match elim {
+                // Only a meta reads a scope, and a rigid head has none.
+                Elim::Scope(_) => return Ok(self.taken(Class4::One)),
                 Elim::App(args) => match force_at(self.cx, ty, rec)? {
                     Value::Pi(closure, _) => close_body(self.cx, &closure, args, rec)?,
                     _ => return Ok(self.taken(Class4::One)),
@@ -1539,7 +2048,15 @@ impl<'a, 'f> Walk<'a, 'f> {
             self.inner.extend(body.under.iter().map(|_| None));
             let found = match self.is_open_match(&body.value, next) {
                 Ok(true) => Ok(None),
-                Ok(false) => self.class(body.value, next).map(Some),
+                // A branch is read as it stands: whether the `match` waits on
+                // a parameter, and is read again at the instance, is asked
+                // of what it takes apart ([`Walk::stuck`]).
+                Ok(false) => self.class(body.value, next).map(|class| {
+                    Some(Sym {
+                        open: false,
+                        ..class
+                    })
+                }),
                 Err(error) => Err(error),
             };
             self.close(opened);
@@ -1696,6 +2213,17 @@ pub(crate) struct Body {
 /// The body of each branch of a `match`, and of its catch-all, each under
 /// fresh variables for the fields of its constructor and then for its
 /// hypotheses (`lang.md` 2.6), the first at `level`.
+///
+/// # Cost
+///
+/// One [`eval_at`] of the body of each branch, and of the catch-all, under the
+/// environment of the `match` extended with fresh variables; the telescope of
+/// the fields of each constructor is read once. Allocates a vector of the
+/// branches.
+///
+/// # Called by
+///
+/// `crate::walk::Walk::branches`, [`Walk::branches`].
 pub(crate) fn branch_bodies(
     cx: &Cx,
     level: Lvl,

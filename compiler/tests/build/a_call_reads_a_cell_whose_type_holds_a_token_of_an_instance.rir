@@ -1,0 +1,48 @@
+variant Dec { Yes; No; }
+layout Held = struct { i64, i64 }
+layout tuple = struct { Held }
+symbol puts(const ptr) -> int
+string s0 = "read 9"
+string s1 = "wrong"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 3
+    v1 = const 9
+    v2 = slot tuple
+    v3 = fieldaddr v2, tuple, 0
+    v4 = fieldaddr v3, Held, 0
+    store v4, v0
+    v5 = fieldaddr v2, tuple, 0
+    v6 = fieldaddr v5, Held, 1
+    store v6, v1
+    v7 = call main_dlast(v2)
+    v8 = fieldaddr v2, tuple, 0
+    v9 = fieldaddr v8, Held, 0
+    v10 = load v9 : i64
+    v11 = fieldaddr v2, tuple, 0
+    v12 = fieldaddr v11, Held, 1
+    v13 = load v12 : i64
+    v14 = const 9
+    v15 = compare eq i64 v7, v14 : Dec
+    switch v15 { Yes => b1, No => b2 }
+b1():
+    v16 = string s0
+    v17 = callsymbol puts(v16)
+    jump b3()
+b2():
+    v18 = string s1
+    v19 = callsymbol puts(v18)
+    jump b3()
+b3():
+    return
+}
+
+function main_dlast(v0: ptr nonnull) -> (i64) total {
+b0(v0: ptr):
+    v1 = fieldaddr v0, Held, 1
+    v2 = load v1 : i64
+    return v2
+}
+
+main = main_dmain

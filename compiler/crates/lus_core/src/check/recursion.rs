@@ -48,6 +48,28 @@ const MAX_CHOICES: u32 = 100_000;
 /// Checks one cycle of definitions: every call inside the cycle is structural,
 /// and no name of the cycle is used as a value. Every `Fix` in the bodies is
 /// checked too, each as a pass of its own.
+///
+/// # Cost
+///
+/// One [`run_globals`]: [`check_group`] on the cycle and on the declared type
+/// of each member, then [`check_fixes`] on every `Fix` met. Each walk reads
+/// the body of a member whole, once per run of [`TRIED`] parameters, and a
+/// `Fix` is walked again as a group of its own, so a `Fix` nested `k` deep is
+/// read `k + 1` times. The choice of the parameter that decreases is a search
+/// of at most `MAX_CHOICES` steps. A `match` replays each of its branches
+/// through the typing of the branch, clones the ranks of the scope per branch
+/// and refines them in time quadratic in the scope.
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::check_ending` checks this again: every call in a cycle
+/// passes a piece of a parameter, a self name is never a value (`lang.md` 2.8).
+/// `lus_kernel::ending::check_declared` checks this again: the loops in a
+/// declared type obey the rules of recursion (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// `lus_elab::passes::one_group`.
 pub fn check_globals(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -63,6 +85,16 @@ pub fn check_globals(
 /// whose calls pass no piece of one parameter (`lang.md` 2.8). An
 /// `unbounded` loop owes nothing and is never listed. The elaborator reads
 /// this to give each of them a fuel it makes (`lang.md` 2.14).
+///
+/// # Cost
+///
+/// The same pass as [`check_globals`], the whole of it, with the errors
+/// thrown away: the cost is that of [`check_globals`] on the cycle. The
+/// elaborator calls it once for each attempt at a definition.
+///
+/// # Called by
+///
+/// `lus_elab::top::unproved`.
 pub fn unproved(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -115,6 +147,13 @@ fn run_globals(
 
 /// Checks a term that no global holds: every `Fix` in it is a pass of its own.
 /// A term has no self name, so nothing else is looked at here.
+///
+/// # Cost
+///
+/// One walk of the term with [`check_group`], reading it whole, and one
+/// [`check_fixes`] for the `Fix`es found, each of them walked again as a pass
+/// of its own. Nothing is replayed that holds no `Fix`: the walk looks for
+/// one first with `finds_in`, which reads the term once.
 pub fn check_term(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -133,6 +172,20 @@ pub fn check_term(
 /// a variable of that scope is no piece of anything, and no `match` around it
 /// teaches anything, so this only ever refuses more than a check of the
 /// definition that holds it. A term that is no `Fix` is never refused.
+///
+/// # Cost
+///
+/// One [`check_group`] of the one `Fix`: its body is walked once for each
+/// run of [`TRIED`] parameters, with the replay of every `match` in it that
+/// holds a call of its name. It first types the name of the `Fix` with
+/// [`type_of_at`] and evaluates the type of each binder. It does not gather the
+/// `Fix`es inside, so they are not read. `lus_elab::top::made_unproved` calls
+/// it once for each `loop` or local function an attempt made, so an attempt
+/// with `n` of them reads each body once and the nested ones more than once.
+///
+/// # Called by
+///
+/// `lus_elab::top::made_unproved`.
 pub fn fix_unproved(cx: &mut Cx, levels: &mut LevelGraph, term: TermId) -> Result<bool, CoreError> {
     let Some(Term::Fix(id)) = cx.store().term(term) else {
         return Ok(false);
@@ -1445,7 +1498,7 @@ impl<'a> Walk<'a> {
                 // A piece of function type applied is a piece; the parameter
                 // itself applied is not.
                 Elim::App(_) => rank.applied(),
-                Elim::Match(..) => Rank::PLAIN,
+                Elim::Match(..) | Elim::Scope(_) => Rank::PLAIN,
             };
         }
         rank

@@ -7,12 +7,14 @@
 //! `Let` and run every `match` whose scrutinee is known, and the body is what
 //! gets compiled, so nothing but a meta node is evaluated here.
 //!
-//! A meta node is a `Meta(m)`, or an `App(Meta(m), args)`, whose meta is
-//! solved. It is evaluated under a fresh variable for each binder it stands
-//! under and quoted back in `Folded` mode, which is what applies the solution
-//! to the arguments. A solved meta inside that solution comes out solved too,
-//! because quoting writes a solved meta as its solution. An unsolved meta stays
-//! as it is, with its arguments zonked.
+//! A meta node is a `Meta(m)`, a `MetaIn(m, scope)`, or a call headed by
+//! one, whose meta is solved. `Meta(m)` stands where the levels of its scope
+//! are its own, so it is its solution quoted where it stands. The others are
+//! evaluated under a fresh variable for each binder they stand under and
+//! quoted back in `Folded` mode, which is what gives the solution its scope
+//! and its arguments. A solved meta inside that solution comes out solved
+//! too, because quoting writes a solved meta as its solution. An unsolved
+//! meta stays as it is, with its arguments zonked.
 //!
 //! A subterm with no solved meta in it is given back as the id it was. Most of
 //! a definition has no meta at all, and copying it would double the store.
@@ -35,11 +37,52 @@ use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value
 
 /// A copy of `term`, which stands under `depth` variables, with every solved
 /// metavariable replaced by its solution and nothing else changed.
+///
+/// # Cost
+///
+/// One [`zonk_at`] from the root: walks the whole of `term` as a tree on every
+/// call, even when no meta is solved in it, and a node shared in the store is
+/// walked once per place it is read from. The only memo is the one on a decided
+/// hole, which keeps its zonked form for as long as the metas do not change.
+/// The elaborator calls it once per definition it settles and once per
+/// hypothesis a hole reads, so a definition is walked again for each of them.
+///
+/// # Called by
+///
+/// `lus_elab::top::zonked`, `lus_elab::constant::settle_one`,
+/// `lus_elab::inductive::type_body`, `lus_elab::holes::Decide::solved_proof`,
+/// `lus_elab::function::infer_function_of_class`.
 pub fn zonk(cx: &mut Cx, depth: Lvl, term: TermId) -> Result<TermId, CoreError> {
     zonk_at(cx, depth, term, 0)
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// Walks the whole of `term` once as a tree, through [`map_children`]: no memo
+/// table, so a shared node is read once per place. Nodes with no solved meta
+/// in them add nothing to the store and come back as the same id. At each
+/// solved meta node, or call headed by one, it does three things: it reads
+/// the node under fresh variables, a meta alone through the environment its
+/// scope keeps for that ([`crate::meta::MetaStore::open_env`]) and a call
+/// with [`eval_at`] under the environment of fresh variables of `depth`, made
+/// once per depth; it runs [`quote_at`] on the value in `Folded` mode, which
+/// quotes the whole solution; then it zonks what that wrote, once more. So a
+/// solved meta alone costs the size of its solution at each place it
+/// occurs, and a call headed by one that plus the levels its scope keeps. A decided hole is zonked once for each state of the
+/// metas, through the memo of the store.
+///
+/// # Invariants
+///
+/// `depth` is the number of variables `term` stands under, and `rec` counts
+/// the nesting so far: past [`MAX_DEPTH`] it is `TooDeep`. Never changes a
+/// node that holds no solved meta.
+///
+/// # Called by
+///
+/// [`zonk`], [`zonk_telescope_at`], [`zonk_terms_at`], [`solution_of`],
+/// [`zonk_decided`].
 pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
@@ -56,10 +99,15 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         | Term::Nat(_)
         | Term::Integer(..)
         | Term::Str(_) => Ok(term),
-        Term::Meta(meta) if cx.metas().is_solved(meta) => solution_of(cx, depth, term, rec),
+        Term::Meta(meta) | Term::MetaIn(meta, _) if cx.metas().is_solved(meta) => {
+            solution_of(cx, depth, term, rec)
+        }
         // The solution is applied to the arguments by evaluating the call
         // itself, so a solved meta at the head takes the whole node.
-        Term::App(fun, _) if matches!(cx.store().term(fun), Some(Term::Meta(meta)) if cx.metas().is_solved(meta)) => {
+        Term::App(fun, _)
+            if matches!(cx.store().term(fun),
+                Some(Term::Meta(meta) | Term::MetaIn(meta, _)) if cx.metas().is_solved(meta)) =>
+        {
             solution_of(cx, depth, term, rec)
         }
         // The goal of a decided hole is closed, so it is zonked under no
@@ -127,6 +175,16 @@ fn zonk_decided(cx: &mut Cx, id: DecidedId, rec: u32) -> Result<DecidedId, CoreE
 /// binder `i` is read under `depth + i` binders, and so is its default.
 /// Everything else of a binder is kept, and the same id comes back when no
 /// binder changed.
+///
+/// # Cost
+///
+/// One [`zonk_telescope_at`]: clones the binders once and calls [`zonk_at`]
+/// once for the type of each binder and once for each default, each walking
+/// that term whole. Adds a telescope to the store only when a binder changed.
+///
+/// # Called by
+///
+/// [`zonk_type_con`], [`zonk_ctor`].
 pub fn zonk_telescope(
     cx: &mut Cx,
     depth: Lvl,
@@ -136,6 +194,17 @@ pub fn zonk_telescope(
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// Clones the vector of binders, then one [`zonk_at`] per binder type and per
+/// default, each a walk of that whole term. Linear in the total size of the
+/// types and defaults of the telescope. Adds a telescope only when a binder
+/// changed.
+///
+/// # Called by
+///
+/// [`zonk_telescope`].
 pub fn zonk_telescope_at(
     cx: &mut Cx,
     depth: Lvl,
@@ -198,6 +267,16 @@ fn proof_binders(cx: &Cx, goal: TermId) -> Lvl {
 /// The same for a list of terms that all stand under `depth` variables: the
 /// result indices of a constructor are one. The same range comes back when no
 /// term changed.
+///
+/// # Cost
+///
+/// One [`zonk_terms_at`]: a [`zonk_at`] per term of the range, each a walk of
+/// that whole term, and a clone of the range into a vector. Adds a range to
+/// the store only when some term changed.
+///
+/// # Called by
+///
+/// [`zonk_type_con`], [`zonk_ctor`].
 pub fn zonk_terms(
     cx: &mut Cx,
     depth: Lvl,
@@ -207,6 +286,15 @@ pub fn zonk_terms(
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// Clones the range into a vector and calls [`zonk_at`] once per term, each a
+/// walk of that whole term. Linear in the total size of the terms.
+///
+/// # Called by
+///
+/// [`zonk_terms`], [`zonk_decided`].
 pub fn zonk_terms_at(
     cx: &mut Cx,
     depth: Lvl,
@@ -240,6 +328,18 @@ pub fn zonk_terms_at(
 /// The parameters stand under nothing, the indices under the parameters, the
 /// fields of a constructor under the parameters, and its result indices under
 /// the parameters and the fields. Only what changed is written back.
+///
+/// # Cost
+///
+/// Zonks everything the declaration stores, once: [`zonk_telescope`] of the
+/// parameters and of the indices, and for each constructor one of its fields
+/// and one [`zonk_terms`] of its result indices. Every type in them is walked
+/// whole, as [`zonk_at`] says. It writes back to the signature only what
+/// changed.
+///
+/// # Called by
+///
+/// `lus_elab::top::zonk_new_types`.
 pub fn zonk_type_con(cx: &mut Cx, id: TypeConId) -> Result<(), CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let (params, indices) = (decl.params, decl.indices);
@@ -278,6 +378,24 @@ fn zonk_ctor(cx: &mut Cx, id: CtorId, under_params: Lvl) -> Result<(), CoreError
 /// The first unsolved metavariable of a term, looking through the solved ones
 /// into their solutions, or `None` when every meta it reaches is solved. It is
 /// what says whether a definition still has a hole (LUS2002).
+///
+/// # Cost
+///
+/// Walks `term` as a tree until it meets the first unsolved meta, so a term
+/// with none is walked whole, and one with an early meta stops early. At a
+/// solved meta it goes into the solution as a value, through closures and
+/// their environments, with no table of what it has seen: a value shared by
+/// many places is read once per place. A global on a head is not entered, and
+/// nothing is added to the store. The elaborator asks it of a goal and again of
+/// its body and of each binder type (`lus_elab::holes::Decide::not_fixed`), and
+/// of every hypothesis a hole reads, so a goal is walked a few times per
+/// attempt.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::not_fixed`, `lus_elab::holes::unknown_read`,
+/// `lus_elab::constant::settle_now`, `lus_elab::top::define`,
+/// `lus_elab::matching::written`.
 pub fn has_unsolved_meta(cx: &Cx, term: TermId) -> Option<MetaId> {
     unsolved_in_term(cx, term, 0)
 }
@@ -303,8 +421,17 @@ fn same_count(cx: &Cx, old: TelescopeId, new: TelescopeId) -> Result<(), CoreErr
 /// under, and written back out with no glued call unfolded and no solved
 /// unknown left in it.
 fn solution_of(cx: &mut Cx, depth: Lvl, node: TermId, rec: u32) -> Result<TermId, CoreError> {
-    let env = fresh_env(depth);
-    let value = eval_at(cx, &env, node, rec)?;
+    let alone = match cx.store().term(node) {
+        Some(Term::Meta(meta)) => read_open(cx, meta, rec)?,
+        _ => None,
+    };
+    let value = match alone {
+        Some(value) => value,
+        None => {
+            let env = cx.metas().fresh_env(depth);
+            eval_at(cx, &env, node, rec)?
+        }
+    };
     let written = quote_at(cx, depth, &value, QuoteMode::Folded, rec)?;
     // A solution may hold a decided hole whose goal was written before an
     // unknown in it was solved, and quoting writes that hole as it stands.
@@ -313,9 +440,30 @@ fn solution_of(cx: &mut Cx, depth: Lvl, node: TermId, rec: u32) -> Result<TermId
     zonk_at(cx, depth, written, rec.saturating_add(1))
 }
 
-/// An environment of `depth` fresh variables: the context the term stands in.
-fn fresh_env(depth: Lvl) -> Env {
-    Env::empty().extend((0..depth.0).map(|level| Value::var(Lvl(level))))
+/// The value a solved meta read alone in its own scope stands for under
+/// fresh variables, as [`eval_at`] gives it there, or `None` where the
+/// store cannot tell it at once. Each level a solution may name is then
+/// its variable, so a meta whose scope holds no transparent binding is its
+/// solution as it was given; any other is the term of its solution read in
+/// [`crate::meta::MetaStore::open_env`]. Neither reads one value per level
+/// of the scope, as the reading of [`eval_at`] under fresh variables does,
+/// so a definition's metas are written back in the size of their solutions
+/// and not in that times the depth of the body.
+fn read_open(cx: &Cx, meta: MetaId, rec: u32) -> Result<Option<Value>, CoreError> {
+    let metas = cx.metas();
+    let (Some(depth), Some(term)) = (
+        metas.scope(meta).map(|scope| scope.depth),
+        metas.solution_term(meta),
+    ) else {
+        return Ok(None);
+    };
+    if metas.reads_own_scope(meta, &metas.fresh_env(depth)) {
+        return Ok(metas.lookup(meta).cloned());
+    }
+    match metas.open_env(meta) {
+        Some(env) => Ok(Some(eval_at(cx, &env, term, rec)?)),
+        None => Ok(None),
+    }
 }
 
 /// Adds a node in the place of another one, with the origin that one had. A
@@ -345,6 +493,11 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         // solution still leaves open.
         Term::Meta(meta) => match cx.metas().lookup(meta) {
             Some(solution) => unsolved_in_value(cx, solution, next),
+            None => Some(meta),
+        },
+        Term::MetaIn(meta, args) => match cx.metas().lookup(meta) {
+            Some(solution) => unsolved_in_value(cx, solution, next)
+                .or_else(|| unsolved_in_terms(cx, cx.store().terms(args), next)),
             None => Some(meta),
         },
         // The goal of a decided hole is part of the term: a goal with an
@@ -492,7 +645,7 @@ fn unsolved_in_env(cx: &Cx, env: &Env, rec: u32) -> Option<MetaId> {
 /// The first unsolved meta in the eliminations that wait on a stuck value.
 fn unsolved_in_spine(cx: &Cx, spine: &Spine, rec: u32) -> Option<MetaId> {
     spine.iter().find_map(|elim| match elim {
-        Elim::App(args) => unsolved_in_values(cx, args, rec),
+        Elim::App(args) | Elim::Scope(args) => unsolved_in_values(cx, args, rec),
         Elim::Proj(_, _) => None,
         Elim::Match(id, env) => {
             let data = cx.store().match_data(*id)?;
@@ -507,6 +660,12 @@ fn unsolved_in_spine(cx: &Cx, spine: &Spine, rec: u32) -> Option<MetaId> {
                 .or_else(|| {
                     data.default
                         .and_then(|body| unsolved_in_term(cx, body, rec))
+                })
+                .or_else(|| {
+                    data.place.and_then(|place| {
+                        unsolved_in_term(cx, place.at, rec)
+                            .or_else(|| unsolved_in_term(cx, place.access, rec))
+                    })
                 })
                 .or_else(|| unsolved_in_env(cx, env, rec))
         }

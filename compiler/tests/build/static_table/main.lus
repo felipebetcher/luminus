@@ -33,7 +33,7 @@ places: Array(memory.Ref(u64), 4) = [one, two, cell.right.ref, table[3].ref];
 current = memory.static(value = two, T = memory.Ref(u64));
 first = one;
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     start_at = places[0].ref;
     start = start_at.deref;
     mut start.deref = 11;

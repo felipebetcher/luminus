@@ -5,7 +5,7 @@
 // slot is that slot. A cell that is written after it is filled, from a
 // block read after, is a copy of its own.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 
 first = function (values: Array(u64, 5000)) -> u64 { values[0] };
 
@@ -25,7 +25,7 @@ changed = function (n: u64) -> Array(u64, 5000) {
 };
 
 // What is made depends on `n`, so each call runs.
-checks = function (host: Host, n: u64) -> (host) {
+checks = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(append(_, done))) {
     data = passed(n);
     other = changed(n);
     match last(values = data) == 4 { .Yes { puts(text = "an array made in the caller's slot holds its words"); } .No { puts(text = "the array made is wrong"); } };
@@ -38,6 +38,6 @@ checks = function (host: Host, n: u64) -> (host) {
     match first(values = kept) == 4 { .Yes { puts(text = "and the array it was filled from keeps its words"); } .No { puts(text = "the array filled from is wrong"); } };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     checks(n = 4);
 };

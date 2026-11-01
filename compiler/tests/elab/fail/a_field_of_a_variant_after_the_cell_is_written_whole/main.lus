@@ -1,0 +1,18 @@
+// The address of a field of `.Counting` names that field of that
+// constructor. Once the cell is written whole with `.Idle`, no access is at
+// it: the access to the cell states `.Idle` (lang.md 2.10).
+
+(Ref, Access) = std.memory;
+
+State = type { Idle, Counting(count: u64) };
+
+stop = function (at: Ref(State), old: 0 State, access: Access(at, old)) -> (now: 0 State, access: Access(at, now)) {
+    match at {
+        .Counting {
+            count = at.count.ref;
+            mut at.deref = .Idle;
+            mut count.deref = 0;   //~ ERROR LUS4018
+        }
+        .Idle { }
+    }
+};

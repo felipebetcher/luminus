@@ -1,14 +1,40 @@
-extern Host : tracked Type
 extern Str : * Type
-extern puts : function (host: Host, text: Ref(Str), bytes: 0 Str, part: Part, read: Access(Str, text, Init(Str, bytes), part)) -> (host'1: Host, read'1: Access(Str, text, Init(Str, bytes), part))
-roles puts(host found, text named, bytes implicit, part implicit, read found)
-open_heap : tracked function (host: Host) -> (host'1: Host, heap: Heap)
-roles open_heap(host found)
-open_heap = function (host: Host) { (host, Heap); }
-close_heap : tracked function (host: Host, heap: Heap) -> (host'1: Host)
-roles close_heap(host found, heap found)
-close_heap = function (host: Host, heap: Heap) { match heap as _ return (host'1: Host) { Heap with (_: 0 Eq(Heap, heap, Heap)) => (host), }; }
+Event erased : Type
+Event = Event
+extern Host : function (done: List(Event)) -> tracked Type
+roles Host(done positional)
+extern puts : function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part: Part, read: Access(Str, text, Init(Str, bytes), part)) -> (host'1: Host(Cons(Event, Put(bytes), done)), read'1: Access(Str, text, Init(Str, bytes), part))
+roles puts(done implicit, host found, text named, bytes implicit, part implicit, read found)
+extern fork_host : tracked function (done: List(Event), host: Host(done)) -> (host'1: Host(Cons(Event, Spawned, done)), child: Host(Nil(Event)))
+roles fork_host(done implicit, host found)
+extern join_host : tracked function (done: List(Event), did: List(Event), host: Host(done), child: Host(did)) -> (host'1: Host(Cons(Event, Joined(did), done)))
+roles join_host(done implicit, did implicit, host found, child found)
+Aside erased : function (done: List(Event)) -> Type
+roles Aside(done positional)
+Aside = function (done: List(Event)) { Aside(done); }
+set_aside : tracked function (done: List(Event), host: Host(done)) -> (aside: Aside(done))
+roles set_aside(done implicit, host found)
+set_aside = function (done: List(Event), host: Host(done)) { (Aside(done, Nil(Event), host)); }
+take_back : tracked function (done: List(Event), aside: Aside(done)) -> (_: 0 List(Event), host: Host(append(Event, _, done)))
+roles take_back(done implicit, aside found)
+take_back = function (done: List(Event), aside: Aside(done)) { match aside as _ return (_'1: 0 List(Event), host: Host(append(Event, _'1, done))) { Aside(back, aside.ran: aside.ran) with (_: 0 Eq(Aside(done), aside, Aside(done, aside.ran, back))) => (aside.ran, cast(List(Event), append(Event, aside.ran, done), append(Event, aside.ran, done), function (done'1: List(Event)) { Host(done'1); }, back, append_same(Event, aside.ran, done, done, Refl(List(Event), done)))), }; }
+put_back : tracked function (done: List(Event), ran: List(Event), host: Host(append(Event, ran, done))) -> (aside: Aside(done))
+roles put_back(done implicit, ran implicit, host found)
+put_back = function (done: List(Event), ran: List(Event), host: Host(append(Event, ran, done))) { (Aside(done, ran, host)); }
+open_heap : tracked function (done: List(Event), host: Host(done)) -> (host'1: Host(done), heap: Heap(heap_instance))
+roles open_heap(done implicit, host found)
+open_heap = function (done: List(Event), host: Host(done)) { (host, Heap(heap_instance)); }
+close_heap : tracked function (done: List(Event), host: Host(done), heap: Heap(heap_instance)) -> (host'1: Host(done))
+roles close_heap(done implicit, host found, heap found)
+close_heap = function (done: List(Event), host: Host(done), heap: Heap(heap_instance)) { match heap as _ return (host'1: Host(done)) { Heap with (_: 0 Eq(Heap(heap_instance), heap, Heap(heap_instance))) => (host), }; }
+extern Blocking : tracked Type
 Exited erased : Type
 Exited = Exited
-extern exit : function (host: Host, status: u64) -> Exited
-roles exit(host found, status named)
+extern exit : function (done: List(Event), host: Host(done), status: u64) -> Exited
+roles exit(done implicit, host found, status named)
+roles Event.Read(descriptor positional, bytes positional)
+roles Event.Wrote(descriptor positional, bytes positional)
+roles Event.Put(text positional)
+roles Event.Spawned()
+roles Event.Joined(did positional)
+roles Aside.Aside(ran implicit, host found)

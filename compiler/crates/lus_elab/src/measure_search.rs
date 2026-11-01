@@ -60,8 +60,9 @@ pub struct Candidate {
     pub text: String,
     /// The measure, under the binders of the loop's head.
     pub term: TermId,
-    /// The solution of the unknown that stands for the measure.
-    solution: Value,
+    /// The solution of the unknown that stands for the measure, written in
+    /// its scope, and the same as a term there.
+    solution: (Value, TermId),
 }
 
 /// The search for the measure of one recursion.
@@ -178,9 +179,8 @@ fn stand_ins(ctx: &mut Ctx, searches: &[Search], at: usize) -> Elab<Vec<MetaId>>
         let Some(first) = search.candidates.first() else {
             continue;
         };
-        ctx.cx_mut()
-            .metas_mut()
-            .solve(search.meta, first.solution.clone())?;
+        let (value, term) = first.solution.clone();
+        ctx.cx_mut().metas_mut().solve(search.meta, value, term)?;
         given.push(search.meta);
     }
     Ok(given)
@@ -195,9 +195,8 @@ fn choose(ctx: &mut Ctx, search: &Search) -> Elab<()> {
     // first such one is the answer where no candidate holds.
     let mut at_a_limit = None;
     for candidate in &search.candidates {
-        ctx.cx_mut()
-            .metas_mut()
-            .solve(search.meta, candidate.solution.clone())?;
+        let (value, term) = candidate.solution.clone();
+        ctx.cx_mut().metas_mut().solve(search.meta, value, term)?;
         let Some(hole) = ctx.attempt_sites(&search.sites)? else {
             return Ok(());
         };
@@ -511,6 +510,7 @@ impl Walk<'_, '_> {
                 self.expr(lhs, next);
                 self.expr(rhs, next);
             }
+            Expr::Async(inner) | Expr::Await(inner) => self.expr(inner, next),
             Expr::Path { base, .. } => self.expr(base, next),
             // A lambda, a function or a loop inside the body has tests of its
             // own, and none of them is a test of this loop.
@@ -538,7 +538,10 @@ impl Walk<'_, '_> {
             | Expr::Given
             | Expr::Index { .. }
             | Expr::List(_)
-            | Expr::Repeat { .. } => {}
+            | Expr::Repeat { .. }
+            | Expr::Machine { .. }
+            | Expr::Core(_)
+            | Expr::InFrame(_) => {}
         }
     }
 

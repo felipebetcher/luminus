@@ -1,0 +1,108 @@
+// A thread sends five numbers over a channel of one cell, sleeping 10 ms
+// before each, then closes it; the root of a `ring` loop receives them,
+// asleep on its bell each time, until the channel is closed and empty. The
+// loop sleeps in the kernel with no deadline, so only the doorbell that the
+// thread's ring rings wakes it (lang.md 4.11).
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref) = std.memory;
+(ThreadId, Mask) = std.invariant;
+(TaskCell, Listen) = std.driver;
+(Channel, Names, Sender, Receiver, Closed, Drained) = std.channel;
+(ring) = std.ring;
+memory = std.memory;
+driver = std.driver;
+channel = std.channel;
+threads = std.threads;
+system = std.system;
+
+count: u64 = 5;
+
+One = Channel(u64, 1);
+
+// What the thread is given: the channel and its sending side.
+Given = type { Given(at: Ref(One), names: Names, sender: Sender(at, names), space: Listen(at.tx.ref)) };
+
+// What it gives back: the channel closed from its side.
+Left = function (state: Given) -> Type { (closed: Closed(state.at, state.names), space: Listen(state.at.tx.ref)) };
+
+// Sends 0..count - 1, each after a sleep, and closes the channel. A full
+// ring waits on the sender's bell, as a thread waits.
+produce = function (state: Given, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+    -> (host: Host(append(_, done)), root, may, result: Left(state)) {
+    .Given(at, names = names, sender = sender, space = space) = state;
+    loop (i: u64 = 0, sender: Sender(at, names) = sender, space: Listen(at.tx.ref) = space, ran: List(Event) = .Nil, host: Host(append(ran, done)), root: Mask(thread, .Top), may: Blocking) unbounded {
+        match i < count {
+            .No {
+                (closed = shut) = channel.close(at, sender = sender, mask = root);
+                (result = (closed = shut, space = space))
+            }
+            .Yes {
+                system.sleep(duration = 10000000);
+                (result = sent, sender = kept) = channel.try_send(at, item = i, waiting = .Sleeps, sender = sender, mask = root);
+                match sent {
+                    .Sent { self(i = i + 1, sender = kept) }
+                    .Full(item) {
+                        (listen = heard) = driver.wait_bell(ev = at.tx.ref, listen = space);
+                        self(i, sender = kept, space = heard)
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Receives until the channel is closed and empty, and gives the sum. It
+// sleeps each time it finds the ring empty.
+receive = async function (at: Ref(One), names: Names, receiver: Receiver(at, names), items: Listen(at.rx.ref))
+    -> (sum: u64, drained: Drained(at, names), items: Listen(at.rx.ref)) {
+    loop (sum: u64 = 0, receiver: Receiver(at, names) = receiver, items: Listen(at.rx.ref) = items, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
+        match channel.try_recv(at, waiting = .Sleeps, receiver = receiver).result {
+            .Got(value, receiver = kept) {
+                (sum = more) = add_wrap(a = sum, b = value);
+                self(sum = more, receiver = kept)
+            }
+            .Empty(receiver = kept) {
+                .Notify(listen = heard) = driver.notify(ev = at.rx.ref, bound = driver.no_bound, listen = items).await;
+                self(sum, receiver = kept, items = heard)
+            }
+            .Ended(drained = all) { (sum, drained = all, items = items) }
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    (heap = mine) = open_heap();
+    (made = one_made, state = after_one) = memory.alloc(T = One, state = mine);
+    .Some(value = (at = ch, access = cell, alloc = owned)) = one_made else {
+        .None {
+            close_heap();
+            .Error(reason = exit(status = 1))
+        }
+    };
+    close_heap();
+    (names = names, sender = sender, space = space, receiver = receiver, items = items) = channel.make(at = ch, cap = 1, access = cell);
+    .Ok(value = worker) = threads.spawn(state = .Given(at = ch, names = names, sender = sender, space = space), run = produce).made else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = task)) = memory.alloc(T = TaskCell(receive, (at = ch, names = names, receiver = receiver, items = items))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = driver.block_on(fut = receive(at = ch, names = names, receiver = receiver, items = items), at = task, rt = here, D = ring) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (sum, drained = drained, items = items_back) = memory.move_out(at = task.result.ref).got;
+    (result = (closed = shut, space = space_back)) = threads.join(thread = worker);
+    channel.end(at = ch, closed = shut, drained = drained, space = space_back, items = items_back);
+    match sum == 10 {
+        .Yes { puts(text = "the loop received 0 to 4 from a thread"); }
+        .No { puts(text = "the loop received another sum"); }
+    };
+    memory.free(at = task);
+    memory.free(at = ch);
+    driver.close(rt = after, D = ring);
+    close_heap();
+    .Ok(value = { })
+};

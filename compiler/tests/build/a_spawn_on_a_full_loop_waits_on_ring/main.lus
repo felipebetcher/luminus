@@ -1,0 +1,93 @@
+// A loop of one seat on `ring`: the root asks `room`, spawns a task, asks
+// again and is told the loop is full, then spawns a second, which waits
+// until the first ends and takes its seat (lang.md 4.11). The first task
+// yields a few times, so it is live when the second is spawned.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Alloc) = std.memory;
+(TaskCell, Space) = std.driver;
+(ring) = std.ring;
+memory = std.memory;
+driver = std.driver;
+
+// Yields `x` times and gives `x`.
+busy = async function (x: u64) -> u64 {
+    loop (left: u64 = x, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = 0 < left else { .No { x } };
+        .Yield(result = yielded) = driver.yield_now().await;
+        self(left = left - 1)
+    }
+};
+
+// What `room` answered, said.
+say = function (done: List(Event), host: Host(done), space: Space) -> (host: Host(append(_, done))) {
+    match space {
+        .Free { puts(text = "a seat is free"); }
+        .Full { puts(text = "the loop is full"); }
+    };
+};
+
+root = async function () -> u64 {
+    .Room(space = before) = driver.room().await;
+    say(space = before);
+    (heap = mine) = open_heap();
+    (made, state = after_a) = memory.alloc(T = TaskCell(busy, (x = 3)), state = mine);
+    .Some(value = (at = a, access = a_access, alloc = a_owned)) = made else {
+        .None {
+            close_heap(heap = after_a);
+            0
+        }
+    };
+    (made = made_b, state = after_b) = memory.alloc(T = TaskCell(busy, (x = 5)), state = after_a);
+    .Some(value = (at = b, access = b_access, alloc = b_owned)) = made_b else {
+        .None {
+            (state = freed) = memory.free(at = a, state = after_b, access = a_access, alloc = a_owned);
+            close_heap(heap = freed);
+            0
+        }
+    };
+    close_heap(heap = after_b);
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = busy(x = 3), at = a, F = busy, args = (x = 3), cell = a_access);
+    .Spawn(key, held = promised) = driver.spawn(at = a, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task = task_a) = driver.spawned(at = a, key, held = promised);
+    .Room(space = full) = driver.room().await;
+    say(space = full);
+    (run = run_b, step = step_b, sid = sid_b, first = first_b, begun = begun_b, seen = seen_b, n = n_b, stake = whole_b, fact = sealed_b, words = words_b, ender = ender_b, waiter = waiter_b) =
+        driver.prepare(fut = busy(x = 5), at = b, F = busy, args = (x = 5), cell = b_access);
+    .Spawn(key = key_b, held = promised_b) = driver.spawn(at = b, run = run_b, step = step_b, sid = sid_b, first = first_b, begun = begun_b, seen = seen_b, n = n_b, stake = whole_b, words = words_b, ender = ender_b, waiter = waiter_b).await;
+    (task = task_b) = driver.spawned(at = b, key = key_b, held = promised_b);
+    puts(text = "the second task has a seat");
+    .Join(result = joined_a, held = back_a) = driver.join(task = task_a, bound = driver.forever).await;
+    driver.ended(at = a, held = back_a, joined = driver.surely(joined_a));
+    (got = got_a) = memory.move_out(at = a.result.ref);
+    open_heap();
+    memory.free(at = a, alloc = a_owned);
+    close_heap();
+    .Join(result = joined_b, held = back_b) = driver.join(task = task_b, bound = driver.forever).await;
+    driver.ended(at = b, held = back_b, joined = driver.surely(joined_b));
+    (got = got_b) = memory.move_out(at = b.result.ref);
+    open_heap();
+    memory.free(at = b, alloc = b_owned);
+    close_heap();
+    add_wrap(a = got_a, b = got_b).sum
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = ring, tasks = 1).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(root, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = driver.block_on(fut = root(), at = cell, rt = here, D = ring) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result == 8 {
+        .Yes { puts(text = "the tasks gave 8"); }
+        .No { puts(text = "the tasks gave another sum"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = after, D = ring);
+    close_heap();
+    .Ok(value = { })
+};

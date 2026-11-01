@@ -31,6 +31,14 @@ pub(crate) enum Step {
 /// A reading of a function type. Its binders are opened past `base`
 /// variables, whose types `outer` gives, and each binder the reader enters
 /// counts as a variable after those, of the type the reader gives it.
+///
+/// # Invariants
+///
+/// `types` has one entry per binder entered, so the next binder takes level
+/// `base + types.len()`. `steps` is the number of [`Reading::next`] calls that
+/// opened a `Pi`, and is the depth every evaluation of the reading counts from.
+/// `rest` is the result of the last `Pi` opened, as a closure that has not been
+/// forced since.
 pub(crate) struct Reading<'a> {
     base: Lvl,
     outer: &'a dyn Fn(Lvl) -> Option<Value>,
@@ -44,6 +52,11 @@ pub(crate) struct Reading<'a> {
 
 impl<'a> Reading<'a> {
     /// A reading of the type `ty`, which stands under `base` variables.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it stores its arguments and allocates nothing.
+    ///
     pub(crate) fn new(base: Lvl, outer: &'a dyn Fn(Lvl) -> Option<Value>, ty: Value) -> Self {
         Reading {
             base,
@@ -56,6 +69,7 @@ impl<'a> Reading<'a> {
 
     /// A reading of the closed type `ty`, whose binders are opened past
     /// `base` variables that have no type.
+    ///
     pub(crate) fn closed(base: Lvl, ty: Value) -> Self {
         Reading::new(base, &no_local, ty)
     }
@@ -63,6 +77,33 @@ impl<'a> Reading<'a> {
     /// The next `Pi`, opened under fresh variables after the binders
     /// entered so far, or what is left when it is no `Pi`. A type nested
     /// past `MAX_DEPTH` is one no source wrote, and `TooDeep`.
+    ///
+    /// # Cost
+    ///
+    /// Reads one `Pi` and no more. It forces `rest` once with [`force_at`],
+    /// copies the binders of the telescope (the vector is cloned), calls
+    /// [`open_telescope`] once, which evaluates the type of each binder, and
+    /// evaluates the result term once with [`close_body`]. The work is linear
+    /// in the width of the one `Pi` plus what those evaluations cost; a caller
+    /// that reads a curried type of `n` `Pi`s calls it `n` times, and the
+    /// reading as a whole is linear in the number of binders. It stops at
+    /// [`MAX_DEPTH`] `Pi`s.
+    ///
+    /// # Invariants
+    ///
+    /// Never forces the result past the `Pi` it opens: the result is left in
+    /// `rest` for the next call. Does not enter the binders; the caller does,
+    /// with [`Reading::enter`].
+    ///
+    /// # Called by
+    ///
+    /// [`crate::check::action::acts_by_type`],
+    /// `crate::check::ends::first_call_counts`,
+    /// `crate::check::action::erased_arguments`,
+    /// `crate::check::erased::by_type_written`,
+    /// `crate::check::erased::unmarked`,
+    /// `crate::check::erased::result_runs`,
+    /// `crate::check::erased::declared_size`.
     pub(crate) fn next(&mut self, cx: &Cx) -> Result<Step, CoreError> {
         if self.steps >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
@@ -94,6 +135,16 @@ impl<'a> Reading<'a> {
     }
 
     /// The result of the last `Pi` opened, forced.
+    ///
+    /// # Cost
+    ///
+    /// One [`force_at`] of `rest`, which was forced already if the last call was
+    /// this one, and then a clone of the value, which shares it.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::check::action::acts_by_type`],
+    /// `crate::check::ends::first_call_counts`.
     pub(crate) fn result(&mut self, cx: &Cx) -> Result<Value, CoreError> {
         self.rest = force_at(cx, self.rest.clone(), self.steps)?;
         Ok(self.rest.clone())
@@ -102,17 +153,33 @@ impl<'a> Reading<'a> {
     /// Enters one binder of the last `Pi` opened, of that type. The binders
     /// of a `Pi` are entered in order, and all of them before the next one
     /// is opened.
+    ///
     pub(crate) fn enter(&mut self, ty: Value) {
         self.types.push(ty);
     }
 
     /// The level the next binder entered takes.
+    ///
     pub(crate) fn level(&self) -> Lvl {
         Lvl(self.base.0.saturating_add(count(self.types.len())))
     }
 
     /// The class a binder of this type, with this mark written, is declared
     /// used once at, under the binders entered so far (`lang.md` 1.2).
+    ///
+    /// # Cost
+    ///
+    /// One [`used_once_under`] call: for a binder with no mark written it is
+    /// one class walk of `ty` under the types entered so far, [`class_of`],
+    /// and for a mark written it reads nothing. The lookup closure it hands
+    /// over is constant time and clones the type it finds.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::check::action::acts_by_type`],
+    /// `crate::check::ends::first_call_counts`,
+    /// `crate::check::erased::by_type_written`,
+    /// `crate::check::erased::unmarked`.
     pub(crate) fn used_once(
         &self,
         cx: &Cx,
@@ -129,6 +196,19 @@ impl<'a> Reading<'a> {
     }
 
     /// The class of a type under the binders entered so far.
+    ///
+    /// # Cost
+    ///
+    /// One walk of the type with [`class_of`], reading the types of variables
+    /// from the binders entered so far. It does not cache: a caller that asks
+    /// about every binder of a function type walks each binder type once.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::action::erased_arguments`,
+    /// `crate::check::erased::by_type_written`,
+    /// `crate::check::erased::result_runs`,
+    /// `crate::check::erased::declared_size`.
     pub(crate) fn class_of(&self, cx: &Cx, ty: &Value) -> Result<Class4, CoreError> {
         let lookup = |level: Lvl| self.type_at(level);
         class_of(cx, class::Locals::Lookup(self.level(), &lookup), ty)

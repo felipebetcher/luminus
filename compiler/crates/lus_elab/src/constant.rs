@@ -63,7 +63,7 @@ pub fn settle_now(ctx: &mut Ctx, site: &ConstSite) -> Elab<bool> {
     let depth = ctx.depth();
     let term = zonk(ctx.cx_mut(), depth, site.term)?;
     if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
-        || !strict::variables_named(ctx.cx(), term)?.is_empty()
+        || !strict::variables_named(ctx.cx(), term, depth)?.is_empty()
     {
         return Ok(false);
     }
@@ -126,8 +126,7 @@ fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option
     let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
     match run(ctx, table, term) {
         Ok(value) => {
-            let written = strict::write_back(ctx.cx_mut(), depth, &value).map_err(stop_error)?;
-            let written = array_form(ctx, written, &site.ty)?;
+            let written = form_of(ctx, term, &value, &site.ty)?;
             // The types after the `const` name its value as they name any
             // array written out: the list of the contents of its cells
             // (`lang.md` 2.10).
@@ -733,10 +732,8 @@ fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
             let Some(node) = site.node else {
                 return Ok(());
             };
-            let depth = ctx.depth();
             let term = held_term(ctx, node)?;
-            let form = strict::write_back(ctx.cx_mut(), depth, &value).map_err(stop_error)?;
-            let form = array_form(ctx, form, &site.ty)?;
+            let form = form_of(ctx, term, &value, &site.ty)?;
             let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
             put(ctx, node, Term::Const(term, form), origin)
         }
@@ -753,6 +750,29 @@ fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
         }
         Err(stop) => Err(stopped(ctx, site.loc, stop, Subject::Key(&site.name))),
     }
+}
+
+/// The value form a `const` that computed `value` holds: what it computed,
+/// written back. A call of a function the checker runs that gives a value
+/// holding a lambda whose body runs an action is its own value form: such a
+/// body is code that is not run again to write it back, and the call
+/// computes to that value wherever it is read (`lang.md` 1.3, 2.15).
+fn form_of(ctx: &mut Ctx, term: TermId, value: &Value, ty: &Value) -> Elab<TermId> {
+    if calls_a_checker_function(ctx, term) && strict::holds_acting_lambda(ctx.cx(), value, 0)? {
+        return Ok(term);
+    }
+    let depth = ctx.depth();
+    let written = strict::write_back(ctx.cx_mut(), depth, value).map_err(stop_error)?;
+    array_form(ctx, written, ty)
+}
+
+/// Whether a term is a call of a function the checker runs.
+fn calls_a_checker_function(ctx: &Ctx, term: TermId) -> bool {
+    let store = ctx.cx().store();
+    let Some(Term::App(head, _)) = store.term(term) else {
+        return false;
+    };
+    matches!(store.term(head), Some(Term::Global(global)) if ctx.cx().signature().runs_in_checker(global))
 }
 
 /// The term of an argument a key was given, as the node that holds it says.
@@ -958,6 +978,11 @@ pub(crate) fn runtime_variable(ctx: &mut Ctx, term: TermId) -> Elab<Option<Lvl>>
 /// it.
 fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
     let store = ctx.cx().store();
+    if let Term::MetaIn(meta, _) = node
+        && !ctx.cx().metas().is_solved(meta)
+    {
+        return Vec::new();
+    }
     if let Term::App(fun, _) = node {
         // A decided hole is applied to every binder of its scope by
         // construction; what it proves is closed on its own (`lang.md`

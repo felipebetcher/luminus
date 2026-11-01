@@ -1,0 +1,349 @@
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Heap)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Event))
+    (field_pat
+      (name Host))
+    (field_pat
+      (name Blocking))
+    (field_pat
+      (name Exited)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name ThreadId))
+    (field_pat
+      (name Mask)))
+  (path
+    (name std)
+    invariant))
+(let
+  (tuple
+    (field_pat
+      (name Name)))
+  (path
+    (name std)
+    ghost))
+(let
+  (tuple
+    (field_pat
+      (name Driver))
+    (field_pat
+      (name Machine))
+    (field_pat
+      (name TaskCell))
+    (field_pat
+      (name Fresh))
+    (field_pat
+      (name Ended)))
+  (path
+    (name std)
+    driver))
+(def driver
+  (path
+    (name std)
+    driver))
+(def (pub) Idle
+  (mark *
+    (type_def
+      (ctor_decl (pub) Idle))))
+(def open
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (binder may
+      (type
+        (name Blocking)))
+    (binder heap
+      (type
+        (name Heap)))
+    (binder tasks
+      (type
+        (name u64)))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (tuple_type
+        (given root)
+        (given may)
+        (given heap)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder made
+          (type
+            (call
+              (name Option)
+              (arg
+                (name Idle)))))))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg made
+              (call
+                (ctor Some)
+                (arg value
+                  (ctor Idle))))))))))
+(def close
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder rt
+      (type
+        (name Idle)))
+    (binder heap
+      (type
+        (name Heap)))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (tuple_type
+        (given heap)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))))
+    (body
+      (block
+        (let
+          (ctor Idle)
+          (name rt))))))
+(def block_on
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder F
+      (type
+        (const
+          (name Machine))))
+    (binder args
+      (type
+        (mark 0
+          (path
+            (name F)
+            Args))))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name TaskCell)
+              (arg
+                (name F))
+              (arg
+                (name args)))))))
+    (binder rt
+      (type
+        (name Idle)))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (binder may
+      (type
+        (name Blocking)))
+    (binder fresh
+      (type
+        (call
+          (name Fresh)
+          (arg
+            (name at)))))
+    (binder send
+      (type
+        (name Unit)))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (call
+        (name Result)
+        (arg
+          (tuple_type
+            (binder rt
+              (type
+                (name Idle)))
+            (binder root
+              (type
+                (call
+                  (name Mask)
+                  (arg
+                    (name thread))
+                  (arg
+                    (ctor Top)))))
+            (binder may
+              (type
+                (name Blocking)))
+            (binder host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (name append)
+                      (arg
+                        (hole))
+                      (arg
+                        (name done)))))))
+            (binder ended
+              (type
+                (call
+                  (name Ended)
+                  (arg
+                    (name at)))))))
+        (arg
+          (name Exited))))
+    (body
+      (block
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat ended
+                    (name over))))))
+          (call
+            (path
+              (name driver)
+              drive_root)
+            (arg
+              (name at))
+            (arg spawning
+              (ctor Here))
+            (arg F
+              (name F))
+            (arg args
+              (name args))
+            (arg fresh
+              (name fresh)))
+          (else
+            (branch
+              (ctor Error
+                (fields
+                  (field_pat
+                    (name reason))))
+              (block
+                (tail
+                  (call
+                    (ctor Error)
+                    (arg
+                      (name reason))))))))
+        (tail
+          (call
+            (ctor Ok)
+            (arg value
+              (tuple
+                (arg
+                  (name rt))
+                (arg ended
+                  (name over))))))))))
+(def (pub) inline
+  (type
+    (name Driver))
+  (call
+    (ctor Driver)
+    (arg
+      (name open))
+    (arg
+      (name close))
+    (arg
+      (name block_on))
+    (arg Loop
+      (lambda
+        (field_pat
+          (name inst))
+        (field_pat
+          (name home))
+        (body
+          (block
+            (tail
+              (name Idle))))))
+    (arg Send
+      (lambda
+        (field_pat
+          (name S))
+        (body
+          (block
+            (tail
+              (name Unit))))))))

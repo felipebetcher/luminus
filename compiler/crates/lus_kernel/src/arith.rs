@@ -40,6 +40,14 @@ use crate::{Kernel, Refusal, Why, depth, formation, forms, integers, objective, 
 ///
 /// The goal is closed, `function (locals) -> G` or `G`, and the hypotheses
 /// are terms under the locals; `G` is what the evidence proves.
+///
+/// # Cost
+///
+/// One [`check_evidence_at`] with no argument and the empty context.
+///
+/// # Called by
+///
+/// [`check_once`].
 pub fn check_evidence<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: DecidedId,
@@ -53,6 +61,21 @@ pub fn check_evidence<S: Terms>(
 /// it stands applied, to the locals of its site or to the arguments a
 /// substitution gave them, it proves its goal at those (`lang.md` 3, "Who
 /// checks it").
+///
+/// # Cost
+///
+/// A lookup in the set of holes checked. The first time, one [`check_evidence`]
+/// and an insertion. Only a success is kept: a hole whose check refuses is
+/// checked again, in full, each time it is asked.
+///
+/// # Invariants
+///
+/// A hole is in `kernel.decided` only when its evidence proved its goal over
+/// its own binders.
+///
+/// # Called by
+///
+/// `crate::typing::decided_type`, `crate::typing::app_type`.
 pub fn check_once<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: DecidedId,
@@ -70,6 +93,14 @@ pub fn check_once<S: Terms>(
 /// which is checked once over the binders of its goal ([`check_once`]). A
 /// judgment read off the goal, of a type or of a value in hand, is decided
 /// again where the hole stands, at its arguments (`lang.md` 3).
+///
+/// # Cost
+///
+/// Constant: three lookups in the store.
+///
+/// # Called by
+///
+/// `crate::typing::app_type`.
 pub fn is_certificate<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> bool {
     let store = kernel.store;
     store
@@ -84,6 +115,28 @@ pub fn is_certificate<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> bool {
 /// goal and the hypotheses are read at the values of the site, and the
 /// locals the site defines (what a `match` refined) are seen by `whnf`.
 /// With no argument it is the check of the closed goal.
+///
+/// # Cost
+///
+/// Clones the whole evidence of the hole, a certificate tree, on every call.
+/// Then [`opened_scope`]: one [`crate::eval::eval`] of the goal, one
+/// [`open_goal`], which costs a [`whnf_to`], the types of the binders and one
+/// [`size::is_erased`] for each list of binders, and one
+/// [`crate::typing::type_of`] of each hypothesis term. Then one [`prove`],
+/// which for a certificate costs one [`translate`] of the goal under every
+/// hypothesis of the scope, and one [`refutes`].
+///
+/// A hole that stands applied at `k` sites, and whose closed check is not kept
+/// by [`check_once`], pays all of this at each of the `k`.
+///
+/// # Invariants
+///
+/// Counts `kernel.in_evidence` up around each hypothesis term and back down, on
+/// a refusal as well.
+///
+/// # Called by
+///
+/// [`check_evidence`], `crate::typing::app_type`.
 pub fn check_evidence_at<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -113,6 +166,17 @@ pub fn check_evidence_at<S: Terms>(
 /// each certificate; a test that builds evidence by hand writes this one.
 /// A certificate that came with a problem keeps it, and so does one the
 /// walk does not reach, past a refusal.
+///
+/// # Cost
+///
+/// One [`opened_scope`] and one [`prove`] of the evidence in which no
+/// certificate is run: each certificate costs one [`translate`] of its goal
+/// under every hypothesis. Then [`filled`] walks the evidence once.
+///
+/// # Invariants
+///
+/// Puts `kernel.readings` back as it was, on a refusal as well, which it
+/// ignores.
 pub fn read<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     goal: TermId,
@@ -140,6 +204,16 @@ pub fn read<S: Terms>(
 /// branch, with what the branch refined (`lang.md` 3.1). No certificate is
 /// run. A test that builds a hole by hand for such a place writes this
 /// problem beside its certificate.
+///
+/// # Cost
+///
+/// One [`crate::typing::check_global`]: the whole global is typed again, and
+/// every decided hole in it is read with [`translate`], none run.
+///
+/// # Invariants
+///
+/// Puts `kernel.readings` back as it was. A refusal of typing is dropped, and
+/// what was read before it is given.
 pub fn readings_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     global: GlobalId,
@@ -221,6 +295,19 @@ fn opened_scope<S: Terms>(
 /// found for (`lang.md` 3.1): the unknowns, the facts, the differences and
 /// the guarded facts, numbered as a certificate of a hole of that goal names
 /// them. `None` when the goal is not of the fragment.
+///
+/// # Cost
+///
+/// One [`translate`]: every hypothesis and the goal are read, and the problem
+/// is copied once more by `stated`. Linear in the facts it states, each read at
+/// the cost of its own [`whnf`] and conversion.
+///
+/// # Mirrors
+///
+/// [`lus_core::arith::translate::translate`], the problem a goal is read as
+/// under the facts in scope (`lang.md` 3.1). The core can go on from the
+/// reading of the first hypotheses that it kept; this one reads every
+/// hypothesis each time.
 pub fn problem_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -245,6 +332,14 @@ pub fn problem_of<S: Terms>(
 /// the kernel's own checker runs it: a goal is decided only by a
 /// certificate that refutes its negation here. A goal that is not of the
 /// fragment, a counterexample and a search that fails all decide nothing.
+///
+/// # Cost
+///
+/// One [`decides_under`] with no facts of its own.
+///
+/// # Called by
+///
+/// [`crate::cells::array_content`].
 pub(crate) fn decides<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -256,6 +351,21 @@ pub(crate) fn decides<S: Terms>(
 /// As `decides`, with the types of `facts` read as hypotheses too: those a
 /// decided hole holds, for a goal its rule owes before anything else
 /// (`lang.md` 3.5, "The length").
+///
+/// # Cost
+///
+/// Collects the type of every local of `cx`, then one [`field_facts`] for each
+/// local: it goes into the records among them to `FIELD_DEPTH`, 8, and stops at
+/// `FIELD_FACTS`, 4096, facts in all, with one binder type and one projection
+/// for each field. Then one [`translate`] of all of them, one
+/// [`lus_decide::omega::decide`] and one [`refutes`].
+///
+/// Nothing is kept between calls. The caller asks it for each list typed
+/// against an array, so the facts of the whole context are read again for each.
+///
+/// # Called by
+///
+/// [`decides`].
 pub(crate) fn decides_under<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -511,7 +621,7 @@ fn premise<S: Terms>(kernel: &mut Kernel<'_, S>, goal: &Value) -> Result<Option<
     {
         return Ok(Some(inner.clone()));
     }
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let orders = [
         builtins.global(Known::PreludeIntLe),
         builtins.global(Known::PreludeIntLt),
@@ -582,16 +692,19 @@ fn prove_goal<S: Terms>(
                 Err(refused)
             }
         }
-        // The facts an `Objective` goal reads are the stored hypotheses.
+        // The facts an `Objective` goal reads are the stored hypotheses. A
+        // goal `Capturable(P)` reads `P` held at `0` (2.5, 3.8).
         Evidence::Objective => {
-            let Some(of) = objective::objective_of(kernel, goal)? else {
-                return Err(refused);
+            let holds = match objective::objective_of(kernel, goal)? {
+                Some(of) => objective::objective(kernel, &scope.cx, &of, &scope.hypotheses)?,
+                None => {
+                    let Some(of) = objective::captured_of(kernel, goal)? else {
+                        return Err(refused);
+                    };
+                    objective::captured(kernel, &scope.cx, &of, &scope.hypotheses)?
+                }
             };
-            if objective::objective(kernel, &scope.cx, &of, &scope.hypotheses)? {
-                Ok(())
-            } else {
-                Err(refused)
-            }
+            if holds { Ok(()) } else { Err(refused) }
         }
         // The facts a `NoMask` goal reads are the stored hypotheses
         // (`lang.md` 4.8).
@@ -626,7 +739,9 @@ fn prove_depth<S: Terms>(
     let Some((content, level)) = depth::goal_on_depth(kernel, goal)? else {
         return Err(refused);
     };
-    let mut bounds = depth::reaches(kernel, &scope.cx, &content)?;
+    // The facts on a depth among those the hole holds bound what nothing
+    // computes (`lang.md` 3.6).
+    let mut bounds = depth::reaches(kernel, &scope.cx, &content, &scope.known)?;
     if bounds.is_empty() {
         let zero = Value::new(ValueKind::Nat(BigUint::ZERO));
         bounds.push((scope.cx.clone(), zero));
@@ -1419,7 +1534,7 @@ fn read_proposition<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<Prop>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     if is_not(kernel, ty)
         && let ValueKind::Global(_, spine) = ty.kind()
         && let [Elim::App(args)] = spine.as_slice()
@@ -1728,7 +1843,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Frac, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         // A part that computes to a spelling over closed numbers is that
         // fraction (`lang.md` 2.10).
         if let Some((top, bottom)) = crate::forms::part_fraction(kernel, value)?
@@ -1847,7 +1962,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Lin, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         // A number first: a call all of whose arguments compute to closed
         // numbers is the number it computes to, before any other rule.
         if closed_call(kernel, &self.cx, value)?
@@ -1863,7 +1978,7 @@ impl Translation {
                 if let [pred] = args.as_slice() {
                     let mut count = 1i64;
                     let mut pred = pred.clone();
-                    let heads = rule_heads(&builtins);
+                    let heads = rule_heads(builtins);
                     loop {
                         // What a rule reads as it is written is read so, as
                         // `read_term` would, and only a computed `.Succ` is
@@ -1954,12 +2069,12 @@ impl Translation {
         }
         // A call of a function a rule reads that the rule did not read is
         // read through its definition.
-        if is_call_of(value, &rule_heads(&builtins)) {
+        if is_call_of(value, &rule_heads(builtins)) {
             return self.through_definition(kernel, value);
         }
         // Any other term is computed as conversion computes it, as far as
         // a call of a function a rule reads.
-        let normal = whnf_to(kernel, value, &rule_heads(&builtins))?;
+        let normal = whnf_to(kernel, value, &rule_heads(builtins))?;
         self.computed(kernel, value, &normal)
     }
 
@@ -1969,11 +2084,11 @@ impl Translation {
     /// read again by its head. A `bitwise` takes no step: it is an atom
     /// wherever it is not closed (`lang.md` 3.1).
     fn through_definition<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, value: &Value) -> Read {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         if is_call_of(value, &[builtins.global(Known::PreludeBitwise)]) {
             return self.atom(kernel, value);
         }
-        match unfold_once_to(kernel, value, &rule_heads(&builtins))? {
+        match unfold_once_to(kernel, value, &rule_heads(builtins))? {
             Some(normal) => self.computed(kernel, value, &normal),
             None => self.atom(kernel, value),
         }
@@ -1991,7 +2106,7 @@ impl Translation {
         value: &Value,
         normal: &Value,
     ) -> Read {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         match normal.kind() {
             ValueKind::Nat(_) => self.term(kernel, normal),
             ValueKind::Ctor(id, args)
@@ -2001,7 +2116,7 @@ impl Translation {
             {
                 self.term(kernel, normal)
             }
-            _ if is_call_of(normal, &rule_heads(&builtins)) => self.term(kernel, normal),
+            _ if is_call_of(normal, &rule_heads(builtins)) => self.term(kernel, normal),
             _ => self.atom(kernel, value),
         }
     }
@@ -2258,7 +2373,7 @@ impl Translation {
     }
 
     fn read_int<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, value: &Value) -> Read {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         // A number first, as for a `Nat`: `int_floor(5, 0)` is the number
         // the function gives.
         if closed_call(kernel, &self.cx, value)?
@@ -2314,12 +2429,12 @@ impl Translation {
         }
         // A call of a function a rule reads that the rule did not read is
         // read through its definition.
-        if is_call_of(value, &int_rule_heads(&builtins)) {
+        if is_call_of(value, &int_rule_heads(builtins)) {
             return self.int_through_definition(kernel, value);
         }
         // Any other term is computed as conversion computes it, as far as
         // a call of a function a rule reads.
-        let normal = whnf_to(kernel, value, &int_rule_heads(&builtins))?;
+        let normal = whnf_to(kernel, value, &int_rule_heads(builtins))?;
         self.int_computed(kernel, value, &normal)
     }
 
@@ -2332,8 +2447,8 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Read {
-        let builtins = *kernel.signature.builtins();
-        match unfold_once_to(kernel, value, &int_rule_heads(&builtins))? {
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        match unfold_once_to(kernel, value, &int_rule_heads(builtins))? {
             Some(normal) => self.int_computed(kernel, value, &normal),
             None => self.int_atom(kernel, value),
         }
@@ -2349,11 +2464,11 @@ impl Translation {
         value: &Value,
         normal: &Value,
     ) -> Read {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         if let Some(read) = self.int_ctor(kernel, normal)? {
             return Ok(read);
         }
-        if is_call_of(normal, &int_rule_heads(&builtins)) {
+        if is_call_of(normal, &int_rule_heads(builtins)) {
             return self.int(kernel, normal);
         }
         self.int_atom(kernel, value)
@@ -2368,7 +2483,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Option<Lin>, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         let ValueKind::Ctor(id, args) = value.kind() else {
             return Ok(None);
         };
@@ -2484,7 +2599,7 @@ impl Translation {
         value: &Value,
         of: &Value,
     ) -> Result<Lin, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         let Some(size) = builtins.global(Known::MemorySize) else {
             return self.atom(kernel, value);
         };
@@ -2573,11 +2688,11 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Option<BigInt>, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         let Some(nat_of) = builtins.global(Known::MachineNat) else {
             return Ok(None);
         };
-        let normal = whnf_to(kernel, value, &rule_heads(&builtins))?;
+        let normal = whnf_to(kernel, value, &rule_heads(builtins))?;
         let ValueKind::Global(id, spine) = normal.kind() else {
             return Ok(None);
         };
@@ -2636,10 +2751,11 @@ impl Translation {
     /// The bounds are read in order, and folded from the first: each next
     /// one makes an unknown `m` of the larger so far `a` and it, `b`, with
     /// `m = a` when `a - b >= 0` and `m = b` when `b - a - 1 >= 0`, as a
-    /// truncated `sub` is read. A part of `P` that nothing computes, and a
-    /// bound that is a binder inside `P`, leave `depth(P)` an atom. A
-    /// `depth` of a type convertible with an earlier one is that one's
-    /// unknown, and its bounds are still read.
+    /// truncated `sub` is read. A part of `P` that nothing computes is one
+    /// more bound, `depth` of that part, an atom; where that part is `P`
+    /// itself, `depth(P)` is that atom. A bound that is a binder inside `P`
+    /// leaves `depth(P)` an atom. A `depth` of a type convertible with an
+    /// earlier one is that one's unknown, and its bounds are still read.
     fn depth<S: Terms>(
         &mut self,
         kernel: &mut Kernel<'_, S>,
@@ -2649,14 +2765,27 @@ impl Translation {
         let Some(depth) = kernel.signature.builtins().global(Known::PreludeDepth) else {
             return self.atom(kernel, value);
         };
-        let reached = depth::reaches(kernel, &self.cx, of)?;
+        // Where `depth(P)` stands in a goal it is computed from `P` alone, as
+        // the core reads it.
+        let reached = depth::reaches(kernel, &self.cx, of, &[])?;
         let mut bounds = Vec::with_capacity(reached.len());
         for (cx, bound) in reached {
             let normal = whnf(kernel, &bound)?;
-            let uncomputed = matches!(normal.kind(), ValueKind::Global(id, _) if *id == depth);
             // A bound under binders of `P` that names one of them.
             let inside = cx.depth() != self.cx.depth() && !normal.reach().within(self.cx.depth());
-            if inside || uncomputed {
+            // `depth` of a part that nothing computes is read as an atom of
+            // its own, unless that part is `P`: it would be read again.
+            let itself = match normal.kind() {
+                ValueKind::Global(id, spine) if *id == depth => match spine.as_slice() {
+                    [Elim::App(args)] => match args.as_slice() {
+                        [part] => crate::conv::conv(kernel, self.depth, part, of)?,
+                        _ => true,
+                    },
+                    _ => true,
+                },
+                _ => false,
+            };
+            if inside || itself {
                 return self.atom(kernel, value);
             }
             bounds.push(bound);
@@ -2793,7 +2922,7 @@ fn read_number<S: Terms>(
     if let Some(number) = closed_number(kernel, value)? {
         return Ok(Some(number));
     }
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let layouts = [
         builtins.global(Known::MemorySize),
         builtins.global(Known::MemoryAlign),
@@ -2874,7 +3003,7 @@ fn closed_int<S: Terms>(
     cx: &Context,
     value: &Value,
 ) -> Result<Option<BigInt>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let normal = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = normal.kind() else {
         return Ok(None);
@@ -2921,6 +3050,25 @@ pub enum Checked {
 
 /// Runs `certificate` on a problem `lus_core` states. The problem is read
 /// as data, and what it has to be before any step is checked here.
+///
+/// # Cost
+///
+/// One [`Problem::of`], which copies the stated problem and checks that it
+/// fits, and one [`refutes`].
+///
+/// [`refutes`] walks the certificate once, a step at a time, on a stack of its
+/// own. Each step reads its facts with [`Problem::held`], which copies the fact
+/// it names. An `Add` step sums its parts, each a map over its unknowns. A
+/// `Split` copies the whole list of facts derived so far for its low side, so a
+/// certificate that splits `n` times in a row copies lists of up to `n` facts
+/// `n` times: quadratic in its depth, which is at most `MAX_CERTIFICATE_DEPTH`.
+/// The core checker keeps one list and cuts it back, and is linear.
+///
+/// # Mirrors
+///
+/// [`lus_core::arith::certificate::check`], the checker of certificates
+/// (`lang.md` 3.1). It is written apart from the core's, as this one's cost
+/// shows.
 pub fn check_certificate(stated: &problem::Problem, certificate: &Certificate) -> Checked {
     match Problem::of(stated) {
         Some(problem) => refutes(&problem, certificate),

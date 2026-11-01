@@ -823,7 +823,7 @@ fn collect_reports_nothing_on_the_library_of_the_repository() {
         ("std".to_string(), library.clone()),
         ("examples".to_string(), examples.clone()),
     ];
-    let files = crate::files::with_target(&DiskFiles, &library);
+    let files = crate::tests::target_over_disk(&library);
     let mut session = load(&files, &roots, &[library, examples]);
     collect(&mut session);
     assert!(

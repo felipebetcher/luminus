@@ -1,0 +1,34 @@
+// The size and the alignment of a type as words of the program: constants of
+// each instance, which the backend reads off the table of layouts. In
+// `cells`, `T` is a parameter, and the word is the size of the type it is
+// called at. `same` ties the word to `size(T)`, which the checker computes.
+
+(Host, puts) = std.effects;
+(size, size_word, align_word) = std.memory;
+
+Pair = type { Pair(a: u64, b: u8) };
+
+cells = function (T: 1 Type) -> (n: u64, same: Eq(nat(n), size(T))) {
+    size_word(T = T)
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    (n = whole, same = known) = cells(T = Pair);
+    // The checker computes the size of `Pair` too, so the word is 16 by the
+    // equation, and the test below is the program's own.
+    sixteen: Eq(nat(whole), 16) = known;
+    (n = a) = align_word(T = Pair);
+    (n = b) = size_word(T = Array(u8, 3));
+    match whole == 16 {
+        .Yes { puts(text = "a Pair is 16 bytes"); }
+        .No { puts(text = "the size is wrong"); }
+    };
+    match a == 8 {
+        .Yes { puts(text = "aligned at 8"); }
+        .No { puts(text = "the alignment is wrong"); }
+    };
+    match b == 3 {
+        .Yes { puts(text = "three bytes are 3 bytes"); }
+        .No { puts(text = "the array is wrong"); }
+    };
+};

@@ -66,6 +66,11 @@ codes! {
     LABEL_NEVER_MENTIONED = 1012, "a label is never mentioned";
     /// Two roots of the command line with one name, or one directory named twice.
     ROOTS_CLASH = 1013, "a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder";
+    /// A name in a list of attributes that is no attribute.
+    UNKNOWN_ATTRIBUTE = 1014, "an unknown attribute";
+    /// An attribute before what it cannot apply to, with arguments, twice, or
+    /// beside its opposite.
+    ATTRIBUTE_DOES_NOT_FIT = 1015, "an attribute that does not fit where it stands";
     /// A term whose type is not the one its place asks for.
     TYPE_MISMATCH = 2001, "type mismatch";
     /// A term whose type the elaborator could not work out.
@@ -158,6 +163,13 @@ codes! {
     MAIN_IS_NAMED = 2041, "a mention of `main`";
     /// A `match` on an `Exited`, which is only given back.
     MATCH_ON_EXITED = 2042, "a `match` on an `Exited`";
+    /// An `await` where no state of the machine of an async function can
+    /// stand, or outside an async body.
+    AWAIT_WHERE_NO_STATE_STANDS = 2043, "an `await` where no async body stops";
+    /// What lives across an `await` and no state can keep: a value of the
+    /// driver's `Later`, a token in a field of a record, a type that names
+    /// what the driver gives.
+    NOT_KEPT_ACROSS_AN_AWAIT = 2044, "what lives across an `await` cannot be kept";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.
@@ -216,7 +228,7 @@ codes! {
     /// A `Mask` or an `Opened` in the type of a field, of a state given to
     /// `spawn`, of the content of an invariant or of the kept part of a
     /// `Trade`.
-    MASK_OR_OPEN_INVARIANT_STORED = 4025, "a mask or an open invariant is stored";
+    MASK_OR_OPEN_INVARIANT_STORED = 4025, "a mask, an open invariant or a `Blocking` is stored";
     /// An atomic instruction given an order that it does not admit: a load
     /// at an order that releases, a store at one that acquires, a fence at
     /// `.Relaxed`.

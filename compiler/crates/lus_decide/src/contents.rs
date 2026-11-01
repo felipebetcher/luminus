@@ -1990,7 +1990,7 @@ fn decided(
 
 /// Marks the binders a term under `under` of them names.
 fn named(cx: &Cx, term: TermId, under: u32, needed: &mut [bool]) -> Result<(), CoreError> {
-    for ix in lus_core::strict::variables_named(cx, term)? {
+    for ix in lus_core::strict::variables_named(cx, term, Lvl(under))? {
         if let Some(at) = under.checked_sub(ix.saturating_add(1))
             && let Some(slot) = needed.get_mut(at as usize)
         {
@@ -2635,6 +2635,7 @@ fn decision_match(
         branches,
         default: None,
         on_a_binding: false,
+        place: None,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }

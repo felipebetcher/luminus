@@ -1,0 +1,55 @@
+// A parent awaits a child whose result is typed by the child's arguments,
+// and gives what the child gives back in its own result. Where the parent
+// resumes after the child's stop, the state keeps the equation of the
+// child's arguments to the values the parent passed, so the token comes back
+// at the parent's descriptor (lang.md 4.11).
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+(Descriptor, Open, Instant, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+// The instant a millisecond from now, or never where the clock fails.
+soon = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration = 1000000))
+};
+
+nap = async function (file: Descriptor, open: Open(file, .NonBlocking), until: Instant) -> (n: u8, open: Open(file, .NonBlocking)) {
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    (n = 1, open = open)
+};
+
+naps = async function (file: Descriptor, open: Open(file, .NonBlocking), until: Instant) -> (n: u8, open: Open(file, .NonBlocking)) {
+    (n = k, open = back) = nap(file, until, open = open).await;
+    (n = k, open = back)
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = .Opened(file = f, open = o)) =
+        system.listen_tcp(at = .Endpoint(address = system.loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    (until) = soon();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(naps, (file = f, until, open = o))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = naps(file = f, until, open = o), at = cell, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (n = k, open = back)) = memory.move_out(at = cell.result.ref);
+    match k == 1 {
+        .Yes { puts(text = "the parent gave the child's count and the listener back"); }
+        .No { puts(text = "the parent gave another count"); }
+    };
+    system.close_descriptor(file = f, open = back);
+    memory.free(at = cell);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

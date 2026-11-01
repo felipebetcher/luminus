@@ -15,6 +15,14 @@ use num_bigint::BigUint;
 use crate::level::Level;
 
 /// A value, shared. Cloning one copies a pointer.
+///
+/// # Invariants
+///
+/// A node never changes after it is made, but for two answers kept in it once:
+/// which variables it may mention ([`Value::reach`]) and its weak head normal
+/// form ([`Value::known_normal`]). Both are found at most once and die with the
+/// node. Identity is the pointer: [`Value::same`] and [`Value::address`] say
+/// whether two values are one node, never whether they are equal.
 #[derive(Clone, Debug)]
 pub struct Value(Rc<Node>);
 
@@ -37,6 +45,13 @@ struct Node {
 
 /// Which variables a value or an environment may mention, as two bounds: a
 /// variable outside them is not mentioned, and one inside them may be.
+///
+/// # Invariants
+///
+/// `context` bounds the variables of a context, below [`FIRST_PLACEHOLDER`], and
+/// `closures` the variables of closures, from it on. Joining two reaches only
+/// widens the bounds, so an answer of "may" is never wrong and an answer of "not"
+/// is always right.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Reach {
     /// One past the highest variable of a context mentioned, a level below
@@ -85,6 +100,14 @@ impl Reach {
 
     /// False when no variable that `map` binds is mentioned. True says
     /// nothing, as for one variable.
+    ///
+    /// # Cost
+    ///
+    /// Two range queries on `map`, so logarithmic in its size.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::substitute`].
     pub fn may_mention_any<T>(self, map: &BTreeMap<Lvl, T>) -> bool {
         let context = map.range(..Lvl(self.context)).next().is_some();
         let closures = self
@@ -93,14 +116,44 @@ impl Reach {
         context || closures
     }
 
-    /// True when no variable is mentioned. False says nothing: an
-    /// environment may hold a variable that nothing reads.
-    pub fn mentions_none(self) -> bool {
-        self.context == 0 && self.closures.is_none()
+    /// One past the highest variable of a context that may be mentioned: a
+    /// depth above every such variable.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Called by
+    ///
+    /// `crate::size::several`.
+    pub fn context_end(self) -> Lvl {
+        Lvl(self.context)
+    }
+
+    /// True when every variable mentioned is a variable of a closure from
+    /// `first` to before `end`. False says nothing: the bounds may hold a
+    /// variable that is not mentioned.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Called by
+    ///
+    /// `crate::size::names_only`.
+    pub fn among(self, first: Lvl, end: Lvl) -> bool {
+        self.context == 0
+            && self
+                .closures
+                .is_none_or(|(low, high)| first.0 <= low && high < end.0)
     }
 
     /// False when the variable `lvl` is not mentioned. True says nothing:
     /// the variable is inside the bounds, and may be mentioned or not.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn may_mention(self, lvl: Lvl) -> bool {
         if lvl.0 < FIRST_PLACEHOLDER {
             lvl.0 < self.context
@@ -192,7 +245,9 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
             visit(Part::Value(elem));
             visit(Part::Value(len));
         }
-        ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => visit(Part::Value(at)),
+        ValueKind::Frame(at) | ValueKind::FieldAt(at, _) | ValueKind::ArmAt(at, ..) => {
+            visit(Part::Value(at));
+        }
         ValueKind::ValueAt(ty, at) | ValueKind::FrozenValue(ty, at) => {
             visit(Part::Value(ty));
             visit(Part::Value(at));
@@ -250,6 +305,10 @@ fn find_reach<'v>(part: Part<'v>) -> Reach {
 
 impl Value {
     /// A value of this shape.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one allocation.
     pub fn new(kind: ValueKind) -> Self {
         Value(Rc::new(Node {
             kind,
@@ -260,6 +319,14 @@ impl Value {
     }
 
     /// The weak head normal form of the value, when `whnf` found it.
+    ///
+    /// # Cost
+    ///
+    /// One read of the node and a clone of a pointer.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::whnf`].
     pub(crate) fn known_normal(&self) -> Option<Value> {
         self.0
             .normal
@@ -280,6 +347,19 @@ impl Value {
 
     /// Keeps `normal` as the weak head normal form of the value, and says
     /// that `normal` is one.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it sets two cells of the nodes, once each.
+    ///
+    /// # Invariants
+    ///
+    /// A node never holds itself: a value that is its own normal form keeps `None`,
+    /// and `normal` keeps `None` as well, so the next `whnf` of either is a read.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::whnf`].
     pub(crate) fn keep_normal(&self, normal: &Value) {
         if normal.same(self) {
             let _ = self.0.normal.set(None);
@@ -296,6 +376,19 @@ impl Value {
 
     /// Which variables the value may mention: in its spines, its arguments,
     /// and the environments of its closures.
+    ///
+    /// # Cost
+    ///
+    /// A value asked before is one read. Otherwise it walks the parts that have no
+    /// reach yet, with a stack of its own, and keeps the reach of each; so over the
+    /// whole run every node is walked once, however many times it is asked, and a
+    /// deep value or a long environment costs no stack of the program.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::substitute`], `crate::eval::subst_value`,
+    /// `crate::matching::mentions`, `crate::size::several`,
+    /// `crate::size::names_only`, `crate::arith::Translation::depth`.
     pub fn reach(&self) -> Reach {
         match self.0.reach.get() {
             Some(known) => known,
@@ -308,6 +401,17 @@ impl Value {
     /// [`SHARED_VARS`] one value stands for every variable of its level: a
     /// walk makes one at each binder it goes under, and two of one level
     /// are then found the same without a comparison.
+    ///
+    /// # Cost
+    ///
+    /// Constant time once the table of shared variables reaches `lvl`; the first
+    /// call at a level makes every variable below it, so linear in the level, once
+    /// per thread. At [`SHARED_VARS`] and above it makes a node each time.
+    ///
+    /// # Called by
+    ///
+    /// `crate::forms::record_of`, `crate::class::Walk::formula_of_type`,
+    /// `crate::typing::path_type`.
     pub fn var(lvl: Lvl) -> Self {
         if lvl.0 >= SHARED_VARS {
             return Value::new(ValueKind::Var(lvl, Few::new()));
@@ -399,6 +503,10 @@ pub enum ValueKind {
     /// The address of the field of that number of the record at that
     /// address (`lang.md` 2.10).
     FieldAt(Value, u32),
+    /// The address of the field of that number of that constructor, in the
+    /// cell at that address of a variant (`lang.md` 2.10). It names that
+    /// field whatever the cell holds.
+    ArmAt(Value, CtorId, u32),
     /// The bytes of a string literal, a `Str`: what the literal is in an
     /// erased position (`lang.md` 2.11).
     Bytes(StrId),
@@ -424,6 +532,12 @@ pub enum ValueKind {
 /// are kept in place, so a call with one or two arguments, or a head with
 /// one or two eliminations waiting, is one allocation with its value rather
 /// than three; a longer list is a vector. It reads as a slice.
+///
+/// # Invariants
+///
+/// The items keep the order they were pushed in. Where they are kept is not
+/// visible but in the cost: a push that makes the third item moves the first
+/// two into a vector.
 #[derive(Clone, Debug)]
 pub struct Few<T>(Held<T>);
 
@@ -443,6 +557,10 @@ impl<T> Few<T> {
     }
 
     /// An empty list with room for `capacity` items.
+    ///
+    /// # Cost
+    ///
+    /// Allocates a vector only for a capacity past two; no item is made.
     pub fn with_capacity(capacity: usize) -> Self {
         if capacity <= 2 {
             Few::new()
@@ -452,6 +570,11 @@ impl<T> Few<T> {
     }
 
     /// The list with `item` added at its end.
+    ///
+    /// # Cost
+    ///
+    /// Constant time, but the push that makes a third item moves the two in place
+    /// into a vector. A list built by `n` pushes costs linear in `n`.
     pub fn push(&mut self, item: T) {
         self.0 = match std::mem::replace(&mut self.0, Held::Zero) {
             Held::Zero => Held::One([item]),
@@ -479,6 +602,10 @@ impl<T> Few<T> {
     }
 
     /// The items, in a vector.
+    ///
+    /// # Cost
+    ///
+    /// Moves the items; allocates unless the list already is a vector.
     pub fn into_vec(self) -> Vec<T> {
         match self.0 {
             Held::Zero => Vec::new(),
@@ -700,6 +827,13 @@ pub enum Closure {
 /// the type of a constructor they are erased and implicit, whatever the
 /// binders of the type former say. The kernel adds no telescope to the
 /// store, so the value says it instead.
+///
+/// # Invariants
+///
+/// The binders are those of `made` when it is set, and then `id` names nothing;
+/// otherwise they are those of `id`, then those of `rest`. `env` holds the
+/// values of the variables the binders mention from outside, and is shared with
+/// the closure beside it, not copied.
 #[derive(Clone, Debug)]
 pub struct Telescope {
     /// The values of the variables the binders mention from outside.
@@ -720,6 +854,13 @@ pub struct Telescope {
 /// the cut of an access gives, and the type of the cell of a field whose
 /// type mentions other fields (`lang.md` 2.10). The kernel adds no telescope
 /// to the store, so the value holds them.
+///
+/// # Invariants
+///
+/// `binders` and `types` have one entry for each field. The type of the binder
+/// of number `i` mentions the variables `first` to `first + i - 1` for the
+/// binders before it and no other variable of its own, so [`crate::eval::binder_type`]
+/// substitutes the values of those binders for them.
 #[derive(Debug)]
 pub struct Made {
     /// One binder for each field. The type of each is in `types`: its `ty`
@@ -738,6 +879,14 @@ pub struct Made {
 
 impl Telescope {
     /// The binders of a term's telescope, under `env`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it keeps the pointer to `env`.
+    ///
+    /// # Called by
+    ///
+    /// `crate::eval::eval_term`.
     pub fn of_term(env: Env, id: TelescopeId) -> Self {
         Telescope {
             env,
@@ -749,6 +898,10 @@ impl Telescope {
     }
 
     /// The binders `made`, which no telescope of the store writes.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one allocation for `made`.
     pub fn of_made(made: Made) -> Self {
         Telescope {
             env: Env::new(),
@@ -764,6 +917,15 @@ impl Telescope {
 /// It is a shared list, so extending one keeps the other and two closures
 /// made in one scope share it. A call binds every argument at once, so the
 /// variables bound together are one cell of the list.
+///
+/// # Invariants
+///
+/// Cells are never changed after they are made, so the environments that share
+/// a tail share it for good. `len` of a cell is the number of variables in it and
+/// in every cell below; the jump pointer of a cell names a cell below it, so a
+/// variable is found in a number of steps that grows as the logarithm of its
+/// distance. Identity is the pointer of the last cell ([`Env::same`],
+/// [`Env::address`]), and the empty environment is the null pointer.
 #[derive(Clone, Debug, Default)]
 pub struct Env(Option<Rc<EnvCell>>);
 
@@ -839,6 +1001,10 @@ impl Env {
     }
 
     /// This environment with one more variable, bound last.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one cell, and the cells below are shared.
     pub fn push(&self, value: Value) -> Self {
         self.cell(Block::One([value]), 1)
     }
@@ -873,6 +1039,15 @@ impl Env {
     }
 
     /// Which variables the values of this environment may mention.
+    ///
+    /// # Cost
+    ///
+    /// As [`Value::reach`]: asked once per cell over the whole run, then one read.
+    /// The walk covers the values of every cell below that has no reach yet.
+    ///
+    /// # Called by
+    ///
+    /// `crate::eval::subst_env`, `crate::matching::mentions`.
     pub fn reach(&self) -> Reach {
         match Part::Env(self).known() {
             Some(known) => known,
@@ -897,6 +1072,15 @@ impl Env {
 
     /// The value of the variable that the index `ix` means, or `None` when it
     /// reaches past the environment.
+    ///
+    /// # Cost
+    ///
+    /// Logarithmic in the distance of the variable from the last one: it follows
+    /// jump pointers, then reads one value of a cell.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::eval`], `crate::eval::eval_term`.
     pub fn get(&self, ix: Ix) -> Option<&Value> {
         let lvl = self.len().checked_sub(ix.0.checked_add(1)?)?;
         let at = self.holding(lvl).0.as_deref()?;
@@ -922,6 +1106,16 @@ impl Env {
     }
 
     /// This environment with `values` bound after it, the first one first.
+    ///
+    /// # Cost
+    ///
+    /// Clones each of `values` into one new cell, so linear in their number; the
+    /// environment below is shared, not copied. An empty `values` gives the
+    /// environment itself.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::open`], [`crate::eval::take_apart`], `crate::eval::unfold_fix`.
     pub fn extend(&self, values: &[Value]) -> Self {
         if values.is_empty() {
             return self.clone();
@@ -932,6 +1126,11 @@ impl Env {
 
     /// The variables bound last at once, the first one first, and the
     /// environment before them; `None` when no variable is in scope.
+    ///
+    /// # Called by
+    ///
+    /// `crate::eval::subst_env`, `crate::matching::mentions`,
+    /// `crate::strict::env_values`.
     pub fn split(&self) -> Option<(&[Value], &Env)> {
         self.0
             .as_deref()
@@ -939,6 +1138,16 @@ impl Env {
     }
 
     /// The environment of the first `len` variables of this one.
+    ///
+    /// # Cost
+    ///
+    /// Finds the cell by jump pointers, so logarithmic in the distance, and, when the
+    /// cut falls inside a cell, clones the values of the part kept into a new cell:
+    /// linear in the width of that cell.
+    ///
+    /// # Called by
+    ///
+    /// `crate::typing::env_below`.
     pub fn first(&self, len: u32) -> Env {
         let Some(last) = len.checked_sub(1) else {
             return Env::new();
@@ -960,6 +1169,16 @@ impl Env {
     }
 
     /// The value of every variable, the last bound first.
+    ///
+    /// # Cost
+    ///
+    /// Walks every cell and clones every value into a new vector, so linear in the
+    /// number of variables on each call.
+    ///
+    /// # Called by
+    ///
+    /// `crate::forms::occurring_in`, `crate::conv::envs`,
+    /// `crate::arith::Frac::whole`.
     pub fn values(&self) -> Vec<Value> {
         let mut out = Vec::with_capacity(self.len() as usize);
         let mut at = self;
@@ -978,6 +1197,14 @@ impl Env {
 
     /// True when the two are the same environment, not two equal ones. This is
     /// the identity the cache of `whnf` keys on.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one pointer comparison.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::whnf_term`], [`crate::eval::eval`].
     pub fn same(&self, other: &Env) -> bool {
         match (&self.0, &other.0) {
             (None, None) => true,
@@ -992,10 +1219,21 @@ impl Value {
     /// parts of an `Array`, the type of a frame mark, the address of a
     /// field, or the type and the value of the address of a closed value.
     /// Any other value has none.
+    ///
+    /// # Cost
+    ///
+    /// Clones at most two pointers into a new vector.
+    ///
+    /// # Called by
+    ///
+    /// `crate::strict::children_of`, `crate::positivity::Walker::occurs_value_inner`,
+    /// `crate::matching::mentions`, `crate::forms::occurring_in`.
     pub fn memory_parts(&self) -> Vec<Value> {
         match self.kind() {
             ValueKind::Array(elem, len) => vec![elem.clone(), len.clone()],
-            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => vec![at.clone()],
+            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) | ValueKind::ArmAt(at, ..) => {
+                vec![at.clone()]
+            }
             ValueKind::ValueAt(ty, at) | ValueKind::FrozenValue(ty, at) => {
                 vec![ty.clone(), at.clone()]
             }
@@ -1131,7 +1369,9 @@ impl Dismantle {
                 self.env(env);
                 self.spine(spine);
             }
-            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => self.value(at),
+            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) | ValueKind::ArmAt(at, ..) => {
+                self.value(at);
+            }
             ValueKind::Array(one, two)
             | ValueKind::ValueAt(one, two)
             | ValueKind::FrozenValue(one, two) => {
@@ -1205,6 +1445,7 @@ fn holds_parts(kind: &ValueKind) -> bool {
         | ValueKind::Array(..)
         | ValueKind::Frame(_)
         | ValueKind::FieldAt(..)
+        | ValueKind::ArmAt(..)
         | ValueKind::ValueAt(..)
         | ValueKind::FrozenValue(..) => true,
     }

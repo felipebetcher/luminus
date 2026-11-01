@@ -15,6 +15,10 @@ macro_rules! define_id {
 
             impl $name {
                 /// The id of the thing that sits at `index` in its vector.
+                ///
+                /// # Cost
+                ///
+                /// Constant time: one add and one niche check.
                 pub fn new(index: u32) -> Self {
                     // A run never makes `u32::MAX` nodes, so the saturation
                     // below is not reachable; it only keeps this total.
@@ -69,6 +73,12 @@ define_id! {
 /// multiply spreads well enough over a table. It is the hash rustc keeps
 /// its own tables with. The default hasher withstands keys chosen to
 /// collide, at a cost a walk that hashes every node it reads feels.
+///
+/// # Invariants
+///
+/// It is for keys the compiler makes itself, ids and addresses. It does not
+/// withstand keys chosen to collide, and nothing that reads a source file may
+/// choose a key it hashes.
 #[derive(Clone, Copy, Default)]
 pub struct IdHasher(u64);
 
@@ -113,6 +123,11 @@ pub struct Name(pub u32);
 
 /// Where a term came from. The elaborator gives the number and maps it back to
 /// a span, so the core needs to know nothing about files.
+///
+/// # Invariants
+///
+/// Zero is [`Origin::CHECKER`] and no place in the source has it; the
+/// elaborator numbers places from one.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Origin(pub u32);
 
@@ -189,6 +204,10 @@ pub enum Class {
 
 impl Class {
     /// The class of the two answers.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match on two booleans.
     pub fn of(in_program: bool, used_once: bool) -> Class {
         match (in_program, used_once) {
             (true, true) => Class::One,
@@ -213,6 +232,11 @@ impl Class {
     /// program when a part is, and used once when a part is (`lang.md` 2.4).
     /// So `1` is above every class, `0` is below every class, and `*` with
     /// `tracked` gives `1`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: two [`Class::in_program`] and two [`Class::used_once`], then
+    /// one [`Class::of`].
     pub fn join(self, other: Class) -> Class {
         Class::of(
             self.in_program() || other.in_program(),
@@ -221,6 +245,10 @@ impl Class {
     }
 
     /// How the class is written in front of a type.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match on the four classes.
     pub fn as_str(self) -> &'static str {
         match self {
             Class::Zero => "0",

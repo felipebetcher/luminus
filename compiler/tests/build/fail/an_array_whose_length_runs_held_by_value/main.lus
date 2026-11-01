@@ -9,6 +9,6 @@ first = function (count: u64, xs: Array(u64, nat(count))) -> u64 {   //~ ERROR L
     0
 };
 
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     exit(status = first(count = 3, xs = [1, 2, 3]))
 };

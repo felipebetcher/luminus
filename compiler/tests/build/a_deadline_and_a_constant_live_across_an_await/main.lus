@@ -1,0 +1,53 @@
+// A loop that reads the clock before each `await` and asks for a sleep until
+// the deadline it read: the request names the deadline, so the state keeps
+// it erased, and the turn the stop resumes binds it erased again (lang.md
+// 2.5, 2.14). A local bound to a value in hand, `step: u64 = 2`, is read in
+// the program after the `await`, so the state keeps its value.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant, Duration, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+counts = async function () -> u64 {
+    step: u64 = 2;
+    loop (left: u64 = 3, sum: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = 0 < left else { .No { sum } };
+        (until) = wake_at(duration = short);
+        .Sleep(result = slept) = driver.sleep_until(until).await;
+        match slept {
+            .Ok { puts(text = "slept"); }
+            .Error { puts(text = "the sleep failed"); }
+        };
+        .Yes = sum < 100 else { .No { sum } };
+        self(left = left - 1, sum = sum + step)
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(counts, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = counts(), at = cell, rt = here, D = inline) else { .Error(reason) { .Error(reason) } };
+    match cell.result == 6 {
+        .Yes { puts(text = "the task counted 6"); }
+        .No { puts(text = "the task counted another number"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

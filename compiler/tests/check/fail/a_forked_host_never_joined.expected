@@ -1,0 +1,9 @@
+error[LUS4001]: usage of `name` does not match its type: `lost` is used 0 times, and its binder says `tracked`
+ --> compiler/tests/check/fail/a_forked_host_never_joined/main.lus:8:5
+  |
+8 |     (host = mine, child = lost) = fork_host();   //~ ERROR LUS4001
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = path: lost
+  = mark: tracked
+  = count: 0 times
+1 error

@@ -389,7 +389,7 @@ read = function (
     (got, token = held)
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     cells: Array(u64, 4) = [5, 6, 7, 8];
     (name = table, token = whole) = ghost.start(
         law = slots(4),

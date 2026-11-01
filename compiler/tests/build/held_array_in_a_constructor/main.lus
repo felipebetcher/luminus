@@ -46,7 +46,7 @@ around = function (block: Block) -> u64 {
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     inputs: Array(u64, 1) = [42];
     seed = inputs[0];
     sizes: Array(u32, 1) = [7];

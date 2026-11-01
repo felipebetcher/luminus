@@ -1,9 +1,9 @@
-error[LUS2001]: type mismatch: expected `u64`, found `memory.Ref(effects.Str)`
+error[LUS2001]: type mismatch: expected `u64`, found `std.memory.Ref(std.effects.Str)`
  --> compiler/tests/elab/fail/a_string_where_a_number_is_expected/main.lus:9:5
   |
 9 |     "tick"   //~ ERROR LUS2001
   |     ^^^^^^
   = expected: u64
-  = found: memory.Ref(effects.Str)
-  = difference: at = the scrutinee, expected = Integer, found = memory.Ref
+  = found: std.memory.Ref(std.effects.Str)
+  = difference: at = the scrutinee, expected = Integer, found = std.memory.Ref
 1 error

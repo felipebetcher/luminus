@@ -250,6 +250,18 @@ the move in front of it, as a call of a `tracked function` of `memory.lus`
 or `device.lus` or as a built-in form, and elaborates the statement again.
 So the core and the kernel check a move as they check any call.
 
+**The token search by an index** (`tokens::scope::Index`). A request does
+not read every local of the body. `Ctx` keeps the places of the locals that
+hold a token not used, by the former of each token, the places a fact of a
+former may stand in, and the uses by local. A local is read into it the
+first time a read meets it, and what was read is kept with the local. A
+place whose tokens are all used leaves it, a truncation cuts it, and an edit
+in place reads the local again. A local whose read stood on an unknown or a
+definition is read at every request. Where the scope goes back (a rewind,
+a scope entered again, a new definition) or a use is taken back, the index
+is made again at the next read. A read for an error still goes over every
+local.
+
 **A request whose address is a `match`** (`cases`, `lang.md` 4.6). The
 request is answered under each constructor of the scrutinee the address is
 stuck on, up to eight scrutinees. A local that nothing defined is split on
@@ -308,6 +320,15 @@ Steps 2 to 7 are `Ctx::end_of_definition`.
 13. The body is set, and a top-level value of class `1` or `tracked` is
     refused.
 
+**What a finished definition keeps.** On the command line's run
+(`top::elaborate_each`, `Ctx::compact_definitions`), each finished
+definition cuts the store back to its mark and writes again what the
+signature reaches of what it made (`TermStore::cut_back`, `Tail`,
+`Signature::relocate`), and its unknowns lose their solutions. The sites of
+its holes keep where they are and which unknown, and the unknowns let go of
+their environments. A run whose reader reads the unknowns or the sites of
+holes after it, as tests do, keeps the store whole.
+
 **Holes.** A hole reads its hypotheses where the `_` is written. It is
 decided at the end of the definition, so that unification fixes its type
 first (`lang.md` 3.1, "When"). A hole whose type is fixed is decided earlier
@@ -324,6 +345,32 @@ The checker asks goals of 3.1 and 3.2 of its own where it stands, with the
 hypotheses in scope there (`Ctx::ask`): the bound of a read, what a move
 or a fact needs. A proof is the term a hole of that goal written there
 would be filled with.
+
+**What a hole reads first** (`holes::Decide::rings`). A goal is decided
+under every hypothesis in scope (`lang.md` 3.1), but it is tried first
+under two smaller scopes: the facts that mention a variable of the goal,
+then every fact the goal reaches through a chain of facts that share a
+variable. A definition in force is an equation between its variable and
+those of its value, and a link of such a chain. A ring is tried only where
+it has more facts than the one before and fewer than the whole scope, and
+a goal that mentions no variable, such as `Empty`, reads every fact at
+once. What fails under the rings is decided under the whole scope, so the
+answer is the one the rule gives: a goal that only a contradiction among
+facts it does not reach proves is still proved.
+
+**What a hole unfolds** (`holes::closing`). A decided hole is a goal closed
+over the locals it reads, with every definition a branch made unfolded. It
+unfolds a definition only where its goal, the proofs it holds or the types
+of the binders it keeps reach it, directly or through the definitions they
+name in turn (`holes::reach`). A name nothing reaches stays a variable, so
+a scope with a name for each statement before it costs a hole what the hole
+reads. Where the definitions it reaches name each other in a ring, every
+definition is unfolded, as before. The site of each hole moves each name in
+scope under the binders of its unknown (`hypotheses::refinements`); a name
+moved under the same binders before it is kept (`Ctx::moved_names`) and
+taken again by the next site, and a checkpoint drops the ones moved after
+it when the context goes back to it, since such a value may name a term the
+rewind takes back.
 
 `holes` picks the procedure by the head of the goal and stores the evidence
 in a `Decided` term: the closed goal, the hypotheses it read, and the
@@ -356,6 +403,57 @@ interpret is an unknown number, and a hypothesis it cannot read is dropped.
 That can lose a proof and never makes one up. Every certificate is run
 through `lus_core::arith::certificate` before it leaves the search, and
 every counterexample is evaluated against the problem.
+
+**Names** (`indices`, `lus_core::eval::Names`, `lang.md` 4.2). Where a
+statement ends, each index of a token made since the last look that is
+built over another, a constructor with a field of its own type (`.Cons`,
+`.Succ`) or a call that gives a value of such a type (`snoc`, `append`), is
+bound to an erased local, a name. A name is the identity of a value, not a
+variable inside values. `Cx` keeps the value of each name by level and by
+identity (`Cx::named`). `quote` with names on (`Cx::with_names`) and the
+renaming of a solution write the name where they meet that very value;
+every other reader reads the value as it is, so no rule changes.
+Conversion holds two values of one identity equal, and the pattern
+unifier reads a named value as the name's variable. The mark of what was
+looked at goes back with the locals, so the tuple a `match` leaves, which
+stands where its branches' locals stood, is looked at too: the trace after
+a `match` is named as one step over the name before it.
+
+The table of names is kept by state: each name given or taken back is one
+node over the state before it, and is never changed, so a state is a
+number, and a saved stack of definitions keeps the number. Going to
+another state takes back the nodes to the state both come from and gives
+the nodes from there, as the rerooting of a persistent array does
+(Baker; Conchon and Filliâtre). Nothing is cut at a rewind: a scope entered
+again may give names in an older state while the newer one is saved.
+
+**The finder of a trace** (`trace`, `lang.md` 4.2). The proof that a
+`Host` is at `append(did, done)` is built from the layers of the trace held,
+innermost first. Each layer's proof and the list in front so far are bound
+in turn (`trace::layers_out`), and the list is a name while the layers
+after it are written, so the proof of a trace of many layers is one binding
+of each and not each list written again at every layer. A request a cast
+answers gives its unknown the term written (`Unifier::solve_written`), not
+the value read back from it, which would walk as a tree what the proof
+shares; the unknown is solved where it was made, under the rule a solution
+by comparison follows, and the waiting equations are tried again.
+
+**Unknowns by reference** (`lus_core::meta`). An unknown refers to its
+scope instead of copying it. The scope is a tree of nodes, one per binder
+the elaborator brings into scope (`Ctx::push`), each with its parent,
+level, name, type, mark, and whether a solution may name it; a jump
+pointer finds the ancestor at a level in logarithmic steps. An unknown
+keeps the node of its innermost binder, its depth, the environment as it
+stood, and its type written in its scope: making one is constant in the
+scope. `Term::Meta(m)` alone is `m` read in its own scope. `Term::MetaIn(m,
+args)` is `m` read elsewhere, with one value for each level a solution may
+name, and `Elim::Scope(args)` is the same on a value, only ever the first
+elimination of a `Flex`. An environment knows which scope it is, so
+evaluation tells in logarithmic steps whether an unknown reads its own
+scope (`MetaStore::reads_own_scope`). A solution is a term at the depth of
+the unknown's scope, and its value is that term evaluated where the unknown
+was made. A reader that wants a function type over the scope, a decided hole
+or `lus_decide::closed`, gets it from the tree (`meta::closed_type`).
 
 **Termination.** A statement is elaborated with no fuel first, and the
 structural check (`lus_core::check::recursion`) runs on what that made. Each
@@ -393,7 +491,13 @@ makes, where an address is a symbol and not a number, and where `read` and
 ### 3.4 The core and its passes
 
 **The core.** Terms live in a store and name each other by id. A `Term` is
-16 bytes, which a test asserts. Terms are not hash-consed. Functions, calls
+16 bytes, which a test asserts. A node with no list of its own, a variable,
+a global, a projection, a literal number, an unknown, is shared: adding one
+equal to a node of the store, at the same origin, gives back that node
+(`TermStore::add`), and a leaf the checker makes has a slot of its own. A
+node that holds a list of its own, a call, a function, a tuple, a `let`, a
+`match`, is made anew at each add, and so is a node made apart for what an
+overwrite writes later (`TermStore::add_apart`). Functions, calls
 and tuples are n-ary. Evaluation (`eval`) is normalization by evaluation
 with glued values: a call of a definition keeps the call as written and its
 unfolding. Conversion (`conv`) is one traversal and is unification too.
@@ -640,8 +744,10 @@ of a cycle with a `Type` binder or a key finds no slot for a held array,
 the whole program is walked again from the start, with the instances each
 one reaches by tail calls, which the first walk collected.
 
-Three passes over the runtime IR follow the walk. `lower/elide` drops the
-copies of a held block that are the same memory. `lower/facts` settles the
+Four passes over the runtime IR follow the walk. `lower/elide` drops the
+copies of a held block that are the same memory. `lower/forward` drops a
+lambda that only calls another function with its own parameters, and its
+uses take that function. `lower/facts` settles the
 facts that rest on the whole program, whether a function returns, and the
 size behind each `dereferenceable` address, which is the target's. Then the
 program is held against the verifier and the layouts of the target; a
@@ -675,10 +781,11 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime, by its class and its size, and what a `match` is at runtime. A token is erased |
 | `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory, one that holds such an array, whose constructors hold more than 4,096 scalars together, or that needs no tag, has a variant of every leaf in memory, for its layout alone, with no tag where the type needs none |
-| `lower/body` | The body of one instance: a `match` is a switch, or the one branch taken where its scrutinee is closed over keys or names a top-level definition whose value is a constructor, a C function named as a value is LUS6014, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do |
+| `lower/body` | The body of one instance: a `match` is a switch, or the one branch taken where its scrutinee is closed over keys or names a top-level definition whose value is a constructor, a C function named as a value is LUS6014, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields, a binding in tail position whose body gives back the value it bound, field by field, lowered as that value in tail position, so a call the checker binds stays a jump, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do |
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes. A constructor held in memory is a struct of its fields, so an array held in it is in one piece |
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
+| `lower/forward` | A lambda whose one block calls a function of no cycle with the block's parameters, in order, and returns what the call gives: every use of it takes the callee, and the functions after it move down. A lambda around a C symbol or a function of a cycle stays, since those are called another way |
 | `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011, LUS6012, LUS6015), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
 | `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Ref` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
@@ -790,6 +897,7 @@ behaviour is a bug of the checker.
 | Fact | Source | LLVM | Under `--no-attributes` |
 |---|---|---|---|
 | A sum, difference or product fits | the proof an `_exact` operation takes | `nuw` or `nsw` | dropped |
+| The same, in the `.Ok` of `add_checked`, `sub_checked` or `mul_checked`, and the size of `alloc_array` and `resize_array` where it fitted | the overflow test the operation made: the arm computes the result again | `nuw` or `nsw` | dropped |
 | An index is in bounds | the proof an access at an index owes | `getelementptr inbounds` | dropped |
 | A field path through an address | 2.10 | `getelementptr inbounds` | dropped |
 | A constructor a proof ruled out | 2.6 | `unreachable` | `llvm.trap`, then `unreachable` |
@@ -894,9 +1002,9 @@ lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
 lus dump ast FILE
 lus dump modules [--root NAME=DIR]... PATH...
-lus dump core [--root NAME=DIR]... FILE
+lus dump core [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] FILE
 lus dump holes [--root NAME=DIR]... FILE
-lus dump rir [--root NAME=DIR]... FILE
+lus dump rir [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] FILE
 lus --version
 ```
 
@@ -910,8 +1018,8 @@ these ten lines on standard error and ends with status 2; there is no
 |---|---|---|
 | `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
 | `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
-| `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match`, token requests and the candidates compared, goals asked and the ones remembered, scopes read, unfoldings. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
-| `--target` | `check`, `build` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the dumps take the default |
+| `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match` and the ones kept, token requests and the candidates compared, goals asked and the ones remembered, scopes read, holes decided at the end of a definition, hypotheses read into a problem of 3.1, atoms compared by conversion, goals read under every hypothesis after the rings, unfoldings; and at the end of the run the terms, argument entries and telescope binders of the store and those the signature reaches, the unknowns, the scope nodes and the name nodes. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
+| `--target` | `check`, `build`, `dump core`, `dump rir` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the other dumps take the default |
 | `--no-attributes` | `build` | No fact a proof gave reaches LLVM |
 | `--emit-ir` | `build` | Keeps the LLVM IR as `OUT.ll` |
 | `-o OUT` | `build` | The file to write. Required |
@@ -929,7 +1037,8 @@ temporary directory and runs the program with no standard input; what it
 printed is passed on when it ends, and the status is the program's, or 1
 when a signal killed it. On a machine that is neither target `lus run` is
 status 2. A dump prints what one phase made on standard output and the
-diagnostics on standard error; `dump rir` lowers for the default target.
+diagnostics on standard error; `dump core` elaborates and `dump rir` lowers
+for `--target`, else the default target.
 
 | Status | Meaning |
 |---|---|
@@ -1214,7 +1323,7 @@ program. Section 6 lists every limit with what meeting it gives.
 
 | Code | When |
 |---|---|
-| LUS9002 | A limit that decides nothing of the program: a term deeper than 10,000 (`lus_core::error::MAX_DEPTH`), or a definition whose checking evaluates more than 10,000,000 calls; a goal of 3.1 not proved where a limit of what the hole reads cut its reading, which shows no counterexample; a request for a token not answered within the 64 moves of a statement, with the error it would be with no move and a note that says the limit was met; a limit of the kernel (section 3.5), at the definition; in the lowering, types nested more than 256 deep by value |
+| LUS9002 | A limit that decides nothing of the program: a term deeper than 10,000 (`lus_core::error::MAX_DEPTH`), or a definition whose checking evaluates more than 10,000,000 calls; a goal of 3.1 not proved where a limit of what the hole reads cut its reading, which shows no counterexample; a request for a token not answered within the 64 moves of a statement, with the error it would be with no move and a note that says the limit was met; a request whose comparison with a token in scope went past one of these limits, with the error it would be and a note that names the limit; a limit of the kernel (section 3.5), at the definition; in the lowering, types nested more than 256 deep by value |
 | LUS9003 | The compiler found its own data wrong: a malformed term or id; a site of the elaborator that no source reaches; a search whose certificate the checker refused, whose model is no solution, or whose work passed its budget (section 6); a type the checker and the backend lay out apart; an erased binder read where a generic body runs |
 | LUS9005 | A `const` that ran more than 10,000,000 steps, nested more than 2,000 deep on the machine stack (a call not in tail position, an argument, a scrutinee; a tail call does not count), or held more than 2^24 cells and elements (`lus_core::strict`) |
 | LUS9006 | A read that needs more than eight splits on two indices; a request whose address is stuck on more than eight scrutinees; a request nested in a ninth build; a fact of two tokens the checker could not state in front of a statement |
@@ -1293,9 +1402,39 @@ and a write through an index, `List` for a list or array literal, and
 `cargo nextest run --workspace --cargo-profile checked` and
 `cargo test --workspace --doc --profile checked`.
 
+The plain tests of a crate are one test binary: `tests/<crate>/main.rs`
+declares one module for each suite, `tests/<crate>/<suite>.rs`, and the
+helpers they share. Linking a test binary takes most of a test build, and
+cargo makes one binary for each file at the top of `tests/`, so 23 binaries
+link where 206 did. A suite with a `main` of its own, `harness = false` in
+the crate's `Cargo.toml`, stays a file at the top of `tests/`: the fixture
+suites of `lus_cli`, `run` of `lus_backend`, `corpus` of `lus_syntax` and
+`mutants` of `lus_kernel`. A test keeps its name, so `cargo nextest run -p
+lus_elab -E 'test(name)'` finds it as before; its path in the binary starts
+with its suite, `elab_holes::the_second_hole_of_a_definition_reads_its_own_scope`.
+On Linux the compiler and its tests link with `lld`, which
+`compiler/.cargo/config.toml` asks for and `scripts/cloud-setup.sh`
+installs, and the build cache keeps the test binaries.
+
 `compiler/bench.sh` measures `lus check` of `std/` and `examples/` in the
 release profile: the instructions the run retires, read from
-`/usr/bin/time -l`, its time, and the counts of `--timings`. `bench.sh save`
+`/usr/bin/time -l` on macOS and from `perf stat` on Linux, its time, and the
+counts of `--timings`. A measurement on Linux without `perf` has the time,
+the peak from GNU time and the counts, and no instructions.
+
+On Linux the compiler needs `clang` of LLVM 21 (section 3.8), which Ubuntu
+24.04 does not ship: `scripts/cloud-setup.sh` installs it from apt.llvm.org,
+with the toolchain of `compiler/rust-toolchain.toml` and cargo-nextest, and is
+the setup script of a cloud session's environment. `scripts/build-cache.sh`
+downloads the build directory that the workflow
+`.github/workflows/build-cache.yml` publishes as the one asset of the release
+`build-cache`, one starting state for every session, so a session starts
+with the crates compiled; the workflow runs when asked, `gh workflow run
+"build cache" --ref BRANCH`, and seldom. `scripts/session-start.sh` runs at
+the start of every session, does nothing outside the cloud, and in the cloud
+brings that build directory to the published one, links it, dates every file
+older than it except those the session's branch changed since the commit it
+was built at, and starts a build in the background. `bench.sh save`
 keeps a measurement as the baseline, in `compiler/target/bench/`, and
 `bench.sh` compares the next one with it, line by line. The instructions
 vary by a few tenths of a percent between runs of one binary, where the
@@ -1327,17 +1466,17 @@ neither target, `backend.rs` returns without building.
 
 | Folder | What it holds | Run by | What it proves |
 |---|---|---|---|
-| `corpus/` | The AST of each of the 36 files of `std/` and `examples/`, and `modules.txt`, what `lus dump modules` says of the library | `lus_cli/tests/snapshots.rs`, `modules.rs` | The parser and the module graph on the real library |
-| `syntax/ok`, `syntax/fail` | 48 small files, one for each form of the grammar, each with its AST; 54 files that fail, each with its `//~` markers and the text of its errors (`.expected`) | `snapshots.rs`, `syntax_fail.rs`, `lus_syntax/tests/fixtures.rs` | Each rule of 2.1, and each syntax error |
+| `corpus/` | The AST of each of the 36 files of `std/` and `examples/`, and `modules.txt`, what `lus dump modules` says of the library | `lus_cli/tests/lus_cli/snapshots.rs`, `modules.rs` | The parser and the module graph on the real library |
+| `syntax/ok`, `syntax/fail` | 48 small files, one for each form of the grammar, each with its AST; 54 files that fail, each with its `//~` markers and the text of its errors (`.expected`) | `snapshots.rs`, `syntax_fail.rs`, `lus_syntax/tests/lus_syntax/fixtures.rs` | Each rule of 2.1, and each syntax error |
 | `modules/ok`, `modules/fail`, `modules/lib` | Cases of roots, paths and names, over a small library | `modules.rs` | 2.9 and the errors of the top level |
 | `elab/dump` | For every file of `std/` and `examples/`: its core (`.core`) and what `lus check` says of it (`.check`) | `library.rs` | The library is the corpus: every file checks with no error, and any change to what it elaborates to is a diff |
-| `elab/ladder` | `std/prelude.lus` cut into eight steps, each a prefix of the one after, each with its core. The last is the whole prelude | `lus_elab/tests/ladder.rs` | The prelude elaborates from its first line up |
+| `elab/ladder` | `std/prelude.lus` cut into eight steps, each a prefix of the one after, each with its core. The last is the whole prelude | `lus_elab/tests/lus_elab/ladder.rs` | The prelude elaborates from its first line up |
 | `elab/fail` | Programs the elaborator refuses, each a folder with a `main.lus` and its output (`.expected`), over the real `std/` | `elab_fail.rs` | Each error of the elaborator outside the holes: the errors found are exactly the ones marked, and each code of a fixed list, of names, types, recursion and LUS9002, has a case |
 | `holes/ok`, `holes/fail` | Programs whose holes are decided, with what `lus dump holes` writes, and programs whose holes fail, with their errors | `holes.rs` | Section 3 |
-| `check/fail`, `check/erased.txt` | One folder for each program the passes refuse, over the real `std/`, its errors marked on their lines; and, for every definition of `prelude.lus` and `machine.lus`, whether it is erased and what it is still refused with | `check_fail.rs`, `lus_elab/tests/passes.rs` | The errors of the passes and of the checks at the end of a definition: usage, recursion, positivity, kinds, actions, what is chosen at compile time, closed computations, the orders; and that every lemma of the library is erased and every function that runs is not |
+| `check/fail`, `check/erased.txt` | One folder for each program the passes refuse, over the real `std/`, its errors marked on their lines; and, for every definition of `prelude.lus` and `machine.lus`, whether it is erased and what it is still refused with | `lus_cli/tests/check_fail.rs`, `lus_elab/tests/lus_elab/passes.rs` | The errors of the passes and of the checks at the end of a definition: usage, recursion, positivity, kinds, actions, what is chosen at compile time, closed computations, the orders; and that every lemma of the library is erased and every function that runs is not |
 | `build/` | Programs, each a folder with a `main.lus`, with what they print and their status (`.expected`) and their runtime IR (`.rir`). `NAME.example` names a file of `examples/`; a `NAME.c` beside a case is linked with it. `build/fail/` holds programs `check` accepts and `build` refuses, marked with `//~` | `build.rs`, and `kernel.rs` | Each is built with and without `--no-attributes` and run: the two agree with the expected output |
-| `rir/` | Programs written by hand in the text form of the runtime IR, with their output, and C files some link with | `lus_backend/tests/run.rs`, `interp.rs`, `rir_programs.rs`, `facts.rs`, `llvm.rs`, `abi.rs` | The emitter through `clang`, and the interpreter, give the same transcript, with the facts and without them |
-| `parity/` | A program around `binary_search` of `examples/`, and the functions cut from the assembly of it and of the C file | `parity.rs` | Parity with C, below |
+| `rir/` | Programs written by hand in the text form of the runtime IR, with their output, and C files some link with | `lus_backend/tests/run.rs`, and `interp.rs`, `rir_programs.rs`, `facts.rs`, `llvm.rs`, `abi.rs` in `lus_backend/tests/lus_backend/` | The emitter through `clang`, and the interpreter, give the same transcript, with the facts and without them |
+| `parity/` | A program around `binary_search` of `examples/`, and the functions cut from the assembly of it and of the C file | `lus_cli/tests/lus_cli/parity.rs` | Parity with C, below |
 
 **Suites in `compiler/crates/*/tests`**
 
@@ -1374,11 +1513,11 @@ neither target, `backend.rs` returns without building.
 **The table of mutants.** The `mutants` test makes each mutation that
 breaks a rule once in each definition where it applies. Every mutant of
 every mutation, those that may give another well-typed program too, takes
-hours, so it is a tool and not a test: the same file is the example
-`mutants`. `cargo run --release -p lus_kernel --example mutants` prints the
-table, refused, accepted and convertible, accepted and different, for each
-mutation, and exits with status 1 after naming each mutant that breaks a
-rule and passes.
+hours, so it is the test `the_whole_table` of the same binary, ignored
+unless asked for: `cargo test --release -p lus_kernel --test mutants --
+--ignored the_whole_table --nocapture` prints the table, refused, accepted
+and convertible, accepted and different, for each mutation, and fails after
+naming each mutant that breaks a rule and passes.
 
 **Parity with C.** `parity.rs` compares the hot loop of `binary_search` of
 `examples/binary_search.lus` with the one of `bsearch` of

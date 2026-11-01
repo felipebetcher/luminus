@@ -26,8 +26,12 @@
 //! A read that is not kept so, one through a definition or of a type or a
 //! value that holds an unknown, is kept with what it stood on: the
 //! definitions in force, the solutions and the store, each by a stamp that
-//! moves when it changes. It is read again once one moved. A read that made
-//! an unknown or changed a solution or the store is not kept.
+//! moves when it changes. It is read again once one moved. A read through
+//! definitions that, with the type and the value of the local, mention no
+//! unknown is kept with the definitions and the store alone: what is
+//! solved elsewhere changes nothing it found, but a node it found may be
+//! overwritten, or handed out again once the store goes back. A read that
+//! made an unknown or changed a solution or the store is not kept.
 //!
 //! Whether the type of a local is a goal form (`lang.md` 3.1) is kept the
 //! same way: each hole asks it of each local in scope. So is the hypothesis
@@ -38,19 +42,31 @@
 //! A request then looks at the tokens that are not used and whose type
 //! former may be the one it asks. Which uses cover a token is looked up by
 //! the local the token starts at.
+//!
+//! The places of those tokens, by former, and the uses, by local, are kept
+//! in an index that follows the scope: a local is read into it when it is
+//! born, and leaves it when its tokens are all used or when it leaves the
+//! scope. A request reads the index, and never the whole scope. Where the
+//! scope goes back or is swapped whole, the index is made again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use lus_core::ids::Lvl;
 use lus_core::value::Value;
 
-use super::{Candidate, Former, Scan, Whole, held_of_local, may_answer, path_of_value, walk};
+use super::{Candidate, Former, Path, Scan, Whole, held_of_local, may_answer, path_of_value, walk};
 use crate::ctx::{Ctx, Local, LocalKind, TokenUse};
 use crate::error::Elab;
 use crate::holes::decides_a_hole;
 
 /// The tokens under one local, as one read of it found them.
+///
+/// # Invariants
+///
+/// Holds what one read of one local found, with no use noted, and is valid only
+/// where `under`, or `exactly` when the read stood on more than the local, still
+/// holds: the read is made again when it does not.
 pub(crate) struct Walked {
     /// The tokens, with no use noted.
     candidates: Vec<Candidate>,
@@ -68,7 +84,7 @@ impl Walked {
     /// Whether a read now finds what this one found.
     fn holds(&self, ctx: &Ctx, now: Under) -> bool {
         match self.exactly {
-            Some(exactly) => exactly == Exactly::now(ctx),
+            Some(exactly) => exactly.holds(Exactly::now(ctx)),
             None => self.under == now,
         }
     }
@@ -77,11 +93,15 @@ impl Walked {
 /// What a read of a local that stood on more than the local stood on: the
 /// stack of definitions in force, and how many times a solution and a node
 /// of the store changed. A second read where none of the three moved finds
-/// the same.
+/// the same. A read through definitions that, with the local, mention no
+/// unknown stands on the definitions and the store alone: no solution
+/// changes what it found, and `solutions` is `None`. The store still counts,
+/// since the nodes the read found change when it is overwritten or goes
+/// back.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Exactly {
     defs: Option<lus_core::eval::DefStamp>,
-    solutions: u64,
+    solutions: Option<u64>,
     store: u64,
 }
 
@@ -89,9 +109,19 @@ impl Exactly {
     fn now(ctx: &Ctx) -> Exactly {
         Exactly {
             defs: ctx.cx().innermost_def(),
-            solutions: ctx.cx().metas().changes(),
+            solutions: Some(ctx.cx().metas().changes()),
             store: ctx.cx().store().rewrites(),
         }
+    }
+
+    /// Whether a read under this still finds what it found, where `now`
+    /// stands.
+    fn holds(self, now: Exactly) -> bool {
+        self.defs == now.defs
+            && self
+                .solutions
+                .is_none_or(|solutions| now.solutions == Some(solutions))
+            && self.store == now.store
     }
 }
 
@@ -118,6 +148,12 @@ impl Under {
 
 /// What the search kept of one local: what it holds for a request for a
 /// token, and what it holds for a fact that the search reads.
+///
+/// # Invariants
+///
+/// Each slot belongs to the local it is stored in, and carries the stamp it was
+/// read under. A slot is used only where its stamp holds, and a copy of the
+/// scope carries what was kept when the copy was made and nothing read after.
 #[derive(Clone, Default)]
 pub(crate) struct Kept {
     tokens: Option<Rc<Walked>>,
@@ -139,6 +175,12 @@ pub(crate) struct Kept {
 /// names those binders by level, and the binders before a local are the
 /// same ones for every hole the local is in scope of, so the two values
 /// stand under the binders of each of those holes.
+///
+/// # Invariants
+///
+/// `value` and `ty` stand under the binders of a hole, `places` of which are at
+/// or below the local; they are used only for a hole with that many, and only
+/// where `under` still holds.
 pub(crate) struct FactKept {
     /// Which local of the run it is ([`Local::pushed`]).
     pub local: u64,
@@ -158,6 +200,11 @@ pub(crate) struct FactKept {
 /// type under the binders of the hole, and the limits the reading met. As
 /// for [`FactKept`], the binders before the local are the same for every
 /// hole it is in scope of.
+///
+/// # Invariants
+///
+/// As [`FactKept`]: the facts and the notes were read under `places` binders at
+/// or below the local, and hold only where `under` does.
 pub(crate) struct FieldsKept {
     pub facts: Vec<(String, Value, Value)>,
     pub notes: Vec<String>,
@@ -210,6 +257,11 @@ pub(super) enum Wanted {
 }
 
 /// The local definitions in force, by the level each defines.
+///
+/// # Invariants
+///
+/// `innermost` is sorted by level, and the number of an entry is the greatest of
+/// the definitions at or below its level, so the numbers only go up.
 pub(crate) struct Defs {
     /// Sorted by level. The number is the greatest of the definitions at or
     /// below the level, which is the innermost of them: a number only goes
@@ -218,6 +270,12 @@ pub(crate) struct Defs {
 }
 
 impl Defs {
+    /// Reads the definitions in force at the place the context stands.
+    ///
+    /// # Cost
+    ///
+    /// Collects every local definition in force and sorts them by level: linear
+    /// in them, with the sort. Made once for each read of the scope.
     pub(crate) fn in_force(ctx: &Ctx) -> Defs {
         let mut innermost: Vec<(u32, u64)> = ctx
             .cx()
@@ -233,6 +291,23 @@ impl Defs {
         Defs { innermost }
     }
 
+    /// The lowest level at which the definitions in force differ from
+    /// `before`, as an earlier [`Defs`] held them: from there up, the
+    /// innermost definition at or below a level may be another one.
+    fn first_change(&self, before: &[(u32, u64)]) -> Option<u32> {
+        let same = self
+            .innermost
+            .iter()
+            .zip(before)
+            .take_while(|(now, was)| now == was)
+            .count();
+        match (self.innermost.get(same), before.get(same)) {
+            (Some((now, _)), Some((was, _))) => Some((*now).min(*was)),
+            (Some((level, _)), None) | (None, Some((level, _))) => Some(*level),
+            (None, None) => None,
+        }
+    }
+
     /// The number of the innermost definition of a variable at or below a
     /// level.
     fn at_or_below(&self, level: Lvl) -> Option<u64> {
@@ -244,22 +319,14 @@ impl Defs {
 
 /// The uses noted, by the local each path starts at, oldest first.
 struct Uses {
-    by_root: BTreeMap<u32, Vec<usize>>,
+    by_root: Rc<BTreeMap<u32, Vec<usize>>>,
 }
 
 impl Uses {
-    fn noted(ctx: &Ctx) -> Uses {
-        let mut by_root: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
-        for (at, used) in ctx.token_uses().iter().enumerate() {
-            by_root.entry(used.root.0).or_default().push(at);
-        }
-        Uses { by_root }
-    }
-
     /// No use: a read that does not ask which uses cover a token.
     fn none() -> Uses {
         Uses {
-            by_root: BTreeMap::new(),
+            by_root: Rc::new(BTreeMap::new()),
         }
     }
 
@@ -270,19 +337,305 @@ impl Uses {
             .get(&candidate.root.0)?
             .iter()
             .filter_map(|at| noted.get(*at))
-            .find(|used| {
-                used.fields
-                    .iter()
-                    .zip(&candidate.steps)
-                    .all(|(used, (asked, _))| used == asked)
-            })
+            .find(|used| candidate.steps.agrees_with(&used.fields))
     }
+}
+
+/// Where the tokens of the scope stand, by the former of their type, and
+/// the uses noted, by the local each starts at: what a request for a token
+/// reads in place of the whole scope (`lang.md` 4.6). The values a fact of
+/// a former may stand in are kept the same way, apart. A local is read into
+/// it once, when a read first meets it; a local whose tokens are all used
+/// leaves the part of the tokens.
+///
+/// # Invariants
+///
+/// Where `valid`, each part holds, for each place below its `upto` that a
+/// read of its kind finds something under, the place under the former of
+/// each thing found, or in `volatile` when what its read found may change;
+/// `pending` are places to read again. A place leaves the part of the
+/// tokens only once all its tokens are used. The uses below `uses_seen` are
+/// in `uses`. [`Ctx`] says when the scope or the uses changed in a way the
+/// index does not follow, and it is then made again from the start.
+#[derive(Default)]
+pub(crate) struct Index {
+    valid: bool,
+    tokens: Part,
+    facts: Part,
+    uses: Rc<BTreeMap<u32, Vec<usize>>>,
+    uses_seen: usize,
+}
+
+/// The places one kind of read finds something under, by former.
+#[derive(Default)]
+struct Part {
+    upto: usize,
+    /// The definitions in force where the part was last brought up, as
+    /// [`Defs`] holds them: a read of a local stands on those at or below
+    /// its level.
+    defs: Vec<(u32, u64)>,
+    by_former: BTreeMap<Former, BTreeSet<usize>>,
+    formers_of: BTreeMap<usize, Vec<Former>>,
+    volatile: BTreeSet<usize>,
+    pending: BTreeSet<usize>,
+}
+
+impl Part {
+    fn cut_at(&mut self, len: usize) {
+        for places in self.by_former.values_mut() {
+            places.split_off(&len);
+        }
+        self.formers_of.split_off(&len);
+        self.volatile.split_off(&len);
+        self.pending.split_off(&len);
+        self.upto = self.upto.min(len);
+    }
+
+    fn reread(&mut self, at: usize) {
+        if at < self.upto {
+            self.drop_place(at);
+            self.pending.insert(at);
+        }
+    }
+
+    fn drop_place(&mut self, at: usize) {
+        for former in self.formers_of.remove(&at).unwrap_or_default() {
+            if let Some(places) = self.by_former.get_mut(&former) {
+                places.remove(&at);
+            }
+        }
+        self.volatile.remove(&at);
+    }
+
+    /// Reads into the part each local born since and each one changed in
+    /// place, and each local at or above the lowest level whose definitions
+    /// in force changed since: a read of it may find another thing there.
+    fn bring_up(&mut self, ctx: &mut Ctx, fact: bool, defs: &Defs) -> Elab<()> {
+        if let Some(level) = defs.first_change(&self.defs) {
+            let from = ctx
+                .locals()
+                .iter()
+                .position(|local| local.level.0 >= level)
+                .unwrap_or(ctx.locals_len());
+            self.upto = self.upto.min(from);
+            self.defs = defs.innermost.clone();
+        }
+        let fresh: Vec<usize> = (self.upto..ctx.locals_len())
+            .chain(std::mem::take(&mut self.pending))
+            .collect();
+        self.upto = ctx.locals_len();
+        let mut made = Ok(());
+        for at in fresh {
+            self.drop_place(at);
+            let walked = match under(ctx, at, fact, defs) {
+                Ok(walked) => walked,
+                Err(error) => {
+                    made = Err(error);
+                    self.pending.insert(at);
+                    continue;
+                }
+            };
+            let Some(walked) = walked else {
+                continue;
+            };
+            if walked.candidates.is_empty() {
+                continue;
+            }
+            let kept = ctx
+                .kept(at)
+                .and_then(|kept| kept.of(fact))
+                .is_some_and(|kept| Rc::ptr_eq(kept, &walked));
+            if walked.exactly.is_some() || !kept {
+                self.volatile.insert(at);
+                continue;
+            }
+            let mut formers: Vec<Former> = walked.candidates.iter().map(|one| one.former).collect();
+            formers.sort();
+            formers.dedup();
+            for former in &formers {
+                self.by_former.entry(*former).or_default().insert(at);
+            }
+            self.formers_of.insert(at, formers);
+        }
+        made
+    }
+
+    /// The places of things of `former`, or of any former, in scope order.
+    fn places(&self, former: Option<Former>) -> Vec<usize> {
+        let mut places: BTreeSet<usize> = self.volatile.clone();
+        match former {
+            Some(Former::Other) | None => places.extend(self.formers_of.keys().copied()),
+            Some(former) => {
+                for one in [former, Former::Other] {
+                    if let Some(found) = self.by_former.get(&one) {
+                        places.extend(found.iter().copied());
+                    }
+                }
+            }
+        }
+        places.into_iter().collect()
+    }
+}
+
+impl Index {
+    /// Forgets everything: the next read makes the index again.
+    ///
+    /// # Cost
+    ///
+    /// Constant; the next read pays one read of each local.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx`, where locals are taken back or replaced, and where
+    /// a use is taken back: a local all of whose tokens were used, and so
+    /// left the index, may hold one again.
+    pub(crate) fn forget(&mut self) {
+        self.valid = false;
+    }
+
+    /// The locals from `len` on left the scope.
+    ///
+    /// # Cost
+    ///
+    /// Logarithmic in the places held, and linear in those dropped.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::truncate_locals`.
+    pub(crate) fn cut_at(&mut self, len: usize) {
+        if self.valid {
+            self.tokens.cut_at(len);
+            self.facts.cut_at(len);
+        }
+    }
+
+    /// The local at `at` changed in place: it is read again.
+    ///
+    /// # Cost
+    ///
+    /// Logarithmic in the places held, for each former of the local.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::local_mut`.
+    pub(crate) fn reread(&mut self, at: usize) {
+        if self.valid {
+            self.tokens.reread(at);
+            self.facts.reread(at);
+        }
+    }
+}
+
+/// The places a read of `fact` kind for `former`, or for any former,
+/// looks at, in scope order, with the uses: the index brought up to the
+/// scope first.
+///
+/// # Cost
+///
+/// One read of each local born since the last read of that kind and of each
+/// one changed in place, and one look at each use noted since; then the
+/// places of that former, of a former not known, and of locals whose read
+/// may change. A place found to hold only used tokens leaves the index
+/// then.
+///
+/// # Called by
+///
+/// [`read_from`].
+fn indexed(
+    ctx: &mut Ctx,
+    fact: bool,
+    former: Option<Former>,
+    defs: &Defs,
+) -> Elab<(Vec<usize>, Uses)> {
+    let mut index = ctx.take_token_index();
+    if !index.valid {
+        index = Index {
+            valid: true,
+            ..Index::default()
+        };
+    }
+    let noted = ctx.token_uses();
+    if noted.len() > index.uses_seen {
+        let by_root = Rc::make_mut(&mut index.uses);
+        for (at, used) in noted.iter().enumerate().skip(index.uses_seen) {
+            by_root.entry(used.root.0).or_default().push(at);
+        }
+        index.uses_seen = noted.len();
+    }
+    let part = match fact {
+        true => &mut index.facts,
+        false => &mut index.tokens,
+    };
+    let made = part.bring_up(ctx, fact, defs);
+    let places = part.places(former);
+    let uses = Uses {
+        by_root: Rc::clone(&index.uses),
+    };
+    ctx.put_token_index(index);
+    made?;
+    Ok((places, uses))
+}
+
+/// Whether every place from `first` that holds a token not used, or for a
+/// fact a value, whose former may be `former` is among `places`: what a
+/// read of every local finds, against what the index gave.
+fn same_places(
+    ctx: &mut Ctx,
+    places: &[usize],
+    (first, fact): (usize, bool),
+    former: Option<Former>,
+    defs: &Defs,
+    uses: &Uses,
+) -> bool {
+    for at in first..ctx.locals_len() {
+        let Ok(Some(walked)) = under(ctx, at, fact, defs) else {
+            continue;
+        };
+        let holds = walked.candidates.iter().any(|candidate| {
+            (fact || uses.of(ctx, candidate).is_none())
+                && former.is_none_or(|one| may_answer(one, candidate.former))
+        });
+        if holds && !places.contains(&at) {
+            return false;
+        }
+    }
+    true
+}
+
+/// A place the index holds whose tokens are all used leaves it.
+fn spent(ctx: &mut Ctx, at: usize) {
+    let mut index = ctx.take_token_index();
+    if index.valid && !index.tokens.volatile.contains(&at) {
+        index.tokens.drop_place(at);
+    }
+    ctx.put_token_index(index);
 }
 
 /// Everything in scope that a request may look at: the tokens below its
 /// limit and after the binders of the function body it stands in, which
 /// captures none (`lang.md` 2.5), and the ones from `after` on, which a
 /// move of the checker brought. For a fact, every value in scope.
+///
+/// # Cost
+///
+/// Makes one [`Defs::in_force`]. A request for a token and a read for a
+/// fact take the places of the former asked from the [`Index`], which reads
+/// only the locals born or changed since and the uses noted since; a read
+/// for an error goes over every local from the start of the body to the end
+/// of the scope.
+/// Each local is a lookup in what was kept of it, or one read of its record
+/// with `walk` when none holds, which forces the type of each field under it
+/// and compares each with the types above it on the path, so quadratic in the
+/// depth of a record; the read is kept with the local. Each candidate it keeps
+/// is cloned, and its use is looked up among the uses of its local, linear in
+/// them. A request pays this on each asking, so a call of `r` requests reads
+/// the scope `r` times, and what was kept makes each read after the first cost
+/// the locals, not the records.
+///
+/// # Called by
+///
+/// [`crate::tokens::scan`], [`crate::tokens::scan_unused`],
+/// [`crate::tokens::every_value`].
 pub(super) fn read(
     ctx: &mut Ctx,
     limit: usize,
@@ -290,17 +643,63 @@ pub(super) fn read(
     fact: bool,
     wanted: Wanted,
 ) -> Elab<Scan> {
+    read_from(ctx, 0, (limit, after, fact), wanted)
+}
+
+/// The same, over the locals at `from` and after it only.
+///
+/// # Cost
+///
+/// One look at each place from `from` on that the [`Index`] gives, or at
+/// each local for a read for an error: a kept read where it still holds,
+/// one walk of its type otherwise.
+///
+/// # Called by
+///
+/// [`read`], `crate::tokens::unused_from`.
+pub(super) fn read_from(
+    ctx: &mut Ctx,
+    from: usize,
+    (limit, after, fact): (usize, Option<usize>, bool),
+    wanted: Wanted,
+) -> Elab<Scan> {
     let mut out = Scan::default();
     let first = match fact {
         true => 0,
         false => ctx.body_first(),
-    };
+    }
+    .max(from);
     let defs = Defs::in_force(ctx);
-    let uses = match wanted {
-        Wanted::Of(_) => Uses::none(),
-        Wanted::All | Wanted::Unused(_) => Uses::noted(ctx),
+    // A request for a token reads the places the index gives; a fact and
+    // an error read every local.
+    let (places, uses): (Vec<usize>, Uses) = match (wanted, fact) {
+        (Wanted::Unused(former), false) => {
+            let (places, uses) = indexed(ctx, false, former, &defs)?;
+            let places: Vec<usize> = places.into_iter().filter(|at| *at >= first).collect();
+            debug_assert!(
+                !ctx.tried() || same_places(ctx, &places, (first, false), former, &defs, &uses),
+                "the index of the tokens misses a place that holds one not used"
+            );
+            (places, uses)
+        }
+        (Wanted::Of(former), true) => {
+            let (places, _) = indexed(ctx, true, Some(former), &defs)?;
+            let places: Vec<usize> = places.into_iter().filter(|at| *at >= first).collect();
+            let none = Uses::none();
+            debug_assert!(
+                !ctx.tried()
+                    || same_places(ctx, &places, (first, true), Some(former), &defs, &none),
+                "the index of the values misses a place that holds one of the former"
+            );
+            (places, none)
+        }
+        (Wanted::Of(_), false) => ((first..ctx.locals_len()).collect(), Uses::none()),
+        _ => {
+            let (_, uses) = indexed(ctx, false, Some(Former::Other), &defs)?;
+            ((first..ctx.locals_len()).collect(), uses)
+        }
     };
-    for at in first..ctx.locals_len() {
+    for at in places {
         if at >= limit && after.is_none_or(|after| at < after) {
             continue;
         }
@@ -308,6 +707,15 @@ pub(super) fn read(
             continue;
         };
         out.cut |= walked.cut;
+        if !fact
+            && !walked.candidates.is_empty()
+            && walked
+                .candidates
+                .iter()
+                .all(|candidate| uses.of(ctx, candidate).is_some())
+        {
+            spent(ctx, at);
+        }
         for candidate in &walked.candidates {
             let used = uses.of(ctx, candidate);
             let asked = match wanted {
@@ -387,17 +795,42 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
         && crate::equal_types::is_known(ctx, &ty).unwrap_or(false)
         && (!defined || crate::equal_types::is_known(ctx, &value).unwrap_or(false));
     let left_as_found = (Exactly::now(ctx), ctx.cx().metas().count()) == before;
+    // A read through definitions stands on them and the store alone where
+    // neither they nor the local mention an unknown.
+    let exactly = match known {
+        true => None,
+        false if through && settled(ctx, &ty, defined.then_some(&value)) => Some(Exactly {
+            defs: before.0.defs,
+            solutions: None,
+            store: before.0.store,
+        }),
+        false => Some(before.0),
+    };
     let walked = Rc::new(Walked {
         candidates: found.candidates,
         wholes: found.wholes,
         cut: found.cut,
         under: now,
-        exactly: (!known).then_some(before.0),
+        exactly,
     });
     if known || left_as_found {
         ctx.keep(at, pushed, |kept| kept.set(fact, Rc::clone(&walked)));
     }
     Ok(Some(walked))
+}
+
+/// Whether a type, the value of a local and every local definition in force
+/// mention no unknown: a read through those definitions finds the same while
+/// they stay in force, whatever is solved elsewhere.
+fn settled(ctx: &mut Ctx, ty: &Value, value: Option<&Value>) -> bool {
+    let known =
+        |ctx: &mut Ctx, value: &Value| crate::equal_types::is_known(ctx, value).unwrap_or(false);
+    if !known(ctx, ty) || value.is_some_and(|value| !known(ctx, value)) {
+        return false;
+    }
+    let depth = ctx.depth();
+    let defs: Vec<Value> = ctx.cx().defs_below(depth).into_values().collect();
+    defs.iter().all(|def| known(ctx, def))
 }
 
 /// One read of a local and of the fields under it.
@@ -410,7 +843,7 @@ fn read_under(
 ) -> Elab<Scan> {
     let node = Candidate {
         root,
-        steps: Vec::new(),
+        steps: Path::root(),
         value: value.clone(),
         ty: ty.clone(),
         used: None,
@@ -496,6 +929,17 @@ fn still_so(ctx: &mut Ctx, at: usize, fact: bool, kept: &Walked) -> bool {
 /// (`lang.md` 3.1). `at` is the place of the local, and the answer is kept
 /// with the local of the scope that stands there when it is the same one,
 /// under what the tokens of a local are kept under.
+///
+/// # Cost
+///
+/// A lookup of the answer kept with the local; otherwise one
+/// [`crate::holes::decides_a_hole`] of its type and one
+/// [`crate::equal_types::is_known`] of it, a walk of the type, to see whether
+/// the answer may be kept.
+///
+/// # Called by
+///
+/// [`crate::hypotheses::ScopeRead::of`].
 pub(crate) fn is_goal_form(ctx: &mut Ctx, at: usize, local: &Local, defs: &Defs) -> bool {
     kept_answer(ctx, at, local, defs, (Asked::Goal, None), &mut |ctx| {
         decides_a_hole(ctx.cx(), &local.ty, 0).is_some()
@@ -505,6 +949,16 @@ pub(crate) fn is_goal_form(ctx: &mut Ctx, at: usize, local: &Local, defs: &Defs)
 /// Whether a field of the record a local holds is a fact, as `read` says
 /// it of the type of the local and of `value`, what the local stands for:
 /// kept as [`is_goal_form`] keeps its answer.
+///
+/// # Cost
+///
+/// A lookup of the answer kept with the local; otherwise one run of `read`,
+/// which the caller gives, and two [`crate::equal_types::is_known`] walks to
+/// see whether the answer may be kept.
+///
+/// # Called by
+///
+/// `crate::hypotheses::fields_hold_a_fact`.
 pub(crate) fn holds_a_fact(
     ctx: &mut Ctx,
     at: usize,
@@ -584,6 +1038,15 @@ fn kept_answer(
 
 /// The hypotheses on the paths from a local of a copy of the scope that
 /// were kept, for a hole with `places` binders at or below the local.
+///
+/// # Cost
+///
+/// One lookup of the slot kept with the local and a comparison of its stamps;
+/// the stamp of the definitions is a binary search of [`Defs`].
+///
+/// # Called by
+///
+/// [`crate::hypotheses::ScopeRead::of`].
 pub(crate) fn kept_fields(
     ctx: &Ctx,
     at: usize,
@@ -602,6 +1065,15 @@ pub(crate) fn kept_fields(
 /// scope that stands at `at` when it is the same one. The caller read them
 /// through no local definition, from a type and a value that hold no
 /// unknown: a solution could give the type fields it does not have yet.
+///
+/// # Cost
+///
+/// One lookup of the local and one edit of its slot, through [`Ctx::keep`]:
+/// constant besides the binary search of [`Defs`].
+///
+/// # Called by
+///
+/// [`crate::hypotheses::ScopeRead::of`].
 pub(crate) fn keep_fields(
     ctx: &mut Ctx,
     at: usize,
@@ -634,6 +1106,15 @@ impl std::fmt::Debug for FactKept {
 
 /// The hypothesis that was kept of a local of a copy of the scope, for a
 /// hole with `places` binders at or below the local.
+///
+/// # Cost
+///
+/// One lookup of the slot kept with the local and a comparison of its stamps, as
+/// [`kept_fields`].
+///
+/// # Called by
+///
+/// `crate::hypotheses::kept_hypothesis`, `crate::hypotheses::moved`.
 pub(crate) fn kept_fact(
     ctx: &Ctx,
     at: usize,
@@ -651,6 +1132,16 @@ pub(crate) fn kept_fact(
 /// Keeps the hypothesis a local is, with the local of the scope that stands
 /// at `at` when it is the same one. The caller read the two values through
 /// no local definition.
+///
+/// # Cost
+///
+/// One lookup of the local and one edit of its slot, through [`Ctx::keep`], as
+/// [`keep_fields`].
+///
+/// # Called by
+///
+/// `crate::hypotheses::moved`, [`crate::reads::Reads::keep_proof`],
+/// `crate::holes::Decide::content_steps`, `crate::holes::Decide::shown_facts`.
 pub(crate) fn keep_fact(
     ctx: &mut Ctx,
     at: usize,

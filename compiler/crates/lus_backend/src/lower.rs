@@ -26,6 +26,7 @@ pub mod elide;
 pub mod erase;
 pub mod externs;
 pub mod facts;
+pub mod forward;
 pub mod instance;
 pub mod leaves;
 pub mod names;
@@ -118,8 +119,10 @@ pub fn lower_entries_laid(
     unkinded(cx, info)?;
     let lowered = body::lower_program(cx, levels, info, names, global_name, entries, target)?;
     let mut program = lowered.program;
+    let mut sized = lowered.sized;
     elide::elide(&mut program, &lowered.roles);
-    let program = settled(program, &lowered.sized, target)?;
+    forward::drop_forwards(&mut program, &lowered.lambdas, &mut sized);
+    let program = settled(program, &sized, target)?;
     Ok((program, lowered.data, lowered.laid))
 }
 
@@ -428,7 +431,9 @@ pub(crate) fn no_layout(
     };
     let why_text = match &why {
         NoLayout::StuckOnErased(on) => Some(shown(cx, *on)),
-        NoLayout::LengthRuns(length) => Some(shown(cx, what_runs(cx, *length))),
+        NoLayout::LengthRuns(length) | NoLayout::SizeRuns(length) => {
+            Some(shown(cx, what_runs(cx, *length)))
+        }
         _ => None,
     };
     LowerError::NoLayout {
@@ -476,6 +481,10 @@ pub enum NoLayout {
     /// here: at a local, a field or a tuple entry its bytes would be known
     /// only at runtime (`lang.md` 2.10).
     LengthRuns(TermId),
+    /// The same array where `size_word` or `align_word` asks its number:
+    /// that number is known only at runtime, the length times the size of
+    /// an element (`lang.md` 4.2 and 5).
+    SizeRuns(TermId),
     /// `Str` bare: it has no size of its own and is held behind a `Ref`
     /// (`lang.md` 5).
     BareStr,

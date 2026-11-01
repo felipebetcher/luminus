@@ -12,6 +12,9 @@
 //! | `nonnull` | `nonnull` | the parameter |
 //! | `dereferenceable` = n > 0 | `dereferenceable(n)` | the parameter |
 //! | `total` | `mustprogress willreturn` | the function, before `nounwind` |
+//! | `inline` = `Always` | `alwaysinline` | the function, before `nounwind` |
+//! | `inline` = `Never` | `noinline` | the function, before `nounwind` |
+//! | `cold` | `cold` | the function, before `nounwind` |
 //! | `nonnull_result` | `nonnull` | what the function gives back in a register |
 //! | `power_of_two` | `llvm.assume(ctpop(x) == 1)` | the first lines of the entry block |
 //!
@@ -22,12 +25,14 @@
 //! [`proof_facts_written`] is the one place the whole emitter reads
 //! [`EmitOptions::facts`]. `--no-attributes` turns every fact a proof gave off
 //! at once, and what is left is the differential test that finds a wrong fact.
+//! `inline`, `noinline` and `cold` come from the attributes of the source and
+//! not from a proof, so they are written either way (`lang.md` 5).
 
 use std::fmt::Write as _;
 
 use crate::llvm::ty::{VariantKind, variant_def, variant_kind};
 use crate::llvm::{EmitError, EmitOptions};
-use crate::rir::{Function, ParamFacts, Program, Ty};
+use crate::rir::{Function, Inlining, ParamFacts, Program, Ty};
 
 /// True when a fact a proof gave is written into the LLVM IR.
 ///
@@ -95,13 +100,23 @@ pub fn parameter_attributes(
 }
 
 /// What is written after the parameter list of a function and before its
-/// `nounwind`. It is empty or starts with a space.
-pub fn function_attributes(function: &Function, options: EmitOptions) -> &'static str {
+/// `nounwind`. It is empty or starts with a space. What the attributes of the
+/// source ask is written with the facts off too: it is no fact a proof gave
+/// (`lang.md` 5).
+pub fn function_attributes(function: &Function, options: EmitOptions) -> String {
+    let mut out = String::new();
     if function.facts.total && proof_facts_written(options) {
-        " mustprogress willreturn"
-    } else {
-        ""
+        out.push_str(" mustprogress willreturn");
     }
+    match function.facts.inline {
+        Inlining::Default => {}
+        Inlining::Always => out.push_str(" alwaysinline"),
+        Inlining::Never => out.push_str(" noinline"),
+    }
+    if function.facts.cold {
+        out.push_str(" cold");
+    }
+    out
 }
 
 /// What is written after the `noundef` of what a function gives back in a
@@ -225,6 +240,7 @@ mod tests {
                 },
             ],
             untagged: false,
+            tagged: None,
         }];
         program
     }
@@ -273,6 +289,7 @@ mod tests {
                 total: false,
                 params: vec![every_fact()],
                 nonnull_result: false,
+                ..FunctionFacts::default()
             },
         );
         assert_eq!(
@@ -295,6 +312,7 @@ mod tests {
                 total: false,
                 params: vec![some, ParamFacts::default(), ParamFacts::default()],
                 nonnull_result: false,
+                ..FunctionFacts::default()
             },
         );
         assert_eq!(
@@ -311,6 +329,7 @@ mod tests {
                 total: true,
                 params: vec![every_fact()],
                 nonnull_result: false,
+                ..FunctionFacts::default()
             },
         );
         assert_eq!(
@@ -328,6 +347,32 @@ mod tests {
     }
 
     #[test]
+    fn the_attributes_of_the_source_are_written_with_the_facts_on_and_off() {
+        let mut facts = FunctionFacts {
+            total: true,
+            inline: Inlining::Always,
+            cold: true,
+            ..FunctionFacts::default()
+        };
+        let inlined = function(Vec::new(), facts.clone());
+        assert_eq!(
+            function_attributes(&inlined, EmitOptions { facts: true }),
+            " mustprogress willreturn alwaysinline cold"
+        );
+        assert_eq!(
+            function_attributes(&inlined, EmitOptions { facts: false }),
+            " alwaysinline cold"
+        );
+        facts.inline = Inlining::Never;
+        facts.cold = false;
+        let kept_apart = function(Vec::new(), facts);
+        assert_eq!(
+            function_attributes(&kept_apart, EmitOptions { facts: false }),
+            " noinline"
+        );
+    }
+
+    #[test]
     fn a_fact_on_something_that_is_not_an_address_is_broken() {
         // With the facts on and with them off: `--no-attributes` refuses the
         // very same programs.
@@ -338,6 +383,7 @@ mod tests {
                     total: false,
                     params: vec![every_fact()],
                     nonnull_result: false,
+                    ..FunctionFacts::default()
                 },
             );
             for facts in [true, false] {
@@ -358,6 +404,7 @@ mod tests {
                 total: false,
                 params: vec![every_fact()],
                 nonnull_result: false,
+                ..FunctionFacts::default()
             },
         );
         let found = parameter_attributes(&program(), &function, EmitOptions { facts: true });
@@ -376,6 +423,7 @@ mod tests {
                 total: false,
                 params: vec![every_fact()],
                 nonnull_result: false,
+                ..FunctionFacts::default()
             },
         );
         let found = parameter_attributes(&program(), &function, EmitOptions { facts: true });

@@ -1,0 +1,24 @@
+// A tracked function whose binder only counts as `tracked`: `May(waits)` is a
+// `match` on an erased mode. Its call is no term all the same, and counts the
+// token it is given (rule 6 of lang.md 1.3), so `settle` uses `may` once.
+
+(Event, Host, puts) = std.effects;
+(Waits, May) = std.system;
+(Free) = std.driver;
+
+eat = tracked function (waits: Waits, free: Free(waits), may: May(waits)) {
+    match waits {
+        .Never { .Unit = may; }
+        .Blocking { match free { } }
+        .NonBlocking { .Unit = may; }
+    }
+};
+
+settle = function (done: List(Event), host: Host(done), waits: Waits, free: Free(waits), may: May(waits)) -> (host: Host(append(_, done))) {
+    eat(waits = waits, free = free, may = may);
+    puts(text = "the token is settled");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    settle(waits = .Never, free = .Unit, may = .Unit);
+};

@@ -6,31 +6,32 @@
 // the two, and nothing else runs there: the language calls nothing it was
 // not asked to (lang.md 5).
 
-(Host, Str, puts) = std.effects;
+(Event, Host, Str, puts) = std.effects;
 (Ref, Access, read) = std.memory;
 (target) = std.target;
 
 extern open: function (
-    host: Host,
+    done: List(Event),
+    host: Host(done),
     path: Ref(Str),
     path_bytes: 0 Str,
     path_read: Access(path, path_bytes, part = _),
     flags: i32,
     ...,
-) -> (host, path_read, descriptor: i32);
+) -> (host: Host(append(_, done)), path_read, descriptor: i32);
 
 // The cell, its value as C left it, and the right to read it once.
-extern error_cell_of_macos: function (host: Host)
-    -> (host, at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) = "__error";
-extern error_cell_of_linux: function (host: Host)
-    -> (host, at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) =
+extern error_cell_of_macos: function (done: List(Event), host: Host(done))
+    -> (host: Host(append(_, done)), at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) = "__error";
+extern error_cell_of_linux: function (done: List(Event), host: Host(done))
+    -> (host: Host(append(_, done)), at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) =
     "__errno_location";
 
 // The read is done: the cell stays the thread's.
 extern error_cell_done: tracked function (at: Ref(i32), number: 0 i32, access: Access(at, .Init(number)));
 
 // The `errno` of the last call of the thread that set it.
-error_number = function (host: Host) -> (host, number: i32) {
+error_number = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), number: i32) {
     (at) = match target {
         .Arm64Apple { error_cell_of_macos() }
         .X86_64Linux { error_cell_of_linux() }
@@ -43,7 +44,7 @@ error_number = function (host: Host) -> (host, number: i32) {
 // `ENOENT`, alike on both.
 no_such_file: i32 = 2;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     missing = open(path = "/no/such/file", flags = 0).descriptor;
     (number) = error_number();
     match missing < 0 {

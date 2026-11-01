@@ -12,16 +12,12 @@
 //! The test that runs with the others makes each mutation that must be
 //! refused once in each definition where it applies, one test for each run
 //! of the corpus. The whole table, every mutant of every mutation, takes
-//! hours, so it is a tool run by hand and not a test. This file is also the
-//! example `mutants`, whose `main` prints the table and exits with status 1
-//! when a mutant that breaks a rule passes:
+//! hours, so it is the test `the_whole_table`, ignored unless asked for. It
+//! prints the table and fails when a mutant that breaks a rule passes:
 //!
 //! ```text
-//! cargo run --release -p lus_kernel --example mutants
+//! cargo test --release -p lus_kernel --test mutants -- --ignored the_whole_table --nocapture
 //! ```
-//!
-//! What only the tests read is unused in the example.
-#![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -46,15 +42,15 @@ use lus_kernel::eval::eval;
 use lus_kernel::value::Env;
 
 #[allow(dead_code)]
-#[path = "refuse/fixture.rs"]
+#[path = "lus_kernel/refuse/fixture.rs"]
 mod fixture;
 
 #[allow(dead_code)]
-#[path = "refuse/tokens.rs"]
+#[path = "lus_kernel/refuse/tokens.rs"]
 mod tokens;
 
 #[allow(dead_code)]
-#[path = "refuse/forms.rs"]
+#[path = "lus_kernel/refuse/forms.rs"]
 mod forms;
 
 // ---- the mutations ------------------------------------------------------------
@@ -995,15 +991,16 @@ impl Finder<'_> {
                     let depth = scope.len();
                     // Another list whose length is an atom as this one's is,
                     // so that the two lengths are not the same by computation.
-                    let open = !length_computes(self.program, list);
+                    let open = !length_computes(self.program, self.through((list, depth)).0);
                     let other = self
                         .sized
                         .iter()
                         .rev()
-                        .find(|(at, other, proof)| {
+                        .find(|(at, other, proof_there)| {
                             open && !length_computes(self.program, *other)
                                 && !self.same_list((*other, *at), (list, depth))
-                                && liftable(store, *proof)
+                                && !same_claim(store, proof, *proof_there)
+                                && liftable(store, *proof_there)
                         })
                         .map(|&(at, _, proof)| (at, proof));
                     if let Some((at, other)) = other {
@@ -1175,36 +1172,40 @@ impl Finder<'_> {
     /// Whether two lists, each with the depth it stands at, are one list:
     /// the same tree once each name a `let` bound is read as its value, and
     /// a list given for an array as that list (`lang.md` 2.10).
+    /// A list as what it is bound to, through the bindings, outward: a
+    /// value stands at the depth of its binder. A name the checker bound
+    /// for an index is read as the index it names (`lang.md` 4.2).
+    fn through(&self, (term, depth): (TermId, usize)) -> (TermId, usize) {
+        let store = &self.program.store;
+        let (mut term, mut depth) = (term, depth);
+        loop {
+            let list = match store.term(term) {
+                Some(Term::Form(id)) => match store.form(id) {
+                    Some(Form::Sized(list, _)) => Some(list),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(list) = list {
+                term = list;
+                continue;
+            }
+            let Some(Term::Var(ix)) = store.term(term) else {
+                return (term, depth);
+            };
+            let Some(level) = depth.checked_sub(ix.0 as usize + 1) else {
+                return (term, depth);
+            };
+            let Some(Some(value)) = self.defined.get(level).copied() else {
+                return (term, depth);
+            };
+            (term, depth) = (value, level);
+        }
+    }
+
     fn same_list(&self, first: (TermId, usize), second: (TermId, usize)) -> bool {
         let store = &self.program.store;
-        // Through the bindings, outward: a value stands at the depth of its
-        // binder.
-        let through = |(term, depth): (TermId, usize)| {
-            let (mut term, mut depth) = (term, depth);
-            loop {
-                let list = match store.term(term) {
-                    Some(Term::Form(id)) => match store.form(id) {
-                        Some(Form::Sized(list, _)) => Some(list),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                if let Some(list) = list {
-                    term = list;
-                    continue;
-                }
-                let Some(Term::Var(ix)) = store.term(term) else {
-                    return (term, depth);
-                };
-                let Some(level) = depth.checked_sub(ix.0 as usize + 1) else {
-                    return (term, depth);
-                };
-                let Some(Some(value)) = self.defined.get(level).copied() else {
-                    return (term, depth);
-                };
-                (term, depth) = (value, level);
-            }
-        };
+        let through = |at: (TermId, usize)| self.through(at);
         let (a, at_a) = through(first);
         let (b, at_b) = through(second);
         let by = |outer: usize, inner: usize| u32::try_from(inner - outer).unwrap_or(u32::MAX);
@@ -1297,7 +1298,20 @@ impl Finder<'_> {
                     // then another value. A part that computes, a sum of
                     // two halves, may be the whole it would be swapped for.
                     let written = lus_core::part::of_term(store, &builtins, args[at]).is_some();
-                    if is_part && written {
+                    // Only the part of a token breaks a rule when swapped: a
+                    // later binder of a token type names it. A part that is
+                    // data, as a value kept in a ghost map, may be any part.
+                    let of_a_token =
+                        binders
+                            .iter()
+                            .enumerate()
+                            .skip(at + 1)
+                            .any(|(later, held)| {
+                                let index = u32::try_from(later - at - 1).unwrap_or(u32::MAX);
+                                is_token_type(self.program, held.ty)
+                                    && names_var(store, held.ty, index)
+                            });
+                    if is_part && written && of_a_token {
                         self.node(Mutation::PartSwapped, path, term, Make::PartArg(at));
                     }
                 }
@@ -1521,6 +1535,14 @@ fn erased_arg(program: &Program, head: TermId, at: usize) -> bool {
             let Some(decl) = signature.ctor(ctor) else {
                 return true;
             };
+            // A constructor of a type of class `0` is an erased callee: none
+            // of its arguments is in the program (`lang.md` 2.3).
+            if signature
+                .type_con(decl.type_con)
+                .is_some_and(|former| matches!(former.class, Some(Held::Zero)))
+            {
+                return true;
+            }
             let params = signature.type_con(decl.type_con).map_or(0, |former| {
                 program.store.telescope_len(former.params) as usize
             });
@@ -1676,6 +1698,26 @@ fn runtime_type(program: &Program, ty: TermId) -> bool {
 /// functions of the prelude from one written out, or a repeat of a count
 /// that is a number. Two such lists may have the same length whatever they
 /// are; two that are not have lengths that are atoms.
+/// Whether two proofs of the lengths of lists, each a decided hole, claim
+/// the same length: a list that a name or a field stands for is then given
+/// a proof of what its length already is, and nothing is broken.
+fn same_claim(store: &TermStore, one: TermId, other: TermId) -> bool {
+    let claimed = |proof: TermId| {
+        let Some(Term::Decided(id)) = store.term(proof) else {
+            return None;
+        };
+        let goal = store.decided(id)?.goal;
+        let Some(Term::App(_, args)) = store.term(goal) else {
+            return None;
+        };
+        store.terms(args).last().copied()
+    };
+    match (claimed(one), claimed(other)) {
+        (Some(one), Some(other)) => same_tree(store, one, other),
+        _ => false,
+    }
+}
+
 fn length_computes(program: &Program, list: TermId) -> bool {
     let store = &program.store;
     let builtins = program.signature.builtins();
@@ -2142,6 +2184,20 @@ fn applications(
     for (_, part, _) in parts(store, node) {
         applications(store, part, type_con, each);
     }
+}
+
+/// True when `term` names the variable of index `ix` where it stands.
+fn names_var(store: &TermStore, term: TermId, ix: u32) -> bool {
+    let Some(node) = store.term(term) else {
+        return false;
+    };
+    if let Term::Var(found) = node {
+        return found.0 == ix;
+    }
+    parts(store, node).into_iter().any(|(_, part, under)| {
+        let shifted = ix.saturating_add(u32::try_from(under.len()).unwrap_or(u32::MAX));
+        names_var(store, part, shifted)
+    })
 }
 
 /// True when `term` mentions the former `type_con`.
@@ -3018,13 +3074,10 @@ fn every_mutation_that_breaks_a_rule_is_made_in_the_corpus() {
 /// Every mutant of the corpus, those that may be another well-typed program
 /// too, counted for a reader. The table is printed, then each mutant that
 /// breaks a rule and passes, and the status is 1 when there is one.
-fn whole_table() {
+fn the_whole_table() {
     let judged = judge_corpus(|_| true, false);
     println!("{}", table(&judged));
-    if !judged.1.is_empty() {
-        eprintln!("{}", judged.1.join("\n"));
-        std::process::exit(1);
-    }
+    assert!(judged.1.is_empty(), "{}", judged.1.join("\n"));
 }
 
 /// The mutants of the hypotheses of the branches of `global`, the one
@@ -3287,9 +3340,9 @@ fn plain(name: &str, check: fn()) -> Trial {
 
 /// The tests: one for each run of the corpus, named
 /// `every_mutant_that_breaks_a_rule_is_refused::<run>`, the check that the
-/// corpus makes each mutation it has a place for, and the tests of their
-/// own.
-fn tests() {
+/// corpus makes each mutation it has a place for, the tests of their own,
+/// and the whole table, ignored.
+fn main() {
     let arguments = Arguments::from_args();
     let mut trials = vec![
         plain(
@@ -3324,6 +3377,7 @@ fn tests() {
             "the_frame_mark_of_one_cell_given_to_the_end_of_another_is_refused",
             the_frame_mark_of_one_cell_given_to_the_end_of_another_is_refused,
         ),
+        plain("the_whole_table", the_whole_table).with_ignored_flag(true),
     ];
     for (at, run) in corpus().into_iter().enumerate() {
         let name = format!("every_mutant_that_breaks_a_rule_is_refused::{}", run.name);
@@ -3333,14 +3387,4 @@ fn tests() {
         }));
     }
     libtest_mimic::run(&arguments, trials).exit();
-}
-
-/// The integration test runs the tests; the example `mutants` prints the
-/// whole table. Cargo gives a temporary folder to an integration test and
-/// never to an example.
-fn main() {
-    match option_env!("CARGO_TARGET_TMPDIR") {
-        Some(_) => tests(),
-        None => whole_table(),
-    }
 }

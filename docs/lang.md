@@ -67,6 +67,15 @@ the order of bytes; what LLVM says of `load`,
 A search that only proposes, such as the one that finds a certificate, an
 equality proof or a token, is not trusted: what it proposes is checked.
 
+**Safety only.** What the checker proves of a program is that nothing it
+runs goes wrong: no read out of bounds, no overflow, no token lost or used
+twice. It proves no liveness: not that an `unbounded` loop ends (section
+2.8), not that a wait comes back, that a task ends or a server answers, that
+no two threads or tasks wait on each other, or that a cancel is delivered. A
+wait on another agent asks the thread's `Blocking` (section 4.2), so a
+signature says where a program may wait forever, and nothing says that it
+will not.
+
 ## 1. Core theory
 
 ### 1.1 Classes
@@ -343,8 +352,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
      sort that ends the type of the field: `algebra.Valid(value)` is `0`
      with `Valid: function (a: M) -> 0 Type` (section 4.9).
    - A projection that does not reduce, to a field whose type is a marked
-     sort, has the class that sort says, as a type variable has: `A.State`
-     with `State: tracked Type` counts as `tracked` (section 4.7).
+     sort, has the class that sort says, as a type variable has:
+     `A.Instance` with `Instance: 0 Type` is `0`, and `A.Owned(inst, buf,
+     1)`, an application of one, counts as `tracked` with `Owned: function
+     (…) -> tracked Type` (section 4.7).
    - A call of a definition that does not reduce has the class of the sort
      that its definition declares, as an application of a variable has. A
      sort `0 Type` or `* Type` gives that class: `Fits(op, a, b)` with `->
@@ -377,6 +388,12 @@ position that runs or is tracked is reported at the mention (LUS4002).
      it holds a token at every `T`. Such a type counts as `1`. No instance
      of it is of class `*`, so the mark `1` on it says nothing (section
      1.2).
+   - A type that counts as `tracked`, `P` with `P: tracked Type` or a field
+     `O.Right` whose sort is `tracked Type`, is read as one known to be used
+     once wherever a binder or a result makes an action or a kind of
+     function (rule 6, section 1.2): what it holds is counted as a token at
+     every instance. So `pass: function (right: Right) -> (right)` takes a
+     value used once, and a call through it is an action.
    - The classes of `Ref(T)` and `Array(T, n)` are in section 2.10, and
      those of the tokens of the library in sections 4.2 and 4.6.
 
@@ -435,10 +452,13 @@ position that runs or is tracked is reported at the mention (LUS4002).
    type of no size, and a type of several constructors whose indices leave
    one at each instance (section 3.3), whose bytes tell no constructor
    (section 5). A type of several constructors of which every one but one
-   is never built, as `Result((host: Host), Exited)`, has nothing to tell
+   is never built, as `Result((host: Host(_)), Exited)`, has nothing to tell
    apart: its value is that one, and the `match` is its branch (section 5).
    Any other `match` on a value in the program is a jump on its tag and a
-   use of it, whatever its constructors (section 2.6).
+   use of it, whatever its constructors (section 2.6). A `match` on an
+   address reads the tag in the cell: its scrutinee, the value the cell
+   holds, is erased, and is taken apart whatever its constructors (section
+   2.6).
 6. **An action is not a term.** A function type **takes or gives a value
    used once** when the function runs or is tracked and a binder or the
    result is declared of a type known to be used once (rule 2). A binder
@@ -460,7 +480,14 @@ position that runs or is tracked is reported at the mention (LUS4002).
    The name of a definition given as a field of a constructor or a tuple is
    held there and runs nothing, as in an instance of a trait (below). A
    call under `const` is not in the body: the checker runs it, and the body
-   holds its value form (section 2.15). A
+   holds its value form (section 2.15). The body of a function the checker
+   runs is not read either: such a function is an action by its type only,
+   and a call of it stands for the value form it gives, whatever its
+   arguments hold. In a type it is a term, and
+   computes there as any term does: the machine of an async function at its
+   keys, `Future(ident(T = T), (x))`, is one (section 2.5), and so is
+   `Future(join_next(F = F), args)`, whose key is a machine whose step is an
+   action. A
    binder or a result of a type that is not known to be used once makes no
    action: `absurd` and `cast` of the prelude, which give a bare `T` and a
    `Family(to)`, stand in a type. The checker works this out, as it works
@@ -471,11 +498,11 @@ position that runs or is tracked is reported at the mention (LUS4002).
 
    A call is a **term** only when its callee is no tracked function, the
    type of its callee neither takes nor gives a value used once, its callee
-   is no action, and every argument for
+   is no action, and, but for a function the checker runs, every argument for
    a binder in the program that holds a code address is closed (section
    2.15) and holds no action. The first test is by the type of the callee,
    whatever its head: a definition, a declared function, a parameter, or a
-   field of a key, `A.alloc(T = Node)` with `A: const Allocator(id)`
+   field of a key, `A.alloc(T = Node)` with `A: const Allocator`
    (section 4.7). The last is about binders in the program: an argument
    for an erased binder is only mentioned. A closed argument is read as it
    computes: `pick(1)`, with `pick = function (a: u64) -> Option(Step) {
@@ -495,12 +522,12 @@ position that runs or is tracked is reported at the mention (LUS4002).
 
    A constructor application is no call. So an instance of a trait is a
    value form (section 2.15), and no action: `malloc` of `memory.lus` is
-   the constructor `.Allocator` applied to the names of five functions. It
-   unfolds, and a projection of it reduces: `Eq(memory.malloc.State,
-   memory.Heap)` stands in a type. The projection is that one field, and
-   the others are not read: `stream.of_file.Open(file)` is
-   `system.Open(file)`, and stands in a type, though `of_file` holds
-   `read_bytes`. A former applied to the name of an
+   the constructor `.Allocator` applied to the names of the functions and
+   the types that fill it. It unfolds, and a projection of it reduces:
+   `Eq(memory.malloc.Owned, memory.HeapAlloc)` stands in a type. The
+   projection is that one field, and the others are not read:
+   `stream.of_file.Open(file)` is `system.Open(file)`, and stands in a
+   type, though `of_file` holds `read_bytes`. A former applied to the name of an
    action, `Kept(odd)`, stands in a type too: the binders of a former are
    erased, so the function is only mentioned.
 
@@ -509,7 +536,9 @@ position that runs or is tracked is reported at the mention (LUS4002).
    function value held at `0` is closed, so a call through it is a term,
    unless its type takes or gives a value used once: `Eq(f(a), f(b))` in
    the type of `cong` of the prelude, with `f: 0 function (x: A) -> B`, is
-   one. A call of a tracked function is no term, whatever its type: with
+   one. So is a field of class `0` read off a value whose other fields hold
+   actions, `F.Output(args)` of a machine `F`: the other fields run nothing
+   there. A call of a tracked function is no term, whatever its type: with
    `P, Q: tracked Type`, `step: tracked function (held: P) -> (got: Q)` has
    no binder known to be used once by the letter, and a call of it counts
    its tokens, and is no term wherever `step` is held. A function that calls
@@ -539,7 +568,10 @@ a type at level `a` used where one at level `b` is expected: a type at one
 level is also a type at every level above. The level of a `type` is at
 least the level of every field of its constructors; its parameters do not
 count. The constraints of a whole program form one graph, and the program
-is accepted when no cycle of the graph goes through a `<` (LUS2006). There
+is accepted when no cycle of the graph goes through a `<` (LUS2006). A type
+the checker writes is a type of the program, and its constraints are in the
+graph: the type of a binding that the source left to inference, and the
+type of the cell of a local with an address. There
 is no level polymorphism: a definition has one level for each `Type` in it,
 the same at every use. Levels are erased with the types.
 
@@ -555,8 +587,8 @@ each of its branches does.
 
 ```
 file    ::= stmt*
-stmt    ::= [pub] name = expr ;                       a definition (top level only)
-          | [pub] name : expr = expr ;                a definition with a type (top level only)
+stmt    ::= [attrs] [pub] name = expr ;               a definition (top level only)
+          | [attrs] [pub] name : expr = expr ;        a definition with a type (top level only)
           | [pub] name : expr ;                       a forward declaration (top level only)
           | [pub] extern name : expr [= string] ;     a declaration (top level only), with its C symbol
           | ( field, ... ) = expr ;                   names from a module (top level with pub; a block without)
@@ -565,12 +597,14 @@ stmt    ::= [pub] name = expr ;                       a definition (top level on
           | name : expr = expr ;                      a binding with a type (blocks only)
           | pattern = expr else { branch* } ;         a binding with exits (blocks only)
           | expr ;                                    a statement (blocks only)
+attrs   ::= # [ attr, ... ]                           how a definition is compiled (section 2.2)
+attr    ::= name [ ( expr, ... ) ]
 block   ::= { stmt* [ expr ] }                        the last expression has no ;
 expr    ::= prefix* operand | expr op expr
 prefix  ::= mark | const                              in this order, each at most once
 mark    ::= 0 | 1 | tracked | *
 operand ::= primary postfix*                          no postfix after a primary that ends in }
-postfix ::= ( arg, ... ) | step | . ref
+postfix ::= ( arg, ... ) | step | . ref | . await
 step    ::= . name | . deref | [ expr ]
 primary ::= Type | self | Self | name | number | string | _ | . Ctor
           | ( binder, ... )                           a tuple type
@@ -579,6 +613,7 @@ primary ::= Type | self | Self | name | number | string | _ | . Ctor
           | block
           | [mark] type [name] [ ( binder, ... ) ] { ctor, ... }
           | [mark] function [name] ( binder, ... ) [ -> result ] [ block ]
+          | async function ( binder, ... ) -> expr block    a definition only
           | function ( field, ... ) block             a lambda
           | match expr { branch* }
           | loop [name] ( state, ... ) [unbounded] block
@@ -604,6 +639,9 @@ bracket. `:` introduces a type, and `=` introduces a value or a pattern.
 
 The grammar leaves these to rules:
 
+- **`#`** is a token of its own, and `#[` opens a list of attributes. It
+  stands before a definition at the top level, and nowhere else. The list
+  names at least one attribute: `#[]` states nothing, and is LUS1015.
 - **A mark.** `tracked` is always a mark. `0`, `1` and `*` are marks only at
   the start of a type: where an operand starts, a number `0` or `1`, or `*`,
   is a mark when the next token is a name, `Type`, `type`, `function`,
@@ -730,9 +768,9 @@ it is ASCII. White space only separates tokens.
   a name is not a type by its first letter. `_` by itself is the hole.
 - The reserved words are `Type`, `type`, `function`, `match`, `as`, `else`,
   `loop`, `unbounded`, `pub`, `extern`, `self`, `Self`, `const`, `tracked`,
-  `ref`, `mut` and `deref`. None of them can be a name, a field included.
-  `ref` and `deref` stand after a dot only, and `mut` at the head of a write
-  only. `tuple`, `return`, `decreases`, `import` and `axiom` are names, and
+  `ref`, `mut`, `deref`, `async` and `await`. None of them can be a name, a
+  field included. `ref`, `deref` and `await` stand after a dot only, `async`
+  before `function` only, and `mut` at the head of a write only. `tuple`, `return`, `decreases`, `import` and `axiom` are names, and
   `Ref` is a name of the library.
 - A number is decimal digits: no separator, no other base. `-` right before
   the digits, with no white space between them, where an operand starts, is
@@ -765,6 +803,40 @@ declaration. Top-level names are unrestricted: any definition may mention
 them any number of times. `pub`, `extern` and a forward declaration are for
 the top level only; a pattern binding and an expression statement are for
 blocks only, but for a pattern on a module (section 2.9).
+
+**Attributes.** `#[name, ...]` before a definition at the top level says how
+it is compiled, or how the values of the type it defines are laid out, and
+nothing else. The checker reads nothing of an attribute of compilation: a
+program with those taken out is the same program, checked the same way. An
+attribute of layout fixes the layout of the type (section 5), and the
+checker reads that layout as it reads any other, so it may change which
+reads of memory are accepted, and nothing else: no type, no value and no
+proof. An attribute is a name, and may take arguments in parentheses. The
+attributes are:
+
+- `inline`: every call of the function is inlined;
+- `noinline`: no call of it is;
+- `cold`: it is called rarely, so its code is laid out away from the rest
+  and calls of it are taken to be unlikely;
+- `tagged(W)`, of layout, `W` one of `u8`, `u16`, `u32` and `u64`: the type
+  has the tag shape, with a tag of `W`, where the niche shape would apply
+  (section 5).
+
+`inline`, `noinline` and `cold` each stand before a definition whose value
+is a `function` with a body that runs: not `tracked` or `0`, and not
+`async`. A mark that leaves the function running, `1` or `*`, does not
+change that. None of them takes arguments, and `inline` and `noinline` do
+not stand together. `tagged` stands before the definition of a `type` that
+needs a tag (section 3.3) and is not declared `0` or `tracked`, and takes
+one argument, a `W` that holds the number of the last constructor. A name
+that is no attribute is LUS1014; an attribute before anything else, with
+arguments it does not take or without the one it takes, with a `W` that is
+no width or is too small, twice, beside its opposite, or an empty list, is
+LUS1015. The attributes of a function apply to the code of each instance of
+the definition (section 2.15), and not to the lambdas written inside it,
+which are functions of their own: a lambda is compiled as the optimizer
+decides. `tagged` applies to every instance of the type. Section 5 says
+what the backend writes for them.
 
 **Declarations.** `extern name: T;` declares a name with a type and no body.
 The type is what the checker assumes, so every `extern` is the trust
@@ -810,7 +882,7 @@ position that runs, it is an error (LUS4002). In an erased position it is
 allowed.
 
 **Declared types.** A declared type or former writes its class in the place
-of `Type` (rule 2 of 1.3): `extern Byte: * Type`, `extern Host: tracked
+of `Type` (rule 2 of 1.3): `extern Byte: * Type`, `extern Blocking: tracked
 Type`, `extern Exposed: function (T: Type, at: Ref(T)) -> 0 Type`, `extern Ref: function (T: Type) -> * Type`.
 Bare `Type` in a declaration is the error "declare the class" (LUS2017). The
 class says what the type is:
@@ -833,10 +905,10 @@ value is a `type` with the same fields in the same order, with a private
 constructor when it is a resource:
 
 ```lus
-(Host) = std.effects;
+(Event, Host) = std.effects;
 
 pub Pipe = 1 type { Pipe(read: u64, write: u64) };
-pub extern pipe_new: function (host: Host) -> (host, made: Pipe);
+pub extern pipe_new: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: Pipe);
 ```
 
 An opaque C type is a `0 Type`, held behind a `Ref`: the program handles
@@ -983,18 +1055,18 @@ the tokens in scope for it (section 4.6). A binder declared `0` is
 ```
 pub get = function (
     T: * Type,
-    id: Region,
-    A: 0 Allocator(id),
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    A: 0 Allocator,
+    inst: A.Instance,
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     read: Access(vector, held, part = _),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
     solid: Solid(T),
 ) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) { ... };
 
-(got = found, same = found_eq) = vec.get(vector, index = mid);   // T, id, A, held, read, in_bounds and solid are left out
-(made) = memory.alloc(T = u64);                                  // nothing gives T; the Heap is found
+(got = found, same = found_eq) = vec.get(vector, index = mid);   // T, A, inst, held, read, in_bounds and solid are left out
+(made) = memory.alloc(T = u64);                                  // nothing gives T; the Heap and its instance are found
 memory.free(at = cell);                                          // the Heap, the access and the Alloc are found
 memory.leak(at = table);                                         // a tracked function names `at`, declared `*`
 .Some(value = x)
@@ -1038,8 +1110,8 @@ pow2(64)                                // w occurs nowhere: positional
 .LeStep(rest)                           // Le is `0`; k occurs in the type of rest
 .LeStep(rest, k = k)
 .Cons(x, rest)                          // List is a `0 type`
-Vec(items)                              // T from items, A the default, id from A
-Vec(items, mine)                        // A by position, id from mine
+Vec(items)                              // T from items, A and inst the defaults
+Vec(items, mine)                        // A by position, inst the default: mine's home
 Vec(items, T = u64)
 at_offset(at, from, count = k)          // count occurs in the result: by name, or from the expected type
 Access(at, value)                       // T from at, part the default
@@ -1142,13 +1214,13 @@ other entries are known, `e` is put in and checked against the binder's type
 at that call; one that does not fit is an error at the call, which names the
 binder and its value (LUS2022).
 
-`Vec` declares `id: Region, A: Allocator(id) = memory.malloc` (section 4.7):
-`id` has no default, and is implicit, found from the type of `A`.
-`memory.malloc` is an `Allocator(heap)`, so `Vec(items)` takes `malloc` and
-`heap`, and a `Vec` of another allocator writes it, `Vec(items, mine)`, or
-with its identity too, `Vec(items, id = r, A = mine)`, with `id` by name since
-it is implicit. The same holds for constructor fields, tuple fields, lambda
-binders and loop states.
+`Vec` declares `A: Allocator = memory.malloc, inst: A.Instance =
+A.home(.Unit)` (section 4.7): the default of `inst` mentions `A`, and is put
+in at the `A` the call has. So `Vec(items)` takes `malloc` and its one
+instance, `heap_instance`, a `Vec` of another allocator writes it,
+`Vec(items, mine)`, at its home, and a `Vec` on another instance of it writes
+that too, `Vec(items, mine, place)`. The same holds for constructor fields,
+tuple fields, lambda binders and loop states.
 
 An implicit binder may have a default. Unification comes first: the default
 is what the call gets where nothing in its statement fixes the binder, and it
@@ -1162,7 +1234,11 @@ The default of an erased callee goes in once its entries and the expected
 type are in. The default of a counted callee goes in where its statement
 ends, once the tokens and the hypotheses that answer the propositions of the
 call fixed what they fix. What still waits on it is then asked again: the
-`state: A.State` that `vec.new` asks is found once `A` is `malloc`. A later
+`state: A.State(inst)` that `vec.new` asks is found once `A` is `malloc`
+and `inst` its home. A binder whose type is a former of a key, as
+`A.State(inst)` is with `A: const Allocator`, is a token or a value by the
+key the call fixes: a token is found so, and a value is written by the call
+(section 4.7). A later
 statement never changes what a call took. With `mk = function (n: Nat = 0)
 -> Is(n)`, `w = mk();` gives `w` the type `Is(0)`, and a later `w` where an
 `Is(5)` is expected is a mismatch.
@@ -1186,6 +1262,50 @@ whose content the result does not name. A result that is no tuple has no
 field to add, so it writes no `_`: `-> Frozen(at, _)` is an error, and the
 result names its content or is a tuple. In a body `_` is a hole (below).
 
+**A written trace where one is found.** A function value whose type writes
+the trace of its `Host`, as `puts` writes `Host(.Cons(.Put(bytes), done))`,
+stands where a function type is asked that differs from it only in giving
+`Host(append(_, done))` (section 4.2). The checker writes the lambda that
+calls it there, and finds its `_` from what the call gave, as at an exit.
+The reverse is a type mismatch (LUS2001): the trace of a function whose
+body finds it is no part of its type, so it does not stand where its events
+are asked. The message says to write the trace in its signature.
+
+```lus
+(Event, Host, Str, puts) = std.effects;
+(Ref, Part, Access) = std.memory;
+
+Say = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part: Part,
+                read: Access(text, bytes, part))
+    -> (host: Host(append(_, done)), read);
+
+Exact = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part: Part,
+                  read: Access(text, bytes, part))
+    -> (host: Host(.Cons(.Put(bytes), done)), read);
+
+shout = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part: Part,
+                  read: Access(text, bytes, part))
+    -> (host: Host(append(_, done)), read) {
+    puts(text);
+};
+
+twice = function (done: List(Event), host: Host(done), say: Say) -> (host: Host(append(_, done))) {
+    say(text = "hello");
+    say(text = "again");
+};
+
+exactly = function (done: List(Event), host: Host(done), say: Exact) -> (host: Host(append(_, done))) {
+    say(text = "hello");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    twice(say = puts);       // the checker writes the lambda around `puts`
+    twice(say = shout);
+    exactly(say = puts);
+    exactly(say = shout);    // error: its events are found, not written (LUS2001)
+};
+```
+
 **Some value of a type.** A `type` written with no positional argument,
 where it has positional binders, is the type of some value of it, a
 **some-type**: `Vec(T = u64)` is a `Vec` of `u64`, whatever its `items`. A
@@ -1205,8 +1325,9 @@ former with every positional parameter written by name leaves none out, and
 is written by position (LUS2020). A
 parameter with a default takes it, and an implicit parameter that those fix
 is found as in any call, and is not left out: in `Vec(T = u64)`, `A` is
-`memory.malloc` and `id` is `heap`, found from the type of `A`. A `Vec` of
-any `items` and of another allocator is `Vec(T = u64, A = mine)`.
+`memory.malloc` and `inst` is its home, `heap_instance`. A `Vec` of any
+`items` on an instance `place` of another allocator is `Vec(T = u64, A =
+mine, inst = place)`.
 
 A some-type is a tuple type (section 2.13): the parameters left out, each an
 erased field, in the order of the declaration, then the value, in a field
@@ -1216,8 +1337,8 @@ source has that name: a tuple type is a some-type exactly when its last
 field is named `self`. A tuple type that the source writes with erased
 fields, `(k: 0 u64, v: Point)`, is no some-type. It is a record, and an
 access to a cell of it is cut field by field (section 2.10). When no
-parameter is left out a some-type is the type itself: with `Pool = type (id:
-Region = heap) { ... }`, `Pool` is `Pool(heap)`.
+parameter is left out a some-type is the type itself: with `Pool = type (A:
+Allocator = memory.malloc) { ... }`, `Pool` is `Pool(memory.malloc)`.
 
 - A value of the full type where the some-type is expected is packed: the
   parameters left out are read off its type.
@@ -1227,14 +1348,18 @@ Region = heap) { ... }`, `Pool` is `Pool(heap)`.
   buf)` where a `Vec(T = T)` is expected builds the `Vec` and packs it.
 - The cut of an access to a cell of a some-type goes through to the fields
   of its value: the parameters left out are erased and are no cell (section
-  2.10).
+  2.10). Where the access states the content, a field whose type names them
+  is cut at the parameters it states.
 - A parameter left out is reached by its name: `held.items`. So a `type`
   whose parameter and field share a name is an error at its declaration,
   and an index is a parameter there (LUS2037, section 2.4).
 
 A `Ref` is written over a some-type, `Ref(Vec(T = u64))`: the parameters
 left out are erased and are no part of what the address points to (section
-2.10).
+2.10). Where an access to the cell, or the shell of its cut, states that it
+holds `.Init(value)`, the address is also a `Ref` of the full type at the
+parameters `value` packs, and is given where that type is asked: the address
+of the value at those parameters (section 2.10).
 
 **Lambdas.** A lambda's parameter list is positional (section 2.5). It lists
 the binders a call writes, the named ones of a counted callee or the
@@ -1253,6 +1378,15 @@ under the same variables. A mark is part of a type, so it is compared with
 the type. Names, defaults and whether an entry is named or positional are
 not compared. A lambda and a value that is not one are compared applied to
 the same fresh variables.
+
+Two `match`es of one term that do not reduce are the same when they wait on
+the same value and what their motive and branches read of their scope is
+the same. A variable they read whole is compared whole; one they read only
+through fields is compared at those fields; one they do not name is not
+compared. With `held_of(state: Pieces)` a `match` on `state.book`,
+`held_of(rest)` and `held_of(.Pieces(variable_join(.Free, rest.book), n))`
+are the same while `rest.book` is unknown: the branches read `state.book`
+only, and it is `rest.book` in both.
 
 **Constructors.** A constructor is written `.name` and takes its type from
 where it stands: the expected type in an expression, the matched type in a
@@ -1490,7 +1624,7 @@ type that is not of class `0`, `.LeStep(rest)` and `.Cons(x, rest)` for a `0
 type`. A pattern follows the same class (section 2.6).
 
 **A default on a parameter.** A `type` is an erased callee, so any of its
-parameters may have a default (section 2.3): with `A: Allocator(id) =
+parameters may have a default (section 2.3): with `A: Allocator =
 memory.malloc` in the parameters of `Vec`, `Vec(items)` is `Vec(items, A =
 memory.malloc)` (section 4.7).
 
@@ -1516,6 +1650,67 @@ of type `Type`, and that is part of what the declaration assumes:
 `Self` inside any other argument is rejected: with a declared
 `Family: function (F: function (n: Nat) -> 1 Type) -> 1 Type`,
 `Family(function (n) { Self })` is.
+
+The library says which of its declared formers read an argument of type
+`Type` as no value of that type, and those are not positive in it. `Self`
+there is rejected, as to the left of an arrow:
+
+- the `Give` of a `Trade`, the left side of a wand: whoever holds the trade
+  gives a `Give` to get the `Get` (section 4.9), so `Trade(Self, Unit)` is
+  rejected and `Trade(Unit, Self)` is accepted;
+- the argument of `Splits`, `Objective`, `Capturable` and `NoMask`,
+  judgments that read a property of the type (sections 2.5, 3.7, 3.8, 4.8).
+
+Every other argument of type `Type` of a declared former of the library is
+positive: that of `Ref`, `Array`, `Unaligned`, `Access`, `Shell`, `Frozen`,
+`Alloc`, `Exposed`, `At`, `Own`, `Prophecy` and `Thread`, the content of
+`Invariant`, and the `Get` of a `Trade`. Each holds values of the type, or
+holds them under a stamp or behind a name. A declared former of a program
+is positive in each of its arguments of type `Type`, which is part of what
+its declaration assumes.
+
+In such an argument the parameters of a constructor are not read, at any
+depth. They are the parameters of the type its value has there, which the
+arguments before it and the fields around it fix, and those are read where
+they stand. So `Access(at, .Uninit)` with `at: Ref(Option(Self))` is
+accepted: `.Uninit` is a `Content(Option(Self))`, and `Option(Self)` is the
+argument `T` of `Access`, which is a `Type`. The fields of a constructor
+are read, so `Self` held as a value in such an argument is rejected. A
+token or a fact follows the same rules as any declared former: in
+`Invariant(n, (k: 0 function (x: Self) -> u64), .Atomic, 1)` the content is
+of type `tracked Type`, and `Self` stands to the left of an arrow in it.
+
+**Under a `match` that does not reduce.** A `match` stuck on its scrutinee
+stands for one of its branches, and the fields and parameters before it say
+which. `Self` may stand in its branches when all of these hold:
+
+- No type of the definition or of its cycle occurs in the scrutinee, nor in
+  the type of a local it reads, nor in the type or the body of a global it
+  reads. No constructor of such a type stands in it, and it is no `match` on
+  an address. So which branch it is never depends on what is being defined.
+- None occurs in the type of the `match`, nor in the hypotheses of its
+  branches.
+- Each branch, and the catch-all, is strictly positive by the rules of this
+  section, a `match` in it by this one. A `match` that one of its own
+  branches reaches again, through a definition that calls itself, is
+  refused.
+
+```lus
+(Ref) = std.memory;
+
+Kind = * type { Number, Nested };
+Node: Type;
+MailOf = function (k: Kind) -> Type { match k { .Number { u64 } .Nested { Node } } };
+Node = type { Node(kind: Kind, box: Ref(MailOf(kind))) };
+```
+
+`MailOf(kind)` opens to a `match` on the field `kind`, and `Node` stands in a
+branch where a field may stand, so `Node` is accepted. A branch
+`function (x: Node) -> u64` is refused, and so is a `match` on a field of type
+`Node`: a value being defined would choose the branch. Any other term that
+does not reduce and holds an occurrence is refused, since nothing says where
+the occurrence stands: a variable applied, `F(Self(F))` with `F` a parameter,
+and an opaque definition applied.
 
 ### 2.5 Functions
 
@@ -1678,15 +1873,16 @@ and a part whose type is a declared type of class `tracked`, a token, held
 at `0` is no resource and gives no fact, so it counts as objective. A lambda
 that runs and captures a token is refused already (LUS4004), and a lambda
 for a tracked function type uses no token from outside. So `held: 0 Vec(T = T)` is captured where
-`Objective(T)` is in scope, though the `Access` it holds is not objective,
+`Capturable(T)` is in scope, though the `Access` it holds is not objective,
 and `(access: Access(at, value), seen: In(v))` is not: its `In` is a fact.
 A type built of fields is read through them whatever its class, and a type
 variable of sort `tracked Type` is read as below. Where that judgment does not decide a part, a type variable of any
 sort, `T: 1 Type` and `T: * Type` included, an application of a variable or
-a call that does not reduce, the capture needs the fact `Objective(P)` of
-that part in scope, as a variable or as a field of one. With `T: * Type`,
-`item: T` may be `(n: u64, seen: In(v))` at a call, so a lambda that
-mentions `item` needs `Objective(T)`. A call with a known `T` decides that
+a call that does not reduce, the capture needs the fact `Capturable(P)` of
+that part in scope, as a variable or as a field of one: the judgment of this
+paragraph, named (section 3.8). A fact `Objective(P)` says more, and answers
+too. With `T: * Type`, `item: T` may be `(n: u64, seen: In(v))` at a call,
+so a lambda that mentions `item` needs `Capturable(T)`. A call with a known `T` decides that
 fact as a hole, so only a generic definition that captures a value of a type
 variable writes it, and its callers write nothing. A mention of such a variable of the
 enclosing scope inside a lambda, in its body, in the type of a binder or in
@@ -1698,7 +1894,7 @@ binders of the function do. The lambda takes the fact
 as a binder, and its caller gives it. Where `Objective` is not decided for
 the type of the variable, a type variable of any sort, an application of a
 variable or a call that does not reduce (section 3.8), the capture needs the
-fact `Objective(P)` in scope. So what
+fact `Capturable(P)` in scope. So what
 stands behind a function value is true at every view, and a function value
 is objective: it goes to another thread in a field, in the state of `spawn`
 or in a content, as it is.
@@ -1733,6 +1929,209 @@ on itself is written with a declared type.
 forward declaration, has to end: structurally on a parameter or a written
 `fuel`, or by a measure the checker finds (sections 2.8 and 2.14). A tracked
 function ends, whatever it calls (section 2.8).
+
+**Async functions.** `name = async function (binders) -> T { body }` is a
+definition of the top level, and nothing else is: `async` stands before the
+`function` of such a definition only (LUS0005). Its value is a `Machine` of
+`driver.lus` (section 4.11), a key: the checker makes the states of the body,
+what it waits on in each, its slots, and its step. `T` may name the
+parameters: it is read at the arguments the task started with. The result
+waits in a cell of the frame until it is read, so `T` holds a value of the
+program: a token alone is LUS2019, and goes back beside a value, `-> (value:
+T, token: P)`.
+
+- **Keys and arguments.** A binder of sort `Type` and a `const` binder are
+  parameters of the machine, and the other binders are its `Args`. The keys
+  come first: a key after a binder that is not one is LUS2018, since the
+  keys pick the machine and the type of a key names no argument. An async
+  function with keys is a function from its keys to a machine, `function
+  (keys) -> const Machine`, which the checker runs (rule 6 of 1.3), as `Vec`
+  is a function from `T` to a type; the checker makes one machine for each
+  instance, as it compiles a generic function once for each (section 5). A
+  call writes the arguments, then the keys, by name, as any call writes an
+  erased entry after the ones that run (section 2.3): `ident(x = 5, T =
+  u64)`. A key is found where an argument fixes it, and a bare literal fixes
+  no integer type. A machine is a key like any other, so `retry(..., F =
+  fetch)` takes the async function it runs. The machine at its keys,
+`ident(T = u64)`, is a value form (section 2.15).
+- **A call.** `name(args)` runs nothing. It evaluates the arguments, finds
+  the tokens as any call does, and gives a `Future(name, args)`, which holds
+  the arguments and nothing else. `Future` is a `1 type`, so a future left
+  on the floor is LUS4001: `.await` it or spawn it. Taken apart, `.Future(args
+  = a) = fut;` ends it and gives the arguments back. Two futures built in a
+  row run nothing until each is awaited or spawned.
+- **`e.await`.** `e` is a request or a future. On a request, `e` of type
+  `Request` of `driver.lus`, it is the reply, of type `Reply(e)`: the body
+  stops there until the driver answers. A request a call builds is read
+  through the equation the call gives with it, `(want, same: Eq(want,
+  ...))`, so the reply names what was asked (section 2.6). On a future, `e`
+  is any expression of a type `Future(F, args)` whose `F` is known at the
+  instance: a call written there, `child(args).await`, a parameter, a local.
+  It is the child's result, and the future ends there: the child runs in the
+  slot of `F` in this task's frame, and this task waits on what the child
+  waits on.
+- **Where it stands.** An `await` stands in the body of an async function,
+  where its value is bound at once, with nothing evaluated before it in the
+  same expression:
+  1. the value of a binding or of a statement, `x = e.await;` and `e.await;`;
+  2. the end of a block, a body that is only `e.await` included;
+  3. the scrutinee of a `match`, `match e.await { ... }`;
+  4. the base of a chain of projections, `e.await.field` and `e.await.a.b`;
+  5. a branch of a `match`, or the body of a `loop`, that stands in one of
+     these.
+
+  The operand of an `await` holds no other `await`. A binding of a field
+  of the reply, `x = e.await.a`, is held as the reply is.
+
+  Elsewhere it is LUS2043, and the error says which: outside an async body,
+  inside an expression, where the fix is to bind it first, `x =
+  g().await; f(a(), x)`, in a lambda, or in the start value of a loop's
+  state. No state of the machine stands there, and a value evaluated before
+  the `await` would be kept with no name.
+- **What a stop keeps.** The state after an `await` keeps what the code
+  after it reads by name, the tokens nothing used yet, and what the request
+  names. It keeps, erased, every fact the checker holds of what it keeps:
+  each hypothesis whose type is a fact of numbers (section 3.1) that names
+  only kept values, or an equation of two addresses that does, as `index`
+  gives of the address of a cell (section 3.2), and the definition of each
+  kept local bound to a value, as an equation, but for a parameter whose
+  type names a key, whose layout
+  is known only at each instance, as an array's is (section 3.1). An
+  address is one word at every instance, so a parameter `Ref(T)` keeps its
+  equation whatever `T` names. A value the type of a kept local names is
+  kept, erased, and counts as kept for a fact: the alignment of the cell of
+  a task whose type names a token the spawn took lives across the stop. A stop
+  decides each fact again where it stands (section 3.1, "When"), and the code after it reads them as hypotheses. What the
+  driver gives a step, its `Host`, the trace `done` the `Host` is at, its
+  `Mask` and the thread, is found again after the stop and never kept. A
+  step takes no `Blocking` (section 4.11): an async body that waits on
+  another awaits a request. A kept local bound to a value that computes
+  nothing from what the state holds in the program is kept erased, with its
+  equation: a literal, a constant, a function, a constructor with no field,
+  a key, a local the state holds in the program or keeps so, a field of
+  one, or the address of a field of one. Where the step resumes it binds
+  the local again to that value, and the state holds no byte of it; the
+  equation makes the local the value its field names, so every fact of it
+  holds again. A local with an address, a value used once, a value an
+  operator or a call computes, a definition that names a local with an
+  address, and a local that a loop around the `await` binds as a state are
+  held in the program.
+- **The trace.** An async body names `done` and `host` as any body with
+  effects does: its `Host` is at the trace `done` where the body starts, and
+  each effect adds to it (section 4.2). A task has a `Host` of its own,
+  which the driver forks from the spawner's (section 4.11), so a step's
+  `done` is everything the task did before that step, on every driver. The
+  step gives `Host(append(_, done))` at each stop. After a stop the code
+  holds the `Host` at the trace the driver gives, which no state names. A
+  child that is awaited runs on its parent's `Host`, as a call does.
+- **Recursion.** An async function does not await itself: its frame would
+  hold the slot of its own frame, which has no size, and the checker never
+  boxes a frame to make room. `self(args).await` in its body is LUS2043, and
+  the error points to a loop over a stack of the work left, which the
+  program holds. Nor does it await itself through others: a cycle needs a
+  forward declaration, and an async function has none (LUS0005), so a body
+  names only the async functions above it (section 2.2).
+- **What a stop cannot keep.** A token in a field of a record that nothing
+  after the `await` names: the state keeps a token by its own name, and one
+  in a field has none. A record that the code after the stop names is kept
+  whole, its tokens with it, so the fix is to name it after the `await`, or
+  to take it apart before, `.Conn(socket = s, access = a) = conn;`. What the
+  driver gives a step, or a value or a request whose type names it: the
+  `Host`, the trace `done`, the `Mask`, the thread. A value with no name
+  that a request names: the state keeps what the request names by the name
+  that reaches it where the step resumes. A proof the checker finds for a
+  request reads the facts in scope, so a fact a pattern left out,
+  `.Yes = count < 33`, is named where it is bound, `.Yes(proof = below) =
+  count < 33`, and the argument that reads it is still left out. Each is
+  LUS2044, and the error names the value, the field, and the line of the
+  `await`, once for each cause.
+- **The parts of the step.** The code after each `await` is written once,
+  as a part of the step that takes what the state keeps and the value of
+  the `await`. The step calls it in tail position where it resumes the
+  stop, after the reply or the child's last step, and where a child ends at
+  its first step. A `loop` whose body holds an `await` is written once too,
+  as a part that runs the loop from given states, with the code after the
+  loop at each exit of it. The step calls that part where the code enters
+  the loop, and the part after an `await` in the loop calls it again where
+  the turn reaches `self`, with the values `self` gives. A part calls only
+  parts that stand later in the source: the loops around it, and the code
+  after a later `await` or loop. So no part calls itself, and each is
+  checked as any function. In a loop's part, a loop inside it and the code
+  after an `await` in it are written in place, as a loop and its body are.
+- **The mail.** A stop's request and its reply lie in the stop's own
+  constructor of the state, in a field `MailOf(.K)` of `driver.lus` (section
+  4.11) beside what the stop keeps. The kind `.K` is the constructor of `Op`
+  the request names, which its equation or its constructor shows where the
+  `await` stands. Two stops are never live at once, so the mail of a stop
+  overlaps the mails and the locals of the other stops, and a task is as
+  large as its largest stop. An `await` of a request takes the request apart
+  and makes the mail of its kind at the request, `asked`, writes the state
+  whole with it, and hands up `.Wait` with the kind, the address of the
+  mail's field and the access to it, cut from the access to the state
+  (section 2.10). No request goes up by value. While the driver holds the
+  mail, the task holds the shell of the state and the tokens of the other
+  fields of the stop. Where the step resumes, it reads the tag through the
+  shell. So the frame keeps its tag apart from its fields, at the smallest
+  width that holds its constructors, as `#[tagged]` gives it (section 5). At a stop that holds its mail, what woke the step gives the access
+  to the mail back at the reply. With the shell and the tokens of the other
+  fields it mends the frame at the reply, and the step reads the frame
+  whole, so the cell of the state is empty, takes the reply out of the mail
+  it read, and calls the part after the `await` with the fields. Every part
+  takes the cell of the state empty. An
+  `await` of a future steps the child in its slot, and the child's mail
+  lies in the child's state in that slot. The child's `.Wait` is the
+  parent's, with the same mail and access, and the parent's state keeps
+  what the child waits on, erased, with its equation to the child's family
+  in what the parent holds of the slot. An async function with keys keeps
+  its mails in the record of slots instead, one for each kind its body
+  awaits: its frame may have no layout where the step is checked, and a tag
+  is read through a shell only where the layout is known (section 2.10).
+  So does a stop where a token is live across the `await`: the mend at the
+  reply builds the constructor of the tokens it is given, each the name the
+  cut gave it, which the facts the state keeps of its fields do not name.
+  So does a stop in a loop of a function with an erased parameter: the
+  loop's part takes the equations of the parameters to the arguments, which
+  the erased fields of the frame read at the reply do not meet.
+  A mail in the record of slots is empty in every part, whatever its stop
+  asked, and a loop's part takes it so at each turn, since a stop leaves
+  the loop.
+- **An operation the code does not show.** Where neither the equation nor
+  the constructor of the request shows its operation, as where a key picks
+  it, the stop takes the request apart where it runs, `split_request`, and
+  switches on the operation: each branch writes the mail of its kind and
+  hands up the `.Wait` of that kind. Its mail cannot lie in its constructor
+  of the state, whose fields have one type each, so the record of slots
+  holds a mail of every kind for it. The state of that stop keeps the kind
+  in the program, and the request by its kind erased, `Kinded`, with the
+  equation to the request. Where the step resumes the stop, it switches on
+  that kind and reads the reply out of the mail of that kind at the request
+  it awaited, through the same address, `reply_ref`. The reply is a value
+  of the program, so at each instance of the machine the kind of the
+  request is known (section 5): an `await` whose reply has no layout there
+  is LUS6002. The stop costs a jump on the operation where it writes the
+  mail, a jump on the kind where it resumes, a byte of the state, and the
+  mails of every kind, 576 bytes on `x86_64-linux`. An `await` whose
+  operation the code shows costs none of it.
+- **A loop.** The code after the loop is written at each exit of it, where
+  the names the loop binds stand for the loop's values. So that code names
+  nothing the loop binds, a state, a name a pattern of its body binds or a
+  binder of a function in it: a name bound again there, or a name outside
+  that a state hides, is LUS2044, and the fix is another name in the loop.
+  In the loop's part the loop is the loop as written: its measure is found
+  there, and each `self` owes it (section 2.14). A `self` that the part
+  after an `await` reaches calls the loop's part, which starts the loop
+  again from those states; the body as written, which the checker checks
+  first, owes the measure at that `self` as at any other. A state named as
+  what the driver gives, `host`, starts from the `Host` the step holds where
+  it calls the loop's part, and a state the type of that one names, the
+  `ran` of `host: Host(append(ran, done))`, starts from what the step did
+  before: what the turns before the stop did is in the trace the step
+  starts at. So a loop state that is the `Host`, or that names what the
+  driver gives, restarts where the body resumes, since the driver gives it
+  again, and a loop that awaits starts where its body starts: after an
+  `await` the `Host` is at a trace no name reaches, so a loop written there
+  cannot carry one as a state. A task that wants its whole trace has it in
+  its own `Host`, which a join gives as `did` (section 4.11).
 
 ### 2.6 `match`
 
@@ -1888,6 +2287,47 @@ path is the last expression of a block, of a branch and of a branch after
 a value used once like any other: `exit(status = 1);` drops it, which is
 LUS4001.
 
+**A `match` on an address.** A `match` whose scrutinee is an address,
+`match p { ... }` with `p: Ref(T)`, takes apart the value in the cell at
+`p` where it lies, as C switches on `p->tag` and Rust matches a `&mut`.
+`T` is a `type` whose constructors refine no index: a variant, or a record
+(section 2.10). Any other `T` is LUS2013. The `match` reads the tag of the
+cell, and nothing else, through the access at `p`. It asks that access as a
+read does, at any part, with the content `.Init(v)` (section 2.10); a
+content that no step brings to `.Init` is opened first (section 4.6). With
+no access at `p`, it reads the tag through the shell a cut of the access
+left, where 2.10 says the shell holds it. It
+takes nothing: the access stays in scope, and the address is copied. The
+access is one that no statement before the `match` took on its path: one
+taken and given back is another token, and what the old one states of the
+cell is what the cell held then.
+
+The scrutinee of the `match` is `v`, the value the cell holds, and it is
+erased: rule 5 of 1.3 does not apply, since the tag is read from the cell.
+Each branch refines `v` as any `match` refines its scrutinee, with the
+hypothesis `Eq(v, .C(fields))`, so in the branch `.C` the access states
+`.Init(.C(fields))`. A `v` that is a constructor already states it. A `v`
+that is neither a name, a path nor a constructor, a call that computes no
+further, is LUS2013: no branch could refine it, so no branch would know
+which constructor the cell holds. The fields a pattern binds are the fields of `v`, held at `0`: what the
+cell of each field holds. A field in the program is a cell, and is reached
+in the branch by its path from the address, `p.f`, which reads and writes
+it in place (section 2.10). A catch-all branch names the value in the
+cell, held at `0`, as a field is.
+
+```
+match seat {                          // seat: Ref(Seat), with its access in scope
+    .Woke {                           // the access states .Woke(..)
+        mut seat.ticks = seat.ticks + 1;  // one load and one store, at the offset of `ticks`
+    }
+    .Free { }
+}
+```
+
+The `match` is one load of the tag and a jump, and no value moves (section
+5). Where `T` has no tag, a record or a type of one constructor that is
+built, it is no instruction, as a `match` on a value of that type is.
+
 **Tokens.** The branches of a `match` leave the same tokens. A token leaves
 a branch in one of two ways: as a token of the scope outside the branch, one
 whose type names only what is in scope where the `match` starts, or in the
@@ -1910,7 +2350,12 @@ every branch left the cell full, that field is the value they left, and the
 content is `.Init` of it, so the cell is known to be full after the `match`
 here too. A
 content that names what only a branch has does not leave it: "give it in the
-value of the branch" (LUS4023). A local that the branches rebind has, after
+value of the branch" (LUS4023). The `Host` is the exception, whatever the
+scrutinee. Where the branches leave it with different traces, what each
+branch did is an erased field of the value of the branch, and the trace
+after the `match` is that field in front of the trace the `match` started
+with, `append(did, done)` (section 4.2). The field is made in the branch,
+so it may name what only the branch has. A local that the branches rebind has, after
 the `match`, the value they agree on, or the `match` of the scrutinee over
 what each left. Its type after the `match` is the type the first branch that
 falls through leaves it with, which a write may have changed (section 2.7);
@@ -2126,7 +2571,7 @@ written before it, a name or a call, are bound before it, so they read what
 was there before it ran:
 
 ```
-exit(status = match c == 1 { .Yes { puts(text = "a"); 1 } .No { 2 } });   // the Host goes through the match
+exit(status = match c == 1 { .Yes { puts(text = "a"); 1 } .No { 2 } });   // the Host goes through the match, and leaves it behind what its branch did
 y: u64 = x ^ { mut x = a; x };          // reads x before the block writes it, and the block after
 ```
 
@@ -2244,7 +2689,49 @@ its specification.
 **May not end.** A definition **may not end** when it has an `unbounded`
 loop in it or mentions a definition that may not end. A mention is enough,
 a call is not needed: `apply(spin)` hands `spin` to someone who calls it.
-The checker works this out; nothing is written on the definition. Such a
+The checker works this out; nothing is written on the definition.
+
+A name given as a field of a constructor or a tuple is held there and runs
+nothing, as in an instance of a trait (rule 6 of 1.3): a record that holds
+a definition that may not end ends itself, and it may be a key. In an
+erased position, and in a `const`, such a record stands only as an argument
+of a type former, which reads its identity, and as the base of a projection
+of a field that ends. A projection of the field that may not end is a
+mention of that definition, and so is the record anywhere else, where what
+takes it may project it: an error there (LUS5003). Where it runs, a call
+through such a field is a call of what may not end, and a record given to a
+key of a call that runs is the instance the callee is built for.
+
+A record written in place, a constructor applied or a tuple, is such a
+record too, and so is one written in a field of a record. Only the value of
+a definition of the top level, and a record written in a field of it, holds
+its names as that definition: its name stands for the record. Anywhere else
+what takes the record written there may project it, so the names in its
+fields are mentions: an error in an erased position, and a definition that
+writes one may not end, as `make = function (x: u64) -> Ops { .Ops(forge =
+forge) }` does. A projection of a field of a record whose fields are known
+that holds a record written in place is a mention of that record.
+
+A field of a constructor declared of a function type that runs and takes or
+gives a value used once counts for none of this. A call through it is no
+term (rule 6 of 1.3): it stands only where code runs, never in an erased
+position or in a tracked function, and a `const` that reaches what it holds
+is stuck there (section 2.15). So what takes the record where code has to
+end never runs that field. The type is read as the constructor declares it,
+under the parameters of its type and the fields before it: it is the type
+any code that holds the record reads the field at, so a field of type `G`,
+with `G` a parameter, is no such field at any `G`. A record whose fields
+that may not end are all such fields stands in an erased position as any
+value does; a projection of such a field is still a mention of what it
+holds. The machine of an async function is one: its `start` and its `step`
+take tokens, so a machine whose step may not end is awaited, spawned and
+placed in a group as any other (sections 2.5, 4.11). A definition that runs
+by its type and mentions the record may run such a field, so there the
+mention counts every field and the definition may not end. One that is
+erased or tracked by its type runs nothing, and there the mention counts
+as in an erased position.
+
+ Such a
 definition runs, and code that runs calls it freely. It is opaque to the
 checker: never unfolded, not allowed in types, never erased, so it cannot
 stand for a proof. The error for such a use names the `unbounded` loop it
@@ -2436,6 +2923,7 @@ end, and the end is below `2^64`.
 | `slice` | It owes `Le(add(nat(from), nat(count)), n)`, so the range lies inside the array. A range of no cell at the end of the array has the number of that end, which is below `2^64` and above zero |
 | `retype`, and `bytes_of` and `value_at`, which are it | The same number, and `retype` owes `Le(size(U), size(T))`: the cell at the new type is no larger |
 | a cast between equal types (section 3.4) | The same number, and equal types have one size: a cast goes between `Ref(A)` and `Ref(B)` only with a proof that `A` is `B` |
+| the view of the address of a cell of a some-type at the parameters an access states (below) | The same number: the parameters left out are no cell, and the layout is the same at every value of them (section 5) |
 | a read of a cell that holds a `Ref(T)` | The word is a `Ref(T)` that was made before |
 | `from_exposed` | It gives back `at: Ref(T)`, the address of an access it takes, and `placed` holds of that address at `T` |
 | `from_bytes`, and a read of a cell whose access came from an access to bytes by `as_value`: a `Ref` in a union, in a buffer, in a record copied by its bytes | `Valid` at `Ref(T)` owes the bound: the pieces are those of a `Ref(U)`, the address is not null, and a cell of `T` there ends below `2^64` (section 3.5) |
@@ -2628,7 +3116,10 @@ backend holds it where it wants. A local whose `.ref` is taken anywhere in its
 scope, or whose type holds an `Array` that is not behind a `Ref` nor in a field
 written `0` or `tracked`, is a **local with an address**:
 
-- It is a cell, and it lives in the frame from its binding. Its whole access is
+- It is a cell, and it lives in the frame from its binding. In an async
+  body, a local whose scope holds an `await` lives in the frame of the task,
+  not in the frame of a step: its address is the same at every step, and no
+  stop copies it (section 4.11). Its whole access is
   in scope from there, with no name. So is its **frame mark**, a token of the
   built-in type `Frame(at)`, with `at` the address of the cell. The end of the
   cell takes it, once, and nothing else does: no declaration gives a frame mark
@@ -2639,7 +3130,10 @@ written `0` or `tracked`, is a **local with an address**:
   So the rules of a cell hold of it: a read of a value of class `1` moves it
   out and leaves `.Uninit`, and a write asks the whole access.
 - `x.ref` has the type `Ref` of the type of `x`, with every positional value
-  parameter of a `type` left out (section 2.3).
+  parameter of a `type` left out (section 2.3), but one its layout reads
+  (section 5). That one stays as the type of `x` has it, so the cell has a
+  size where it is made: a local of `Future(F, first)` has a cell of
+  `Future(F)` at its `F`, of some `first`.
 - In an erased position `x` is the content of its cell: the content of the
   access in scope there (rule 1 of 1.3). A step on it there is a projection of
   that content.
@@ -2761,33 +3255,127 @@ checker does both, where a field or the whole is asked (section 4.6):
   cell. A tuple type with no field `self` is a record like any other: a cell
   of `(k: 0 u64, v: Point)` is cut into the cell of `v` and a shell that
   holds `k`.
-- `Shell(at, content, part)` is what is left of the access to the record at
-  `at` when its fields are taken: its erased fields and its padding. `content`
-  is the content the record had where it was cut. It is a token of
-  `memory.lus`, of class `tracked`. Only the cut makes one and only the mend
-  takes one, and both are built in.
+- A field whose type mentions erased fields only, parameters left out of the
+  type of the record or fields of class `0`, is at the values that the
+  access to the record states, where it states them. With the access
+  `Access(at, .Init(v))`, or the shell its cut left, `Shell(at, .Init(v))`,
+  the address of the field and its cell have the type of the field at the
+  values `v` has there, and no some-type: the shell keeps those fields at
+  those values until the mend, and the mend takes the cells at those types
+  whatever content it gives. The value of a some-type is such a field, and
+  its address is the address of the cell, since the parameters left out are
+  no cell: with `Access(at.slot.ref, .Init(value))` and `value:
+  TaskCell(F, args)`, `at.slot.ref` is a `Ref(TaskCell(F, args))`
+  where that type is asked, and `at.slot.result.ref` is a `Ref(F.Output(args))`.
+  A function written over the exact parameters takes the cell with no copy.
+  Without an access or a shell that states the content, the fields are left
+  out, as above.
+- The view is good only while an access says so. Each use of the address
+  asks an access at the type the view states. When the cells are emptied and
+  mended into the access to the whole cell, its content `.Uninit`, that
+  access is at the some-type: no access at the full type is left, and a use
+  of the address viewed is refused (LUS4018). A view costs nothing: an erased
+  field has no cell, and the layout of a type is the same at every value of
+  its erased parameters (section 5), so the two addresses are one number.
+- An empty cell of a some-type is an empty cell of its full type at any
+  values of the parameters it leaves out, and back: `Access(S, at, .Uninit)`
+  is taken as `Access(F(p), at, .Uninit)`, at the same part, and the second
+  as the first. It is a move of the checker (section 4.6), built in, and
+  nothing runs: an empty cell holds no value its parameters must agree with,
+  and the layout is the same at every `p` (section 5). Where `Ref(F(p))` is
+  asked of the address of an empty cell of `S`, the cell is taken at `F(p)`
+  first and the address is viewed at it, by the access at `F(p)`; where an
+  access at `S` is asked of a cell held empty at `F(p)`, or a mend asks a
+  field empty at `S`, it is taken back. A cell whose access was cut is not
+  taken, and a full cell only as the next item says: its fields hold values
+  of one type. So a child
+  is started in an empty slot at its arguments, its fields stay at that
+  type while it runs, and the slot is taken back at the some-type once they
+  are emptied (`emptied` of `driver.lus`, section 4.11). After that, a read through an address viewed before finds an
+  empty cell, and a write through it takes the empty cell at the type the
+  view states.
+- A full cell of a some-type is a full cell of its full type at the
+  parameters its content packs, and back: `Access(S, at, .Init(packed))`,
+  where `packed` holds `p` and then `value`, is taken as `Access(F(p), at,
+  .Init(value))`, at the same part, and the second as the first with
+  `packed` the tuple of `p` and `value`. It is a move of the checker, built
+  in, and nothing runs: `value` has the type `F(p)` already, and the layout
+  is the same at every `p`. Where an access at `F(p)` is asked of a full
+  cell of `S` whose content packs `p`, the cell is taken at `F(p)`; where an
+  access at `S` is asked of a cell held full at `F(p)`, it is taken back. A
+  full cell is not taken at other parameters than the ones its content
+  packs. So with `Held = type (K: Kit) { Held(n: u64, gate: K.Gate) }` and
+  `Gate: tracked Type`, whose layout does not read `K`, the cell of a local
+  `box: Held(kit)` is of `Held` (above); `box` is given with its access to
+  a function over `Ref(Held(kit))`, and the access is taken back at `Held`
+  where `box` is read or its cell ends.
+- In a type, where it stands erased, the address of a cell of a some-type,
+  and of a field of it whose type names its erased fields, is an address of
+  the full type at any values that the type it stands in names: the type of
+  a token at that cell, `Access(at.slot.frame.state.ref, .Init(s), T =
+  F.State(args))`, names it so. An address grants nothing; the token
+  says which type the cell has, and only a move or a view makes one.
+- `Shell(at, content, part, taken)` is what is left of the access to the
+  record at `at` when its fields are taken: its erased fields and its
+  padding. `content` is the content the record had where it was cut, and
+  `taken` the `tracked` fields that came out of the cut whose type is not
+  all there is of them (below), in the order of the declaration, each with
+  its type: a `List(Piece)` of `memory.lus`, whose `.Piece(T, token)` is
+  erased, and `.Nil`, the default, where none came out, as from an empty
+  cell. It is a token of `memory.lus`, of
+  class `tracked`. Only the cut makes one and only the mend takes one, and
+  both are built in.
+- The cut gives what it gives for each field in the order of the
+  declaration, and the shell last, whose `taken` names the tokens it gave
+  before it. A token that comes out of a cut is new, as each value a pattern
+  binds is: no shell names a token that another cut gave, or that the
+  program made.
 - Mending takes the shell, the access to each field and the `tracked` fields
   that came out. It compares the fields with the content of the shell. A field
   in the program is compared by the content of its access. A `tracked` field
   is a request at the type that the content of the shell gives it, answered by
-  conversion and then by 3.2 (section 4.6). Where each field holds what the
-  content of the shell has, the mend gives back the content of the shell, at
-  any part: after its reads, `get` of `vec.lus` gives `read` back as
-  `Access(vector, held)`.
+  conversion and then by 3.2 (section 4.6), and the token that answers holds
+  what the content of the shell has there only where it is **the one the
+  shell names**: the token of its place in `taken`, by conversion, or any
+  token of its type where its **type is all there is of it**: a type of an
+  `extern` former none of whose arguments is a `tracked Type`, such as
+  `Access`, `Alloc`, `Shell` or `Stake`, which has no constructor to tell two
+  apart, a declared type of one constructor with no field, such as `Open`
+  of `system.lus`, whose one value is that constructor, or a tuple of such
+  types. A type a later
+  instance fills in, `A.Owned` of an allocator `A`, is neither. Any other
+  token of the type holds what it is: a `.Pending` given back where the
+  cut gave out a `.Read` of the same type holds `.Pending`, and so does a
+  token that a call gave back for the one the cut gave out. Where each field
+  holds what the content of the shell has, the mend gives back the content of
+  the shell, at any part: after its reads, `get` of `vec.lus` gives `read`
+  back as `Access(vector, held)`. The search of 4.6 offers the token the
+  shell names first.
 - Otherwise mending asks part 1 (LUS4019), and is a use of the whole. It gives
   any content whose fields are what the cells hold: each field in the program
   is the content of the access to that field, and each `tracked` field is
-  found (section 4.6). Where a content is asked, it is that one, compared
+  found (section 4.6) and is, in the content, the field of the content of the
+  shell where the token is the one the shell names, and the token
+  otherwise. Where a content is asked, it is that one, compared
   field by field, by conversion and then by 3.2: a content that no constructor
   writes, a variable `held`, is given when its fields are those. Where none is
   asked, it is the constructor applied to the contents of the fields as they
-  are then, with its erased fields found or decided (section 2.3). The mend is
+  are then, with its erased fields found or decided (section 2.3). The shell
+  keeps an erased field whose type at the content of the shell is the type
+  it has now. Such a field that nothing else fixes is the one of the shell,
+  and so is such a field that is a proposition of the constructor (section
+  2.3), before any proof of it is decided. Any other erased field, and one
+  whose type changed, is found or decided at the new content. The mend is
   checked in one go. The record may be invalid in between, and the error, if
   any, is where the whole is asked.
 - Where the content that is asked is known, it says which of the two mends is
-  tried. Where it is not, the first is tried first.
+  tried. Where it is not, the first is tried first. A content asked as
+  `.Init(v)` with an unknown anywhere in `v` is not known: the statement
+  fixes the unknown only where it runs, after the mend.
 - So below part 1 mending gives back the content of the shell and no other:
-  the erased fields of a shared record are not chosen again.
+  the erased fields of a shared record are not chosen again, and each
+  `tracked` field is the one the shell names, or the mend is LUS4019, "the
+  shell of `p` gave out another `Answer` at `answer`".
 - An access whose content is `.Uninit` is cut into accesses whose contents are
   `.Uninit`, and mended from them. So a record is built in its cell field by
   field. An empty cell holds no token: no `tracked` field comes out of such a
@@ -2799,7 +3387,9 @@ checker does both, where a field or the whole is asked (section 4.6):
   asked. It comes out as itself when the part is 1. Below 1 it comes out only
   when it is an `Access`, an `Alloc`, a `Device` (section 4.2), a `Stake`
   (section 4.8) or a `Seen` (section 4.10), the five tokens that have a part,
-  at its part scaled by the part of the cell, `part_of(outer, inner)`. A content that holds any other
+  or the token of an allocator, `A.Owned(inst, T, at, part)` with `A` an
+  `Allocator`, whose record splits and joins it (section 4.7), at its part
+  scaled by the part of the cell, `part_of(outer, inner)`. A content that holds any other
   token is not cut below 1: "the content holds a `Prophecy`" (LUS4019).
   `Splits` says it of a type (section 3.7).
 - Where the constructor is not visible the access is not cut, and no token
@@ -2843,8 +3433,9 @@ A token inside a content is used by following the path. `get` of `vec.lus`
 `held` has, so the mend gives `Access(vector, held)`. Only `vec.lus` sees the
 constructor, so only there does it come out.
 
-A record in a cell is changed field by field, with no move of the whole. `grow`
-of `vec.lus` gives a `Vec` a larger block by two writes:
+A record in a cell is changed field by field, with no move of the whole.
+`resize_to` of `vec.lus`, which `grow` and `reserve` call, gives a `Vec` a
+larger block by two writes:
 
 ```
 mut vector.cap = bigger;
@@ -2857,8 +3448,91 @@ given back the mend finds them and checks the three fields against each other.
 A read of the whole takes a record out of its cell, and a write of the whole
 puts one in: `.Vec(len, cap, buf) = vector.deref;` moves the `Vec` out, puts
 its tokens in scope and leaves the cell `.Uninit`, and `mut vector.deref =
-.Vec(len, cap, buf);` finds them back. A variant has a tag and is read and
-written whole.
+.Vec(len, cap, buf);` finds them back.
+
+**A variant in a cell.** A value of a `type` of several constructors, none
+of which refines an index, is a **variant**. In a cell it is its tag and
+the fields of one constructor, at the offsets of section 5: the cell of the
+field `f` of `.C` is `&p->u.c.f` in C. Where the access to the cell states
+its constructor, `.Init(.C(fields))`, the cell is the record of `.C`:
+
+- `p.f` is the cell of the field `f` of `.C`, and `p.f.ref` its address, a
+  `Ref` of the type of that field. The constructor is the one the access in
+  scope at `p` states where the path is written: in the branch `.C` of a
+  `match` on `p` (section 2.6), or after a write of `.C(...)` whole. In the
+  branch, an access whose content is `.Init(x)` states `.C` whatever `x`
+  is: a name, which the branch defines as `.C(fields)`, or any other value,
+  a path as `want.op`, which the hypothesis of the branch equates with it,
+  and the access is cast along that equation. A path
+  to a field of a variant whose access states no constructor, outside a
+  branch that names one (below), is LUS2011: "`p` holds a `Seat`, of
+  several constructors: `match p` to reach a field".
+- The address of a field of `.C` is an address of its own, `p.f.ref`, which
+  names that field of that constructor whatever the cell holds. Two fields
+  of two constructors may lie at one offset, and no law relates their
+  addresses: only an access cut at `.C` is at the fields of `.C`.
+- Where no token at `p` states a constructor, `p.f` is at the constructor
+  of the innermost branch around the path of a `match` on a value of the
+  type of the cell: in the branch `.C` of `match state`, `state` of that
+  type, `p.f.ref` is the address of `f` of `.C`, the one the branch `.C`
+  of `match p` gives. Nothing ties `state` to the cell: the address names
+  that field whatever the cell holds, and grants nothing. A read or a
+  write of `p.f` there asks the access to the cell of `f`, which only a
+  cut at `.C` gives (LUS4018 where none is in scope). So a type names a
+  field of a variant in a cell by the state it is at:
+
+  ```
+  Lent = function (at: Ref(S), state: 0 S) -> tracked Type {
+      match state {
+          .A(m) { Access(at.m.ref, .Init(m)) }   // S = type { A(m: u64, n: u64), B(k: u64) }
+          .B(k) { Access(at.k.ref, .Init(k)) }
+      }
+  };
+  ```
+- The access is cut and mended as the access to a record is (above), with
+  the fields of `.C`. The shell keeps the tag, and the erased fields of
+  `.C`: the mend gives back `.C` and no other constructor. Below part 1 it
+  gives back the content of the shell. At part 1 it gives `.C` of what the
+  cells hold, or `.Uninit` where every field in the program is `.Uninit`, as
+  a record is mended to `.Uninit`: the tokens of the content came out at
+  the cut, and are the program's. A mend to another constructor is LUS3002:
+  "the cell is mended at the constructor its shell keeps".
+- A token in the content comes out at the cut, as a token of a record
+  does: as itself at part 1, and at its part scaled below it (section
+  4.6).
+- The tag is read by a `match` on the address, and written by a write of
+  the whole cell, `mut p.deref = .D(...);`, which stores the tag and the
+  fields of `.D`. It asks the whole access with a content `.Uninit` or of
+  class `*`, as every write does: the mend of the fields of `.C`, emptied
+  or of class `*` and forgotten. So a field of `.C` that is moved out and
+  not put back, or whose access went to a callee, keeps the tag from being
+  written: LUS4006 or LUS4018. Nothing writes the tag alone: a cell whose
+  tag says `.D` and whose fields hold nothing is no content.
+- The shell keeps the tag, so a `match` on the address reads it through
+  `Shell(p, .Init(v))`, at any part, where no access at `p` is in scope.
+  The shell is only mentioned, as the access is (section 2.6), and stands
+  for it: the branches refine `v`, and nothing is mended. This holds where
+  the layout of the type is known there (section 5) and is the tag shape,
+  whose tag is bytes of its own at offset 0 that no field covers, or keeps
+  no tag, so the `match` reads nothing. A type of the niche shape keeps its
+  tag in a field of `held`, and the cut gave that field out; a layout not
+  known may be that one. There, and where the content of the shell is not
+  `.Init(v)`, the `match` finds no access: LUS4018, which says why the
+  shell gives no tag, "the shell `shell` holds no byte of the tag: `Slot`
+  keeps its tag in a field; add `#[tagged(u8)]` to `Slot`", with the
+  smallest width that holds its constructors (section 2.2).
+
+```
+// seat: Ref(Seat), with Access(seat, old) in scope
+match seat {
+    .Woke {
+        mut seat.ticks = seat.ticks + 1;  // the field of .Woke, in place: the access is mended to .Woke at the end of the branch
+    }
+    .Free {
+        mut seat.deref = .Woke(ticks = 0);  // a .Free has no field: the cell is written whole
+    }
+}
+```
 
 **Arrays.** `Array(T, n)` is a type: `n` values of `T` at consecutive
 addresses, `n: Nat`. It is a former of the prelude that the checker and the
@@ -2919,7 +3593,10 @@ a value in hand, and `counted.items[i]` reads a full cell. `id(cells)`, with
 `cells: 0 Array(T, n)`, is no value in hand, and neither is a call of a local
 function, of a function value or of a field of a key, a call stuck on a
 variable, nor `absurd` or `cast`, whose results are declared of a class not
-known (rule 6 of 1.3). A binding is its value, so a name
+known (rule 6 of 1.3). A tuple or a constructor is in hand where each of
+its fields in the program is a value in hand, of an integer type, or a
+function: a record built of names in hand is in hand, whether a call wrote
+it or computing the call did. A binding is its value, so a name
 bound to a value in hand is in hand too. A key is held in the program though
 it is closed (section 2.15): in each copy it is a value form, and it is in
 hand. A name held at `0` is not, whatever
@@ -3094,6 +3771,27 @@ cell of `T` there may end above `2^64`, and the address of a field of it would
 be zero. The checker states the laws where it cuts an
 access (section 4.6), and 3.2 reads them where it compares two addresses.
 
+The number of a range is its array's and its offset. `address_offset` of
+`memory.lus` says so, the arithmetic of offsets on numbers, as
+`offset_of_offset` is on addresses:
+
+```
+pub extern address_offset: function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    i: Nat,
+    k: Nat,
+    within: Le(add(i, k), n),
+) -> Eq(nat(address(at = at_offset(at, i, count = k))), add(nat(address(at)), mul(i, size(T))));
+```
+
+Only the number is said, since the two addresses are of two types. `within`
+keeps the range inside the array, so the sum is below `2^64`. A program
+calls it; the checker never states it. An allocator that carves cells from
+one block reads the number of each cell off its place: its alignment, and
+that two cells at two places are two addresses (section 4.7).
+
 `x[i].ref` is `index(at = x.ref, i).cell` where it runs, and `at_cell(x.ref,
 nat(i))` in an erased position (above). An access to an array is cut at an
 index into the accesses to two ranges, and the access to one cell of it is
@@ -3148,11 +3846,11 @@ pub Layout = 0 type {
     pub Field(offset: Nat, layout: Self, rest: Self),
     pub Erased(rest: Self),
     pub End,
-    pub Tagged(ctors: Self, start: Nat, size: Nat, align: Nat),
+    pub Tagged(ctors: Self, tag: Nat, start: Nat, size: Nat, align: Nat),
     pub Untagged(ctors: Self, size: Nat, align: Nat),
     pub Choice(record: Self, rest: Self),
     pub Last(record: Self),
-    pub OneWord(empty: Nat, full: Nat, none: Self, held: Self),
+    pub Niche(ctors: Self, held: Nat, at: Nat, width: Nat, low: Nat, size: Nat, align: Nat),
 };
 pub extern layout: function (T: Type) -> Layout;
 ```
@@ -3162,10 +3860,12 @@ declared: `.Field(offset, layout, rest)` for a field with bytes, `.Erased(rest)`
 for one held at `0` or `tracked`. The records of the constructors of a type
 of several are a chain too, `.Choice(record, rest)` to `.Last(record)`, in
 the order they are declared. A link of a chain has no size of its own.
-`.OneWord(empty, full, none, held)` is a type of the one-word shape (section
-5): `empty` and `full` are the places of its two constructors, `none` the
-record of the one at `empty`, which takes no byte, and `held` the record of
-the one at `full`, which holds the address.
+`.Tagged(ctors, tag, start, size, align)` is a type of the tag shape (section
+5): its tag is `tag` bytes at offset 0, and each record starts at `start`.
+`.Niche(ctors, held, at, width, low, size, align)` is a type of the niche
+shape: each record is at offset 0, the constructor at `held` is its record,
+and the `j`-th other is the number `low + j`, below `2^(8 width)`, in the
+`width` bytes at `at`, where it takes no byte else.
 
 `layout` is declared with no body, and it is the one place where a type
 becomes data: no Luminus function reads the formers of a type (rule 3 of
@@ -3182,7 +3882,7 @@ becomes data: no Luminus function reads the formers of a type (rule 3 of
 | a type of class `0` or `tracked`, `Type` | `.Record(.Erased(.End), 0, 1)`: no byte, and a field no byte holds |
 | a type of no constructor | `.Record(.End, 0, 1)`: no byte |
 | a tuple type, or a `type` of one constructor | `.Record` of its fields, each at its offset with its layout, with the size and the alignment of section 5 |
-| a `type` of several constructors whose parameters name no variable | `.Tagged`, `.OneWord` or `.Untagged` of the records of its constructors, or the `.Record` of the one that is built (section 5) |
+| a `type` of several constructors whose tag, fields and built constructors are decided whatever the variables (below) | `.Tagged`, `.Niche` or `.Untagged` of the records of its constructors, or the `.Record` of the one that is built (section 5) |
 
 Conversion knows no local, so a record is laid out where the layout of each
 of its fields is known whatever the variables it names: `Vec(T)` of
@@ -3190,9 +3890,49 @@ of its fields is known whatever the variables it names: `Vec(T)` of
 laid out for every `T`. A field whose layout reads a variable, as a field of
 type `T` does, leaves the record stuck. A type names a variable in an
 argument, in a parameter of a `type`, in an element or a length, or in the
-type of a field of a tuple type. Whether a type of several constructors
-needs a tag is read by unification, which a variable may change once it has
-a value, so such a type is laid out only where its parameters name none. An
+type of a field of a tuple type.
+
+A type of several constructors asks three questions of its parameters, and
+it is laid out where each has the same answer whatever the variables they
+name:
+
+- whether two of its constructors need a tag (section 3.3). Their result
+  types are unified as 3.3 asks, with the fields of both as the only
+  unknowns: a variable of the parameters stands as it is. The answer is
+  decided where the unification clashes, where it ends with no equation
+  left open, and where the equation it stops at, with what it solved put
+  in, names no variable but the fields. An equation that names a variable
+  of the parameters and that no rule decides, as `n` against `0`, leaves the
+  type stuck: a value of the variable may decide it either way;
+- the layout of every field of every constructor, as for a record;
+- whether each constructor is built (section 5). It is decided where the type
+  of each of its fields, held at `0` or not, has a former at its head, a
+  `type`, a declared type, an array, a function type, a tuple type or a
+  sort, whose constructors no variable changes, or names no variable but the
+  fields before it. A frame mark type is not among them. A field whose type
+  is a type variable, an application of one, or a call stuck on a variable
+  leaves the type stuck: a value of the variable may be a type of no
+  constructor.
+
+In the first and the third question a value names a variable in every part
+of it, the indices of a `type` among them: a value of the variable may make
+two indices equal, and the unification go on past them. A function, a
+function type and a tuple type name what they were made under.
+
+Each pair of constructors and each field is asked. One whose answer waits
+on a variable leaves the type stuck, even where another pair already needs
+a tag.
+
+`Option(Ref(T))` is one word for every `T`, and `Result(Ref(T), E)` of an
+`E` that is laid out is laid out for every `T`: the result types of their
+constructors are the same, and each field is known.
+`type (n: Nat, k: Nat) { A(x: u64): Self(n, n), B(y: u64): Self(n, 0) }`
+is stuck where `n` is a variable: at `n = 0` it has a tag, and at `n = 1`
+none. So is `type (T: Type) { A(x: 0 T), B(n: u64) }`: at a `T` of no
+constructor it is `B` alone, and elsewhere it has a tag. Where the parameters name no
+variable each answer is decided, and the type is laid out. A field in the
+program whose layout a variable gives, as `value: T` of a `type` over `T:
+Type`, leaves its type stuck as it leaves a record. An
 index is erased and no layout reads it, so `layout(Pick(n))` of a `Pick`
 whose index leaves one constructor computes whatever `n` is. `layout` is
 stuck everywhere else: at a type variable, at an integer whose sign or width
@@ -3212,8 +3952,8 @@ pub rep_cells = function (T: Type, cells: List(Content(T))) -> List(Content(Rep(
 `Rep` of an array is the list of the contents of its cells, of a record the
 chain of its fields with bytes, `(head, tail)` to `Unit`, and of a type of
 several constructors which one it is: `.Error` past each record before it,
-then `.Ok` of its record, but at the last, whose record stands alone; of a
-one-word type `.Some` of the record of `full`, or `.None`. A scalar holds no
+then `.Ok` of its record, but at the last, whose record stands alone, at
+the tag shape and the niche shape alike. A scalar holds no
 cell, and is seen as its bytes: its `Rep` is `ScalarRep(kind)` of the
 prelude, which is `List(Byte)`, but at an address. An address is seen as
 `(number: Nat, reach: Nat, word: List(Byte))`: its number, the size of a cell
@@ -3245,8 +3985,8 @@ pub align = function (T: Type) -> Nat { align_of(layout(T)) };
 
 `size_of` and `align_of` of the prelude read the numbers of a layout: of an
 `.Array(element, count)` `mul(count, size_of(element))` and the alignment of
-the element, of an `.Unaligned(inner)` the size of `inner` and `1`, of a
-`.OneWord` `8` and `8`, and of every other the numbers it holds. So each
+the element, of an `.Unaligned(inner)` the size of `inner` and `1`, and of
+every other the numbers it holds. So each
 computes to a number where the layout does, in conversion as in arithmetic:
 `size(u64)` is `8`, as `add(4, 4)` is, and `size(Ref(T))` is `8` whatever `T`
 is. `Array(Byte, size(u64))`, `Array(Byte, 8)` and `Array(Byte,
@@ -3915,7 +4655,10 @@ pub i64 = Integer(.Signed, .W64);
 definitions. `usize` is the integer of a count of cells and of an index,
 `pub usize = u64;`: every target of section 5 is of 64 bits. It is a name of
 `u64` and no ninth definition, so a value of one is a value of the other.
-The library takes and gives `usize` where it counts or indexes cells. `Integer` is injective, as `Ref` is (section 3.4): two integer
+The library takes and gives `usize` where it counts or indexes cells. There
+is no integer of 128 bits: `mul_wide` gives a whole product in two words,
+and `add_carry` and `sub_borrow` chain a sum or a difference across words.
+`Integer` is injective, as `Ref` is (section 3.4): two integer
 types are the same when their signs and their widths are, and unification finds
 a sign and a width from the type of a value. `bits(width)` is the number of bits
 of a width, a `Nat`.
@@ -4361,8 +5104,42 @@ function gives back several things, a value, a fact about it and a token:
   field declared `1` or `*` is named, a `tracked` field is found, and a field
   declared `0` is implicit. On a tuple type of class `0` the fields are
   positional, and the ones that occur later implicit. A tuple value takes its
-  type from the expected type, so it appears where one exists (a result, an
-  argument, a binding with a declared type).
+  type from the expected type where one exists (a result, an argument, a
+  binding with a declared type).
+- **A tuple with no type to take** makes its own from its fields: an exit
+  of a loop with no expected type, a binding with no type. Each field is
+  written by name, `name = e`, or as a bare local, `served`, which is the
+  field of that name. A field's type is the type of its value; a field
+  whose value is a local held at `0` is declared `0`, but where its type
+  is of class `0` already and the mark says nothing (section 1.2), and any
+  other field is unmarked. A state of a loop around the tuple is held at the class of
+  its type, or at `0` where it is written so, since how the body holds it
+  is found only once the body is read; a name bound to another local is
+  held as that local is. Where a later field's type names a local that exactly one
+  field before it holds as that bare local, the mention is that field: in
+  `(after = now, access = a)` with `a: Access(room, now)`, the type is
+  `(after: 0 Array(u8, n), access: Access(room, after))`. A local bound to
+  a value is that value in a type, and holds no variable. This is the
+  pattern fragment of unification (section 2.3): nothing is guessed and
+  nothing waits. Two cases are refused, LUS2002 with the type the fields
+  would make written out, to declare where the tuple is bound: the same
+  local held bare by two fields, which a later type names, and a field
+  held as any other expression, its value named in a later type,
+  `(bytes = nat(n), cells = cells)` with `cells: Array(u8, nat(n))`.
+- **A loop's type** is made by an exit whose type names nothing bound
+  inside the loop, since a value bound there is out of scope after it. The
+  exits are read in order. One whose tuple type names a value bound inside
+  the loop, or whose fields give no type, is left out; the first other one
+  makes the type, and the loop is read again against it, which checks the
+  ones left out. In a loop on `i` whose branch binds `pair: (n: u64, fits:
+  Less(n, 10))`, the exit `(at = pair.n, below = pair.fits)` is left out,
+  `(at = i, below = small)` makes `(at: u64, below: Less(at, 10))`, and the
+  first exit meets it. When every exit is left out, the first one's error
+  is given, LUS2002, with the type it makes written out, to declare where
+  the loop is bound. A type written out checks as it is written: a later
+  field's type names an earlier field where it names the value that field
+  holds, and a local bound inside the loop that no field holds is added to
+  the tuple, first, as a field of its own name, which the type then names.
 - **A default** on a field is the default of a parameter (section 2.3):
   `(count: u64, fuel: Acc(Lt, nat(count)) = wf_nat())`.
 - **Equality is structural**: the same types in the same order, with the same
@@ -4513,8 +5290,8 @@ has to reach this one (section 2.2).
   the variables of the enclosing scope held at `*` or `0` (`items`, `key`), and
   the tokens in scope. What is used once in the program is a state.
 - **Tokens.** A token from outside that is no state is captured, and the body
-  may use it: read through an access, allocate with the `Heap`, print with the
-  `Host`. At every `self` it has the type it had at the entry: it is asked
+  may use it: read through an access, allocate with the `Heap`, stop the
+  program with the `Host`. At every `self` it has the type it had at the entry: it is asked
   there, as a call asks a found binder. At an exit the value of the loop is
   made first, and may take a captured token as a `tracked` field of it, or
   as several where the checker splits it by part for them (section 4.6). A
@@ -4523,7 +5300,20 @@ has to reach this one (section 2.2).
   tokens. A token that the body leaves with another type is the error "carry
   it as a state" (LUS4023). A token that changes is a state: a `tracked` state
   with no start value, found at the entry and at every `self`. A state is
-  taken, as a parameter is. It leaves the loop only in the loop's value.
+  taken, as a parameter is. It leaves the loop only in the loop's value,
+  but for the `Host` (below).
+- **Effects.** A body that does an effect changes the trace of the `Host`
+  at every turn (section 4.2), so the `Host` is a state, with what the turns
+  did as a state before it: `ran: List(Event) = .Nil, host:
+  Host(append(ran, done))`, where `done` is the trace where the loop starts.
+  `ran` is found at each `self`, as an erased state is: what the `Host` in
+  scope there has in front of `done`. At an exit where the value of the loop
+  takes the `Host`, what the loop did is `ran` and what the last turn did in
+  front of it. A loop that carries the `Host` as a state and is not the end
+  of its body gives the `Host` back beside its value at every exit, at the
+  trace the loop started from, behind what the loop did, which is a field of
+  its value. A loop whose value takes the `Host` gives nothing back beside
+  it.
 - **Writes.** A write in the body through an address changes the content of an
   access. So does `mut x = e;` on a local with an address from outside (section
   2.10). That access is then a state, whose type says what the cell holds at
@@ -4604,8 +5394,8 @@ found: Option((row: u64, col: u64)) = loop rows (i: u64 = 0) {
     }
 };
 
-serve = function (host: Host) -> (host) {
-    loop () unbounded {
+serve = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+    loop (ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
         .Some(value = command) = poll().got else { .None { self() } };   // the Host is found, and comes back
         match command {
             .Stop { }
@@ -4615,10 +5405,12 @@ serve = function (host: Host) -> (host) {
 };
 ```
 
-In `serve` the `Host` is captured: `poll` takes it and gives it back, so it is
-at every `self` what it was at the entry. The loop is the last expression of
-`serve`, so its value is the result `(host)`: at the exit that value takes the
-`Host`, once.
+In `serve` the `Host` is a state: `poll` takes it and gives it back with
+what it did in front, so it is not at every `self` what it was at the entry.
+`ran` is found at each `self`, what the turns so far did. The loop is the
+last expression of `serve`, so its value is the result `(host: Host(append(_,
+done)))`: at the exit that value takes the `Host`, once, and its `_` is
+what the last `poll` did in front of `ran`.
 
 **How it ends.** A `loop` that says `unbounded` owes nothing. A `function`
 with a body, or a `loop` that says nothing, that calls itself is accepted by
@@ -4764,6 +5556,14 @@ of a vector type is the address of that vector in read-only static data. A
 literal with an item that is not closed is the calls of `splat` and
 `insert`, which run where they are written (section 2.10), so `v: u32x4 =
 [x, 20, 30, 40];` writes no `const`.
+
+A lambda is code. Two lambdas made from one lambda of the source are one
+value when what they captured is one; their bodies are not run to compare
+them, since a call in a body that is no term gives a new value at each run
+(section 1.3). So a call of a function the checker runs, at value forms,
+whose value holds a lambda whose body runs an action, is its own value
+form: it stands for what it computes, and is read as that. The machine of
+an async function at its keys, `ident(T = u64)`, is one (section 2.5).
 
 A term is **closed** when it mentions no variable of the program: a parameter,
 a loop state, or a name bound by a binding or a pattern, held at `1` or `*`. A
@@ -5020,8 +5820,10 @@ LUS2018 where it is written. A function type with a key or a `Type` or family
 binder may be written, but no value of it is in the
 program: a value of it is held at `0`, or is a key or a field of a key, and
 every call through it is then direct (section 4.7), as through
-`A: const Allocator(id)`. A binder or a result in the program of a type that
-holds such a function type, itself or in a field at any depth, is LUS2018. A
+`A: const Allocator`. A binder or a result in the program of a type that
+holds such a function type, itself or in a field at any depth, is LUS2018.
+A type of class `0` or `tracked` has no value in the program, so no field
+inside one is read: a fact such as `Filled(items)` holds no function. A
 call through a function value has no definition to copy, so nothing could
 choose. In a function the checker runs, a binder written `const T` is a
 binder of that function and no key.
@@ -5216,7 +6018,11 @@ what it reads and nothing else of the scope.
   `Splits(F(k))` for every `k`. It is read at the instance that matching its
   result against the part of the type that is asked finds, with its
   parameters as the unknowns, and it holds there when that instance
-  converts to the part.
+  converts to the part. Every part of the type is asked, the type itself
+  first: a fact that holds at a part decides that part before the rules
+  look at it. So `kept: Objective(Vec(T = u64))` decides
+  `Objective(Vec(T = u64))`, and that type where it stands inside another,
+  without reading the fields of `Vec`.
 - **The evidence** is a certificate of 3.1, one of the readings of a type
   named above, or a term: a proof written with the lemmas of the library
   over the goal's own terms, and computation where the data is closed.
@@ -5279,7 +6085,9 @@ A proposition is read by its head as written, before it is computed.
 and `PartLt(p, q)` one in `memory.lus`, and it is not unfolded: each is a goal
 form where its call stands. Only when the head as
 written is no goal form is the proposition computed, and the result read if
-its head is one.
+its head is one. It is computed one call at a time, and read as soon as its
+head is a goal form: a call of a definition whose body is `PartLe(p, q)`
+is read as that order, and not as the body of `PartLe`.
 
 There are two sorts of unknown. An unknown of the first, the integer sort,
 stands for a natural number and carries `x >= 0`. A term of type `Int` may be
@@ -5352,7 +6160,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   or in the type of a field of a tuple type. So `(low: u8, high: u64)` is
   closed inside any function, and `Ref(T)` is not where `T` is a parameter.
   Every closed type that section 5 gives a layout is read: a record, a
-  tuple, a type with a tag, the one-word shape, and what is nested in them.
+  tuple, a type of the tag shape or the niche shape, and what is nested in
+  them.
   Whoever checks a certificate computes the same
   layout from the same section: `size(u64)` is `8` in every reading of a
   problem. A `size(Array(T, n))` whose `T` has a closed size `k` is `k`
@@ -5383,7 +6192,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   body waits on an argument that is no constructor, as `int_floor(x, 0)` and
   `length(items)` of variables do. The one exception is `bitwise`, which is
   never computed: it is an atom wherever its arguments are not all closed
-  numbers (3.2). An atom is the call as it was written. The arguments of an
+  numbers (3.2). Reading the head of a call of `bitwise` at a closed width
+  keeps it as written too, while one of its two numbers is not closed:
+  conversion unfolds it only where it compares it with a term of another
+  head, as it does a call of `to_bytes` (3.5). An atom is the call as it was
+  written. The arguments of an
   atom are not read: no unknown is made for what stands inside a call that
   is not interpreted.
 
@@ -5512,9 +6325,14 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   zero is a strict fact of the problem, stated for every `Part` atom and for
   every product of two parts that is one unknown, and it has a number as any
   fact has (below).
-- **When.** A hole of the program is decided last, after unification has fixed
-  the expected type, so a hole can stand for a field or an argument whose type
-  depends on its neighbours. A goal the search for a token asks is decided
+- **When.** A hole of the program whose expected type holds no unknown where
+  it stands is decided there, under the hypotheses in scope there. The proof
+  of its length that a list given for an array carries (section 2.10) is no
+  unknown of that type: where it is still open, it is decided first, where
+  it stands, when its own type holds no unknown. Any other
+  is decided last, after unification has fixed the expected type, so a hole
+  can stand for a field or an argument whose type depends on its neighbours.
+  A goal the search for a token asks is decided
   where its statement stands, with the hypotheses in scope there (section 4.6).
   Such a goal may need a fact whose proof holds a hole of the program, the
   `_` of a lemma bound one line before. That hole is decided then, where the
@@ -5983,8 +6801,10 @@ reading amounts to, with the lemmas of the prelude:
   be known, is filled when every value of `items` is, read as `contents(items)`
   is read. It is the value a read of `c[i]` reaches, with `c` an array of
   arrays and `i` not known;
-- at a tuple type and at a `type`, a value written out is read field by
-  field, each field in the program at its type;
+- at a tuple type and at a `type` whose layout computes, a value written
+  out is read field by field, each field in the program at its type. Where
+  the layout is stuck (section 2.10), `Filled` does not compute, and only a
+  fact gives it;
 - at `Unaligned(U)`, `pack(x)` is read at `U`;
 - a fact in scope answers for what is not written: `Filled(v)` of that value,
   or of that list of cells, and `function (value: T) -> Filled(value)` of
@@ -6004,12 +6824,13 @@ value written out is the tuple of the proofs of its fields with bytes. The
 proof is a term, and the kernel types it against the goal.
 
 ```
-pub Solid = function (T: Type) -> 0 Type { function (value: T) -> Filled(value) };
+pub Solid = function (T: Type) -> 0 Type { function (value: 0 T) -> Filled(value) };
 ```
 
 `Solid(T)` is that fact of every value of `T`. It is a definition: a hole of
 that type is the hole of `Filled` under its binder, decided when `T` holds no
-array. A generic function that reads a `T` whole takes `solid: Solid(T)`, and
+array. The binder is erased, so the fact takes no value: it holds at a type
+of class `1` as at one of class `*`. A generic function that reads a `T` whole takes `solid: Solid(T)`, and
 a call at a type that is known leaves it to the checker: `get` of `vec.lus`
 and of `arc.lus`. A state that is an erased array which a loop fills carries
 `filled: Filled(items)`, and the hole of each turn reads the `update` the
@@ -6057,6 +6878,10 @@ it, and the closure instantiates no lemma on the terms of the goal.
   not compute. A value whose normal form is deeper than the checker goes is
   left out, a limit of 3.1: a goal not proved where one was left out is
   LUS9002, with no difference shown.
+- The two sides are then compared as conversion compares them (section 2.3).
+  When they are the same, `.Refl` proves the goal and no hypothesis is read:
+  what `.Refl` proves where the program writes it, the hole finds. The closure
+  is for what that comparison does not identify.
 - `a` and `b` are equal when the hypotheses say so up to symmetry, transitivity
   and congruence: equal functions applied to equal arguments.
 - Two `Nat` arguments in the same position count as equal when 3.1 decides
@@ -6167,7 +6992,9 @@ addresses are **apart** when
 the closure holds `Not(Eq(p, q))`, which the facts the checker states of the
 tokens in scope give (section 4.6): `apart` of two accesses is stated where
 the question names the address of each, in itself or through a hypothesis;
-or when they are two cells of one array at
+or when they are inside two fields of one record, read along their paths
+from one address before any cell of an array, which are two cells; or when
+they are two cells of one array at
 indices 3.1 decides different, or two ranges of one array that 3.1 decides do
 not overlap; or when they are the names of two cells of static memory (section
 2.2), or addresses inside two of them, which the checker states of the two
@@ -6215,8 +7042,10 @@ the locals in scope, has no byte (section 2.10, section 5). That comes to:
   and neither has an `Unaligned(T)` of a `T` with none;
 - a tuple type has no size when every field in the program has none;
 - a `type` of class `*` or `1` has no size when every field in the program of
-  every constructor has none and it needs no tag. A `1 type` with one
-  constructor and no field has no size. `Dec` and `Maybe` have one: their
+  every constructor has none and it needs no tag, or every constructor but
+  one is never built, since it is then laid out as that one (section 5):
+  `Result((gate: Gate), Exited)` has none. A `1 type` with one constructor
+  and no field has no size. `Dec` and `Maybe` have one: their
   tag;
 - a function type that runs has a size: a code address;
 - a type whose layout is not known has one: a type variable whose sort is
@@ -6306,6 +7135,13 @@ type is written nowhere.
 How the type of a token in scope is compared with the type a request asks is
 section 4.6: there the address is compared, and the rest is found.
 
+`Ref(S)` of a some-type `S` against `Ref(F(p))` of its full type is no cast:
+`F(p)` is no argument of `Ref(S)`, and no equation stands between them. Where
+an access to the cell or the shell of its cut states `.Init(value)` and `p`
+are the parameters `value` packs, the address is viewed at `F(p)` instead
+(section 2.10). Where no token states the content, it is the ordinary
+mismatch.
+
 ### 3.5 `Valid`
 
 `Valid(T, bytes)` of `bytes.lus` says that `bytes`, a list of `size(T)`
@@ -6335,8 +7171,8 @@ pub from_bytes = 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T
   several constructors goes without a tag, and no array of a count that is
   not zero holds cells of no size, at any depth. A type of class `0` or
   `tracked` is laid out with a field no byte holds (section 2.10), so it is
-  not whole either. At the one-word shape both records are read: the
-  constructor whose word is zero takes no byte, but a field of it held at
+  not whole either. At the niche shape every record is read: a
+  constructor of a value taken takes no byte, but a field of it held at
   `0` or `tracked` is a part the bytes do not give. A type that keeps such a part has no `Valid`, whichever
   constructor the bytes would choose: no bytes give a proof, a token or a
   function, the empty list is no value of a type of class `0`, and one list
@@ -6358,11 +7194,12 @@ pub from_bytes = 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T
   are numbers: a piece of an address is no byte of an integer, and an integer
   is read from the bytes of an address only by `bytes.value` of each byte. A
   `Byte` is itself, any full byte. An address is its eight pieces, in order.
-  An array has `n` cells, each read at its place. A type with a tag has the
-  bytes of the number of its constructor, `digits(choice(..), 8)`, in its
-  first word, lowest byte first, and the record of that constructor at
-  `start`. A type of the one-word shape is eight `number(0)` for the
-  constructor that holds no address, and the record of the other. Every
+  An array has `n` cells, each read at its place. A type of the tag shape
+  has the bytes of the number of its constructor, `digits(choice(..),
+  tag)`, in its first `tag` bytes, lowest byte first, and the record of that
+  constructor at `start`. A type of the niche shape has, for the `j`-th
+  constructor that is not `held`, `digits(low + j, width)` at `at`, and the
+  record of `held` for that one. Every
   other byte is free, and may be `.Uninit`: the padding of a record, the
   padding after a tag, and what a constructor leaves of the bytes of the
   largest one. Every target the compiler has puts the lowest byte first.
@@ -6382,7 +7219,8 @@ writes the proof as a term, which the kernel checks as it checks any term
   integer `from_numbers(values)` of the numbers there, a `Byte` the byte, an
   address `address_as(of, T = T)` of the address `of` whose eight pieces are
   there, in order, at the type `T` the `Ref` points to, and a type with a tag
-  or of one word the constructor its tag or its word names. A tuple, a record
+  the constructor its tag names: at the niche shape a value taken names its
+  constructor, and any other `held`, whose record is then read. A tuple, a record
   and an array are made from their fields and cells. The tag is read from
   closed numbers: bytes that are full and whose numbers are not known choose
   no constructor. No list of numbers is an address: a number becomes an
@@ -6415,11 +7253,12 @@ pattern, the lowest first, each `number(low_byte(..))`, where `low_byte(n)`
 is the `u8` whose number is `rem(n, 256)` (the law `nat_low_byte`); a `Byte`
 itself; an address its eight pieces. An array gives the bytes of each cell,
 and `size_of` of the element `.Uninit` for an empty cell. A record gives each
-field at its offset and `.Uninit` before it and after the last. A type with a
-tag gives the bytes of the number of the constructor, `digits(choice(..),
-8)`, in its first word, then the record of that constructor at `start`, and
-`.Uninit` past it. A type of the one-word shape gives eight `number(0)`, or
-the record of `full`. A field that is erased or tracked gives nothing, as in
+field at its offset and `.Uninit` before it and after the last. A type of the
+tag shape gives the bytes of the number of the constructor, `digits(choice(..),
+tag)`, in its first `tag` bytes, then the record of that constructor at
+`start`, and `.Uninit` past it. A type of the niche shape gives the record of
+`held`, or for the `j`-th other constructor `digits(low + j, width)` at `at`
+and `.Uninit` around it. A field that is erased or tracked gives nothing, as in
 its layout. The checker reads a call of `to_bytes` as it is written: it
 unfolds it only where conversion compares it with a term of another head, as
 `bytes_len` asks.
@@ -6458,7 +7297,7 @@ bytes of a `value` whose type has a tag are known where `value` computes to
 a constructor: the tag is the bytes of its number, the fields are read by
 the layout of that constructor, and every other byte is `.Uninit`. Where it
 does not compute to one, no rule reads its bytes at another type, and the
-bytes of a `value` of the one-word shape are known where it computes to a
+bytes of a `value` of the niche shape are known where it computes to a
 constructor. A byte that no rule reads fails the hole, and the error names
 it.
 
@@ -6499,7 +7338,8 @@ that a cell of `T` at that number ends below `2^64` (section 2.10).
 Otherwise the hole fails (LUS3005). The error names the address and the type
 it is read at. The rule is read at every `Ref` of the type: a field, an
 element, the `Ref` under an `Unaligned`, the field of a constructor that a
-tag names, and the address of a type of the one-word shape.
+tag names, and the address in the record `held` of a type of the niche
+shape.
 
 The bytes of a value that is not written out hold the address of a field that
 no term names: `to_bytes(item)` with `item: (count: u64, next: Ref(U))` and no
@@ -6610,9 +7450,9 @@ hole of `Valid` under the two binders, with `long` in scope for the length
 numbers that are not known, read in order from the first. So the hole is
 decided when `T` asks no more of each byte than to be a number or free: an
 integer type, `Byte`, an `Unaligned` of one, and an array, a tuple or a record
-of those, with their padding. It fails at a `Ref` and at a type of the one-word
-shape, since a number is no address; at a type with a tag, since the tag is
-read from closed numbers; at a function type; at a field that is erased or
+of those, with their padding. It fails at a `Ref`, since a number is no
+address; at a type with a tag, of either shape, since the tag is read from
+closed numbers; at a function type; at a field that is erased or
 tracked; and at a type whose layout is not known. The error is LUS3005, and
 says what the type asks there. A type variable has no `Plain` by a hole: a
 generic function takes it as a premise, and a fact of that type in scope is
@@ -6675,11 +7515,27 @@ pub extern depth: function (P: Type) -> Nat;
   n), other: Self(9))`, `Far(3)` reaches 3 and then 9. A reach that does
   not end, as with `other: Self(.Succ(n))`, stops at a limit of the
   compiler, and the hole is not decided (LUS9002);
+- a `type` met again at the same parameters, anywhere in the type, after
+  it was read to its end reaches nothing it did not reach there: its bounds
+  come where it was first read. Parameters that name a binder inside the
+  type, a field before it or a binder of a function type, name another
+  value at each place, and the `type` is read again there, but where it was
+  read to its end at parameters that differ only in which such binders they
+  name, the outermost first at both: there it reaches nothing more. A bound
+  of that first reading that names such a binder is never below a level
+  (below), and every other bound is the same at both places;
 - a `match` that does not reduce reaches what each of its branches reaches.
   Met again inside a branch, on all the same terms, it adds nothing, as
-  `Self` does; on other terms it is read again, and a reach that does not end
-  stops at the limit, as a `type`'s does. A call of a definition that does
-  not reduce is not read: it is an atom (below);
+  `Self` does. Met again on a variable that one of its branches bound, a
+  piece of what it takes apart, with its other terms the same, it adds
+  nothing either: a definition that calls itself on a piece gives there what
+  it gives on the whole, by induction. Its other terms may differ too, where
+  each reduces on neither side and no fact in scope has answered a part of
+  the type: read on terms that do not reduce, its branches read the same
+  whichever they are. `FilledRep` calls itself so, on a piece of the layout
+  and on `value.head`. On any other terms it is read again, and a reach that
+  does not end stops at the limit, as a `type`'s does. A call of a
+  definition that does not reduce is not read: it is an atom (below);
 - a function type that is erased or tracked reaches what the types of its
   binders and its result reach;
 - a `Trade(Give, Get, bound)` reaches what `Give` and `Get` reach, and
@@ -6701,11 +7557,21 @@ Wherever else `depth(P)` stands in a goal of 3.1, it is computed: it is `0`
 when `P` reaches no bound, that bound when it reaches one, and the larger of
 the bounds when it reaches several, an unknown that two guarded facts tie to
 each pair, as the truncated `sub` is read. A part of `P` that nothing
-computes, and a bound that is a binder inside `P`, leave `depth(P)` an atom.
+computes is one more bound, `depth` of that part, an atom, as in the goal
+form: with `at: Ref(T)`, `depth(Alloc(at, heap, part))` is `depth(T)`. A
+bound that is a binder inside `P` leaves `depth(P)` an atom.
 On
 a type variable `depth(P)` is an atom of 3.1,
 and so is `depth(R(value))` on an application of a variable, and `depth` of a
-call of a definition that does not reduce. So a generic
+call of a definition that does not reduce, unless a fact in scope bounds
+it: `Le(depth(P), depth(Q))`, `Lt(depth(P), .Succ(depth(Q)))`, or a function
+type that ends in one. Where `P` is that part at an instance that matching
+finds, as for a fact of 3.7, the part reaches what `Q` reaches there. A fact
+whose bound is not a `depth(Q)` is a fact of 3.1 and bounds no part. The
+decided term of the hole holds each fact that bounded a part. So the law
+`shallow` of an allocator, `Lt(depth(Owned(inst, at, part)),
+.Succ(depth(T)))`, bounds the token of a cell by its type where the token is
+`A.Owned(…)` and nothing computes it (section 4.7). So a generic
 declaration takes the fact as a parameter, `deep: Lt(depth(P), level)`, and a
 call decides it at its `P`. `create` owes it of a content that is a family over
 the name of its invariant, `deep: function (name: Name) -> Lt(depth(P(name)),
@@ -6725,7 +7591,9 @@ It is what a split by part asks (section 4.6), so an access of a part below 1
 never holds a token with no part, at any depth. A hole of that type is decided
 by looking at `T`:
 
-- an `Alloc`, a `Stake`, a `Seen` and a `Shell` have a part: each splits. A `Shell` holds the erased fields and the padding of a record,
+- an `Alloc`, a `Stake`, a `Seen` and a `Shell` have a part: each splits, and
+  so does the token of an allocator, `A.Owned(inst, T, at, part)` with `A`
+  an `Allocator`, whose `split` and `join` are in its record (section 4.7). A `Shell` holds the erased fields and the padding of a record,
   and no token;
 - an `Access` to a cell of `U` has a part, and its content is split with it:
   it splits when `U` does;
@@ -6800,16 +7668,35 @@ class `*`, and its `.Yes` holds a fact of one thread.
 - on a type variable of any sort, `T: * Type` included, on an application of
   a variable or of a projection, `algebra.Valid(value)`, and on a call of a
   definition that does not reduce, `Objective(P)` is not decided by looking.
-  A hole of that type then reads the facts `Objective` in scope, the erased
-  variables and fields of that type: each says it of one type, and the hole asks them for
-  what it does not decide, at any depth of `P`. So a generic declaration takes
-  the fact as a parameter, `objective: Objective(P)`, and a call decides it at
-  its `P`.
+  A hole of that type reads the facts `Objective` in scope, the erased
+  variables and fields of that type: each says it of one type, and the hole
+  asks them at every part of `P`, `P` itself included, before it looks at
+  that part (section 3). So a generic declaration takes the fact as a
+  parameter, `objective: Objective(P)`, and a call decides it at its `P`.
 
 A type that is not objective is made so under a stamp: `At(Q, v)` is `Q` as a
 thread that has seen `v` holds it (section 4.10). When the hole fails, the
 error names the token that is not objective, and where it stands in `P`: "the
 content holds an `Access`: put it under `At`".
+
+**`Capturable`.** `Capturable(P)` of the prelude says that `P` is objective
+held at `0`, as what a lambda captures is (section 2.5):
+
+```
+pub extern Capturable: function (P: Type) -> 0 Type;
+```
+
+It is decided as `Objective(P)` is, with one difference: a declared type of
+class `tracked` counts as objective, since held at `0` a token is no resource
+and gives no fact. A fact of class `0` that is of one thread, an `In`, is
+still not: held at `0` it is still a fact. So `(n: u64, access: Access(at,
+v))` is `Capturable` and not `Objective`, and `(n: u64, seen: In(v))` is
+neither. A hole of that type is decided by looking at `P`; for a part it does
+not decide, a fact `Capturable` in scope answers, and so does a fact
+`Objective`, which says more. It is the fact a capture asks of a part it does
+not decide (section 2.5), so a generic declaration whose lambdas capture a
+value of a type it does not know takes it. What crosses to another thread
+asks `Objective`.
 
 ## 4. Resources
 
@@ -6843,51 +7730,151 @@ and for threads. Those of invariants, of ghost state and of atomics are in
 sections 4.8 to 4.10.
 
 **`Host`.** `Host` is the right to do anything observable. It is a token
-with no index, declared in `effects.lus`. `main` takes it, and gives it
-back, or gives the `Exited` of `exit` (below), or either in a `Result`:
+declared in `effects.lus`, and its index is the **trace**: the events done
+so far, newest first. `main` takes it with nothing done, and gives it back
+at the trace its body leaves, or gives the `Exited` of `exit` (below), or
+either in a `Result`:
 
 ```
-main = function (host: Host) -> (host) { ... };
-main = function (host: Host) -> Exited { ... };
-main = function (host: Host) -> Result((host: Host), Exited) { ... };
+main = function (host: Host(.Nil)) -> (host: Host(_)) { ... };
+main = function (host: Host(.Nil)) -> Exited { ... };
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) { ... };
 ```
 
-`main` has one of these types and no other (LUS6005). A result `(host)` is
-a tuple of class `tracked`, so the body has no value, and the `Host` is
-found at each exit (section 2.5); in a `Result` it is `.Ok(value = { })`.
+`main` has one of these types and no other (LUS6005). The `_` is a field of
+the result with no name (section 2.3): what `main` did, which the checker
+finds. A result `(host: Host(_))` is a tuple of class `tracked`, so the body
+has no value, and the `Host` is found at each exit (section 2.5); in a
+`Result` it is `.Ok(value = { })`.
 `main` is the one of the root module, the file named on the
 command line (section 5), and nothing calls it, itself included: a call of it
 would get a second `Mask(invariant.first, .Top)` and a second access to each
 cell of static memory (below). Nothing names it either but its definition: a
 call, a `self` inside it, and its name as a value or in a type are LUS2041.
 
-**Effects.** An effect is a function that takes the `Host` and gives it
-back. So the order of two effects is in their types: the second takes the
-`Host` that the first gave. A declared function that runs and takes no token
-is a function of its arguments (rule 6 of 1.3). `effects.lus` declares the
-`Host` and what takes it:
+**Effects.** An effect is a function that takes the `Host` at a trace and
+gives it back at that trace with what it did in front. So the order of two
+effects is in their types: the second takes the `Host` that the first gave.
+A declared function that runs and takes no token is a function of its
+arguments (rule 6 of 1.3). `effects.lus` declares the events, the `Host`
+and what takes it:
 
 ```
-pub extern Host: tracked Type;
+pub Event = 0 type {
+    pub Read(descriptor: i32, bytes: List(u8)),
+    pub Wrote(descriptor: i32, bytes: List(u8)),
+    pub Put(text: Str),
+    pub Spawned,
+    pub Joined(did: List(Self)),
+};
 
-pub extern puts: function (host: Host, text: Ref(Str), bytes: 0 Str, part: Part,
-                           read: Access(text, bytes, part))
-    -> (host, read);
+pub extern Host: function (done: List(Event)) -> tracked Type;
+
+pub extern puts: function (
+    done: List(Event),
+    host: Host(done),
+    text: Ref(Str),
+    bytes: 0 Str,
+    part: Part,
+    read: Access(text, bytes, part),
+) -> (host: Host(.Cons(.Put(bytes), done)), read);
+
+pub extern fork_host: tracked function (done: List(Event), host: Host(done))
+    -> (host: Host(.Cons(.Spawned, done)), child: Host(.Nil));
+pub extern join_host: tracked function (done: List(Event), did: List(Event), host: Host(done), child: Host(did))
+    -> (host: Host(.Cons(.Joined(did), done)));
 
 pub Exited = tracked type { };
-pub extern exit: function (host: Host, status: u64) -> Exited;
+pub extern exit: function (done: List(Event), host: Host(done), status: u64) -> Exited;
 
-pub open_heap = tracked function (host: Host) -> (host, heap: Heap) { (heap = .Heap) };
-pub close_heap = tracked function (host: Host, heap: Heap) -> (host) { .Heap = heap; };
+pub open_heap = tracked function (done: List(Event), host: Host(done)) -> (host, heap: Heap) {
+    (heap = .Heap)
+};
+pub close_heap = tracked function (done: List(Event), host: Host(done), heap: Heap) -> (host) {
+    .Heap = heap;
+};
 ```
 
+`Put` is a line `puts` wrote, `Read` and `Wrote` the bytes a call moved
+through a descriptor, `Spawned` the start of a thread or a task, and
+`Joined` its join, with what it did.
 A call names `text` or `status` and nothing else: `puts(text = "hello");`.
-The `Host` is found, and comes back with no name (section 2.7). `puts` reads
-the string through an access of any part, which it gives back. For a string
-literal the `Frozen` of the literal answers (section 4.6).
+The `Host` is found, `done` is found from it, and the `Host` comes back with
+no name (section 2.7). `puts` writes its event in its type. `exit`,
+`open_heap` and `close_heap` add none. `puts` reads the string through an
+access of any part, which it gives back. For a string literal the `Frozen`
+of the literal answers (section 4.6).
+
+**A `Host` for each thread and each task.** `fork_host` gives a `Host` of
+its own to a thread or a task that starts, at `.Nil`, and writes `.Spawned`
+on the `Host` of the one that starts it. `join_host` takes the child's
+`Host` back at what the child did, `did`, and writes `.Joined(did)`. Every
+event of `did` happened between the `.Spawned` and the `.Joined(did)` that
+bracket it, and two `Host`s between those points are not ordered: on one
+thread this says less than what happened, never something false. A child
+`Host` is a token, so it is joined: the trace of a child is never lost.
+`threads.spawn` and `threads.join` write the same two events (below), and
+so do the drivers of `driver.lus` for a task (section 4.11). The two say
+what `.Spawned` and `.Joined` mean, and are `pub`, so a runtime written in
+the language uses them too.
+
+A body that holds two `Host`s, its own and one it runs others on, sets one
+aside: `set_aside(host)` gives an `Aside(done)`, `take_back` gives the
+`Host` back with what was done on it in front, and `put_back` puts it
+aside again with that. `Aside`'s constructor is private to `effects.lus`,
+so the `Host` inside is found nowhere else (section 4.6), and the search
+for a `Host` sees one (LUS4020). The three are tracked and no code.
+
+**The trace of a function.** A function with effects takes `done:
+List(Event), host: Host(done)` and gives `host: Host(append(_, done))`:
+
+```lus
+(Event, Host, puts) = std.effects;
+
+greet = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+    puts(text = "hello");
+    puts(text = "world");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    greet();
+    greet();
+};
+```
+
+`done` is implicit: a call finds it from the `Host` in scope. The `_` is a
+field of the result with no name (section 2.3): what the body did, which the
+checker finds at each exit. It is no part of the function's type, so a
+caller knows that the trace it gets back is its own with something in
+front, and not what. A function whose caller has to know its events writes
+them, as `puts` does: `-> (host: Host(.Cons(.Put("b"), .Cons(.Put("a"),
+done))))`, which conversion checks against what the body did.
+
+**What a body did.** Where a result or a state of a loop asks
+`Host(append(did, done))` with `did` not written, and the `Host` in scope is
+`Host(held)`, `did` is what `held` has in front of `done`. Each `.Cons` is
+taken off in turn. An `append` whose front is stuck, what a callee did, is
+kept whole, as one layer. A `match` stuck on its scrutinee, left by a
+`match` of the program, is a `match` in `did`. On a path that gives an
+`Exited`, `did` is the `match` with no branch on the `Exited` (section 2.6).
+The checker proves `Eq(held, append(did, done))` with the lemmas of the
+prelude, `append_nil_front`, `cons_same` with `append_cons_front`,
+`append_same`, `append_assoc`, `sym` and `trans`, and casts the `Host` along
+that proof (section 3.4). It never reduces `append` over a trace the program
+holds: that trace may rest on a value read at run time, which the kernel
+does not reduce over (rule 6 of 1.3). What is found is a field of the
+body's own value. Nothing is inferred across functions.
+
+**A long index is named.** Where a statement ends, each index of a token
+it made that is built over the index before, `.Cons(e, done)` of a trace or
+`snoc(items, item)` of a `Vec`, is bound to an erased local with no name in
+the program. A term written after it writes that local in the place of the
+index, so a body of many effects writes each event once, and its size grows
+as its statements do. Every reader reads the local as the index it stands
+for, so nothing a program writes or proves changes.
 
 **`Exited`.** `exit` ends the process with a status, and never returns. It
-takes the `Host` and gives an `Exited`, which nothing else gives. `Exited`
+takes the `Host` at any trace and gives an `Exited`, which nothing else gives. `Exited`
 has no constructor, and a `match` on one is an error (LUS2042), so nothing
 is proved from it: the one thing done with one is to give it back. It is a
 token, used once, so it is not dropped (LUS4001). A function that may stop
@@ -6895,13 +7882,16 @@ the program says so in its result, `Result(T, Exited)`, or `Exited` when
 it never comes back, and its caller passes the `.Error` up with a binding
 with exits (section 2.7), up to `main` if need be:
 
-```
-first = function (found: Option(u64), host: Host) -> Result((got: u64, host: Host), Exited) {
+```lus
+(Event, Host, Exited, exit) = std.effects;
+
+first = function (found: Option(u64), done: List(Event), host: Host(done))
+    -> Result((got: u64, host: Host(done)), Exited) {
     .Some(value = got) = found else { .None { .Error(reason = exit(status = 1)) } };
     .Ok(value = (got))
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     .Ok(value = (got)) = first(found = .Some(value = 7)) else { .Error(reason) { reason } };
     exit(status = got)
 };
@@ -6909,32 +7899,44 @@ main = function (host: Host) -> Exited {
 
 So a signature that names no `Exited` never stops the program. A path that
 gives an `Exited` never gets to its end, and leaves what it holds there
-(section 2.6). No `.Error` of an `Exited` is ever built: `Result(T, Exited)`
+(section 2.6). `first` gives the `Host` back at the trace it took: the
+path that does something never returns. No `.Error` of an `Exited` is ever built: `Result(T, Exited)`
 has the layout of `T` (section 5).
 
 A thread stops the program the same way. Its result says so: `R(state)` is
 a `Result(T, Exited)`, which `join` gives to the thread that joins, and that
 thread passes the `.Error` up as from any call. On the path that stops, `run` gives back neither
-its `Host`, which `exit` took, nor its `Mask`: the path never gets to its
+its `Host`, which `exit` took, nor its `Mask` and its `Blocking`: the path never gets to its
 end, and the fields its tuple asks are owed to no one (section 2.6).
 
 ```
 Summed = function (state: Half) -> Type { Result((total: u64, read: Access(state.values, state.items)), Exited) };
 
-sum_half = function (state: Half, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: Summed(state)) {
+sum_half = function (state: Half, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+    -> (host: Host(append(_, done)), root, may, result: Summed(state)) {
     (values) = state;
     .Ok(value = (total)) = sum_of(values, count = 4) else {
-        .Error(reason) { (result = .Error(reason)) }   // no `host`, no `root`
+        .Error(reason) { (result = .Error(reason)) }   // no `host`, no `root`, no `may`
     };
     (result = .Ok(value = (total)))
 };
 ```
 
 **`Heap`.** `Heap` is the state of `malloc`, the allocator of the library
-(section 4.7). It is a token with no index, data of `memory.lus`, `pub Heap =
-tracked type { pub Heap };`. It says nothing of memory, so one made from
-nothing proves nothing, and its constructor is exported. `open_heap` gives
+(section 4.7). It is a token indexed by the instance of `malloc`, data of
+`memory.lus`:
+
+```
+pub extern heap_instance: Name;
+pub Heap = tracked type (inst: Name = heap_instance) { pub Heap };
+```
+
+The program has one `Heap`, so `malloc` has one instance, a constant
+`Name`, the default of the index: `Heap` is `Heap(heap_instance)`, and a
+call finds the instance from the `Heap` in scope, so a program that uses
+`malloc` writes no name. No ghost state is made at it. A `Heap` says
+nothing of memory, so one made from nothing proves nothing, and its
+constructor is exported. `open_heap` gives
 one for the `Host`, and `close_heap` takes one back. Both are tracked
 functions with a body, so neither is code: `open_heap();` puts a `Heap` in
 scope, with no name. Allocating and freeing take the `Heap` and give it
@@ -6954,24 +7956,27 @@ pub libc: Region = .Libc;
 pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type;
 ```
 
-`Alloc(at, by, part)` is the right to free the allocation at `at`. `by` is
-the identity of who gave the memory, a `Region`: erased data whose
-constructors are not exported, so a program builds none, and an allocator of
-a program declares its own as a constant: two allocators never have the
-same one. `heap` is that of `malloc`, and `libc` that of C's `free`. An `Alloc` has a part, as an access has. `Alloc(at)` is the whole
+`Alloc(at, by, part)` is the right to free the allocation at `at`, which C
+gave. `by` is the kind of that memory, a `Region`: erased data whose
+constructors are not exported, so a program builds none. `heap` is memory
+that `malloc` gave, which a `Heap` counts, and `libc` memory that another
+function of C gave, which C's `free` takes back and no `Heap` counts. A
+`Region` is no identity of an allocator: an allocator written in Luminus
+declares the token of its own cells beside its record (section 4.7). An
+`Alloc` has a part, as an access has. `Alloc(at)` is the whole
 one, of `heap`, and only the whole one frees. So a value that holds an
 `Alloc` is cut below 1 as one that holds an access is (section 2.10), and
 what is shared is not freed until its parts are joined.
 
 **Allocation.** An allocator gives and takes back cells by five operations,
-the fields of `Allocator(id)` (section 4.7). For `malloc` they are the
-externs of `memory.lus` over `Heap`:
+the fields of `Allocator` (section 4.7). For `malloc` they are the externs
+of `memory.lus` over `Heap(inst)`:
 
 ```
-pub extern alloc: function (T: 1 Type, state: Heap)
+pub extern alloc: function (T: 1 Type, inst: Name, state: Heap(inst), fits: Unit)
     -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at))));
 
-pub extern alloc_array: function (T: 1 Type, state: Heap, count: usize)
+pub extern alloc_array: function (T: 1 Type, inst: Name, state: Heap(inst), count: usize, fits: Unit)
     -> (
         state,
         made: Option((
@@ -6984,13 +7989,15 @@ pub extern alloc_array: function (T: 1 Type, state: Heap, count: usize)
 pub extern resize_array: function (
     T: 1 Type,
     n: Nat,
-    state: Heap,
+    inst: Name,
+    state: Heap(inst),
     at: Ref(Array(T, n)),
     cells: 0 Array(T, n),
     count: usize,
     spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
     access: Access(at, cells),
     alloc: Alloc(at),
+    fits: Unit,
 ) -> (
     state,
     made: Result(
@@ -7003,13 +8010,24 @@ pub extern resize_array: function (
     ),
 );
 
-pub extern free: function (T: 1 Type, state: Heap, at: Ref(T),
-                           access: Access(at, .Uninit), alloc: Alloc(at))
-    -> (state);
+pub extern free: function (
+    T: 1 Type,
+    inst: Name,
+    state: Heap(inst),
+    at: Ref(T),
+    access: Access(at, .Uninit),
+    alloc: Alloc(at),
+) -> (state);
 
-pub extern free_array: function (T: 1 Type, n: Nat, state: Heap, at: Ref(Array(T, n)),
-                                 access: Access(at, [.Uninit; n]), alloc: Alloc(at))
-    -> (state);
+pub extern free_array: function (
+    T: 1 Type,
+    n: Nat,
+    inst: Name,
+    state: Heap(inst),
+    at: Ref(Array(T, n)),
+    access: Access(at, [.Uninit; n]),
+    alloc: Alloc(at),
+) -> (state);
 
 pub extern move_array: function (
     T: 1 Type,
@@ -7026,7 +8044,10 @@ pub extern move_array: function (
 
 Each takes the `Heap` and gives it back as `state`, and a call names only
 what is in the program: `memory.alloc(T = u64)`, `memory.free(at = cell)`
-(section 2.3).
+(section 2.3). `inst` is found from the `Heap` in scope, and `fits`, the
+premise of `malloc` on a type, is `Unit`, which a call finds. Both are
+erased: they are there so that the five fill the record of `malloc` as they
+are (section 4.7).
 
 - `alloc` is `malloc(size(T))`, with `T` known after monomorphization.
   `alloc_array` is `malloc` of `count` times `size(T)`, the product checked.
@@ -7050,6 +8071,20 @@ what is in the program: `memory.alloc(T = u64)`, `memory.free(at = cell)`
 After a `free` no access to the cell and no `Alloc` of it is in scope. A
 read through the address is LUS4018, and so is a second `free`: the address
 is a word nobody can use (section 2.10).
+
+**Sizes as words.** `size(T)` and `align(T)` are numbers of the checker. An
+allocator written in Luminus moves its top by the size of a cell, so it has
+them as words of the program:
+
+```
+pub extern size_word: function (T: Type) -> (n: usize, same: Eq(nat(n), size(T)));
+pub extern align_word: function (T: Type) -> (n: usize, same: Eq(nat(n), align(T)));
+```
+
+A type is closed at each instance, so the backend writes each as a constant
+of the instance, from its table of layouts (section 5). A type whose layout
+waits on a count that runs, `Array(T, nat(count))`, has no constant: its
+size is the count times `size_word(T)`, the product checked.
 
 **Leaks.** Nothing drops a value used once, so nothing leaks without a word.
 An `Alloc` left at the `}` of its scope is the usage error of 1.1 (section
@@ -7090,8 +8125,8 @@ turn, before `self(...)`, as the cell of any block of the body does. The
 block saves the stack pointer where the cell starts and restores it at its
 `}` (section 5), so the frame does not grow from turn to turn.
 
-**C's memory.** `libc` is the identity of memory that C allocated and that
-C's `free` takes back. Nothing allocates in it from Luminus, so it has a
+**C's memory.** `libc` is the kind of memory that another function of C
+gave, and that C's `free` takes back. Nothing allocates in it from Luminus, so it has a
 `free` and no `Allocator`:
 
 ```
@@ -7203,8 +8238,8 @@ of 1.3).
 The hardware gives any bits, so a register is read at a type of which every
 list of `size(T)` numbers is a value: `plain: Plain(T)` of `bytes.lus`
 (section 3.5). It is an integer type, `Byte`, an `Unaligned` of one, and an
-array, a tuple or a record of those. A `Ref`, a type with a tag, a type of the
-one-word shape and a function type are none: `device.read` at one is LUS3005.
+array, a tuple or a record of those. A `Ref`, a type with a tag, of either
+shape, and a function type are none: `device.read` at one is LUS3005.
 `plain` is erased, and a call leaves it to the checker. A function that reads
 at a type variable takes `plain: Plain(T)` and passes it on, `device.read(at,
 plain = plain)`. `device.write` asks nothing of `T`: it stores a value that
@@ -7215,15 +8250,55 @@ cut by field, by range and by part, as an access is (section 4.6): a block
 of registers is one record, declared once, and the `Device` of one register
 is cut from the `Device` of the block.
 
-**What `main` holds.** Three kinds of token are in scope in `main` from its
+**`Blocking`.** `Blocking` of `effects.lus` is the right to block the
+thread: to wait on another agent, a peer, a lock holder or another thread,
+that may never act. A wait that the clock or the hardware ends, `sleep_until` or
+the read of a regular file, does not ask it. It is a token with no bytes:
+
+```
+pub extern Blocking: tracked Type;
+```
+
+There is one for each thread. `main` holds the first thread's from its first
+statement, beside its `Host(.Nil)` (below), and a thread that `spawn` makes
+gets its own, which `run` takes as `may` (below). A function that takes none
+waits on nobody. What waits on another asks it and gives it back:
+
+- `join` and `finish` of `threads.lus`, which wait for a thread to end;
+- `lock` of `mutex.lus`, which waits on the thread that holds the mutex;
+- `wait_bell` of `driver.lus`, which waits on whoever rings a bell, and
+  `block_on`, which waits for what the tasks it runs asked (section 4.11):
+
+  ```
+  pub extern wait_bell: function (done: List(Event), host: Host(done), may: Blocking, ev: Ref(Bell), listen: Listen(ev))
+      -> (host: Host(append(_, done)), may, listen, rung: Rung(ev));
+  ```
+
+- a call of `system.lus` that may wait on a peer: `connect_tcp` and
+  `open_file` take `may: Blocking`; `read_bytes`, `write_bytes`,
+  `receive_bytes`, `send_bytes` and `accept_connection` take `may:
+  May(waits)`, which is `Blocking` only on a descriptor of mode `.Blocking`;
+  `wait_readable` and `wait_writable` take `may: Forever(milliseconds)`,
+  which is `Blocking` only for a wait with no bound, and `wait_until`
+  takes `may: Blocking` (section 6).
+
+A step of a task takes no `Blocking`: the thread's is the driver's, and what
+a task waits on goes through a request the driver performs with its own
+(section 4.11).
+
+**What `main` holds.** Four kinds of token are in scope in `main` from its
 first statement, with no name: the access to each cell of static memory, the
-`Device` of each declared value, and the `Mask` of the first thread,
-`Mask(invariant.first, .Top)` (section 4.8).
+`Device` of each declared value, the `Mask` of the first thread,
+`Mask(invariant.first, .Top)` (section 4.8), and the `Blocking` of the first
+thread.
 
 **What `main` may leave.** At the `}` of `main` any token at an address inside
-a cell of static memory, the `Device`s and the `Mask` of the first thread at
-`.Top` may be left in scope: the access to the cell, an access to a field or
-to a range of it, and its `Shell`. Those cells do not end, and the mask ends with the thread. Everything else that
+a cell of static memory, the `Device`s, the `Mask` of the first thread at
+`.Top` and its `Blocking` may be left in scope: the access to the cell, an access to a field or
+to a range of it, and its `Shell`. Those cells do not end, and the mask and the `Blocking` end with the thread. A cell of static memory
+holds there `.Uninit` or a content of class `*`, as a local's cell does at
+its `}` (LUS4006), and a content not known to be `.Uninit` counts as full: a value of class `1` or a token left in one, a `Thread`,
+the promise of a task, an `Open`, would outlive the program unused. Everything else that
 `main` took or made is given back or used. The `Host` is given back, and any
 other token left there is the usage error of 1.1 (LUS4001).
 
@@ -7238,11 +8313,14 @@ pub extern spawn: function (
     R: function (state: S) -> Type,
     state: S,
     plain: NoMask(S),
-    run: function (state: S, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-        -> (host, root, result: R(state)),
-) -> Result(Thread(R(state)), (back: S, same: Eq(back, state)));
+    done: List(Event),
+    host: Host(done),
+    run: function (state: S, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+        -> (host: Host(append(_, done)), root, may, result: R(state)),
+) -> (host: Host(.Cons(.Spawned, done)), made: Result(Thread(R(state)), (back: S, same: Eq(back, state))));
 
-pub extern join: function (R: Type, thread: Thread(R)) -> R;
+pub extern join: function (R: Type, thread: Thread(R), done: List(Event), host: Host(done), may: Blocking)
+    -> (may, did: List(Event), host: Host(.Cons(.Joined(did), done)), result: R);
 ```
 
 - `plain` says that the state mentions no `Mask` or `Opened` (section
@@ -7260,7 +8338,13 @@ pub extern join: function (R: Type, thread: Thread(R)) -> R;
 - The result type is a family over the state, `R(state)`. So a token that
   comes back speaks of the address that went in: an access in the result is
   `Access(state.values, ...)`.
-- `spawn` gives the handle, `.Ok`, or the state back, `.Error`, when no
+- `spawn` and `join` are effects (above), and write their events as
+  `fork_host` and `join_host` do. `spawn` gives the `Host` back with
+  `.Spawned` in front, whether a thread was made or not, and `made` says
+  which. `join` gives it back with `.Joined(did)` in front, where `did` is
+  what the thread did: the handle does not say it, so it is a field of the
+  result that only the event names.
+- `made` of `spawn` is the handle, `.Ok`, or the state back, `.Error`, when no
   thread could be made. The state comes back as `back`, with the fact that
   it is the state that was given, `same: Eq(back, state)`. So a token in it
   is at the address that the caller wrote: after `.Refl = same;` an access
@@ -7268,14 +8352,18 @@ pub extern join: function (R: Type, thread: Thread(R)) -> R;
   `halves.lus` sums both halves of its array in `main` there.
 - `start` of `threads.lus` is a definition over `spawn`: where no thread
   could be made it runs `run` on the state that came back, on the thread
-  that asked, with that thread's identity, `Host` and `Mask` at `.Top`, and
-  casts its result along `same`. It gives a `Running(R(state))`, `.Started` with
-  the handle or `.Done` with the result, and `finish` joins the one or gives
-  the other. So the work is done either way: `mutex_counter.lus`,
+  that asked, with that thread's identity, `Host`, `Mask` at `.Top` and
+  `Blocking`, and casts its result along `same`. It gives a
+  `Running(R(state))`, `.Started` with the handle or `.Done` with the result,
+  and `finish` joins the one, with the caller's `Blocking`, or gives the
+  other. So the work is done either way: `mutex_counter.lus`,
   `flag.lus` and `arc_shared.lus` go on there.
 - The thread has a `Host` and a `Mask` at `.Top` of its own (section 4.8),
   which `run` takes and gives back, but on a path that stops the program
-  (above). They end with the thread. A thread that
+  (above). Its `Host` is the child `Host` of `fork_host`. It starts at a trace `run` does not know, and comes back
+  with what the thread did in front of it. It has a `Blocking` of its own
+  too, the right of `effects.lus` to wait on another thread, and `join`,
+  which waits, asks the one of the thread that joins and gives it back. They end with the thread. A thread that
   allocates opens its own `Heap` from its `Host`. There is one `malloc`
   behind every `Heap`, so a cell that a thread allocated and gave back in
   its result, with its access and its `Alloc`, is freed under the `Heap` of
@@ -7305,24 +8393,24 @@ Counted = function (state: Half) -> Type {
     (count: u64, at_most: Le(nat(count), 500), read: Access(state.values, state.cells))
 };
 
-count_half = function (state: Half, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: Counted(state)) {
+count_half = function (state: Half, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+    -> (host: Host(append(_, done)), root, may, result: Counted(state)) {
     (values) = state;                  // `read` goes into scope with no name
     (count) = count_zero(values);      // `read` goes, and comes back
-    (result = (count = count))         // `at_most`, `read`, `host` and `root` are found
+    (result = (count))                 // `at_most`, `read`, `host`, `root` and `may` are found
 };
 
 data: Array(u64, 1000) = [0; 1000];
 (piece = left) = memory.slice(at = data.ref, from = 0, count = 500);
 (piece = right) = memory.slice(at = data.ref, from = 500, count = 500);
-.Ok(value = first) = threads.spawn(state = (values = left), run = count_half) else {
+.Ok(value = first) = threads.spawn(state = (values = left), run = count_half).made else {
     .Error(reason = (back, same)) { ... }
 };                                     // the access to `data` is cut by range, and one range goes
-.Ok(value = second) = threads.spawn(state = (values = right), run = count_half) else {
+.Ok(value = second) = threads.spawn(state = (values = right), run = count_half).made else {
     .Error(reason = (back, same)) { ... }
 };
-(count = a) = threads.join(thread = first);
-(count = b) = threads.join(thread = second);   // the two ranges are back
+(count = a) = threads.join(thread = first).result;
+(count = b) = threads.join(thread = second).result;   // the two ranges are back
 total = a + b;                         // it fits: each is at most 500
 mut data[0] = 7;                       // the access to `data` is mended where it is asked
 ```
@@ -7494,6 +8582,11 @@ them:
 - Where no candidate is proved the same, one whose address is neither proved
   the same nor proved apart stops the search with the counterexample of 3.1,
   "I do not know that `p` is `q`: `p = 16`, `q = 24`" (LUS4008).
+- A question about a candidate that a limit of 3.1 or 3.2 keeps from being
+  decided leaves that candidate neither proved nor apart: a limit says
+  nothing of the two addresses (section 8). Another candidate proved the
+  same still answers, and only where none does is the limit the error
+  (LUS9002).
 - Where every candidate is proved apart, there is no access (LUS4018).
 
 A request that fixes the content, as `access: Access(at, .Uninit)` of `free`
@@ -7595,7 +8688,11 @@ needs it, and nothing is written:
   access for each field in the program, at the same part, and the shell of
   the record (section 2.10). A request at the address of a field cuts the
   access to the record, and a request at the address of the record mends it
-  from its shell and its fields.
+  from its shell and its fields. An access to a variant whose content
+  states a visible constructor is cut the same way, into the fields of that
+  constructor, and mended to it (section 2.10). A request that asks such an
+  access `.Uninit` cuts it, forgets the fields of class `*`, and mends it
+  to `.Uninit` where every field in the program is then empty.
 - **By range and by cell.** An access to an array is cut at an index into
   the accesses to two ranges, and the access to one cell of it is taken as
   an access to a cell (section 2.10). The address of a range is
@@ -7626,8 +8723,8 @@ by field reads the fields of the value. The cut of an array gives the cell
 at `i` the content `content_at(cells, i)` (section 2.10), which is no
 constructor where nothing reduces it. The checker then **opens** the
 content, and nothing is written: it decides `Full` of it (section 3.1), by
-the steps of the contents with `Filled` of the value they reach, or as a
-cell of an array in hand, and takes the proof apart with `full_parts` of
+a fact `Full` of that content in scope, by the steps of the contents with
+`Filled` of the value they reach, or as a cell of an array in hand, and takes the proof apart with `full_parts` of
 the prelude:
 
 ```
@@ -7897,13 +8994,16 @@ where the problem names what the fact speaks of in each token.
   pair: no fact of two tokens changes what it is. `Empty` mentions no
   variable and reads every pair it names, since only a contradiction
   decides it.
-- `apart` is read where the problem names the address of each access.
+- `apart` is read where the problem names the address of each access. It is
+  not read of two accesses inside two fields of one record: they are apart
+  by their paths (section 3.2), and a record of `n` fields would read
+  `n(n - 1)/2` of them wherever a problem names the record.
   `apart_ranges` is read where it names the start and the count of each
   range, or the array where both are numbers written out. `agree` is read
   where it names the content of each of two accesses at one address whose
   contents are not one already.
-- The pair is stated once, in front of the statement where it is first
-  read, as a call that takes both tokens and gives both back under their
+- The pair is stated once, in either order, in front of the statement where
+  it is first read, as a call that takes both tokens and gives both back under their
   names, with the fact. It is not stated where what the call asks is not
   decided there: the parts summing above 1, and the cell having a size.
 
@@ -8042,8 +9142,9 @@ six of a `Device` (section 4.2). So the kernel
 counts it as any call, and what the library assumes of memory is in the
 types of those declarations (section 0); the six of a `Device` are
 definitions, and assume nothing. The cell of a local, the
-address of a field and the cut of a record by field, with its mend, are
-built in, and are no declaration.
+address of a field, the cut of a record by field, with its mend, and an
+empty cell of a some-type taken at its full type, and back (section 2.10),
+are built in, and are no declaration.
 
 | Declared | What the checker does with it |
 |---|---|
@@ -8182,51 +9283,163 @@ the module `ord` inside its function, as any local hides a top-level name
 (section 2.9): such a function binds what it needs first, `max =
 std.ord.max;`, or names its parameter `order`.
 
-**A trait with a type in it.** `Allocator` hands out cells tied to the
-instance, so it is indexed by an erased identity, and the `Alloc` of each
-cell carries it. Its five operations have the types of the externs of
-section 4.2, with `State` in the place of `Heap` and `id` on every `Alloc`:
+**A trait with a type in it.** `Allocator` hands out cells and takes them
+back. It chooses the type of its instances, `Instance`, and three formers
+over an instance: `State(inst)`, what a program holds to reach it,
+`Owned(inst, at, part)`, the right to free a cell it gave, and `Fits(T)`,
+what it asks of the type of a cell. Its five operations have the types of
+the externs of section 4.2, with `State(inst)` in the place of `Heap(inst)`,
+`Owned(inst, …)` in the place of `Alloc` and `Fits(T)` in the place of
+`Unit`. `split`, `join` and `leak` are the moves of `split_alloc`,
+`join_alloc` and `leak` over `Owned`:
 
 ```
-pub Allocator = * type (id: Region) {
+pub Allocator = * type {
     pub Allocator(
-        State: tracked Type,
-        alloc: function (T: 1 Type, state: State)
-            -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at, id)))),
+        Instance: 0 Type,
+        State: function (inst: Instance) -> 1 Type,
+        Owned: function (inst: Instance, T: Type, at: Ref(T), part: Part) -> tracked Type,
+        Fits: function (T: Type) -> 0 Type,
+        alloc: function (T: 1 Type, inst: Instance, state: State(inst), fits: Fits(T))
+            -> (
+                state,
+                made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Owned(inst, at, 1))),
+            ),
         alloc_array: ...,
         resize: ...,
-        free: function (T: 1 Type, state: State, at: Ref(T),
-                        access: Access(at, .Uninit), alloc: Alloc(at, id))
-            -> (state),
+        free: function (
+            T: 1 Type,
+            inst: Instance,
+            state: State(inst),
+            at: Ref(T),
+            access: Access(at, .Uninit),
+            alloc: Owned(inst, at, 1),
+        ) -> (state),
         free_array: ...,
+        split: tracked function (
+            inst: Instance,
+            T: Type,
+            at: Ref(T),
+            p: Part,
+            q: Part,
+            alloc: Owned(inst, at, part_sum(p, q)),
+        ) -> (left: Owned(inst, at, p), right: Owned(inst, at, q)),
+        join: ...,
+        leak: tracked function (inst: Instance, T: Type, at: Ref(T), part: Part, alloc: Owned(inst, at, part)),
+        plain: function (inst: Instance, T: Type, at: Ref(T), part: Part, plain: NoMask(T))
+            -> NoMask(Owned(inst, at, part)),
+        objective: function (inst: Instance, T: Type, at: Ref(T), part: Part) -> Objective(Owned(inst, at, part)),
+        shallow: function (inst: Instance, T: Type, at: Ref(T), part: Part)
+            -> Lt(depth(Owned(inst, at, part)), .Succ(depth(T))),
+        objective_instance: Objective(Instance),
+        home: function (here: Unit) -> Instance,
     ),
 };
 
-pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_array, free, free_array);
+pub malloc: Allocator = .Allocator(
+    alloc,
+    alloc_array,
+    resize = resize_array,
+    free,
+    free_array,
+    Instance = Name,
+    State = HeapState,
+    Owned = HeapAlloc,
+    Fits = HeapFits,
+    split = heap_split,
+    join = heap_join,
+    leak = heap_leak,
+    home = function (here) { heap_instance },
+);
 ```
 
-`malloc` is the one instance of the library, and its identity is `heap`, an
-erased constant. It is a value form: a constructor applied to the names of
-five functions. A constructor application is no call, so `malloc` is no
-action, though the five are: it unfolds, `memory.malloc.State` reduces to
-`Heap` in a type, and a `Vec`, whose parameter `A` is an instance, stands in
-a type (rule 6 of 1.3). `State` is a `tracked Type`: the state of an allocator is a
-token, taken and given back by each operation. It is erased and found from
-the type of `alloc`: for `malloc` it is `Heap`. A projection to it,
-`A.State`, has the class its sort says, `tracked` (rule 2 of 1.3), so a
-binder `state: A.State` is found at a call. An `Alloc(at, id)` says which
-allocator gave the cell, so only an `Allocator(id)` takes it back, and the
-`Alloc` of another allocator does not answer its request (section 4.6).
-There is no receipt beside the `Alloc`. An instance gets its memory from the
+`malloc` is the one instance of the library. Its `Instance` is `Name`, its
+home `heap_instance`, its state `Heap(inst)`, its token an `Alloc` of `heap`
+at its part, and its `Fits` is `Unit`; `heap_split`, `heap_join` and
+`heap_leak` are `split_alloc`, `join_alloc` and `leak` at `heap`. It is a
+value form: a constructor applied to the names of the functions and the
+types that fill it. A constructor application is no call, so `malloc` is no
+action, though its functions are: it unfolds, `memory.malloc.Owned` reduces
+to `HeapAlloc` in a type, and a `Vec`, whose parameter `A` is an instance,
+stands in a type (rule 6 of 1.3).
+
+A state is a value of class `1`, what a program holds to reach the
+instance: the words of an arena's top and count, with the tokens of its
+block beside them. `malloc`'s is a `Heap(inst)`, a token with no byte, which
+stands where `1 Type` is asked, since the class of a type is a bound (rule 2
+of 1.3). A binder whose type is a former of a key, `state: A.State(inst)`
+with `A: const Allocator`, is a token or a value by the key a call fixes. A
+call that leaves it out asks the tokens in scope for it where the call ends,
+after the key and its defaults are known (section 2.3); where it is a value,
+the call writes it. So a program of `malloc` writes no state, and a program
+of an arena writes its own.
+
+`home` gives the instance a type names where it names none: the default of
+`inst` in `Vec` is `A.home(.Unit)`. It is a function of `Unit` so that the
+record is objective whatever `Instance` is (section 3.8).
+`objective_instance` says that an instance is objective, for a lambda that
+captures one.
+
+`plain`, `objective` and `shallow` are laws on the token, as `trans` and
+`total` are laws of `Ord`: it mentions no `Mask` where the type of its cell
+mentions none, it is objective, and it reaches no more than the type of its
+cell (sections 3.6, 3.8, 4.8). An instance leaves the four laws out, and a
+hole decides each at its types. A generic function that holds the token
+where a judgment is asked binds them, and they are facts in scope.
+
+The token of an allocator has a part, its last argument, and the record's
+`split` and `join` are its moves. So a cut below part 1 gives it at its part
+scaled, as it gives an `Alloc`, and `Splits` holds of it (sections 2.10,
+3.7): a `Vec` read through half of its access gives half of its
+`A.Owned(inst, buf, 1)`, where a content that holds a token with no part is
+LUS4019. A record that leaves `split` out is LUS2002, and one whose `split`
+keeps the token whole is LUS2001: a token whose part says nothing has no
+`split` of that type, so no instance of such a token is written.
+
+The one who writes an allocator declares its `Owned` beside the record, a
+`tracked type` of its own or a function to one. The `Owned` of two records
+are two formers, so the token of one does not answer a request of the other
+(section 4.6). A token that holds another, as one over `malloc` holds an
+`Alloc`, keeps its constructor private: in its own module the checker opens
+it to reach the token inside (section 4.1), and nowhere else (LUS4022).
+There is no receipt beside the token. An instance gets its memory from the
 access to a block that it holds, cut by range, which is checked, or from an
 `extern`, which is that instance's trust boundary and nothing else's.
+
+**An allocator written in Luminus.** An arena over one block of words from
+`malloc` fills the record with no `extern`:
+
+- its instance is `Id(name, words, block)`: the name of a ghost state and the
+  block. Its state and the token of each cell name the block through it, so
+  nothing is agreed on at run time;
+- its state is a `type` with bytes: the base, the top, the count of cells
+  out, and the size, each a word, with the access to the words past the top,
+  the `Alloc` of the block, the access of each chunk, and the authority of
+  the ghost state beside them;
+- a cell of `T` is the front of the fewest words that hold it, one at least,
+  with `size_word(T)` words (section 4.2); its `Fits(T)` asks a whole
+  layout, a size above 0, and an alignment that divides 8, which a hole
+  computes on a closed `T`; the cell is aligned by `address_offset` (section
+  2.10);
+- its `Owned(inst, T, at, part)` holds a fragment of the ghost state at the
+  slot of the cell, at `part`. `free` joins the fragment at part 1 to the
+  authority, which says the slot is out, and the access goes back into the
+  slot. `join` reads the numbers of the cells: two slots at one address are
+  at one place, so they are one;
+- `resize` gives `.Error`: an arena never moves a cell, and `vec.grow` takes
+  a new one;
+- closing the arena checks at run time that no cell is out, a count the ghost
+  state ties to the tokens, and gives the block back to `malloc`.
+
+`compiler/tests/build/an_arena` is that program: a `Vec` on the arena grows,
+takes two items, reads them back, and is freed, and the arena after it.
 
 **Fixing an instance in a type.** A type may take an instance as a parameter
 with a default, and the instance is then in the type, for good, and costs
 nothing:
 
 ```
-pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
+pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: A.Instance = A.home(.Unit)) {
     Vec(
         len: usize,
         cap: usize,
@@ -8234,7 +9447,7 @@ pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
         buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
-        alloc: Alloc(buf, id),
+        alloc: A.Owned(inst, buf, 1),
     ),
 };
 ```
@@ -8243,33 +9456,38 @@ pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory
 given for an array of `nat(cap)` cells, and the two facts are what decide its
 length (section 2.10).
 
-`Vec(items)` is a `Vec` of `malloc`, and `Vec(items, A = mine)` one of
-another allocator, which is another type by its `id`. `id` is implicit,
-found from the type of `A`. A function that mentions `A` only in types takes
-it erased, `A: 0 Allocator(id)`, and writes it in the type of its vector,
-`Ref(Vec(T = T, A = A))`: `size`, `get`, `set`, `push`, `clear`, `lend`. A
-function that calls through `A` takes it as a key, `A: const Allocator(id)`,
-and its state as a token: `new`, `grow`, `free`. A call through a field of
-the key, `A.alloc(T = Node)`, takes the state and gives it back with a new
-cell: it is no term, by the type of the field (rule 6 of 1.3). `Allocator`
-is `*`, so `A: Allocator(id)` alone would be a record of code addresses
-passed at every call, and every call through it indirect.
+`Vec(items)` is a `Vec` of `malloc`, and `Vec(items, A = mine, inst =
+place)` one on an instance of another allocator, which is another type by
+its token and by its instance. A function that mentions `A` only in types
+takes it erased, `A: 0 Allocator`, with `inst: A.Instance`, and writes both
+in the type of its vector, `Ref(Vec(T = T, A = A, inst = inst))`: `size`,
+`get`, `set`, `push`, `clear`, `lend`, `capacity`, `counted`. A function
+that calls through `A` takes it as a key, `A: const Allocator`, and its
+state: `new`, `grow`, `reserve`, `free`. A call through a field of the key, `A.alloc(T = Node)`, takes the
+state and gives it back with a new cell: it is no term, by the type of the
+field (rule 6 of 1.3). `Allocator` is `*`, so `A: Allocator` alone would be
+a record of code addresses passed at every call, and every call through it
+indirect.
 
 ```
 pub new = function (
     T: 1 Type,
-    id: Region,
-    A: const Allocator(id) = memory.malloc,
-    state: A.State,
+    A: const Allocator = memory.malloc,
+    inst: A.Instance = A.home(.Unit),
+    state: A.State(inst),
     cap: usize,
-) -> (state, made: Option(Vec(.Nil, T = T, A = A))) { ... };
+    fits: A.Fits(T),
+) -> (state, made: Option(Vec(.Nil, T = T, A = A, inst = inst))) { ... };
 
 .Some(value = numbers) = vec.new(cap = 16, T = u64).made else {
     .None { ... }
-};                                 // `A` is `malloc`, `id` is `heap`, and the `Heap` in scope is found
+};                                 // `A` is `malloc`, `inst` is `heap_instance`, and the `Heap` in scope is found
 ```
 
-`A.State` does not determine `A`, so `A` is the default or is given by name.
+`A.State(inst)` does not determine `A`, so `A` is the default or is given by
+name. On an arena the state is a value and is written: `vec.new(state =
+mine, cap = 16, T = u64, A = arena, inst = place)`. A generic function
+that calls through `A` writes its state and binds the one that comes back.
 
 **A trait with a token for each value.** Where each value of the type has
 a right of its own, a field gives the type of that right, and each
@@ -8606,17 +9824,26 @@ of instructions, and an `.Atomic` invariant of a lower level is opened and
 closed while it is open. Another thread may hold the fact, and has no `Mask`
 that opens it.
 
-**Masks.** `Mask` and `Opened` are never stored. No
+**Masks.** `Mask`, `Opened` and `Blocking` are of the thread that holds them,
+and are never stored. No
 field of a `type`, no state given to `spawn`, no content of an invariant and
-no kept part of a `Trade` has a type that mentions one (LUS4025). They are
+no kept part of a `Trade` has a type that mentions one (LUS4025), and
+`NoMask(S)` says that `S` mentions none. They are
 binders and results of functions, and nothing else: a result gives one back.
 A type mentions one when the walk of section 3.6 meets one in it, but for
-two things it does not read: a function type, whose binders and result are
-where the two stand, and the `Give` and the `Get` of a `Trade`, which are
-the binder and the result of its step. A field whose type is a family that calls
-itself on other terms for ever, a definition by cases on a variable as
-`Filled` is, mentions none the walk meets: the walk stops at the limit of
-3.6, and what is stored is asked again at each instance where it is given.
+three things it does not read: a function type, whose binders and result are
+where the two stand; the `Give` and the `Get` of a `Trade`, which are
+the binder and the result of its step; and a type of class `0`, which has no
+value in the program and so stores nothing, as `Filled(state)` and
+`Valid(T, bytes)`. A field held at `0` whose type is a `Mask` still mentions
+one: the type is `tracked`. A family that calls itself on other
+terms for ever, a definition by cases on a variable whose type is of
+another class, mentions
+none the walk meets: the walk stops at the limit of 3.6 inside the first
+`match` of it that does not reduce, and goes on with the rest of the type,
+so a field after it is read. What is stored there is asked again at each
+instance where it is given. A `match` that does not reduce is read branch by
+branch whatever the type of what it takes apart, `Rep(layout(T))` as well.
 
 What is stored may be of a type variable, which the walk does not read. So
 the rule is a judgment too: `NoMask(S)` of the prelude says that `S`
@@ -8628,7 +9855,8 @@ pub extern NoMask: function (S: Type) -> 0 Type;
 
 It is a goal form, decided by looking at the type with the walk of
 "mentions", as `Splits` and `Objective` are (sections 3.7 and 3.8): every
-field counts, the erased ones too. `spawn` owes it of its state,
+field counts, the erased ones too, and a type of class `0` mentions none.
+`spawn` owes it of its state,
 `invariant.create` of its content, and `trade.make` of its kept part. On a
 type variable, an application of a variable and a call of a definition that
 does not reduce it is not decided by looking: a hole reads the facts
@@ -9058,10 +10286,10 @@ takes it back for the access to the vector:
 ```
 pub lend = function (
     T: 1 Type,
-    id: Region,
-    A: 0 Allocator(id),
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    A: 0 Allocator,
+    inst: A.Instance,
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
@@ -9091,11 +10319,14 @@ lent, and the `Trade` shows that depth in its type.
 part too (section 4.8). A call writes nothing for it, and it is decided at
 the `T` of the call. `objective` says that `T` holds no fact of a thread:
 the `step` of the trade names `held`, and a lambda captures only what is
-objective (section 2.5). It is decided at the `T` of the call too.
+objective (section 2.5). It is decided at the `T` of the call too. `lend`
+binds the laws `plain`, `objective` and `shallow` of `A` in its body: they
+say of the token of the block what `make` owes of what it keeps (section
+4.7).
 
 What `back` keeps is the access to the `Vec`, cut: the cells of its three
 fields and its shell, the block before the element and the block after it,
-and the `Alloc` of the block. Its `step` mends the block from the two ranges
+and the token of the block, `A.Owned(inst, buf, 1)`. Its `step` mends the block from the two ranges
 and the cell that comes back, and the `Vec` from its fields and its shell,
 which gives `Access(vector, held)` (section 2.10).
 
@@ -9183,6 +10414,7 @@ pub extern In: function (v: View) -> 0 Type;
 pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern At: function (P: tracked Type, v: View) -> tracked Type;
+pub extern Sees: function (v: View) -> tracked Type;
 pub Pending = function (P: tracked Type, thread: ThreadId) -> tracked Type {
     (v: View, will: Acquires(v, thread), kept: At(P, v))
 };
@@ -9196,6 +10428,7 @@ pub Released = function (P: tracked Type, thread: ThreadId) -> tracked Type {
 | `In(v)` | a fact of the thread that holds it: it has seen `v` |
 | `ViewLe(a, b)` | a fact: every write of `a` is in `b` |
 | `At(P, v)` | a token: `P`, as a thread that has seen `v` holds it. It is objective, whatever `P` is |
+| `Sees(v)` | a token: its thread has seen `v`. It is not objective |
 | `Pending(P, thread)` | a tuple: `P` under the stamp of a view that the thread will have seen once it acquires |
 | `Released(P, thread)` | a tuple: `P` under the stamp of a view that the thread has released |
 | `Acquires(v, thread)` | a fact: the thread will have seen `v` once it acquires |
@@ -9216,6 +10449,9 @@ pub le_join_right = tracked function (a: View, b: View) -> (le: ViewLe(b, join(a
 pub extern in_none: tracked function () -> (saw: In(none));
 pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b)) -> (saw: In(a));
 pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
+pub extern sees_intro: tracked function (v: View, saw: In(v)) -> (sees: Sees(v));
+pub extern sees_elim: tracked function (v: View, sees: Sees(v)) -> (sees, saw: In(v));
+pub extern sees_forget: tracked function (v: View, sees: Sees(v));
 
 pub extern at_intro: tracked function (P: tracked Type, held: P) -> (v: View, saw: In(v), kept: At(P, v));
 pub extern at_elim: tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v)) -> (held: P);
@@ -9253,6 +10489,7 @@ pub pending_unpair = tracked function (P: tracked Type, Q: tracked Type, thread:
                                        pending: Pending((left: P, right: Q), thread))
     -> (left: Pending(P, thread), right: Pending(Q, thread)) { .. };
 
+pub extern acquires_none: tracked function (thread: ThreadId) -> (will: Acquires(none, thread));
 pub extern released_none: tracked function (thread: ThreadId) -> (did: Releases(none, thread));
 pub extern releases_in: tracked function (v: View, thread: ThreadId, bound: Bound,
                                           did: Releases(v, thread), mask: Mask(thread, bound))
@@ -9314,8 +10551,18 @@ pub released_unpair = tracked function (P: tracked Type, Q: tracked Type, thread
 - `released_objective` is proved from the others: what is objective goes
   under the stamp of `none` by `at_plain`, and `released_none` says that
   every thread has released `none`.
+- `acquires_none` says that every thread will have seen `none` once it
+  acquires. With `pending_at` and `at_plain` it makes a `Pending` of `Unit`,
+  which a `fence(.Sequential)` that acquires nothing takes.
 - `In`, `ViewLe`, `Acquires` and `Releases` are facts that no search reads
   (section 4.6): a call gives one by name, `saw = seen`.
+- `Sees(v)` is `In(v)` held as a token, for a value that crosses to
+  another task. `sees_intro` makes it of an `In`, `sees_elim` gives the `In`
+  and keeps it, and `sees_forget` lets it go. A token of the library of
+  class `tracked` is `Capturable` (section 3.8) and an `In` is not, so a
+  record that holds a `Sees` may be the argument of a task, and one that
+  holds an `In` may not. It is not objective: it crosses to another thread
+  only under a stamp, as an `Access` does.
 
 **The thread that runs.** Every instruction, and `releases_in`, takes the
 `Mask` of its thread at any bound, `mask: Mask(thread, bound)`, and gives it
@@ -9565,12 +10812,17 @@ pub extern compare_exchange: function (
                                  thread, released, now, ok),
       mask);
 
-pub Rmw = 0 type { pub Add, pub Sub };
+pub Rmw = 0 type { pub Add, pub Sub, pub Or, pub And };
 pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
-    match op { .Add { add(value, by) } .Sub { sub(value, by) } }
+    match op {
+        .Add { add(value, by) }
+        .Sub { sub(value, by) }
+        .Or { bitwise(.Or, 64, value, by) }
+        .And { bitwise(.And, 64, value, by) }
+    }
 };
 pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> 0 Type {
-    match op { .Add { Lt(add(value, by), pow2(64)) } .Sub { Le(by, value) } }
+    match op { .Add { Lt(add(value, by), pow2(64)) } .Sub { Le(by, value) } .Or { Unit } .And { Unit } }
 };
 pub extern rmw: function (
     at: Ref(u64), by: u64, op: const Rmw, order: const Order,
@@ -9611,15 +10863,15 @@ pub extern rmw: function (
   `Exchanged` in its signature. `found` and `expected` are implicit in
   `Exchanged`: the type of `ok` fixes them (section 2.3).
 - `rmw` is an update in place: an add at `op = .Add`, a subtract at
-  `op = .Sub`. `op` is a key, as the order is (section 2.15): it is closed
+  `op = .Sub`, a bitwise or at `.Or` and a bitwise and at `.And`. `op` is a key, as the order is (section 2.15): it is closed
   at every call, and it chooses the instruction. `rmw` is on a cell whose
   state is `.Open`, `open`, and whose rule has no `.Held` value,
   `never_held`. It gives the value that was there, which is the state, and
   what a compare and exchange that succeeds gives. The cell then holds
-  `rmw_value(op, nat(value), nat(by))`, the sum or the difference:
+  `rmw_value(op, nat(value), nat(by))`, the sum, the difference, the or or the and:
   `updated`. It owes `fits`, a `RmwFits(op, nat(value), nat(by))`: at
   `.Add` that the sum fits, as `+` does (section 2.12), and at `.Sub` that
-  the state is at least `by`, as `-` does. `rmw_value` and `RmwFits` are
+  the state is at least `by`, as `-` does; an or and an and always fit. `rmw_value` and `RmwFits` are
   each a `match` on `op`, so at a call each is its branch.
 - `never_held` is a fact of the rule, and it is erased. The checker does not
   refute an equation between phases (section 3.2), so a call gives it by
@@ -9715,7 +10967,8 @@ whose invariant keeps a state at or below `tickets` and which has no step.
   with all the tickets.
 - `lock` takes one ticket, found as a token is, and puts it in `.Taken`
   where it takes the mutex. `unlock` takes it out and gives it back. So a
-  thread that locks holds a ticket.
+  thread that locks holds a ticket. `lock` waits on the thread that holds
+  the mutex, so it asks the `Blocking` of its own (section 4.2).
 - `cancel` takes all the tickets. Where the state is `.Taken`, the ticket of
   the content joins them to `tickets + 1`, which `valid` shows admits no
   state: that case is empty. So the holder of every ticket knows that no
@@ -9743,9 +10996,12 @@ The count of `arc.lus` is `.Final` at 0 and `.Open` elsewhere. The subtract
 of `drop` gives `Wrote(id, next, new)`, and where `new` is 0 `wrote_last`
 says that this write is the last and that the state is 0: the handle that
 left the count at 0 knows that no other is left. `clone` adds one by a
-compare and exchange at `.Relaxed` in a loop, with a checked add, and gives
-`.None` where the count is full: nothing bounds the number of handles, so
-nothing proves `fits` of an `rmw` at `.Add`.
+compare and exchange at `.Relaxed` in a loop, with a checked add, from the
+value a load at `.Relaxed` read, and gives `.None` where the count is full.
+A value that a thread holding a handle reads is above zero: where it is 0,
+`wrote_last` makes its write the last and its value the state, which the
+handle keeps above zero. Nothing bounds the number of handles, so nothing
+proves `fits` of an `rmw` at `.Add`.
 
 ```lus
 atomic = std.atomic;
@@ -9936,8 +11192,1163 @@ and the whole `Seen` a thread cancels the invariant and holds the `SeqCell`:
 no other thread writes, and what it loads then is what the cell holds until
 it writes.
 
+**A rising cell.** A rising cell is an atomic cell with one writer, whose
+every write is a store at `.Release` of a value above the last. A load of
+it may read a write that is not the last, as a load of a `Cell` does; what
+a rising cell adds is that its writes are in the order of their values, and
+their views too. So a reader that read the value `got` has seen the view of
+every write of a value up to `got`, and takes out what each of them
+published.
+
+```
+pub extern RiseCell: function (at: Ref(u64), id: Name, value: u64, w: Write) -> tracked Type;
+
+pub extern rise_share: tracked function (
+    at: Ref(u64), value: 0 u64, P: tracked Type, access: Access(at, value), publish: P,
+) -> (id: Name, w: Write, cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1),
+      saw: In(view(w)), published: At(P, view(w)), wrote: Wrote(id, w, value), turn: Turn(at, id, w));
+
+pub extern rise_unshare: tracked function (at: Ref(u64), id: Name, value: 0 u64, w: Write,
+                                           cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1),
+                                           turn: Turn(at, id, w))
+    -> (access: Access(at, value));
+
+pub extern rise_whole_seen: tracked function (at: Ref(u64), id: Name, value: 0 u64, w: Write,
+                                              cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1))
+    -> (cell, seen, saw: In(view(w)));
+
+pub extern rise_turn_last: tracked function (
+    at: Ref(u64), id: Name, value: 0 u64, w: Write, r: Write, mine: 0 u64,
+    cell: RiseCell(at, id, value, w), turn: Turn(at, id, r), wrote: Wrote(id, r, mine),
+) -> (cell, turn, same: Eq(r, w), value: Eq(mine, value));
+
+pub extern rise_below: tracked function (
+    at: Ref(u64), id: Name, value: 0 u64, w: Write, r: Write, got: 0 u64,
+    cell: RiseCell(at, id, value, w), wrote: Wrote(id, r, got),
+) -> (cell, below: Le(nat(got), nat(value)));
+
+pub extern risen: tracked function (
+    at: Ref(u64), id: Name, value: 0 u64, w: Write, r1: Write, v1: 0 u64, r2: Write, v2: 0 u64,
+    cell: RiseCell(at, id, value, w), first: Wrote(id, r1, v1), second: Wrote(id, r2, v2),
+    le: Le(nat(v1), nat(v2)),
+) -> (cell, le: ViewLe(view(r1), view(r2)));
+
+pub extern rise_load: function (
+    at: Ref(u64), order: const Order,
+    id: Name, value: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View,
+    cell: RiseCell(at, id, value, w), seen: Seen(at, id, part), saw: In(before),
+    mask: Mask(thread, bound),
+) -> (got: u64, r: Write, now: View,
+      cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
+      wrote: Wrote(id, r, got), below: Le(nat(got), nat(value)),
+      read: Acquired(order, view(r), now, thread),
+      mask);
+
+pub extern rise_store: function (
+    at: Ref(u64), value: u64, order: const Order,
+    id: Name, old: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View,
+    cell: RiseCell(at, id, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
+    grows: Lt(nat(old), nat(value)), knows: ViewLe(view(w), before),
+    mask: Mask(thread, bound),
+) -> (next: Write, now: View,
+      cell: RiseCell(at, id, value, next), seen: At(Seen(at, id, part), now), saw: In(now),
+      turn: At(Turn(at, id, next), now),
+      wrote: Wrote(id, next, value), after: ViewLe(before, now),
+      carries: ViewLe(now, view(next)), behind: ViewLe(view(next), now),
+      mask);
+```
+
+- `RiseCell(at, id, value, w)` is a token: the cell at `at` is a rising
+  cell, and its last write, `w`, wrote `value`, the state. It is objective,
+  as a `Cell` is, and it is what the content of an invariant holds of a
+  rising cell that threads share. `Seen`, `Turn` and `Wrote` are those of an
+  atomic cell, over the name of the rising cell.
+- `rise_share` takes the whole access to a cell of a `u64` and makes it a
+  rising cell, as `share` does a `Cell`. It gives the `Turn` of the first
+  write: its holder is the one writer. `rise_unshare` takes the cell, the
+  whole `Seen` and the `Turn`, and gives the access back, with the state in
+  it, and `rise_whole_seen` gives the holder of the whole
+  `Seen` the `In` of the last write, as `whole_seen` does.
+- `rise_load` is a load at an order that reads, as `load` is: it gives the
+  value of some write `r`, `Wrote(id, r, got)`, and with `.Acquire` the
+  thread has seen `view(r)`. It gives `below` too: the value is at most the
+  state.
+- `rise_store` is the one write. It asks the `Turn` of the last write, a
+  value above the state, `grows`, and that the thread has seen the view of
+  the last write, `knows`. Its order releases: `.Release` or `.Sequential`
+  (LUS4026 for another), and its view is `now`, the view of the thread after
+  it. `.Sequential` gives what `.Release` gives, as for a `Cell`; it is the
+  store of the machine at that order, which a load at `.Sequential` after it
+  in the thread does not pass (section 5). It gives the `Turn` of the new
+  write, which is the last.
+- `rise_turn_last` says that a `Turn` is of the last write, and that the
+  value its holder wrote there is the state.
+- `risen` is the law of a rising cell: of two writes, the one of the lower
+  or equal value has the lower or equal view. Values never repeat, so two
+  writes of one value are one write.
+- `rise_below` says that a write of the cell wrote at most the state: the
+  state only rises, so a value read before is still at most it when the
+  invariant is opened again.
+
+No `compare_exchange`, `rmw` or `store` takes a `RiseCell`, so no other
+write is ever made, and the law holds of every write the cell has. A
+`RiseCell` is not made from a `Cell`, nor a `Cell` from a `RiseCell`.
+
+What a rising cell publishes goes into the content of its invariant under
+the stamp of the write that publishes it, with the `Wrote` of that write, and
+not under the stamp of the last write: a reader has seen the write it read,
+and maybe none after it. With `risen`, the `In` of the write it read
+reaches the stamp of every write of a value up to it. A ring of one sender
+and one receiver is two rising cells, the count of what was sent and the
+count of what was received, each written by its own side (`channel.lus`,
+section 4.11).
+
 A read whose order does not acquire never passes a later store: section 5
 says what the compiler puts after it.
+
+### 4.11 Async functions and drivers
+
+`driver.lus` declares what the checker makes of an async function (section
+2.5) and what a driver runs.
+
+**`Machine`.** The value of an async function is a record of `Machine`, of
+eight fields:
+
+- `Args`, its parameters as one type, what a future holds;
+- `Output(args)`, the type of its result, fixed by the arguments;
+- `State(args)`, its states, over the arguments it started with;
+- `Slots(args)`, the slots of the machines it awaits, and the mails that
+  do not lie in its state (below);
+- `Awaiting(args, at, state)`, an erased family, what it waits on in each
+  state and in which mail, `at` the address of the frame, `.None` before
+  its first step;
+- `SlotAccess(args, at, state)`, the tokens it holds of its frame in each
+  state: the cell of its state, whole or cut but for the mail of the stop
+  (below), and its slots;
+- `start(args, at, cell, empty)`, which writes the first state, built from
+  the arguments, into the empty cell of the state and takes the empty cell
+  of the slots, and gives `Filled` of the state, the fact that it awaits
+  nothing, `Eq(Awaiting(args, at, state), .None)`, and what it holds of the
+  frame at that state;
+- `step`, a function over the families above and the arguments (below).
+
+Every family over the state or the arguments takes them erased: it reads
+them only in types. A field of a record cannot name the record, so `step`'s
+type spells the families by name, and a driver, which can, names a task by
+`F: const Machine` and `args: 0 F.Args`. A `Machine` holds types, so it is
+a key or nothing (section 2.15): a program generic in the machine takes `F:
+const Machine`, every call through it is direct, and a function that takes
+it is compiled once for each machine. A machine written by hand fills the
+same eight fields.
+
+**The frame and the cell of a task.** A task runs in a frame, its state and
+its slots. The state holds what the stop keeps and the mail where the
+stop's request and the reply to it lie; the slots hold what the task
+awaits (below). A task that is spawned runs in a
+`TaskCell`, the frame with the task's result and a header that the driver
+owns:
+
+```
+pub Frame = type (S: Type, C: Type) { pub Frame(state: S, slots: C) };
+pub NoSlots = * type { pub NoSlots };
+pub Header = type { pub Header(link: u64, run: u64, waiter: u64) };
+pub TaskCell = type (F: Machine, args: 0 F.Args) {
+    pub TaskCell(header: Header, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
+};
+```
+
+`NoSlots` is the slots of a task that awaits no child and no request.
+
+The program allocates a `TaskCell` empty, as `memory.alloc` gives it, and
+never reads its header. The header is the same 24 bytes on every driver, so
+a body that spawns lays out the cell of its child without naming a driver.
+A driver lays a type of its own over a word, as a union of section 2.10:
+`link`, the next cell in a list the driver keeps, or the handle of the
+task's thread; `run`, the code address that resumes the task, or what the
+spawner leaves there for the task's end, as a group leaves its head;
+`waiter`, the end word: whether the task ended, whether it is stopped, and
+who waits for its end, a task that joins it or a group (below). A driver
+that has no use for a word leaves it. Before the driver has it, `link` is
+the spawn's: `prepare` makes it atomic and writes it once, and the task's
+tokens wait under the view of that write (below).
+
+The cell is indexed by the arguments, not by a state: the result's type is
+`Output(args)` at every state, and a join reads the result at the
+arguments it was spawned with. The cell does not move from the spawn to
+the join: the driver and the system hold its address.
+
+**The type of a step.** `step` is a function of the address of the frame,
+`at: Ref(Frame(F.State(args), F.Slots(args)))`, the address of the empty
+result, `out: Ref(F.Output(args))`, the state erased, `state: 0
+F.State(args)`, what the task owns between two steps, `own: Own(F, args, at,
+out, state)`, what woke it, `got: Wake(F.Awaiting(args, at, state))`, the
+thread, `done`, `host: Host(done)` and `root`. `Own` is one tracked record
+of three tokens: `Filled(state)`, the access to the empty result, and
+`F.SlotAccess(args, at, state)`, which holds the cell of the state at
+`.Init(state)`. A machine whose stop holds its mail holds that cell cut
+(section 2.10): the shell and the tokens of the fields, but the mail, which
+the driver holds. The step gives a `Result` of `host: Host(append(_,
+done))`, `next: Step`, the state after, `after: 0 F.State(args)`, what the
+task owns then, `own: After(F, args, at, out, next, after)`, and `root`, or
+`Exited`. At `.Wait(kind, box)` that is `Own` at `after` with
+`Eq(F.Awaiting(args, at, after), .Some(value = .Asking(kind, op, bound,
+box)))`; at `.Done`, the empty state, the result at `.Init(value)`
+and the empty slots. The field of the record cannot name the record, so its
+type spells the two as `OwnOf` and `AfterOf` over the families, and `Own`
+and `After` are the same at a machine. A parent passes the frame and the
+result of the child's slot, and a driver those of the `TaskCell`.
+
+**The mail.** Each operation has a kind, `OpKind`, the constructor of `Op`
+it is, and each kind its own types: the operation, `ReadOp` and the rest,
+the fields of its constructor of `Op`; its reply, `ReadReply(op, bound)` and
+the rest, the constructors of the reply of that operation; and its mail, the
+request asked or the reply to it, with the request erased:
+
+```
+pub YieldMail = type {
+    pub Asked(op: YieldOp, bound: Bound),
+    pub Replied(op: 0 YieldOp, bound: 0 Bound, reply: YieldReply(op, bound)),
+};
+```
+
+`OpOf(kind)`, `ReplyOf(kind, op, bound)` and `MailOf(kind)` reach them by
+the kind, and `AskedOf` and `RepliedOf` are the content of a mail at the
+request and at the reply. A stop holds the mail of its kind in its own
+constructor of the state, `MailOf(.K)` (section 2.5), so a mail is as large
+as the larger of its own request and its reply, the mails of two stops
+overlap, and a task that only yields holds a yield's. `Asking(kind, op, bound, box)` is what a task waits on, erased,
+with `box` the address of the mail it lies in.
+
+A step that waits writes its request into the mail of its stop and hands up
+no request by value. The driver reads the request where it lies, takes out
+what the operation needs, and writes its reply over it. The step reads the
+reply where it lies. A child awaited in place writes its requests into its
+own state, in its slot of the parent's frame, so a parent hands up its
+child's request as it lies, and nothing is copied. The root of `block_on`
+has its mail in its frame, as a spawned task does.
+
+The access to the mail comes in through what woke the step and goes out
+through what it hands up:
+
+```
+pub Wake = type (asked: Option(Asking)) {
+    pub Start(none: Eq(asked, .None)),
+    pub Replied(
+        want: Asking,
+        reply: 0 ReplyOf(want.kind, want.op, want.bound),
+        same: Eq(asked, .Some(value = want)),
+        access: Access(want.box, RepliedOf(want.kind, want.op, want.bound, reply)),
+    ),
+};
+pub Step = type {
+    pub Done,
+    pub Wait(kind: OpKind, op: 0 OpOf(kind), bound: 0 Bound, box: Ref(MailOf(kind)), access: Access(box, AskedOf(kind, op, bound))),
+};
+```
+
+A step is woken with `.Start` before its first run, and with `.Replied` and
+the mail at the reply to what it asked last, with the equation to it, which
+refutes every other reply and names the mail. It hands up `.Done`, or
+`.Wait`, the kind of the request, the mail, and the access to it at the
+request. At run time a step is a function of two addresses and a `Wake`,
+and gives a `Step`, at every machine: `Wake` is a tag, and `Step` a tag, a
+kind and an address.
+
+**The state of a task.** A task's state is a value its frame owns, and may
+hold what is used once: a token among the arguments, or a value of class
+`1` kept across an `await`. Between two steps an async function holds the
+cell of the state cut: its shell, which keeps the tag, and the tokens of
+its fields, but the mail's, which goes out with the wait. The step reads the
+tag through the shell where it starts (section 2.10). At a stop that holds
+its mail, it takes the mail back from what woke it and moves each field
+out where it lies; at any other, it moves the state out whole, `move_out`,
+which mends the cell first. The step writes the next state back whole at
+each stop, and cuts it there, `stated`, to hand out the mail. So the cell
+is `.Uninit` while the step runs and at the end. A stop that keeps a
+token or a value used once binds the state once: the write takes what it
+holds, and the state after names the same value.
+
+The state's access comes with the fact that the state is full,
+`Filled(state)`: `start` gives it with the first state, the step gives it
+with the next at each `.Wait`, and the driver keeps it with the task in
+`Own`. The step writes the state whole, a value in hand, so the checker
+decides it there (section 3.1).
+
+**A cell in the frame.** A local with an address whose scope holds an
+`await`, bound by `x = e;`, and the cell of an `alloca` whose scope holds
+one, live in the frame, not in the state (section 2.10). `Slots` holds one
+cell for each, beside the slots of the children, at one offset in every
+state, and the step reads and writes the local there, as the body does. A
+stop writes no byte of it. The state keeps what the cell holds erased,
+with `Filled` of it, and `SlotAccess` at that state holds the access to
+the cell at that content, and the facts the stop keeps that name the
+address of a cell: a state is over the arguments and names no frame. A
+cell whose access the stop does not hold, as one given to a task it
+spawned, is not among the tokens of `SlotAccess`, and a cell that holds
+nothing is there empty. So a read of an array in a state after an `await`
+reads cells known full, and touches only what it reads. The type of a
+cell in the frame names the arguments and the keys only; a parameter the
+state keeps is read there as the argument it is equal to. Any other local
+with an address, one whose type names another value of the body or one a
+pattern or a loop binds, lives across an `await` by value: the state keeps
+what its cell holds, and the step gives it a cell again where it binds
+it.
+
+A frame does not move: the cell of a task, a `TaskCell`, does not move from
+the spawn to the join, and a child's slot does not move while the child
+runs. So the address of a cell in the frame is the same at every step, and
+a cell that must not move while a task runs, the `TaskCell` of a task it
+spawns or a `GroupCell`, may be a cell of the frame: an `alloca` of one
+cell whose scope holds the join (section 4.2). Its `Child` is used once and
+joined before the scope ends, so the cell outlives the task.
+
+**Slots.** A frame holds one slot for each machine its body awaits, not one
+for each `.await`: awaits run one after another, and a child ends and
+empties its slot before the next `.await` starts. A `Slot(F, args)` holds
+a child's result and its frame at the arguments it started with, and a cell
+of `Slot(F = F)` holds a child at any arguments, erased (section 2.10), so
+one slot serves every `.await` of `F`. Where the parent reaches an
+`.await` on a future of `F`, it takes the empty slot at the future's
+arguments, writes the child's first state by `F.start`, and steps the child
+at once. On `.Wait` it waits on the child's request; on `.Done` it moves the
+result out of the slot and asks the whole record of slots empty,
+`emptied`, which mends the child's slot and takes it back at any
+arguments, so the next `.await` of `F` starts the next child at its own.
+A value that only the request names is kept as an erased field of the
+frame. So is each value the child's arguments name, with the equation of
+the arguments the state keeps to them: where the parent resumes after a
+stop of the child, the child's result is at the values the parent passed,
+and a token it gives back is at the parent's own. A binding with no name
+is read through its value, and a name a pattern binds in the body of a
+loop around the `.await` as any other. So is a state of such a loop: the
+state keeps it as any local, at the value the turn passed, and the part
+after the `await` gives it to the loop's part where the turn goes on
+(section 2.5). Arguments that name a cell of the frame, or a value
+that no name and no binding reaches, have no such equation: the result is
+at the slot's arguments. A frame is laid out by
+`Slots`, which no driver reads and no program names, so the slots of
+different machines may share one area, whose size is that of the deepest
+path, with no change to any driver.
+
+**Requests and replies.** A request is what a task waits on: one
+operation, and a bound on how long, `Request(op, bound)`. The bound is the
+deadline alone, `until`, an absolute count of nanoseconds of the monotonic
+clock (section 6), and `never` waits with no deadline. A request that
+reaches `until` ends `.TimedOut`. A bound is written at every request,
+since a binder of run-time type has no default (LUS2022). Whether a stop
+reaches the request is not in the request: the step says it by the tag it
+hands the request up with, `.Wait` or `.WaitShielded`. A `.Join` and a
+`.JoinNext` are the exception: each carries a `shielded` field of its own,
+which its reply's type reads (below).
+
+An `Op` is one of these, each with the tokens it needs:
+
+- `.Read`, `.Write`: a read into a buffer, a write from one, on a
+  descriptor whose mode is not `.Blocking`;
+- `.Accept`: a connection on a listening socket of mode `.NonBlocking`,
+  which gives an `Accepted(.NonBlocking)`; `.Connect`: a socket of mode
+  `.NonBlocking` to an `Endpoint`;
+- `.Ready`: the wait until a descriptor is readable or writable, as
+  `Interest` says, with no call made;
+- `.Notify`: the wait on a bell (below);
+- `.Sleep`: the wait until `until`, which ends `.Ok` there, not
+  `.TimedOut`;
+- `.Yield`: the task gives the thread to others and goes on;
+- `.Spawn`, `.Join`, `.JoinNext`, `.Cancel`, `.CancelAll`: the start, the
+  join and the stop of a task or of a group (below). A `.Spawn` is never
+  stopped: the child exists once the driver has it, and a stopped spawner
+  stops and joins it as any other;
+- `.Room`: whether a `.Spawn` asked next would wait for a seat (below).
+
+The reply to a request is `Reply(want)`, the reply of the request's kind,
+`ReplyOf(kind_of(want), op_of(want), want.bound)`: one family for each
+kind, indexed by the operation and its bound, so it has one layout at every
+index of its kind (section 5): the tokens the operation took, given back,
+and a `Result` of its value or a `Stopped`. A read has
+two constructors: `.Read`, which ran, with the bytes that came or the
+error of the system, and `.ReadStopped`, which took nothing from the
+stream, with the buffer full at a content it does not name.
+
+```
+pub Stopped = type { pub Failed(error: Error), pub Cancelled, pub TimedOut };
+```
+
+A request is never on a descriptor of mode `.Blocking`: its operation holds
+`free: Free(waits)`, which is `Empty` at `.Blocking`, and the driver
+performs it with `unblocked`, which gives `May(waits)` as `Unit`. A
+function of `driver.lus` builds a request with the equation to it,
+`sleep_until`, `yield_now`, `notify`, `accept`, `connect` and `ready`, and
+the reply names what was asked (section 2.6). A read and a write are
+written in place, `.Request(op = .Read(...), bound)`.
+
+**Cancel safety.** One rule holds on every driver: every request gets
+exactly one reply, the reply is built only once the system no longer
+touches the buffer, and every reply gives the tokens back. A reply that is
+`.Cancelled` or `.TimedOut` consumed nothing from the stream: the reply of
+a read that was stopped is its own constructor, which gives the buffer back
+full, at a content the reply does not name, and counts no bytes. What a
+failed or cancelled call wrote into the buffer is no data of the stream,
+so a driver may try the read first and stop it after. A write that went in part ends `.Ok` with the count it
+wrote, never `.Cancelled`, and an accept that the system finished before the
+stop ends `.Ok` with the connection, whose `Open` is a token. While a
+request is out no one holds its tokens but the request, which is in a mail
+of the task's frame, which is in a cell that only a join gives back: no read, write
+or free of the buffer checks, and no task is dropped with a request out.
+
+**The stop.** A task is stopped by `.Cancel`, a request of the task that
+holds its promise: the driver sets bit 63 of the stopped task's end word
+with `halt`, a compare and exchange through the parent's side of the word
+from the value it finds to that value with the bit, which ends at `1` or
+where the bit is set; and it cancels what that task has in flight at once,
+where it can. The stop is a level: before each request of the task, the
+driver loads the end word once, at `.Relaxed`, through the child's side of
+it, and a stop the load misses is read at the next request. Where the bit
+is set, a request handed up with `.Wait` ends `.Cancelled` at once, with
+nothing done, now and at every request after, and a read ends
+`.ReadStopped`; a `.Join` or `.JoinNext` reads its own `shielded` field
+instead of the tag. `.Spawn` and `.Cancel` are never stopped, and the root
+of `block_on` is never stopped, since no one holds its promise. A request
+handed up with `.WaitShielded` is performed as if the task were not
+stopped, so a stopped task unwinds by its own code: it gives back its
+buffers, and closes its descriptors with shielded requests. Then it ends,
+and the one that holds its promise joins it. `.Cancel` gives the promise
+back and writes no event. `.Yield` of a stopped task handed up with
+`.Wait` ends `.Cancelled`, so a loop that only computes is stopped where it
+yields.
+
+**No waker.** A request is the registration: the step hands it up, and the
+driver keeps the task by a key it gives the system, `data` of an epoll
+event, `udata` of a kqueue event, `user_data` of an io_uring entry: the
+address of the task's cell, or on `evented` and on `ring` the task's
+seat. When the answer comes, the driver loads the code address
+from the header and calls it with the reply. Only the driver wakes its
+tasks. The one wake whose sender does not know the waiter's driver is the
+ring of a bell, a C protocol of a fixed layout (below).
+
+**A step never blocks the thread it runs on.** The thread's `Blocking` is
+the driver's (section 4.2): `block_on` takes it, and the driver waits with
+it on what its tasks asked. A step takes no `Blocking`: its type has no
+binder for one. What waits goes through a request the driver performs:
+`.Sleep`, the wait on a bell, the read of a descriptor, the join of a task.
+
+**The record of a driver.** A `Driver` is a record of five fields, over
+formers it chooses (section 4.7):
+
+- `Loop(inst, home)`, the state of the driver on its home thread, of class
+  `1`, which never leaves that thread;
+- `Send`, the fact it asks of the state of each task it runs (below);
+- `open`, which takes the thread's `Mask` at `.Top`, its `Blocking`, the
+  `Heap`, the `Host` and `tasks`, the most tasks the loop runs at once
+  (below), gives them back and gives a `Loop`, or `.None` where it cannot
+  make one;
+- `close`, which takes the `Loop` back, with the `Host`: a loop may hold a
+  descriptor of the system, the poller of `evented`, and closing it is a
+  call;
+- `block_on`, which runs a future to its end on the `Loop` (below).
+
+A `Driver` holds types, so it is a key or nothing (section 2.15), as a
+`Machine` is: a program generic in the driver takes `D: const Driver`, and
+every call through it is direct. A program that chooses its driver at run
+time writes a `match` over const instances, and the code under each branch
+is compiled for that instance. `driver.Loop(D, inst, home)` is the `Loop`
+in a record of one field, which gives inference its `D`.
+
+**What a driver asks of a state.** `Send(S)` is what the driver asks of the
+state of each task it runs: what the way it moves a task between threads
+needs. A driver that keeps each task on one thread, or moves it only where
+the move synchronizes, as a thread's start moves its state (section 4.2),
+asks a fact that holds of every type, `Unit`. A driver whose tasks reach
+another thread through shared memory with no such move asks
+`Objective(S)`. `block_on` asks `D.Send` of the state of its root, where
+`D` and the machine are known. A spawned task asks nothing of the driver:
+its tokens go to the driver in an invariant, under the stamp of the view
+they were put under (below), which is objective (section 3.8), so any
+driver may run it on any thread. The four drivers of the library ask
+`Unit`, so a task on any of them may hold an `Access` among its arguments
+and in its state, a buffer it borrows.
+
+**`block_on`.** `driver.block_on(fut, at, rt)` runs the future as the root
+task in the cell `at`, a `TaskCell` the program gives empty, and runs every
+task it spawns until the root ends. It takes the future apart, writes the
+first state, forks the root's `Host` from the caller's (section 4.2), hands
+the driver's `block_on` what the task holds before its first step,
+`Fresh(at)`, and takes back what it holds at its end, `Ended(at)`. It turns
+the loop with the thread's `Blocking`, and gives back the `Loop`, the
+`Blocking`, the cell with the result at `.Init(value)`, its header, state
+and slots empty, and the `Host` with `.Spawned` and `.Joined(did)` in
+front, `did` the whole trace of the root. It is the one way in from code that is
+not async. It needs no count of the tasks left: each promise is used once, so
+the root cannot end while a task it spawned is not joined.
+
+**Spawning, joining, stopping.** A step spawns, joins and stops through
+requests, so each is performed by the driver, which holds the `Loop` then.
+A request cannot name a machine, since a machine names its requests
+(LUS5004), so a spawned task travels as the address of its cell, seen as
+bytes, and a function that runs it:
+
+- `driver.prepare(fut, at, cell)` starts the task in `at`, a `TaskCell` the
+  program gives empty: it takes the future apart, writes the first state,
+  forks the child's `Host` from the spawner's, which gets `.Spawned`, and
+  puts the cell's tokens, `Started(at)`, in an `.Atomic` invariant at a new name, at the
+  level `level_of(F, args)`. They are under the stamp of the first write of
+  the header's `link` word, which `prepare` makes atomic (section 4.10).
+  The request carries the word's `Cell` and its whole `Seen`, tokens, and no
+  fact of the thread: a request is a value that a lambda may name, and a
+  lambda captures no `In` (section 2.5). The driver that performs it takes
+  the `In` of that write from the whole `Seen` (`whole_seen`), ends the
+  atomic word, and lays its own value over it until the join. It gives the
+  name's `Stake` and `run`, a function of the cell's bytes that takes the
+  tokens out, runs the task to its end with the `Blocking` of the thread
+  that calls it, and puts the ended cell in a new invariant. Its premises, that no `Mask` is in the state, the result
+  or the slots, and the depth of what the invariant holds, are decided
+  where `F` is known.
+- `driver.spawn(at, run, ...).await` hands the prepared task to the driver,
+  which runs it where it runs tasks, never inside the spawner's step. The
+  reply comes while the child may still run, and gives a `Child(Done,
+  head)`, the promise of the task's end: the header's address, a word its
+  driver keeps there, `key`, and `Promised`, the token of the header's
+  `link` word and the waiting side of the end word.
+- `driver.join(task, bound).await` waits for the task to end. It gives
+  `Joined(head, id, lane)`, the fact that the end word was met ended and no
+  thread is left to join, or `GaveUp(bound)`, why it gave up, `.TimedOut`
+  or `.Cancelled`, with the fact that it could, `Stoppable`; either way the
+  promise comes back, and a join that gave up is asked again. `Stoppable`
+  reads the join's deadline and its own `shielded` field: a join at
+  `forever`, `until` at `never` and shielded, cannot give up, and `surely`
+  refutes the error, so the join is total. `driver.ended(at, held, joined)` then
+  takes the cell whole, the header included: the `Host` with `.Joined(did)`
+  in front, the result at `.Init(value)`, the state and the slots empty.
+  The result stays in the cell, where the caller, who knows its type, reads
+  it. A join with `until` at `0` waits for nothing: it is the join of a task
+  that has ended.
+- `driver.cancel(task).await` stops the task (above) and gives the promise
+  back. A timeout of a task is a join with a deadline, then `cancel`, then a
+  join at `forever`, which gives back what the child held.
+
+**Seats.** `driver.open` takes `tasks`, a key, the most spawned tasks the
+loop runs at once; where the program gives none it is `driver.default_tasks`,
+1048576. A driver that keeps a seat for each live task, `evented` and
+`ring`, takes fewer than 2^32 and gives `.None` at more; it makes the tables
+of its seats at `open`, one allocation each for
+`tasks` seats, and writes a seat's cells only once a task first takes it: the
+system maps a page of a table once a task is placed in it, so the memory a
+loop holds follows the most tasks it ran at once, and not `tasks`. A seat
+takes 80 bytes of these tables on `evented` and 88 on `ring`, so the
+default reserves about 84 MB of address space for each loop on `evented`,
+and 92 MB on `ring`. No request
+allocates, and no loop allocates after `open`. Where the system commits
+memory at the allocation, with no overcommit, the whole of `tasks` is
+committed at `open`, and the program gives the count it needs.
+
+A `.Spawn` on a loop whose every seat holds a task waits: the spawner is
+parked until a task of the loop ends, and then takes its seat. The request
+carries a task already prepared, so the driver cannot give the future back
+instead. A loop whose every task waits on the spawner never wakes it, as a
+full channel whose reader waits on the writer never wakes the writer, and
+the program hangs. `driver.room().await` answers `.Free`, a `.Spawn` asked
+next takes a seat at once, or `.Full`, it would wait: a program that must
+not wait asks it before it prepares the task, and keeps its future where the
+loop is full. On `evented` and `ring` the task answered `.Free` runs next,
+so no other task of the loop takes the seat first. `inline` and `workers`
+have no seats, and answer `.Free`.
+
+**Stepping a spawned task.** `prepare` also makes `step`, which `.Spawn`
+carries beside `run`: one step of the task, for a driver that returns to its
+loop between two steps. Its type names no request in a binder, where the
+operation of a spawn would stand to the left of an arrow in itself (section
+2.4), so the access to the mail at the request goes out in its result and
+the access at the reply comes in through an invariant. The spawn's
+operation, its mail, the answer and what a step hands up are one cycle of
+forward declarations, where a field typed by a `match` on a kind not known
+is refused (section 2.4), so each kind has a constructor of its own there:
+`Waiting` is what a task waits on by its kind, `waiting(asked)` the one of
+an `Asking`, and the answer has one answered constructor for each kind:
+
+```
+pub Answer = tracked type (stop: Waiting, w: Name, f: Name) {
+    pub Pending(asked: 0 Waiting, wake: Name, fill: Name, ticket: Tickets(wake, 1, 1)): Self(asked, wake, fill),
+    pub Read(
+        op: 0 ReadOp,
+        bound: 0 Bound,
+        box: Ref(ReadMail),
+        reply: 0 ReadReply(op, bound),
+        access: Access(box, .Init(.Replied(reply, op = op, bound = bound))),
+        wake: Name,
+        fill: Name,
+        ticket: Tickets(fill, 1, 1),
+    ): Self(.Read(op, bound, box), wake, fill),
+    ...    // one for each kind, in the order of `Waiting`
+};
+```
+
+- The driver wakes the step with `Woken`: `.First`, with the `In` that
+  `whole_seen` gave and the `Stake` of the task's tokens, or `.Again`, with
+  what the last step left.
+- The step gives `Stepped`: `.Ended`, with what `finish` takes, or the wait
+  of its kind, `.WaitYield` and the rest, with the address of the mail of
+  that kind, the access to it at the request, and, in a `Parking`, an
+  invariant of the thread at the request, which the step made, so its index
+  is the request the task asked. It holds an `Answer`, `.Pending`; the step
+  keeps the rest of the task in an invariant of the thread, which the family
+  `Parked` names for the driver.
+- The driver takes out of the mail what the operation needs: the bound of
+  a yield, read where it lies, with `asked_yield`, which empties the mail
+  in place; the tokens a call needs, out of a request it leaves in the
+  mail (below); or the whole request, with `take_request`, where it
+  performs it by value with `perform` at its kind. Then
+  `driver.answer` writes the reply over it and fills the answer with the
+  access to the mail; a driver that wrote the reply there itself fills the
+  answer with `answer_written`. The driver wakes the
+  step again with the half of the answer's `Stake` and the ticket of `wake`
+  that `answer` gives. The step takes the access out of the answer and
+  reads the reply in the mail, the reply to what the task asked.
+- A value held `tracked` has no tag, so the two tickets of ghost state say
+  which content the answer has: the driver holds the ticket of `fill` until
+  it fills it, and the step the ticket of `wake` from then on, and each one
+  finds the content that the ticket it holds says.
+
+So a parked request keeps its tokens in the task's own mail, where the reply
+comes back with them, and a driver reads the kind of a request off the
+constructor the step handed up: no byte of a buffer is copied, and nothing of the step
+is typed by a request.
+
+**A request that waits in the mail.** A driver that cannot answer a request
+at once may leave it in the mail and call the system again later through
+the mail's address. A `match` on the address of the request's operation
+reads its tag, the call reads the plain fields in their cells, and it takes
+out only the tokens it needs, which it gives back (sections 2.6, 2.10).
+After a call that would block, the request in the mail is the request
+asked, but a read: the call gives the buffer back at what it left in it, so
+the read is written back over its operation with the buffer's access at
+that content, `before` and `full` with it. `Laid(asked, now)` of
+`driver.lus` says that the read `now` in the mail is the read `asked` so:
+the same, or one with the same descriptor, buffer and size whose buffer is
+at another content. A join and a wait for the next member of a group are
+the request asked but for their token, the `Promised` or the loan that the
+look at the end word or at the group's `waiter` took and gave back: a token
+a call gives back is not the token the request held (2.10), so the request
+in the mail holds the one given back. `JoinLaid(asked, now)` and
+`JoinNextLaid(asked, now)` say so. The reply is to the request asked,
+built from the tokens of the one in the mail, and is written over the mail
+when it comes.
+
+An async body gives its child a cell of its frame, an `alloca` whose scope
+holds the join (above), or a cell from a `Heap` it opens from its `Host`, as
+any body does (section 4.2). The driver sees the address of the cell either
+way. A request carries the header's address, the `key` and `Promised`
+apart, not a `Child`: a field of a request whose type applies a family the
+same constructor binds has no layout (LUS6002).
+
+**The end of a spawned task.** A spawn is answered while the child may
+run, so what the parent holds is a promise of the task's end, not the
+ended cell: the header's `waiter` word, atomic, under a permanent
+`.Atomic` invariant. The word is `1` once the task ended, and nothing
+writes it after; `0` is no one waiting; any other value is the waiter's
+own, a join's key or a group's address, below bit 63. Bit 63 is the stop
+(below), so a waiter writes its value by a compare and exchange from what
+it finds, and keeps the bit; `1` stays final, so a task that ended is never
+stopped. The child's end, `finish`, is one
+compare and exchange to `1`, and the value it replaced tells its driver
+whom to wake; a waiter's, `meet`, is one exchange of its value over `0`,
+or finds `1`. The ended cell rides in the invariant's content under the
+view of the write of `1`, so a join that reads `1` has seen it, and
+`collect` takes it out. Two ghost tickets, one for each side, refute a
+side's step done twice (section 4.10). Every step but the two instructions
+moves tokens, so the protocol is the same on one thread and on two. A
+`Child` holds no bytes beyond the header's address and the key, and its
+tokens are used once, so a task that is never joined is LUS4001. A
+`Future`, a `Child` and a `Group` are each used once, and a cell that
+holds one cannot end, static memory included (section 4.2): so no task
+outlives the scope that holds its promise, with no rule of scope and no
+count at run time. A function that returns with a task running says so in
+its result type: it gives the `Child`. `Task(F, args, at, capturable)`
+is the same `Child` named by the cell: `Child(done_of(at, capturable),
+at.header.ref)`.
+
+`Fresh(at)` and `Ended(at)` are what the root of `block_on` holds before
+its first step and at its end; a spawned task's are `Started(at)` and
+`Closed(at)`, which leave the header to the promise. The header's `link`
+word is laid as a `Lane`, the handle of the thread that runs the task
+where a driver made one, `.None` where it made none, as a union of section
+2.10. A driver that performs each request at once hands `run` a word,
+`Spawning`, `.Here` or `.Apart`: whether the task's own spawns run to
+their end on its thread or each on a thread of its own, since `run` is
+made where the task is prepared, which names no driver.
+
+**Groups.** A group of tasks of one machine lives in a cell the program
+gives, `GroupCell(F, n)`, at `n` seats, one at least: a front, then `n`
+seats, each a `TaskCell(F = F)` at any arguments. The front is the head and
+two masks, `live` and `ended`, each `group_words(n)` words, ⌈n/64⌉: seat `s`
+is bit `s mod 64` of word `s / 64`. `ended` is followed by its marks,
+`mark_levels` words: levels of a word for each 64 words of the level below,
+up to a level of one word, so one word where the masks have 64 words or
+fewer. Its bytes are 24, 16 for each word of the masks, 8 for each word of
+marks, and `n` times the size of the seat: a front of 48 bytes for 64
+seats or fewer, and of 252,024 for a million. The program allocates the
+cell once, at the `n` it gives, and nothing allocates after.
+
+```
+pub GroupHead = type { pub GroupHead(waiter: u64, start: u32, count: u32, held: u32, low: u32) };
+pub GroupFront = type (n: Nat) {
+    pub GroupFront(head: GroupHead, live: Array(u64, group_words(n)), ended: Array(u64, end_words(n))),
+};
+pub GroupCell = type (F: Machine, n: Nat) {
+    pub GroupCell(front: GroupFront(n), seats: Array(TaskCell(F = F), n)),
+};
+```
+
+`live` has a bit for each seat that holds a member, and is the truth: a
+ghost list of the seats, `members`, says what each holds and keeps the
+accesses of the free ones, and each word of `live` is the mask of its 64
+seats in that list. `ended` is a hint: a member sets its bit at its end
+with one `fetch_or` on its word (section 4.10), but the answer comes from
+the seat's own end word, so a wrong bit costs one look. Bit `b` of word `k`
+of the first level of marks is set where word `64 k + b` of `ended` may
+have a bit set, and each level marks the one below it the same way. Where
+the word it set a bit in was zero, the member sets that word's mark, and
+goes up while the word it marked was zero; it does so before it reads
+`waiter`. A look clears a mark whose word reads zero, reads the word again,
+and sets the mark back where it is no longer zero. The marks are a hint as
+`ended` is, and nothing is proved of them. `start` is the seat
+the next look begins from, so answers go round the seats, and a member that
+ended is answered within `n` answers. `count` is the number of seats in use
+at run time, at most `n`; `held` is the number of members where the masks
+have more than one word, and stays 0 where they have one; `low` is the
+first word of `live` that may have a free seat. `waiter` is `sleeper`, `1`,
+where the program may sleep on the group, and `0` where no one does.
+`Group(F, n, at, members)` is a token; `n` is a key wherever a group is
+named, since the cell's layout reads it.
+
+A look reads words: `place` the words of `live` from `low`; `next` and
+`join_next` the word of `ended` and of `live` at `start`, then the marks
+from there round the words to the next word with a bit set, then that word.
+A group of 64 seats or fewer has one word, and each look is one word; for
+more, a look reads a few words of marks a level, about three levels for a
+million seats, and one that finds nothing reads every level once, never
+every word. Where the start's word has nothing, `join_next` takes whether a
+seat is live from the word of `live` where there is one, and from `held`
+where there are more.
+
+A group lives in plain functions and request builders, and the program
+writes each `await`, but for the wait for an end, `join_next` of
+`group.lus`, an async function generic in `F`. It awaits a request only. A
+function of the library that awaits a `Future(F, args)` cannot be one,
+since its state would hold the future, which has no layout at a generic
+`F`.
+
+- `open_group(at, count)` takes the empty cell and `count`, which is `n`,
+  and gives the `Group`. It writes the front, both masks at zero, and none
+  of the seats.
+  `close_group(group)` asks `AllFree(members)`, no seat holding a member,
+  and gives the cell back empty: a group closed with a live seat is
+  refused.
+- `place(fut, group)` takes the lowest free seat, from the words of `live`
+  with `not`, `ctz` and a compare with `count`, and prepares the member
+  there. Where every seat is live it gives `.Error` with the future and the
+  group back, and waits for nothing: a seat is free again only once the
+  program that holds the group has answered its member with `next` and
+  given it back with `release`, so a wait in `place` would wait on itself.
+  Nothing is prepared before a seat is found, so `place` is its own
+  question of room, as `room` is a loop's: the program that finds the
+  group full joins a member, releases its seat and places again. The
+  program awaits `member_spawn(...)`, the `.Spawn` request, and `placed`
+  puts the promise in the seat. The program proves nothing of the seat.
+- The program awaits `join_next(at, group, bound)`, which gives the group
+  back and names no seat. It looks first, as `next` does, at `ended & live`
+  over the words (`ended_mask`): where a member ended that `next` has not
+  answered, or no seat is live, it ends at once and asks nothing. Otherwise it sets
+  `waiter` to `sleeper` and looks again (`armed_mask`), each at seq_cst,
+  and where that look finds none either it awaits `wait_next(head,
+  bound)`, the `.JoinNext` request, which waits until a member may have
+  ended. The request lends the driver the group's right to `waiter`
+  (`lend_waiter`, a `WaiterLoan`) and its reply gives it back
+  (`unlend_waiter`): a driver that steps the members on its own thread
+  writes its own key there as it parks the wait (`park_waiter`), where the
+  word still holds `sleeper`, and a member that ends reads it and hands it
+  to the driver in its last step (`Stepped.Ended`), which wakes that task
+  and no other. So no order of the calls misses a member that ended: the program
+  may wait before it looks, or after `next` said `.NotYet`. Then
+  `next(group)` looks, clears the bit it answers with one `fetch_and` on
+  its word, and gives one of four: `.Answered`, with the seat, its cell, the access to its
+  result at `.Init(value)` and the `Host` at `.Joined(did)` in front;
+  `.NotYet`, no member ended; `.Drained`, no seat is live, which a read of
+  every word of `live` at zero says, with `AllFree`; `.Threaded`, a member that ran on a thread of its own, or
+  that set its bit there and has not written its end word yet, which
+  the program joins with `driver.join(task, forever)` and gives back with
+  `rejoined`.
+- `release(group, seat)` takes the seat back at `.Uninit`, once the caller
+  has moved the result out, and frees the seat: its bit of `live` clears,
+  and `low` is at the seat's word at most.
+- `stop_all(group)` sets the stop bit of the end word of every live seat,
+  word by word of `live`, through the side of the word the group holds. The program then awaits
+  `cancel_all(head)`, the `.CancelAll` request, so a driver wakes what the
+  members have parked.
+
+The words that members write, `waiter` and each word of `ended`, are
+sequential cells in two invariants of the group. The words of `ended` are
+as many as the words, a list `.Sequential(cells)` cannot spell, so their
+invariant's kind is `.Atomic` (section 4.8). `waiter` is in one of its
+own, `WaiterWord(head, wid)`, one cell of a shape that names no size, so a
+driver generic in the group opens it at a wait. A member holds the address
+of the group's front in its run word, which names no machine, and a half
+of the group's remaining right, the `Stake` of each invariant and the
+`Seen` of `waiter` and of each word of `ended`, and gives it back through
+its end. A group
+keeps no driver's key for a seat: `.Threaded` joins with key `0`. A member's
+machine stands in the type of the group's cell. Its `start` and its `step`
+take tokens, so it stands there whether its step ends or not (section 2.8):
+a member whose loop is `unbounded`, as a connection handler that serves
+until its peer closes, is placed as any other, and so is the program's own
+loop of joins.
+
+The trace of a group is what the program did in its order: one `.Spawned`
+for each member, one `.Joined(did_i)` for each answer, with `did_i` the
+trace of the task of seat `i`. Tasks of two machines are two groups, or
+one group of an async function that dispatches to either. What a group
+does when a member fails is the program's: "the first failure stops the
+others" is a `stop_all` where a result is `.Error`, then `next` until
+`.Drained`.
+
+**Bells.** A bell is a word that one side waits on and another rings,
+across tasks, threads and drivers. A program allocates it as any cell and
+makes its two tokens: `Listen`, the right to wait on it, and `Ring`, the
+right to ring it, which holds the access to its cell, so the cell is whole
+again only when both come back.
+
+```
+pub Bell = type { pub Bell(state: u32, pad: u32, waiter: u64) };
+pub Listen = tracked type (ev: Ref(Bell)) { Listen };
+pub Ring = tracked type (ev: Ref(Bell)) { Ring(state: 0 Bell, access: Access(ev, state)) };
+pub Rung = 0 type (ev: Ref(Bell)) { Rung };
+```
+
+`make_bell` and `end_bell` make the two tokens and end them. `ring_bell`
+rings it. A thread waits on it with `wait_bell`, which asks `Blocking`
+(section 4.2), and a task with `.Notify`. `Rung(ev)` says that the bell
+rang; only a wait gives it, and its constructor is private. A bell is rung
+any number of times, and a wait takes one ring: `state` is `0` with no ring
+to take, `1` with one, and `2` while a waiter sleeps, in 32 bits, then 4
+bytes of padding and the waiter word. A ring swaps it to `1`, and makes a
+system call only where it was `2`: where `waiter` is `0` a thread sleeps on
+the word, and the ring is a futex wake; where it is not, it is the doorbell
+of a loop asleep in its poller (`poller.lus`), and the ring rings it. A loop
+that runs several tasks on one thread parks a task that waits on a bell and
+never sleeps on the word: at each pass it takes a ring that is there,
+`take_ring`, and only before it sleeps in its poller does it mark the bell
+`2` with its doorbell, `arm_bell`, and take the mark back when it wakes,
+`disarm_bell`. So a ring from a task of the same loop costs no system call.
+A wait takes a ring that is there by a compare and
+exchange of `1` for `0`, and otherwise sleeps until a ring, which it takes:
+two rings with no wait between them are one. So a side that waits on a
+condition looks at it after it is woken, as a channel does (below).
+`wait_bell` and `ring_bell` are externs, written in C.
+
+**Channels.** A channel of `channel.lus` carries messages of a type `T`
+from one sender to one receiver, across tasks, threads and drivers. It is
+Lamport's ring of `n` cells with a count on each side, each a rising cell
+(section 4.10), and a bell for each side. The program allocates it as any
+cell, `Channel(T, n)`, and `make` gives the two sides, each a token used
+once, and the `Listen` of each bell:
+
+```
+pub Channel = type (T: 1 Type, n: Nat) {
+    pub Channel(
+        sent: u64, shut: u64, rx_waits: u64, count: u64, tail: u64, last: u64, tx_cap: u64, tx_sleeps: u64,
+        tx_pad: Array(u64, 16),
+        got: u64, tx_waits: u64, taken: u64, head: u64, closing: u64, limit: u64, rx_cap: u64, rx_sleeps: u64,
+        rx_pad: Array(u64, 16),
+        rx: Bell, tx: Bell, slots: Array(T, n),
+    ),
+};
+```
+
+- `n` is the capacity, which the caller chooses. It is a key wherever a
+  function's code reaches the cell, `n: const Nat`, since the cell's layout
+  reads it (section 2.15); `make` takes it at run time too, as `cap` with
+  `Eq(nat(cap), n)` and `Lt(0, n)`. The first eight words are the
+  sender's: its count `sent`; `shut`, which it writes from `0` to `1` at
+  the close; the receiver's flag `rx_waits`, which the sender reads at
+  every message; its own copy of its count, its place in the ring, `last`,
+  the count it closed at, its copy of the capacity, and whether its own
+  flag is set. The next eight are the receiver's, the same way: `got`, the
+  sender's flag `tx_waits`, its copy of `got`, its place, `closing`, whether
+  it found the close, `limit`, its copy of `last`, its copy of the
+  capacity, and whether its own flag is set. 128 bytes that nothing uses keep the words of the two sides on
+  cache lines of their own. Then come two bells of 16 bytes and the `n`
+  cells: nothing is allocated per message, and a message is written once
+  and moved out once.
+- `try_send(at, item, waiting, sender)` gives `.Sent`, or the item back,
+  `.Full`, where the ring is. `try_recv(at, waiting, receiver)` gives `.Got`
+  with the message, `.Empty`, or `.Ended` where the channel is closed and
+  every message was received, which ends the receiver. Each is a plain
+  function that waits on nothing. A send loads `got` at `.Acquire`, writes
+  the cell after the last message with a plain store, and publishes it by
+  a store of `sent` at `.Release`; a receive loads `sent` at `.Acquire`,
+  moves the message out with a plain load, and frees its cell by a store
+  of `got` at `.Release`. Then each fences at `.Sequential` and loads the
+  other side's flag (below). On x86_64 and arm64 none of these but the
+  fence is a locked instruction or a barrier.
+- `waiting` says what a side does where it finds the ring full or empty:
+  `.Spins(next)`, it tries again after a yield, with `next` its count of
+  tries; `.Sleeps`, it waits on its bell. `waiting_after(spins)` gives
+  `.Spins` while `spins` is below `spin_turns`, 32, then `.Sleeps`, and a
+  side counts from `0` again after a message. The flags are an
+  eventcount, and each has one writer, the side that sleeps on it. A side
+  that is to sleep sets its flag, `rx_waits` or `tx_waits`, from `0` to
+  `1` by a compare and exchange, fences at `.Sequential`, looks at the
+  ring again in the same call, and awaits its bell, `.Notify`: the
+  receiver on `at.rx`, the sender on `at.tx`. After each send, each
+  receive and the close, the other side fences at `.Sequential`, loads
+  that flag at `.Relaxed`, and rings the bell where it is set. Of two
+  fences at `.Sequential` one is first, so either the second look of the
+  side that sleeps finds the message or the other side finds the flag: no
+  wake is lost. A side clears its own flag by a store of `0` when it next
+  sends or receives. A ring before the wait is taken by the wait (above),
+  and a side that is woken tries again. A channel whose sides do not sleep
+  makes no ring, and a message costs each side a fence and a load of a
+  flag.
+- `close(at, sender)` takes the sender and gives `Closed`, the right to end
+  the channel from its side: it writes its count in `last` and publishes
+  the close by a store of `1` in `shut` at `.Release`. No message is sent
+  after it. `end` takes `Closed`, `Drained`, which only `.Ended` gives, and
+  the two `Listen`, and gives the cell back `.Uninit`.
+
+What the proofs say: an `.Atomic` invariant holds the three rising cells,
+the two flags, and two chains of cells. A flag of `0` is `.Open` and any
+other value `.Held`, so the side that set its flag holds the `Turn` of its
+write, and its store of `0` gives the `Turn` back. The messages, from the receiver's
+count to the count sent, each in the cell of its slot, under the stamp of
+the write of `sent` that published it. The free cells, from the count sent
+to `n` past the receiver's count, each under the stamp of the write of
+`got` that freed it. A side that read the other's count has seen every
+write of a value up to it (`risen`, section 4.10), so it takes the cell of
+its next position out of its chain, writes or moves it with plain
+instructions, and adds it to the end of the other chain under the stamp
+of its own store. The slot of a position is `slot_of(n, p)`, a step that
+wraps to `0` at `n`, with no division. While a side holds a cell, tickets
+of ghost state say so (section 4.9), so the other side never takes it. The
+close publishes the count sent as two halves of the access to `last`: the
+receiver takes one once it read `shut`, and once its count reaches it,
+takes the other from the stage, and the two agree, so the counts are
+equal. A stage beside the cells says whether the channel is open, shut,
+seen or drained, with two marks: the receiver's `Drained` holds the mark
+the stage held until the drain, so `end` finds the counts equal, no
+message left and every cell free, and gives the array back empty: no
+message is lost, and a message of class `1` left in the channel cannot
+be. `abandon` ends a channel whose two sides one holder has, where the
+task that was to take one could not be made: with both halves of each part
+it cancels the invariant, lets the messages left go, for a `T` of class
+`*`, and gives the cell back. `reclaim` does the same from `Closed` and a
+`Receiver` that stopped before it found the channel drained. Each clears
+the flags that are set first, and so does `end`. A side keeps
+what its thread has seen of its own last write as a `Sees` (section 4.10),
+so a task may take it as an argument.
+
+A message is of a type that holds no mask, whose depth is below the level
+of the invariant: `make` asks `NoMask(T)` and `Lt(depth(T), 1)`, which the
+checker decides where `T` is known (sections 3.8, 4.8). A number, an
+address, a record of them is one, and so is an `Access` with its address: a
+receiver that took the message holds the access, under the view of the
+sender's store of `sent`, which its load acquired, so a buffer goes from one task to another, on any thread, with no
+copy. A receive moves the message out whole, so `try_recv` asks
+`Solid(T)`, which the checker decides where `T` holds no array (section
+3.1).
+
+**`inline`.** `inline` of `inline.lus` performs every request at once, on
+the thread that asks, with the blocking call of `system.lus` and the
+thread's `Blocking`: `perform`, whose kind is a key, and the stepping loop
+`drive` are in `driver.lus`, and `inline`'s `block_on` is `drive_root` at
+`.Here`. At each `.Wait`, `drive` takes the request out of the mail the step
+handed up, performs it by its kind, and writes the reply over it there
+(`perform_in`). A read
+waits with `wait_until` up to its deadline before it runs; a write and an
+accept run first and wait so only where they fail with `.WouldBlock`, then
+run again. Reaching the deadline ends the request `.TimedOut`. Its `Loop` is `Idle`, a `* type` of one
+constructor, which has no bytes and counts as `1`. `.Spawn` runs the child
+to its end inside the perform, through its `run`, so the header is unused
+and `inline` keeps no list; `.Join` and `.JoinNext` are answered at once,
+and `.Cancel` finds a task that has ended. A `.Notify` waits on the bell
+with no deadline, and on a bell that no one else can ring it waits for
+ever: liveness is the program's. A program on `inline` links the C of the
+bell.
+
+**`workers`.** `workers` of `workers.lus` runs each spawned task on a
+thread of its own. Its `block_on` is `drive_root` at `.Apart`, so it and
+`inline` are one loop but for that word, and `workers.lus` holds only
+`open`, `close`, `block_on` and the record. The root runs on the thread of
+`block_on`. `.Spawn` starts a thread with `threads.start`, whose function
+steps the child to its end, its first step included, and performs each of
+its requests with that thread's `Blocking`, at `.Apart`, so the child's own
+spawns start threads too. The handle of the thread lies over the header's
+`link` as a `Lane`, `Option(Thread(Exits))` with `Exits = Result(Unit,
+Exited)`: the thread gives its end or the stop of the program, and the
+ended cell goes through the end word. Where no thread can be made, the
+child runs to its end on the thread that asked, as `start` does (section
+4.2). A `.Join` with `until` at `never` is `threads.join`, with the
+`Blocking` of the thread that joins, then a meet of the end word, which
+finds it ended. A `.Join` with a deadline looks at the end word every
+millisecond until the task ended or the clock reads `until`, then answers
+`.TimedOut` with the promise back: `threads.lus` has no wait with a
+deadline, and `system.lus` makes no descriptor a thread could wake
+another through. For the same reason a stop reaches a task on `workers` at
+its next request, and a request it is blocked in runs to its end or its
+deadline. A `.JoinNext` sleeps on the futex of the group's `waiter`
+word while it holds `sleeper`, `__ulock_wait` on macOS, for a tick of a
+millisecond at most and to the deadline at most, and answers, and the
+program looks again. A member at its end sets its bit of `ended` with a
+`fetch_or` at seq_cst, then loads `waiter`; where it finds `sleeper` it
+swaps in `0` with a compare and exchange, and the one whose swap took it
+wakes the word. Against the program's store and look, at seq_cst too,
+no end is missed: where the look found no bit, the member's load comes
+after the store. The sleep and the wake are system calls on the word's
+address, which load it atomically to compare or read nothing. A member
+of `inline`, or one a loop steps, makes no wake: no thread sleeps on the
+word there. A member that ran on a thread of its own is joined with
+`join` at `forever`.
+
+**`evented`.** `evented` of `evented.lus` runs the root and every task
+spawned while it runs on one thread, over epoll or kqueue, chosen by `match
+target`, edge-triggered, through `poller.lus`. Its `Loop` holds the
+poller's descriptor, the doorbell of the bells, and the tables of the
+loop, made once by `open`: the seats, and no table of descriptors. The seats are five arrays of `tasks` cells (Seats,
+above), written in order from the first and never wiped: the cells below
+the count of seats used hold seats and the rest are empty, so a run sets up
+nothing it does not use, and empties at its end only the cells it used. A
+seat holds what steps a task, its cell, its step and its header, and,
+while the task's request waits, the kind of the request, the address of the
+mail of that kind, where the request lies, the access to the mail and the
+answer the task will read;
+four arrays of words hold the seat's link on the ring of seats to visit,
+its mark, its deadline and an entry of the stack of freed seats. The loop's
+counts are in one cell, and its functions take that cell's address. A
+yield is answered where it lies in its mail, its bound read there
+and the mail emptied in place (`asked_yield` of `driver.lus`); any other
+request is begun where it lies, and stays there while it waits: the loop
+calls the system again through the mail's address (A request that waits in
+the mail, above), and writes the reply over the request when it comes
+(`reply_in`, `answer_written`). A spawned task sits in a seat and is
+stepped through its cell and its step; the key of a spawn is its seat, and `.Cancel` checks the header's address in the seat
+before it acts. The root is stepped through `step_machine`, its mail in
+its frame, and its requests and replies go the same way. When the root
+ends, the tasks still live are stepped to their ends before `block_on`
+returns: a member of a group the root did not join is collected from the
+group by a later root.
+
+The key of a registration is the task that waits on the descriptor, `1`
+for the root and the seat and `2` for a spawned task, in its low 32 bits,
+and the descriptor's number in its high 32; its interest is the side the
+task waits on: a request takes the descriptor's `Open`, so one task waits
+on a descriptor at a time. The poller gives the key back with the event,
+so the loop wakes the task with no table, and a descriptor of any number
+is served. A read, a write or an accept is called at once; where it would
+block, the descriptor is registered with the task's key and side,
+modified where it is there and added where it is not, and the call made
+again when it is ready. The task's mark holds the descriptor it waits on,
+and an event wakes it only where that is the descriptor of the key: a
+registration keeps the key of the last task that waited on the
+descriptor, and a change of it is no readiness of another. An event is a
+hint all the same: a read, a write or an accept woken is called again and
+waits again where it would block, and a connect woken writable is made
+only where the socket has a peer (`connected`, `getpeername`), and waits
+again where it has none. The
+language gives a driver no hook at `close_descriptor`, and an `Open`
+carries no identity of the open file, so a number reused after a close
+would otherwise be taken as registered: the cost is one `epoll_ctl` per
+park on Linux, and none for a call that does not block. A `.Notify` takes a
+ring that is there, and otherwise parks the task with the mark `on_bell`:
+at each pass the loop looks at the bell of every such task and queues the
+ones that rang, whose step takes the ring, so a ring from a task of the same
+loop costs no system call. Before the loop sleeps in the poller it arms
+those bells with its doorbell, an eventfd on Linux and a user event of
+kqueue, which a ring from another thread rings, and it takes the arms back
+once it is awake (Bells, above). A program on `evented` links the C of the
+bell, as one on `inline` does. The loop steps the tasks on its ring a pass
+at a time, each that was queued when the pass began, then the root where it
+can run. At the end of a pass it waits on the poller, until the nearest
+deadline, only where no task is queued and the root cannot run; it looks at
+the poller without waiting where a request waits on it or on a deadline and
+61 tasks were stepped since its last look; and it makes no call otherwise.
+A `.Yield` is answered at once, and its task goes to the back of the ring,
+after every task queued before it. `.Spawn` puts
+the child in a free seat; a `.Join` of a task that has not ended parks the
+joiner, whose key it writes in the end word, keeping the stop bit. A
+`.JoinNext` writes its key in the group's `waiter` where that holds
+`sleeper`, and waits until a member of that group ends and hands the key
+back; it is answered at once where the word no longer holds `sleeper`, or
+where no task is live, and the program then looks with `next`. An end
+visits no other seat: only a spawn that waits for a seat is woken by any
+end. An end before the wait is seen by the look of `join_next`, since no
+task runs between the look and the wait. A stop reads the end word before each request; a
+request already parked is woken by `.Cancel`, which sets the bit and wakes
+the task at its key, or by `.CancelAll`, which wakes every stopped task
+parked, and ends `.Cancelled`.
+
+**`ring`.** `ring` of `ring.lus` runs the root and every task spawned
+while it runs on one thread over io_uring, Linux only, through
+`uring.lus`, which reaches the kernel with `syscall` and `mmap`, with no C
+library. Its `open` gives `.None` on macOS and on a kernel before 6.1. Its
+`Loop` holds the ring, the counts of its two queues and the right to its
+regions. Its seats, their tables and its deadlines are those of `evented`,
+with no registration, and one more word of each seat, in a table of its
+own: its flight, what the kernel holds of the seat's request. A read and a write are each an entry of the ring, and
+a `.Ready` a poll of the descriptor; the key of an entry is who asks, `1`
+for the root and the seat and `2` for a spawned task. An accept and a
+connect make their call first, as on `evented`, and where it would block
+wait for readiness by a poll, then call again, so the connection is made by
+the call of `system.lus`. A request in the kernel stays in the task's mail
+with its tokens, the `Access` of its buffer included, from the entry to its
+completion, and only that completion answers it: the loop reads the fields
+an entry needs and the result of a completion through the mail's address,
+as `evented` does (A request that waits in the mail, above). No call before
+the completion gives a buffer back, so a request on `ring` waits as it was
+asked.
+A stop or a deadline of it writes an entry that cancels it by its key; its
+completion then answers it, with `-ECANCELED` as `.Cancelled` or
+`.TimedOut`, a read as stopped with its buffer as the kernel left it, or
+with the result that came first: the bytes that came, the count written.
+The completion of the cancel is read and dropped. A sleep, a yield and a
+deadline of a request the loop answers itself write no entry. The loop goes
+a pass at a time and its tables and seats are kept and written as
+`evented`'s are. The entries a pass writes go to the kernel in one
+`io_uring_enter` at its end, which waits until a completion comes or the
+nearest deadline only where no task is queued and the root cannot run; it
+looks without waiting where an entry is to be handed over, a request is in
+the kernel or a request has a deadline, and otherwise makes no call. The kernel posts a completion, and writes the buffer of
+a read, only inside that call. A `.Notify` parks the task as on `evented`,
+and the loop looks at the parked bells at each pass. The doorbell of `ring`
+is an `eventfd` that no poller watches, `open_lone_doorbell` of
+`poller.lus`, made by `open`: the kernel holds a read of it, of key `0`,
+for the whole of a run, written at its start and again each time it comes,
+and its completion ends a wait in the kernel. Before the loop sleeps it
+arms the parked bells with that doorbell as `evented` does, so a ring from
+another thread wakes it at once, and one from a task of the same loop is
+seen at the next pass with no call. At the end of a run the loop rings the
+doorbell itself and waits for the read, so between two runs the kernel
+holds nothing of the loop's. A program on `ring` links the C of the bell.
+
+**The trace of a task.** A task has a `Host` of its own (section 4.2):
+`prepare` forks it from the spawner's, and `block_on` from its caller's;
+`ended` and `block_on` join it. The root's step takes its `Host` from
+`block_on`, as `step_machine` does. A spawned task's `Host` stays among the
+task's tokens in its invariant: the step a `.Spawn` carries takes them out
+at each run and puts them back, and names no `Host`, so a driver that steps
+a spawned task holds none of it. So
+`done` at a step is everything the task did before it, the same on every
+driver, and a join gives `.Joined(did)` with `did` the whole trace. The
+driver's own calls, the start and the join of a thread, the poller's wait,
+the ring's submission, are in the driver's trace and not in a task's. The
+driver's `Host` travels beside the task's set aside, in an `Aside(done)`
+(section 4.2): two `Host`s in one scope would make the search for one
+ambiguous (LUS4020). `perform`, `drive` and `run` take it and give it
+back, and `drive_root` sets the caller's aside.
+
+**Asynchronous is not concurrent.** A call of an async function builds a
+future and runs nothing (section 2.5). Whether two tasks run at once is the
+driver's choice, never the body's: on `inline` each task runs to its end
+inside its spawn, on `workers` each runs on a thread of its own, and on
+`evented` and `ring` the tasks of one thread take turns at their requests.
+The same body runs on each, and names none. Two operations at once are two
+tasks.
 
 ## 5. Compilation
 
@@ -9952,7 +12363,12 @@ definition and every tracked function. After that:
   the C compiler of the target does. A type with one constructor has no tag;
   `Dec` is one tag; a tuple is its fields in the program, in order. A field
   held at `0` or `tracked` has no representation, and every other field
-  takes the bytes and the alignment of its own layout. A field of no size
+  takes the bytes and the alignment of its own layout. A field whose type
+  is not known at the arguments, where it waits on an erased value, has the
+  class it has under the parameters of its type as they are declared, where
+  that class is `tracked` or `0`: such a type is a member of `tracked Type`
+  or `0 Type` at every argument, so it has no byte at any. `A.Owned(inst,
+  buf, 1)` of a `Vec` whose `A` is erased is such a field (section 4.7). A field of no size
   (section 3.3) takes no byte and keeps its alignment: `Array(u64, 0)`
   aligns the record as a `u64` does, as a C array of no element, and one
   at alignment 1 moves no other field. A type of class `0` or `tracked`
@@ -9976,38 +12392,89 @@ definition and every tracked function. After that:
   `Byte` is one byte, at alignment 1: the byte type `b8` where the LLVM in
   use has it, and `i8` with no `noundef` where it has not (section 2.10). A
   `Thread(R)` is one word, and a function value, a code address, one word
-  aligned to the word. A record or a tuple with no field in the program left
+  aligned to the word, whatever its type names: a field of a function type
+  has that layout where the types of its binders are stuck. A record or a tuple with no field in the program left
   has the size 0 and the alignment 1.
   `size(T)` of `memory.lus` is the size in bytes that this layout gives `T`,
   padding included (section 2.10);
 - a type of several constructors of which every one but one has a field of
   a type of no constructor is laid out as that one alone, a record with no
   tag: no value holds a field of a type of no constructor, so the others are
-  never built. `Result(T, Exited)` has the layout of `T` (section 4.2),
-  `Result(u64, Exited)` is one `u64`, and `Result((host: Host), Exited)` has
+  never built. Only the declared constructors of the head of the field's
+  type are read, never its indices: a type whose indices leave no
+  constructor at an instance is not a type of no constructor here.
+  `Result(T, Exited)` has the layout of `T` (section 4.2),
+  `Result(u64, Exited)` is one `u64`, and `Result((host: Host(_)), Exited)` has
   no byte. A value of another constructor is unreachable code, and so is
   the branch of a `match` that takes it;
-- a type of two constructors that needs a tag, one with no leaf in the
-  program and one whose one leaf in the program is an address, of a `Ref`
-  or of a `Thread`, is one word: the address, and zero for the constructor
-  with none. A leaf is a scalar the value is made of: a record has the
-  leaves of its fields, an array of one cell those of its cell, an
-  `Unaligned(T)` those of `T`, and what takes no byte has none.
-  `Option(Ref(T))` and `Option((at: Ref(T), access: Access(at, .Uninit),
-  alloc: Alloc(at)))` are one word, and a `match` on one compares with zero.
-  A `Ref` is never zero: its number is above zero and its cell ends below
-  `2^64`, so no address computed inside the cell wraps to zero (section
-  2.10). A `Thread` is the address of a block `malloc` gave, and `spawn`
-  gives `.Error` where it gave none;
-- every other type that needs a tag (section 3.3) has it as one word at
-  offset 0 that holds the number of the constructor, its place in the
-  declaration counted from 0. The fields in the program of each constructor
-  are laid out as a struct of their own, and every one of these starts at
-  the same offset, the first after the tag that the largest alignment among
-  them divides. The alignment of the type is the largest of the word's and
-  theirs, and its size is that offset plus the largest of their sizes,
-  rounded up to the alignment. A type whose constructors have no field in
-  the program is the tag alone;
+- a type that needs a tag (section 3.3) has one of two shapes: the niche
+  shape where it applies, which is always the smaller, and the tag shape
+  everywhere else, and wherever its definition says `#[tagged(W)]`
+  (section 2.2);
+- the tag shape has its tag at offset 0: the number of the constructor, its
+  place in the declaration counted from 0, as an unsigned integer. The
+  fields in the program of each constructor are laid out as a struct of
+  their own. The tag is the smallest of 1, 2, 4 and 8 bytes that holds the
+  number of the last constructor, or `W` under `#[tagged(W)]`, and every
+  struct starts at the same offset, `start`: the first after the tag that
+  the largest alignment among them divides. The bytes between the tag and `start` are padding. The
+  alignment of the type is the largest of the tag's and theirs, and its size
+  is `start` plus the largest of their sizes, rounded up to the alignment. A
+  type whose constructors have no field in the program is the tag alone.
+  `Dec(P)` is one byte; a type of three constructors of one `u32` each is a
+  tag of one byte and the `u32` at 4, 8 bytes. The tag shape keeps the tag
+  in bytes no field covers, so a `match` on an address reads it through the
+  shell of a cut (section 2.10), where the niche shape keeps it in a field
+  the cut gave out: `#[tagged(W)]` is for a type whose tag is read that
+  way, as the `State` of an `async` function is by its step (section
+  4.11). `Slot = type { Empty, Full(at: Ref(u64)) }` is one word, `.Empty` the
+  zero; under `#[tagged(u8)]` it is a tag of one byte and the address at
+  8, 16 bytes. Where a type is laid out with no tag, one constructor alone
+  or no tag at an instance (below), `#[tagged(W)]` adds none;
+- the niche of a scalar is the values its type never holds, as a range of
+  valid values `lo ..= hi` that may wrap: an address of a `Ref` or a
+  `Thread` is never 0 (`1 ..= 2^64 - 1`), and the tag of the tag shape never
+  holds a number past the last constructor (`0 ..= n - 1`). A `Byte` and a
+  code address hold every value, and so does an integer, but where a proof
+  says otherwise: a field `f` of a constructor of a named `type`, of an
+  unsigned integer type, with a field of the same constructor held at `0`
+  whose type is written in the declaration as `Lt(nat(f), c)`,
+  `Le(nat(f), c)`, `Lt(c, nat(f))` or `Le(c, nat(f))`, `c` a numeral, holds
+  only the values those fields leave, `0 ..= c - 1`, `0 ..= c`,
+  `c + 1 ..= 2^b - 1` or `c ..= 2^b - 1` of its `b` bits, and those of
+  several such fields at once, and none where they leave no value. Nothing
+  else is read: a bound that is no numeral where the type is declared, as a
+  parameter of the type, says nothing, since a layout is the same at every
+  value of what is erased. A tuple type takes no niche from its proofs: it
+  is the same type at every term conversion makes it, and
+  `(f: u64, ok: Le(nat(f), 16))` is the type a parameter `size` gives at
+  `16` in `(f: u64, ok: Le(nat(f), nat(size)))`. The niche of a layout is the
+  niche of one of its scalars, at its offset: of a record, the niche of its
+  field that leaves the most values out, the first among those that leave
+  as many; of an `Unaligned(T)` that of `T`; of the tag shape its tag; of
+  the niche shape its scalar with the values it takes (below). An array and
+  a type that needs no tag have none;
+- the niche shape applies where every constructor but one takes no byte, and
+  that one, `held`, has a niche that leaves out at least as many values as
+  there are other constructors. It is the record of `held` alone, with every
+  record at offset 0: its alignment is the largest among the records, and
+  its size that of `held` rounded up to it. Each other
+  constructor is a value its niche leaves out, written in the scalar of the
+  niche, and nothing else: with `k` other constructors, the values taken are
+  the `k` just below `lo`, counting down and wrapping, and the `j`-th other
+  constructor in the declaration, from 0, is `low + j` below `2^(8 width)`,
+  where `low` is `lo - k` below `2^(8 width)`.
+  Any value that is not taken is `held`. The scalar then holds `low ..= hi`,
+  which is its niche for a type that holds this one. `Option(Ref(T))` and
+  `Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at)))` are
+  one word, `.None` the zero: a `Ref` is never zero, since its number is
+  above zero and its cell ends below `2^64`, so no address computed inside
+  the cell wraps to zero (section 2.10). A `Thread` is the address of a
+  block `malloc` gave, and `spawn` gives `.Error` where it gave none. With
+  `Error` of 20 constructors and `Other(number: i32)`, a tag of one byte and
+  the `i32` at 4, `Stopped = Failed(error: Error) | Cancelled | TimedOut` puts
+  `.Cancelled` and `.TimedOut` at 254 and 255 of the tag of `Error`, and
+  `Result(Unit, Stopped)` puts `.Ok` at 253: each is 8 bytes;
 - a type of several constructors that needs no tag, one whose indices leave
   one constructor at each instance (section 3.3), is laid out as a type with
   a tag, less the tag: the fields in the program of each constructor are a
@@ -10063,7 +12530,8 @@ definition and every tracked function. After that:
   like `Array(u64, pow2(61))`: no cell of it ends below `2^64` (section
   2.10), so a `Ref` to it has no value. Such a type is refused wherever the
   build lays it out, behind a `Ref` too: a field step into it needs the
-  offsets of its layout. A declared type of class `*` or `1` has the layout
+  offsets of its layout, and `size_word` and `align_word` of it the
+  numbers of its layout. A declared type of class `*` or `1` has the layout
   the backend's table gives it (section 2.2): `Integer`, `Float`, `Vector`, `Byte`, `Ref`,
   `Array`, `Unaligned` and `Thread` are in it, and `Str` is in it with no
   size of its own. No other declared type is in it. This is also what lets
@@ -10071,12 +12539,20 @@ definition and every tracked function. After that:
   same layout, because a layout cannot depend on an erased value;
 - the backend lays out every type it compiles by its own code. Where
   `layout` of the type computes (section 2.10), the two are compared: the
-  size, the alignment, the offset of each field in the program, which
-  constructor of a type of one word holds the address, and where the fields
-  start after a tag. A difference is a fault of the compiler (LUS9003), and
+  size, the alignment, the offset of each field in the program, the width
+  of a tag and where the fields start after it, and of the niche shape the
+  constructor held, the offset and the width of the niche and the values
+  taken. A difference is a fault of the compiler (LUS9003), and
   nothing is built: a proof would speak of another layout than the one that
   runs;
-- `match` is a jump on the tag. A `match` on a key compiles to the branch
+- `match` is a jump on the tag. A `match` on an address loads the tag from
+  the cell, at offset 0, or the scalar of the niche of a type of the niche
+  shape, and jumps (section 2.6): on a value taken to the constructor it
+  names, and on any other to `held`. Its fields are not read. The address of the
+  field of a constructor in a cell, `p.f.ref` in the branch of that
+  constructor, is the address of the cell plus the offset where the records
+  of the constructors start and the offset of the field in the record of
+  its constructor (section 2.10). A `match` on a key compiles to the branch
   taken, since the key is closed in the instance. A `match` that rule 5 of
   1.3 allows on a value that is not in the program compiles to its branch,
   and one with no branch is unreachable code;
@@ -10103,6 +12579,20 @@ definition and every tracked function. After that:
   2.10). A field step is
   a constant offset, and `index` and `slice` are an addition. A step through
   a `Ref` that is held in memory is a load of that word first;
+- a value of a type of several constructors is its tag and the leaves of
+  its constructor. A write of one stores those and no other byte: the rest
+  of its size is padding, as the bytes of a member of a C union that was not
+  the one assigned are. A read of one from a cell reads the tag, then the
+  leaves of the constructor it names, or every leaf that any constructor
+  keeps, where those of another constructor are bytes that hold nothing. In
+  registers such a value has a slot for each leaf that some constructor
+  keeps, and a slot that its constructor leaves alone holds nothing, LLVM's
+  `poison`, which a store writes as nothing. So a parameter, an argument or
+  a result is not said `noundef` at such a slot; it is at the tag and at a
+  slot where every constructor keeps a leaf that is itself always defined.
+  A type of the niche shape is the record of `held` in memory, and its tag
+  and slots in registers; a type of one word is the address or zero, and is
+  defined whole;
 - a local is a register, or a slot of the frame from its binding when it is
   a local with an address (section 2.10): `x.ref` is the address of the
   slot. The slot is dead after the `}` of its local. Its address is still a
@@ -10429,8 +12919,8 @@ definition and every tracked function. After that:
     error (LUS6006). An erased function, a tracked function and an
     instruction of the table are not symbols and are exempt.
     What crosses is laid out as above: a tuple is a C struct of its fields
-    in the program, a variant is a tag word followed by the largest
-    constructor, and a variant of the one-word shape above is one word.
+    in the program, and a variant is laid out in the tag shape or the
+    niche shape above.
 
     A declaration written with `...` is a C function that takes more
     arguments than it names, as `int open(const char *, int, ...)`. Its C
@@ -10461,7 +12951,9 @@ definition and every tracked function. After that:
   linker finds it in the C library of the target, or in what `lus build`
   and `lus run` are given to link with the program, a library by `-l NAME`
   in the directories `-L DIR` adds, and C files, objects and static
-  libraries by their paths, in the order they are given.
+  libraries by their paths, in the order they are given. No C header is
+  read: each C function and type the program uses is declared in its source
+  by an `extern`, which is what the checker trusts.
 
 **What the optimizer is told.** Nothing of aliasing is read off a signature.
 A right follows the token, and `noalias` of LLVM follows where a pointer
@@ -10508,6 +13000,12 @@ an address that is a field of a parameter or a result.
 Each of these is only as true as the checker, and none changes what a
 program means. `lus build --no-attributes` drops them.
 
+The attributes a definition is written with (section 2.2) are written on
+the definition of each of its functions: `inline` as `alwaysinline`,
+`noinline` as `noinline`, `cold` as `cold`. They come from the source and
+not from a proof, so `--no-attributes` keeps them. `tagged(W)` is no
+attribute of LLVM: it is the layout of the type, above.
+
 ## 6. System library
 
 All of it is `extern` declarations plus definitions. The library is in
@@ -10543,29 +13041,38 @@ the compiler's.
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `append_same`, `append_nil_front`, `append_cons_front`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `round_error`, `round_error_normal`, `round_exact`, `round_value`, `round_integer`, `round_fraction_round`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_relative` and `difference_error_relative`; `sum_integer`, `difference_integer`, `product_integer`, `fused_integer`; `sterbenz`; `half_ulp`, `root_midpoint` and `square_root_midpoint`, with `isqrt_spec`; and the lemmas they stand on, of `length_of`, `floor_log2`, the digits kept and their value. `std.rounding` |
 | `simd.lus` | `Lanes`, `count`, and `Vector`, the one former of the vector types, with its sixteen definitions of 128 and 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; `lane`, with `lane_bound` and `vector_inj`; `value_of` and `vector_bits`; the values of a statement, `int_before`, `nat_same`, `mask_lane`, `top_set` and `pick`; `splat`, `extract` and `insert`; `shuffled`, `indices_below` and `shuffle`; `add_wrap`, `sub_wrap`, `mul_wrap`, `min` and `max`; `and`, `or`, `xor`, `not`, `shl`, `shr`, `rotate_left`, `rotate_right`, `popcount`, `clz`, `ctz`, `bswap` and `bitreverse`; `lt`, `eq` and `select`; `sum_lanes`, `bits_lanes`, `least_lanes` and `greatest_lanes`, with `reduce_add`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_min` and `reduce_max`; `cell_bits`, `load_lanes`, `load_lanes_aligned`, `store_lanes` and `store_lanes_aligned` (section 2.10). `std.simd` |
-| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
-| `effects.lus` | `Host`, `Str`, `puts`, `Exited`, `exit`, `open_heap`, `close_heap` |
-| `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `Clock`, `now`, `elapsed`, `Woken`, `sleep`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`; `Readiness`, `wait_readable`, `wait_writable` (below) |
+| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Piece`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
+| `effects.lus` | `Str`, `Event`, `Host`, whose index is the trace, `puts`, `fork_host`, `join_host`, `Aside`, `set_aside`, `take_back`, `put_back`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
+| `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
+| `io.lus` | async functions over the requests of `driver.lus`: `read_exact`, `write_all` and `read_line`, which return their progress, and `Short`, why a loop ended before its count (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `stream.lus` | the trait `Stream`, with `Open`, `read`, `write` and `flush` (section 4.7); `of_file`, `of_socket`; `Span`, `Memory`, `Held`, `hold`, `release`, `of_memory`; `write_all`, `Failure`, `copy` (below) |
-| `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
-| `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and whose constructor each function writes; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
+| `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
+| `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`; the kind of each operation, `OpKind`, and its operation, reply and mail, `OpOf`, `ReplyOf`, `MailOf`, `Asking`, `ask`; the mail of a stop that holds it in its state, `asked`, `op_at`, and the cut of the state, `stated`; a request by its kind where the code does not show it, `Kinded`, `kinded`, `ReplyKinded`, `split_request`, `reply_ref`, `reply_cast`, `reply_access`, `reply_emptied`; a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupFront`, `GroupCell`, `group_words`, `mark_levels`, `end_words`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `ended_mask`, `armed_mask`, `sleeper`, `wait_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `group.lus` | `join_next`, the wait of a group for the end of a member, which looks at the group first (section 4.11) |
+| `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
+| `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |
+| `evented.lus` | the driver `evented`, which runs the tasks of one thread over epoll or kqueue, through `poller.lus` (section 4.11) |
+| `poller.lus` | epoll and kqueue over their C functions, chosen by `match target`: `Poller`, `Polls`, `open_poller`, `close_poller`, `Interest`, `.Readable`, `.Writable` or `.Both`, `Event`, `blank`, `add`, `modify`, `remove`, `wait`, `Caught`, `Happened` with its bits `readable`, `writable`, `hung_up`, `failed` and `happened`; the doorbell that wakes a loop, an eventfd or a user event of kqueue, `Doorbell`, `Rings`, `Clears`, `open_doorbell`, `open_lone_doorbell`, `door_word`, `ring_doorbell`, `clear_doorbell`, `close_doorbell` (section 4.11) |
+| `ring.lus` | the driver `ring`, which runs the tasks of one thread over io_uring, through `uring.lus`, Linux only (section 4.11) |
+| `uring.lus` | io_uring through `syscall` and `mmap`, Linux only, chosen by `match target`: `Ring`, `Mapped`, `Queue`, `pending`, `room`, `open_ring`, `close_ring`; `Entry`, `read_entry`, `write_entry`, `poll_entry` with `poll_in` and `poll_out`, `cancel_entry`, `submit`; `enter`; `Completion`, `reap`, `posted`, `error_of_result`; `landed`, what the kernel stored into the buffer of a read (section 4.11) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
-| `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `Rmw`, `rmw_value`, `RmwFits`, `rmw`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_rmw` (section 4.10) |
-| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; an array of a `Plain` type, `same_take`, `same_skip`, `same_move`, `cells_same`, `room_split`, `place_shift`, `part_fits`, `part_split`, `part_inside`, `split_at`, `past_both`, `reads_same`, `rep_cells_len`, `room_head`, `room_tail`, `window_inside`, `as_long`, `numbers_cells`, `when_sized`, `when_sized_yes`, `whole_array`, `all_room`, `valid_cells` and `plain_array`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Sees`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves, among them `sees_intro`, `sees_elim`, `sees_forget` and `acquires_none`; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `Rmw`, `rmw_value`, `RmwFits`, `rmw`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_rmw`; `RiseCell`, `rise_share`, `rise_unshare`, `rise_whole_seen`, `rise_turn_last`, `rise_below`, `risen`, `rise_load`, `rise_store` (section 4.10) |
+| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `pick`, `Pick`, `is_held`, `niche_number`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_niche`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_niche`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; an array of a `Plain` type, `same_take`, `same_skip`, `same_move`, `cells_same`, `room_split`, `place_shift`, `part_fits`, `part_split`, `part_inside`, `split_at`, `past_both`, `same_niche`, `reads_same`, `rep_cells_len`, `room_head`, `room_tail`, `window_inside`, `as_long`, `numbers_cells`, `when_sized`, `when_sized_yes`, `whole_array`, `all_room`, `valid_cells` and `plain_array`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device`, which are definitions (sections 4.2 and 4.6) |
-| `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
-| `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free, and a ticket while it is taken. `issued(tickets)`, the `Law` of the tickets, a counter at or below `tickets`; `Tickets(book, tickets, count)`, a `Token` of `count` tickets; `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`, which takes the number of tickets and gives them all; `lock`, a compare and exchange at `.Acquire` in a loop, which takes a ticket and gives the `P` and the guard; `unlock`, which takes the guard and the `P`, gives the ticket back, and is a store at `.Release`; `cancel`, which takes the whole `Stake`, the whole `Seen` and every ticket, and gives the access to the flag back, with `Eq(state, 0)` and the `P` (section 4.10) |
-| `arc.lus` | `Arc`, a shared handle over a block of a count and a value. The count is an atomic cell whose value 0 is `.Final` and whose every other value is `.Open`, in an `.Atomic` invariant with the count of the handles in ghost state. A handle holds a part of the `Stake`, of the `Seen` of the count, of the access to the value and of the `Alloc`, so the value is objective and `new`, `clone` and `drop` owe `Objective(T)` (section 3.8). `new`; `clone`, a compare and exchange at `.Relaxed` in a loop with a checked add, which gives `.None` where the count is full; `get`; `drop`, a subtract at `.Release`, and on the last handle a fence at `.Acquire`, a `cancel`, an `unshare` and a `free` (section 4.10) |
+| `dlist.lus` | a doubly linked list of `u64`: `DList`, with its allocator and its instance in its type, and `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the token of the allocator of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
+| `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free, and a ticket while it is taken. `issued(tickets)`, the `Law` of the tickets, a counter at or below `tickets`; `Tickets(book, tickets, count)`, a `Token` of `count` tickets; `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`, which takes the number of tickets and gives them all; `lock`, a compare and exchange at `.Acquire` in a loop, which takes a ticket and the thread's `Blocking` and gives the `P`, the guard and the `Blocking`; `unlock`, which takes the guard and the `P`, gives the ticket back, and is a store at `.Release`; `cancel`, which takes the whole `Stake`, the whole `Seen` and every ticket, and gives the access to the flag back, with `Eq(state, 0)` and the `P` (section 4.10) |
+| `arc.lus` | `Arc`, a shared handle over a block of a count and a value. The count is an atomic cell whose value 0 is `.Final` and whose every other value is `.Open`, in an `.Atomic` invariant with the count of the handles in ghost state. A handle holds a part of the `Stake`, of the `Seen` of the count, of the access to the value and of the `Alloc`, so the value is objective and `new`, `clone` and `drop` owe `Objective(T)` (section 3.8). `new`; `clone`, a load at `.Relaxed`, then a compare and exchange at `.Relaxed` in a loop with a checked add, which gives `.None` where the count is full; `get`; `drop`, a subtract at `.Release`, and on the last handle a fence at `.Acquire`, a `cancel`, an `unshare` and a `free` (section 4.10) |
 
 `hello.lus` in `examples/` is a `main` that prints two lines. `heap.lus`
 opens the heap, and makes and frees a `Vec`. `binary_search.lus` is binary search
@@ -10607,22 +13114,24 @@ closes it:
 
 ```lus
 (Ref, Access) = std.memory;
-(Host, Str) = std.effects;
+(Event, Host, Str) = std.effects;
 
 extern File: 0 Type;
 extern Open: function (file: Ref(File)) -> tracked Type;
 
 extern fopen: function (
-    host: Host,
+    done: List(Event),
+    host: Host(done),
     path: Ref(Str),
     path_bytes: 0 Str,
     path_read: Access(path, path_bytes, part = _),
     mode: Ref(Str),
     mode_bytes: 0 Str,
     mode_read: Access(mode, mode_bytes, part = _),
-) -> (host, path_read, mode_read, made: Option((file: Ref(File), open: Open(file))));
+) -> (host: Host(append(_, done)), path_read, mode_read, made: Option((file: Ref(File), open: Open(file))));
 
-extern fclose: function (host: Host, file: Ref(File), open: Open(file)) -> (host, status: i32);
+extern fclose: function (done: List(Event), host: Host(done), file: Ref(File), open: Open(file))
+    -> (host: Host(append(_, done)), status: i32);
 ```
 
 `File` is a `0 Type`: the program handles none of its bytes, and holds no
@@ -10640,18 +13149,18 @@ nothing it was not asked to. A declared tracked function ends the access:
 the cell stays the thread's.
 
 ```lus
-(Host) = std.effects;
+(Event, Host) = std.effects;
 (Ref, Access, read) = std.memory;
 (target) = std.target;
 
-extern error_cell_of_macos: function (host: Host)
-    -> (host, at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) = "__error";
-extern error_cell_of_linux: function (host: Host)
-    -> (host, at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) =
+extern error_cell_of_macos: function (done: List(Event), host: Host(done))
+    -> (host: Host(append(_, done)), at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) = "__error";
+extern error_cell_of_linux: function (done: List(Event), host: Host(done))
+    -> (host: Host(append(_, done)), at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) =
     "__errno_location";
 extern error_cell_done: tracked function (at: Ref(i32), number: 0 i32, access: Access(at, .Init(number)));
 
-error_number = function (host: Host) -> (host, number: i32) {
+error_number = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), number: i32) {
     (at) = match target {
         .Arm64Apple { error_cell_of_macos() }
         .X86_64Linux { error_cell_of_linux() }
@@ -10669,17 +13178,85 @@ program calls one of the two, and the other is no symbol it links.
 uses, `open`, `read`, `write`, `close`, `fstat`, `clock_gettime`,
 `nanosleep`, `getenv`, `socket`, `setsockopt`, `bind`, `listen`, `accept`,
 `connect`, `getsockname`, `send`, `recv` and `poll`, under their C names
-and not `pub`; what it exports is named in full words. Each call takes the
-`Host` and gives it back. A call that fails gives `.Error` of an `Error`,
+and not `pub`; what it exports is named in full words. A record that C
+fills whole where it succeeds, the `struct stat` of `fstat`, the `timespec`
+of `clock_gettime` and the `sockaddr_in` of `accept` and `getsockname`,
+goes in as an empty cell from `alloca`, and the extern gives its cells back
+with a fact that they are full where the call succeeded. Each call takes the
+`Host` and gives it back with what it did in front (section 4.2). `read`
+writes its event in its type, `Host(.Cons(.Read(descriptor, fresh), done))`
+with `fresh` the bytes it read, and every other call gives `Host(append(_,
+done))`. A call that fails gives `.Error` of an `Error`,
 the `errno` it left read by `last_os_error` with the `Host` it gave back.
 `Error` has one constructor for each code it names, and `.Other(number)`;
 `number_of` and `error_of` go between a name and its number on the
-machine.
+machine. The library declares no C function that formats: a number or a
+value is written as text by a function of the language.
 
-A file and a socket are a `Descriptor` with an `Open(file)`: the right to
-use it, which `close_descriptor` takes. `open_file`, `connect_tcp`,
-`listen_tcp` and `accept_connection` give the two; a read, a write, a
-status and a wait take the `Open` and give it back. A buffer is a
+A file and a socket are a `Descriptor` with an `Open(file, waits)`: the
+right to use it, which `close_descriptor` takes, at the mode the call that
+opened it set. `Waits` says how a read or a write of it waits: `.Never` on
+no other party, as a regular file, whose read takes the time the disk takes;
+`.Blocking` until a peer acts, the other end of a socket, a pipe or a
+terminal, which may never act; `.NonBlocking` not at all, failing with
+`.WouldBlock` where it would wait. A call on a descriptor asks, beside its
+`Open`, `May(waits)`: the `Blocking` of `effects.lus` at `.Blocking` and
+`Unit` otherwise. A wait of `milliseconds` asks `Forever(milliseconds)`:
+`Blocking` where it is `-1`, with no bound, and `Unit` where the clock ends
+it. Each comes back.
+
+```
+pub Waits = 0 type { pub Never, pub Blocking, pub NonBlocking };
+pub Open = tracked type (file: Descriptor, waits: Waits) { Open };
+pub Opened = type (waits: Waits) { pub Opened(file: Descriptor, open: Open(file, waits)) };
+pub Accepted = type (waits: Waits) {
+    pub Accepted(file: Descriptor, open: Open(file, waits), peer: Endpoint),
+};
+pub Stopped = type { pub Failed(error: Error), pub Cancelled, pub TimedOut };
+pub May = function (waits: Waits) -> tracked Type {
+    match waits {
+        .Never { Unit }
+        .Blocking { Blocking }
+        .NonBlocking { Unit }
+    }
+};
+pub Forever = function (milliseconds: i32) -> tracked Type {
+    match milliseconds < 0 {
+        .Yes { Blocking }
+        .No { Unit }
+    }
+};
+```
+
+`open_file`, `connect_tcp` and `listen_tcp` give an `Opened(waits)`, the
+descriptor with its `Open` at the mode the call set, and
+`accept_connection` an `Accepted(waits)`, which holds the peer's
+`Endpoint` too. `open_file` and `connect_tcp` open at `.Blocking`.
+`socket_tcp`, `listen_tcp` and `accept_connection` take the mode of the
+socket they give, `mode`, a `const` binder, since `Waits` is erased: a call
+writes `mode = .NonBlocking`. A socket waits on a peer, so its mode is
+never `.Never`: each takes `OnPeer(mode)`, `Empty` at `.Never` and `Unit`
+otherwise, which the checker finds. `accept_connection` gives the connection
+at `mode`, whatever the listener's: on Linux `accept4` sets it, and on
+macOS `fcntl` sets it after, always, since there `accept` passes the
+listener's mode on. On Linux every socket the library makes is closed on
+`exec`. `socket_tcp` gives a socket for a `.Connect` request of
+`driver.lus`, and the `.Accept` request gives an `Accepted(.NonBlocking)`,
+so the connection is the descriptor of the next request.
+`set_nonblocking` takes an `Open` at any mode and gives it back at
+`.NonBlocking`, or at its old mode with the `Error` where the system
+refuses; the flag belongs to the open file, so every descriptor that
+shares it is changed. `shutdown_write` ends the sending half of a socket
+and keeps the reading one: a peer that has sent all it will says so and
+still reads the answer. `wait_until(file, interest, until)` waits in `poll`
+until the descriptor is ready for what `Interest` says, `.Readable` or
+`.Writable`, or until the monotonic clock reaches `until`, and `never` waits
+with no end; a peer may never act, so it asks `Blocking`. It is how
+`inline` performs a request with a deadline (section 4.11).
+A read, a write, a status and a wait take the `Open` and give it back. A
+request of `driver.lus` that gives no value gives a `Stopped`: the error of
+the system, `.Cancelled` where the task was stopped, or `.TimedOut` where
+the request reached its deadline (section 4.11). A buffer is a
 `Ref(Array(u8, n))` with `size: usize` and `Eq(nat(size), n)`. `read_bytes`
 and `receive_bytes` take the whole access to a buffer that is `Filled`,
 and give it back at some content `after` with `Filled(after)`, the bytes
@@ -10689,6 +13266,45 @@ after), contents(fresh))`, and on `.Ok` a `Came(fresh)` whose `count` is
 cells of a `Filled` buffer through any part of its access, and on `.Ok`
 give a `Wrote(count)`, whose `written` is at most `count`. The two pairs
 have one shape.
+
+**Time.** A time is a `u64` of nanoseconds on a clock: `Instant` and
+`Duration` are names of `u64`, a point and a length, for the signatures
+that read them. `now(clock)` reads `.Monotonic`, which never goes back, or
+`.Calendar`, the time since 1970, which the system may set back; a time
+no `u64` holds, a date before 1970, is `.Error`. A deadline of
+`driver.lus` is an `Instant` of the monotonic clock. `never` is the largest `u64`, the deadline of a wait that
+has none; 584 years of nanoseconds fit below it. `after(now, duration)`
+is the `Instant` a `Duration` after another, `never` where the sum does not
+fit, and `elapsed(earlier, later)` the `Duration` between two, `.None`
+where `later` is before `earlier`. `sleep(duration)` sleeps on the thread
+for a `Duration`, and `sleep_until(until)` until the monotonic clock
+reaches `until`. The clock ends either wait, so neither asks `Blocking`. A
+signal that wakes one early ends it: `sleep` gives `Woken`, the error and
+the time left, and `sleep_until` gives `.Interrupted`, and the same call
+with the same `until` waits for the rest. A deadline becomes the two fields
+of a `timespec` only at the call of the system, by a division by a
+constant.
+
+**`io.lus`.** `read_exact` reads until a buffer is full, `write_all`
+writes until the first `count` bytes are sent, and `read_line` reads until
+a `delimiter`, each a loop of requests under one bound. Each returns its
+progress beside its `Result`, the count done, the buffer and its access and
+the `Open`, in every outcome: a stop or a deadline in the middle leaves the
+count that went, so no byte is lost and the caller goes on from there. A
+loop ends with `.Ok`, or with a `Short`:
+
+```
+pub Short = type { pub Closed, pub Full, pub Stopped(why: Stopped) };
+```
+
+`.Closed` is a call that moved no byte of a count that is not zero, the
+end of the stream or a write of none; `.Full` a buffer full with no
+delimiter; `.Stopped` a request that was stopped or reached its deadline.
+`read_line` starts from the `held` bytes a read before left in the buffer,
+scans only the new ones, and leaves the bytes after the line in the buffer,
+up to the count it gives, for the next. Each turn of the loops moves the
+count up or leaves, so they end by a measure the checker finds (section
+2.14).
 
 `environment_variable` gives a `Variable` whose value is `Frozen`, read as
 a literal is (section 4.6). A send to a socket whose peer is gone is
@@ -10829,6 +13445,14 @@ program: it is a limit of the compiler. The table lists every code. It
 grows with the compiler, and the compiler has a test that reads it. A code
 that is retired keeps its row, marked retired, with what it was.
 
+An error writes a term so that it resolves where the error stands, and so
+that a type it writes out to declare checks where it is copied: a name the
+file binds from another module is written bare, a name of a module the file
+binds to a name is written behind that name, `memory.Access`, and any other
+name of another module is written behind the module's whole path,
+`std.memory.Access`, which every file reaches through its root (section
+2.9).
+
 | Code | Error | What it shows |
 |---|---|---|
 | LUS0001 | syntax error | The token that was found and the tokens that could come there. `(name)` in a value where no tuple type with a field `name` is expected is the grouping error under this code, "write `{ e }`": the checker reports it, where the expected type is known (section 2.13). |
@@ -10851,8 +13475,10 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1011 | a `pub` signature mentions a private name | The `pub` definition or constructor, and the private definition its type mentions: "`make` is `pub` and its type mentions `Secret`, which is not". |
 | LUS1012 | a label is never mentioned | The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
 | LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
-| LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. |
-| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). |
+| LUS1014 | an unknown attribute | The name, and the attributes there are: `inline`, `noinline`, `cold`, `tagged` (section 2.2). |
+| LUS1015 | an attribute that does not fit where it stands | The attribute, and why: it stands before what is not a definition of a `function` that runs, it takes no arguments, it is written twice, `inline` stands beside `noinline`, or the list `#[]` is empty; `tagged` stands before what is not the definition of a `type` that needs a tag, has no argument, has one that is not `u8`, `u16`, `u32` or `u64`, or has a width that does not hold the number of the last constructor. |
+| LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
+| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). A tuple whose fields give no type: "`one` and `two` hold the same value, which the type of `access` names", or "`bytes` holds an expression that a later field's type names", with the tuple type the fields would make, to declare (section 2.13). A loop whose every exit names a value bound inside it: "the loop's type is the type of an exit that names nothing bound inside the loop", with the type the first exit makes, to declare where the loop is bound (section 2.13). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. When no constructor of the type fits there at all, that the `match` takes no branch. |
 | LUS2004 | retired | Was "ambiguous constructor". A constructor is `.name` in the type the place expects, or `Type.name` (section 2.3). |
 | LUS2005 | retired | Was "cannot decide whether a constructor fits". An index equation that no rule decides is a hypothesis of the branch (section 2.6). |
@@ -10861,15 +13487,15 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2008 | wrong number of arguments | The explicit parameters, by name, and how many arguments came. The same for the parameters of a lambda, the fields of a tuple value, the arguments of a `type` with parameters, and the fields a pattern takes by position. |
 | LUS2009 | no binder of that name | The name, and the binders of what is called: "`name` is not a binder of `f`". In a pattern, the fields of the constructor or of the tuple: "`name` is not a field of `.Some`". A name that the binders of a lambda or the entries of a pattern give twice is the same error. |
 | LUS2010 | a value that is not a function is called | Its type. |
-| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `pub` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.deref` before a field or an index is "write `p.x`: the step goes through the address", and `.deref` on what is no `Ref` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. |
+| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `pub` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.deref` before a field or an index is "write `p.x`: the step goes through the address", and `.deref` on what is no `Ref` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). |
 | LUS2012 | a block has no value, and one is expected here | The block, the `;` or the binding it ends with, and the type that is expected. The fix is to drop the `;` of the last expression, or to add an expression. Where a tuple type of class `tracked` is expected a block with no value is accepted: no field of it is named, and its fields are found (section 2.7). |
-| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern`, or what it is when it is not a declared type: a function type, `Type`. |
+| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
 | LUS2016 | an operator cannot be used here | The reason: an erased position with no statement of its own to put the operator in front of, such as a type or an erased argument. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `0 Type`, `tracked Type`, `1 Type` or `* Type`. |
-| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` and `1 Heap` do not fit, `tracked Heap`, `* u64` and `0 Nat` say nothing, `tracked u64` says "write `0 u64`", `Option(0 Thread(R))` stands inside a larger type. So are `1 function` and `* function`, `0 function` on a function that its result erases already, a binder of a type known to be used once in a `0 function` that does not write `0`, `0` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `0`, a proof or a `Nat`, or inside `const`, `0` on a key, the type `const T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `const U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `const T` on a key and at the head of a result stands on a type of any class: `-> const Unit` is no error (section 2.15). |
-| LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `1` whose type at the call is not in the program: "`x` is written `1`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). |
+| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` and `1 Heap` do not fit, `tracked Heap`, `* u64` and `0 Nat` say nothing, `tracked u64` says "write `0 u64`", `Option(0 Thread(R))` stands inside a larger type. So are `1 function` and `* function`, `0 function` on a function that its result erases already, a binder of a type known to be used once in a `0 function` that does not write `0`, `0` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `0`, a proof or a `Nat`, or inside `const`, `0` on a key, the type `const T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `const U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `const T` on a key and at the head of a result stands on a type of any class: `-> const Unit` is no error (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
+| LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `1` whose type at the call is not in the program: "`x` is written `1`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). The result type of an async function that is a token alone: "the result of an async function is a value its frame holds, and this type holds no value of the program", fix "give the token back beside a value, `-> (value: T, token: P)`, or keep it outside the task and give the task what it needs" (section 2.5). |
 | LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`", "`base` comes before `len`", "`T` is erased; write it after `cap`", "write `name`", "leave it out", "write `.Yes`", "`new` takes its arguments by name: write `cap = 16`", "`le_trans` takes its arguments by position". An entry that a call gives twice: "write it once". |
 | LUS2021 | a hole in a runtime position | The hole, and the value unification gives: "write `head` here". A hole stands in an erased position only. A token is never a hole: the search finds it, or the call names it. |
 | LUS2022 | a default on a binder the call cannot leave out | The binder and its type: "`u64` runs; a value that runs is written at the call". At a call, a default that does not fit there: the binder and its value. An implicit binder may have a default (section 2.3). |
@@ -10893,19 +13519,21 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2040 | a write to a top-level definition | The name: "`limit` is a top-level definition, and nothing writes it: bind a local, `limit_now = limit;`" (section 2.7). |
 | LUS2041 | a mention of `main` | Where `main` is named: a call of it, `self` inside it, or its name as a value or in a type. Nothing names `main` but its definition (section 4.2). |
 | LUS2042 | a `match` on an `Exited` | The scrutinee: "an `Exited` is never taken apart: give it back, in the result of the function, up to `main`" (section 4.2). |
+| LUS2043 | an `await` where no async body stops | One text for each cause, with the line of the `await`, then why and the fix as code: outside an async function, "`await` outside an async function: `name` is not `async`", fix "write `name = async function (...) -> T { ... }`, or await in an async function that calls it"; inside an expression, "the task stops here, and what is evaluated before it would be kept with no name", fix "bind it first: `x = e.await;` in front of the statement, and read `x` where the `await` stood"; in a lambda or a local function, "a lambda is a code address with no state of its own, so it cannot stop", fix "await before the lambda and pass the value in"; in the start value of a loop's state, "the loop has not begun, so no turn of it can stop", fix "bind it before the loop: `first = e.await; loop (x: T = first) { ... }`"; an async function that awaits itself, "`ping` awaits itself, through `pong`: its frame would hold a slot for its own frame, which has no size", fix "write the recursion as a loop over an explicit stack of the work left" (section 2.5). A part of the function not checked because another part failed is not listed, and a failed build of the parts is reported once. |
+| LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes"; code after a loop that awaits that names what the loop binds, "the code after the loop at line 6 names `count`, which the loop binds", fix "give the `count` of the loop another name"; a request that names a fact a pattern left out, "this request names the `proof` that `.Yes` leaves out at line 18, which has no name", fix "name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out" (section 2.5). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lex` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
 | LUS3004 | retired | Was "cannot infer the measure". A recursion that no rule proves to end is LUS5005. |
 | LUS3005 | `Valid` or `Kept` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a byte not known to be a number at an integer, a number at a `Ref`, a tag of no constructor, or the field that keeps the type from being whole (section 3.5). Of `Kept`, the byte that is not the value's: a piece at an integer, and below part 1 a full byte at padding. Where the length is what fails, what LUS3001 shows of `Eq(length(bytes), size(T))`. Where the bound of an address is, the address and the type it is read at. Where a field of the proof is not proved, its type. |
 | LUS3006 | the depth of a type is not below a level | The type, the level, and the `Mask` that the type reaches, with the field it stands in, and what LUS3001 shows of the `Lt(bound, level)` that failed. Where a part of the type is not computed, a type variable or an application of a variable, that part: the fact `Lt(depth(P), level)` of it in scope decides it. A level of `0` is above no depth (section 3.6). |
-| LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` that would decide it (section 3.8). |
-| LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Stake` was neither cancelled nor made permanent, an `Exited` was not given back (section 4.2). `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
+| LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` or, for a capture, `Capturable(P)` that would decide it (section 3.8). |
+| LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Future` was never awaited or spawned, "`fut` is a future that was never awaited or spawned", why "calling an async function runs nothing; the work starts where the future is awaited or given to a driver", fix "`x = fut.await;`, or `driver.spawn(fut, ...)`", a `Child` was not joined, a `Group` was not closed, a `Stake` was neither cancelled nor made permanent, an `Exited` was not given back (section 4.2). `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
 | LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. An erased or a tracked function used as a value in a position that runs: it has no address. `x = .Uninit;`: a value of an erased type in a position that runs. |
 | LUS4003 | a runtime match on an erased value | The value, its type and the class it is held at, and the constructors that fit its type. In a function that runs, a value that is erased or held `tracked` is taken apart only where at most one constructor fits (rule 5 of 1.3). |
 | LUS4004 | a lambda or a local function captures a runtime variable | The variable, held at `*`, `1` or `tracked`, and where the lambda mentions it. What a lambda needs of the program goes in as explicit state (section 4.5). It is for a lambda that runs: a lambda where an erased value is expected only mentions the variables of the enclosing scope (section 2.5). |
-| LUS4005 | a read of a cell that is not full | The path, and where it was emptied: "`x` is uninit since line 12, where it was moved". When the content is stuck, what it is stuck on. When the value it holds may have an empty cell in it, the part that is not written out, or the cell that is `.Uninit`, and the type that may hold an array (section 3.1). A record asked whole one of whose fields is `.Uninit`: that field. A step inside a cell that is not known to be full: the content of the cell (section 4.6). |
-| LUS4006 | a cell that cannot die | The cell and what it holds, at `}`, at `free` or at a write: "`x` holds a `Vec`: it cannot be dropped", "cannot be freed". A write over a full content of class `1` would drop it the same way. |
+| LUS4005 | a read of a cell that is not full | The path, and where it was emptied: "`x` is uninit since line 12, where it was moved". When the content is stuck, what it is stuck on. When the value it holds may have an empty cell in it, the part that is not written out, or the cell that is `.Uninit`, and the type that may hold an array (section 3.1). Where the type holds no array but its layout is stuck, that the layout is not known: `Filled` of it does not compute, and only a fact in scope gives it (sections 2.10, 3.1). A record asked whole one of whose fields is `.Uninit`: that field. A step inside a cell that is not known to be full: the content of the cell (section 4.6). |
+| LUS4006 | a cell that cannot die | The cell and what it holds, at `}`, at `free` or at a write: "`x` holds a `Vec`: it cannot be dropped", "cannot be freed". A cell of static memory at the `}` of `main` that holds a content of class `1` or a token (section 4.2). A write over a full content of class `1` would drop it the same way. |
 | LUS4007 | retired | Was "a write that breaks a later field". A field may be written while the others stand: the whole is checked where it is asked (section 2.10). |
 | LUS4008 | two addresses neither the same nor apart | Where no candidate is proved at the address that is asked: that address, the address of a candidate that is not proved apart from it, and the counterexample of 3.1: "I do not know that `p` is `q`: `p = 16`, `q = 24`". For a content split on two indices, the side that fails, with its counterexample (section 3.1). |
 | LUS4009 | retired | Was "a lend at a call does not match the parameter". There are no lends: a call takes an address, and the access to its cell is a token (section 2.10). |
@@ -10924,7 +13552,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6), and so is a path to a field of a record in a cell outside that module. So is a cut or a mend by field of a `Device` there (section 4.6). The message names the token it is about: "the access to `p`", or "the `Device` of `p`" for a `Device`. |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.ref` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
-| LUS4025 | a mask or an open invariant is stored | The type of a field of a `type` that mentions a `Mask` or an `Opened`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
+| LUS4025 | a mask, an open invariant or a `Blocking` is stored | The type of a field of a `type` that mentions a `Mask`, an `Opened` or a `Blocking`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
 | LUS4026 | an order that its instruction does not admit | The instruction, the order the call gives, and the orders the instruction admits (section 4.10): a load or the `failure` of a compare and exchange at `.Release` or `.AcquireRelease`, a store at `.Acquire` or `.AcquireRelease`, a fence at `.Relaxed`. An order that is a key of the function the call stands in is judged where that function is called. |
 | LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange` or `seq_rmw` at an address that `cells` lists (section 4.8). |
@@ -10938,7 +13566,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6002 | a runtime binder has no layout | The binder in the program, or the step that lays the type out, and the erased value its type is stuck on, the length that runs, or that the type takes `2^64` bytes or more: "`Array(u64, nat(count))` has no layout here: `count` runs; allocate it". |
 | LUS6003 | retired | Was "a recursive call needs a new lambda type at every turn". A lambda captures no runtime variable (section 2.5). |
 | LUS6004 | a definition calls itself at a larger type | The call, and the two instances, with their `Type` arguments and keys: the one being built and the larger one it asks for. A chain of instances of one cycle that grows past 256 is the same error: that depth is a limit of the compiler. |
-| LUS6005 | `main` has the wrong type | Its type, and the ones it may have: `function (host: Host) -> (host)`, `-> Exited` or `-> Result((host: Host), Exited)`. A file built with no `main`: "the file has no `main`", at the start of the file. |
+| LUS6005 | `main` has the wrong type | Its type, and the ones it may have: `function (host: Host(.Nil)) -> (host: Host(_))`, `-> Exited` or `-> Result((host: Host(_)), Exited)`. A file built with no `main`: "the file has no `main`", at the start of the file. |
 | LUS6006 | an `extern` symbol has two C types | The two declarations, or the two instances of one generic `extern`, and the C types each gives the symbol. An erased function, a tracked function and an instruction of the backend's table are no symbols. |
 | LUS6007 | retired | Was "a function value with captures is stored or returned". A function value is a code address (section 5). |
 | LUS6008 | an instance erases a binder the generic body reads or matches on | The definition, the argument and the binder: "give `T` the class `*` or `1`, or match on a type with a tag". |
@@ -10951,7 +13579,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6015 | a vector crosses to C | The call and the `extern`: "no vector crosses to C: pass the address of a cell that holds it". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all, a `type` read again at the same parameters not counted. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit that stopped it: 10,000,000 steps, 2,000 calls nested that are not in tail position, 2^24 cells and elements in the checker's memory, or a depth of 10,000. |

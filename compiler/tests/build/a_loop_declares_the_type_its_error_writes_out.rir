@@ -1,0 +1,79 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the held loop stopped on 7"
+string s1 = "the held loop stopped on another count"
+string s2 = "the named loop gave 7 and its start"
+string s3 = "the named loop gave another sum"
+cell d0: i64 = { 22 }
+
+function main_dmain() -> () total {
+b0():
+    v0 = data d0
+    v1 = load v0 : i64
+    v2 = call main_dheld(v1)
+    v3 = const 7
+    v4 = compare eq i64 v2, v3 : Dec
+    switch v4 { Yes => b1, No => b2 }
+b1():
+    v5 = string s0
+    v6 = callsymbol puts(v5)
+    jump b3()
+b2():
+    v7 = string s1
+    v8 = callsymbol puts(v7)
+    jump b3()
+b3():
+    v9 = data d0
+    v10 = load v9 : i64
+    v11 = call main_dnamed(v10)
+    v12 = const 29
+    v13 = compare eq i64 v11, v12 : Dec
+    switch v13 { Yes => b4, No => b5 }
+b4():
+    v14 = string s2
+    v15 = callsymbol puts(v14)
+    jump b6()
+b5():
+    v16 = string s3
+    v17 = callsymbol puts(v16)
+    jump b6()
+b6():
+    return
+}
+
+function main_dheld(v0: i64) -> (i64) total {
+b0(v0: i64):
+    jump b1(v0)
+b1(v1: i64):
+    v2 = const 10
+    v3 = compare ult i64 v1, v2 : Dec
+    switch v3 { Yes => b2, No => b3 }
+b2():
+    jump b4(v1)
+b3():
+    v5 = const 3
+    v6 = int subnuw i64 v1, v5
+    jump b1(v6)
+b4(v4: i64):
+    return v4
+}
+
+function main_dnamed(v0: i64) -> (i64) total {
+b0(v0: i64):
+    jump b1(v0)
+b1(v1: i64):
+    v2 = const 10
+    v3 = compare ult i64 v1, v2 : Dec
+    switch v3 { Yes => b2, No => b3 }
+b2():
+    jump b4(v1, v0)
+b3():
+    v6 = const 3
+    v7 = int subnuw i64 v1, v6
+    jump b1(v7)
+b4(v4: i64, v5: i64):
+    v8 = int add i64 v4, v5
+    return v8
+}
+
+main = main_dmain

@@ -1,0 +1,647 @@
+variant Option_ptr_i64_i64_i64 { None; Some(tuple); }
+variant Option_i64_i64_ptr { None; Some(Vec); }
+variant Maybe { Yes; No; }
+variant Dec { Yes; No; }
+variant Result_ptr_i64_i64_i64 { Ok; Error(State); }
+variant niche Option_ptr { None; Some(ptr); }
+variant ptr_test { equal; differ; }
+variant u64_checked { value(i64); overflow; }
+variant Result_i64 { Ok(i64); Error; }
+variant niche Result_ptr { Ok(ptr); Error; }
+layout State = struct { ptr, i64, i64, i64 }
+layout tuple = struct { State }
+layout Vec = struct { i64, i64, ptr }
+layout tuple_1 = struct { Vec }
+symbol puts(const ptr) -> int
+symbol exit(int)
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol memmove(ptr, const ptr, i64) -> ptr
+string s0 = "out of memory"
+string s1 = "the arena is full"
+string s2 = "7 and 9 came back"
+string s3 = "the items are wrong"
+string s4 = "the arena is closed"
+string s5 = "a cell is still out"
+string s6 = "the arena is full"
+string s7 = "the arena is full"
+
+function main_dmain() -> () {
+b0():
+    v0 = const 64
+    v1 = call main_dopen(v0)
+    switch v1 { None => b1, Some => b2 }
+b1():
+    v6 = string s0
+    v7 = callsymbol puts(v6)
+    v8 = const 1
+    callsymbol exit(v8)
+    unreachable
+b2(v2: ptr, v3: i64, v4: i64, v5: i64):
+    v9 = const 0
+    v10 = slot State
+    v11 = fieldaddr v10, State, 0
+    store v11, v2
+    v12 = fieldaddr v10, State, 1
+    store v12, v3
+    v13 = fieldaddr v10, State, 2
+    store v13, v4
+    v14 = fieldaddr v10, State, 3
+    store v14, v5
+    v15 = call std_dvec_dnew_d2(v10, v9)
+    v16 = fieldaddr v10, State, 0
+    v17 = load v16 : ptr
+    v18 = fieldaddr v10, State, 1
+    v19 = load v18 : i64
+    v20 = fieldaddr v10, State, 2
+    v21 = load v20 : i64
+    v22 = fieldaddr v10, State, 3
+    v23 = load v22 : i64
+    switch v15 { None => b3, Some => b4 }
+b3():
+    v27 = string s1
+    v28 = callsymbol puts(v27)
+    v29 = const 1
+    callsymbol exit(v29)
+    unreachable
+b4(v24: i64, v25: i64, v26: ptr):
+    v30 = slot tuple_1
+    v31 = fieldaddr v30, tuple_1, 0
+    v32 = fieldaddr v31, Vec, 0
+    store v32, v24
+    v33 = fieldaddr v30, tuple_1, 0
+    v34 = fieldaddr v33, Vec, 1
+    store v34, v25
+    v35 = fieldaddr v30, tuple_1, 0
+    v36 = fieldaddr v35, Vec, 2
+    store v36, v26
+    v37 = slot State
+    v38 = fieldaddr v37, State, 0
+    store v38, v17
+    v39 = fieldaddr v37, State, 1
+    store v39, v19
+    v40 = fieldaddr v37, State, 2
+    store v40, v21
+    v41 = fieldaddr v37, State, 3
+    store v41, v23
+    v42 = call std_dvec_dgrow_d3(v37, v30)
+    v43 = fieldaddr v37, State, 0
+    v44 = load v43 : ptr
+    v45 = fieldaddr v37, State, 1
+    v46 = load v45 : i64
+    v47 = fieldaddr v37, State, 2
+    v48 = load v47 : i64
+    v49 = fieldaddr v37, State, 3
+    v50 = load v49 : i64
+    switch v42 { Yes => b5, No => b6 }
+b5():
+    v51 = const 7
+    call std_dvec_dpush_d4(v30, v51)
+    v52 = slot State
+    v53 = fieldaddr v52, State, 0
+    store v53, v44
+    v54 = fieldaddr v52, State, 1
+    store v54, v46
+    v55 = fieldaddr v52, State, 2
+    store v55, v48
+    v56 = fieldaddr v52, State, 3
+    store v56, v50
+    v57 = call std_dvec_dgrow_d3(v52, v30)
+    v58 = fieldaddr v52, State, 0
+    v59 = load v58 : ptr
+    v60 = fieldaddr v52, State, 1
+    v61 = load v60 : i64
+    v62 = fieldaddr v52, State, 2
+    v63 = load v62 : i64
+    v64 = fieldaddr v52, State, 3
+    v65 = load v64 : i64
+    switch v57 { Yes => b7, No => b8 }
+b6():
+    v114 = string s7
+    v115 = callsymbol puts(v114)
+    v116 = const 1
+    callsymbol exit(v116)
+    unreachable
+b7():
+    v66 = const 9
+    call std_dvec_dpush_d4(v30, v66)
+    v67 = const 0
+    v68 = call std_dvec_dget_d5(v30, v67)
+    v69 = const 1
+    v70 = call std_dvec_dget_d5(v30, v69)
+    v71 = int addnuw i64 v68, v70
+    v72 = const 16
+    v73 = compare eq i64 v71, v72 : Dec
+    switch v73 { Yes => b9, No => b10 }
+b8():
+    v111 = string s6
+    v112 = callsymbol puts(v111)
+    v113 = const 1
+    callsymbol exit(v113)
+    unreachable
+b9():
+    v74 = string s2
+    v75 = callsymbol puts(v74)
+    jump b11()
+b10():
+    v76 = string s3
+    v77 = callsymbol puts(v76)
+    jump b11()
+b11():
+    call std_dvec_dclear_d6(v30)
+    v78 = fieldaddr v30, tuple_1, 0
+    v79 = fieldaddr v78, Vec, 0
+    v80 = load v79 : i64
+    v81 = fieldaddr v30, tuple_1, 0
+    v82 = fieldaddr v81, Vec, 1
+    v83 = load v82 : i64
+    v84 = fieldaddr v30, tuple_1, 0
+    v85 = fieldaddr v84, Vec, 2
+    v86 = load v85 : ptr
+    v87 = slot State
+    v88 = fieldaddr v87, State, 0
+    store v88, v59
+    v89 = fieldaddr v87, State, 1
+    store v89, v61
+    v90 = fieldaddr v87, State, 2
+    store v90, v63
+    v91 = fieldaddr v87, State, 3
+    store v91, v65
+    call std_dvec_dfree_d7(v87, v80, v83, v86)
+    v92 = fieldaddr v87, State, 0
+    v93 = load v92 : ptr
+    v94 = fieldaddr v87, State, 1
+    v95 = load v94 : i64
+    v96 = fieldaddr v87, State, 2
+    v97 = load v96 : i64
+    v98 = fieldaddr v87, State, 3
+    v99 = load v98 : i64
+    v100 = call main_dclose(v93, v95, v97, v99)
+    switch v100 { Ok => b12, Error => b13 }
+b12():
+    v105 = string s4
+    v106 = callsymbol puts(v105)
+    v107 = const 0
+    callsymbol exit(v107)
+    unreachable
+b13(v101: ptr, v102: i64, v103: i64, v104: i64):
+    v108 = string s5
+    v109 = callsymbol puts(v108)
+    v110 = const 1
+    callsymbol exit(v110)
+    unreachable
+}
+
+function main_dopen(v0: i64) -> (Option_ptr_i64_i64_i64) total {
+b0(v0: i64):
+    v3 = sizeof i64
+    v4 = checked mul i64 v3, v0 : u64_checked
+    switch v4 { value => b4, overflow => b1 }
+b1():
+    v9 = make Option_ptr.None()
+    jump b3(v9)
+b2():
+    v10 = make Option_ptr.Some(v6)
+    jump b3(v10)
+b3(v1: Option_ptr):
+    switch v1 { None => b5, Some => b6 }
+b4(v2: i64):
+    v5 = int mulnuw i64 v3, v0
+    v6 = callsymbol malloc(v5)
+    v7 = null
+    v8 = equal v6, v7 : ptr_test
+    switch v8 { equal => b1, differ => b2 }
+b5():
+    v12 = make Option_ptr_i64_i64_i64.None()
+    return v12
+b6(v11: ptr):
+    v13 = const 0
+    v14 = const 0
+    v15 = make Option_ptr_i64_i64_i64.Some(v11, v13, v14, v0)
+    return v15
+}
+
+function std_dvec_dnew_d2(v0: ptr nonnull deref 32, v1: i64) -> (Option_i64_i64_ptr) total {
+b0(v0: ptr, v1: i64):
+    v2 = call main_darena__alloc__array_d9(v0, v1)
+    v3 = fieldaddr v0, State, 0
+    v4 = load v3 : ptr
+    v5 = fieldaddr v0, State, 1
+    v6 = load v5 : i64
+    v7 = fieldaddr v0, State, 2
+    v8 = load v7 : i64
+    v9 = fieldaddr v0, State, 3
+    v10 = load v9 : i64
+    switch v2 { None => b1, Some => b2 }
+b1():
+    v12 = make Option_i64_i64_ptr.None()
+    v13 = fieldaddr v0, State, 0
+    store v13, v4
+    v14 = fieldaddr v0, State, 1
+    store v14, v6
+    v15 = fieldaddr v0, State, 2
+    store v15, v8
+    v16 = fieldaddr v0, State, 3
+    store v16, v10
+    return v12
+b2(v11: ptr):
+    v17 = const 0
+    v18 = make Option_i64_i64_ptr.Some(v17, v1, v11)
+    v19 = fieldaddr v0, State, 0
+    store v19, v4
+    v20 = fieldaddr v0, State, 1
+    store v20, v6
+    v21 = fieldaddr v0, State, 2
+    store v21, v8
+    v22 = fieldaddr v0, State, 3
+    store v22, v10
+    return v18
+}
+
+function std_dvec_dgrow_d3(v0: ptr nonnull deref 32, v1: ptr nonnull) -> (Maybe) total {
+b0(v0: ptr, v1: ptr):
+    v2 = fieldaddr v1, Vec, 0
+    v3 = load v2 : i64
+    v4 = fieldaddr v1, Vec, 1
+    v5 = load v4 : i64
+    v6 = compare ult i64 v3, v5 : Dec
+    switch v6 { Yes => b1, No => b2 }
+b1():
+    v7 = make Maybe.Yes()
+    return v7
+b2():
+    v8 = checked add i64 v5, v5 : u64_checked
+    switch v8 { value => b3, overflow => b4 }
+b3(v9: i64):
+    v11 = int addnuw i64 v5, v5
+    v12 = make Result_i64.Ok(v11)
+    jump b5(v12)
+b4():
+    v13 = make Result_i64.Error()
+    jump b5(v13)
+b5(v10: Result_i64):
+    switch v10 { Ok => b6, Error => b7 }
+b6(v14: i64):
+    v15 = const 1
+    v16 = int addnuw i64 v14, v15
+    v17 = call std_dvec_dresize__to_d10(v0, v1, v16)
+    v18 = fieldaddr v0, State, 0
+    v19 = load v18 : ptr
+    v20 = fieldaddr v0, State, 1
+    v21 = load v20 : i64
+    v22 = fieldaddr v0, State, 2
+    v23 = load v22 : i64
+    v24 = fieldaddr v0, State, 3
+    v25 = load v24 : i64
+    switch v17 { Yes => b8, No => b9 }
+b7():
+    v36 = make Maybe.No()
+    return v36
+b8():
+    v26 = make Maybe.Yes()
+    v27 = fieldaddr v0, State, 0
+    store v27, v19
+    v28 = fieldaddr v0, State, 1
+    store v28, v21
+    v29 = fieldaddr v0, State, 2
+    store v29, v23
+    v30 = fieldaddr v0, State, 3
+    store v30, v25
+    return v26
+b9():
+    v31 = make Maybe.No()
+    v32 = fieldaddr v0, State, 0
+    store v32, v19
+    v33 = fieldaddr v0, State, 1
+    store v33, v21
+    v34 = fieldaddr v0, State, 2
+    store v34, v23
+    v35 = fieldaddr v0, State, 3
+    store v35, v25
+    return v31
+}
+
+function std_dvec_dpush_d4(v0: ptr nonnull, v1: i64) -> () total {
+b0(v0: ptr, v1: i64):
+    v2 = fieldaddr v0, Vec, 0
+    v3 = load v2 : i64
+    v4 = fieldaddr v0, Vec, 2
+    v5 = load v4 : ptr
+    v6 = elemaddr inbounds v5, i64, v3
+    store v6, v1
+    v7 = const 1
+    v8 = int addnuw i64 v3, v7
+    v9 = fieldaddr v0, Vec, 0
+    store v9, v8
+    return
+}
+
+function std_dvec_dget_d5(v0: ptr nonnull, v1: i64) -> (i64) total {
+b0(v0: ptr, v1: i64):
+    v2 = fieldaddr v0, Vec, 2
+    v3 = load v2 : ptr
+    v4 = elemaddr inbounds v3, i64, v1
+    v5 = load v4 : i64
+    return v5
+}
+
+function std_dvec_dclear_d6(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = fieldaddr v0, Vec, 0
+    v2 = const 0
+    store v1, v2
+    return
+}
+
+function std_dvec_dfree_d7(v0: ptr nonnull deref 32, v1: i64, v2: i64, v3: ptr nonnull) -> () total {
+b0(v0: ptr, v1: i64, v2: i64, v3: ptr):
+    call main_darena__free__array_d11(v0, v3)
+    return
+}
+
+function main_dclose(v0: ptr nonnull, v1: i64, v2: i64, v3: i64) -> (Result_ptr_i64_i64_i64) total {
+b0(v0: ptr, v1: i64, v2: i64, v3: i64):
+    v4 = const 0
+    v5 = compare eq i64 v2, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
+b1():
+    callsymbol free(v0)
+    v6 = make Result_ptr_i64_i64_i64.Ok()
+    return v6
+b2():
+    v7 = make Result_ptr_i64_i64_i64.Error(v0, v1, v2, v3)
+    return v7
+}
+
+function main_darena__alloc__array_d9(v0: ptr nonnull deref 32, v1: i64) -> (Option_ptr) total {
+b0(v0: ptr, v1: i64):
+    v2 = const 8
+    v3 = checked mul i64 v1, v2 : u64_checked
+    switch v3 { value => b1, overflow => b2 }
+b1(v4: i64):
+    v6 = int mulnuw i64 v1, v2
+    v7 = make Result_i64.Ok(v6)
+    jump b3(v7)
+b2():
+    v8 = make Result_i64.Error()
+    jump b3(v8)
+b3(v5: Result_i64):
+    switch v5 { Ok => b4, Error => b5 }
+b4(v9: i64):
+    v10 = call main_dcarve__top_d12(v0, v9)
+    v11 = fieldaddr v0, State, 0
+    v12 = load v11 : ptr
+    v13 = fieldaddr v0, State, 1
+    v14 = load v13 : i64
+    v15 = fieldaddr v0, State, 2
+    v16 = load v15 : i64
+    v17 = fieldaddr v0, State, 3
+    v18 = load v17 : i64
+    switch v10 { None => b6, Some => b7 }
+b5():
+    v30 = make Option_ptr.None()
+    return v30
+b6():
+    v20 = make Option_ptr.None()
+    v21 = fieldaddr v0, State, 0
+    store v21, v12
+    v22 = fieldaddr v0, State, 1
+    store v22, v14
+    v23 = fieldaddr v0, State, 2
+    store v23, v16
+    v24 = fieldaddr v0, State, 3
+    store v24, v18
+    return v20
+b7(v19: ptr):
+    v25 = make Option_ptr.Some(v19)
+    v26 = fieldaddr v0, State, 0
+    store v26, v12
+    v27 = fieldaddr v0, State, 1
+    store v27, v14
+    v28 = fieldaddr v0, State, 2
+    store v28, v16
+    v29 = fieldaddr v0, State, 3
+    store v29, v18
+    return v25
+}
+
+function std_dvec_dresize__to_d10(v0: ptr nonnull deref 32, v1: ptr nonnull, v2: i64) -> (Maybe) total {
+b0(v0: ptr, v1: ptr, v2: i64):
+    v3 = fieldaddr v1, Vec, 0
+    v4 = load v3 : i64
+    v5 = fieldaddr v1, Vec, 1
+    v6 = load v5 : i64
+    v7 = fieldaddr v1, Vec, 2
+    v8 = load v7 : ptr
+    v9 = call main_darena__resize_d13(v0, v8, v2)
+    v10 = fieldaddr v0, State, 0
+    v11 = load v10 : ptr
+    v12 = fieldaddr v0, State, 1
+    v13 = load v12 : i64
+    v14 = fieldaddr v0, State, 2
+    v15 = load v14 : i64
+    v16 = fieldaddr v0, State, 3
+    v17 = load v16 : i64
+    switch v9 { Ok => b1, Error => b2 }
+b1(v18: ptr):
+    v19 = fieldaddr v1, Vec, 1
+    store v19, v2
+    v20 = fieldaddr v1, Vec, 2
+    store v20, v18
+    v21 = make Maybe.Yes()
+    v22 = fieldaddr v0, State, 0
+    store v22, v11
+    v23 = fieldaddr v0, State, 1
+    store v23, v13
+    v24 = fieldaddr v0, State, 2
+    store v24, v15
+    v25 = fieldaddr v0, State, 3
+    store v25, v17
+    return v21
+b2():
+    v26 = slot State
+    v27 = fieldaddr v26, State, 0
+    store v27, v11
+    v28 = fieldaddr v26, State, 1
+    store v28, v13
+    v29 = fieldaddr v26, State, 2
+    store v29, v15
+    v30 = fieldaddr v26, State, 3
+    store v30, v17
+    v31 = call main_darena__alloc__array_d9(v26, v2)
+    v32 = fieldaddr v26, State, 0
+    v33 = load v32 : ptr
+    v34 = fieldaddr v26, State, 1
+    v35 = load v34 : i64
+    v36 = fieldaddr v26, State, 2
+    v37 = load v36 : i64
+    v38 = fieldaddr v26, State, 3
+    v39 = load v38 : i64
+    switch v31 { None => b3, Some => b4 }
+b3():
+    v41 = make Maybe.No()
+    v42 = fieldaddr v0, State, 0
+    store v42, v33
+    v43 = fieldaddr v0, State, 1
+    store v43, v35
+    v44 = fieldaddr v0, State, 2
+    store v44, v37
+    v45 = fieldaddr v0, State, 3
+    store v45, v39
+    return v41
+b4(v40: ptr):
+    v46 = const 0
+    v47 = elemaddr inbounds v40, i64, v46
+    v48 = sizeof i64
+    v49 = int mul i64 v48, v6
+    v50 = callsymbol memmove(v47, v8, v49)
+    v51 = slot State
+    v52 = fieldaddr v51, State, 0
+    store v52, v33
+    v53 = fieldaddr v51, State, 1
+    store v53, v35
+    v54 = fieldaddr v51, State, 2
+    store v54, v37
+    v55 = fieldaddr v51, State, 3
+    store v55, v39
+    call main_darena__free__array_d11(v51, v8)
+    v56 = fieldaddr v51, State, 0
+    v57 = load v56 : ptr
+    v58 = fieldaddr v51, State, 1
+    v59 = load v58 : i64
+    v60 = fieldaddr v51, State, 2
+    v61 = load v60 : i64
+    v62 = fieldaddr v51, State, 3
+    v63 = load v62 : i64
+    v64 = fieldaddr v1, Vec, 1
+    store v64, v2
+    v65 = fieldaddr v1, Vec, 2
+    store v65, v40
+    v66 = make Maybe.Yes()
+    v67 = fieldaddr v0, State, 0
+    store v67, v57
+    v68 = fieldaddr v0, State, 1
+    store v68, v59
+    v69 = fieldaddr v0, State, 2
+    store v69, v61
+    v70 = fieldaddr v0, State, 3
+    store v70, v63
+    return v66
+}
+
+function main_darena__free__array_d11(v0: ptr nonnull deref 32, v1: ptr nonnull) -> () total {
+b0(v0: ptr, v1: ptr):
+    call main_darena__free_d14(v0, v1)
+    return
+}
+
+function main_dcarve__top_d12(v0: ptr nonnull deref 32, v1: i64) -> (Option_ptr) total {
+b0(v0: ptr, v1: i64):
+    v2 = fieldaddr v0, State, 0
+    v3 = load v2 : ptr
+    v4 = fieldaddr v0, State, 1
+    v5 = load v4 : i64
+    v6 = fieldaddr v0, State, 2
+    v7 = load v6 : i64
+    v8 = fieldaddr v0, State, 3
+    v9 = load v8 : i64
+    v10 = call main_dwords__for(v1)
+    v11 = int subnuw i64 v9, v5
+    v12 = compare ult i64 v11, v10 : Dec
+    switch v12 { Yes => b1, No => b2 }
+b1():
+    v13 = make Option_ptr.None()
+    v14 = fieldaddr v0, State, 0
+    store v14, v3
+    v15 = fieldaddr v0, State, 1
+    store v15, v5
+    v16 = fieldaddr v0, State, 2
+    store v16, v7
+    v17 = fieldaddr v0, State, 3
+    store v17, v9
+    return v13
+b2():
+    v18 = elemaddr inbounds v3, i64, v5
+    v19 = call std_dbytes_dbytes__of_d16(v18)
+    v20 = const 0
+    v21 = elemaddr inbounds v19, byte, v20
+    v22 = call std_dprelude_dcast_d18(v21)
+    v23 = call std_dbytes_dvalue__at_d17(v22)
+    v24 = int addnuw i64 v5, v10
+    v25 = const 1
+    v26 = int addnuw i64 v7, v25
+    v27 = make Option_ptr.Some(v23)
+    v28 = fieldaddr v0, State, 0
+    store v28, v3
+    v29 = fieldaddr v0, State, 1
+    store v29, v24
+    v30 = fieldaddr v0, State, 2
+    store v30, v26
+    v31 = fieldaddr v0, State, 3
+    store v31, v9
+    return v27
+}
+
+function main_darena__resize_d13(v0: ptr nonnull deref 32, v1: ptr nonnull, v2: i64) -> (Result_ptr) total {
+b0(v0: ptr, v1: ptr, v2: i64):
+    v3 = make Result_ptr.Error()
+    return v3
+}
+
+function main_darena__free_d14(v0: ptr nonnull deref 32, v1: ptr nonnull) -> () total {
+b0(v0: ptr, v1: ptr):
+    v2 = fieldaddr v0, State, 0
+    v3 = load v2 : ptr
+    v4 = fieldaddr v0, State, 1
+    v5 = load v4 : i64
+    v6 = fieldaddr v0, State, 2
+    v7 = load v6 : i64
+    v8 = fieldaddr v0, State, 3
+    v9 = load v8 : i64
+    v10 = const 1
+    v11 = int subnuw i64 v7, v10
+    v12 = fieldaddr v0, State, 2
+    store v12, v11
+    return
+}
+
+function main_dwords__for(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 8
+    v2 = int udiv i64 v0, v1
+    v3 = const 8
+    v4 = int urem i64 v0, v3
+    v5 = const 0
+    v6 = compare eq i64 v4, v5 : Dec
+    switch v6 { Yes => b1, No => b2 }
+b1():
+    v7 = const 0
+    v8 = compare eq i64 v2, v7 : Dec
+    switch v8 { Yes => b3, No => b4 }
+b2():
+    v10 = const 1
+    v11 = int addnuw i64 v2, v10
+    return v11
+b3():
+    v9 = const 1
+    return v9
+b4():
+    return v2
+}
+
+function std_dbytes_dbytes__of_d16(v0: ptr nonnull) -> (ptr nonnull) total {
+b0(v0: ptr):
+    return v0
+}
+
+function std_dbytes_dvalue__at_d17(v0: ptr nonnull) -> (ptr nonnull) total {
+b0(v0: ptr):
+    return v0
+}
+
+function std_dprelude_dcast_d18(v0: ptr nonnull) -> (ptr nonnull) total {
+b0(v0: ptr):
+    return v0
+}
+
+main = main_dmain

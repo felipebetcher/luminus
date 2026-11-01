@@ -177,6 +177,29 @@ struct Build<'a> {
 
 /// A proof of `Valid(ty, bytes)`, as a term under the `arity` binders of the
 /// hole, or why there is none. The values stand under `depth` locals.
+///
+/// # Cost
+///
+/// Reads the bytes by the layout of `ty` once and builds the value and the
+/// proof. When the bytes are `to_bytes(item)` at `ty` that is one full
+/// conversion of the two types. Otherwise it takes the closed layout of `ty`,
+/// forces the list of bytes one entry at a time up to the size of the type (at
+/// most `MAX_DEPTH * 64` turns), and builds a value for each scalar and each
+/// cell of an array, so an array of `n` cells costs `n` values. Then `made`
+/// quotes each parameter and the value, which is the size of the bytes as
+/// written, and proves each other field of the constructor: an equation by one
+/// conversion, a tuple part by part, a goal of arithmetic by the `prover`,
+/// whose cost is the prover's, and `Filled` by the prover too.
+///
+/// # Invariants
+///
+/// Never leaves a proof half written: the answer is a whole term or an
+/// [`Unread`] that says which part was not read. The goals of 3.1 it cannot
+/// prove itself are the prover's.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::valid_body`.
 pub fn valid_proof(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -210,6 +233,16 @@ pub fn valid_proof(
 /// A proof of `Kept(ty, bytes, part)` (`lang.md` 3.5), written as `valid_proof`
 /// writes one of `Valid`: `.Alone` where the part is 1, and otherwise
 /// `.Exact` of the value the bytes are, whose bytes they are exactly.
+///
+/// # Cost
+///
+/// As [`valid_proof`], with one more step first: `.Alone` is tried at once, and
+/// only when it fails the value is read off the bytes and `.Exact` is built. So
+/// a part that is 1 costs the proof of its goals and no layout.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::kept_hole`.
 pub fn kept_proof(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -403,6 +436,9 @@ impl Build<'_> {
         let forced = self.force(ty, Unfolding::Yes)?;
         match laid {
             Laid::Scalar(kind, size) => self.scalar(read, &forced, *kind, *size, at),
+            Laid::Bounded(size, _, _) => {
+                self.scalar(read, &forced, Scalar::Number(false), *size, at)
+            }
             Laid::Array(element, count) => {
                 let Some((elem_ty, _)) = self.array_of(&forced)? else {
                     return Ok(None);
@@ -446,8 +482,11 @@ impl Build<'_> {
                 Ok(Some(self.global(self.names.pack, vec![of.clone(), value])?))
             }
             Laid::Record(fields, _, _) => self.record(read, &forced, None, fields, at, next),
-            Laid::Tagged(records, start, _, _) => {
-                let Some(choice) = self.tag(read, at)? else {
+            Laid::Tagged(records, tag, start, _, _) => {
+                let Some(choice) = self
+                    .tag(read, at, *tag)?
+                    .and_then(|number| usize::try_from(number).ok())
+                else {
                     return Ok(None);
                 };
                 let (Some(Laid::Record(fields, _, _)), Ok(start)) =
@@ -460,22 +499,33 @@ impl Build<'_> {
                 };
                 self.record(read, &forced, Some(choice), fields, place, next)
             }
-            Laid::OneWord(empty, full, _, held) => {
-                let mut zero = true;
-                for k in 0..8 {
-                    let place = at.saturating_add(k);
-                    zero &= match self.number_at(read, place)? {
-                        Some(n) => matches!(self.force(&n, Unfolding::Yes)?, Value::Integer(_, 0)),
-                        None => false,
-                    };
-                }
-                if zero {
-                    return self.record(read, &forced, Some(*empty), &[], at, next);
-                }
-                let Laid::Record(fields, _, _) = held.as_ref() else {
+            // The niche names the constructor: a value taken names its own,
+            // and any other value, or the pieces of an address, the one held.
+            Laid::Niche(records, held, free, _, _) => {
+                let Ok(niche_at) = u64::try_from(&free.at) else {
                     return Ok(None);
                 };
-                self.record(read, &forced, Some(*full), fields, at, next)
+                let all = 1u128 << (8 * free.width.min(8));
+                let (Ok(low), Ok(others)) = (
+                    u128::try_from(&free.lo),
+                    u128::try_from(records.len().saturating_sub(1)),
+                ) else {
+                    return Ok(None);
+                };
+                let which = match self.tag(read, at.saturating_add(niche_at), free.width)? {
+                    Some(value) => match (value + all - low) % all {
+                        j if j < others => {
+                            let j = usize::try_from(j).map_err(|_| CoreError::Malformed)?;
+                            if j < *held { j } else { j + 1 }
+                        }
+                        _ => *held,
+                    },
+                    None => *held,
+                };
+                let Some(Laid::Record(fields, _, _)) = records.get(which) else {
+                    return Ok(None);
+                };
+                self.record(read, &forced, Some(which), fields, at, next)
             }
             Laid::Untagged(..) => Ok(None),
         }
@@ -587,10 +637,11 @@ impl Build<'_> {
         }
     }
 
-    /// The constructor a tag of closed numbers at `at` names.
-    fn tag(&mut self, read: &Bytes, at: u64) -> Result<Option<usize>, CoreError> {
+    /// The number that `width` bytes of closed numbers at `at` hold, the
+    /// lowest first, or `None` where one of them is no closed number.
+    fn tag(&mut self, read: &Bytes, at: u64, width: u32) -> Result<Option<u128>, CoreError> {
         let mut number: u128 = 0;
-        for k in (0..8u64).rev() {
+        for k in (0..u64::from(width)).rev() {
             let Some(n) = self.number_at(read, at.saturating_add(k))? else {
                 return Ok(None);
             };
@@ -599,7 +650,7 @@ impl Build<'_> {
             };
             number = (number << 8) | u128::from(byte & 0xff);
         }
-        Ok(usize::try_from(number).ok())
+        Ok(Some(number))
     }
 
     /// The value of a tuple type or of a constructor of `forced`, from its
@@ -1294,6 +1345,16 @@ impl Build<'_> {
 /// `Valid(Array(E, n), contents(numbers(values)))`: the goal that
 /// `plain_array` of `bytes.lus` proves from a proof of `Plain(E)`
 /// (`lang.md` 3.5).
+///
+/// # Cost
+///
+/// One [`force_at_with`] of `ty` and then a walk down the bytes while they are
+/// calls that hold `contents(numbers(values))` unfolded, at most [`MAX_DEPTH`]
+/// steps. It reads no cell of the array.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::plain_array`.
 pub fn array_over_numbers(
     cx: &Cx,
     ty: &Value,

@@ -1,0 +1,40 @@
+// A proof narrows a field only in a constructor of a named `type`, read in
+// its declaration (lang.md 5). `R(16)` and `L` are one type to conversion,
+// one with the bound a parameter and one a numeral, so a tuple type takes no
+// niche from its proofs: both are laid out as `Option` of a tag and a word.
+// `Bounded`, a named type, keeps its niche.
+
+(Host, Exited, exit) = std.effects;
+(Ref, Access) = std.memory;
+memory = std.memory;
+
+R = function (size: u64) -> Type { (filled: u64, below: Le(nat(filled), nat(size))) };
+L = (filled: u64, below: Le(nat(filled), 16));
+Bounded = type { Bounded(filled: u64, below: Le(nat(filled), 16)) };
+
+same = function () -> Eq(R(16), L) { .Refl };
+sizes = function () -> (
+    r: Eq(memory.size(Option(R(16))), 16),
+    l: Eq(memory.size(Option(L)), 16),
+    named: Eq(memory.size(Option(Bounded)), 8),
+) {
+    (.Refl, .Refl, .Refl)
+};
+
+// The bound in the cell, read where it lies.
+filled = function (at: Ref(Option(R(16))), old: 0 Option(R(16)), access: Access(at, old)) -> (n: u64, access: Access(at, old)) {
+    match at {
+        .Some { (n = at.value.ref.filled) }
+        .None { (n = 0) }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    cell: Option(R(16)) = .Some(value = (filled = 7));
+    (n = got) = filled(at = cell.ref);
+    .Yes = got == 7 else { .No { exit(status = 1) } };
+    mut cell = .None;
+    (n = none) = filled(at = cell.ref);
+    .Yes = none == 0 else { .No { exit(status = 2) } };
+    exit(status = 0)
+};

@@ -1,0 +1,141 @@
+// A bounded map on `evented`: five items, doubled each by a task of its own,
+// in a group of two seats. A turn places the next item where a seat is free,
+// and where none is, joins one first and releases its seat (lang.md 4.11).
+// So no more than two items are out at once, and the group's cell is all the
+// memory the map takes, whatever the number of items. A member that ran on a
+// thread of its own is joined first; on `evented` none does.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Alloc) = std.memory;
+(TaskCell, GroupCell, Group) = std.driver;
+(join_next) = std.group;
+(evented) = std.evented;
+memory = std.memory;
+driver = std.driver;
+
+// The member: it yields once, so it is a task that waits.
+double = async function (x: u32) -> u64 {
+    .Yield(result = yielded) = driver.yield_now().await;
+    (to = wide) = convert(x, sign = .Unsigned, width = .W64);
+    wide + wide
+};
+
+// A group whose members the loop does not name.
+Held = tracked type (gc: Ref(GroupCell(double, 2))) {
+    Held(seated: List(Option(double.Args)), group: Group(gc, seated)),
+};
+
+// Doubles 1 to 5 and gives the sum, with two seats.
+map = async function (gc: Ref(GroupCell(double, 2)), owned: Alloc(gc), opened: Group(gc, driver.empty_seats(2, A = double.Args))) -> u64 {
+    loop (
+        item: u32 = 1,
+        total: u64 = 0,
+        ran: List(Event) = .Nil,
+        held: Held(gc) = .Held(seated = driver.empty_seats(2, A = double.Args), group = opened),
+        cell_alloc: Alloc(gc) = owned,
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        match item < 6 {
+            .Yes {
+                (placed = got) = driver.place(at = gc, fut = double(x = item), F = double, n = 2, group = group);
+                match got {
+                    .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) {
+                        .Spawn(key, held = promised) = driver.member_spawn(
+                            cell = seat,
+                            run,
+                            step,
+                            F = double,
+                            front = gc.front.ref,
+                            ids = ids,
+                            part = memory.part_half(kept),
+                            sid = sid,
+                            first = first,
+                            begun = begun,
+                            seen = seen,
+                            n = nm,
+                            stake = sealed,
+                            words = words,
+                            ender = ender,
+                            waiter = waiter,
+                        ).await;
+                        (group = again) = driver.placed(at = gc, s, F = double, n = 2, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                        puts(text = "an item is out");
+                        self(item = item + 1, total, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (x = item))), group = again))
+                    }
+                    // Both seats are taken: the future is taken apart, and
+                    // the turn joins one.
+                    .Error(reason = (fut = back, group = full)) {
+                        .Future = back;
+                        (group = looked) = join_next(at = gc, bound = driver.forever, group = full).await;
+                        (next = answer) = driver.next(at = gc, F = double, n = 2, group = looked);
+                        match answer {
+                            .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                                (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = double.Output(got_args), access = finished);
+                                puts(text = "an item came back");
+                                (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = double, n = 2, args = got_args, joining = joining, result = emptied);
+                                self(item, total = add_wrap(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                            }
+                            .NotYet(group = waiting) { self(item, total, held = .Held(seated = seated, group = waiting)) }
+                            .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                                .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                                (group = again) = driver.rejoined(F = double, n = 2, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                                self(item, total, held = .Held(seated = seated, group = again))
+                            }
+                            .Drained(group = empty_group) { self(item, total, held = .Held(seated = seated, group = empty_group)) }
+                        }
+                    }
+                }
+            }
+            .No {
+                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
+                (next = answer) = driver.next(at = gc, F = double, n = 2, group = looked);
+                match answer {
+                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = double.Output(got_args), access = finished);
+                        puts(text = "an item came back");
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = double, n = 2, args = got_args, joining = joining, result = emptied);
+                        self(item, total = add_wrap(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                    }
+                    .NotYet(group = waiting) { self(item, total, held = .Held(seated = seated, group = waiting)) }
+                    .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
+                        .Join(held = joined) = driver.join(task, bound = driver.forever).await;
+                        (group = again) = driver.rejoined(F = double, n = 2, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                        self(item, total, held = .Held(seated = seated, group = again))
+                    }
+                    .Drained(group = empty_group, empty = empty) {
+                        puts(text = "no seat is live");
+                        driver.close_group(at = gc, F = double, n = 2, group = empty_group, empty = empty);
+                        open_heap();
+                        memory.free(at = gc, alloc = cell_alloc);
+                        close_heap();
+                        total
+                    }
+                }
+            }
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = gc, alloc = owned)) = memory.alloc(T = GroupCell(double, 2)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    (group = opened) = driver.open_group(at = gc, count = 2, F = double, n = 2);
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(map, (gc, owned = owned, opened = opened))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = map(gc, owned = owned, opened = opened), at = root, rt = here, D = evented) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 30 {
+        .Yes { puts(text = "the doubles sum to 30"); }
+        .No { puts(text = "the doubles sum to another value"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again, D = evented);
+    close_heap();
+    .Ok(value = { })
+};

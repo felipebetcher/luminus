@@ -11,10 +11,10 @@
 use lus_core::store::Terms;
 use num_bigint::BigUint;
 
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalKind, Signature};
-use lus_core::term::{Binder, SortClass};
+use lus_core::term::{Binder, SortClass, Term};
 
 use crate::eval::{self, binders, eval, fresh, open, whnf};
 use crate::matching::{self, Unified};
@@ -27,6 +27,19 @@ use crate::{Kernel, Refusal, Why, class};
 /// True when the type `ty`, under the locals of `cx`, has no byte: its
 /// layout, read with the classes of those locals, is known and of size 0
 /// (`lang.md` 3.3). A value of it holds no tag.
+///
+/// # Cost
+///
+/// One [`laid`] of `ty`. It reads the whole layout of the type, to the budget
+/// of [`laid`], to find only whether its size is 0.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::no_byte`], whether a type has no byte (`lang.md` 3.3).
+///
+/// # Called by
+///
+/// `crate::marks::Walk::count_match`.
 pub fn no_byte<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -38,6 +51,21 @@ pub fn no_byte<S: Terms>(
 /// True when a field or a binder of type `ty`, with `written` at the head of
 /// its type, is not in the program that runs: it is held at `0` or
 /// `tracked` (`lang.md` 1.1).
+///
+/// # Cost
+///
+/// One [`crate::class::counting`], which reads the class of the type.
+///
+/// # Mirrors
+///
+/// `lus_core::check::nosize::is_runtime`, whether a field is there at runtime:
+/// held at zero, or tracked, is not (`lang.md` 1.3, rule 2).
+///
+/// # Called by
+///
+/// `crate::arith::open_goal`, [`crate::cells::in_hand`],
+/// `crate::cells::given_values`, `crate::matching::bind_fields`,
+/// [`record_layout`].
 pub fn is_erased<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -53,6 +81,22 @@ pub fn is_erased<S: Terms>(
 /// True when `ty` is a `type` of several constructors that needs no tag
 /// (`lang.md` 3.3): no two of their result types unify, so its bytes tell
 /// no constructor (section 5).
+///
+/// # Cost
+///
+/// One [`whnf`] of `ty` and one [`constructors`], then [`may_unify`] for each
+/// pair of constructors until one pair unifies. A type that needs no tag costs
+/// every pair: for `c` constructors, `c(c - 1) / 2` unifications, each of the
+/// cost given at [`may_unify`].
+///
+/// # Mirrors
+///
+/// [`lus_core::class::needs_tag`], whether a type of several constructors needs
+/// a tag: this is true when the core says it does not (`lang.md` 3.3).
+///
+/// # Called by
+///
+/// `crate::marks::Walk::count_match`.
 pub fn untagged<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -81,6 +125,22 @@ pub fn untagged<S: Terms>(
 /// Whether the result types of two constructors unify, as `lang.md` 2.6 asks
 /// it, with the fields of both as the only variables. An equation left open
 /// counts as "may unify".
+///
+/// # Cost
+///
+/// One [`unified`].
+///
+/// # Mirrors
+///
+/// `lus_core::class::Walk::may_unify`, whether the result indices of two
+/// constructors unify, as `lang.md` 2.6 asks. The core reads equality on
+/// constructors, numbers and variables only, and leaves any other equation
+/// open. This one takes the weak head normal form of each side and converts, so
+/// a side that computes to a constructor can clash here and stay open there.
+///
+/// # Called by
+///
+/// [`untagged`], `crate::class::Walk::needs_tag`.
 pub(crate) fn may_unify<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -88,10 +148,46 @@ pub(crate) fn may_unify<S: Terms>(
     first: CtorId,
     second: CtorId,
 ) -> Result<bool, Refusal> {
+    Ok(matches!(
+        unified(kernel, depth, params, first, second)?.0,
+        Unified::Solved(_)
+    ))
+}
+
+/// The unification of the result types of two constructors, as `lang.md` 2.6
+/// asks it, with the fields of both as the only variables, and the levels the
+/// fields stand at: from the first to before the second.
+///
+/// # Cost
+///
+/// Two [`ctor_fields`], which copy the fields of each constructor, one
+/// [`crate::matching::result_indices`] for each of the two, and one
+/// [`crate::matching::unify`] of one equation for each result index.
+/// Unification substitutes the solution so far into both sides of each
+/// equation, takes the weak head normal form of each side and converts them, so
+/// it walks the whole value of each index once for each equation before it. The
+/// number of its steps is bounded by `MAX_STEPS`, past which it refuses with
+/// [`Why::Limit`].
+///
+/// # Invariants
+///
+/// Takes fresh placeholders for the fields of both constructors, which no other
+/// value names.
+///
+/// # Called by
+///
+/// [`may_unify`], [`meeting`].
+fn unified<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    params: &[Value],
+    first: CtorId,
+    second: CtorId,
+) -> Result<(Unified, Lvl, Lvl), Refusal> {
     let one = ctor_fields(kernel, first)?.len();
     let two = ctor_fields(kernel, second)?.len();
     let total = u32::try_from(one + two).unwrap_or(u32::MAX);
-    let start = kernel.cache.placeholders(total);
+    let start = eval::placeholders(kernel, total, Origin::CHECKER)?;
     let vars = fresh(start, one + two);
     let (first_fields, second_fields) = vars.split_at(one);
     let left = matching::result_indices(kernel, first, params, first_fields)?;
@@ -99,16 +195,22 @@ pub(crate) fn may_unify<S: Terms>(
     if left.len() != right.len() {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     }
-    let end = start.0.saturating_add(total);
-    let solvable = |lvl: Lvl| lvl.0 >= start.0 && lvl.0 < end;
+    let end = Lvl(start.0.saturating_add(total));
+    let solvable = |lvl: Lvl| lvl.0 >= start.0 && lvl.0 < end.0;
     let equations = left.into_iter().zip(right).collect();
-    match matching::unify(kernel, depth, equations, &solvable)? {
-        Unified::Solved(_) => Ok(true),
-        Unified::Clash => Ok(false),
-    }
+    let found = matching::unify(kernel, depth, equations, &solvable)?;
+    Ok((found, start, end))
 }
 
 /// The fields of a constructor.
+///
+/// # Cost
+///
+/// Copies the list of fields: linear in their number.
+///
+/// # Called by
+///
+/// [`unified`], [`ctor_types`], [`built`], `crate::cells::named_at`.
 pub(crate) fn ctor_fields<S: Terms>(
     kernel: &Kernel<'_, S>,
     ctor: CtorId,
@@ -174,31 +276,186 @@ pub enum Laid {
     /// A record: each field in the order it is declared, at its offset with
     /// its layout, or `None` where it has no bytes.
     Record(Vec<Option<(BigUint, Laid)>>, Layout),
-    /// A tag word at offset 0, then each constructor as a record that starts
-    /// at the offset given.
-    Tagged(Vec<Laid>, BigUint, Layout),
+    /// The tag shape (`lang.md` section 5): the number of the constructor
+    /// in the `tag` bytes at offset 0, and the record of each constructor,
+    /// in the order they are declared, at `start`.
+    Tagged {
+        ctors: Vec<Laid>,
+        tag: u32,
+        start: BigUint,
+        numbers: Layout,
+    },
     /// Each constructor as a record at offset 0.
     Untagged(Vec<Laid>, Layout),
-    /// One word: the address that the record `held` of the constructor
-    /// `full` holds, and zero for the constructor `empty`, whose record
-    /// `none` takes no byte but may keep a field held at `0` or `tracked`
-    /// (`lang.md` 3.5).
-    OneWord {
-        empty: usize,
-        full: usize,
-        none: Box<Laid>,
-        held: Box<Laid>,
+    /// A field of a record of an unsigned integer type that the proofs of
+    /// its record bound (`lang.md` section 5): the layout of the integer,
+    /// which holds `lo ..= hi` only.
+    Bounded {
+        scalar: Box<Laid>,
+        lo: BigUint,
+        hi: BigUint,
     },
+    /// The niche shape (`lang.md` section 5): the record of each
+    /// constructor, in the order they are declared, at offset 0. The
+    /// constructor at `held` is its record. The `j`-th other is the number
+    /// `low + j` in the `width` bytes at `at`, and takes no byte else.
+    Niche {
+        ctors: Vec<Laid>,
+        held: usize,
+        at: BigUint,
+        width: u32,
+        low: BigUint,
+        numbers: Layout,
+    },
+}
+
+/// The niche of a layout (`lang.md` section 5): the scalar of `width` bytes
+/// at offset `at`, and the range `lo ..= hi` of its valid values, which may
+/// wrap past `2^(8 width) - 1` to 0. Every other value is left out.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Niche {
+    /// The offset of the scalar in the layout.
+    pub at: BigUint,
+    /// The bytes of the scalar.
+    pub width: u32,
+    /// The lowest valid value, where the range starts.
+    pub lo: BigUint,
+    /// The highest valid value, where the range ends.
+    pub hi: BigUint,
+}
+
+impl Niche {
+    /// `2^(8 width)`, the count of the values of the scalar.
+    fn values(&self) -> BigUint {
+        BigUint::from(1u32) << (8 * self.width)
+    }
+
+    /// How many values it leaves out: those of the scalar less the valid
+    /// ones, counted from `lo` up to `hi`, past the top and from 0 where
+    /// the range wraps.
+    pub fn left_out(&self) -> BigUint {
+        let all = self.values();
+        let valid = (&self.hi + &all - &self.lo) % &all + 1u32;
+        all - valid
+    }
+
+    /// The first of `count` values just below `lo`, counting down and
+    /// wrapping: the values taken are it and the `count - 1` above it, and
+    /// the scalar then holds it up to `hi` (`lang.md` section 5).
+    fn low(&self, count: &BigUint) -> BigUint {
+        let all = self.values();
+        (&self.lo + &all - count % &all) % &all
+    }
+}
+
+/// The niche of the layout `laid` (`lang.md` section 5). An address of a
+/// `Ref` or of a `Thread` is never 0. The tag of the tag shape holds no
+/// number past the last constructor. The scalar of the niche shape holds the
+/// values it took and those it held. An integer that the proofs of its
+/// record bound holds what they leave ([`proven`]). A record has the niche
+/// of its field that leaves the most values out, the first of those that
+/// leave as many, and an `Unaligned` that of what it holds. Any other
+/// integer, a byte, a code address, an array and a type that needs no tag
+/// have none.
+///
+/// # Cost
+///
+/// A walk down the fields of records, through `Unaligned` and into the
+/// record `held` of the niche shape, once each, with one comparison of
+/// numbers for each field that has a niche: linear in the fields of the
+/// records nested in it.
+///
+/// # Mirrors
+///
+/// `lus_core::layout::Laid::free`, the niche of a layout (`lang.md` section
+/// 5).
+///
+/// # Called by
+///
+/// [`niche_shape`], and itself.
+pub fn niche(laid: &Laid) -> Option<Niche> {
+    match laid {
+        Laid::Scalar(Scalar::Address | Scalar::Handle, numbers) => {
+            let width = u32::try_from(&numbers.size).ok()?;
+            let top = (BigUint::from(1u32) << (8 * width)) - 1u32;
+            Some(Niche {
+                at: BigUint::ZERO,
+                width,
+                lo: BigUint::from(1u32),
+                hi: top,
+            })
+        }
+        Laid::Scalar(..) | Laid::Array(..) | Laid::Untagged(..) => None,
+        Laid::Bounded { scalar, lo, hi } => Some(Niche {
+            at: BigUint::ZERO,
+            width: u32::try_from(&scalar.numbers().size).ok()?,
+            lo: lo.clone(),
+            hi: hi.clone(),
+        }),
+        Laid::Unaligned(inner) => niche(inner),
+        Laid::Record(fields, _) => {
+            let mut best: Option<Niche> = None;
+            for (offset, field) in fields.iter().flatten() {
+                let Some(mut found) = niche(field) else {
+                    continue;
+                };
+                found.at += offset;
+                if best
+                    .as_ref()
+                    .is_none_or(|best| found.left_out() > best.left_out())
+                {
+                    best = Some(found);
+                }
+            }
+            best
+        }
+        Laid::Tagged { ctors, tag, .. } => Some(Niche {
+            at: BigUint::ZERO,
+            width: *tag,
+            lo: BigUint::ZERO,
+            hi: BigUint::from(ctors.len().checked_sub(1)?),
+        }),
+        Laid::Niche {
+            ctors,
+            held,
+            at,
+            low,
+            ..
+        } => {
+            let mut found = niche(ctors.get(*held)?)?;
+            found.at = at.clone();
+            found.lo = low.clone();
+            Some(found)
+        }
+    }
 }
 
 impl Laid {
     /// Its size and its alignment.
+    ///
+    /// # Cost
+    ///
+    /// Copies the pair of a scalar, a record or a tagged type. An array
+    /// multiplies the numbers of its element by its count, and an `Unaligned`
+    /// takes the size of what it holds, so the walk goes down a chain of arrays
+    /// and `Unaligned` only, as deep as it is nested, and never into the fields
+    /// of a record.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::layout::Laid::size`] and [`lus_core::layout::Laid::align`],
+    /// the size and the alignment of a layout (`lang.md` section 5).
+    ///
+    /// # Called by
+    ///
+    /// [`no_byte`], [`record_layout`], [`several`], [`built_alone`].
     pub fn numbers(&self) -> Layout {
         match self {
             Laid::Scalar(_, numbers)
             | Laid::Record(_, numbers)
-            | Laid::Tagged(_, _, numbers)
-            | Laid::Untagged(_, numbers) => numbers.clone(),
+            | Laid::Tagged { numbers, .. }
+            | Laid::Untagged(_, numbers)
+            | Laid::Niche { numbers, .. } => numbers.clone(),
             Laid::Array(element, count) => {
                 let one = element.numbers();
                 Layout {
@@ -210,7 +467,7 @@ impl Laid {
                 size: inner.numbers().size,
                 align: BigUint::from(1u32),
             },
-            Laid::OneWord { .. } => Layout::of(WORD, WORD),
+            Laid::Bounded { scalar, .. } => scalar.numbers(),
         }
     }
 
@@ -276,6 +533,11 @@ fn declared(signature: &Signature, id: GlobalId) -> Option<Declared> {
 
 /// True when section 5 states the layout of the declared type `id`: a
 /// declaration of class `*` or `1` is one of these or is refused.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::declared`], whether section 5 states the layout of a
+/// declared type (`lang.md` 2.2).
 pub fn laid_out(signature: &Signature, id: GlobalId) -> bool {
     declared(signature, id).is_some()
 }
@@ -287,6 +549,18 @@ const DECLARED_DEPTH: usize = 256;
 /// `*` or `1` whose layout section 5 does not state (LUS6009, `lang.md` 2.2):
 /// a value of it would be in the program with bytes nobody knows. The class
 /// is the sort its type gives, under every binder of a former.
+///
+/// # Cost
+///
+/// Evaluates the declared type of `id` once. Then it goes under the binders of
+/// that type, one [`crate::eval::binder_count`], one [`crate::eval::open`] and
+/// one [`whnf`] for each list of binders, at most `DECLARED_DEPTH` lists, 256,
+/// past which it refuses with [`Why::Limit`]. A declaration that is not an
+/// extern, or is in the table, costs nothing more.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_table<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let Some(decl) = kernel.signature.global(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
@@ -330,6 +604,22 @@ pub fn check_table<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result
 ///
 /// A declared type that is asked inside its own layout holds itself, and
 /// has none.
+///
+/// # Cost
+///
+/// One [`whnf`] of `ty`. An array and an `Unaligned` give a call of `layout` on
+/// what they hold, in constant time. Any other type costs one [`closed_laid`],
+/// to its budget, and then one pass over the layout it found to write it as a
+/// value.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::value`], the layout of a type as conversion computes it
+/// (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::eval::layout_rule`.
 pub(crate) fn layout_value<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -368,6 +658,25 @@ pub(crate) fn layout_value<S: Terms>(
 /// of its fields in the program, read by projection, so it computes on a
 /// value that is not written. A type of several constructors computes on a
 /// constructor alone: which one it is, and its record.
+///
+/// # Cost
+///
+/// One [`whnf`] of `ty`. An array and an `Unaligned` are constant time. Any
+/// other type costs one [`closed_laid`], to its budget, and one [`fields_of`],
+/// which evaluates the type of each field and projects each field of the value:
+/// linear in the fields. A type of several constructors also wraps the record
+/// once for each constructor before the one chosen, and each wrapper writes the
+/// layouts of the constructors after it, so it is quadratic in the number of
+/// constructors.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::rep`], a value seen through the layout of its type, as
+/// conversion computes it (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::eval::layout_rule`.
 pub(crate) fn rep_value<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -421,7 +730,11 @@ pub(crate) fn rep_value<S: Terms>(
     };
     match &laid {
         Laid::Record(..) => Ok(record(Some(&laid))),
-        Laid::Tagged(records, ..) | Laid::Untagged(records, ..) => {
+        // The tag shape, the niche shape and a type that needs no tag are
+        // seen alike (`lang.md` 2.10).
+        Laid::Tagged { ctors: records, .. }
+        | Laid::Niche { ctors: records, .. }
+        | Laid::Untagged(records, ..) => {
             let Some(mut chosen) = record(records.get(at)) else {
                 return Ok(None);
             };
@@ -440,13 +753,6 @@ pub(crate) fn rep_value<S: Terms>(
                 chosen = rep.ctor(side, [types, vec![chosen]].concat());
             }
             Ok(Some(chosen))
-        }
-        Laid::OneWord { full, held, .. } => {
-            let of = rep.of(&writer.write(held));
-            if at != *full {
-                return Ok(Some(rep.ctor(rep.options[0], vec![of])));
-            }
-            Ok(record(Some(held)).map(|record| rep.ctor(rep.options[1], vec![of, record])))
         }
         _ => Ok(None),
     }
@@ -654,23 +960,18 @@ struct Reps {
     rep_type: GlobalId,
     cells: GlobalId,
     unit: CtorId,
-    options: [CtorId; 2],
     results: [CtorId; 2],
 }
 
 impl Reps {
     fn new<S: Terms>(kernel: &Kernel<'_, S>) -> Option<Reps> {
         let builtins = kernel.signature.builtins();
-        let ([none, some], [ok, error]) = (
-            builtins.ctors(Known::OPTIONS),
-            builtins.ctors(Known::RESULTS),
-        );
+        let [ok, error] = builtins.ctors(Known::RESULTS);
         Some(Reps {
             rep: builtins.global(Known::PreludeRep)?,
             rep_type: builtins.global(Known::PreludeRepOf)?,
             cells: builtins.global(Known::PreludeRepCells)?,
             unit: builtins.ctor(Known::PreludeUnitCtorUnit)?,
-            options: [none?, some?],
             results: [ok?, error?],
         })
     }
@@ -711,6 +1012,33 @@ impl Reps {
 /// the call is stuck, or at a type that has no layout. Its fields are read
 /// under no local. What the backend compares its own layouts with
 /// (`lang.md` section 5).
+///
+/// # Cost
+///
+/// One [`whnf`] of `ty`, then one [`lay`] with a budget of its own: at most
+/// `LAYOUT_TYPES`, 4096, types read, to a depth of `LAYOUT_DEPTH`, 64. Past
+/// either it gives `None`. Each type read costs one [`whnf`] and one class,
+/// [`crate::class::class_of`]. A record costs one [`crate::class::counting`]
+/// for each field. A type of several constructors costs one [`decided`], which
+/// unifies every pair of constructors, so it is quadratic in the constructors.
+/// The budget is for the call: a caller that asks of many types pays it for
+/// each.
+///
+/// # Invariants
+///
+/// Leaves `kernel.sizing` as it was, on a refusal as well. A type that is
+/// asked again inside its own layout holds itself, and has none.
+///
+/// # Mirrors
+///
+/// `lus_core::layout::closed_laid`, the layout of a type with every number
+/// known, under no local (`lang.md` section 5). The core stops at the depth it
+/// allows a term and has no count of types read.
+///
+/// # Called by
+///
+/// [`layout_value`], [`rep_value`], [`crate::layouts`],
+/// `crate::arith::Translation::size`.
 pub fn closed_laid<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -727,88 +1055,31 @@ pub fn closed_laid<S: Terms>(
         kernel.sizing.push(id);
     }
     let mut left = LAYOUT_TYPES;
-    kernel.laying = kernel.laying.saturating_add(1);
     let found = lay(kernel, &Context::new(), &ty, LAYOUT_DEPTH, &mut left);
-    kernel.laying = kernel.laying.saturating_sub(1);
     if former.is_some() {
         kernel.sizing.pop();
     }
     found
 }
 
-/// The first level of the variables that stand for the fields of a tuple
-/// type while `names_a_variable` reads it. No local is that deep.
-const FIELDS: u32 = 1 << 30;
-
-/// Whether a type names a variable as it is written (`lang.md` 2.10): in an
-/// argument, a parameter of a `type` but not an index, in an element or a
-/// length, or in the type of a field of a tuple type. The fields of a tuple
-/// type are read one by one, the fields before each standing as variables
-/// from `above` on, which are no local. A part that is read no further
-/// names a variable when it holds one.
-fn names_a_variable<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    above: Lvl,
-    ty: &Value,
-    depth: u32,
-) -> Result<bool, Refusal> {
-    if ty.reach().mentions_none() {
-        return Ok(false);
-    }
-    let Some(depth) = depth.checked_sub(1) else {
-        return Ok(true);
-    };
-    let ty = whnf(kernel, ty)?;
-    // A closed loop or call computes to what names nothing, though the
-    // scope it was written in is held beside it (`lang.md` 1.3, 2.14).
-    if ty.reach().mentions_none() {
-        return Ok(false);
-    }
-    let parts: Vec<Value> = match ty.kind() {
-        ValueKind::Var(lvl, spine) => {
-            return Ok(!(spine.is_empty() && (FIELDS..above.0).contains(&lvl.0)));
-        }
-        ValueKind::TupleTy(telescope, _) => {
-            let list = binders(kernel, telescope, Origin::CHECKER)?;
-            let fields = fresh(above, list.len());
-            let count = u32::try_from(list.len()).unwrap_or(u32::MAX);
-            let past = Lvl(above.0.saturating_add(count));
-            for (at, binder) in list.iter().enumerate() {
-                let before = fields.get(..at).unwrap_or(&[]);
-                let field = eval::binder_type(kernel, telescope, binder, before)?;
-                if names_a_variable(kernel, past, &field, depth)? {
-                    return Ok(true);
-                }
-            }
-            return Ok(false);
-        }
-        ValueKind::Array(elem, len) => vec![elem.clone(), len.clone()],
-        // An index is erased, and no layout reads it (`lang.md` section 5).
-        ValueKind::TypeCon(id, args) => {
-            let params = kernel
-                .signature
-                .type_con(*id)
-                .map_or(0, |decl| kernel.store.telescope_len(decl.params) as usize);
-            args.get(..params).unwrap_or(args).to_vec()
-        }
-        ValueKind::Global(_, spine) => match spine.as_slice() {
-            [] => return Ok(false),
-            [Elim::App(args)] => args.to_vec(),
-            _ => return Ok(true),
-        },
-        _ => return Ok(true),
-    };
-    for part in &parts {
-        if names_a_variable(kernel, above, part, depth)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 /// The layout of the type `ty` under the locals of `cx`, by the rules of
 /// `lang.md` section 5, with every number of it known: `None` where it has
 /// none, or where a number of it is not known.
+///
+/// # Cost
+///
+/// One [`lay`] with a budget of its own: at most 4096 types read, to a depth of
+/// 64. Each type read costs what [`closed_laid`] says. Nothing is kept: the
+/// same type asked twice is read twice.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::laid`], the layout of a type with every number known
+/// (`lang.md` section 5).
+///
+/// # Called by
+///
+/// [`no_byte`].
 pub fn laid<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -833,7 +1104,7 @@ fn lay<S: Terms>(
     }
     *left -= 1;
     let depth = depth - 1;
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let ty = whnf(kernel, ty)?;
     match ty.kind() {
         ValueKind::Array(elem, len) => array_layout(kernel, cx, elem, len, depth, left),
@@ -953,10 +1224,10 @@ fn lay<S: Terms>(
             None => None,
         }),
         ValueKind::TupleTy(telescope, _) => {
-            match in_program(kernel, cx, &ty)? {
-                Some(true) => {}
-                Some(false) => return Ok(Some(Laid::erased())),
-                None => return Ok(None),
+            // A class not known may still leave the layout known: the
+            // fields say it, each as section 5 lays it out.
+            if in_program(kernel, cx, &ty)? == Some(false) {
+                return Ok(Some(Laid::erased()));
             }
             let list = binders(kernel, telescope, Origin::CHECKER)?;
             let fields = fresh(cx.depth(), list.len());
@@ -965,7 +1236,10 @@ fn lay<S: Terms>(
                 let before = fields.get(..at).unwrap_or(&[]);
                 types.push(eval::binder_type(kernel, telescope, binder, before)?);
             }
-            record_layout(kernel, cx, &list, &types, depth, left)
+            // A tuple type is read by its fields, and proofs narrow none of
+            // them: a structural type laid out by its proofs would take two
+            // layouts at two terms conversion makes one (`lang.md` 5).
+            record_layout(kernel, cx, &list, &types, false, depth, left)
         }
         ValueKind::TypeCon(id, args) => {
             let Some((params, ctors)) = constructors(kernel, *id, args)? else {
@@ -975,17 +1249,21 @@ fn lay<S: Terms>(
             if ctors.is_empty() {
                 return Ok(Some(Laid::nothing()));
             }
-            match in_program(kernel, cx, &ty)? {
-                Some(true) => {}
-                Some(false) => return Ok(Some(Laid::erased())),
-                None => return Ok(None),
+            // `gate: K.Gate` at a variable `K` leaves the class of the type
+            // not known and its layout known: such a field has no byte at
+            // any `K` (`lang.md` section 5).
+            if in_program(kernel, cx, &ty)? == Some(false) {
+                return Ok(Some(Laid::erased()));
             }
             match ctors.as_slice() {
                 [ctor] => {
                     let (list, types) = ctor_types(kernel, cx, &params, *ctor)?;
-                    record_layout(kernel, cx, &list, &types, depth, left)
+                    record_layout(kernel, cx, &list, &types, true, depth, left)
                 }
-                _ => several(kernel, cx, &params, &ctors, depth, left),
+                _ => {
+                    let fixed = kernel.signature.type_con(*id).and_then(|decl| decl.tagged);
+                    several(kernel, cx, &params, &ctors, fixed, depth, left)
+                }
             }
         }
         _ => Ok(None),
@@ -1013,6 +1291,15 @@ pub(crate) type Constructors = (Vec<Value>, Vec<CtorId>);
 
 /// The parameters and the constructors of the type `id` applied to `args`.
 /// `None` when the former is short of arguments.
+///
+/// # Cost
+///
+/// Copies the parameters and the constructor ids: linear in their number.
+///
+/// # Called by
+///
+/// [`untagged`], [`built_alone`], [`fields_of`], [`lay`],
+/// `crate::cells::named_at`.
 pub(crate) fn constructors<S: Terms>(
     kernel: &Kernel<'_, S>,
     id: TypeConId,
@@ -1033,26 +1320,64 @@ pub(crate) fn constructors<S: Terms>(
 
 /// The fields of the constructor `ctor` of a type at the parameters
 /// `params`, and the type of each, read under the fields before it.
+///
+/// # Cost
+///
+/// One [`ctor_fields`] and one [`crate::eval::eval`] of the type of each field,
+/// under the parameters and the variables of the fields before it: linear in
+/// the fields.
+///
+/// # Called by
+///
+/// [`built_alone`], [`lay`], [`several`], [`crate::cells::in_hand`].
 pub(crate) fn ctor_types<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     params: &[Value],
     ctor: CtorId,
 ) -> Result<(Vec<Binder>, Vec<Value>), Refusal> {
-    let env = Env::new().extend(params);
     let list = ctor_fields(kernel, ctor)?;
-    let fields = fresh(cx.depth(), list.len());
+    let types = types_at(kernel, params, &list, cx.depth())?;
+    Ok((list, types))
+}
+
+/// The type of each field of `list` at the parameters `params`, the fields
+/// standing as variables from `first` on.
+fn types_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    params: &[Value],
+    list: &[Binder],
+    first: Lvl,
+) -> Result<Vec<Value>, Refusal> {
+    let env = Env::new().extend(params);
+    let fields = fresh(first, list.len());
     let mut types = Vec::with_capacity(list.len());
     for (at, binder) in list.iter().enumerate() {
         let before = fields.get(..at).unwrap_or(&[]);
         types.push(eval(kernel, &env.extend(before), binder.ty)?);
     }
-    Ok((list, types))
+    Ok(types)
 }
 
 /// Whether `ty` is a type of several constructors of which every one but one
 /// has a field of a type of no constructor: that one is the only value there
 /// is, laid out alone (`lang.md` section 5), and nothing tells it apart.
+///
+/// # Cost
+///
+/// One [`whnf`] of `ty` and one [`constructors`], then for each constructor one
+/// [`ctor_types`] and one [`holds_nothing`], which is one [`whnf`] for each
+/// field type until one has no constructor: constructors times fields.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::built_alone`], the one constructor a type is laid out as
+/// when the others have a field of a type of no constructor (`lang.md` section
+/// 5).
+///
+/// # Called by
+///
+/// `crate::marks::Walk::count_match`.
 pub(crate) fn built_alone<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1094,91 +1419,314 @@ fn holds_nothing<S: Terms>(kernel: &mut Kernel<'_, S>, types: &[Value]) -> Resul
     Ok(false)
 }
 
-/// What a constructor holds in the program, as far as the one-word shape
-/// asks (`lang.md` section 5).
+/// What a type of several constructors asks of its parameters, where the
+/// answer is the same whatever the variables they name (`lang.md` 2.10).
+struct Decided {
+    /// Whether two of its constructors need a tag (`lang.md` 3.3).
+    needs_tag: bool,
+    /// Whether each constructor, in the order they are declared, is built
+    /// (`lang.md` section 5).
+    built: Vec<bool>,
+}
+
+/// Whether a type of several constructors at the parameters `params` needs a
+/// tag, and which of its constructors are built, where each answer is the
+/// same whatever the variables the parameters name (`lang.md` 2.10): `None`
+/// where one is not. The third question of 2.10, the layout of each field, is
+/// asked by [`record_layout`]. Where the parameters name no variable, each
+/// answer is decided.
+///
+/// # Cost
+///
+/// One [`meeting`] for each pair of constructors, every pair, so quadratic in
+/// the constructors, then one [`built`] for each constructor. `depth` is above
+/// every variable of a context the parameters name, for the conversions the
+/// unification asks.
+///
+/// # Mirrors
+///
+/// `lus_core::layout::decided`, whether the tag and the constructors that are
+/// built of a type of several constructors are the same whatever its
+/// variables (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`several`].
+fn decided<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    params: &[Value],
+    ctors: &[CtorId],
+) -> Result<Option<Decided>, Refusal> {
+    // Every pair is asked: a pair whose answer a variable changes leaves the
+    // type stuck even where another pair needs a tag.
+    let mut needs_tag = false;
+    for (at, &first) in ctors.iter().enumerate() {
+        for &second in ctors.iter().skip(at + 1) {
+            match meeting(kernel, depth, params, first, second)? {
+                Meeting::Apart => {}
+                Meeting::Meet => needs_tag = true,
+                Meeting::Stuck => return Ok(None),
+            }
+        }
+    }
+    let mut answers = Vec::with_capacity(ctors.len());
+    for &ctor in ctors {
+        let Some(is_built) = built(kernel, params, ctor)? else {
+            return Ok(None);
+        };
+        answers.push(is_built);
+    }
+    Ok(Some(Decided {
+        needs_tag,
+        built: answers,
+    }))
+}
+
+/// What the unification of the result types of two constructors says,
+/// whatever the variables of the parameters.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Held {
-    /// No field in the program that has a size.
-    Nothing,
-    /// One leaf, a `Ref`.
-    Address,
-    /// Anything else.
-    More,
+enum Meeting {
+    /// They never unify: the two need no tag between them.
+    Apart,
+    /// They may unify, at every value of the variables: a tag.
+    Meet,
+    /// A value of a variable may decide it either way.
+    Stuck,
+}
+
+/// What the unification of the result types of `first` and `second` says
+/// whatever the variables the parameters name (`lang.md` 2.10). It clashes,
+/// or it ends with no equation left open, or it stops at an equation that,
+/// with what it solved put in, names no variable but the fields: each is the
+/// same at every value of the variables. An equation that names another
+/// variable, as `n` against `0`, is stuck.
+///
+/// # Cost
+///
+/// One [`unified`], then one [`names_only`] of each side of the equation it
+/// stops at.
+///
+/// # Called by
+///
+/// [`decided`].
+fn meeting<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    params: &[Value],
+    first: CtorId,
+    second: CtorId,
+) -> Result<Meeting, Refusal> {
+    let (found, start, end) = unified(kernel, depth, params, first, second)?;
+    let Unified::Solved(solution) = found else {
+        return Ok(Meeting::Apart);
+    };
+    let Some(stopped) = solution.open.first() else {
+        return Ok(Meeting::Meet);
+    };
+    if names_only(kernel, &stopped.left, start, end)?
+        && names_only(kernel, &stopped.right, start, end)?
+    {
+        Ok(Meeting::Meet)
+    } else {
+        Ok(Meeting::Stuck)
+    }
+}
+
+/// Whether the constructor `ctor` at the parameters `params` is built,
+/// where that is the same whatever the variables they name (`lang.md` 2.10,
+/// section 5): `None` where it is not. It is decided where the type of each
+/// of its fields, held at `0` or not, has a former at its head, or names no
+/// variable but the fields before it. A type variable, an application of
+/// one, or a call stuck on a variable may be a type of no constructor once
+/// the variable has a value.
+///
+/// # Cost
+///
+/// One [`ctor_fields`] and one [`crate::eval::eval`] of the type of each field,
+/// one [`whnf`] of each and, where no former is at its head, one
+/// [`names_only`]; then one [`holds_nothing`].
+///
+/// # Invariants
+///
+/// Takes fresh placeholders for the fields, which no other value names: the
+/// variables of the parameters may stand at any level of a context.
+///
+/// # Called by
+///
+/// [`decided`].
+fn built<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    params: &[Value],
+    ctor: CtorId,
+) -> Result<Option<bool>, Refusal> {
+    let list = ctor_fields(kernel, ctor)?;
+    let count = u32::try_from(list.len()).unwrap_or(u32::MAX);
+    let start = eval::placeholders(kernel, count, Origin::CHECKER)?;
+    let end = Lvl(start.0.saturating_add(count));
+    let types = types_at(kernel, params, &list, start)?;
+    for ty in &types {
+        let ty = whnf(kernel, ty)?;
+        if !former_at_head(kernel, &ty) && !names_only(kernel, &ty, start, end)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(!holds_nothing(kernel, &types)?))
+}
+
+/// Whether a type in weak head normal form has a former at its head whose
+/// constructors no variable changes (`lang.md` 2.10): a `type`, a declared
+/// type, an array, a function type, a tuple type or a sort. A variable, a
+/// definition that is stuck and any other neutral value are not one.
+fn former_at_head<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> bool {
+    match ty.kind() {
+        ValueKind::TypeCon(..)
+        | ValueKind::Array(..)
+        | ValueKind::Pi(..)
+        | ValueKind::TupleTy(..)
+        | ValueKind::Sort(..) => true,
+        ValueKind::Global(id, spine) => {
+            matches!(spine.as_slice(), [] | [Elim::App(_)])
+                && kernel
+                    .signature
+                    .global(*id)
+                    .is_some_and(|decl| decl.kind == GlobalKind::Extern)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `value` names no variable but those from `start` to before `end`,
+/// the fields (`lang.md` 2.10). It is read through its weak head normal form:
+/// a variable and the arguments waiting on it, the arguments of a
+/// constructor, of a type former, of a tuple and of a global, an element and
+/// a length. A part it cannot read through names a variable unless what it
+/// may mention is among the fields.
+///
+/// # Cost
+///
+/// One [`whnf`] of each part read, and one walk of each part's reach, which
+/// is kept once found: linear in the parts read, beside what [`whnf`] costs.
+///
+/// # Called by
+///
+/// [`meeting`], [`built`].
+fn names_only<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+    start: Lvl,
+    end: Lvl,
+) -> Result<bool, Refusal> {
+    if value.reach().among(start, end) {
+        return Ok(true);
+    }
+    eval::enter(kernel, Origin::CHECKER)?;
+    let found = names_only_whnf(kernel, value, start, end);
+    eval::leave(kernel);
+    found
+}
+
+/// [`names_only`] of the weak head normal form of `value`.
+fn names_only_whnf<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+    start: Lvl,
+    end: Lvl,
+) -> Result<bool, Refusal> {
+    let value = whnf(kernel, value)?;
+    if value.reach().among(start, end) {
+        return Ok(true);
+    }
+    let parts: Vec<Value> = match value.kind() {
+        ValueKind::Var(lvl, spine) => {
+            if lvl.0 < start.0 || lvl.0 >= end.0 {
+                return Ok(false);
+            }
+            let Some(args) = arguments(spine) else {
+                return Ok(false);
+            };
+            args
+        }
+        ValueKind::Global(_, spine) => {
+            let Some(args) = arguments(spine) else {
+                return Ok(false);
+            };
+            args
+        }
+        ValueKind::Ctor(_, args) | ValueKind::TypeCon(_, args) | ValueKind::Tuple(args) => {
+            args.to_vec()
+        }
+        ValueKind::Array(element, length) => vec![element.clone(), length.clone()],
+        _ => return Ok(false),
+    };
+    for part in &parts {
+        if !names_only(kernel, part, start, end)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The arguments of a spine of calls and projections: `None` where a `match`
+/// waits on it, which is read no further.
+fn arguments(spine: &[Elim]) -> Option<Vec<Value>> {
+    let mut args = Vec::new();
+    for elim in spine {
+        match elim {
+            Elim::App(more) => args.extend(more.iter().cloned()),
+            Elim::Proj(_) => {}
+            Elim::Match(..) => return None,
+        }
+    }
+    Some(args)
 }
 
 /// The layout of a type of several constructors at the parameters `params`
-/// (`lang.md` 3.3, section 5). One whose constructors' result types do not
-/// unify needs no tag: each constructor is a record at offset 0. Of the
-/// others, a type of two constructors, one with no leaf in the program and
-/// one whose one leaf is an address, of a `Ref` or of a `Thread`, is one
-/// word. Every other
-/// one has a tag: one word at offset 0, then the fields of each constructor
-/// as a record of its own, every one starting at the first offset after the
-/// tag that the largest alignment among them divides.
+/// (`lang.md` 3.3, section 5), where [`decided`] says its tag and the
+/// constructors that are built whatever the variables. Where one constructor
+/// only is built, the type is that one alone, a record. One whose
+/// constructors' result types do not unify needs no tag: each constructor is
+/// a record at offset 0. Every other one has the niche shape
+/// ([`niche_shape`]) where it applies, which is always the smaller, and the
+/// tag shape ([`tag_shape`]) everywhere else. A type whose definition fixes
+/// the width of its tag, `fixed`, by `#[tagged(W)]`, has the tag shape at
+/// that width; a width that does not hold the number of its last
+/// constructor is refused (`lang.md` 2.2).
 fn several<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     params: &[Value],
     ctors: &[CtorId],
+    fixed: Option<u32>,
     depth: u32,
     left: &mut u32,
 ) -> Result<Option<Laid>, Refusal> {
-    // Conversion lays out a type of several constructors only where its
-    // parameters name no variable: whether it needs a tag is read by
-    // unification, and may change once a variable has a value.
-    if kernel.laying > 0 {
-        for param in params {
-            if names_a_variable(kernel, Lvl(FIELDS), param, LAYOUT_DEPTH)? {
-                return Ok(None);
-            }
-        }
+    // The unification converts under binders from a depth above every
+    // variable its sides name: the locals of `cx` and those of the
+    // parameters, which `closed_laid` reads under no local.
+    let mut above = cx.depth();
+    for param in params {
+        above = above.max(param.reach().context_end());
     }
-    let mut needs_tag = false;
-    'pairs: for (at, &first) in ctors.iter().enumerate() {
-        for &second in ctors.iter().skip(at + 1) {
-            if may_unify(kernel, cx.depth(), params, first, second)? {
-                needs_tag = true;
-                break 'pairs;
-            }
-        }
-    }
+    let Some(Decided { needs_tag, built }) = decided(kernel, above, params, ctors)? else {
+        return Ok(None);
+    };
     let mut records = Vec::with_capacity(ctors.len());
-    let mut built = Vec::with_capacity(ctors.len());
-    for &ctor in ctors {
+    let mut alone = Vec::with_capacity(ctors.len());
+    for (&ctor, &is_built) in ctors.iter().zip(&built) {
         let (list, types) = ctor_types(kernel, cx, params, ctor)?;
-        let Some(record) = record_layout(kernel, cx, &list, &types, depth, left)? else {
+        let Some(record) = record_layout(kernel, cx, &list, &types, true, depth, left)? else {
             return Ok(None);
         };
-        // A constructor with a field of a type of no constructor is never
-        // built (`lang.md` section 5).
-        if !holds_nothing(kernel, &types)? {
-            built.push(record.clone());
+        if is_built {
+            alone.push(record.clone());
         }
         records.push(record);
     }
-    // Where one constructor only is left, the type is laid out as it
+    // Where one constructor only is built, the type is laid out as it
     // alone, a record with no tag.
-    if let [only] = built.as_slice() {
+    if let [only] = alone.as_slice() {
         return Ok(Some(only.clone()));
-    }
-    if needs_tag {
-        let held: Vec<Held> = records.iter().map(Laid::held).collect();
-        let word = match held.as_slice() {
-            [Held::Nothing, Held::Address] => Some((0, 1)),
-            [Held::Address, Held::Nothing] => Some((1, 0)),
-            _ => None,
-        };
-        if let Some((empty, full)) = word {
-            let (Some(none), Some(held)) = (records.get(empty), records.get(full)) else {
-                return Ok(None);
-            };
-            return Ok(Some(Laid::OneWord {
-                empty,
-                full,
-                none: Box::new(none.clone()),
-                held: Box::new(held.clone()),
-            }));
-        }
     }
     let mut among = BigUint::from(1u32);
     let mut largest = BigUint::ZERO;
@@ -1191,39 +1739,138 @@ fn several<S: Terms>(
         let size = rounded_up(&largest, &among);
         return Ok(Some(Laid::Untagged(records, Layout { size, align: among })));
     }
-    let word_size = BigUint::from(WORD);
-    let start = rounded_up(&word_size, &among);
-    let align = among.max(word_size);
-    let size = rounded_up(&(&start + largest), &align);
-    Ok(Some(Laid::Tagged(records, start, Layout { size, align })))
+    if let Some(width) = fixed
+        && !tag_holds(width, records.len())
+    {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Tagged));
+    }
+    // No tag of 8 bytes holds the number of the last constructor: no
+    // declaration has that many.
+    let Some((tag, start, tagged)) = tag_shape(records.len(), &among, &largest, fixed) else {
+        return Ok(None);
+    };
+    if fixed.is_none()
+        && let Some((held, niche, low, numbers)) = niche_shape(&records, &among)
+    {
+        return Ok(Some(Laid::Niche {
+            ctors: records,
+            held,
+            at: niche.at,
+            width: niche.width,
+            low,
+            numbers,
+        }));
+    }
+    Ok(Some(Laid::Tagged {
+        ctors: records,
+        tag,
+        start,
+        numbers: tagged,
+    }))
 }
 
-impl Laid {
-    /// What it holds in the program, as far as the one-word shape asks: its
-    /// leaves are the scalars it is made of, and a layout of no byte has
-    /// none.
-    fn held(&self) -> Held {
-        if self.numbers().size == BigUint::ZERO {
-            return Held::Nothing;
-        }
-        match self {
-            Laid::Scalar(Scalar::Address | Scalar::Handle, _) => Held::Address,
-            Laid::Array(element, count) if *count == BigUint::from(1u32) => element.held(),
-            Laid::Unaligned(inner) => inner.held(),
-            Laid::Record(fields, _) => {
-                let mut found = Held::Nothing;
-                for (_, laid) in fields.iter().flatten() {
-                    found = match (found, laid.held()) {
-                        (found, Held::Nothing) => found,
-                        (Held::Nothing, here) => here,
-                        _ => return Held::More,
-                    };
-                }
-                found
-            }
-            _ => Held::More,
-        }
+/// The widths a tag may have, in bytes, the smallest first.
+const TAG_WIDTHS: [u32; 4] = [1, 2, 4, 8];
+
+/// Whether a tag of `width` bytes, one of the widths a tag may have, holds
+/// the number of the last of `count` constructors, `count - 1` (`lang.md`
+/// section 5).
+///
+/// # Cost
+///
+/// One shift and one comparison of numbers: constant time.
+///
+/// # Called by
+///
+/// [`several`], [`tag_shape`], [`crate::typing::check_type_con`].
+pub(crate) fn tag_holds(width: u32, count: usize) -> bool {
+    let last = BigUint::from(count.saturating_sub(1));
+    TAG_WIDTHS.contains(&width) && last < (BigUint::from(1u32) << (8 * width))
+}
+
+/// The tag shape of a type of `count` constructors whose records have the
+/// largest alignment `among` and the largest size `largest` (`lang.md`
+/// section 5): the width of its tag, the offset where every record starts,
+/// and its size and alignment. `None` where no tag of 8 bytes holds the
+/// number of the last constructor.
+///
+/// The tag is `fixed`, the width `#[tagged(W)]` gives, which the caller has
+/// found to hold the number of the last constructor; else the smallest
+/// width that holds it. The records start at the first offset after it that
+/// `among` divides; the bytes between are padding. Where no record has a
+/// field in the program, each is of no byte at alignment 1: the records
+/// start right after the tag, and the type is the tag alone.
+///
+/// # Cost
+///
+/// A few operations on numbers: constant time.
+///
+/// # Called by
+///
+/// [`several`].
+fn tag_shape(
+    count: usize,
+    among: &BigUint,
+    largest: &BigUint,
+    fixed: Option<u32>,
+) -> Option<(u32, BigUint, Layout)> {
+    let tag = match fixed {
+        Some(width) => width,
+        None => TAG_WIDTHS
+            .into_iter()
+            .find(|&width| tag_holds(width, count))?,
+    };
+    let start = rounded_up(&BigUint::from(tag), among);
+    let align = among.clone().max(BigUint::from(tag));
+    let size = rounded_up(&(&start + largest), &align);
+    Some((tag, start, Layout { size, align }))
+}
+
+/// The niche shape of a type whose constructors have the records `records`,
+/// of the largest alignment `among`, where it applies (`lang.md` section 5):
+/// every record but one, `held`, takes no byte, and the niche of `held`
+/// leaves out at least as many values as there are other constructors. It
+/// gives the place of `held`, its niche, the lowest value taken, and the size
+/// and the alignment of the type: the size of `held` rounded up to `among`.
+/// `None` where it does not apply.
+///
+/// The values taken are the ones just below the lowest valid value of the
+/// niche, counting down and wrapping, and the `j`-th other constructor in the
+/// declaration is the lowest of them plus `j`.
+///
+/// # Cost
+///
+/// One [`Laid::numbers`] of each record and one [`niche`] of `held`:
+/// linear in the records and in the fields nested in `held`.
+///
+/// # Called by
+///
+/// [`several`].
+fn niche_shape(records: &[Laid], among: &BigUint) -> Option<(usize, Niche, BigUint, Layout)> {
+    let mut with_bytes = records
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| record.numbers().size != BigUint::ZERO);
+    let (held, record) = with_bytes.next()?;
+    if with_bytes.next().is_some() {
+        return None;
     }
+    let niche = niche(record)?;
+    let others = BigUint::from(records.len().checked_sub(1)?);
+    if niche.left_out() < others {
+        return None;
+    }
+    let low = niche.low(&others);
+    let size = rounded_up(&record.numbers().size, among);
+    Some((
+        held,
+        niche,
+        low,
+        Layout {
+            size,
+            align: among.clone(),
+        },
+    ))
 }
 
 /// `n` times the layout of `T`, with the alignment of `T`.
@@ -1247,12 +1894,15 @@ fn array_layout<S: Terms>(
 /// to the largest alignment (`lang.md` section 5). A field held at `0` or
 /// tracked has no bytes, and a record of none takes no byte, at alignment
 /// one. A field of no size (3.3) takes no byte at alignment one, so it moves
-/// no other field.
+/// no other field. Where `proofs` holds, in the constructor of a named
+/// `type`, a field of an unsigned integer type that the proofs of the record
+/// bound is [`Laid::Bounded`].
 fn record_layout<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     list: &[Binder],
     types: &[Value],
+    proofs: bool,
     depth: u32,
     left: &mut u32,
 ) -> Result<Option<Laid>, Refusal> {
@@ -1260,7 +1910,7 @@ fn record_layout<S: Terms>(
     let mut end = BigUint::ZERO;
     let mut largest = BigUint::from(1u32);
     let mut fields = Vec::with_capacity(list.len());
-    for (binder, field) in list.iter().zip(types) {
+    for (place, (binder, field)) in list.iter().zip(types).enumerate() {
         let erased = is_erased(kernel, &inner, binder, field)?;
         inner = inner.push(Local {
             ty: field.clone(),
@@ -1270,10 +1920,22 @@ fn record_layout<S: Terms>(
             fields.push(None);
             continue;
         }
-        let Some(held) = lay(kernel, &inner, field, depth, left)? else {
+        let Some(mut held) = lay(kernel, &inner, field, depth, left)? else {
             return Ok(None);
         };
         let numbers = held.numbers();
+        if proofs
+            && let Laid::Scalar(Scalar::Number(false), _) = held
+            && unsigned(kernel, field)?
+            && let Ok(bytes) = u32::try_from(&numbers.size)
+            && let Some((lo, hi)) = proven(kernel, list, place, 8 * bytes)
+        {
+            held = Laid::Bounded {
+                scalar: Box::new(held),
+                lo,
+                hi,
+            };
+        }
         let offset = rounded_up(&end, &numbers.align);
         end = &offset + numbers.size;
         largest = largest.max(numbers.align);
@@ -1288,8 +1950,193 @@ fn record_layout<S: Terms>(
     )))
 }
 
+/// Whether `ty` is an unsigned integer type, `Integer(.Unsigned, width)`.
+fn unsigned<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::Global(id, spine) = ty.kind() else {
+        return Ok(false);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(false);
+    };
+    if declared(kernel.signature, *id) != Some(Declared::Integer) {
+        return Ok(false);
+    }
+    let Some(sign) = args.first() else {
+        return Ok(false);
+    };
+    let sign = whnf(kernel, sign)?;
+    let unsigned = kernel
+        .signature
+        .builtins()
+        .ctor(Known::MachineSignCtorUnsigned);
+    Ok(matches!(sign.kind(), ValueKind::Ctor(ctor, _) if Some(*ctor) == unsigned))
+}
+
+/// The values that the field at `field` of the record whose fields are
+/// `list`, an unsigned integer of `bits` bits, holds by the proofs of the
+/// record (`lang.md` section 5): `lo ..= hi`, with no wrap. A field after it
+/// whose type is written in the declaration as `Lt(nat(f), c)`,
+/// `Le(nat(f), c)`, `Lt(c, nat(f))` or `Le(c, nat(f))`, `f` that field and `c`
+/// a numeral, leaves `0 ..= c - 1`, `0 ..= c`, `c + 1 ..= 2^bits - 1` or
+/// `c ..= 2^bits - 1`, and several leave what they all leave. `Lt` and `Le`
+/// are of class `0`, so such a field is held at `0`. `Lt` is its definition;
+/// `Le` is the type former, or the global a source `Le` is ([`names_le`]).
+///
+/// Only the declaration is read, as it is written: a bound that is a
+/// parameter of the type, or that only a value put in would make a numeral,
+/// says nothing, since a layout is the same at every value of what is
+/// erased. `None` where nothing bounds the field, where the bounds leave
+/// every value, or where they leave none: a record of no value has no niche
+/// to give.
+///
+/// # Cost
+///
+/// One look at the head of the declared type of each field after `field`,
+/// and at its two arguments: linear in the fields.
+///
+/// # Mirrors
+///
+/// `lus_core::layout::proven`, the values the proofs of a record leave an
+/// integer field (`lang.md` section 5).
+///
+/// # Called by
+///
+/// [`record_layout`].
+pub fn proven<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    list: &[Binder],
+    field: usize,
+    bits: u32,
+) -> Option<(BigUint, BigUint)> {
+    let top = (BigUint::from(1u32) << bits) - 1u32;
+    let (mut lo, mut hi) = (BigUint::ZERO, top.clone());
+    let mut bounded = false;
+    let mut empty = false;
+    for (place, binder) in list.iter().enumerate().skip(field + 1) {
+        // The field stands `place - 1 - field` binders out from the type of
+        // the field at `place`.
+        let Ok(ix) = u32::try_from(place - 1 - field) else {
+            break;
+        };
+        let Some(found) = bound(kernel, binder.ty, Ix(ix)) else {
+            continue;
+        };
+        bounded = true;
+        match found {
+            Bound::Below(c) => lo = lo.max(c),
+            Bound::Above(Some(c)) => hi = hi.min(c),
+            Bound::Above(None) => empty = true,
+        }
+    }
+    let full = lo == BigUint::ZERO && hi == top;
+    (bounded && !empty && !full && lo <= hi).then_some((lo, hi))
+}
+
+/// A bound a proof gives a field.
+enum Bound {
+    /// The field is at least this.
+    Below(BigUint),
+    /// The field is at most this; `None` where it is below 0.
+    Above(Option<BigUint>),
+}
+
+/// The bound the declared type `ty` gives the field `f` that stands at `ix`
+/// from it: `ty` is `Lt(nat(f), c)`, `Le(nat(f), c)`, `Lt(c, nat(f))` or
+/// `Le(c, nat(f))` as written, `c` a numeral (`lang.md` section 5). `None`
+/// where it is no such type.
+fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> {
+    let store = kernel.store;
+    let builtins = kernel.signature.builtins();
+    let Some(Term::App(head, args)) = store.term(ty) else {
+        return None;
+    };
+    let strict = match store.term(head)? {
+        Term::Global(id) if Some(id) == builtins.global(Known::PreludeLt) => true,
+        term if names_le(kernel, term) => false,
+        _ => return None,
+    };
+    let [left, right] = store.terms(args) else {
+        return None;
+    };
+    let numeral = |term: TermId| match store.term(term) {
+        Some(Term::Nat(id)) => store.nat(id).cloned(),
+        _ => None,
+    };
+    // `nat(width, f)`, whatever the width the declaration gives.
+    let names_field = |term: TermId| {
+        let Some(Term::App(head, args)) = store.term(term) else {
+            return false;
+        };
+        let nat = builtins.global(Known::MachineNat);
+        matches!(store.term(head), Some(Term::Global(id)) if Some(id) == nat)
+            && matches!(store.terms(args), [_, x] if store.term(*x) == Some(Term::Var(ix)))
+    };
+    if names_field(*left) {
+        let c = numeral(*right)?;
+        return Some(Bound::Above(match strict {
+            true => (c > BigUint::ZERO).then(|| c - 1u32),
+            false => Some(c),
+        }));
+    }
+    if names_field(*right) {
+        let c = numeral(*left)?;
+        return Some(Bound::Below(c + u32::from(strict)));
+    }
+    None
+}
+
+/// Whether `term`, as written, names the type former `Le` of the prelude:
+/// the former itself, or the global a source `Le` is, whose body is the
+/// former, bare or applied to every binder of a function around it, in order
+/// (`lang.md` section 5).
+fn names_le<S: Terms>(kernel: &Kernel<'_, S>, term: Term) -> bool {
+    let store = kernel.store;
+    let le = kernel.signature.builtins().type_con(Known::PreludeLe);
+    let is_le = |term: Option<Term>| matches!(term, Some(Term::TypeCon(id)) if Some(id) == le);
+    if is_le(Some(term)) {
+        return true;
+    }
+    let Term::Global(id) = term else {
+        return false;
+    };
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+        return false;
+    };
+    match store.term(body) {
+        Some(Term::Lam(telescope, inner)) => {
+            let Some(Term::App(head, args)) = store.term(inner) else {
+                return false;
+            };
+            let count = store.telescope_len(telescope);
+            let args = store.terms(args);
+            is_le(store.term(head))
+                && u32::try_from(args.len()) == Ok(count)
+                && args.iter().enumerate().all(|(at, &arg)| {
+                    let ix = count - 1 - u32::try_from(at).unwrap_or(u32::MAX);
+                    store.term(arg) == Some(Term::Var(Ix(ix)))
+                })
+        }
+        found => is_le(found),
+    }
+}
+
 /// The least multiple of `by` that is at least `offset`. An alignment is
 /// never zero.
+///
+/// # Cost
+///
+/// One remainder and at most one sum, on numbers of any size: linear in their
+/// bits.
+///
+/// # Mirrors
+///
+/// `lus_core::layout::round_up`, the offset rounded up to a multiple of the
+/// alignment (`lang.md` section 5).
+///
+/// # Called by
+///
+/// [`several`], [`record_layout`].
 pub(crate) fn rounded_up(offset: &BigUint, by: &BigUint) -> BigUint {
     let over = offset % by;
     if over == BigUint::ZERO {
@@ -1378,6 +2225,8 @@ impl Writer {
                 self.ctor(self.layouts[0], vec![kind, size, align])
             }
             Laid::Array(element, count) => self.array(self.write(element), self.number(count)),
+            // `Layout` has no form for a bound: the integer is written.
+            Laid::Bounded { scalar, .. } => self.write(scalar),
             Laid::Unaligned(inner) => self.unaligned(self.write(inner)),
             Laid::Record(fields, numbers) => {
                 let mut chain = self.ctor(self.layouts[6], Vec::new());
@@ -1393,31 +2242,44 @@ impl Writer {
                 let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
                 self.ctor(self.layouts[3], vec![chain, size, align])
             }
-            Laid::Tagged(ctors, start, numbers) => {
+            Laid::Tagged {
+                ctors,
+                tag,
+                start,
+                numbers,
+            } => {
                 let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
+                let tag = self.number(&BigUint::from(*tag));
                 self.ctor(
                     self.layouts[7],
-                    vec![self.choices(ctors), self.number(start), size, align],
+                    vec![self.choices(ctors), tag, self.number(start), size, align],
                 )
             }
             Laid::Untagged(ctors, numbers) => {
                 let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
                 self.ctor(self.layouts[8], vec![self.choices(ctors), size, align])
             }
-            Laid::OneWord {
-                empty,
-                full,
-                none,
+            Laid::Niche {
+                ctors,
                 held,
+                at,
+                width,
+                low,
+                numbers,
             } => {
-                let place = |n: usize| self.number(&BigUint::from(n));
+                let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
+                let held = self.number(&BigUint::from(*held));
+                let width = self.number(&BigUint::from(*width));
                 self.ctor(
                     self.layouts[11],
                     vec![
-                        place(*empty),
-                        place(*full),
-                        self.write(none),
-                        self.write(held),
+                        self.choices(ctors),
+                        held,
+                        self.number(at),
+                        width,
+                        self.number(low),
+                        size,
+                        align,
                     ],
                 )
             }

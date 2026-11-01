@@ -37,6 +37,15 @@ pub enum Sort {
 }
 
 /// Facts, differences and guarded facts over the unknowns of one hole.
+///
+/// # Invariants
+///
+/// A problem a certificate is run on has to keep to this, and
+/// [`Problem::check`] says whether it does: every term in normal form, naming
+/// only unknowns below `unknowns`; a fact or a difference naming unknowns of
+/// one sort; an index of `strict` that is a fact of `facts`, and a strict fact
+/// naming no unknown of the integer sort; a guarded fact naming no unknown of
+/// the rational sort; every entry of `rational` an unknown of the problem.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Problem {
     /// How many unknowns the problem has.
@@ -95,6 +104,10 @@ impl Problem {
     }
 
     /// The sort of an unknown.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in the set of rational unknowns: logarithmic in its size.
     pub fn sort(&self, unknown: Unknown) -> Sort {
         if self.rational.contains(&unknown) {
             Sort::Rational
@@ -104,6 +117,11 @@ impl Problem {
     }
 
     /// True when the term names an unknown of that sort.
+    ///
+    /// # Cost
+    ///
+    /// Walks the terms until one is of that sort, one [`Problem::sort`] for
+    /// each.
     pub fn names(&self, term: &Linear, sort: Sort) -> bool {
         term.terms
             .iter()
@@ -120,6 +138,21 @@ impl Problem {
     /// unknown that has no value cannot reach evaluation, two terms that mean
     /// the same thing compare equal, and no step has to ask what a fact over
     /// both sorts would mean.
+    ///
+    /// # Cost
+    ///
+    /// One pass over every fact, difference and guarded fact: [`fits`] on each
+    /// is one pass over its terms. Then [`Problem::mixed`] over the facts and
+    /// differences, then [`Problem::names`] over the strict facts and every
+    /// guarded fact. Each term is read a fixed number of times and each unknown
+    /// looked up in `rational` once per reading: linear in the terms of the
+    /// problem, times the logarithm of the rational unknowns. It stops at the
+    /// first fault.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::arith::certificate::check`],
+    /// `crate::arith::translate::Translation::finish`.
     pub fn check(&self) -> Result<(), Place> {
         if let Some(unknown) = self.rational.iter().find(|at| at.0 >= self.unknowns) {
             return Err(Place::Rational(*unknown));
@@ -179,6 +212,11 @@ impl Problem {
 
     /// The first fact or difference that names unknowns of both sorts, which
     /// no statement may (`lang.md` 3.1).
+    ///
+    /// # Cost
+    ///
+    /// One pass over the facts and the differences, two [`Problem::names`] on
+    /// each term.
     pub fn mixed(&self) -> Option<Place> {
         let both =
             |term: &Linear| self.names(term, Sort::Integer) && self.names(term, Sort::Rational);
@@ -198,6 +236,14 @@ impl Problem {
     ///
     /// An assignment that gives no value to every unknown is not a solution.
     /// This is how the search checks a counterexample before it reports one.
+    ///
+    /// # Cost
+    ///
+    /// One [`Linear::evaluate_at`] for each fact and each difference, and for
+    /// the guard of each guarded fact, and for its facts only when the guard
+    /// holds. Linear in the terms of the problem, with exact rational
+    /// arithmetic for each term, and a check that every unknown has a natural
+    /// number first.
     pub fn holds(&self, values: &[Rational]) -> bool {
         if values.len() < self.unknowns as usize {
             return false;
@@ -240,6 +286,14 @@ impl Problem {
 
 /// True when the term is in normal form and every unknown it mentions is
 /// below `unknowns`.
+///
+/// # Cost
+///
+/// One [`Linear::is_normal`] pass over the term.
+///
+/// # Called by
+///
+/// [`Problem::check`], [`crate::arith::certificate::check`].
 pub(crate) fn fits(term: &Linear, unknowns: u32) -> bool {
     term.is_normal()
         && match term.last_unknown() {

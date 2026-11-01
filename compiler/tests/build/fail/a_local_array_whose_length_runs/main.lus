@@ -12,7 +12,7 @@ first = function (n: u64, some: Lt(0, nat(n))) -> u64 {
     xs[0]
 };
 
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     n = count();
     match 0 < n {
         .Yes { exit(status = first(n)) }

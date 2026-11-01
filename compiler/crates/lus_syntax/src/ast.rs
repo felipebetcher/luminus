@@ -305,6 +305,500 @@ pub enum Expr {
     },
     /// `loop ...`.
     Loop(LoopId),
+    /// `async function ...`: the function it holds has points where it stops
+    /// and is resumed (`lang.md` 2.5). It stands only as the value of a
+    /// definition of the top level.
+    Async(ExprId),
+    /// `e.await`: where the innermost async body stops until `e` is answered.
+    Await(ExprId),
+    /// One part of what the checker makes of an async function: the value of
+    /// a definition the parser writes beside the one of the program. The
+    /// function is not a child of it: it is the child of the definition the
+    /// program wrote.
+    Machine {
+        /// The `Async` node of the definition.
+        function: ExprId,
+        /// Which part.
+        part: MachinePart,
+    },
+    /// A term the checker made, by its number among the terms of the tree it
+    /// builds for a part of an async function. No file holds one.
+    Core(u32),
+    /// `x = in_frame;` in the step of an async function: `x` is a local
+    /// with an address whose cell is the one at this address in the task's
+    /// frame, with its access in scope (`lang.md` 2.10, 4.11). The step
+    /// neither makes the cell nor ends it. No file holds one.
+    InFrame(ExprId),
+}
+
+/// The most `await`s an async function holds, and the most fields the
+/// checker names in one state of it.
+pub const MACHINE_LIMIT: usize = 256;
+
+/// The parts of what the checker makes of an async function, each the value
+/// of a definition, in the order the definitions stand.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum MachinePart {
+    /// The body as a plain function, which hands each request to a function
+    /// it is given: the body as the program wrote it, checked as any body.
+    Plain,
+    /// The parameters, as a tuple: what a future holds.
+    Args,
+    /// Where the machine stopped, with what it keeps there in the program.
+    Frame,
+    /// What it keeps there erased: the equation of each parameter it keeps
+    /// to the argument the task started with.
+    Held,
+    /// The state: the frame and what is held.
+    State,
+    /// The type of its result.
+    Output,
+    /// The record of the slots of the children it awaits, one for each
+    /// callee.
+    Children,
+    /// What it holds of those slots in each state.
+    Kids,
+    /// What it waits for in each state.
+    Asks,
+    /// The state it starts in, built where the task starts from its
+    /// arguments, with the facts that it is full and waits on nothing yet.
+    Start,
+    /// The step.
+    Step,
+    /// What runs after the `await` of that number, in the order of the
+    /// source: a function of what the state of its stop keeps and of the
+    /// value of the `await`, which the step calls where the `await` gives its
+    /// value.
+    After(u16),
+    /// The `loop` of that number among those that hold an `await`, in the
+    /// order of the source: a function that runs it from given states, and
+    /// the code after it, which the step calls where it enters the loop and
+    /// where a turn that a stop cut goes on to the next.
+    Loop(u16),
+    /// What a call of the function is: the future of its arguments, which
+    /// runs nothing. It names the record, so it stands after it.
+    Future,
+}
+
+/// The names the checker writes in the trees it builds for an async
+/// function, beside the numbered ones of [`MachinePart::numbered`]: it reads
+/// the interner and never writes it, so the parser interns them all where an
+/// `async` stands. A name with a `#` is none a source can write.
+pub const MACHINE_NAMES: &[&str] = &[
+    "std",
+    "driver",
+    "memory",
+    "invariant",
+    "effects",
+    "Request",
+    "Reply",
+    "Machine",
+    "TaskCell",
+    "ThreadId",
+    "Mask",
+    "Host",
+    "Top",
+    "read",
+    "Option",
+    "None",
+    "Some",
+    "Unit",
+    "Eq",
+    "Type",
+    "Refl",
+    "Start",
+    "Replied",
+    "Wait",
+    "Done",
+    "Ok",
+    "State",
+    "Output",
+    "Asks",
+    "step",
+    "same",
+    "reply",
+    "want",
+    "next",
+    "after",
+    "value",
+    "result",
+    "at",
+    "got",
+    "none",
+    "u",
+    "state",
+    "frame",
+    "held",
+    "first",
+    "thread",
+    "host",
+    "root",
+    "may",
+    "perform#",
+    "at#",
+    "got#",
+    "whole#",
+    "phase#",
+    "held#",
+    "read#",
+    "asked#",
+    "reply#",
+    "same#",
+    "none#",
+    "result#",
+    "frame#",
+    "args#",
+    "Args",
+    "args",
+    "start",
+    "Future",
+    "Children",
+    "Kids",
+    "Access",
+    "Uninit",
+    "child#",
+    "fut",
+    "Slot",
+    "step_machine",
+    "move_out",
+    "forget",
+    "init_same",
+    "cast",
+    "sym",
+    "Wake",
+    "Shell",
+    "Error",
+    "reason",
+    "cell",
+    "slot",
+    "asks",
+    "kids",
+    "left",
+    "right",
+    "content",
+    "Family",
+    "eq",
+    "x",
+    "a",
+    "b",
+    "T",
+    "F",
+    "Ref",
+    "is#",
+    "kids#",
+    "got0#",
+    "slot#",
+    "cell#",
+    "from#",
+    "written#",
+    "filled",
+    "filled#",
+    "Filled",
+    "record",
+    "start_machine",
+    "kids0#",
+    "first#",
+    "Frame",
+    "OwnOf",
+    "AfterOf",
+    "Awaiting",
+    "Slots",
+    "SlotAccess",
+    "access",
+    "slots",
+    "fresh",
+    "empty",
+    "out#",
+    "own#",
+    "thread#",
+    "root#",
+    "state#",
+    "own",
+    "out",
+    "done",
+    "Exited",
+    "Event",
+    "List",
+    "Result",
+    "append",
+    "Step",
+    "cell0#",
+    "slot0#",
+    "emptied",
+    "cells#",
+    "ran#",
+    "slots#",
+    "mask#",
+    "post#",
+    "wanted#",
+    "asking#",
+    "ask",
+    "woken_as",
+    "asking",
+    "Asking",
+    "MailOf",
+    "kind",
+    "box",
+    "op",
+    "bound",
+    "Read",
+    "Write",
+    "Accept",
+    "Connect",
+    "Ready",
+    "Notify",
+    "Sleep",
+    "Yield",
+    "Spawn",
+    "Join",
+    "Cancel",
+    "JoinNext",
+    "CancelAll",
+    "Room",
+    "m#Read",
+    "m#Write",
+    "m#Accept",
+    "m#Connect",
+    "m#Ready",
+    "m#Notify",
+    "m#Sleep",
+    "m#Yield",
+    "m#Spawn",
+    "m#Join",
+    "m#Cancel",
+    "m#JoinNext",
+    "m#CancelAll",
+    "m#Room",
+    "OpKind",
+    "OpOf",
+    "Bound",
+    "Kinded",
+    "kinded",
+    "reply_ref",
+    "ReplyOf",
+    "reply_access",
+    "reply_emptied",
+    "split_request",
+    "asked",
+    "Asked",
+    "mail",
+    "K",
+    "stated",
+    "u8",
+    "0",
+    "fields",
+    "fm#",
+    "z#",
+    "fr#",
+    "f0#",
+    "h0#",
+    "own1#",
+    "frame0#",
+    "fields0#",
+];
+
+impl MachinePart {
+    /// The numbered names of [`MACHINE_NAMES`]: `Await1` for the state after
+    /// the first `await`, `reply#0` for the reply to the first, `f#0` for
+    /// the first field the checker names, `asked#0`, `want#0` and `same#0`
+    /// for a request a call builds, and for an `await` on a future the slot
+    /// `c#0`, the child's arguments `a#0` and state `s#0`, the arguments the
+    /// state read holds `ra#0`, and the names the
+    /// step gives what it takes apart there, `loop#0` for the label of a
+    /// loop the step writes, at the depth of the loops around it, `t#0` for
+    /// a state of a loop where the loop's part takes it, `r#0` for the value
+    /// of an `await` where the part after it takes it, and `h#0` for a fact
+    /// a stop decides again; for a local whose cell is in
+    /// the task's frame, `l#0` for the cell, `fv#0` and `ff#0` for what a
+    /// state keeps of it and that it is filled, `hf#0` for that fact where
+    /// a stop decides it, `fc#0` and `ffc#0` for the same two as states of
+    /// a loop the step writes, `la#0` for the address of the cell, and
+    /// `kf#0` for a fact of it the slots keep; for an `await` on a request
+    /// whose operation the code does not show, `fk#0`, `fo#0`, `fb#0` and
+    /// `fq#0` for what its state keeps of the request by its kind, `ob#0`
+    /// for the bound where the stop takes the request apart, and `o#0` for
+    /// a field of the operation there, by its number; for an `await` whose
+    /// mail lies in its constructor of the frame, `mail#0` and `ms#0` for
+    /// the mail as the stop builds it and its equation to the request, `k#0`
+    /// for a token of a field where the frame is held cut; each to
+    /// `MACHINE_LIMIT`.
+    pub fn numbered() -> impl Iterator<Item = String> {
+        (0..MACHINE_LIMIT).flat_map(|at| {
+            [
+                format!("Await{}", at + 1),
+                format!("reply#{at}"),
+                format!("f#{at}"),
+                format!("asked#{at}"),
+                format!("want#{at}"),
+                format!("same#{at}"),
+                format!("c#{at}"),
+                format!("a#{at}"),
+                format!("s#{at}"),
+                format!("p#{at}"),
+                format!("e#{at}"),
+                format!("child#{at}"),
+                format!("n#{at}"),
+                format!("after#{at}"),
+                format!("back#{at}"),
+                format!("cslot#{at}"),
+                format!("ra#{at}"),
+                format!("r#{at}"),
+                format!("fa#{at}"),
+                format!("fs#{at}"),
+                format!("fg#{at}"),
+                format!("first#{at}"),
+                format!("fe#{at}"),
+                format!("loop#{at}"),
+                format!("t#{at}"),
+                format!("h#{at}"),
+                format!("l#{at}"),
+                format!("fv#{at}"),
+                format!("ff#{at}"),
+                format!("hf#{at}"),
+                format!("fc#{at}"),
+                format!("ffc#{at}"),
+                format!("kf#{at}"),
+                format!("la#{at}"),
+                format!("wk#{at}"),
+                format!("wb#{at}"),
+                format!("wo#{at}"),
+                format!("wd#{at}"),
+                format!("fw#{at}"),
+                format!("w#{at}"),
+                format!("ka#{at}"),
+                format!("gw#{at}"),
+                format!("fk#{at}"),
+                format!("fo#{at}"),
+                format!("fb#{at}"),
+                format!("fq#{at}"),
+                format!("ob#{at}"),
+                format!("o#{at}"),
+                format!("mail#{at}"),
+                format!("ms#{at}"),
+                format!("k#{at}"),
+            ]
+        })
+    }
+
+    /// Every part, in the order of the definitions.
+    pub const ALL: [MachinePart; 11] = [
+        MachinePart::Plain,
+        MachinePart::Args,
+        MachinePart::Frame,
+        MachinePart::Held,
+        MachinePart::State,
+        MachinePart::Output,
+        MachinePart::Children,
+        MachinePart::Kids,
+        MachinePart::Asks,
+        MachinePart::Start,
+        MachinePart::Step,
+    ];
+
+    /// The parts that stand after the definition the program wrote.
+    pub const AFTER: [MachinePart; 1] = [MachinePart::Future];
+
+    /// The parts that stand before the definition the program wrote, for
+    /// the async function whose `async` node is `function`: [`Self::ALL`],
+    /// with an [`MachinePart::After`] for each `await` of its body and a
+    /// [`MachinePart::Loop`] for each `loop` of it that holds one, before the
+    /// step. Each of those calls only parts whose place in the source is
+    /// later: the code after an `await` runs into later `await`s and into
+    /// the loops around it, and a loop's exit into what follows it. So they
+    /// stand latest first, an `await` by where it starts and a loop by where
+    /// it ends, and each is defined before every part that calls it.
+    pub fn of_async(ast: &Ast, function: ExprId) -> Vec<MachinePart> {
+        let mut later: Vec<(u32, MachinePart)> = Vec::new();
+        if let Some(body) = async_body(ast, function) {
+            for (at, node) in async_awaits(ast, body).iter().enumerate() {
+                let at = u16::try_from(at).unwrap_or(u16::MAX);
+                later.push((ast.expr_span(*node).start, MachinePart::After(at)));
+            }
+            for (at, node) in async_loops(ast, body).iter().enumerate() {
+                let at = u16::try_from(at).unwrap_or(u16::MAX);
+                later.push((ast.expr_span(*node).end, MachinePart::Loop(at)));
+            }
+        }
+        later.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let mut parts: Vec<MachinePart> = Self::ALL
+            .iter()
+            .copied()
+            .filter(|part| *part != MachinePart::Step)
+            .collect();
+        parts.extend(later.into_iter().map(|(_, part)| part));
+        parts.push(MachinePart::Step);
+        parts
+    }
+
+    /// The end of the name of the definition: `name#plain` for `name`. A
+    /// name of the source holds no `#`, so none is taken.
+    pub fn suffix(self) -> String {
+        match self {
+            MachinePart::Plain => "#plain".to_string(),
+            MachinePart::Args => "#Args".to_string(),
+            MachinePart::Frame => "#Frame".to_string(),
+            MachinePart::Held => "#Held".to_string(),
+            MachinePart::State => "#State".to_string(),
+            MachinePart::Output => "#Output".to_string(),
+            MachinePart::Children => "#Children".to_string(),
+            MachinePart::Kids => "#Kids".to_string(),
+            MachinePart::Asks => "#Asks".to_string(),
+            MachinePart::Start => "#start".to_string(),
+            MachinePart::Step => "#step".to_string(),
+            MachinePart::After(at) => format!("#after{at}"),
+            MachinePart::Loop(at) => format!("#loop{at}"),
+            MachinePart::Future => "#future".to_string(),
+        }
+    }
+}
+
+/// The body of the function an `async` node stands before.
+pub fn async_body(ast: &Ast, function: ExprId) -> Option<ExprId> {
+    let Expr::Async(inner) = *ast.expr(function) else {
+        return None;
+    };
+    match *ast.expr(inner) {
+        Expr::Function(id) => ast.function(id).and_then(|data| data.body),
+        _ => None,
+    }
+}
+
+/// The `await`s under `body`, in the order of the source: the number of each
+/// is its place here. A walk that takes the first child first meets them in
+/// that order.
+pub fn async_awaits(ast: &Ast, body: ExprId) -> Vec<ExprId> {
+    let mut found = Vec::new();
+    let mut todo = vec![NodeId::Expr(body)];
+    while let Some(node) = todo.pop() {
+        if let NodeId::Expr(id) = node
+            && matches!(ast.expr(id), Expr::Await(_))
+        {
+            found.push(id);
+        }
+        let mut kids: Vec<_> = ast.children(node).collect();
+        kids.reverse();
+        todo.extend(kids);
+    }
+    found
+}
+
+/// The `loop`s under `body` that hold an `await`, in the order of the
+/// source: the number of each is its place here.
+pub fn async_loops(ast: &Ast, body: ExprId) -> Vec<ExprId> {
+    let mut found = Vec::new();
+    let mut todo = vec![NodeId::Expr(body)];
+    while let Some(node) = todo.pop() {
+        if let NodeId::Expr(id) = node
+            && matches!(ast.expr(id), Expr::Loop(_))
+            && !async_awaits(ast, id).is_empty()
+        {
+            found.push(id);
+        }
+        let mut kids: Vec<_> = ast.children(node).collect();
+        kids.reverse();
+        todo.extend(kids);
+    }
+    found
 }
 
 /// One argument of a call, or one element of a tuple value. The name is there
@@ -373,6 +867,20 @@ pub struct FieldPat {
     pub name: Option<Ident>,
     /// The pattern the field is matched against.
     pub pat: PatId,
+}
+
+/// One attribute before a definition at the top level: `name [(args)]`
+/// (`lang.md` 2.2). The parser takes any name and any arguments; the names
+/// phase says which fit.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Attr {
+    /// Its name.
+    pub name: Ident,
+    /// The arguments written in parentheses, in order. A list without
+    /// parentheses and an empty one are both empty.
+    pub args: Range<ExprId>,
+    /// All of the attribute, from its name to its `)`.
+    pub span: Span,
 }
 
 /// `function [label] (params) [-> result] [{ body }]`. With no body it is a
@@ -550,6 +1058,11 @@ pub struct Ast {
     loop_states: Vec<LoopState>,
     stmt_lists: Vec<StmtId>,
     expr_lists: Vec<ExprId>,
+    attrs: Vec<Attr>,
+    /// The statements written with attributes, in the order of their ids,
+    /// each with its list. Few statements have one, so this is a side table
+    /// and not a field of every [`Stmt::Def`].
+    attr_lists: Vec<(StmtId, Range<Attr>, Span)>,
 
     functions: Vec<FunctionData>,
     type_defs: Vec<TypeDefData>,
@@ -690,6 +1203,32 @@ impl Ast {
         slice(&self.expr_lists, range)
     }
 
+    /// The attributes written before the statement `id`, in order. A
+    /// statement with none, or of another tree, gives nothing.
+    pub fn attributes(&self, id: StmtId) -> &[Attr] {
+        match self
+            .attr_lists
+            .binary_search_by_key(&id, |&(stmt, _, _)| stmt)
+        {
+            Ok(at) => self
+                .attr_lists
+                .get(at)
+                .map_or(&[], |&(_, range, _)| slice(&self.attrs, range)),
+            Err(_) => &[],
+        }
+    }
+
+    /// The span of the list `#[...]` written before the statement `id`, from
+    /// `#` to `]`, when one was written: an empty list too, which states
+    /// nothing and is refused (`lang.md` 2.1).
+    pub fn attribute_list_span(&self, id: StmtId) -> Option<Span> {
+        let at = self
+            .attr_lists
+            .binary_search_by_key(&id, |&(stmt, _, _)| stmt)
+            .ok()?;
+        self.attr_lists.get(at).map(|&(_, _, span)| span)
+    }
+
     /// The children of a node, in the order they were written. Every node of
     /// a tree is the child of exactly one other, but the statements of the
     /// file, which are in [`Ast::top`]. A name is no node, so a label, a
@@ -739,8 +1278,14 @@ impl Ast {
         out.nodes.into_iter()
     }
 
-    /// The children of a statement.
+    /// The children of a statement. The arguments of its attributes come
+    /// first, as they are written before it.
     fn stmt_children(&self, id: StmtId, out: &mut Children) {
+        for attr in self.attributes(id) {
+            for &arg in self.expr_list(attr.args) {
+                out.expr(arg);
+            }
+        }
         match *self.stmt(id) {
             Stmt::Error => {}
             Stmt::Def { ty, value, .. } => {
@@ -782,11 +1327,16 @@ impl Ast {
             | Expr::Str(_)
             | Expr::Hole
             | Expr::Given
-            | Expr::Ctor(_) => {}
+            | Expr::Ctor(_)
+            | Expr::Machine { .. }
+            | Expr::Core(_) => {}
             Expr::Marked { inner, .. }
             | Expr::Const(inner)
             | Expr::Deref(inner)
-            | Expr::AddressOf(inner) => out.expr(inner),
+            | Expr::AddressOf(inner)
+            | Expr::Async(inner)
+            | Expr::Await(inner)
+            | Expr::InFrame(inner) => out.expr(inner),
             Expr::Path { base, .. } => out.expr(base),
             Expr::Index { base, index } => {
                 out.expr(base);
@@ -953,6 +1503,8 @@ impl AstBuilder {
                 loop_states: Vec::new(),
                 stmt_lists: Vec::new(),
                 expr_lists: Vec::new(),
+                attrs: Vec::new(),
+                attr_lists: Vec::new(),
                 functions: Vec::new(),
                 type_defs: Vec::new(),
                 loops: Vec::new(),
@@ -1044,6 +1596,23 @@ impl AstBuilder {
         append(&mut self.ast.expr_lists, exprs)
     }
 
+    /// Gives the statement `id` the attributes written before it, and the
+    /// span of their list, an empty one too. The parser calls it once per
+    /// statement, in the order the statements were added, so the table stays
+    /// sorted by id; a call out of that order is dropped.
+    pub fn add_attributes(&mut self, id: StmtId, attrs: &[Attr], span: Span) {
+        let in_order = self
+            .ast
+            .attr_lists
+            .last()
+            .is_none_or(|&(last, _, _)| last < id);
+        if !in_order {
+            return;
+        }
+        let range = append(&mut self.ast.attrs, attrs);
+        self.ast.attr_lists.push((id, range, span));
+    }
+
     /// All of the expression `id`, as it was given to [`Self::add_expr`]. It
     /// is how a caller gives an enclosing node the span of all of it.
     pub fn expr_span(&self, id: ExprId) -> Span {
@@ -1070,6 +1639,16 @@ impl AstBuilder {
     /// All of the statement `id`, as it was given to [`Self::add_stmt`].
     pub fn stmt_span(&self, id: StmtId) -> Span {
         self.ast.stmt_span(id)
+    }
+
+    /// The statement `id`, as it was given to [`Self::add_stmt`].
+    pub fn stmt(&self, id: StmtId) -> &Stmt {
+        self.ast.stmt(id)
+    }
+
+    /// The tree as it stands, to read what was added.
+    pub fn tree(&self) -> &Ast {
+        &self.ast
     }
 
     /// Closes the tree on the statements of the file.
@@ -1225,6 +1804,11 @@ mod tests {
                 Expr::Lambda { .. } => "lambda",
                 Expr::Match { .. } => "match",
                 Expr::Loop(_) => "loop",
+                Expr::Async(_) => "async",
+                Expr::Await(_) => "await",
+                Expr::Machine { .. } => "machine",
+                Expr::Core(_) => "core",
+                Expr::InFrame(_) => "in frame",
             },
             NodeId::Pat(id) => match ast.pat(id) {
                 Pat::Error => "pat error",
@@ -1244,7 +1828,7 @@ mod tests {
     }
 
     /// Every kind `kind` can give, but the missing step.
-    const KINDS: [&str; 47] = [
+    const KINDS: [&str; 51] = [
         "stmt error",
         "def",
         "extern",
@@ -1280,6 +1864,10 @@ mod tests {
         "lambda",
         "match",
         "loop",
+        "async",
+        "await",
+        "machine",
+        "core",
         "pat error",
         "wildcard",
         "pat name",
@@ -1596,7 +2184,20 @@ mod tests {
             value: module,
             exits: None,
         });
-        let top = t.builder.add_stmt_list(&[def, declared, names, unused]);
+        // The forms of an async function: the mark and `await`, and what the
+        // checker writes in the trees it builds, a part and a term.
+        let core = t.expr(Expr::Core(0));
+        let awaited = t.expr(Expr::Await(core));
+        let marked_async = t.expr(Expr::Async(awaited));
+        let asynced = t.stmt(Stmt::Expr(marked_async));
+        let part = t.expr(Expr::Machine {
+            function: marked_async,
+            part: MachinePart::Plain,
+        });
+        let machine = t.stmt(Stmt::Expr(part));
+        let top = t
+            .builder
+            .add_stmt_list(&[def, declared, names, unused, asynced, machine]);
         let ast = t.builder.finish(top);
         let added = ast.exprs.len()
             + ast.pats.len()
@@ -1669,5 +2270,43 @@ mod tests {
             .map(|node| kind(&ast, node))
             .collect();
         assert_eq!(children, vec!["type", "hole"]);
+    }
+
+    #[test]
+    fn the_arguments_of_attributes_come_before_the_parts_of_their_definition() {
+        let mut interner = Interner::new();
+        let mut builder = builder();
+        let one = builder.add_expr(Expr::Number(interner.intern("1")), Span::new(9, 10));
+        let value = builder.add_expr(Expr::Hole, Span::new(17, 18));
+        let def = builder.add_stmt(
+            Stmt::Def {
+                is_pub: false,
+                name: Ident::new(interner.intern("f"), Span::new(13, 14)),
+                ty: None,
+                value: Some(value),
+            },
+            Span::new(13, 19),
+        );
+        let args = builder.add_expr_list(&[one]);
+        let attr = Attr {
+            name: Ident::new(interner.intern("cold"), Span::new(2, 6)),
+            args,
+            span: Span::new(2, 11),
+        };
+        builder.add_attributes(def, &[attr], Span::new(0, 12));
+        let top = builder.add_stmt_list(&[def]);
+        let ast = builder.finish(top);
+        assert_eq!(ast.attributes(def), &[attr]);
+        assert_eq!(ast.attribute_list_span(def), Some(Span::new(0, 12)));
+        let children: Vec<NodeId> = ast.children(NodeId::Stmt(def)).collect();
+        assert_eq!(children, vec![NodeId::Expr(one), NodeId::Expr(value)]);
+    }
+
+    #[test]
+    fn a_statement_written_without_attributes_has_none() {
+        let mut builder = builder();
+        let def = builder.add_stmt(Stmt::Error, Span::empty(0));
+        let ast = builder.finish(Range::EMPTY);
+        assert!(ast.attributes(def).is_empty());
     }
 }

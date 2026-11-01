@@ -1,0 +1,69 @@
+// A value used once lives across an `await` as any value does: the state of
+// the task is a value the cell owns, which the step takes out at entry and
+// writes back at each stop (lang.md 4.11). Here a ticket is a state of a loop
+// whose turns each await a child that sleeps, then take it apart and give the
+// next one.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant, Duration, Stopped, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// One sleep, as a child: each turn of the loop below awaits it.
+nap = async function () -> Result(Unit, Stopped) {
+    (until) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    slept
+};
+
+Ticket = 1 type { Ticket(n: u64) };
+
+counts = async function () -> u64 {
+    loop (left: u64 = 3, ticket: Ticket = .Ticket(n = 0), ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        slept = nap().await;
+        .Ticket(n = k) = ticket;
+        .Yes = 0 < left else {
+            .No { k }
+        };
+        .Yes = k < 100 else {
+            .No { k }
+        };
+        match slept {
+            .Ok { puts(text = "a turn took the ticket"); }
+            .Error { puts(text = "a sleep failed"); }
+        };
+        self(left = left - 1, ticket = .Ticket(n = k + 1))
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(counts, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = counts(), at = cell, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result == 3 {
+        .Yes { puts(text = "the ticket went round three times"); }
+        .No { puts(text = "the ticket went round another number of times"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

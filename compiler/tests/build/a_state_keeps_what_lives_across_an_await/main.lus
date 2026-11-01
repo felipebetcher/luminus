@@ -1,0 +1,83 @@
+// An async function whose parameter and a binding live across two
+// `await`s: the state after each keeps them, and the result reads both. And
+// one whose result names its parameter: the type of the result is read off
+// the arguments the task started with, at every state (lang.md 2.5).
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant, Duration, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// The requests are written whole: an `await` on a value of `Request` gives
+// the reply its constructor names.
+keeps = async function (count: u64) -> u64 {
+    half = count / 2;
+    (until = first) = wake_at(duration = short);
+    .Sleep(result = slept) = .Request(op = .Sleep, bound = .Bound(until = first, shielded = .No)).await;
+    match slept {
+        .Ok { puts(text = "slept once"); }
+        .Error { puts(text = "the first sleep failed"); }
+    };
+    (until = second) = wake_at(duration = short);
+    .Sleep(result = again) = .Request(op = .Sleep, bound = .Bound(until = second, shielded = .No)).await;
+    match again {
+        .Ok { puts(text = "slept twice"); }
+        .Error { puts(text = "the second sleep failed"); }
+    };
+    half % 3 + count % 7
+};
+
+// The value it gives is its argument, and its type says so.
+echoes = async function (count: u64) -> (value: u64, same: Eq(value, count)) {
+    (until) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    match slept {
+        .Ok { puts(text = "slept before the echo"); }
+        .Error { puts(text = "the sleep before the echo failed"); }
+    };
+    (value = count, same = .Refl)
+};
+
+// ---- The program ------------------------------------------------------------
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(keeps, (count = 10))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = once)) = driver.block_on(fut = keeps(count = 10), at = cell, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    // 10 / 2 is 5, 5 % 3 is 2, and 10 % 7 is 3.
+    match cell.result == 5 {
+        .Yes { puts(text = "the state kept the parameter and the binding"); }
+        .No { puts(text = "the state lost what lived across an await"); }
+    };
+    memory.free(at = cell);
+    .Some(value = (at = echo)) = memory.alloc(T = TaskCell(echoes, (count = 7))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = twice)) = driver.block_on(fut = echoes(count = 7), at = echo, rt = once, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match echo.result.value == 7 {
+        .Yes { puts(text = "the echo gave its argument back"); }
+        .No { puts(text = "the echo gave another value"); }
+    };
+    memory.free(at = echo);
+    driver.close(rt = twice);
+    close_heap();
+    .Ok(value = { })
+};

@@ -1,7 +1,7 @@
-error[LUS2002]: cannot infer: a tuple takes its type from where it is used
+error[LUS2002]: cannot infer: a tuple takes its type from where it is used, or makes it from its fields when each is named: write `name = value`
  --> compiler/tests/elab/fail/a_tuple_with_no_expected_type/main.lus:6:7
   |
 6 | bad = (.Zero, .Zero);   //~ ERROR LUS2002
   |       ^^^^^^^^^^^^^^
-  = reason: a tuple takes its type from where it is used
+  = reason: a tuple takes its type from where it is used, or makes it from its fields when each is named: write `name = value`
 1 error

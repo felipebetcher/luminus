@@ -1,0 +1,72 @@
+variant Result_ptr_i64 { Ok(ptr); Error(i64); }
+variant ptr_test { equal; differ; }
+layout thread = struct { i64, code, i64 }
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol puts(const ptr) -> int
+symbol exit(int)
+string s0 = "joined"
+string s1 = "the thread ran"
+
+function main_dmain() -> () {
+b0():
+    v0 = const 3
+    v1 = code main_dwork
+    v3 = sizeof thread
+    v4 = callsymbol malloc(v3)
+    v5 = null
+    v6 = equal v4, v5 : ptr_test
+    switch v6 { equal => b4, differ => b1 }
+b1():
+    v7 = fieldaddr v4, thread, 1
+    store v7, v1
+    v8 = fieldaddr v4, thread, 2
+    store v8, v0
+    v9 = threadcreate v4, thread_entry, v4
+    v10 = const 0
+    v11 = compare eq i64 v9, v10 : ptr_test
+    switch v11 { equal => b3, differ => b2 }
+b2():
+    callsymbol free(v4)
+    jump b4()
+b3():
+    v12 = make Result_ptr_i64.Ok(v4)
+    jump b5(v12)
+b4():
+    v13 = make Result_ptr_i64.Error(v0)
+    jump b5(v13)
+b5(v2: Result_ptr_i64):
+    switch v2 { Ok => b6, Error => b7 }
+b6(v14: ptr):
+    v16 = load v14 : i64
+    threadjoin v16
+    callsymbol free(v14)
+    v17 = string s0
+    v18 = callsymbol puts(v17)
+    v19 = const 0
+    callsymbol exit(v19)
+    unreachable
+b7(v15: i64):
+    v20 = const 2
+    callsymbol exit(v20)
+    unreachable
+}
+
+function thread_entry(v0: ptr) -> () {
+b0(v0: ptr):
+    v1 = fieldaddr v0, thread, 1
+    v2 = load v1 : code
+    v3 = fieldaddr v0, thread, 2
+    v4 = load v3 : i64
+    callcode v2(v4) : (i64) -> ()
+    return
+}
+
+function main_dwork(v0: i64) -> () total {
+b0(v0: i64):
+    v1 = string s1
+    v2 = callsymbol puts(v1)
+    return
+}
+
+main = main_dmain

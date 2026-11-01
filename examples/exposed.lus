@@ -18,7 +18,7 @@
 (Host, puts) = std.effects;
 memory = std.memory;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     cell: u64 = 7;
     home = cell.ref;
     // The access to `cell` goes and comes back. Exposed(home) stays in scope,

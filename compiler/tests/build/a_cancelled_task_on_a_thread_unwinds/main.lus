@@ -1,0 +1,87 @@
+// A stop reaches a task on a thread of its own (lang.md 4.11). The task
+// sleeps a millisecond at a time; its parent sleeps a while, then cancels it.
+// The stop is a level that the task's driver reads before each request: the
+// next sleep ends `.Cancelled` with nothing done, the task unwinds by its own
+// code and ends, and its parent joins it and reads why it ended.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(workers) = std.workers;
+(Instant, Duration, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+tick: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// Sleeps at most ten thousand times, and gives why it stopped: 1 where a
+// sleep was cancelled, 2 where one failed, 0 where it slept them all.
+ticks = async function () -> u64 {
+    loop (left: u64 = 10000, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = 0 < left else { .No { 0 } };
+        next = left - 1;
+        (until) = wake_at(duration = tick);
+        .Sleep(result = slept) = driver.sleep_until(until).await;
+        .Ok = slept else {
+            .Error(reason) {
+                match reason {
+                    .Cancelled { 1 }
+                    .Failed { 2 }
+                    .TimedOut { 2 }
+                }
+            }
+        };
+        self(left = next)
+    }
+};
+
+parent = async function () -> u64 {
+    (heap = mine) = open_heap();
+    (made, state = after) = memory.alloc(T = TaskCell(ticks, .Args), state = mine);
+    .Some(value = (at = child, access = cell, alloc = owned)) = made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = ticks(), at = child, F = ticks, args = .Args, cell = cell);
+    .Spawn(key, held = promised) =
+        driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task = running) = driver.spawned(at = child, key, held = promised);
+    (until) = wake_at(duration = 20000000);
+    .Sleep = driver.sleep_until(until).await;
+    .Cancel(key = again, held = stopping) = driver.cancel(task = running).await;
+    (task = stopped) = driver.spawned(at = child, key = again, held = stopping);
+    .Join(result = joined, held = back) = driver.join(task = stopped, bound = driver.forever).await;
+    driver.ended(at = child, held = back, joined = driver.surely(joined));
+    (got = why) = memory.move_out(at = child.result.ref);
+    memory.free(at = child, state = after);
+    close_heap();
+    why
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = workers).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = workers) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 1 {
+        .Yes { puts(text = "the task's next sleep was cancelled, and it ended"); }
+        .No { puts(text = "the task ended another way"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

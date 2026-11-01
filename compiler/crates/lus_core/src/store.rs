@@ -9,7 +9,11 @@
 //! range that does not fit gives an empty slice, so no malformed id can make
 //! the compiler panic.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+mod compact;
+
+pub use compact::Tail;
+
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -21,6 +25,7 @@ use crate::arith::problem::Problem;
 use crate::count;
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, NatId, Origin};
 use crate::ids::{IdHash, StrId, TelescopeId, TermId};
+use crate::strict::Reads;
 use crate::term::{
     Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
 };
@@ -82,6 +87,16 @@ pub struct Refutation {
 
 /// A point in the history of a [`TermStore`], which the store can be taken
 /// back to: how long each of its lists was.
+///
+/// # Invariants
+///
+/// Each field is the length one list of the store had at the mark. It is valid
+/// for the store it was taken from, and for that store only while no rewind has
+/// gone below it.
+///
+/// # Called by
+///
+/// [`TermStore::mark`], [`TermStore::rewind`], [`TermStore::delta_since`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct StoreMark {
     terms: usize,
@@ -109,6 +124,23 @@ impl StoreMark {
 }
 
 /// Holds every term of a run and the side lists they point into.
+///
+/// # Invariants
+///
+/// `terms`, `origins` and `hashes` have one entry for each node and `TermId`
+/// indexes them. `shared` and `leaves` hold the ids of the live nodes an
+/// [`TermStore::add`] may give back, each in one place only. A node made by
+/// [`TermStore::add_apart`], or one that holds a side list or a vector of its own,
+/// is in neither, so only such a node may be overwritten. The side lists only
+/// grow between marks, and runs are valid until a rewind goes below them.
+///
+/// `rewrites` only goes up. `zonked` and `named` are valid while it stays the
+/// same: an overwrite and a rewind empty them. `overwritten` is the log a rewind
+/// reads, oldest first.
+///
+/// # Called by
+///
+/// [`crate::eval::Cx`], `lus_elab::ctx::Ctx`.
 #[derive(Clone, Default)]
 pub struct TermStore {
     /// The nodes. `TermId` indexes this.
@@ -162,8 +194,8 @@ pub struct TermStore {
     /// the same hole wherever it stands, and a hole held in the hypotheses
     /// of many others is zonked once.
     zonked: HashMap<DecidedId, (u64, DecidedId)>,
-    /// The variables each `match` names in the environment it waits with,
-    /// as [`crate::strict::match_names`] reads them off its terms. Those
+    /// What each `match` reads of the environment it waits with, as
+    /// [`crate::strict::match_reads`] finds it in its terms. Those
     /// terms stay as they are until a node is overwritten or the store goes
     /// back, which empties this, so a `match` that conversion meets many
     /// times is read once.
@@ -182,14 +214,14 @@ pub struct TermStore {
     kept: Option<StoreMark>,
 }
 
-/// The table of what each `match` names. It is read through a shared
+/// The table of what each `match` reads. It is read through a shared
 /// store, so it sits behind a lock, and a store shared among threads still
 /// clones and reads as one.
 #[derive(Default)]
-struct Named(Mutex<HashMap<MatchId, Arc<BTreeSet<u32>>>>);
+struct Named(Mutex<HashMap<MatchId, Arc<Reads>>>);
 
 impl Named {
-    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<MatchId, Arc<BTreeSet<u32>>>> {
+    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<MatchId, Arc<Reads>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -217,6 +249,18 @@ impl TermStore {
 
     /// Adds a node and says where it came from. A live node equal to it,
     /// with the same origin, is given back in its place.
+    ///
+    /// # Cost
+    ///
+    /// One hash of the node, two multiplies, and one probe of the table of shared
+    /// nodes: constant time, expected. A leaf the checker made goes by its slot and
+    /// no hash. A node that holds a side list or a vector of its own is pushed with
+    /// no probe and is never shared. It does not walk the children: they were added
+    /// first.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::add`.
     pub fn add(&mut self, term: Term, origin: Origin) -> TermId {
         if let Some((kind, at)) = leaf_slot(term, origin) {
             if let Some(&Some(id)) = self.leaves[kind].get(at) {
@@ -259,6 +303,14 @@ impl TermStore {
     /// Adds a node that no other add gives back, for a node that
     /// [`TermStore::overwrite`] writes later: what is written there is meant
     /// for this one place.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: three pushes. Nothing is hashed and the table is not touched.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::meta_in_scope`.
     pub fn add_apart(&mut self, term: Term, origin: Origin) -> TermId {
         let id = TermId::new(count(self.terms.len()));
         self.terms.push(term);
@@ -273,6 +325,18 @@ impl TermStore {
     /// with nothing changed, when the store does not hold the id or an add
     /// may have given it out twice: only a node made by
     /// [`TermStore::add_apart`] is written.
+    ///
+    /// # Cost
+    ///
+    /// One probe of the table to tell whether the node is shared, then a push on the
+    /// log of overwrites. It also empties the table of what each `match` names, so
+    /// it costs the number of entries that table holds, and every `match` read
+    /// before is read again. Each call bumps `rewrites`, so every value computed from
+    /// the terms is dropped.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::overwrite`.
     pub fn overwrite(&mut self, id: TermId, term: Term, origin: Origin) -> bool {
         if self.is_shared(id) {
             return false;
@@ -295,6 +359,10 @@ impl TermStore {
     /// Writes a node already handed out whether or not it may be shared, for
     /// a test that alters a checked program: every term that holds the id
     /// reads the new node.
+    ///
+    /// # Cost
+    ///
+    /// One probe to take the node out of the table, then [`TermStore::overwrite`].
     #[cfg(any(test, feature = "testing"))]
     pub fn overwrite_shared(&mut self, id: TermId, term: Term, origin: Origin) -> bool {
         if let Some(slot) = self.leaf_of(id) {
@@ -347,9 +415,29 @@ impl TermStore {
         count(self.terms.len())
     }
 
+    /// How many binders the telescopes of the store hold, all together.
+    pub fn binder_count(&self) -> u32 {
+        count(self.binders.len())
+    }
+
+    /// How many entries the lists of arguments and of fields hold, all
+    /// together.
+    pub fn term_list_count(&self) -> u32 {
+        count(self.term_lists.len())
+    }
+
     // ---- telescopes --------------------------------------------------------
 
     /// Adds a list of binders as neighbours and gives the id of the telescope.
+    ///
+    /// # Cost
+    ///
+    /// Copies the binders into the side list: linear in their number.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::zonk::zonk_telescope_at`], `crate::quote::Write::telescope`,
+    /// `crate::children::telescope_with`.
     pub fn add_telescope(&mut self, binders: &[Binder]) -> TelescopeId {
         let range = append(&mut self.binders, binders);
         let id = TelescopeId::new(count(self.telescopes.len()));
@@ -372,6 +460,10 @@ impl TermStore {
     // ---- side lists --------------------------------------------------------
 
     /// Adds the arguments of a call or the fields of a tuple as neighbours.
+    ///
+    /// # Cost
+    ///
+    /// Copies the terms: linear in their number.
     pub fn add_terms(&mut self, terms: &[TermId]) -> Range<TermId> {
         append(&mut self.term_lists, terms)
     }
@@ -382,6 +474,10 @@ impl TermStore {
     }
 
     /// Adds the branches of a `match` as neighbours.
+    ///
+    /// # Cost
+    ///
+    /// Copies the branches: linear in their number.
     pub fn add_branches(&mut self, branches: &[BranchData]) -> Range<BranchData> {
         append(&mut self.branch_lists, branches)
     }
@@ -393,6 +489,10 @@ impl TermStore {
     }
 
     /// Adds the names a branch gives the fields it binds, as neighbours.
+    ///
+    /// # Cost
+    ///
+    /// Copies the names: linear in their number.
     pub fn add_names(&mut self, names: &[Name]) -> Range<Name> {
         append(&mut self.name_lists, names)
     }
@@ -479,6 +579,10 @@ impl TermStore {
 
     /// The terms a built-in form of memory holds, in the order they are
     /// written. None of them stands under a binder of the form.
+    ///
+    /// # Cost
+    ///
+    /// Allocates a vector of the parts: linear in their number.
     pub fn form_parts(&self, form: Form) -> Vec<TermId> {
         Terms::form_parts(self, form)
     }
@@ -488,6 +592,11 @@ impl TermStore {
     /// when the parts are not as many as the form holds.
     ///
     /// [`form_parts`]: TermStore::form_parts
+    ///
+    /// # Cost
+    ///
+    /// Constant time, except for a `Mend`, which copies its parts into a new list:
+    /// linear in their number.
     pub fn form_with_parts(&mut self, form: Form, parts: &[TermId]) -> Option<Form> {
         Some(match (form, parts) {
             (
@@ -497,6 +606,8 @@ impl TermStore {
             (Form::Cell(_), [part]) => Form::Cell(*part),
             (Form::Frame(_), [part]) => Form::Frame(*part),
             (Form::Field(_, field, name), [part]) => Form::Field(*part, field, name),
+            (Form::Arm(_, ctor, field), [part]) => Form::Arm(*part, ctor, field),
+            (Form::View(..), [at, access]) => Form::View(*at, *access),
             (Form::Cut(_), [part]) => Form::Cut(*part),
             (Form::ValueRef(..), [ty, value]) => Form::ValueRef(*ty, *value),
             (Form::ValueFrozen(..), [ty, value]) => Form::ValueFrozen(*ty, *value),
@@ -507,6 +618,11 @@ impl TermStore {
             {
                 Form::Mend(*content, self.add_terms(rest))
             }
+            (Form::Empty(_, before), [access, rest @ ..])
+                if rest.len() == before.len() as usize =>
+            {
+                Form::Empty(*access, self.add_terms(rest))
+            }
             _ => return None,
         })
     }
@@ -514,6 +630,10 @@ impl TermStore {
     /// The terms of a built-in form of memory that stand where the form
     /// does, in code: every part but a type and the content a mend names,
     /// which are erased.
+    ///
+    /// # Cost
+    ///
+    /// Allocates a vector of the parts: linear in their number.
     pub fn form_code_parts(&self, form: Form) -> Vec<TermId> {
         Terms::form_code_parts(self, form)
     }
@@ -522,6 +642,10 @@ impl TermStore {
     /// in the order they are written; `None` for any other term. None of
     /// these binds a variable, so a walk over terms reads their parts here
     /// with nothing to shift.
+    ///
+    /// # Cost
+    ///
+    /// Allocates a vector of the parts: linear in their number. It reads no child.
     pub fn flat_parts(&self, term: Term) -> Option<Vec<TermId>> {
         Terms::flat_parts(self, term)
     }
@@ -543,6 +667,12 @@ impl TermStore {
 
     /// Adds the bytes of a string literal. Equal literals share one id, so
     /// conversion may compare two strings by their ids.
+    ///
+    /// # Cost
+    ///
+    /// Hashes the bytes and compares them with those it finds: linear in their
+    /// length. A string it holds already costs that and nothing more. A new string
+    /// is copied twice, into the list and into the table.
     pub fn add_str(&mut self, bytes: &[u8]) -> StrId {
         if let Some(&id) = self.string_ids.get(bytes) {
             return id;
@@ -561,6 +691,10 @@ impl TermStore {
 
     /// What a decided hole was zonked to under the solutions as they stand
     /// at `changes` (see [`crate::meta::MetaStore::changes`]).
+    ///
+    /// # Cost
+    ///
+    /// One lookup: constant time, expected.
     pub fn zonked(&self, id: DecidedId, changes: u64) -> Option<DecidedId> {
         match self.zonked.get(&id) {
             Some(&(at, made)) if at == changes => Some(made),
@@ -574,19 +708,37 @@ impl TermStore {
         self.zonked.insert(id, (changes, made));
     }
 
-    /// What a `match` names, when it was read since its terms last changed.
-    pub(crate) fn match_names(&self, id: MatchId) -> Option<Arc<BTreeSet<u32>>> {
+    /// What a `match` reads, when it was found since its terms last changed.
+    ///
+    /// # Cost
+    ///
+    /// Takes the lock of the table and clones one `Arc`: constant time, and it
+    /// copies none of the names.
+    pub(crate) fn match_reads(&self, id: MatchId) -> Option<Arc<Reads>> {
         self.named.table().get(&id).cloned()
     }
 
-    /// Keeps what a `match` names, read off its terms as they stand.
-    pub(crate) fn keep_match_names(&self, id: MatchId, named: Arc<BTreeSet<u32>>) {
-        self.named.table().insert(id, named);
+    /// Keeps what a `match` reads, found in its terms as they stand.
+    ///
+    /// # Cost
+    ///
+    /// Takes the lock of the table and inserts one entry: constant time, expected.
+    pub(crate) fn keep_match_reads(&self, id: MatchId, reads: Arc<Reads>) {
+        self.named.table().insert(id, reads);
     }
 
     // ---- going back --------------------------------------------------------
 
     /// The point the store stands at now, for [`TermStore::rewind`].
+    ///
+    /// # Cost
+    ///
+    /// Reads the length of each list: constant time, and it copies nothing.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::checkpoint`, `lus_elab::holes::same_value`,
+    /// `lus_elab::holes::same_zonk`.
     pub fn mark(&self) -> StoreMark {
         StoreMark {
             terms: self.terms.len(),
@@ -612,6 +764,25 @@ impl TermStore {
     /// store as it was there, and the ids handed out since are handed out
     /// again. A node from before the mark that was overwritten since is as it
     /// was there.
+    ///
+    /// # Cost
+    ///
+    /// Linear in what was added since `mark`: it takes each dropped node out of the
+    /// table of shared nodes or the slots of the leaves, then truncates every list.
+    /// It also calls [`TermStore::rewind_overwrites`], which empties the cache of
+    /// decided holes and the table of what each `match` names, so every entry of
+    /// both is read again after a rewind, whatever the mark. A rewind taken to ask
+    /// and be thrown away therefore costs the whole cache, not only what it added.
+    ///
+    /// # Invariants
+    ///
+    /// After it `mark` gives `mark` again, and the ids handed out since are handed
+    /// out again. A `StoreMark` taken after `mark` is invalid.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::go_back`, `lus_elab::holes::same_value`,
+    /// `lus_elab::holes::same_zonk`.
     pub fn rewind(&mut self, mark: StoreMark) {
         self.cut_to(mark);
         self.rewind_overwrites(mark);
@@ -651,6 +822,16 @@ impl TermStore {
     /// Puts each node from before `mark` that was overwritten since as it was
     /// there, and keeps everything added since: a value kept past a rewind
     /// stands on the nodes added, as they stand.
+    ///
+    /// # Cost
+    ///
+    /// Pops one entry of the log for each overwrite since `mark`, and empties the
+    /// cache of decided holes and the table of what each `match` names: linear in
+    /// those two plus the overwrites undone.
+    ///
+    /// # Called by
+    ///
+    /// [`TermStore::rewind`].
     pub fn rewind_overwrites(&mut self, mark: StoreMark) {
         self.zonked.clear();
         self.named.clear();
@@ -678,13 +859,34 @@ impl TermStore {
     // ---- copies --------------------------------------------------------------
 
     /// What the store added since `mark`, for a copy that stands at `mark`
-    /// to catch up with [`TermStore::apply`], but where each node came
+    /// to catch up with [`StoreCopy::apply`], but where each node came
     /// from and the table that shares equal nodes: a copy that only reads
     /// the terms, as the kernel does, needs a place only to report a refusal
     /// and adds nothing. `None` when the copy could not
     /// catch up by adding: since the last delta, a list was cut back below
     /// `mark` or a node older than it was overwritten or put back. Either
     /// way, from here a delta is taken from the store as it stands.
+    ///
+    /// # Cost
+    ///
+    /// Clones each list since `mark`, so linear in what was added. Then it reaches
+    /// from `roots`: each node, term list and run of binders that `reached` does not
+    /// hold yet is walked once and copied, so over a run the walk is linear in the
+    /// store that the roots reach. Each call also visits every root, so it costs at
+    /// least the size of `roots`, even when nothing was added. The command line
+    /// calls it once for each piece it hands to the kernel.
+    ///
+    /// # Invariants
+    ///
+    /// `reached` is the same one for every delta of one copy: it keeps what the copy
+    /// holds, so a fresh one gives a delta that repeats what the copy has. A `None`
+    /// means that the copy cannot catch up, and the next delta starts from the store
+    /// as it stands.
+    ///
+    /// # Called by
+    ///
+    /// `lus_cli::pipeline::Pipeline::left`, `lus_cli::pipeline::Pipeline::end`: once for
+    /// each piece.
     pub fn delta_since(
         &mut self,
         mark: StoreMark,
@@ -712,6 +914,21 @@ impl TermStore {
         };
         self.reach(roots, reached, &mut delta);
         Some(delta)
+    }
+
+    /// How many nodes, entries of term lists and binders `roots` reach: what
+    /// of the store a later reader can still read.
+    ///
+    /// # Cost
+    ///
+    /// One walk of what the roots reach, each part once, into a scratch
+    /// delta that is dropped.
+    pub fn reached_counts(&self, roots: &Roots) -> (u32, u32, u32) {
+        let mut delta = StoreDelta::default();
+        self.reach(roots, &mut Reached::default(), &mut delta);
+        let entries: usize = delta.lists.iter().map(Vec::len).sum();
+        let binders: usize = delta.binders.iter().map(Vec::len).sum();
+        (count(delta.nodes.len()), count(entries), count(binders))
     }
 
     /// Puts in `delta` every node, term list and run of binders that
@@ -756,6 +973,10 @@ impl TermStore {
                 Term::TupleTy(telescope, _) => {
                     self.reach_telescope(telescope, reached, delta, &mut todo);
                 }
+                Term::MetaIn(meta, list) => {
+                    let held = self.reach_list(list, false, reached, delta, &mut todo);
+                    copied = Term::MetaIn(meta, held.unwrap_or(list));
+                }
                 Term::App(head, list) | Term::Tuple(head, list) | Term::List(head, list) => {
                     todo.push(head);
                     // The copy reads the list where it holds it, with no
@@ -778,6 +999,9 @@ impl TermStore {
                     if let Some(data) = self.match_data(at) {
                         todo.extend([data.scrutinee, data.motive]);
                         todo.extend(data.default);
+                        if let Some(place) = data.place {
+                            todo.extend([place.at, place.access]);
+                        }
                         for branch in self.branches(data.branches) {
                             self.reach_telescope(branch.hypotheses, reached, delta, &mut todo);
                             todo.push(branch.body);
@@ -797,7 +1021,7 @@ impl TermStore {
                 Term::Repeat(elem, item, times) => todo.extend([elem, item, times]),
                 Term::Form(at) => {
                     if let Some(form) = self.form(at) {
-                        if let Form::Mend(_, parts) = form {
+                        if let Form::Mend(_, parts) | Form::Empty(_, parts) = form {
                             let _ = self.reach_list(parts, true, reached, delta, &mut todo);
                         }
                         todo.extend(self.form_parts(form));
@@ -918,6 +1142,16 @@ impl TermStore {
 /// reader reaches: the end of each list of its own, and the nodes, the term
 /// lists and the runs of binders the roots reach that the copy does not
 /// hold yet, without their origins.
+///
+/// # Invariants
+///
+/// It applies to a copy that stands at `from` and brings it to `to`. The lists
+/// in it are those of the store from the mark on, and the nodes, term lists and
+/// runs of binders are those the roots reach that the copy did not hold.
+///
+/// # Called by
+///
+/// [`TermStore::delta_since`], [`StoreCopy::apply`].
 #[derive(Clone, Default)]
 pub struct StoreDelta {
     /// The mark the delta starts at.
@@ -958,6 +1192,13 @@ pub struct Roots {
 
 /// What a store handed to its copy so far, so that each node, term list
 /// and run of binders goes once.
+///
+/// # Invariants
+///
+/// `nodes` has a bit for each node handed to the copy, and `lists` and `runs`
+/// say where the copy holds each list and run, so that the places a delta names
+/// agree with the lists of the copy. It must be used with one copy only, in the
+/// order the deltas were made.
 #[derive(Default)]
 pub struct Reached {
     /// One bit for each node.
@@ -1071,6 +1312,13 @@ type Page = Box<[u32; 1 << PAGE_BITS]>;
 /// and the small lists whole. It holds no origins: every node it holds
 /// reads as one the checker made. What it is asked for and does not hold
 /// it answers as missing, and notes ([`StoreCopy::missed`]).
+///
+/// # Invariants
+///
+/// `at` is the mark of the last delta applied. A node, list, telescope or
+/// number it is asked for and does not hold is answered as missing and sets
+/// `missed`. It holds no origin: every node it holds reads as one the checker
+/// made.
 #[derive(Default)]
 pub struct StoreCopy {
     /// Where the store it copies stood at the last delta.
@@ -1124,6 +1372,15 @@ impl StoreCopy {
 
     /// Adds what `delta` holds. False, with nothing changed, when the copy
     /// does not stand where the delta starts.
+    ///
+    /// # Cost
+    ///
+    /// Moves each part of the delta into the lists of the copy: linear in the size
+    /// of the delta. Nothing is walked twice.
+    ///
+    /// # Called by
+    ///
+    /// `lus_cli::pipeline::Copy::module`, once for each delta.
     pub fn apply(&mut self, delta: StoreDelta) -> bool {
         let from = StoreMark {
             overwritten: self.at.overwritten,
@@ -1290,14 +1547,17 @@ pub trait Terms {
             Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
                 Vec::new()
             }
-            Form::Cell(part) | Form::Frame(part) | Form::Field(part, ..) | Form::Cut(part) => {
-                vec![part]
-            }
+            Form::Cell(part)
+            | Form::Frame(part)
+            | Form::Field(part, ..)
+            | Form::Arm(part, ..)
+            | Form::Cut(part) => vec![part],
             Form::End(frame, access)
+            | Form::View(frame, access)
             | Form::Sized(frame, access)
             | Form::ValueRef(frame, access)
             | Form::ValueFrozen(frame, access) => vec![frame, access],
-            Form::Mend(content, parts) => {
+            Form::Mend(content, parts) | Form::Empty(content, parts) => {
                 let mut found = vec![content];
                 found.extend_from_slice(self.terms(parts));
                 found
@@ -1320,7 +1580,11 @@ pub trait Terms {
                 | Form::Cell(_)
                 | Form::Frame(_)
                 | Form::Sized(..) => Vec::new(),
-                Form::Field(part, ..) | Form::Cut(part) => vec![part],
+                Form::Field(part, ..)
+                | Form::Arm(part, ..)
+                | Form::Cut(part)
+                | Form::View(part, _)
+                | Form::Empty(part, _) => vec![part],
                 Form::End(frame, access) => vec![frame, access],
                 Form::Mend(_, parts) => self.terms(parts).to_vec(),
             }
@@ -1577,6 +1841,7 @@ fn node_hash(term: Term, origin: Origin) -> u64 {
         }
         Term::Const(written, value) => (22, pair(written.index(), value.index()), 0),
         Term::Form(id) => (23, id.index().into(), 0),
+        Term::MetaIn(id, args) => (24, id.index().into(), range(args)),
     };
     let mixed = fold(
         first ^ 0x243f_6a88_85a3_08d3,
@@ -1668,6 +1933,21 @@ mod tests {
             store.add(Term::Integer(IntegerType::U64, 3), Origin(3)),
             dropped
         );
+    }
+
+    #[test]
+    fn an_empty_list_made_before_the_mark_stays_where_it_was() {
+        let mut store = TermStore::new();
+        let empty = store.add_terms(&[]);
+        let mark = store.mark();
+        let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
+        let past = store.add_terms(&[one]);
+        let mut tail = store.cut_back(mark);
+        // The list past the mark is written again first, as a definition
+        // that is kept is; the empty one, which a declaration made before
+        // the mark holds, is the same range after it.
+        assert_eq!(tail.list(&mut store, past, 0).map(|list| list.len), Ok(1));
+        assert_eq!(tail.list(&mut store, empty, 0), Ok(empty));
     }
 
     #[test]

@@ -1,0 +1,26 @@
+// A cell goes back to the allocator that gave it. `kept` declares its own
+// right to free, `Mine`, and only `kept.lus` opens one, so the `Alloc` inside
+// does not answer what malloc's `free` asks (lang.md 4.1, 4.6). An `Alloc` of
+// malloc is no `Mine`, so it does not answer what `kept` asks (lang.md 4.7).
+// The two have one state, the Heap, and still their tokens differ.
+
+memory = std.memory;
+kept = case.kept;
+(Host) = std.effects;
+(Heap) = std.memory;
+
+freed_by_malloc = function (state: Heap) -> (state) {
+    .Some(value = (at = mine)) = kept.hand_out(T = u64).made else {
+        .None { }
+    };
+    memory.free(at = mine);   //~ ERROR LUS4022
+};
+
+freed_by_kept = function (state: Heap) -> (state) {
+    .Some(value = (at = theirs)) = memory.alloc(T = u64).made else {
+        .None { }
+    };
+    kept.take_back(at = theirs);   //~ ERROR LUS4018
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) { };

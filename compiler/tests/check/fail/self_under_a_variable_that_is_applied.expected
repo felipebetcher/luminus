@@ -1,9 +1,9 @@
 error[LUS5004]: a type mentions itself where it is not strictly positive
- --> compiler/tests/check/fail/self_under_a_variable_that_is_applied/main.lus:9:15
-  |
-9 |     Inside(x: F(Self(F))),   //~ ERROR LUS5004
-  |               ^^^^^^^^^^
-  = field: x
-  = occurrence: Apply
-  = rule: under a term that is stuck, so the checker cannot see where it stands
+  --> compiler/tests/check/fail/self_under_a_variable_that_is_applied/main.lus:10:15
+   |
+10 |     Inside(x: F(Self(F))),   //~ ERROR LUS5004
+   |               ^^^^^^^^^^
+   = field: x
+   = occurrence: Apply
+   = rule: under a term that is stuck, so the checker cannot see where it stands
 1 error

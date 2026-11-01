@@ -48,6 +48,7 @@ is reached by a path, `std.vec`.
 | `std/atomic.lus` | cells that several threads read and write, each with one instruction |
 | `std/threads.lus` | threads: `spawn` and `join` |
 | `std/mutex.lus` | a mutex: a flag, and an invariant that holds what the flag guards |
+| `std/channel.lus` | a channel: a bounded ring of messages with no lock, a rising count on each side, from one sender to one receiver, with a bell for each side |
 | `std/arc.lus` | a value shared by a count of handles |
 
 ## The examples

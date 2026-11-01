@@ -11,13 +11,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::components::components;
+use lus_core::signature::{Compile, Inlining};
 use lus_diag::codes::{
     self, ENTRY_NOT_WRITTEN_AS_ASKED, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE,
     NAME_NOT_PUB, PUB_DISAGREES, STATEMENT_NOT_ALLOWED, UNKNOWN_NAME,
 };
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
-use lus_syntax::ast::{Ast, Expr, ExprId, FieldPat, Ident, NodeId, Pat, PatId, Stmt, StmtId};
+use lus_syntax::ast::{
+    Ast, Attr, Expr, ExprId, FieldPat, Ident, Mark, NodeId, Pat, PatId, Stmt, StmtId,
+};
 use lus_syntax::intern::Symbol;
 
 use crate::lookup::{Head, MemberError, Scoped, module_of_path};
@@ -205,6 +208,311 @@ fn labels_never_mentioned(
     found
 }
 
+/// The attributes there are (`lang.md` 2.2), in the order a message lists
+/// them.
+const ATTRIBUTES: [&str; 4] = ["inline", "noinline", "cold", "tagged"];
+
+/// The widths `tagged` takes, each with its bytes (`lang.md` 2.2).
+const WIDTHS: [(&str, u32); 4] = [("u8", 1), ("u16", 2), ("u32", 4), ("u64", 8)];
+
+/// What the attributes before a top-level statement ask.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Asked {
+    /// How the code of the definition is compiled.
+    pub(crate) compile: Compile,
+    /// `tagged(W)`: the bytes of the tag, and the attribute, where an error
+    /// of the type former it stands before is told.
+    pub(crate) tagged: Option<(u32, Span)>,
+}
+
+/// What the attributes before a top-level statement ask, and LUS1014 and
+/// LUS1015 for each that is no attribute or does not fit (`lang.md` 2.2).
+/// An attribute that gives an error asks nothing. Each attribute is one
+/// cause, so it gives one error at most: an unknown name first, then the
+/// statement it stands before, its arguments, a second time, and its
+/// opposite.
+///
+/// Whether the constructors of a `type` that `tagged` stands before have
+/// result types that unify is read where its former is made,
+/// `crate::inductive::type_body`: it needs them elaborated.
+///
+/// # Cost
+///
+/// Quadratic in the number of attributes of the statement, which is a
+/// handful: each is compared with the ones before it.
+///
+/// # Called by
+///
+/// [`attributes_that_do_not_fit`], `crate::top::item_statement`, which
+/// writes what they ask of a function into the signature, and
+/// `crate::inductive::type_body`, which writes the width of the tag.
+pub(crate) fn read_attributes(
+    session: &Session,
+    ast: &Ast,
+    file: lus_diag::span::FileId,
+    stmt: StmtId,
+) -> (Asked, Vec<Diagnostic>) {
+    let mut asked = Asked::default();
+    let mut found = Vec::new();
+    let attrs = ast.attributes(stmt);
+    let place = misplaced(ast, stmt);
+    // An empty list states nothing, so it is refused, as Rust refuses
+    // `#[]` (`lang.md` 2.1).
+    if attrs.is_empty()
+        && let Some(span) = ast.attribute_list_span(stmt)
+    {
+        found.push(
+            Diagnostic::new(
+                codes::ATTRIBUTE_DOES_NOT_FIT,
+                Loc::new(file, span),
+                "`#[]` names no attribute: write one, or no list".to_string(),
+            )
+            .with_data("attribute", Data::str("#[]"))
+            .with_data("why", Data::str("the list is empty")),
+        );
+    }
+    for (at, attr) in attrs.iter().enumerate() {
+        let text = session.interner.get(attr.name.sym);
+        let loc = Loc::new(file, attr.span);
+        if !ATTRIBUTES.contains(&text) {
+            let names: Vec<String> = ATTRIBUTES.iter().map(|name| format!("`{name}`")).collect();
+            let listed = match names.split_last() {
+                Some((last, before)) if !before.is_empty() => {
+                    format!("{} and {last}", before.join(", "))
+                }
+                _ => names.concat(),
+            };
+            found.push(
+                Diagnostic::new(
+                    codes::UNKNOWN_ATTRIBUTE,
+                    loc,
+                    format!("`{text}` is no attribute; the attributes are {listed}"),
+                )
+                .with_data("attribute", Data::str(text))
+                .with_data(
+                    "attributes",
+                    Data::List(ATTRIBUTES.iter().map(|name| Data::str(*name)).collect()),
+                ),
+            );
+            continue;
+        }
+        let earlier = attrs.get(..at).unwrap_or(&[]);
+        let same = |other: &&Attr| other.name.sym == attr.name.sym;
+        let opposite = match text {
+            "inline" => Some("noinline"),
+            "noinline" => Some("inline"),
+            _ => None,
+        };
+        let against = |other: &&Attr| {
+            opposite.is_some_and(|name| session.interner.get(other.name.sym) == name)
+        };
+        // The place and the arguments, which are each attribute's own.
+        let own = match text {
+            "tagged" => tag_width(session, ast, stmt, attr).map(Some),
+            _ => compiled(text, place, attr).map(|()| None),
+        };
+        let (message, why, note) = match own {
+            Err((message, why)) => (message, why, None),
+            Ok(_) if let Some(first) = earlier.iter().find(same) => (
+                format!("`{text}` is written twice"),
+                "it is written twice".to_string(),
+                Some((first.span, "written here first")),
+            ),
+            Ok(_) if let Some(other) = earlier.iter().find(against) => (
+                "`inline` and `noinline` do not stand together".to_string(),
+                format!("it stands beside `{}`", opposite.unwrap_or_default()),
+                Some((other.span, "the other one")),
+            ),
+            Ok(width) => {
+                match (text, width) {
+                    (_, Some(width)) => asked.tagged = Some((width, attr.span)),
+                    ("inline", _) => asked.compile.inline = Inlining::Always,
+                    ("noinline", _) => asked.compile.inline = Inlining::Never,
+                    _ => asked.compile.cold = true,
+                }
+                continue;
+            }
+        };
+        let mut diag = Diagnostic::new(codes::ATTRIBUTE_DOES_NOT_FIT, loc, message)
+            .with_data("attribute", Data::str(text))
+            .with_data("why", Data::str(why));
+        if let Some((span, note)) = note {
+            diag = diag.with_note(Loc::new(file, span), note);
+        }
+        found.push(diag);
+    }
+    (asked, found)
+}
+
+/// Why an attribute of compilation does not fit where it stands, as the
+/// message and the reason: it stands before what is not a function that
+/// runs, `place`, or it is given arguments (`lang.md` 2.2).
+fn compiled(text: &str, place: Option<&str>, attr: &Attr) -> Result<(), (String, String)> {
+    if let Some(place) = place {
+        return Err((
+            format!(
+                "`{text}` stands only before a definition whose value is a `function` that runs, and this is {place}"
+            ),
+            format!("it stands before {place}"),
+        ));
+    }
+    if !attr.args.is_empty() {
+        return Err((
+            format!("`{text}` takes no arguments"),
+            "it takes arguments".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// The bytes of the tag `tagged(W)` asks, or why it does not fit, as the
+/// message and the reason: it stands before the definition of a `type` of
+/// more than one constructor that is not declared `0` or `tracked`, and
+/// takes one argument, a width that holds the number of the last
+/// constructor (`lang.md` 2.2).
+fn tag_width(
+    session: &Session,
+    ast: &Ast,
+    stmt: StmtId,
+    attr: &Attr,
+) -> Result<u32, (String, String)> {
+    let count = tagged_type(ast, stmt).map_err(|place| {
+        (
+            format!(
+                "`tagged` stands only before the definition of a `type` that needs a tag, and this is {place}"
+            ),
+            format!("it stands before {place}"),
+        )
+    })?;
+    let arg = match ast.expr_list(attr.args) {
+        [one] => *one,
+        [] => {
+            return Err((
+                "`tagged` takes one argument, the width of the tag: `u8`, `u16`, `u32` or `u64`"
+                    .to_string(),
+                "it has no argument".to_string(),
+            ));
+        }
+        many => {
+            return Err((
+                format!(
+                    "`tagged` takes one argument, the width of the tag, and is given {}",
+                    many.len()
+                ),
+                "it has more than one argument".to_string(),
+            ));
+        }
+    };
+    let written = match *ast.expr(arg) {
+        Expr::Name(name) => Some(session.interner.get(name.sym)),
+        _ => None,
+    };
+    let Some(&(name, bytes)) =
+        written.and_then(|text| WIDTHS.iter().find(|(width, _)| *width == text))
+    else {
+        let shown = written.map_or("the argument".to_string(), |text| format!("`{text}`"));
+        return Err((
+            format!("{shown} is no width of a tag: write `u8`, `u16`, `u32` or `u64`"),
+            "its argument is not `u8`, `u16`, `u32` or `u64`".to_string(),
+        ));
+    };
+    let least = lus_core::layout::smallest_tag(count);
+    if bytes < least {
+        let last = count.saturating_sub(1);
+        let enough = WIDTHS
+            .iter()
+            .find(|(_, width)| *width == least)
+            .map_or("u64", |(width, _)| *width);
+        return Err((
+            format!(
+                "`{name}` does not hold {last}, the number of the last constructor: write `{enough}`"
+            ),
+            "its width does not hold the number of the last constructor".to_string(),
+        ));
+    }
+    Ok(bytes)
+}
+
+/// How many constructors the `type` a statement defines has, or what the
+/// statement is when `tagged` may not stand before it: the definition of a
+/// `type` of more than one constructor, not declared `0` or `tracked`
+/// (`lang.md` 2.2). One constructor needs no tag (`lang.md` 3.3).
+fn tagged_type(ast: &Ast, stmt: StmtId) -> Result<usize, &'static str> {
+    let value = match *ast.stmt(stmt) {
+        Stmt::Def {
+            value: Some(value), ..
+        } => value,
+        Stmt::Def { value: None, .. } => return Err("a forward declaration"),
+        Stmt::Extern { .. } => return Err("an `extern`"),
+        _ => return Err("a pattern on a module"),
+    };
+    let (mark, value) = match *ast.expr(value) {
+        Expr::Marked { mark, inner } => (Some(mark), inner),
+        _ => (None, value),
+    };
+    let Expr::TypeDef(id) = *ast.expr(value) else {
+        return Err("a definition whose value is no `type`");
+    };
+    match mark {
+        Some(Mark::Zero) => return Err("a `0 type`"),
+        Some(Mark::Tracked) => return Err("a `tracked type`"),
+        _ => {}
+    }
+    match ast
+        .type_def(id)
+        .map_or(0, |data| ast.ctors(data.ctors).len())
+    {
+        0 => Err("a `type` of no constructor, which needs no tag"),
+        1 => Err("a `type` of one constructor, which needs no tag"),
+        count => Ok(count),
+    }
+}
+
+/// What a statement is when attributes may not stand before it, or nothing
+/// when they may: a definition whose value is a `function` with a body that
+/// runs, which is not `tracked`, not `0` and not `async` (`lang.md` 2.2).
+fn misplaced(ast: &Ast, stmt: StmtId) -> Option<&'static str> {
+    let value = match *ast.stmt(stmt) {
+        Stmt::Def {
+            value: Some(value), ..
+        } => value,
+        Stmt::Def { value: None, .. } => return Some("a forward declaration"),
+        Stmt::Extern { .. } => return Some("an `extern`"),
+        _ => return Some("a pattern on a module"),
+    };
+    let value = match *ast.expr(value) {
+        Expr::Marked {
+            mark: Mark::Tracked,
+            ..
+        } => return Some("a `tracked` function"),
+        Expr::Marked {
+            mark: Mark::Zero, ..
+        } => return Some("a `0` function"),
+        Expr::Marked { inner, .. } => inner,
+        _ => value,
+    };
+    match *ast.expr(value) {
+        Expr::Function(id) if ast.function(id).is_some_and(|data| data.body.is_some()) => None,
+        Expr::Function(_) => Some("a function type"),
+        Expr::Lambda { .. } => None,
+        Expr::Async(_) => Some("an `async function`"),
+        _ => Some("a definition whose value is no function"),
+    }
+}
+
+/// LUS1014 and LUS1015 for the attributes of every top-level statement of a
+/// module (`lang.md` 2.2).
+fn attributes_that_do_not_fit(
+    session: &Session,
+    ast: &Ast,
+    file: lus_diag::span::FileId,
+) -> Vec<Diagnostic> {
+    ast.stmt_list(ast.top)
+        .iter()
+        .flat_map(|&stmt| read_attributes(session, ast, file, stmt).1)
+        .collect()
+}
+
 /// Where an error of this phase sits: one top-level statement, and, for an
 /// entry of a pattern on a module, its place in the pattern. Each entry is a
 /// cause of its own, so each one is told.
@@ -295,6 +603,8 @@ impl<'a> Collector<'a> {
         cycles(&me.ast, &mut collector.out.items);
         let unmentioned = labels_never_mentioned(session, &me.ast, me.file);
         collector.out.diags.extend(unmentioned);
+        let misfits = attributes_that_do_not_fit(session, &me.ast, me.file);
+        collector.out.diags.extend(misfits);
         collector.out
     }
 

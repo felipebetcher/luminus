@@ -153,7 +153,7 @@ wrong = function (
         | match mirrored == 11336 { .Yes { 0 } .No { 8192 } }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // On literals each operation computes, and the checker holds its value:
     // 0x1234 is 0x3412 with its bytes the other way, and 0x2C48 with its bits.
     (result = swapped) = const bswap(a = 4660, sign = .Unsigned, width = .W16);

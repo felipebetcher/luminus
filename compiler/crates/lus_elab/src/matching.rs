@@ -88,6 +88,20 @@ pub(crate) struct Subject {
     /// the pattern written on that field. A catch-all there is never LUS2026
     /// (`lang.md` 2.6).
     pub from_field: bool,
+    /// The cell the scrutinee lies in, for a `match` on an address: the
+    /// scrutinee is the value the cell holds, erased, and the tag is read
+    /// through the access (`lang.md` 2.6).
+    pub place: Option<Placed>,
+}
+
+/// The cell a `match` on an address reads its tag from: its address, and
+/// the access in scope that states what it holds, which is only mentioned.
+#[derive(Clone)]
+pub(crate) struct Placed {
+    /// The address.
+    pub at: Value,
+    /// The access, by its path.
+    pub token: crate::moves::Token,
 }
 
 /// `match e { branches }` against the type its place asks for, which is the
@@ -146,13 +160,83 @@ fn elaborate_match(
     let at = ctx.origin_of_expr(expr);
     let origin = ctx.origin_of_expr(scrutinee);
     let (term, ty) = crate::expr::infer(ctx, scrutinee)?;
-    let subject = Subject {
-        term,
-        ty,
-        origin,
-        from_field: false,
+    let subject = match in_place(ctx, term, &ty, origin)? {
+        Some(subject) => subject,
+        None => Subject {
+            term,
+            ty,
+            origin,
+            from_field: false,
+            place: None,
+        },
     };
     run(ctx, subject, &cases, at, expected, &mut None)
+}
+
+/// The subject of a `match` on an address (`lang.md` 2.6): the value the
+/// cell at the address holds, read off the access in scope, which is only
+/// mentioned. `None` where the scrutinee is no address, or stands where
+/// nothing runs: a `Ref` has no constructor there.
+fn in_place(ctx: &mut Ctx, term: TermId, ty: &Value, origin: Origin) -> Elab<Option<Subject>> {
+    if ctx.position() == crate::ctx::Position::Erased || !crate::memory::addresses_are_values(ctx) {
+        return Ok(None);
+    }
+    let Some(cell) = crate::memory::pointee(ctx, ty)? else {
+        return Ok(None);
+    };
+    // A variant, or a record: a `type` whose constructors refine no index.
+    let fits = match ctx.force(&cell)? {
+        Value::TypeCon(type_con, _) => {
+            let ctors = ctx
+                .cx()
+                .signature()
+                .type_con(type_con)
+                .map(|decl| decl.ctors.clone())
+                .unwrap_or_default();
+            !ctors.is_empty()
+                && ctors.iter().all(|ctor| {
+                    ctx.cx()
+                        .signature()
+                        .ctor(*ctor)
+                        .is_some_and(|decl| decl.result_indices.is_empty())
+                })
+        }
+        _ => false,
+    };
+    if !fits {
+        return Err(no_constructors(ctx, &cell, origin));
+    }
+    let at = ctx.eval(term)?;
+    let (token, value) = crate::memory::place_of_match(ctx, &at, &cell, origin)?;
+    let scrutinee = ctx.quote(&value)?;
+    // Only a name or a path is refined in each branch, and a constructor
+    // states itself: anything else would leave every branch without the
+    // constructor the cell holds (`lang.md` 2.6).
+    if !matches!(ctx.force(&value)?, Value::Ctor(..)) && !is_path(ctx, scrutinee, 0) {
+        let names = ctx.names();
+        let shown = ctx.show(&value, &names);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::MATCH_WITHOUT_CONSTRUCTORS,
+                ctx.loc(origin),
+                format!(
+                    "the cell holds `{shown}`, which is no name, no path and no constructor: \
+                     no branch would know which constructor it is"
+                ),
+            )
+            .with_data("value", Data::str(shown)),
+        ));
+    }
+    Ok(Some(Subject {
+        term: scrutinee,
+        ty: cell,
+        origin,
+        from_field: false,
+        place: Some(Placed {
+            at,
+            token: crate::moves::Token::of(&token),
+        }),
+    }))
 }
 
 /// The walk from the scrutinee to the term. `expected` is the type the
@@ -199,7 +283,8 @@ pub(crate) fn run(
     // not know: no call it runs stands in one (`lang.md` 2.15).
     let on_input = !from_field
         && ctx.position() != crate::ctx::Position::Erased
-        && crate::constant::runtime_variable(ctx, subject.term)?.is_some();
+        && (subject.place.is_some()
+            || crate::constant::runtime_variable(ctx, subject.term)?.is_some());
     let was = ctx.branches_on_input();
     if on_input {
         ctx.set_branches_on_input(was.saturating_add(1));
@@ -269,6 +354,7 @@ fn after_the_scrutinee(
             ty: subject.ty.clone(),
             origin,
             from_field: false,
+            place: subject.place.clone(),
         };
         let (term, ty) = walk_all(ctx, subject, cases, at, expected, &mut *rest)?;
         found = Some(ty);
@@ -541,6 +627,28 @@ fn motive(ctx: &mut Ctx, result: &Value, scrutinee: Option<&Value>) -> Elab<(Ter
     }
 }
 
+/// `term`, at the depth of the context, with every subterm that converts with
+/// `value` read as the variable of index `stands_for` there: the walk of
+/// [`motive`] for one value, which a type written out uses to name a field
+/// where it names the value the field holds (`lang.md` 2.13).
+pub(crate) fn named_as_field(
+    ctx: &mut Ctx,
+    term: TermId,
+    value: &Value,
+    stands_for: u32,
+) -> Elab<TermId> {
+    let depth = ctx.depth();
+    let target_term = quote(ctx.cx_mut(), depth, value, QuoteMode::Folded)?;
+    let key = key_of(ctx, target_term, 0).unwrap_or(Key::Any);
+    let sought = Sought {
+        key,
+        target: value,
+        stands_for,
+        through_definitions: false,
+    };
+    Ok(abstract_in(ctx, term, &sought, 0, 0)?.0)
+}
+
 /// What a term is headed by, which an occurrence of the scrutinee has to be
 /// headed by too. It keeps the walk from comparing every subterm.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -555,6 +663,9 @@ enum Key {
     Var(Ix),
     /// A projection of that field.
     Proj(u32),
+    /// Any head: every subterm is compared. Only a type written out for an
+    /// error looks so, where the value has no key.
+    Any,
 }
 
 /// The key of a term that stands under `under` binders of its own: the head of
@@ -578,6 +689,7 @@ fn key_of(ctx: &Ctx, term: TermId, under: u32) -> Option<Key> {
 /// that key.
 fn keyed(ctx: &Ctx, term: TermId, under: u32, sought: &Sought<'_>) -> bool {
     match key_of(ctx, term, under) {
+        _ if sought.key == Key::Any => true,
         Some(found) if found == sought.key => true,
         Some(Key::Global(global)) if sought.through_definitions => ctx
             .cx()
@@ -641,6 +753,11 @@ fn abstract_in(
         Term::Proj(base, field, name) => {
             let (base, changed) = abstract_in(ctx, base, sought, under, next)?;
             changed.then_some(Term::Proj(base, field, name))
+        }
+        Term::Array(element, length) => {
+            let (element, one) = abstract_in(ctx, element, sought, under, next)?;
+            let (length, other) = abstract_in(ctx, length, sought, under, next)?;
+            (one || other).then_some(Term::Array(element, length))
         }
         Term::Pi(telescope, result, class) => {
             let (telescope, bound, one) = abstract_telescope(ctx, telescope, sought, under, next)?;
@@ -1145,6 +1262,11 @@ enum Taken {
 
 /// Find the constructors that fit, the branches in source order, and
 /// the ones that fit and have no branch.
+///
+/// # Mirrors
+///
+/// `lus_kernel::matching::type_of_match` checks this again: which constructors
+/// fit and which have a branch (`lang.md` 2.6).
 fn inductive(
     ctx: &mut Ctx,
     shape: &Shape<'_>,
@@ -1267,6 +1389,18 @@ fn inductive(
     made.sort_by_key(|(position, _)| *position);
     let branches: Vec<BranchData> = made.into_iter().map(|(_, data)| data).collect();
     let range = ctx.cx_mut().store_mut().add_branches(&branches);
+    let place = match &shape.subject.place {
+        Some(placed) => {
+            let at_term = ctx.quote(&placed.at)?;
+            let (access, _, _) =
+                crate::tokens::at_path(ctx, placed.token.root, &placed.token.steps, at)?;
+            Some(lus_core::term::InPlace {
+                at: at_term,
+                access,
+            })
+        }
+        None => None,
+    };
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
         scrutinee: shape.scrutinee,
         type_con: Some(type_con),
@@ -1275,6 +1409,7 @@ fn inductive(
         branches: range,
         default: default_body,
         on_a_binding: shape.named.is_some(),
+        place,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -1302,6 +1437,11 @@ fn last_branch(taken: &[Taken]) -> Option<usize> {
 /// Whether a constructor fits the indices of the scrutinee's type. Its fields
 /// come into scope for the question and go away again;
 /// the branch opens them once more, with the names the pattern gave.
+///
+/// # Mirrors
+///
+/// `lus_kernel::matching::fits` checks this again: a constructor fits the
+/// indices of the scrutinee's type (`lang.md` 2.6).
 fn probe(
     ctx: &mut Ctx,
     ctor: CtorId,
@@ -1345,6 +1485,11 @@ fn probe(
 /// Whether a constructor fits the indices of a type, as rule 5 of
 /// `lang.md` 1.3 counts it: index unification says it fits, or stops at an
 /// equation no rule settles. An index that is still an unknown is an error.
+///
+/// # Mirrors
+///
+/// `lus_kernel::matching::reached` checks this again: which constructors a
+/// match reaches (`lang.md` 1.3).
 pub(crate) fn fits(
     ctx: &mut Ctx,
     ctor: CtorId,
@@ -1717,7 +1862,9 @@ fn branch(
         }
         let env = Env::empty().extend(params.iter().cloned());
         let path = shape.text.as_deref();
-        let erased = subject_at_zero(ctx, shape.subject.term);
+        // The fields of a value in a cell taken apart in place are what the
+        // cells hold, erased (`lang.md` 2.6).
+        let erased = shape.subject.place.is_some() || subject_at_zero(ctx, shape.subject.term);
         let opened = open_fields(
             ctx,
             (&binders, erased),
@@ -1778,7 +1925,9 @@ fn branch(
         let hypotheses = push_hypotheses(ctx, &owed, case.pat, refined)?;
         let body = with_as(ctx, as_name, (&shape.subject.ty, &applied), &mut |ctx| {
             open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
-                body_of(ctx, shape, (case, here), &expected, &mut *rest)
+                stated_in_branch(ctx, shape, &applied, &mut |ctx| {
+                    body_of(ctx, shape, (case, here), &expected, &mut *rest)
+                })
             })
         })?;
         Ok((opened.names, hypotheses, body))
@@ -1951,6 +2100,7 @@ pub(crate) fn open_token(
         branches,
         default: None,
         on_a_binding: false,
+        place: None,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -2096,6 +2246,18 @@ fn hold_fields(
     values: &[Value],
     pat: PatId,
 ) -> Elab<()> {
+    // A value in a cell taken apart in place is not used: its fields are
+    // what the cells hold, erased, and a token among them is no token here.
+    // It comes out where the cell is cut (`lang.md` 2.6, 2.10).
+    if shape.subject.place.is_some() {
+        for value in values {
+            if let Value::Rigid(Head::Var(level), _) = value {
+                ctx.set_held(*level, false, false);
+                ctx.hold_out_of_program(*level);
+            }
+        }
+        return Ok(());
+    }
     if ctx.position() != crate::ctx::Position::Runtime {
         return Ok(());
     }
@@ -2366,6 +2528,82 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Elab<Va
     Ok(Value::var(level))
 }
 
+/// The body of the branch `.C` of a `match` on an address, where the access
+/// at the address states `.C` (`lang.md` 2.10). A content `.Init(x)` whose
+/// `x` the branch defines as `.C(fields)` states it already. Any other, a
+/// path as `want.op`, is cast along what 3.2 reads of the hypothesis of the
+/// branch, `Eq(x, .C(fields))`: the two contents are equal, and the body has
+/// the access at `.Init(.C(fields))`. A shell the tag was read through is
+/// cast the same way.
+fn stated_in_branch(
+    ctx: &mut Ctx,
+    shape: &Shape<'_>,
+    applied: &Value,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let Some(placed) = &shape.subject.place else {
+        return body(ctx);
+    };
+    let origin = shape.subject.origin;
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(shell), Some(init), Some(content_ty), Some(eq)) = (
+        builtins.global(Known::MemoryAccess),
+        builtins.global(Known::MemoryShell),
+        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.type_con(Known::PreludeContent),
+        builtins.type_con(Known::PreludeEq),
+    ) else {
+        return body(ctx);
+    };
+    let (path, _, ty) =
+        crate::tokens::at_path(ctx, placed.token.root, &placed.token.steps, origin)?;
+    let args = match crate::memory::arguments_of(ctx, &ty, access, 4)? {
+        Some(args) => Some(args),
+        None => crate::memory::arguments_of(ctx, &ty, shell, 5)?,
+    };
+    let Some(args) = args else {
+        return body(ctx);
+    };
+    let [cell, _, content, _, ..] = args.as_slice() else {
+        return body(ctx);
+    };
+    if let Some(Some(_)) = lus_core::check::tokens::stated_arm(ctx.cx(), cell, content, 0)? {
+        return body(ctx);
+    }
+    let to = Value::Ctor(init, Rc::from(vec![cell.clone(), applied.clone()]));
+    let held = Value::TypeCon(content_ty, Rc::from(vec![cell.clone()]));
+    let goal = Value::TypeCon(eq, Rc::from(vec![held, content.clone(), to.clone()]));
+    let crate::holes::Asked::Proved(proof) = ctx.ask_quietly(&goal, origin)? else {
+        return body(ctx);
+    };
+    let Some((cast, cast_ty)) =
+        crate::equal_types::cast_along(ctx, origin, path, &ty, (2, &to), proof)?
+    else {
+        return body(ctx);
+    };
+    // The cast is a use of this branch, as what its body uses is.
+    let used = ctx.token_uses_len();
+    let loc = ctx.loc(origin);
+    crate::tokens::used_by(ctx, path, loc, "the match");
+    let place = shape.text.clone().unwrap_or_default();
+    let name = ctx.made_name(&format!("{place}.access"));
+    let ty_term = ctx.quote(&cast_ty)?;
+    let here = ctx.locals_len();
+    ctx.push_bound(None, name, cast_ty, None);
+    let rest = body(ctx);
+    ctx.truncate_locals(here);
+    ctx.leave_branch_uses(used);
+    Ok(crate::memory::binding(
+        ctx,
+        name,
+        ty_term,
+        lus_core::term::Written::None,
+        cast,
+        rest?,
+        origin,
+    ))
+}
+
 /// Whether the branch defines the scrutinee, a name no binding gave a value,
 /// as its constructor: [`define_scrutinee`] does where nothing defined it
 /// before. The binding the checker makes of any other scrutinee is not that
@@ -2432,7 +2670,7 @@ fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc, refined: bool) -> Elab<V
         let (term, ty) = match one.written {
             Some((path, depth)) if !has_a_term_of_its_own(ctx, &one.left)? => {
                 let by = ctx.depth().0.checked_sub(depth.0).ok_or(CoreError::BadId)?;
-                let left = lus_core::weaken::weaken(ctx.cx_mut(), path, by)?;
+                let left = lus_core::weaken::weaken(ctx.cx_mut(), path, depth, by)?;
                 let parts = [ctx.quote(&one.ty)?, left, ctx.quote(&one.right)?];
                 let head = ctx.add(Term::TypeCon(eq), Origin::CHECKER);
                 let parts = ctx.cx_mut().store_mut().add_terms(&parts);
@@ -2709,10 +2947,25 @@ impl Inline<'_> {
                 Term::Const(written, value)
             }
             Term::Var(ix) => return Ok(Some(self.var(ctx, ix, depth, mode, origin)?)),
+            // A meta made before the binder reads no level that moves.
+            Term::Meta(meta) if ctx.cx().metas().depth(meta).0 <= self.level.0 => {
+                return Ok(Some(term));
+            }
+            // One made after it reads levels that move, so the variables of
+            // its scope are written out and moved (`lang.md` 2.3).
+            Term::Meta(meta) => {
+                let written = lus_core::meta::scope_written(ctx.cx_mut(), meta, depth)?;
+                return self.term(ctx, written, depth, mode, next);
+            }
+            Term::MetaIn(meta, args) => {
+                let Some(args) = self.terms(ctx, args, depth, mode, next)? else {
+                    return Ok(None);
+                };
+                Term::MetaIn(meta, args)
+            }
             Term::Global(_)
             | Term::TypeCon(_)
             | Term::Ctor(_)
-            | Term::Meta(_)
             | Term::Sort(..)
             | Term::Nat(_)
             | Term::Integer(..)
@@ -3326,6 +3579,7 @@ fn tuple(
         branches: range,
         default,
         on_a_binding: shape.named.is_some(),
+        place: None,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -3928,8 +4182,9 @@ fn cannot_infer_index(
 ) -> ElabError {
     let loc = ctx.loc(origin);
     let ty = ctx.cx().metas().ty(meta).cloned();
+    let names = ctx.cx().metas().scope_names(meta);
     let text = match ty {
-        Some(ty) => ctx.show(&ty, &[]),
+        Some(ty) => ctx.show(&ty, &names),
         None => "?".to_string(),
     };
     let equation = format!("`{left}` = `{right}`");

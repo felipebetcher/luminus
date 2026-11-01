@@ -1,0 +1,26 @@
+// A thread's result is `Result((gate: Gate), Exited)`. `Exited` has no
+// constructor, so the `.Error` is never built and the type is laid out as its
+// `.Ok`, which holds a token alone: it has no size (lang.md 3.3, section 5).
+// The function that gives it, and the thread's block that holds it, lower
+// it as nothing.
+
+(Event, Host, Blocking, Exited, exit, puts) = std.effects;
+(ThreadId, Mask) = std.invariant;
+threads = std.threads;
+
+Gate = tracked type { Gate };
+Back = function (state: u64) -> Type { Result((gate: Gate), Exited) };
+
+work = function (state: u64, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+    -> (host: Host(append(_, done)), root, may, result: Back(state)) {
+    puts(text = "the thread ran");
+    (result = .Ok(value = (gate = .Gate)))
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    .Ok(value = worker) = threads.spawn(state = 3, run = work).made else { .Error { exit(status = 2) } };
+    .Ok(value = (gate = back)) = threads.join(thread = worker).result else { .Error(reason) { reason } };
+    .Gate = back;
+    puts(text = "joined");
+    exit(status = 0)
+};

@@ -1,0 +1,35 @@
+// Branches that write different things leave one Host. What each branch
+// did is a field of the branch's value, whatever the scrutinee, and the
+// trace after the `match` is that field behind the trace the `match`
+// started with (lang.md 2.6, 4.2).
+
+(Event, Host, puts) = std.effects;
+
+Pick = * type { First, Second };
+
+either = function (done: List(Event), host: Host(done), pick: Pick) -> (host: Host(append(_, done))) {
+    match pick {
+        .First { puts(text = "first"); }
+        .Second {
+            puts(text = "second");
+            puts(text = "second again");
+        }
+    };
+    puts(text = "after");
+};
+
+by_value = function (done: List(Event), host: Host(done), count: u64) -> (host: Host(append(_, done))) {
+    match count == 2 {
+        .Yes { puts(text = "two"); }
+        .No { }
+    };
+    puts(text = "counted");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    picks: Array(u64, 2) = [1, 2];
+    either(pick = .Second);
+    either(pick = .First);
+    by_value(count = picks[0]);
+    by_value(count = picks[1]);
+};

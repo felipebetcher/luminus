@@ -63,8 +63,8 @@ use crate::library::Known;
 use crate::nat::{self, BigUint};
 use crate::term::BranchData;
 use crate::value::UnfoldHead;
-use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Spine};
-use crate::value::{Identity, Value};
+use crate::value::Value;
+use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Identity, Spine};
 
 /// What a comparison says about two values.
 #[derive(Clone, Debug)]
@@ -212,6 +212,14 @@ impl FlexHandler for NoSolving {
 /// comparison read stands: the solutions, the nodes of the store, the local
 /// definitions in force and the module whose constructors are seen. A
 /// level never makes two values differ, so the levels are not read.
+///
+/// # Invariants
+///
+/// `pairs` holds only pairs found apart under `under`: when what a comparison
+/// reads has changed since (the solutions, the store, the definitions in force,
+/// the module), the next [`note_apart`] empties `pairs` before it adds one,
+/// and [`known_apart`] answers `false` for every pair until then. The table
+/// only grows between two such changes.
 #[derive(Default)]
 pub struct Apart {
     under: Option<ApartUnder>,
@@ -244,6 +252,23 @@ impl ApartUnder {
 /// running out of depth is an error. Two values found apart are kept as
 /// written, so the next reading of the same goal does not compare them
 /// again.
+///
+/// # Cost
+///
+/// Quotes both values in `Folded` mode on every call, a whole-value
+/// [`crate::quote::quote`] each (each memoised in [`crate::quote::Quoted`]
+/// only for a value that has an identity), then one table lookup. If the pair
+/// is not known apart it runs one [`convert`] in `Full` mode with
+/// [`NoSolving`], and on an answer that is not `Equal` adds the pair to the
+/// table. So a call that finds the pair known apart costs two quotes and no
+/// comparison, and a call on a new pair costs two quotes and one comparison.
+/// The arithmetic translation asks it, argument by argument, of each unknown
+/// it names against every unknown it named before, so a reading of `n`
+/// unknowns calls it up to `n` squared times and quotes twice each time.
+///
+/// # Called by
+///
+/// `crate::arith::translate::Translation::convertible`.
 pub fn converts_unsolved(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -308,6 +333,22 @@ fn note_apart(cx: &Cx, depth: Lvl, left: TermId, right: TermId) {
 /// nothing. The cycle is looked for once at the end of the run, so conversion
 /// never fails on a level. `flex` is asked about every unsolved metavariable;
 /// pass [`NoSolving`] to compare without solving anything.
+///
+/// # Cost
+///
+/// One [`convert_at`] from depth 0 of the recursion: see there for what it
+/// walks.
+///
+/// # Mirrors
+///
+/// `lus_kernel::conv::conv` checks this again: definitional equality of two
+/// values, eta for functions and none for tuples (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`converts_unsolved`], `lus_elab::unify::Unifier::unify`,
+/// `lus_elab::call::converts_as_is`, `lus_elab::block::agreed`,
+/// `lus_elab::holes::Decide::proves_at`.
 pub fn convert(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -320,6 +361,35 @@ pub fn convert(
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// One traversal of the two values at once, forcing each node as it is reached
+/// ([`force_borrowed`]) and going under binders by opening closures over fresh
+/// variables. Linear in the size of the two values when the heads agree and
+/// nothing needs unfolding. A pair of glued calls of one head is compared up to
+/// three ways: a speculative walk of the spines with nothing unfolded (`Rigid`,
+/// which starts no speculation of its own), then in `Full` mode a second walk
+/// of the arguments when no unknown is among them, then the two unfolded by one
+/// side at a time and compared again. Down a path of nested calls of the same
+/// head the speculative walk re-reads the arguments once per level, so the work
+/// is bounded by twice the comparison of the unfolded forms, plus that
+/// re-reading. Every place of a spine, a telescope or the branches of a `match`
+/// is looked at before the answer is given (`Different` wins over `Stuck`). A
+/// comparison that meets an unsolved meta calls the handler `flex` once; a
+/// `Sort` against a `Sort` is added to a pending list that goes to `levels` in
+/// one pass only on `Equal`. The `Different` answer copies the path and the
+/// names under which it was found. Recursion past [`MAX_DEPTH`] is `TooDeep`.
+///
+/// # Invariants
+///
+/// Reads the store and the signature, and writes through `cx` only what `flex`
+/// does. Nothing is left in `levels` unless the answer is `Equal`.
+///
+/// # Called by
+///
+/// [`convert`], [`crate::walk::Walk::same`],
+/// `lus_elab::matching::same_type`, `lus_elab::matching::fits_its_binders`.
 pub fn convert_at(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -339,6 +409,8 @@ pub fn convert_at(
         reading_bound: false,
         same: HashMap::default(),
         found: Vec::new(),
+        asked: 0,
+        apart: HashMap::new(),
     };
     let answer = run.values(At::of(at, rec), left, right)?;
     if answer.is_equal() {
@@ -436,6 +508,11 @@ struct Conversion<'a> {
     /// with the level equalities its answer rests on, so a pair kept is
     /// always one whose equalities are in `pending`.
     found: Vec<SameKey>,
+    /// How many times the handler was asked.
+    asked: u64,
+    /// The pairs of shared calls this run found different, each with what it
+    /// found (`Seen`).
+    apart: HashMap<Pair, Seen>,
 }
 
 /// Two glued calls by their identity, and the depth they stand at.
@@ -447,6 +524,22 @@ type SameKey = (Identity, Identity, Lvl);
 struct Mark {
     pending: usize,
     found: usize,
+}
+
+/// Two shared values compared at one depth, in one mode.
+type Pair = (Identity, Identity, Lvl, ConvMode);
+
+/// What one comparison of a [`Pair`] found: a difference below it, at the
+/// steps and under the binders taken from it. The two values compared are
+/// kept, so that no other value takes their identity while the run lasts.
+struct Seen {
+    _compared: (Value, Value),
+    left: Value,
+    right: Value,
+    path: Vec<Step>,
+    under: Vec<Name>,
+    /// The count of changes to the solutions when it was found.
+    changes: u64,
 }
 
 impl Conversion<'_> {
@@ -524,6 +617,8 @@ impl Conversion<'_> {
             reading_bound: true,
             same: HashMap::default(),
             found: Vec::new(),
+            asked: 0,
+            apart: HashMap::new(),
         };
         Ok(run.values(at, start, bound)?.is_equal())
     }
@@ -538,6 +633,33 @@ impl Conversion<'_> {
         let at = at.deeper()?;
         if same_variable(left, right) {
             return Ok(Conv::Equal);
+        }
+        // One value, shared, is equal to itself: a long index that two
+        // types share is not walked (`lang.md` 4.2).
+        if let (Some(one), Some(other)) = (left.identity(), right.identity())
+            && one == other
+        {
+            return Ok(Conv::Equal);
+        }
+        // A name the checker gave a value is given to an unknown as the
+        // name: it is short where the value is long, and means the value
+        // wherever it is in scope (`lang.md` 4.2).
+        let name = |value: &Value| match value {
+            Value::Rigid(Head::Var(level), spine) => spine.is_empty() && self.cx.is_name(*level),
+            _ => false,
+        };
+        if name(left) || name(right) {
+            let left_now = force_borrowed(self.cx, left, at.rec, Unfolding::No, false)?;
+            let right_now = force_borrowed(self.cx, right, at.rec, Unfolding::No, false)?;
+            match (&*left_now, &*right_now) {
+                (Value::Flex(..), _) if name(right) => {
+                    return self.flex_values(at, &left_now, right);
+                }
+                (_, Value::Flex(..)) if name(left) => {
+                    return self.flex_values(at, left, &right_now);
+                }
+                _ => {}
+            }
         }
         let left = force_borrowed(self.cx, left, at.rec, Unfolding::No, false)?;
         let right = force_borrowed(self.cx, right, at.rec, Unfolding::No, false)?;
@@ -629,6 +751,70 @@ impl Conversion<'_> {
         {
             return self.values(at, &values, &items);
         }
+        if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
+            return self.calls(at, left, right);
+        }
+        self.shapes(at, left, right)
+    }
+
+    /// Two values of which one at least is a call that may unfold, compared
+    /// once in a run.
+    ///
+    /// A body may hold one call twice, as `bitwise` holds `rest` in
+    /// `add(rest, rest)`: comparing two such bodies compares the two `rest`
+    /// in the walk of the arguments and again in what `add` unfolds to, at
+    /// every level, and that is `2^w` comparisons for `w` levels. So a pair
+    /// of shared values found different is kept, and asked again it gives
+    /// the same difference. It is kept only where the handler was not asked
+    /// on the way, and read only while no solution has changed since: then
+    /// the comparison reads nothing that could answer otherwise.
+    fn calls(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        let pair = match (left.identity(), right.identity()) {
+            (Some(one), Some(other)) => Some((one, other, at.depth, at.mode)),
+            _ => None,
+        };
+        let changes = self.cx.metas().changes();
+        if let Some(seen) = pair.and_then(|pair| self.apart.get(&pair))
+            && seen.changes == changes
+        {
+            let mut path = self.path.clone();
+            path.extend_from_slice(&seen.path);
+            let mut under = self.under.clone();
+            under.extend_from_slice(&seen.under);
+            return Ok(Conv::Different {
+                left: seen.left.clone(),
+                right: seen.right.clone(),
+                path,
+                under,
+            });
+        }
+        let (asked, steps, binders) = (self.asked, self.path.len(), self.under.len());
+        let answer = self.unfolding(at, left, right)?;
+        if let Some(pair) = pair
+            && self.asked == asked
+            && let Conv::Different {
+                left: found_left,
+                right: found_right,
+                path,
+                under,
+            } = &answer
+        {
+            let seen = Seen {
+                _compared: (left.clone(), right.clone()),
+                left: found_left.clone(),
+                right: found_right.clone(),
+                path: path.get(steps..).unwrap_or_default().to_vec(),
+                under: under.get(binders..).unwrap_or_default().to_vec(),
+                changes,
+            };
+            self.apart.insert(pair, seen);
+        }
+        Ok(answer)
+    }
+
+    /// [`Conversion::calls`], with nothing kept: the two calls of one head
+    /// by their arguments, and otherwise unfolded.
+    fn unfolding(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
         if let (Value::Unfold(left_head, left_spine, _), Value::Unfold(right_head, right_spine, _)) =
             (left, right)
             && same_head(left_head, right_head)
@@ -671,13 +857,10 @@ impl Conversion<'_> {
             }
             return self.unfolded_kept(at, left, right);
         }
-        if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
-            if at.mode == ConvMode::Rigid {
-                return Ok(self.different(left, right));
-            }
-            return self.unfolded_kept(at, left, right);
+        if at.mode == ConvMode::Rigid {
+            return Ok(self.different(left, right));
         }
-        self.shapes(at, left, right)
+        self.unfolded_kept(at, left, right)
     }
 
     /// The list `contents` is called with, when the value is that call and
@@ -1027,19 +1210,26 @@ impl Conversion<'_> {
             (left, right)
             && left_meta == right_meta
         {
-            let attempt = self.attempt(at, |run, at| {
-                run.spines(at, (left, right), left_spine, right_spine)
-            })?;
+            // A meta that reads its own scope is compared with one that
+            // reads another by the values of the two scopes.
+            let (mine, theirs) = (
+                with_scope(self.cx, *left_meta, left_spine, right_spine),
+                with_scope(self.cx, *left_meta, right_spine, left_spine),
+            );
+            let attempt =
+                self.attempt(at, |run, at| run.spines(at, (left, right), &mine, &theirs))?;
             if attempt.is_equal() {
                 return Ok(Conv::Equal);
             }
             // One equation, one call: the handler hears about this meta once,
             // so that this pending attempt is reported once.
+            self.asked = self.asked.saturating_add(1);
             let answer = self
                 .flex
                 .flex(self.cx, at.outer(), (*left_meta, left_spine), right)?;
             return Ok(answer.unwrap_or(Conv::Stuck(*left_meta)));
         }
+        self.asked = self.asked.saturating_add(1);
         if let Value::Flex(meta, spine) = left
             && let Some(answer) = self.flex.flex(self.cx, at.outer(), (*meta, spine), right)?
         {
@@ -1161,6 +1351,46 @@ impl Conversion<'_> {
 
     /// Two values that are neither glued nor functions nor metas: compared by
     /// what they are.
+    /// Whether two function types written with two classes are of one kind
+    /// (`lang.md` 2.5): one is written `0` and the other, with its class
+    /// computed, is erased by its result and its binders. The kind is read
+    /// with no type for the variables in scope, so a type variable counts as
+    /// `1` and leaves the function running: an answer of one kind holds
+    /// whatever they stand for. An error in the reading is an answer of two.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::class::class_of`] of the function type whose class is
+    /// computed: it opens its binders and reads its result.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::conv::one_kind`, two function types of one kind
+    /// (`lang.md` 2.5).
+    ///
+    /// # Called by
+    ///
+    /// [`Conversion::shapes`].
+    fn one_kind(
+        &self,
+        at: At,
+        left: (&Value, crate::term::PiClass),
+        right: (&Value, crate::term::PiClass),
+    ) -> bool {
+        use crate::term::PiClass;
+        let computed = match (left.1, right.1) {
+            (PiClass::Zero, PiClass::Computed) => right.0,
+            (PiClass::Computed, PiClass::Zero) => left.0,
+            _ => return false,
+        };
+        let none = |_: Lvl| None;
+        let locals = crate::class::Locals::Lookup(at.depth, &none);
+        matches!(
+            crate::class::class_of(self.cx, locals, computed),
+            Ok(crate::class::Class4::Zero)
+        )
+    }
+
     fn shapes(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
         match (left, right) {
             // Two decided holes are the same when their goals are, whatever
@@ -1216,9 +1446,13 @@ impl Conversion<'_> {
                 Ok(Conv::Equal)
             }
             // A written `0 function` is another type than the same function
-            // type with its class computed: one is erased and one may run.
+            // type with its class computed, unless that one is erased too:
+            // two function types are one when they are of one kind
+            // (`lang.md` 2.5).
             (Value::Pi(left_closure, left_class), Value::Pi(right_closure, right_class)) => {
-                if left_class != right_class {
+                if left_class != right_class
+                    && !self.one_kind(at, (left, *left_class), (right, *right_class))
+                {
                     return Ok(self.different(left, right));
                 }
                 self.closures(at, (left, right), left_closure, right_closure)
@@ -1373,11 +1607,15 @@ impl Conversion<'_> {
                 mine == theirs
             }
             (FormValue::Field(_, mine, _), FormValue::Field(_, theirs, _)) => mine == theirs,
+            (FormValue::Arm(_, mine, one), FormValue::Arm(_, theirs, other)) => {
+                mine == theirs && one == other
+            }
             (FormValue::Cell(_), FormValue::Cell(_))
             | (FormValue::Frame(_), FormValue::Frame(_))
             | (FormValue::End(..), FormValue::End(..))
             | (FormValue::Cut(_), FormValue::Cut(_))
             | (FormValue::Mend(..), FormValue::Mend(..))
+            | (FormValue::Empty(..), FormValue::Empty(..))
             // The address of a closed value is one address for one value
             // (`lang.md` 2.15).
             | (FormValue::ValueRef(..), FormValue::ValueRef(..))
@@ -1549,7 +1787,7 @@ impl Conversion<'_> {
         let mut places = Places::default();
         for (left, right) in left.iter().zip(right.iter()) {
             let answer = match (left, right) {
-                (Elim::App(left), Elim::App(right)) => {
+                (Elim::App(left), Elim::App(right)) | (Elim::Scope(left), Elim::Scope(right)) => {
                     self.list(at, here, (left, right), Step::Argument)?
                 }
                 (Elim::Proj(left, _), Elim::Proj(right, _)) => {
@@ -1569,7 +1807,7 @@ impl Conversion<'_> {
 
     /// Two stuck `match` eliminations. The same `match` is compared by its
     /// environments and by nothing else: what the environments answer is the
-    /// answer. Only the entries its motive and its branches name are read:
+    /// answer. Only what its motive and its branches read is compared:
     /// an environment holds every local in scope where the `match` was
     /// evaluated, and comparing the others, each computed, costs as much as
     /// the whole scope at each `match` met. Two `match`es of different ids,
@@ -1583,7 +1821,8 @@ impl Conversion<'_> {
     /// where a `fix` unfolds only on a constructor, and of Agda, where a call
     /// no clause matches is neutral and compared by its spine. What it loses
     /// is what they lose: two calls that differ only in something every branch
-    /// throws away.
+    /// throws away, when that is not a whole value no branch names or a field
+    /// no branch takes.
     fn match_elim(
         &mut self,
         at: At,
@@ -1597,8 +1836,11 @@ impl Conversion<'_> {
         self.match_bodies(at, here, left, right)
     }
 
-    /// The entries of two environments of one `match` that its terms name,
-    /// pairwise.
+    /// The entries of two environments of one `match` that its terms read,
+    /// pairwise: an entry read whole is compared whole, and one read only
+    /// through fields is compared at those fields (`lang.md` 2.3). Two calls
+    /// that build a record anew around the one field their branches read
+    /// are then the same call.
     fn named_envs(
         &mut self,
         at: At,
@@ -1609,19 +1851,36 @@ impl Conversion<'_> {
         if left.len() != right.len() {
             return Ok(self.different(here.0, here.1));
         }
-        let named = crate::strict::match_names(self.cx, id)?;
+        let reads = crate::strict::match_reads(self.cx, id, left.level())?;
         let mut places = Places::default();
-        for &place in named.iter() {
+        for (&place, read) in reads.iter() {
             let (Some(left), Some(right)) = (left.lookup(Ix(place)), right.lookup(Ix(place)))
             else {
                 // A term the `match` holds names a place its environment
                 // does not have.
                 return Err(CoreError::Malformed);
             };
-            let (left, right) = (left.clone(), right.clone());
-            let answer = self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
-            if let Some(settled) = places.add(answer) {
-                return Ok(settled);
+            let pairs = match read {
+                crate::strict::Read::Whole => vec![(left.clone(), right.clone())],
+                crate::strict::Read::Fields(paths) => {
+                    let mut pairs = Vec::with_capacity(paths.len());
+                    for path in paths {
+                        let (mut left, mut right) = (left.clone(), right.clone());
+                        for &(field, name) in path {
+                            left = crate::eval::project(self.cx, left, field, name)?;
+                            right = crate::eval::project(self.cx, right, field, name)?;
+                        }
+                        pairs.push((left, right));
+                    }
+                    pairs
+                }
+            };
+            for (left, right) in pairs {
+                let answer =
+                    self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
+                if let Some(settled) = places.add(answer) {
+                    return Ok(settled);
+                }
             }
         }
         Ok(places.done())
@@ -1882,6 +2141,17 @@ impl Places {
 /// as it stands, and one decided under binders has the result of its `Pi` at
 /// the arguments. `None` when something else waits on the hole, or when the
 /// arguments are not those of its binders.
+///
+/// # Cost
+///
+/// Evaluates the stored goal of the hole from the empty environment on every
+/// call ([`eval_at`]), with no cache. Given arguments, it forces the result to
+/// a `Pi` and closes its body over them: one [`force_at`] and one
+/// [`close_body`], with the cost of that evaluation.
+///
+/// # Called by
+///
+/// [`crate::index_unify::occurs`], `crate::conv::Conversion::shapes`.
 pub fn decided_goal(
     cx: &Cx,
     id: DecidedId,
@@ -1981,6 +2251,18 @@ fn index(place: usize) -> u32 {
 /// `.Init`, and `None` for any other list. `contents` is injective, so it
 /// is the one list whose `contents` the value is (`lang.md` 2.3). A tail
 /// that is itself a call of `contents` gives the list it is called with.
+///
+/// # Cost
+///
+/// Walks the list cell by cell: two [`force_at`] for each cell (the cell and
+/// its content), and clones the head and the value of each. At the end it
+/// builds the whole list of values again as new constructor nodes. Linear in
+/// the length of the list, on every call. A comparison asks it of one side
+/// whenever the other is `contents` of an unknown.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::under_contents`.
 pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(nil), Some(cons), Some(init)) = (
@@ -2075,6 +2357,27 @@ fn holds_unknown(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
             _ => false,
         },
     )
+}
+
+/// The spine of a meta with the values of its scope written out, where
+/// `other`, the spine of the same meta on the other side, has them and it
+/// does not: each level a solution may name stands for itself (`lang.md`
+/// 2.3). Otherwise the spine as it is.
+///
+/// # Cost
+///
+/// Constant, or one value for each level a solution may name where the
+/// values are written out.
+fn with_scope(cx: &Cx, meta: MetaId, spine: &Spine, other: &Spine) -> Spine {
+    let scoped = |spine: &Spine| matches!(spine.first(), Some(Elim::Scope(_)));
+    if scoped(spine) || !scoped(other) {
+        return spine.clone();
+    }
+    let kept = cx.metas().kept(meta);
+    let args: Vec<Value> = kept.iter().map(|level| Value::var(*level)).collect();
+    let mut elims = vec![Elim::Scope(args.into())];
+    elims.extend(spine.iter().cloned());
+    Spine::from(elims)
 }
 
 #[cfg(test)]

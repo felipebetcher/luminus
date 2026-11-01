@@ -1,0 +1,66 @@
+// A token given to an async function as an argument lives across its
+// `await` in the state of the task, which the cell owns (lang.md 2.5, 4.11).
+// The task holds an `Open` while it sleeps, then reads the file's status
+// through it and gives it back.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant, Duration, Descriptor, Open, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+sizes = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size: u64, open: Open(file, .Blocking)) {
+    (until) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    match slept {
+        .Ok { puts(text = "slept with the file open"); }
+        .Error { puts(text = "a sleep failed"); }
+    };
+    (result = status) = system.file_status(file);
+    .Ok(value = .FileStatus(size = n)) = status else {
+        .Error { (size = 1) }
+    };
+    (size = n)
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    made = system.open_file(
+        path = "held.txt",
+        purpose = .Writing,
+        creation = .CreateOrTruncate,
+        permissions = 420,
+    ).opened;
+    .Ok(value = .Opened(file = f, open = o)) = made else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    .Some(value = (rt = here)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(sizes, (file = f, open = o))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = sizes(file = f, open = o), at = cell, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (size = n, open = back)) = memory.move_out(at = cell.result.ref);
+    match n == 0 {
+        .Yes { puts(text = "the task gave the size and the file back"); }
+        .No { puts(text = "the task gave another size"); }
+    };
+    system.close_descriptor(file = f, open = back);
+    memory.free(at = cell);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

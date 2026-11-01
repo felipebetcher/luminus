@@ -7,10 +7,15 @@
 //! from the repository root, and the program is built from where it is.
 //! A program runs in the directory of this test it is built in, so a file it
 //! makes by a relative path is made there.
-//! What it prints and the status it ends with are its `NAME.expected`. What
+//! What it prints and the status it ends with are its `NAME.expected`. A
+//! program that runs on one machine only, as one over io_uring, has
+//! `NAME.TARGET.expected` instead, with `TARGET` the name `--target` takes:
+//! the other machine builds it and does not run it. What
 //! `lus dump rir` prints of it is its `NAME.rir`. A case with a `NAME.c`
 //! beside it declares symbols that file defines, and the command links the
-//! file with the program.
+//! file with the program. A case of more than one file is given its own
+//! directory as the root `case` too, so `main.lus` reaches `NAME/other.lus`
+//! as `case.other`.
 //!
 //! `clang` is never skipped. A machine with no `clang` fails these tests with
 //! the driver's message, which says where to put one.
@@ -78,6 +83,19 @@ fn cases() -> Vec<String> {
 }
 
 /// The file of a program, as the command is given it.
+/// `case=DIR`, the root a case of more than one file names its other files
+/// by: `case.other` is `DIR/other.lus`. A case of one file gets none, so its
+/// `main` keeps the name it has.
+fn case_root(name: &str) -> Option<String> {
+    let dir = cases_dir().join(name);
+    let files = std::fs::read_dir(&dir).ok()?;
+    let sources = files
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "lus"))
+        .count();
+    (sources > 1).then(|| format!("case={}", dir.to_string_lossy()))
+}
+
 fn main_of(name: &str) -> String {
     example_of(name)
         .unwrap_or_else(|| cases_dir().join(name).join("main.lus"))
@@ -160,9 +178,51 @@ fn transcript(result: &RunResult) -> String {
     text
 }
 
+/// The names `--target` takes, as a `NAME.TARGET.expected` is named.
+const TARGETS: [(Target, &str); 2] = [
+    (Target::Arm64Apple, "arm64-apple"),
+    (Target::X8664Linux, "x86_64-linux"),
+];
+
+/// What a program prints on this machine: its `NAME.expected`, or its
+/// `NAME.TARGET.expected` for this machine's target, or `None` where it has
+/// that file for another target only, and so runs only there.
+fn expected_here(name: &str) -> Option<String> {
+    let read = |path: PathBuf| {
+        fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    };
+    let every = cases_dir().join(format!("{name}.expected"));
+    if every.is_file() {
+        return Some(read(every));
+    }
+    let host = Target::host().unwrap_or_else(|| panic!("this machine is no target"));
+    let mut elsewhere = false;
+    for (target, target_name) in TARGETS {
+        let only = cases_dir().join(format!("{name}.{target_name}.expected"));
+        if only.is_file() {
+            if target == host {
+                return Some(read(only));
+            }
+            elsewhere = true;
+        }
+    }
+    assert!(elsewhere, "{name}.expected: no such file");
+    None
+}
+
 /// Builds one program with the command, with or without the facts, runs it,
 /// and says what went wrong, if anything.
 fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, String> {
+    let out = build_one(dir, name, attributes)?;
+    let variant = if attributes { "facts" } else { "no-facts" };
+    let ran = run_in(&out, Some(dir), LIMIT)
+        .map_err(|error| format!("{name} ({variant}) did not run: {error}"))?;
+    Ok(transcript(&ran))
+}
+
+/// Builds one program with the command, with or without the facts, and gives
+/// where it is.
+fn build_one(dir: &Path, name: &str, attributes: bool) -> Result<PathBuf, String> {
     let variant = if attributes { "facts" } else { "no-facts" };
     let out = dir.join(format!("{name}-{variant}"));
     let out_arg = out.to_string_lossy().into_owned();
@@ -181,6 +241,10 @@ fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, Str
     if !attributes {
         args.push("--no-attributes");
     }
+    let case = case_root(name);
+    if let Some(case) = &case {
+        args.extend(["--root", case.as_str()]);
+    }
     args.push(file.as_str());
     let c_file = cases_dir().join(format!("{name}.c"));
     let c_arg = c_file.to_string_lossy().into_owned();
@@ -193,22 +257,25 @@ fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, Str
             "{name} ({variant}) did not build, status {status}:\n{err}"
         ));
     }
-    let ran = run_in(&out, Some(dir), LIMIT)
-        .map_err(|error| format!("{name} ({variant}) did not run: {error}"))?;
-    Ok(transcript(&ran))
+    Ok(out)
 }
 
 /// One program is built with and without facts and prints what its
-/// expected file holds.
+/// expected file holds. One that runs on another machine only is built.
 fn builds_and_runs_as_expected_with_and_without_facts(name: String) {
     require_clang();
     let dir = scratch(&format!("programs/{name}"));
     let mut failures: Vec<String> = Vec::new();
-    let expected = fs::read_to_string(cases_dir().join(format!("{name}.expected")))
-        .unwrap_or_else(|error| panic!("{name}.expected: {error}"));
+    let expected = expected_here(&name);
     for attributes in [true, false] {
+        let Some(expected) = &expected else {
+            if let Err(said) = build_one(&dir, &name, attributes) {
+                failures.push(said);
+            }
+            continue;
+        };
         match build_and_run(&dir, &name, attributes) {
-            Ok(got) if got == expected => {}
+            Ok(got) if &got == expected => {}
             Ok(got) => failures.push(format!(
                 "{name} (attributes: {attributes}) printed\n{got}and not\n{expected}"
             )),
@@ -393,12 +460,30 @@ fn a_cell_written_through_a_copy_of_its_address_is_read_again_at_every_level() {
     }
 }
 
-/// What `lus dump rir` prints of one program is its snapshot.
+/// What `lus dump rir` prints of one program is its snapshot. The snapshots
+/// are of `arm64-apple`, whatever machine the test runs on: the system
+/// library names what each target has (`lang.md` 6), and a snapshot of this
+/// machine's target would differ between two machines.
 fn dump_rir_is_its_snapshot(name: String) {
     let std = std_arg();
     let examples = examples_arg();
     let file = main_of(&name);
-    let (status, out, err) = call(&["dump", "rir", "--root", &std, "--root", &examples, &file]);
+    let mut args = vec![
+        "dump",
+        "rir",
+        "--target",
+        "arm64-apple",
+        "--root",
+        &std,
+        "--root",
+        &examples,
+    ];
+    let case = case_root(&name);
+    if let Some(case) = &case {
+        args.extend(["--root", case.as_str()]);
+    }
+    args.push(&file);
+    let (status, out, err) = call(&args);
     assert_eq!(status, 0, "{name}: status {status}\n{err}");
     assert!(err.is_empty(), "{name}: {err}");
     // A program with no snapshot fails, as one whose snapshot differs does.
@@ -602,6 +687,23 @@ fn modules_of(root: &str) -> BTreeSet<String> {
         .collect()
 }
 
+fn a_program_on_workers_is_its_text_on_inline_but_for_the_driver_s_name() {
+    // A body names no driver, so a program goes from one to another by the
+    // driver's name alone, and prints the same (`lang.md` 4.11). The two
+    // programs are built and run as every other one is.
+    let read = |name: &str| {
+        fs::read_to_string(cases_dir().join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
+    };
+    let inline = read("the_same_program_on_inline/main.lus");
+    let workers = read("the_same_program_on_workers/main.lus");
+    assert_ne!(inline, workers);
+    assert_eq!(workers.replace("workers", "inline"), inline);
+    assert_eq!(
+        read("the_same_program_on_inline.expected"),
+        read("the_same_program_on_workers.expected"),
+    );
+}
+
 fn the_two_roots_name_no_module_twice_and_no_module_main() {
     // A module is found in the first root that has it, so a name in both
     // would make the examples root answer for nothing, and a `main` there
@@ -626,10 +728,10 @@ fn an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own()
         ("memory.lus", "pub extern free: function (x: u64) -> u64;\n"),
         (
             "main.lus",
-            "(Host, exit, Exited) = std.effects;\n\
+            "(Event, Host, exit, Exited) = std.effects;\n\
              (free) = app.memory;\n\
              \n\
-             main = function (host: Host) -> Exited {\n    \
+             main = function (host: Host(.Nil)) -> Exited {\n    \
                  exit(status = free(x = 3))\n\
              };\n",
         ),
@@ -720,11 +822,11 @@ fn a_c_file_an_object_and_a_library_are_linked_in_the_order_given() {
     tool("ar", &["rcs", &archive, &path("archived.o")]);
     fs::write(
         dir.join("main.lus"),
-        "(Host) = std.effects;\n\n\
-         extern from_source: function (host: Host) -> (host);\n\
-         extern from_object: function (host: Host) -> (host);\n\
-         extern from_library: function (host: Host) -> (host);\n\n\
-         main = function (host: Host) -> (host) {\n    \
+        "(Event, Host) = std.effects;\n\n\
+         extern from_source: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\
+         extern from_object: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\
+         extern from_library: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\n\
+         main = function (host: Host(.Nil)) -> (host: Host(_)) {\n    \
              from_source();\n    \
              from_object();\n    \
              from_library();\n\
@@ -1027,6 +1129,10 @@ fn main() {
         support::plain(
             "a_held_array_runs_in_the_interpreter_as_it_runs_built",
             a_held_array_runs_in_the_interpreter_as_it_runs_built,
+        ),
+        support::plain(
+            "a_program_on_workers_is_its_text_on_inline_but_for_the_driver_s_name",
+            a_program_on_workers_is_its_text_on_inline_but_for_the_driver_s_name,
         ),
         support::plain(
             "the_two_roots_name_no_module_twice_and_no_module_main",

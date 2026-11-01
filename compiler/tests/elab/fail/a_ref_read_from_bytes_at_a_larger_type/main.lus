@@ -14,7 +14,7 @@ Pair = type {
     Pair(first: u64, second: u64),
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     byte: Byte = bytes.number(n = 0);
     (to = high) = memory.with_address(at = byte.ref, a = 18446744073709551608);
     slot: Ref(Byte) = high;

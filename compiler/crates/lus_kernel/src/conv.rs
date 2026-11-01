@@ -1,7 +1,9 @@
 //! Conversion: whether two values are equal by the rules of the core. It
 //! compares weak head normal forms, with eta for functions and none for
 //! tuples (`lang.md` 2.10: no rule makes a value equal to its projections),
-//! and unfolds when the heads differ. It keeps no cache.
+//! and unfolds when the heads differ. The only thing it keeps is what it
+//! found of the pairs of calls it compared, for the length of one outermost
+//! `conv`.
 //!
 //! Heads are unfolded lazily, as Coq and Lean do. Two calls of one
 //! transparent global or of one `Fix` are compared by their arguments
@@ -20,11 +22,11 @@
 //! limit of an outermost `conv` (`eval::MAX_STEPS`).
 
 use lus_core::store::Terms;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::ids::{CtorId, DecidedId, FixId, Lvl, MatchId, Origin};
+use lus_core::ids::{CtorId, DecidedId, FixId, Ix, Lvl, MatchId, Origin, TermId};
 use lus_core::library::Known;
-use lus_core::term::Unfold;
+use lus_core::term::{Term, Unfold};
 use num_bigint::BigUint;
 
 use crate::eval::{
@@ -37,6 +39,42 @@ use crate::{Kernel, Refusal, Why, bound};
 /// True when `left` and `right`, under `depth` variables, are convertible.
 /// It refuses only when a limit is reached (`Why::Limit`) or evaluation
 /// meets a term that cannot be (`Why::Malformed`, `Why::NoBranch`).
+///
+/// # Cost
+///
+/// Costs what the two values are: it compares them part by part, and stops at
+/// once where the two share one allocation. What it found of a pair of calls,
+/// or of values waiting on eliminations, is kept until the outermost call
+/// ends, so a call that a body holds twice, as `bitwise` holds `rest` in
+/// `add(rest, rest)`, is compared once against the other side's: compared
+/// again at each level of its unfolding, its cost would double at each level.
+/// Two calls of one function are compared by their arguments, first in a mode that
+/// unfolds nothing and, where that cannot tell, in full; the call itself is
+/// unfolded only when that does not show them equal, and then the head of greater
+/// height goes first. So a pair of calls whose arguments differ costs one pass over
+/// the arguments and then the comparison of the unfolded bodies. Every comparison
+/// and every unfolding is a step against [`crate::eval::MAX_STEPS`] for the whole
+/// outermost call, and the next one is [`Why::Limit`]. When the answer is yes, the
+/// outermost call writes two level constraints for each pair of sorts it met, with
+/// [`crate::level::Graph::at_most`].
+///
+/// # Invariants
+///
+/// Leaves the level graph alone on `Ok(false)` and on an error: the equalities
+/// of levels found on the way are kept aside and written only when the
+/// outermost call says yes. Counts as one [`crate::eval::begin`] and one
+/// [`crate::eval::end`], so the steps of nested calls add up.
+///
+/// # Mirrors
+///
+/// [`lus_core::conv::convert`], definitional equality of two values by the rules
+/// of `lang.md` 2.10, with the levels of 1.4.
+///
+/// # Called by
+///
+/// `crate::typing::fits`, `crate::formation::Walk::again`,
+/// `crate::formation::says`, `crate::matching::unify_typed`,
+/// `crate::order::same_keys`.
 pub fn conv<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -50,6 +88,9 @@ pub fn conv<S: Terms>(
     let answer = same(kernel, depth, left, right);
     end(kernel);
     kernel.cache.conv_nesting = kernel.cache.conv_nesting.saturating_sub(1);
+    if outermost {
+        kernel.cache.kept.clear();
+    }
     let keep = matches!(answer, Ok(true));
     if !keep {
         kernel.cache.levels.truncate(mark);
@@ -79,7 +120,7 @@ enum Mode {
 
 /// What a comparison found.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Answer {
+pub(crate) enum Answer {
     Equal,
     Different,
     /// Only unfolding could tell. A comparison that unfolds does not give it.
@@ -116,11 +157,41 @@ fn compare<S: Terms>(
 ) -> Result<Answer, Refusal> {
     enter(kernel, Origin::CHECKER)?;
     let answer = match eval::step(kernel, Origin::CHECKER) {
-        Ok(()) => compare_values(kernel, depth, left, right, mode),
+        Ok(()) => compare_kept(kernel, depth, left, right, mode),
         Err(refusal) => Err(refusal),
     };
     leave(kernel);
     answer
+}
+
+/// [`compare_values`], where two values of which one is a call, or waits
+/// on eliminations, are asked once: the answer found by unfolding is kept,
+/// and stands while the conversion runs, since a value never changes. An
+/// answer `Equal` that found an equality of levels is not kept, since the
+/// equality has to be found again where the pair is asked again.
+fn compare_kept<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    if mode != Mode::Unfold || (!waits(left) && !waits(right)) {
+        return compare_values(kernel, depth, left, right, mode);
+    }
+    let pair = (left.address(), right.address(), depth.0);
+    if let Some((answer, _)) = kernel.cache.kept.get(&pair) {
+        return Ok(*answer);
+    }
+    let levels = kernel.cache.levels.len();
+    let answer = compare_values(kernel, depth, left, right, mode)?;
+    if answer != Answer::Equal || kernel.cache.levels.len() == levels {
+        kernel
+            .cache
+            .kept
+            .insert(pair, (answer, (left.clone(), right.clone())));
+    }
+    Ok(answer)
 }
 
 fn compare_values<S: Terms>(
@@ -212,6 +283,17 @@ fn compare_forms<S: Terms>(
             kernel.cache.arguments_differ = before;
             answer
         }
+    }
+}
+
+/// True when `value` is a call, or a variable or a decided hole with
+/// eliminations waiting on it: what a body that holds it twice makes
+/// conversion compare again.
+fn waits(value: &Value) -> bool {
+    match value.kind() {
+        ValueKind::Global(..) | ValueKind::Fix(..) => true,
+        ValueKind::Var(_, spine) | ValueKind::Decided(_, spine) => !spine.is_empty(),
+        _ => false,
     }
 }
 
@@ -478,9 +560,14 @@ fn structural<S: Terms>(
         (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right, mode),
         (_, V::Lam(telescope, closure)) => eta(kernel, depth, telescope, closure, left, mode),
         (V::Tuple(one), V::Tuple(other)) => values(kernel, depth, one, other, mode),
-        // Two function types are one only with the same class: `0 function`
-        // is no code and `tracked function` emits none (`lang.md` 2.5).
-        (V::Pi(_, _, one_class), V::Pi(_, _, other_class)) if one_class != other_class => {
+        // Two function types are one only of one kind: `0 function` is no
+        // code and `tracked function` emits none, and a function type whose
+        // class is computed is erased where its result and binders say so
+        // (`lang.md` 2.5).
+        (V::Pi(_, _, one_class), V::Pi(_, _, other_class))
+            if one_class != other_class
+                && !one_kind(kernel, depth, (left, *one_class), (right, *other_class)) =>
+        {
             Ok(Answer::Different)
         }
         (V::Pi(one, c, _), V::Pi(other, d, _)) => {
@@ -543,7 +630,24 @@ fn structural<S: Terms>(
         (V::Str(one), V::Str(other)) => Ok(Answer::of(one == other)),
         (V::Var(one, s), V::Var(other, t)) => {
             if one != other {
-                return Ok(Answer::Different);
+                // Two values calls that are no term gave are one where they
+                // are the same call under values that convert: the value is
+                // the binding's (rule 6 of `lang.md` 1.3).
+                let (Some((a, e)), Some((b, f))) = (
+                    kernel.cache.bound.get(one).cloned(),
+                    kernel.cache.bound.get(other).cloned(),
+                ) else {
+                    return Ok(Answer::Different);
+                };
+                if a != b || e.len() != f.len() {
+                    return Ok(Answer::Different);
+                }
+                for (x, y) in e.values().iter().zip(f.values().iter()) {
+                    let found = compare(kernel, depth, x, y, mode)?;
+                    if found != Answer::Equal {
+                        return Ok(Answer::Different);
+                    }
+                }
             }
             spines(kernel, depth, s, t, mode)
         }
@@ -577,6 +681,15 @@ fn structural<S: Terms>(
         // 2.10).
         (V::FieldAt(one, field), V::FieldAt(other, other_field)) => {
             if field != other_field {
+                return Ok(Answer::Different);
+            }
+            compare(kernel, depth, one, other, mode)
+        }
+        // The address of the field of a constructor is that field of that
+        // constructor in that cell; no law relates two constructors
+        // (`lang.md` 2.10).
+        (V::ArmAt(one, ctor, field), V::ArmAt(other, other_ctor, other_field)) => {
+            if ctor != other_ctor || field != other_field {
                 return Ok(Answer::Different);
             }
             compare(kernel, depth, one, other, mode)
@@ -781,6 +894,213 @@ fn envs<S: Terms>(
     values(kernel, depth, &one.values(), &other.values(), mode)
 }
 
+/// The environments of two stuck values of one `match`, at what its terms
+/// read (`lang.md` 2.3): its motive, its branches and its catch-all, not its
+/// scrutinee, which is the value both wait on, nor the address and the
+/// access a `match` on an address names (2.6). A variable those terms read
+/// whole is compared whole, one they read only through fields is compared
+/// at each of those fields, and one they never name is not compared, since
+/// no branch can tell two values of it apart.
+///
+/// # Cost
+///
+/// One [`taken`] of the terms of the `match`, linear in their distinct
+/// subterms, at each comparison of two such values, then one comparison
+/// for each variable read whole and one for each path of fields.
+fn match_envs<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    id: MatchId,
+    (one, other): (&Env, &Env),
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    if one.same(other) {
+        return Ok(Answer::Equal);
+    }
+    if one.len() != other.len() {
+        return Ok(Answer::Different);
+    }
+    let Ok(parts) = lus_core::children::children(kernel.store, kernel.signature, Term::Match(id))
+    else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let mut memo = BTreeMap::new();
+    let mut read = BTreeMap::new();
+    // The first part is the scrutinee, and the address and the access of a
+    // `match` on an address come last.
+    let place = match kernel.store.match_data(id).and_then(|data| data.place) {
+        Some(_) => 2,
+        None => 0,
+    };
+    let kept = parts.len().saturating_sub(place);
+    for part in parts.iter().take(kept).skip(1) {
+        let Some(node) = kernel.store.term(part.term) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let inner = taken(kernel, part.term, node, &mut memo)?;
+        join(&mut read, &inner, part.binders);
+    }
+    for (ix, how) in read {
+        let (Some(a), Some(b)) = (one.get(Ix(ix)), other.get(Ix(ix))) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let (a, b) = (a.clone(), b.clone());
+        let pairs = match how {
+            Taken::Whole => vec![(a, b)],
+            Taken::Fields(paths) => {
+                let mut pairs = Vec::new();
+                for path in paths {
+                    let (mut x, mut y) = (a.clone(), b.clone());
+                    for field in path {
+                        x = eval::project(kernel, &x, field, Origin::CHECKER)?;
+                        y = eval::project(kernel, &y, field, Origin::CHECKER)?;
+                    }
+                    pairs.push((x, y));
+                }
+                pairs
+            }
+        };
+        for (x, y) in pairs {
+            let found = compare(kernel, depth, &x, &y, mode)?;
+            if found != Answer::Equal {
+                return Ok(found);
+            }
+        }
+    }
+    Ok(Answer::Equal)
+}
+
+/// How the terms of a `match` read one variable they do not bind.
+#[derive(Clone)]
+enum Taken {
+    /// Somewhere as a whole value.
+    Whole,
+    /// Only through fields: each path is the field numbers taken from the
+    /// variable outward.
+    Fields(BTreeSet<Vec<u32>>),
+}
+
+/// What the term `node`, stored at `id`, reads of the variables it does
+/// not bind, by their index where it stands. A chain of projections that
+/// ends at a variable reads those fields of it; a variable anywhere else is
+/// read whole. `memo` holds the answer for each subterm already read.
+///
+/// # Cost
+///
+/// Linear in the distinct subterms of the term that `memo` does not hold
+/// yet; each answer is cloned into its parent's.
+fn taken<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TermId,
+    node: Term,
+    memo: &mut BTreeMap<TermId, BTreeMap<u32, Taken>>,
+) -> Result<BTreeMap<u32, Taken>, Refusal> {
+    if let Some(known) = memo.get(&id) {
+        return Ok(known.clone());
+    }
+    let mut out = BTreeMap::new();
+    let mut path = Vec::new();
+    let mut at = node;
+    while let Term::Proj(inner, field, _) = at {
+        path.push(field);
+        let Some(next) = kernel.store.term(inner) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        at = next;
+    }
+    match at {
+        Term::Var(ix) if path.is_empty() => {
+            out.insert(ix.0, Taken::Whole);
+        }
+        Term::Var(ix) => {
+            path.reverse();
+            out.insert(ix.0, Taken::Fields(BTreeSet::from([path])));
+        }
+        _ => {
+            let Ok(children) = lus_core::children::children(kernel.store, kernel.signature, node)
+            else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+            };
+            for child in children {
+                let Some(inner) = kernel.store.term(child.term) else {
+                    return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+                };
+                enter(kernel, Origin::CHECKER)?;
+                let read = taken(kernel, child.term, inner, memo);
+                leave(kernel);
+                join(&mut out, &read?, child.binders);
+            }
+        }
+    }
+    memo.insert(id, out.clone());
+    Ok(out)
+}
+
+/// Adds to `out` what a part read, its indices taken out from under the
+/// `binders` it stands under: a variable read whole anywhere is read whole.
+fn join(out: &mut BTreeMap<u32, Taken>, read: &BTreeMap<u32, Taken>, binders: u32) {
+    for (ix, how) in read {
+        let Some(free) = ix.checked_sub(binders) else {
+            continue;
+        };
+        match (out.get_mut(&free), how) {
+            (Some(Taken::Whole), _) => {}
+            (Some(Taken::Fields(mine)), Taken::Fields(paths)) => mine.extend(paths.iter().cloned()),
+            _ => {
+                out.insert(free, how.clone());
+            }
+        }
+    }
+}
+
+/// Whether two function types written with two classes are of one kind
+/// (`lang.md` 2.5): one is written `0` and the other, with its class
+/// computed, is erased. Conversion knows no context, so the kind is read
+/// under `depth` locals whose types say nothing: a type variable counts as `1`
+/// there and leaves the function running, so an answer of one kind holds
+/// whatever the variables stand for. A refusal while reading it is an answer
+/// of two.
+///
+/// # Cost
+///
+/// A context of `depth` locals, linear in `depth`, and one
+/// [`crate::class::kind_of_function`] of the function type whose class is
+/// computed.
+///
+/// # Mirrors
+///
+/// `lus_core::conv::Conversion::one_kind`, two function types of one kind
+/// (`lang.md` 2.5).
+///
+/// # Called by
+///
+/// `structural`.
+fn one_kind<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: (&Value, lus_core::term::PiClass),
+    right: (&Value, lus_core::term::PiClass),
+) -> bool {
+    use lus_core::term::PiClass;
+    let computed = match (left.1, right.1) {
+        (PiClass::Zero, PiClass::Computed) => right.0,
+        (PiClass::Computed, PiClass::Zero) => left.0,
+        _ => return false,
+    };
+    let unknown = Value::new(ValueKind::Nat(BigUint::ZERO));
+    let mut cx = crate::typing::Context::new();
+    while cx.depth().0 < depth.0 {
+        cx = cx.push(crate::typing::Local {
+            ty: unknown.clone(),
+            definition: None,
+        });
+    }
+    matches!(
+        crate::class::kind_of_function(kernel, &cx, computed),
+        Ok(Some(lus_core::check::Kind::Erased))
+    )
+}
+
 /// Two spines, elimination by elimination.
 fn spines<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -796,7 +1116,9 @@ fn spines<S: Terms>(
         let found = match (a, b) {
             (Elim::App(x), Elim::App(y)) => values(kernel, depth, x, y, mode)?,
             (Elim::Proj(x), Elim::Proj(y)) => Answer::of(x == y),
-            (Elim::Match(x, e), Elim::Match(y, f)) if x == y => envs(kernel, depth, e, f, mode)?,
+            (Elim::Match(x, e), Elim::Match(y, f)) if x == y => {
+                match_envs(kernel, depth, *x, (e, f), mode)?
+            }
             (Elim::Match(x, e), Elim::Match(y, f)) => {
                 matches(kernel, depth, (*x, e), (*y, f), mode)?
             }

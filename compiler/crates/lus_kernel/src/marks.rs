@@ -51,6 +51,40 @@ use crate::{Kernel, Refusal, Why, statics};
 /// Checks the uses of every binder of the global `id` against the classes of
 /// their types (`Why::Marks`, `Why::Capture`), and its entry in the table of
 /// erased definitions (`Why::ErasedUse`, `Why::ErasedMatch`, `Why::Erased`).
+///
+/// # Cost
+///
+/// One walk of the body of `id`, as a tree: a term shared in the store is
+/// counted once for each place it stands, since the walk keeps no table of seen
+/// terms. At each node the uses are kept as a map from variable to a tree of
+/// uses, and every sequence of terms (the statements of a block, the arguments
+/// of a call) adds two such maps, and every `match` joins one per branch, so a
+/// node costs the number of variables its parts use, and a block of `n`
+/// statements that use `v` variables costs `n * v` in all. Each binder pushed
+/// onto the scope clones the list of how the locals are bound, so a chain of
+/// `d` nested bindings costs `d` squared there. The type of every binding is
+/// evaluated, and so is the value of every binding and every argument of every
+/// call: for `f(g(h(x)))` the innermost argument is evaluated once by each
+/// enclosing call, so a chain of calls nested to depth `d` costs `d` squared.
+/// Each term it passes asks [`class::counting`], which reads the type of a
+/// binder with [`class::class_of`]. Every tracked function typing met in the
+/// global is counted apart, and each node of the body is compared with the list
+/// of them, so the walk costs the nodes times the number of tracked functions
+/// of the global. The cache of values is cleared before and after.
+///
+/// # Invariants
+///
+/// Sets `kernel.global` to `id`. Never writes the store or the table of kinds:
+/// it reads `kernel.info` as the earlier checks left it.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::usage::check_global`], the uses of every binder against
+/// the class it is held at, `lang.md` 1.1 to 1.3, 2.5 and 2.10.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_marks<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
@@ -74,6 +108,19 @@ pub enum Count {
 
 impl Count {
     /// The count of two uses one after the other: the sum of `lang.md` 1.1.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::check::count::Count::add`, the sum of two uses one after
+    /// the other, `lang.md` 1.1.
+    ///
+    /// # Called by
+    ///
+    /// [`Uses::add`].
     pub fn plus(self, other: Count) -> Count {
         match (self, other) {
             (Count::Zero, count) | (count, Count::Zero) => count,
@@ -84,6 +131,20 @@ impl Count {
     /// The count of this use in a position of class `class`: the product of
     /// `lang.md` 1.1. A use in a position that is tracked counts as one in a
     /// position that runs.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::check::count::Count::times`], the product of `lang.md` 1.1.
+    /// The core has a count for a path that never returns; the kernel keeps
+    /// those paths in a second set of counts instead.
+    ///
+    /// # Called by
+    ///
+    /// [`Uses::times`], [`Count::at`].
     pub fn times(self, class: Class) -> Count {
         match (self, class) {
             (Count::Zero, _) | (_, Class::Zero) => Count::Zero,
@@ -94,6 +155,20 @@ impl Count {
 
     /// True when a binder whose uses have the limit `limit` may be used this
     /// many times.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::check::count::Count::fits`], whether a binder takes the
+    /// count, `lang.md` 1.1. The core also has the limit of at most one and the
+    /// count of a path that never returns.
+    ///
+    /// # Called by
+    ///
+    /// Only the tests: [`misfit`] reads the limit of a leaf itself.
     pub fn fits(self, limit: Limit) -> bool {
         match limit {
             Limit::Zero => self == Count::Zero,
@@ -123,6 +198,20 @@ pub enum Limit {
 
 impl Limit {
     /// The limit of a binder of class `class`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::check::count::Limit::from`], the limit of a binder of a
+    /// class, `lang.md` 1.1. The core has a fourth limit, at most one, which
+    /// the kernel does not have.
+    ///
+    /// # Called by
+    ///
+    /// [`Walk::count_term`], [`Walk::check_binders`].
     pub fn of(class: Class) -> Limit {
         match class {
             Class::Zero => Limit::Zero,
@@ -148,6 +237,21 @@ impl Limit {
 /// nothing is in the program: what a binder of class `*` is given there is
 /// only mentioned, and the rest is tracked (2.4). Inside one counted `*`
 /// every use is counted `*`.
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::count::class_times`], the product of two positions,
+/// `lang.md` 1.1 and 2.4. The two disagree on a position held at the class of
+/// many uses inside one that is tracked: this gives the erased class, the core
+/// the class of many uses.
+///
+/// # Called by
+///
+/// [`Walk::count_term`], [`Walk::count_app`], [`Walk::count_loop`].
 pub fn times(left: Class, right: Class) -> Class {
     match (left, right) {
         (Class::Zero, _) | (_, Class::Zero) | (Class::Tracked, Class::Many) => Class::Zero,
@@ -411,6 +515,19 @@ fn used(tree: &Tree) -> bool {
     first_use(tree).is_some()
 }
 
+/// True when the node that `path` names, or a node above it, is used: a
+/// use of a node is a use of every field under it.
+fn used_at(tree: &Tree, path: &[u32]) -> bool {
+    match (tree, path.split_first()) {
+        (Tree::Leaf(uses), _) => uses.most != Count::Zero,
+        (Tree::Node(_), None) => used(tree),
+        (Tree::Node(children), Some((&first, rest))) => children
+            .iter()
+            .find(|child| child.field == first)
+            .is_some_and(|child| used_at(&child.tree, rest)),
+    }
+}
+
 /// The uses of every variable in scope that a term reaches, by level.
 type Counts = BTreeMap<Lvl, Tree>;
 
@@ -472,6 +589,12 @@ impl Flow {
             returns: Some(counts),
             never: None,
         }
+    }
+
+    /// What the term uses on a path that gets past it, which is what is
+    /// spent where the term after it runs.
+    fn spent(&self) -> Counts {
+        self.returns.clone().unwrap_or_default()
     }
 
     /// A `match` with no branch: control never gets past it.
@@ -731,6 +854,11 @@ struct Walk<'k, 'a, S: Terms> {
     /// written there: what `main` holds at its `}`, where the `Mask` of the
     /// first thread may be left (`lang.md` 4.2).
     leaves_root: bool,
+    /// What the values bound before the term being counted used, on the
+    /// path to it, outermost first. A `match` on an address reads what its
+    /// access states, which holds only while no value before it took the
+    /// access (`lang.md` 2.6).
+    spent: Vec<Counts>,
 }
 
 /// What a value that has no use holds, where `main` may leave the `Mask`
@@ -757,6 +885,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             tracked: Vec::new(),
             held: Vec::new(),
             leaves_root: false,
+            spent: Vec::new(),
         }
     }
 
@@ -955,7 +1084,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         flow
     }
 
-    /// [`count`] of a term that stands as `stands` says.
+    /// [`Self::count`] of a term that stands as `stands` says.
     fn count_at_end(
         &mut self,
         scope: &Scope,
@@ -979,7 +1108,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         }
     }
 
-    /// [`count`] of the value a body ends in, where the result of its
+    /// [`Self::count`] of the value a body ends in, where the result of its
     /// function is of class `0` (`lang.md` 1.2): through bindings and
     /// branches the statements are counted, and the value they end in is
     /// erased. What is no value, a loop or a call, runs and is counted.
@@ -1111,7 +1240,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 self.mention(id, at)?;
                 Ok(Flow::empty())
             }
-            Term::Meta(_) => Err(self.refuse(at, Why::Meta)),
+            Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
             // Types are erased (`lang.md` 1.3), and so is a proof.
             Term::TypeCon(_)
             | Term::Sort(..)
@@ -1188,11 +1317,6 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                     }
                     self.leaves_root = true;
                 }
-                let mut body = self.count_at_end(&inner, data.body, scale, stands)?;
-                // An owned binding that nothing uses is refused at the
-                // binding (`lang.md` 1.2).
-                self.check_binder(&inner, &mut body, lvl, Limit::of(class), at)?;
-                self.leaves_root = outer;
                 // A value built where a binder held `tracked` takes it is a
                 // value held `tracked`: its fields are held as 2.4 says, and
                 // one declared `*` is only mentioned (`lang.md` 2.4).
@@ -1205,7 +1329,28 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                     true => times(scale, Class::Tracked),
                     false => times(scale, runs),
                 };
-                let value = self.count(scope, data.value, value_scale)?;
+                // The value stands outside the binding, where `main` holds
+                // what it held before it.
+                let marked = std::mem::replace(&mut self.leaves_root, outer);
+                let value = self.count(scope, data.value, value_scale);
+                self.leaves_root = marked;
+                let value = match value {
+                    Ok(value) => value,
+                    Err(refusal) => {
+                        self.leaves_root = outer;
+                        return Err(refusal);
+                    }
+                };
+                // The body runs after the value: what the value used is
+                // spent where the body stands.
+                self.spent.push(value.spent());
+                let body = self.count_at_end(&inner, data.body, scale, stands);
+                self.spent.pop();
+                let mut body = body?;
+                // An owned binding that nothing uses is refused at the
+                // binding (`lang.md` 1.2).
+                self.check_binder(&inner, &mut body, lvl, Limit::of(class), at)?;
+                self.leaves_root = outer;
                 Ok(value.then(body))
             }
             Term::Tuple(ty, fields) => {
@@ -1514,11 +1659,14 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
 
     /// Refuses the first runtime use, in a function's body, of a variable of
     /// class `1` or `*` bound outside the function. A variable of class `0`
-    /// is not captured: a runtime use of it is refused at its binder.
+    /// is not captured: a runtime use of it is refused at its binder. A key
+    /// is no capture: the function is built once for each of its values
+    /// (`lang.md` 2.5, 2.15).
     fn check_captures(&mut self, scope: &Scope, flow: &Flow) -> Result<(), Refusal> {
         for (lvl, tree) in flow.used() {
+            let key = scope.typing.closedness(*lvl) == Closedness::Key;
             let captured = match scope.bound(*lvl) {
-                Some(Bound::Value(class)) => class != Class::Zero,
+                Some(Bound::Value(class)) => class != Class::Zero && !key,
                 Some(Bound::Loop | Bound::Function) => false,
                 None => true,
             };
@@ -1584,7 +1732,9 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// function that runs, a scrutinee that is not in the program, erased or
     /// held `tracked`, may be matched only under rule 5 of `lang.md` 1.3: an
     /// erased one is then looked at with no use, and one held `tracked` is
-    /// used once. A tracked function admits any `match`.
+    /// used once. A tracked function admits any `match`. A `match` on an
+    /// address uses its address, and takes apart the erased value in the
+    /// cell with no use and under no rule 5 (`lang.md` 2.6).
     fn count_match(
         &mut self,
         scope: &Scope,
@@ -1599,18 +1749,46 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             return Err(self.refuse(at, Why::Malformed));
         };
         let scrutinee_at = self.origin(data.scrutinee);
-        let root = self.root(scope, data.scrutinee, scrutinee_at)?;
         let mut before = Flow::empty();
-        let whole = match &root {
-            Root::Path(lvl, path) => self.path_class(scope, *lvl, path, scrutinee_at)?,
-            Root::Global(global) => {
-                self.mention(*global, scrutinee_at)?;
-                Class::Many
+        // A `match` on an address takes apart the value in the cell, which
+        // is erased: the tag is read through the address, a value held at
+        // `*` and only mentioned where nothing is in the program, and the
+        // access is only mentioned (`lang.md` 2.4, 2.6). Its fields are
+        // held at `0`.
+        let (root, whole) = match data.place {
+            Some(place) => {
+                // The access states what the cell holds only while it is the
+                // token the path has: one a value before the `match` took
+                // states what the cell held then (`lang.md` 2.6).
+                let access_at = self.origin(place.access);
+                let Root::Path(lvl, path) = self.root(scope, place.access, access_at)? else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                if self
+                    .spent
+                    .iter()
+                    .any(|counts| counts.get(&lvl).is_some_and(|tree| used_at(tree, &path)))
+                {
+                    return Err(self.refuse(access_at, Why::Marks));
+                }
+                before = self.count(scope, place.at, times(scale, Class::Many))?;
+                (None, Class::Zero)
             }
-            // A value made on the spot is owned by the match alone.
-            Root::Other => {
-                before = self.count(scope, data.scrutinee, scale)?;
-                Class::One
+            None => {
+                let root = self.root(scope, data.scrutinee, scrutinee_at)?;
+                let whole = match &root {
+                    Root::Path(lvl, path) => self.path_class(scope, *lvl, path, scrutinee_at)?,
+                    Root::Global(global) => {
+                        self.mention(*global, scrutinee_at)?;
+                        Class::Many
+                    }
+                    // A value made on the spot is owned by the match alone.
+                    Root::Other => {
+                        before = self.count(scope, data.scrutinee, scale)?;
+                        Class::One
+                    }
+                };
+                (Some(root), whole)
             }
         };
         let ty = typing::checked_type(self.kernel, &scope.typing, data.scrutinee)?;
@@ -1618,7 +1796,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         // A token made on the spot is held `tracked`, and so is what is made
         // where nothing is in the program.
         let whole = match root {
-            Root::Other => {
+            Some(Root::Other) => {
                 let class = class::class_of(self.kernel, &scope.typing, &ty)?.counted();
                 if class == Class::Tracked || scale == Class::Tracked {
                     Class::Tracked
@@ -1676,11 +1854,14 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         // constructor only is ever built. A tracked function runs
         // nothing, and admits any `match`. A key is a closed value in each copy
         // of the body, so a `match` on it, or on a path on it, is decided there
-        // and compiles to the branch taken (`lang.md` 2.15).
-        let on_key = matches!(root, Root::Path(lvl, _)
+        // and compiles to the branch taken (`lang.md` 2.15). A `match` on an
+        // address reads the tag from the cell, so the rule does not apply to
+        // the value it takes apart (`lang.md` 2.6).
+        let on_key = matches!(root, Some(Root::Path(lvl, _))
             if matches!(scope.typing.closedness(lvl), Closedness::Key));
         let allowed = match whole {
             _ if self.kind == Kind::Tracked => true,
+            _ if data.place.is_some() => true,
             Class::Zero if on_key => true,
             Class::Zero => {
                 subsingleton
@@ -1717,7 +1898,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             let mut flow = self.count_at_end(&inner, branch.body, scale, stands)?;
             self.check_binders(&inner, &mut flow, base, &classes, at)?;
             self.leave_branch(scope, &mut flow, self.origin(branch.body))?;
-            if takes_apart && let Root::Path(lvl, path) = &root {
+            if takes_apart && let Some(Root::Path(lvl, path)) = &root {
                 let taken = self.use_path(scope, *lvl, path, Count::at(scale), scrutinee_at)?;
                 flow = Flow::of(taken).then(flow);
             }
@@ -2007,7 +2188,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// and used nowhere, may be left by `main`: it is the `Mask` of the
     /// first thread or the access to a cell of static memory, or a record
     /// that holds one and each of whose other fields has nothing to use
-    /// (`lang.md` 2.10, 4.2).
+    /// (`lang.md` 2.10, 4.2). An access to a cell of static memory whose
+    /// content is used once is refused, `Why::Dies`.
     fn may_be_left(
         &mut self,
         scope: &Scope,
@@ -2021,6 +2203,11 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             return Ok(Left::Nothing);
         }
         if held::may_leave(self.kernel, scope.depth(), &node.ty)? {
+            // A cell of static memory does not end, so a value used once
+            // left in it at the `}` of `main` is dropped (`lang.md` 4.2).
+            if held::dies_in_static(self.kernel, &scope.typing, &node.ty)? {
+                return Err(self.refuse(at, Why::Dies));
+            }
             return Ok(Left::Root);
         }
         if depth == 0 {

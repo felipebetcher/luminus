@@ -26,6 +26,6 @@ pong = function (values: Array(u64, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> u64
     }
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     exit(status = ping(values = [7; 5000], n = 4, fuel = wf_nat()))
 };

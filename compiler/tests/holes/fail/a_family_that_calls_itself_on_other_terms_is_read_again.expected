@@ -1,9 +1,9 @@
-error[LUS3007]: `Objective` fails: the content holds `effects.Host`: put it under `At`
+error[LUS3007]: `Objective` fails: the content holds `Host(Nil)`: put it under `At`
   --> compiler/tests/holes/fail/a_family_that_calls_itself_on_other_terms_is_read_again/main.lus:13:5
    |
 13 |     _   //~ ERROR LUS3007
    |     ^
    = type: Swap(n, Unit)
-   = holds: effects.Host
+   = holds: Host(Nil)
    = objective: no
 1 error

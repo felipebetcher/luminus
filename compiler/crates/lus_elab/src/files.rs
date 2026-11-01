@@ -55,6 +55,23 @@ pub trait Files {
     fn list(&self, dir: &str) -> Option<Vec<String>>;
 }
 
+/// The text of the module `std.target` of a run for the machine that the
+/// constructor `machine` of its `Target` names. The compiler writes this
+/// module and no directory holds it (`lang.md` 6).
+pub fn target_module(machine: &str) -> String {
+    format!(
+        "// target.lus\n\
+         // The machine this run checks and builds for. The compiler writes this\n\
+         // module for each run, from `--target`, and no directory holds it\n\
+         // (lang.md 6). A size, a constant or a record that differs between the\n\
+         // machines is a `match` on `target`, checked for the machine of the run.\n\
+         \n\
+         pub Target = * type {{ pub Arm64Apple, pub X86_64Linux }};\n\
+         \n\
+         pub target: Target = .{machine};\n"
+    )
+}
+
 /// One file held in memory over another file system: the module a run
 /// writes for itself, as `std.target` (`lang.md` 6). Its path reads its
 /// text, has an identity of its own, and is listed in no directory; every
@@ -86,20 +103,6 @@ impl Files for Overlay<'_> {
 
     fn list(&self, dir: &str) -> Option<Vec<String>> {
         self.below.list(dir)
-    }
-}
-
-/// The files below with the module `std.target` of an arm64 machine under
-/// the root `std` at `std_dir`, as a run writes it (`lang.md` 6): the
-/// library of the repository reaches it, and no directory holds it.
-#[cfg(test)]
-pub(crate) fn with_target<'a>(below: &'a dyn Files, std_dir: &str) -> Overlay<'a> {
-    Overlay {
-        below,
-        path: format!("{std_dir}/target.lus"),
-        text: "pub Target = * type { pub Arm64Apple, pub X86_64Linux };\n\
-               pub target: Target = .Arm64Apple;\n"
-            .to_string(),
     }
 }
 

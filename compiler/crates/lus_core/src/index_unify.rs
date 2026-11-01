@@ -62,6 +62,14 @@ pub enum Indices {
 /// `origin` is the use that asked; it goes on the level edges that comparing
 /// two sorts records. The definitions of a `Yes` are pushed on `cx` as they
 /// are found, so an equation sees what the ones before it settled.
+///
+/// # Cost
+///
+/// Calls [`unify_indices_at`] once, with the depth count at zero.
+///
+/// # Called by
+///
+/// `lus_elab::matching::unify_in`.
 pub fn unify_indices(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -73,6 +81,34 @@ pub fn unify_indices(
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// Clones the equations into a queue, then takes each equation in turn. For each
+/// one it forces both sides twice, once as written and once unfolded, and runs a
+/// full conversion of the two sides with [`convert_at`]. When they differ and one
+/// is a variable, it walks the other side whole with [`occurs`], and may walk it
+/// again to read it as written. Fields of a constructor pair join the queue, so a
+/// nest of constructors costs one equation for each field of it. The walk is
+/// bounded by [`MAX_DEPTH`] steps; past that it is `TooDeep`. So the cost is the
+/// size of the values in the equations, a few times over, plus the conversions;
+/// it reads each value whole, not only its head.
+///
+/// # Invariants
+///
+/// On `No`, `Open` or an error it pops every definition it pushed on `cx`, so the
+/// stack stands as it did. On `Yes` it leaves them in force, in the order made,
+/// and the caller pops them.
+///
+/// # Mirrors
+///
+/// `lus_kernel::matching::unify` checks this again: index unification by the
+/// five rules (`lang.md` 2.6).
+///
+/// # Called by
+///
+/// [`unify_indices`], `crate::check::typing::ctor_branch`,
+/// `crate::check::nosize::results_unify`.
 pub fn unify_indices_at(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -266,7 +302,7 @@ fn written_without(cx: &Cx, level: Lvl, value: &Value, rec: u32) -> Result<bool,
     let spine_without = |spine: &Spine| -> Result<bool, CoreError> {
         for elim in spine {
             let clear = match elim {
-                Elim::App(args) => all(args)?,
+                Elim::App(args) | Elim::Scope(args) => all(args)?,
                 Elim::Proj(_, _) => true,
                 Elim::Match(..) => false,
             };
@@ -318,6 +354,15 @@ fn constructors(cx: &Cx, left: &Value, right: &Value) -> Result<Step, CoreError>
 
 /// A constructor application: which constructor, and its fields with the
 /// parameters of its type left out.
+///
+/// # Invariants
+///
+/// `fields` leaves out the parameters of the type of `ctor` and holds exactly
+/// its fields, in order.
+///
+/// # Called by
+///
+/// [`as_constructor`].
 pub(crate) struct Applied {
     /// The constructor.
     pub(crate) ctor: CtorId,
@@ -332,6 +377,17 @@ pub(crate) struct Applied {
 /// A value that does not hold every parameter and every field is no
 /// constructor to these rules: `None` here means the caller answers `Open`,
 /// which rules nothing out. A value that holds more is a term that cannot be.
+///
+/// # Cost
+///
+/// Constant time for a constructor: two lookups in the signature and the store,
+/// and a clone of its fields. For a closed number, one [`crate::nat::pred`],
+/// which is linear in the digits, and one number cloned.
+///
+/// # Called by
+///
+/// `crate::class::Walk::may_unify`, `crate::class::Walk::equal`,
+/// `crate::check::nosize::Matcher::pattern`.
 pub(crate) fn as_constructor(cx: &Cx, value: &Value) -> Option<Applied> {
     match value {
         Value::Ctor(ctor, args) => {
@@ -402,6 +458,25 @@ impl Occurs {
 /// constructor, which is the path that makes an occurrence cyclic. Going
 /// through anything else — a call, a binder, a type former — clears it for
 /// good, because nothing below can be read back out.
+///
+/// # Cost
+///
+/// Walks `value` once, node by node, forcing each part with [`force_at`] and
+/// reading every argument, spine and environment it holds. It keeps no table of
+/// what it has seen, so a value that shares a part many times is walked once for
+/// each way to reach it. Under a binder it opens a fresh body with
+/// [`close_body`] and walks that as well. A decided hole is read through its
+/// goal. The walk is bounded by [`MAX_DEPTH`].
+///
+/// # Mirrors
+///
+/// `lus_kernel::matching::mentions` checks this again: a variable occurs in a
+/// term (`lang.md` 2.6).
+///
+/// # Called by
+///
+/// [`unify_indices_at`], `crate::class::Walk::may_unify`,
+/// `crate::check::nosize::Matcher::mentions_an_unknown`.
 pub(crate) fn occurs(
     cx: &Cx,
     level: Lvl,
@@ -555,15 +630,17 @@ fn in_spine(cx: &Cx, level: Lvl, depth: Lvl, spine: &Spine, rec: u32) -> Result<
     let mut answer = Occurs::Absent;
     for elim in spine {
         answer = match elim {
-            Elim::App(args) => answer.and(in_values(cx, level, depth, args, false, rec)?),
+            Elim::App(args) | Elim::Scope(args) => {
+                answer.and(in_values(cx, level, depth, args, false, rec)?)
+            }
             Elim::Proj(_, _) => answer,
             // The branches of a stuck `match` are terms, not values, and the
             // environment it waits with is what could hold the variable: the
             // entries its terms name, and no other.
             Elim::Match(id, env) => {
-                let named = crate::strict::match_names(cx, *id)?;
+                let named = crate::strict::match_reads(cx, *id, env.level())?;
                 let read: Vec<Value> = named
-                    .iter()
+                    .keys()
                     .filter_map(|ix| env.lookup(Ix(*ix)).cloned())
                     .collect();
                 answer.and(in_values(cx, level, depth, &read, false, rec)?)

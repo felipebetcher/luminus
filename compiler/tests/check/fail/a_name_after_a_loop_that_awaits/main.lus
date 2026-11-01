@@ -1,0 +1,37 @@
+// The step writes the code after a loop that holds an `await` at each exit
+// of the loop, where the names the loop binds stand for the loop's values
+// (lang.md 2.5). So that code names nothing the loop binds: in `again` it
+// binds the name of a state again, and in `hidden` it reads the parameter
+// `n`, which a state of the loop hides, and would read the state.
+
+(Event, Host) = std.effects;
+driver = std.driver;
+
+again = async function () -> u64 {
+    loop (count: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = count < 3 else { .No { } };
+        .Yield(result = y) = driver.yield_now().await;
+        self(count = count + 1)
+    };
+    count: u64 = 7;   //~ ERROR LUS2044
+    count
+};
+
+hidden = async function (n: u64) -> u64 {
+    loop (n: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = n < 3 else { .No { } };
+        .Yield(result = y) = driver.yield_now().await;
+        self(n = n + 1)
+    };
+    n   //~ ERROR LUS2044
+};
+
+// A loop with no `await` is a loop of the step as it is written.
+plain = async function (n: u64) -> u64 {
+    .Yield(result = y) = driver.yield_now().await;
+    loop (n: u64 = 0) {
+        .Yes = n < 3 else { .No { } };
+        self(n = n + 1)
+    };
+    n
+};

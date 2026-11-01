@@ -1,0 +1,184 @@
+# Compiler performance: what is left
+
+Open, for the round that makes the checker faster and smaller. This round
+made the step of an async function linear (defects.md 60). It also kept a
+token read past solutions that cannot change it (`3817d97b`). What follows
+was measured and not changed.
+
+The programs are in `perf_programs/`. `seqK` awaits K children in sequence;
+`loopK` awaits K children in each turn of a loop. `compiler_performance.patch`
+holds the counters and the switches used below; apply it to measure:
+
+- `LUS_WORK=1 lus check ...` prints, at the end of each definition:
+  - `work`: calls, statements, hole sites and hypotheses read;
+  - `tok`: kept token reads used, missing, invalidated and why;
+  - `reads`: which field of the kept scope read's stamp moved;
+  - `events`: moves, cuts, mends and token requests.
+- `LUS_MEM=1` prints the resident size, the metas, the hole sites and the
+  store's size at the end of each definition.
+- `LUS_X_NOKERNEL`, `LUS_X_LAYOUTS`, `LUS_X_METAS` and `LUS_X_READ` turn off
+  the kernel's thread, the layout cache, the types and solutions of released
+  metas, and the kept scope read.
+
+Callgrind: `valgrind --tool=callgrind lus check --root std=std P`, once per
+program, since the count does not vary between runs. Use
+`callgrind_annotate`, with `--inclusive=yes` for inclusive costs.
+
+## A loop's part still grows faster than its children
+
+The part of the step for a loop that awaits K children a turn (`echo#loop0`
+in `loopK`), after `3817d97b`:
+
+| K | calls | moves | cuts | mends | token requests | hypotheses per goal, before `3817d97b` |
+|--:|--:|--:|--:|--:|--:|--:|
+| 1 | 0.39 M | 10 | 6 | 12 | 106 | 46 |
+| 2 | 1.26 M | 20 | 12 | 24 | 186 | 136 |
+| 3 | 2.40 M | 30 | 18 | 36 | 264 | 239 |
+
+The work done is linear in K; the cost of each step is not. Each step reads a
+scope that grows with K. Callgrind of the whole check, `loop1` against
+`loop3`, gives 55.4 G and 75.4 G instructions. The 19.5 G of self cost
+between them is spread over evaluation (`eval_at`, value clones and drops,
+`quote_in`, `Env::lookup`), with no function that owns it. Inclusive growth
+from 1 to 3 children:
+
+| function | growth |
+|--|--:|
+| `tokens::ask`, `settle_call` | +8.0 G |
+| `Decide::decide` | +6.2 G |
+| of which `equality_reading`, absent with 1 child | +4.1 G |
+| `tokens::scope::read_from` | +3.7 G |
+
+`moves::cut`, `mend` and `write_move` also grow by 12 to 14 G inclusive.
+They wrap the statements after them, so that figure counts the rest of the
+body and says little.
+
+What was ruled out:
+
+- Keeping the previous site's scope read and adding only the new locals. In
+  `echo#loop0` of `loop3` the scope is read 70 times, and every read follows
+  an overwrite of the store, so the stamp never allows it.
+- A table of token reads that survives rewinds. It hit 14 times.
+
+What is left to try:
+
+- **Each step costs what changed.** Today a token request, a goal and a move
+  read the scope as it stands. A likely shape is an index keyed by what a
+  request asks, the token's former and address, updated when a local is
+  pushed or the store is overwritten.
+  - Before choosing, study Lean 4's persistent `LocalContext` and the
+    discrimination trees and caches it uses for instances and `simp`
+    lemmas, Iris proofmode's hypothesis lookup, and smalltt's or Agda's
+    contexts.
+- **The closure over equations.** `equality_reading` and `closing` close over
+  every equation in scope: 4.1 G and 2.3 G in `loop3`. Close only over the
+  equations connected to the goal through shared atoms, transitively, so
+  that `a = b`, `b = c` with a goal on `a` and `c` keeps `b = c`.
+  - A set of equations apart from the goal that is contradictory (`0 = 1`)
+    proves any goal today. Check such sets once per scope to keep that, or
+    state in lang.md 3.1 that the search ignores them.
+
+## The peak of `lus check std/driver.lus`
+
+169 MB resident. Without the kernel's thread it is 147 MB, so the kernel
+checking the modules before it adds about 23 MB.
+
+One definition makes most of it. `next` takes the resident size from
+80 MB to 142 MB. It has only 29 hole sites, holding 4,662 copies of locals,
+and makes 2,214 metas. So it is working memory while `next` is elaborated,
+not something kept across definitions.
+
+What was ruled out, by turning each off and measuring the peak:
+
+| turned off | peak |
+|--|--:|
+| the layout cache, emptied at each definition | −0.3 MB |
+| the types and solutions of released metas | −4.7 MB |
+| the kept scope read | +4 MB |
+
+The global values, the quote memo and `apart` are emptied at every
+checkpoint already.
+
+The heap at the peak, with dhat (`--features heap-profile`, stacks cut at 40
+frames, no kernel thread), is 121 MB:
+
+| what | size |
+|--|--:|
+| term store, vectors grown by doubling (`TermStore::add` 15.0 MB, `add_terms` 4.2 MB, `add_telescope` 2.6 MB) | 22 MB |
+| metas: one vector of 13.1 MB (`fresh_in`), and `push_scope` 4.7 MB | 18 MB |
+| evaluated core values (`Spine::push`, `match_value`, `eval_list`, `Lazy::new`, `global_value`) | 40 MB |
+
+28 MB of those values were allocated more than 40 frames deep in the
+evaluator, so the stack does not name who holds them. Whole stacks need
+more memory than the cloud machine has.
+
+**The `Lazy` hypothesis, not tested.** A glued value (`Unfold`) keeps its
+unfolding in a `Lazy` for as long as the value lives. The value lives in a
+local's type, a kept token read or a hole site, so every unfolding forced
+while `next` is read stays alive with it. To test it, change `Lazy` so the
+memo does not keep the unfolding past its use, measure the peak with dhat
+once, and keep the change if the peak drops and the instructions do not
+grow. Compare with how smalltt's glued values bound the same memo.
+
+Two smaller targets: shrink the store's vectors and the metas' vector to
+their length before the kernel copies the store, and drop the entries of
+released metas that no later term names.
+
+## Where a statement's cost goes, and what is larger than a small fix
+
+Measured on `std/evented.lus` (82G instructions, 14,560 statements, about
+5.6M instructions a statement). No single cause: the elaborator's time is
+deciding holes (~30%), the class of types (~12%), the passes per
+definition (~10%, legitimate work), checkpoint and rewind (~7%), tokens
+(~6%) and unification (~6%), and each repeats when a statement is
+elaborated again. The cost is not the length of a definition: small
+definitions over `Tasks` with a loop cost 10 to 13 ms a line, against
+0.4 ms on average. `touch_bells` (30 lines, 380 ms): its calls outside the
+loop cost 2 to 7 ms, an empty loop 60 ms, one call with an implicit
+`below` inside it 50 ms more.
+
+Ruled out by measurement: the allocator (a never-free bump allocator gives
+−1.6% instructions and is slower on the clock); the global value cache
+kept across solved metas (no gain); the passes over each loop body (1.5
+passes a loop, the discarded first pass is 2.4%).
+
+Done on `perf/checker-small` (together −8.6% instructions on
+`evented`, −9.4% on `ring`): rings before the content steps; a
+checkpoint and a rewind that changed no entry keep the evaluator's
+caches; a rewind drops only the origins it cut.
+
+Larger, not done:
+
+- **Reuse a hole's decision across a rewind: measured, not worth it.**
+  Deciding holes through `Decide::solve` is 482 ms of 3.95 s of
+  elaboration in `evented` (1,479 decided, 21 failed). Keyed by the
+  printed closed goal and the definitions in force, 133 of them repeat
+  one already decided: about 43 ms, 1% of elaboration. The printing the
+  key needs cost more than that (+1.8% instructions); an exact key needs
+  a structural hash of terms that ignores origins, for at most 1%. The
+  earlier estimate counted failed decisions retried and work around the
+  decision.
+- **Copies a checkpoint takes: done.** The unifier's announced metas,
+  the table bound in front, the deferred casts and the binders whose type
+  waits are shared with the checkpoint and copied on change: on
+  `evented`, 1.0% fewer instructions, 1.1% fewer allocations, peak 206 MB
+  down to 196 MB. What is left around a checkpoint (`go_back`,
+  `put_aside`/`put_back`, the locals' undo log dropped at
+  `begin_definition`, about 1% each) frees what was made, and freeing and
+  allocating are 12% and 13% of the time over every value: that is the
+  representation of values.
+- **Fewer elaborations of a statement.** A loop is elaborated to find its
+  hidden states and again with them; a statement that needs a move or a
+  part bound in front is undone and elaborated again. Every hole, class
+  and token scan inside repeats. Elaborating once with what the first
+  pass finds deferred, as rustc's typeck defers obligations, would remove
+  the repeat at its source.
+- **Content steps only for the facts a goal reaches.** Rings before the
+  steps already skips them when a ring proves the goal; when none does,
+  the steps still read every fact of the scope. Running them over the
+  ring that failed first, then the whole scope, needs the steps to take a
+  subset of the facts.
+- **Class formula under `held && known`.** Never kept (23k
+  recomputations, ~3%); keeping it is a fourth table beside the three
+  kept formulas, and the rewind forgetting every formula is the larger
+  half.

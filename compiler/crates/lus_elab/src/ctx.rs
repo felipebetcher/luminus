@@ -18,13 +18,13 @@ use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
 use lus_core::ids::{LevelId, MetaId, Name, TelescopeId, TermId};
 use lus_core::level::{LevelGraph, LevelMark};
 use lus_core::library::Known;
-use lus_core::meta::{MetaMark, MetaMode};
+use lus_core::meta::{MetaMark, MetaMode, MetaScope, ScopeId};
 use lus_core::print::PrintScope;
 use lus_core::quote::{QuoteMode, quote, quote_onto};
 use lus_core::signature::{GlobalDecl, GlobalKind, SignatureMark};
 use lus_core::store::StoreMark;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
-use lus_core::value::{Args, Closure, Elim, Env, Lazy, Spine, UnfoldHead, Value};
+use lus_core::value::{Closure, Elim, Env, Lazy, Spine, UnfoldHead, Value};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData, FunctionId};
 use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId, TypeDefId};
@@ -103,6 +103,10 @@ pub enum ErasedAs {
 
 impl ErasedAs {
     /// Where the term stands, as a message writes it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it picks one of four fixed strings.
     pub fn text(self) -> &'static str {
         match self {
             ErasedAs::Type => "a type",
@@ -115,6 +119,10 @@ impl ErasedAs {
 
 impl Position {
     /// The mode a metavariable made in this position takes.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it maps one variant to another.
     pub fn mode(self) -> MetaMode {
         match self {
             Position::Runtime => MetaMode::Runtime,
@@ -200,6 +208,11 @@ pub struct SelfLoopData {
 impl LocalKind {
     /// True when the local is a binder of the term being built, so that it
     /// takes a de Bruijn level and a place in the environment.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it looks at the kind of the local and at most compares one
+    /// [`SelfFunction`].
     pub fn binds(&self) -> bool {
         match self {
             LocalKind::Bound | LocalKind::Defined(_) => true,
@@ -307,7 +320,32 @@ pub struct Counts {
     pub sites: u64,
 }
 
+/// The decision of the holes left at the end of a definition, each try
+/// counted.
+struct AtEnd<'a, 'b>(&'a mut Decide<'b>);
+
+impl HoleSolver for AtEnd<'_, '_> {
+    fn solve(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        meta: MetaId,
+    ) -> Result<bool, lus_core::error::CoreError> {
+        lus_core::eval::Decisions::one(&cx.decisions().holes_at_end);
+        self.0.solve(cx, levels, meta)
+    }
+}
+
 /// One name in scope.
+///
+/// # Invariants
+///
+/// `pushed` is the number of the push of the local in the run and no two locals
+/// have the same: [`Ctx`] counts pushes and a copy of a scope keeps the
+/// numbers, so a cache keyed by it names one local. `env_before` is the
+/// environment as it was before this local, which is what leaving the scope
+/// puts back. `level` is the level the local binds when [`LocalKind::binds`] is
+/// true, and the depth it was pushed at otherwise.
 #[derive(Clone, Debug)]
 pub struct Local {
     /// The name as the source wrote it, or `None` for a binding the checker
@@ -357,6 +395,9 @@ pub struct Local {
     /// Which local of the run this is: each one that comes into scope takes
     /// the next number, and a copy of a scope keeps the numbers.
     pushed: u64,
+    /// Its node in the tree of scopes, when it binds: a meta made after it
+    /// refers to the scope through the node of the innermost binder.
+    scope: Option<ScopeId>,
     /// The tokens the search of `lang.md` 4.6 found under this local, once
     /// it read them. It goes where the local goes: a copy of the scope made
     /// before the read does not have it, so going back to that copy forgets
@@ -374,6 +415,11 @@ pub struct Local {
     /// so a token of that value is found under this name and not under the
     /// path (`lang.md` 2.7 and 4.6).
     pub moved_in: bool,
+    /// True for a token the checker took and gave back under the name the
+    /// source wrote for it (`lang.md` 4.6): the name reaches it, and no write
+    /// of the program made it, so a block does not carry it out as a local
+    /// it changed (2.7).
+    pub given_back: bool,
 }
 
 impl Local {
@@ -400,6 +446,14 @@ struct Holding {
 ///
 /// It is what a value the checker comes back to needs, because by then the
 /// scope it was written in is gone.
+///
+/// # Invariants
+///
+/// The fields are one moment of [`Ctx`] taken together: `env` holds one value
+/// for each local of `locals` that binds, so `env.len()` is `depth`, and `defs`
+/// is the stack of local definitions in force then. `opened` positions are
+/// counts of `locals` and never pass `locals.len()`. Putting it back
+/// ([`Ctx::enter_scope`]) restores all of them or none.
 #[derive(Clone)]
 pub struct Scope {
     locals: Vec<Local>,
@@ -449,6 +503,10 @@ impl std::fmt::Display for By {
 impl TokenUse {
     /// Whether this use leaves nothing of that path: it used the path, a
     /// value that holds it, or a part of it.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the shorter of the two paths: one comparison per field.
     pub fn covers(&self, root: Lvl, fields: &[u32]) -> bool {
         self.root == root
             && self
@@ -610,6 +668,14 @@ pub struct ClassCheck {
 }
 
 /// Where a `_` of the source was written and what was in scope there.
+///
+/// # Invariants
+///
+/// `locals`, `defs`, `depth` and `env` are the scope of the `_` as it stood
+/// there, and `env` holds one value for each of the `depth` binders in scope.
+/// `binders` lists the levels the metavariable is a function of, so
+/// `binders.len()` is `arity`. A site is read once and is not changed after:
+/// the decision runs at the end of the definition, when the scope is gone.
 pub struct HoleSite {
     /// The metavariable the hole made. A goal asked where its statement
     /// stands made none (`lang.md` 3.1, "When").
@@ -738,11 +804,14 @@ pub struct Definition {
 }
 
 /// Where one `Origin` points: the place in the source, and the definition that
-/// was being elaborated, which is what a universe cycle names (LUS2006).
+/// was being elaborated, which is what a universe cycle names (LUS2006). A
+/// site made for a node of a tree holds the node's key, which a rewind that
+/// drops the site drops from `origin_of` too.
 #[derive(Clone, Copy, Debug)]
 struct OriginSite {
     loc: Loc,
     definition: Option<u32>,
+    key: Option<(u32, u8, u32)>,
 }
 
 /// A renaming from the context into the binders of a metavariable: which
@@ -755,6 +824,80 @@ pub(crate) struct Abstraction {
     pub(crate) env: Env,
 }
 
+impl HoleSite {
+    /// Lets go of what the site copied of its scope, once the hole is
+    /// decided for good: the locals, the definitions, the environment, the
+    /// hypotheses and the uses. What says where the hole is and which
+    /// unknown it is stays.
+    ///
+    /// # Cost
+    ///
+    /// Drops what the site holds; nothing is copied.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::begin_definition`], [`Ctx::decide_in_place`].
+    fn forget_scope(&mut self) {
+        self.locals = Vec::new();
+        self.defs = SavedDefs::default();
+        self.env = Env::empty();
+        self.defs_at = Vec::new();
+        self.hypotheses = Vec::new();
+        self.limits = Vec::new();
+        self.uses = Vec::new();
+    }
+}
+
+/// One change of the locals, kept so that a checkpoint is taken back by
+/// undoing the changes made since it, and not by a copy of every local:
+/// a statement takes a checkpoint, and a copy would cost the whole scope
+/// at each one.
+enum LocalsUndo {
+    /// A local was pushed.
+    Pushed,
+    /// The locals from `at` on were dropped, and are these.
+    Removed { at: usize, locals: Vec<Local> },
+    /// The local at `at` was changed in place, and was this.
+    Changed { at: usize, local: Box<Local> },
+    /// Every local was replaced, and these were the locals.
+    Replaced(Vec<Local>),
+}
+
+/// The names of locals moved under the binders of a hole, by the local, its
+/// place among the binders and the binders before it, in the order they
+/// were moved, so that going back drops those moved since.
+#[derive(Default)]
+pub(crate) struct MovedNames {
+    list: Vec<((Lvl, u64, usize, u64), Value)>,
+    index: std::collections::HashMap<(Lvl, u64, usize, u64), usize>,
+}
+
+impl MovedNames {
+    /// How many are kept.
+    pub(crate) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    /// The name moved with this key, when it was.
+    pub(crate) fn get(&self, key: &(Lvl, u64, usize, u64)) -> Option<&Value> {
+        let at = *self.index.get(key)?;
+        self.list.get(at).map(|(_, value)| value)
+    }
+
+    /// Keeps a name moved with this key.
+    pub(crate) fn insert(&mut self, key: (Lvl, u64, usize, u64), value: Value) {
+        self.index.insert(key, self.list.len());
+        self.list.push((key, value));
+    }
+
+    /// Drops those moved after the first `len`.
+    fn truncate(&mut self, len: usize) {
+        for (key, _) in self.list.drain(len.min(self.list.len())..) {
+            self.index.remove(&key);
+        }
+    }
+}
+
 /// A point in the elaboration that the context can be taken back to with
 /// [`Ctx::rewind`], so that a definition can be elaborated again from there
 /// as if the first attempt had not happened.
@@ -765,7 +908,22 @@ pub(crate) struct Abstraction {
 /// metavariable, a level, an origin, a hole, a global) is gone after the
 /// rewind and is handed out again, so nothing made after it may be kept past
 /// the rewind.
+///
+/// # Invariants
+///
+/// A field that is a count is the length of an append-only table of [`Ctx`] at
+/// the checkpoint, and the rewind cuts the table back to it; a field that is a
+/// copy holds a table that a definition also changes in place. The locals are
+/// neither: `locals_log` is the length of the log of their changes, and the
+/// rewind undoes the changes past it ([`LocalsUndo`]). Every id made after the
+/// checkpoint (a term, a metavariable, a level, an origin, a hole, a global)
+/// is handed out again after the rewind, so nothing made after it may be kept
+/// past it. The count of local definitions and the names the run made are not
+/// part of it and stay.
 pub struct Checkpoint {
+    /// How many names were moved under the binders of a hole: one moved
+    /// later may name a term made later.
+    moved_names: usize,
     module: ModuleId,
     statement: u32,
     store: StoreMark,
@@ -778,9 +936,11 @@ pub struct Checkpoint {
     /// when a cast holds them, so they are kept whole. A definition starts
     /// with none, so the copy is of one definition's equations at most.
     unifier: Unifier,
-    /// The locals, what a rebind opened, the environment, the local
-    /// definitions and the position.
+    /// What a rebind opened, the environment, the local definitions and
+    /// the position. The locals are not in it: `locals_log` takes them back.
     scope: Scope,
+    /// How many changes of the locals were logged.
+    locals_log: usize,
     rebinds: usize,
     stale: usize,
     /// How many values were kept past a rewind: one kept since stands on
@@ -803,7 +963,7 @@ pub struct Checkpoint {
     asked_memo: usize,
     casts: usize,
     /// A call drains the casts its arguments made, so they are kept whole.
-    deferred: Vec<DeferredCast>,
+    deferred: Rc<Vec<DeferredCast>>,
     literals: usize,
     /// A statement puts in the defaults of its calls, so they are kept whole.
     defaults: Vec<crate::call::DeferredDefault>,
@@ -816,7 +976,9 @@ pub struct Checkpoint {
     /// with it: the rewind drops the slots of the metavariables made since,
     /// the ones past this count.
     left_out: u32,
-    in_front: BTreeMap<ExprId, InFront>,
+    /// Shared with the context until either changes, as are `pending_units`,
+    /// `deferred` and the unifier's announced metas.
+    in_front: Rc<BTreeMap<ExprId, InFront>>,
     absent: BTreeMap<ItemRef, ()>,
     replaced: usize,
     /// The requests that wait are taken out when they are answered, so they
@@ -825,7 +987,7 @@ pub struct Checkpoint {
     /// The calls whose proof of `Full` or unit binder waits are taken out
     /// when they are decided, so they are kept whole too.
     pending_full: Vec<(crate::call::Applied, Origin)>,
-    pending_units: Vec<(Value, Value, Origin)>,
+    pending_units: Rc<Vec<(Value, Value, Origin)>>,
     /// The locals with an address go with the locals.
     memory: crate::memory::State,
     /// Whether a request of the end being made was answered by an `Exited`:
@@ -834,7 +996,9 @@ pub struct Checkpoint {
 }
 
 /// An expression of the source, by its module and its place in the tree,
-/// which stays the same when a rewind hands the origins out again.
+/// which stays the same when a rewind hands the origins out again. A tree
+/// the checker wrote in the module's place is a tree of its own, as the key
+/// of an origin says (`Ctx::tree_key`).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct SourceExpr {
     module: u32,
@@ -859,7 +1023,53 @@ enum Replaced {
     Type(TypeConId, TypeInfo),
 }
 
+/// The scope [`Ctx::put_aside`] put away while a hole is decided.
+struct Aside {
+    locals: Vec<Local>,
+    opened: Vec<(usize, Opened)>,
+    env: Env,
+    depth: Lvl,
+    uses: Vec<TokenUse>,
+    defs: SavedDefs,
+    program: Vec<Lvl>,
+    names: Option<Rc<[Name]>>,
+    types: ScopeTypes,
+}
+
+/// The types of the binders among the first `locals` locals, the outermost
+/// first, as [`Ctx::types_in_scope`] gives them.
+#[derive(Default)]
+struct ScopeTypes {
+    types: Rc<Vec<Value>>,
+    locals: usize,
+}
+
+impl ScopeTypes {
+    /// The locals are cut at `len`, which leaves `depth` binders.
+    fn cut(&mut self, len: usize, depth: Lvl) {
+        if self.locals > len {
+            self.locals = len;
+            Rc::make_mut(&mut self.types).truncate(depth.0 as usize);
+        }
+    }
+}
+
 /// Everything the elaborator carries while it works on one definition.
+///
+/// # Invariants
+///
+/// The locals are a stack. `env` holds one value for each local that binds
+/// ([`LocalKind::binds`]) and `depth` is its length. `names` is a cache of
+/// the locals and is emptied by every change to them; `scope_types` holds the
+/// types of the binders among the first locals it read, is cut where the
+/// locals are, and is emptied by every other change to them. `pushes`
+/// only grows, so each [`Local::pushed`] is unique, and the tables keyed by it
+/// (`binder_types`) stay right while a local stays at its place.
+/// `asked_memo` and `asked_memo_index` hold the same entries, one by position
+/// and one by key. Everything a definition writes into a table that is not a
+/// count is in [`Checkpoint`], so [`Ctx::rewind`] puts it back. The module
+/// tables `globals`, `items`, `types` and `ctors_by_name` follow the
+/// signature: a rewind drops what names a global or a type it no longer holds.
 pub struct Ctx<'s> {
     session: &'s Session,
     module: ModuleId,
@@ -872,8 +1082,8 @@ pub struct Ctx<'s> {
     depth: Lvl,
     names: Option<Rc<[Name]>>,
     /// The type of every binder in scope, the outermost first, read once
-    /// for the scope as it stands.
-    scope_types: RefCell<Option<Rc<[Value]>>>,
+    /// for each local.
+    scope_types: RefCell<ScopeTypes>,
     /// The contexts printed last, with the texts of their names, the one
     /// printed most recently first. A text is read off the names alone, and
     /// a name keeps its text, so an entry never goes stale.
@@ -892,6 +1102,13 @@ pub struct Ctx<'s> {
     asks_holes_in_place: bool,
     /// What each of those goals answered there.
     asked_in_place: Vec<(Origin, Asked)>,
+    /// Whether each definition, once done, has the store cut back to where
+    /// it began and what its signature reaches written again there
+    /// ([`Ctx::compact_definition`]).
+    compacts: bool,
+    /// The holes decided where they were made, by their origin, in the order
+    /// they were made (`lang.md` 3.1, "When").
+    decided_in_place: Vec<Origin>,
     /// The work the search of one goal of 3.1 may do, where a test lowers
     /// it: a goal that passes it is LUS9003 (`lang.md` 3.1).
     hole_budget: Option<u64>,
@@ -904,6 +1121,11 @@ pub struct Ctx<'s> {
     /// The last scope read for a hole or a goal, with what it was read
     /// from. A hole or a goal in the same scope reads it again from here.
     scope_read: Option<KeptRead>,
+    /// The name of a local moved under the binders of a hole, by the local,
+    /// its place among the binders and the binders before it: a scope with
+    /// a name for each statement moves each name once, not once for each
+    /// hole after it (`lang.md` 3.1, 4.2). Going back drops those moved since.
+    pub(crate) moved_names: MovedNames,
     /// How many scopes were read in the run: the number of the next read.
     scope_reads: u64,
     /// The uses of what is kept that are tried against a new read. A
@@ -966,7 +1188,7 @@ pub struct Ctx<'s> {
     /// The casts of `lang.md` 3.4 that wait for an unknown to be solved,
     /// oldest first. A call drains the ones its arguments made; one that no
     /// call drains is settled at the end of the definition.
-    deferred: Vec<DeferredCast>,
+    deferred: Rc<Vec<DeferredCast>>,
     /// The literals whose integer type waits for an unknown, oldest first,
     /// settled at the end of the definition (`lang.md` 2.3, 2.11).
     literals: Vec<DeferredLiteral>,
@@ -1023,6 +1245,13 @@ pub struct Ctx<'s> {
     /// starts: a function captures no token, so the search looks at the
     /// locals after these (`lang.md` 2.5).
     body_first: usize,
+    /// How many locals were in scope where the trace of the `Host` was last
+    /// looked for: a token before them was named already, or needs no name
+    /// (`lang.md` 4.2).
+    trace_seen: usize,
+    /// The changes of the locals since the definition started, undone back
+    /// to where a checkpoint was taken.
+    locals_log: Vec<LocalsUndo>,
     /// True inside the body of a function, a loop or a lambda. Outside every
     /// one the term is the value of a top-level definition, which is the
     /// checker's: nothing runs there (`lang.md` 2.2).
@@ -1032,6 +1261,9 @@ pub struct Ctx<'s> {
     type_names: BTreeMap<TypeDefId, Symbol>,
     /// Where each token in scope that was used went (`lang.md` 4.6).
     token_uses: Vec<TokenUse>,
+    /// The tokens of the scope by the former of their type, and the uses by
+    /// their local, which a request reads (`lang.md` 4.6).
+    token_index: crate::tokens::scope::Index,
     /// The requests for a token that wait for the end of their statement
     /// (`lang.md` 4.6).
     requests: Vec<crate::tokens::Request>,
@@ -1059,7 +1291,7 @@ pub struct Ctx<'s> {
     left_out: BTreeMap<MetaId, LeftOut>,
     /// The expressions bound in front of the statement being elaborated,
     /// each with the local that holds it.
-    in_front: BTreeMap<ExprId, InFront>,
+    in_front: Rc<BTreeMap<ExprId, InFront>>,
     /// Blocks deeper in a statement whose type a caller waits to hear: the
     /// type each was last checked against.
     wanted: BTreeMap<ExprId, Option<Value>>,
@@ -1090,7 +1322,7 @@ pub struct Ctx<'s> {
     /// The binders a call leaves out whose type is not known where the call
     /// stands, each with that type: one that is `Unit` once the definition
     /// fixed it is `.Unit` (`lang.md` 2.3).
-    pending_units: Vec<(Value, Value, Origin)>,
+    pending_units: Rc<Vec<(Value, Value, Origin)>>,
     /// The hoist points being elaborated, innermost last: the calls each
     /// one can bind in front of it.
     points: Vec<Vec<ExprId>>,
@@ -1105,6 +1337,8 @@ pub struct Ctx<'s> {
     /// The loops being elaborated that carry changes to locals from outside
     /// them as hidden states, innermost last.
     exit_frames: Vec<crate::loops::ExitFrame>,
+    /// The loops being elaborated whose type an exit makes, innermost last.
+    loop_types: Vec<crate::loops::LoopType>,
     /// The places being elaborated where paths of control meet, innermost
     /// last: what each path has to leave there (`lang.md` 4.6).
     meets: Vec<crate::meets::Meet>,
@@ -1139,10 +1373,22 @@ pub struct Ctx<'s> {
     replaced: Vec<Replaced>,
     texts: Vec<String>,
     by_text: BTreeMap<String, Name>,
+    /// The tree the checker built for a part of an async function, read in
+    /// place of the module's while that part is elaborated, with its number
+    /// among such trees, which keeps its origins apart from the module's.
+    lowered: Option<(&'s Ast, u32, ExprId)>,
+    /// What the checker learned of each async function of the run, by its
+    /// module and its `async` node (`lang.md` 2.5).
+    machines: BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>>,
 }
 
 impl<'s> Ctx<'s> {
     /// A context over a session whose modules and items are built.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it makes every table empty and then names `some_value` once
+    /// ([`Ctx::made_name`]) and sets it in the signature of the core.
     pub fn new(session: &'s Session) -> Ctx<'s> {
         let mut ctx = Ctx {
             session,
@@ -1155,7 +1401,7 @@ impl<'s> Ctx<'s> {
             env: Env::empty(),
             depth: Lvl(0),
             names: None,
-            scope_types: RefCell::new(None),
+            scope_types: RefCell::new(ScopeTypes::default()),
             print_scopes: RefCell::new(Vec::new()),
             position: Position::Runtime,
             origins: Vec::new(),
@@ -1169,10 +1415,13 @@ impl<'s> Ctx<'s> {
             holes_decided: false,
             asks_holes_in_place: false,
             asked_in_place: Vec::new(),
+            compacts: false,
+            decided_in_place: Vec::new(),
             hole_budget: None,
             reports_holes: false,
             hole_reads: crate::reads::Reads::default(),
             scope_read: None,
+            moved_names: MovedNames::default(),
             scope_reads: 0,
             tries: crate::tokens::Tries::default(),
             scope_edits: 0,
@@ -1188,7 +1437,7 @@ impl<'s> Ctx<'s> {
             pushes: 0,
             binder_types: BTreeMap::new(),
             casts: Vec::new(),
-            deferred: Vec::new(),
+            deferred: Rc::default(),
             literals: Vec::new(),
             defaults: Vec::new(),
             searches: Vec::new(),
@@ -1206,9 +1455,12 @@ impl<'s> Ctx<'s> {
             body_runs: true,
             body_tracked: false,
             body_first: 0,
+            trace_seen: 0,
+            locals_log: Vec::new(),
             in_body: false,
             type_names: BTreeMap::new(),
             token_uses: Vec::new(),
+            token_index: crate::tokens::scope::Index::default(),
             requests: Vec::new(),
             builds: 0,
             building: Vec::new(),
@@ -1218,7 +1470,7 @@ impl<'s> Ctx<'s> {
             token_facts: crate::facts::Declared::default(),
             parameters: None,
             left_out: BTreeMap::new(),
-            in_front: BTreeMap::new(),
+            in_front: Rc::default(),
             wanted: BTreeMap::new(),
             in_code: BTreeSet::new(),
             bind_first: BTreeSet::new(),
@@ -1226,12 +1478,13 @@ impl<'s> Ctx<'s> {
             own_path: None,
             bind_types: BTreeMap::new(),
             pending_full: Vec::new(),
-            pending_units: Vec::new(),
+            pending_units: Rc::default(),
             points: Vec::new(),
             point_roots: Vec::new(),
             tuple_frames: Vec::new(),
             block_ends: Vec::new(),
             exit_frames: Vec::new(),
+            loop_types: Vec::new(),
             meets: Vec::new(),
             tokens_made: 0,
             memory: crate::memory::State::default(),
@@ -1249,6 +1502,8 @@ impl<'s> Ctx<'s> {
             // The name zero is what a binding the checker made is written as.
             texts: vec!["_".to_string()],
             by_text: BTreeMap::new(),
+            lowered: None,
+            machines: BTreeMap::new(),
         };
         // The core tells a some-type by the name of its value
         // (`lang.md` 2.13).
@@ -1271,11 +1526,58 @@ impl<'s> Ctx<'s> {
 
     /// The tree of the module being elaborated. A module the session has not
     /// got gives the tree of no file, whose every node is an error node.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one lookup of the module in the session.
     pub fn ast(&self) -> Option<&'s Ast> {
+        if let Some((tree, _, _)) = self.lowered {
+            return Some(tree);
+        }
         self.session.module(self.module).map(|module| &module.ast)
     }
 
+    /// Reads `tree` in place of the module's tree, and the module's tree
+    /// again with `None`: the tree of a part of an async function, its
+    /// number, and the value of the definition there, while that part is
+    /// elaborated (`lang.md` 2.5).
+    pub fn set_lowered(&mut self, tree: Option<(&'s Ast, u32, ExprId)>) {
+        self.lowered = tree;
+    }
+
+    /// The tree read in place of the module's, when one is, with its number.
+    pub fn lowered(&self) -> Option<(&'s Ast, u32)> {
+        self.lowered.map(|(tree, number, _)| (tree, number))
+    }
+
+    /// The value of the definition being elaborated from a tree read in
+    /// place of the module's.
+    pub fn lowered_value(&self) -> Option<ExprId> {
+        self.lowered.map(|(_, _, value)| value)
+    }
+
+    /// The module's own tree, whatever tree is read in its place.
+    pub fn module_ast(&self) -> Option<&'s Ast> {
+        self.session.module(self.module).map(|module| &module.ast)
+    }
+
+    /// What the checker learned of each async function of the run.
+    pub fn machines_mut(
+        &mut self,
+    ) -> &mut BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>> {
+        &mut self.machines
+    }
+
+    /// The same, to read.
+    pub fn machines(&self) -> &BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>> {
+        &self.machines
+    }
+
     /// Goes on with another module, with no local in scope.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::clear_locals`]: see there.
     pub fn set_module(&mut self, module: ModuleId) {
         self.module = module;
         self.statement = 0;
@@ -1299,18 +1601,30 @@ impl<'s> Ctx<'s> {
     }
 
     /// The arguments of a call, or the elements of a tuple.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of arguments: it copies them into a new vector.
     pub fn args(&self, range: Range<Arg>) -> Vec<Arg> {
         self.ast()
             .map_or(Vec::new(), |ast| ast.args(range).to_vec())
     }
 
     /// The binders of a function, a tuple type, a `type` or a constructor.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of binders: it copies them into a new vector.
     pub fn binders(&self, range: Range<AstBinder>) -> Vec<AstBinder> {
         self.ast()
             .map_or(Vec::new(), |ast| ast.binders(range).to_vec())
     }
 
     /// The statements of a block, or of the file.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of statements: it copies them into a new vector.
     pub fn stmt_list(&self, range: Range<StmtId>) -> Vec<StmtId> {
         self.ast()
             .map_or(Vec::new(), |ast| ast.stmt_list(range).to_vec())
@@ -1347,6 +1661,17 @@ impl<'s> Ctx<'s> {
     /// Writes `term` over the node `node` of the store, as
     /// [`lus_core::store::TermStore::overwrite`] does, and drops what the
     /// decision of holes kept that may read the node.
+    ///
+    /// # Cost
+    ///
+    /// One overwrite of the store, and when a node was written, one
+    /// `written_over` of the table the decision of holes kept
+    /// (`crate::reads::Reads::written_over`): see its own Cost.
+    ///
+    /// # Called by
+    ///
+    /// `crate::constant::put`, `crate::tokens::take`,
+    /// `crate::tokens::stopped_answers`, `crate::tokens::take_cast`.
     pub fn overwrite(&mut self, node: TermId, term: Term, origin: Origin) -> bool {
         let rewrites = self.cx.store().rewrites();
         let written = self.cx.store_mut().overwrite(node, term, origin);
@@ -1383,24 +1708,63 @@ impl<'s> Ctx<'s> {
     }
 
     /// The value of a term in the environment of the locals in scope.
+    ///
+    /// # Cost
+    ///
+    /// One [`lus_core::eval::eval`] of the term in the environment of the
+    /// locals in scope: it reads the term as a tree and runs what it applies,
+    /// as that routine says, and writes nothing to the store. Called on almost
+    /// every term the elaborator builds.
     pub fn eval(&mut self, term: TermId) -> Elab<Value> {
         let value = eval(&self.cx, &self.env, term)?;
         Ok(value)
     }
 
     /// The value of a term in an environment of the caller's own.
+    ///
+    /// # Cost
+    ///
+    /// One [`lus_core::eval::eval`], as [`Ctx::eval`] but in the environment
+    /// given.
     pub fn eval_in(&self, env: &Env, term: TermId) -> Elab<Value> {
         Ok(eval(&self.cx, env, term)?)
     }
 
+    /// The same, with each value a name in force stands for written as the
+    /// name (`lang.md` 4.2).
+    ///
+    /// # Cost
+    ///
+    /// That of [`lus_core::quote::quote`], but a value a name stands for is
+    /// one node, however long.
+    pub fn quote_named(&mut self, value: &Value) -> Elab<TermId> {
+        let depth = self.depth;
+        Ok(self
+            .cx
+            .with_names(|cx| quote(cx, depth, value, QuoteMode::Folded))?)
+    }
+
     /// The term of a value, under the locals in scope, with every call kept as
     /// it was written.
+    ///
+    /// # Cost
+    ///
+    /// One [`lus_core::quote::quote`] in `Folded` mode at the depth of the
+    /// scope: it writes the whole of the value as new nodes, as that routine
+    /// says, except a value the table of terms kept already gives back from it.
+    /// A caller that quotes the same value in a loop pays once for it and then
+    /// a lookup, until a solution or a rewrite of the store drops the table.
     pub fn quote(&mut self, value: &Value) -> Elab<TermId> {
         let depth = self.depth;
         Ok(quote(&mut self.cx, depth, value, QuoteMode::Folded)?)
     }
 
     /// The value in weak head normal form.
+    ///
+    /// # Cost
+    ///
+    /// One [`lus_core::eval::force`]: it steps the head of the value only; the
+    /// arguments are not walked.
     pub fn force(&self, value: &Value) -> Elab<Value> {
         Ok(force(&self.cx, value.clone())?)
     }
@@ -1412,6 +1776,11 @@ impl<'s> Ctx<'s> {
 
     /// `a <= b`, which a type at level `a` used where one at level `b` is
     /// expected records (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// One edge added to the level graph; the cycle is looked for at the end of
+    /// the run ([`lus_core::level::LevelGraph::add_le`]).
     pub fn level_le(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Elab<()> {
         self.levels.add_le(a, b, origin)?;
         Ok(())
@@ -1419,6 +1788,11 @@ impl<'s> Ctx<'s> {
 
     /// `a < b`, which `Type` at level `a` as a value of `Type` at level `b`
     /// records.
+    ///
+    /// # Cost
+    ///
+    /// One edge added to the level graph; the cycle is looked for at the end of
+    /// the run ([`lus_core::level::LevelGraph::add_lt`]).
     pub fn level_lt(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Elab<()> {
         self.levels.add_lt(a, b, origin)?;
         Ok(())
@@ -1427,12 +1801,23 @@ impl<'s> Ctx<'s> {
     // ---- names -------------------------------------------------------------
 
     /// The name of the core that stands for a name of the source.
+    ///
+    /// # Cost
+    ///
+    /// Copies the text of the symbol out of the interner and then one
+    /// [`Ctx::made_name`].
     pub fn name(&mut self, sym: Symbol) -> Name {
         let text = self.session.interner.get(sym).to_string();
         self.made_name(&text)
     }
 
     /// The name of the core that stands for a text the checker made up.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in a map by text: logarithmic in the number of names the run
+    /// made, times the length of the text. A text not seen before is copied
+    /// twice and pushed.
     pub fn made_name(&mut self, text: &str) -> Name {
         if let Some(found) = self.by_text.get(text) {
             return *found;
@@ -1451,18 +1836,34 @@ impl<'s> Ctx<'s> {
 
     /// Marks the innermost local as erased: a binding written `0` holds no
     /// value of the program, so it has no cell (`lang.md` 1.2 and 2.10).
+    ///
+    /// # Cost
+    ///
+    /// Constant: it changes the innermost local in place and counts one edit of
+    /// the scope, so a read of the scope made before is not used again.
     pub fn mark_erased(&mut self) {
         self.scope_edits += 1;
-        if let Some(local) = self.locals.last_mut() {
+        if let Some(local) = self.last_local_mut() {
             local.mark = Some(Mark::Erased);
+            if let Some(node) = local.scope {
+                self.cx
+                    .metas_mut()
+                    .amend_scope(node, Some(Mark::Erased), false);
+            }
         }
     }
 
     /// Takes the innermost local out of the program and out of hand: a
     /// field of a value held at `0` (rule 5 of `lang.md` 1.3, and 2.10).
+    ///
+    /// # Cost
+    ///
+    /// Constant: it changes the innermost local in place and counts one edit of
+    /// the scope. It does not tell evaluation, as [`Ctx::hold_out_of_program`]
+    /// does.
     pub fn hold_out_of_hand(&mut self) {
         self.scope_edits += 1;
-        if let Some(local) = self.locals.last_mut() {
+        if let Some(local) = self.last_local_mut() {
             local.in_program = false;
             local.in_hand = false;
         }
@@ -1479,14 +1880,23 @@ impl<'s> Ctx<'s> {
 
     /// Marks the innermost local as a constant of that value as written
     /// (`lang.md` 2.15).
+    ///
+    /// # Cost
+    ///
+    /// Constant: it changes the innermost local in place and counts one edit of
+    /// the scope.
     pub fn mark_constant(&mut self, written: Value) {
         self.scope_edits += 1;
-        if let Some(local) = self.locals.last_mut() {
+        if let Some(local) = self.last_local_mut() {
             local.constant = Some(written);
         }
     }
 
     /// The text of a name, or `_` for a name of another run.
+    ///
+    /// # Cost
+    ///
+    /// Copies the text of the name: linear in its length.
     pub fn text_of(&self, name: Name) -> String {
         self.texts
             .get(name.0 as usize)
@@ -1508,6 +1918,17 @@ impl<'s> Ctx<'s> {
     /// by `text`, which reads [`Ctx::name_texts`]. Errors and names made of
     /// terms print many terms in one context, and some contexts in turn,
     /// so the last few are kept.
+    ///
+    /// # Cost
+    ///
+    /// Compares `names` with each kept context, at most the number the printer
+    /// keeps, one comparison of the names each. On a miss it builds the context
+    /// ([`lus_core::print::PrintScope::new`]), linear in the names, and drops
+    /// the oldest.
+    ///
+    /// # Called by
+    ///
+    /// `crate::error::Ctx::print_hooked`.
     pub(crate) fn print_scope(
         &self,
         names: &[Name],
@@ -1528,28 +1949,50 @@ impl<'s> Ctx<'s> {
     // ---- origins -----------------------------------------------------------
 
     /// The origin of an expression, made once for each node.
+    ///
+    /// # Cost
+    ///
+    /// One lookup of the span of the node and one lookup in a map by key:
+    /// logarithmic in the number of origins made. A node seen the first time
+    /// makes one origin.
     pub fn origin_of_expr(&mut self, expr: ExprId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr));
-        let key = (self.module.index(), 0, index_of(expr.index()));
+        let key = (self.tree_key(), 0, index_of(expr.index()));
         self.origin(key, span)
     }
 
     /// The origin of a pattern, made once for each node.
+    ///
+    /// # Cost
+    ///
+    /// One lookup of the span of the node and one lookup in a map by key:
+    /// logarithmic in the number of origins made. A node seen the first time
+    /// makes one origin.
     pub fn origin_of_pat(&mut self, pat: PatId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.pat_span(pat));
-        let key = (self.module.index(), 1, index_of(pat.index()));
+        let key = (self.tree_key(), 1, index_of(pat.index()));
         self.origin(key, span)
     }
 
     /// The origin of a statement, made once for each node.
+    ///
+    /// # Cost
+    ///
+    /// One lookup of the span of the node and one lookup in a map by key:
+    /// logarithmic in the number of origins made. A node seen the first time
+    /// makes one origin.
     pub fn origin_of_stmt(&mut self, stmt: StmtId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.stmt_span(stmt));
-        let key = (self.module.index(), 2, index_of(stmt.index()));
+        let key = (self.tree_key(), 2, index_of(stmt.index()));
         self.origin(key, span)
     }
 
     /// An origin for a place of the source that is no node of its own, such as
     /// the name of a definition.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it makes one new origin each time, never looked up.
     pub fn origin_of_span(&mut self, span: Span) -> Origin {
         self.new_origin(span)
     }
@@ -1557,6 +2000,10 @@ impl<'s> Ctx<'s> {
     /// Where an origin points. The origin of the checker, and one of another
     /// run, point at the definition being elaborated: the checker's names no
     /// place, so it must not be read as the first site of the table.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one index into the table of origins.
     pub fn loc(&self, origin: Origin) -> Loc {
         if origin.is_checker() {
             return self.definition_loc();
@@ -1569,6 +2016,10 @@ impl<'s> Ctx<'s> {
 
     /// The definition an origin was made in, when it was made in one. The
     /// checker's origin was made in none.
+    ///
+    /// # Cost
+    ///
+    /// Constant: two indexes.
     pub fn definition_of_origin(&self, origin: Origin) -> Option<&Definition> {
         if origin.is_checker() {
             return None;
@@ -1580,6 +2031,10 @@ impl<'s> Ctx<'s> {
 
     /// Where the definition being elaborated writes its name, which is where
     /// an error with no place of its own points.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn definition_loc(&self) -> Loc {
         match self.definition() {
             Some(definition) => definition.loc,
@@ -1588,6 +2043,10 @@ impl<'s> Ctx<'s> {
     }
 
     /// A place of the module being elaborated.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one lookup of the module.
     pub fn loc_of_span(&self, span: Span) -> Loc {
         let file = self
             .session
@@ -1597,9 +2056,21 @@ impl<'s> Ctx<'s> {
     }
 
     /// Where an expression is written.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn expr_loc(&self, expr: ExprId) -> Loc {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr));
         self.loc_of_span(span)
+    }
+
+    /// The first part of the key of an origin: the module, and above it the
+    /// number of the tree read in its place, so that a node of that tree and
+    /// a node of the module's with the same index are two places.
+    fn tree_key(&self) -> u32 {
+        let tree = self.lowered.map_or(0, |(_, number, _)| number);
+        self.module.index() | (tree << 16)
     }
 
     fn origin(&mut self, key: (u32, u8, u32), span: Span) -> Origin {
@@ -1607,6 +2078,9 @@ impl<'s> Ctx<'s> {
             return *found;
         }
         let made = self.new_origin(span);
+        if let Some(site) = self.origins.last_mut() {
+            site.key = Some(key);
+        }
         self.origin_of.insert(key, made);
         made
     }
@@ -1616,6 +2090,7 @@ impl<'s> Ctx<'s> {
         self.origins.push(OriginSite {
             loc,
             definition: self.definition,
+            key: None,
         });
         // Zero is the origin of the checker, so the first site is number one.
         Origin(u32::try_from(self.origins.len()).unwrap_or(u32::MAX))
@@ -1631,6 +2106,63 @@ impl<'s> Ctx<'s> {
     /// Every name in scope, the outermost first.
     pub fn locals(&self) -> &[Local] {
         &self.locals
+    }
+
+    /// The local at a place, to change in place, the change logged.
+    fn local_mut(&mut self, at: usize) -> Option<&mut Local> {
+        self.token_index.reread(at);
+        self.kept_mut(at)
+    }
+
+    /// The same, for what a read of the local keeps with it, which says
+    /// nothing new of the tokens it holds.
+    fn kept_mut(&mut self, at: usize) -> Option<&mut Local> {
+        let old = self.locals.get(at)?.clone();
+        self.locals_log.push(LocalsUndo::Changed {
+            at,
+            local: Box::new(old),
+        });
+        self.locals.get_mut(at)
+    }
+
+    /// The innermost local, to change in place, the change logged.
+    fn last_local_mut(&mut self) -> Option<&mut Local> {
+        let at = self.locals.len().checked_sub(1)?;
+        self.local_mut(at)
+    }
+
+    /// Takes the locals back to where `mark` changes had been logged.
+    fn undo_locals(&mut self, mark: usize) {
+        if self.locals_log.len() > mark {
+            self.token_index.forget();
+        }
+        // The trace is looked for again from the lowest local that changed.
+        let mut low = self.trace_seen;
+        while self.locals_log.len() > mark {
+            match self.locals_log.pop() {
+                Some(LocalsUndo::Pushed) => {
+                    self.locals.pop();
+                    low = low.min(self.locals.len());
+                }
+                Some(LocalsUndo::Removed { at, locals }) => {
+                    self.locals.truncate(at);
+                    self.locals.extend(locals);
+                    low = low.min(at);
+                }
+                Some(LocalsUndo::Changed { at, local }) => {
+                    if let Some(slot) = self.locals.get_mut(at) {
+                        *slot = *local;
+                    }
+                    low = low.min(at);
+                }
+                Some(LocalsUndo::Replaced(locals)) => {
+                    self.locals = locals;
+                    low = 0;
+                }
+                None => break,
+            }
+        }
+        self.trace_seen = low;
     }
 
     /// The local at a place of the scope.
@@ -1651,6 +2183,18 @@ impl<'s> Ctx<'s> {
 
     /// The names of the binders in scope, by level. It is made again only when
     /// the locals changed, because every equation keeps one.
+    ///
+    /// # Cost
+    ///
+    /// Constant when the locals have not changed since the last call: it shares
+    /// the kept list. Otherwise linear in the locals in scope, once, and kept
+    /// again. Every change to the locals empties the cache, so a loop that
+    /// pushes a local and asks for the names each time pays the scope each
+    /// time.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::unify_at`].
     pub fn names(&mut self) -> Rc<[Name]> {
         if let Some(found) = &self.names {
             return Rc::clone(found);
@@ -1667,6 +2211,23 @@ impl<'s> Ctx<'s> {
 
     /// Brings a parameter or a pattern variable into scope and gives its
     /// level.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::holding`], which reads the class of the type of the binder
+    /// ([`lus_core::class::class_of`]) under the types of the scope, and then
+    /// the push of one local. The types of the scope are collected again after
+    /// every push ([`Ctx::types_in_scope`]), so pushing `n` binders one after
+    /// the other is a square of `n` in pointer copies. The push tells
+    /// evaluation of a variable of the program
+    /// ([`lus_core::eval::Cx::hold_in_program`]), linear in the variables of
+    /// the program in scope.
+    ///
+    /// # Called by
+    ///
+    /// `crate::function::open_signature`, `crate::lambda::binders`,
+    /// `crate::matching::walk`, `crate::inductive::parameters`,
+    /// `crate::block::tupled`.
     pub fn push_bound(
         &mut self,
         sym: Option<Symbol>,
@@ -1683,6 +2244,7 @@ impl<'s> Ctx<'s> {
         self.push(Local {
             bound_erased: false,
             moved_in: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -1698,6 +2260,7 @@ impl<'s> Ctx<'s> {
             once,
             env_before: self.env.clone(),
             pushed: 0,
+            scope: None,
             kept: crate::tokens::Kept::default(),
             written_at: None,
         });
@@ -1748,8 +2311,18 @@ impl<'s> Ctx<'s> {
 
     /// Whether a term here is erased: it stands in an erased position, or in
     /// the body of an erased function, which is one (`lang.md` 1.1).
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn stands_erased(&self) -> bool {
         self.position == Position::Erased || (!self.body_runs && !self.body_tracked)
+    }
+
+    /// Whether the body being elaborated is one that runs and is no tracked
+    /// function, at a position that runs.
+    pub fn in_running_body(&self) -> bool {
+        self.body_runs && !self.body_tracked && self.position == Position::Runtime
     }
 
     /// Says whether the body being elaborated is the body of a function
@@ -1786,6 +2359,16 @@ impl<'s> Ctx<'s> {
 
     /// Brings a transparent binding into scope and gives its level. The
     /// environment holds its value, so every use of the name unfolds to it.
+    ///
+    /// # Cost
+    ///
+    /// As [`Ctx::push_bound`]: one [`lus_core::class::class_of`] of the type,
+    /// and one push; the value goes into the environment as it is.
+    ///
+    /// # Called by
+    ///
+    /// `crate::block::bring`, `crate::call::type_of_default`,
+    /// `crate::changes::bind_rebinds`, `crate::hoist::one_value`.
     pub fn push_defined(
         &mut self,
         sym: Option<Symbol>,
@@ -1798,6 +2381,7 @@ impl<'s> Ctx<'s> {
         self.push(Local {
             bound_erased: false,
             moved_in: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -1813,6 +2397,7 @@ impl<'s> Ctx<'s> {
             once,
             env_before: self.env.clone(),
             pushed: 0,
+            scope: None,
             kept: crate::tokens::Kept::default(),
             written_at: None,
         });
@@ -1820,6 +2405,16 @@ impl<'s> Ctx<'s> {
     }
 
     /// Brings the self name of a function into scope.
+    ///
+    /// # Cost
+    ///
+    /// Constant, besides the push of one local ([`Ctx::push_bound`] says what
+    /// the push costs).
+    ///
+    /// # Called by
+    ///
+    /// `crate::fix::infer_fix`, `crate::function::infer_function_of_class`,
+    /// `crate::inductive::type_body`.
     pub fn push_self_function(
         &mut self,
         sym: Option<Symbol>,
@@ -1831,6 +2426,7 @@ impl<'s> Ctx<'s> {
         self.push(Local {
             bound_erased: false,
             moved_in: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -1846,6 +2442,7 @@ impl<'s> Ctx<'s> {
             once: false,
             env_before: self.env.clone(),
             pushed: 0,
+            scope: None,
             kept: crate::tokens::Kept::default(),
             written_at: None,
         });
@@ -1855,6 +2452,15 @@ impl<'s> Ctx<'s> {
     /// Brings the name of a `loop` into scope and gives its level. The name is
     /// only legal as the callee of a call (`lang.md` 2.14); its type is the
     /// function type of the loop, so a call of it is checked as any call.
+    ///
+    /// # Cost
+    ///
+    /// Constant, besides the push of one local ([`Ctx::push_bound`] says what
+    /// the push costs).
+    ///
+    /// # Called by
+    ///
+    /// `crate::loops::fix_term`.
     pub fn push_self_loop(
         &mut self,
         sym: Option<Symbol>,
@@ -1866,6 +2472,7 @@ impl<'s> Ctx<'s> {
         self.push(Local {
             bound_erased: false,
             moved_in: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -1881,6 +2488,7 @@ impl<'s> Ctx<'s> {
             once: false,
             env_before: self.env.clone(),
             pushed: 0,
+            scope: None,
             kept: crate::tokens::Kept::default(),
             written_at: None,
         });
@@ -1889,11 +2497,21 @@ impl<'s> Ctx<'s> {
 
     /// Brings a name a block binds from a module into scope. It takes no
     /// level: the resolver reads it, and no term holds it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: the local takes no level, so the environment and the depth do
+    /// not change; the cached names and types of the scope are emptied.
+    ///
+    /// # Called by
+    ///
+    /// `crate::names::bind_module`.
     pub fn push_from_module(&mut self, sym: Symbol, name: Name, target: FromModule) {
         let level = self.depth;
         self.push(Local {
             bound_erased: false,
             moved_in: false,
+            given_back: false,
             sym: Some(sym),
             name,
             level,
@@ -1909,6 +2527,7 @@ impl<'s> Ctx<'s> {
             once: false,
             env_before: self.env.clone(),
             pushed: 0,
+            scope: None,
             kept: crate::tokens::Kept::default(),
             written_at: None,
         });
@@ -1916,16 +2535,26 @@ impl<'s> Ctx<'s> {
 
     /// Says where the innermost local comes from, when it has no name and
     /// holds a fact a hole may read (`lang.md` 3.1).
+    ///
+    /// # Cost
+    ///
+    /// Constant: one edit of the innermost local.
     pub fn set_anonymous(&mut self, origin: Anonymous) {
         self.scope_edits += 1;
-        if let Some(local) = self.locals.last_mut() {
+        if let Some(local) = self.last_local_mut() {
             local.anonymous = Some(origin);
         }
     }
 
     /// Gives the local at a level the name the source wrote for the token it
     /// now holds: the source reaches it by that name from here on
-    /// (`lang.md` 4.6).
+    /// (`lang.md` 4.6). The local is marked given back, which no block reads
+    /// as a write of that name.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the locals from the innermost for the one that binds the
+    /// level: linear in the locals above it.
     pub fn reached_by(&mut self, level: Lvl, sym: Symbol) {
         self.scope_edits += 1;
         if let Some(local) = self
@@ -1935,11 +2564,17 @@ impl<'s> Ctx<'s> {
             .find(|local| local.kind.binds() && local.level == level)
         {
             local.sym = Some(sym);
+            local.given_back = true;
         }
     }
 
     /// Says where the local at a level comes from, as
     /// [`Ctx::set_anonymous`] says it of the innermost one.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the locals from the innermost for the one that binds the
+    /// level: linear in the locals above it.
     pub fn set_anonymous_at(&mut self, level: Lvl, origin: Anonymous) {
         self.scope_edits += 1;
         if let Some(local) = self
@@ -1963,6 +2598,10 @@ impl<'s> Ctx<'s> {
     }
 
     /// The rebinds noted since `from`, taken out.
+    ///
+    /// # Cost
+    ///
+    /// Constant besides moving the entries taken out: linear in them.
     pub fn take_rebinds(&mut self, from: usize) -> Vec<crate::changes::Rebind> {
         if from >= self.rebinds.len() {
             return Vec::new();
@@ -1977,6 +2616,15 @@ impl<'s> Ctx<'s> {
     }
 
     /// The stale entries of that kind, taken out.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the stale entries: it sorts them into two lists by kind.
+    ///
+    /// # Called by
+    ///
+    /// `crate::block::check_block`, `crate::matching::body_of`,
+    /// `crate::matching::branches_done`.
     pub fn take_stale(&mut self, kind: StaleKind) -> Vec<Stale> {
         let (taken, kept) = std::mem::take(&mut self.stale)
             .into_iter()
@@ -1987,6 +2635,14 @@ impl<'s> Ctx<'s> {
 
     /// Refuses a read of the local at that level when a change not bound
     /// here made it.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the stale entries.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::local_use`].
     pub fn read_of_local(&self, level: Lvl, origin: Origin) -> Elab<()> {
         // A branch's change is not on the path of the branches after it.
         let mut live = self
@@ -2003,6 +2659,15 @@ impl<'s> Ctx<'s> {
 
     /// The locals whose records a rebind opened after there were `len`
     /// locals in scope.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the opened records, times the locals already found: the found
+    /// list is searched for each.
+    ///
+    /// # Called by
+    ///
+    /// `crate::block::written_outside`.
     pub fn opened_since(&self, len: usize) -> Vec<Lvl> {
         let mut found: Vec<Lvl> = Vec::new();
         for (here, opened) in &self.opened {
@@ -2014,6 +2679,10 @@ impl<'s> Ctx<'s> {
     }
 
     /// Every stale entry, for a caller that elaborates again from here.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the stale entries: it copies the list.
     pub fn stale_now(&self) -> Vec<Stale> {
         self.stale.clone()
     }
@@ -2025,6 +2694,20 @@ impl<'s> Ctx<'s> {
 
     /// Leaves a scope: every local past `len` goes away, and so does every
     /// record a rebind opened inside it (`lang.md` 2.10).
+    ///
+    /// # Cost
+    ///
+    /// Linear in what leaves: it filters the opened records and the uses of
+    /// tokens (each a scan of the whole list, not only of what leaves), drops
+    /// the locals past `len`, and tells evaluation which variables stay of the
+    /// program ([`lus_core::eval::Cx::leave_program`], linear in the variables
+    /// of the program). The environment and the depth come back with one copy
+    /// of the environment kept in the first local to go.
+    ///
+    /// # Called by
+    ///
+    /// `crate::block::check_block`, `crate::block::in_front`,
+    /// `crate::block::tupled`, `crate::cases::with_split_local`.
     pub fn truncate_locals(&mut self, len: usize) {
         // A record opened at a depth belongs to the scope that is at that
         // depth, and leaves with the local it follows: `<=` keeps the one a
@@ -2037,18 +2720,31 @@ impl<'s> Ctx<'s> {
         if self.locals.len() <= len {
             return;
         }
+        // A local pushed at `len` from now on is one the trace has not seen:
+        // the tuple a `match` leaves stands where its branches' locals stood.
+        self.trace_seen = self.trace_seen.min(len);
         if let Some(local) = self.locals.get(len) {
             self.env = local.env_before.clone();
             self.depth = Lvl(self.env.len());
         }
-        self.locals.truncate(len);
+        let removed: Vec<Local> = self.locals.drain(len..).collect();
+        self.locals_log.push(LocalsUndo::Removed {
+            at: len,
+            locals: removed,
+        });
+        self.token_index.cut_at(len);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.borrow_mut().cut(len, self.depth);
         self.cx.leave_program(self.depth);
+        self.cx.drop_names_from(self.depth);
         // A use of a local that is gone says nothing of the one that takes
         // its level next.
         let depth = self.depth;
+        let uses = self.token_uses.len();
         self.token_uses.retain(|used| used.root < depth);
+        if self.token_uses.len() != uses {
+            self.token_index.forget();
+        }
     }
 
     /// Whether this use of what is kept is one that is tried against a new
@@ -2064,14 +2760,22 @@ impl<'s> Ctx<'s> {
 
     /// Keeps what the search read under the local at a place of the scope,
     /// when that local is still the one that was read.
+    ///
+    /// # Cost
+    ///
+    /// Constant besides `keep`, which it runs once on the local when that local
+    /// is still the one that was read.
     pub(crate) fn keep(
         &mut self,
         at: usize,
         pushed: u64,
         keep: impl FnOnce(&mut crate::tokens::Kept),
     ) {
-        if let Some(local) = self.locals.get_mut(at)
-            && local.pushed == pushed
+        if self
+            .locals
+            .get(at)
+            .is_some_and(|local| local.pushed == pushed)
+            && let Some(local) = self.kept_mut(at)
         {
             keep(&mut local.kept);
         }
@@ -2079,21 +2783,97 @@ impl<'s> Ctx<'s> {
 
     /// The type of every binder in scope, the outermost first: what the
     /// class of a type of this scope is read under.
-    pub fn types_in_scope(&self) -> Rc<[Value]> {
-        if let Some(types) = self.scope_types.borrow().as_ref() {
-            return Rc::clone(types);
+    ///
+    /// # Cost
+    ///
+    /// One pointer copy of the type of each local that binds pushed since the
+    /// last call, kept until the locals are cut below them or change
+    /// otherwise: constant per statement in a body that only grows. A caller
+    /// that still holds the list when it grows makes it copied once.
+    pub fn types_in_scope(&self) -> Rc<Vec<Value>> {
+        let mut cache = self.scope_types.borrow_mut();
+        if cache.locals > self.locals.len() {
+            *cache = ScopeTypes::default();
         }
-        let types: Rc<[Value]> = self
-            .locals
+        if let Some(pushed) = self.locals.get(cache.locals..)
+            && !pushed.is_empty()
+        {
+            let types = Rc::make_mut(&mut cache.types);
+            types.extend(
+                pushed
+                    .iter()
+                    .filter(|local| local.kind.binds())
+                    .map(|local| local.ty.clone()),
+            );
+            cache.locals = self.locals.len();
+        }
+        Rc::clone(&cache.types)
+    }
+
+    /// A local that is a name for a value: erased, defined as the value, so
+    /// that every view of the scope reads the value, and an argument of every
+    /// meta made after it, so that a solution is written with the name
+    /// (`lang.md` 4.2).
+    ///
+    /// # Cost
+    ///
+    /// That of [`Ctx::push_defined`] and [`lus_core::eval::Cx::set_name`].
+    ///
+    /// # Called by
+    ///
+    /// [`crate::indices::name_the_indices`].
+    pub fn push_named(&mut self, name: Name, ty: Value, value: Value) -> Lvl {
+        let level = self.push_defined(None, name, ty, value.clone());
+        self.mark_erased();
+        self.cx.set_name(level, value);
+        if let Some(node) = self.locals.last().and_then(|local| local.scope) {
+            self.cx.metas_mut().amend_scope(node, None, true);
+        }
+        level
+    }
+
+    /// The node of the innermost binder in scope, `None` with none.
+    ///
+    /// # Cost
+    ///
+    /// A walk back over the locals that bind nothing at the end of the
+    /// scope, which are names of modules: constant in practice.
+    fn scope_node(&self) -> Option<ScopeId> {
+        self.locals
             .iter()
-            .filter(|local| local.kind.binds())
-            .map(|local| local.ty.clone())
-            .collect();
-        self.scope_types.replace(Some(Rc::clone(&types)));
-        types
+            .rev()
+            .find(|local| local.kind.binds())
+            .and_then(|local| local.scope)
+    }
+
+    /// The scope as it stands here, but for the locals, which a checkpoint
+    /// takes back by its log.
+    fn scope_but_locals(&self) -> Scope {
+        Scope {
+            locals: Vec::new(),
+            opened: self.opened.clone(),
+            env: self.env.clone(),
+            depth: self.depth,
+            defs: self.cx.save_defs(),
+            position: self.position,
+            erased_as: self.erased_as,
+            uses: self.token_uses.clone(),
+        }
     }
 
     /// The scope as it stands here.
+    ///
+    /// # Cost
+    ///
+    /// Copies the whole scope: every local with its type and its kept tokens,
+    /// every opened record, every use of a token, and the stack of local
+    /// definitions ([`lus_core::eval::Cx::save_defs`]). Linear in all of them,
+    /// each time.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::enter_scope`], [`Ctx::checkpoint`], `crate::call::match_with`,
+    /// `crate::expr::computed_value`, `crate::literal::deferred`.
     pub fn scope(&self) -> Scope {
         Scope {
             locals: self.locals.clone(),
@@ -2109,25 +2889,96 @@ impl<'s> Ctx<'s> {
 
     /// Goes into a scope and gives back the one that was, which the caller
     /// puts back.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::scope`] of the scope that is left (a copy of it, to give
+    /// back), a swap of the stack of definitions, and then
+    /// [`Ctx::tell_program`], which tells evaluation about each variable of the
+    /// program again: a square of the variables of the program, since each is
+    /// added with a filter of the list. Called twice for every decision of a
+    /// hole at the end of a definition.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::decide_hole_turns`], [`Ctx::ask_at`],
+    /// `crate::constant::settle_one`, `crate::equal_types::settle`,
+    /// `crate::literal::settle`.
     pub fn enter_scope(&mut self, scope: Scope) -> Scope {
         let was = self.scope();
-        self.locals = scope.locals;
+        let old = std::mem::replace(&mut self.locals, scope.locals);
+        self.locals_log.push(LocalsUndo::Replaced(old));
         self.opened = scope.opened;
         self.env = scope.env;
         self.depth = scope.depth;
         self.position = scope.position;
         self.erased_as = scope.erased_as;
         self.token_uses = scope.uses;
+        self.token_index.forget();
         self.cx.swap_defs(scope.defs);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.replace(ScopeTypes::default());
         self.tell_program();
         was
     }
 
+    /// Puts the scope away for a decision of a hole, which reads its goal
+    /// under the binders it is closed over, by levels of their own: the
+    /// locals, the opened records, the uses of tokens, the definitions of the
+    /// branches and the variables of the program. [`Ctx::put_back`] puts
+    /// them back as they stood. Nothing in between reads or changes the
+    /// locals, so, unlike [`Ctx::enter_scope`], nothing is copied or logged:
+    /// a decision in a long body does not keep a copy of its scope for the
+    /// rest of the definition.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it moves what it puts away.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::decide_hole_turns`], [`Ctx::ask_at`].
+    fn put_aside(&mut self) -> Aside {
+        Aside {
+            locals: std::mem::take(&mut self.locals),
+            opened: std::mem::take(&mut self.opened),
+            env: std::mem::take(&mut self.env),
+            depth: std::mem::replace(&mut self.depth, Lvl(0)),
+            uses: std::mem::take(&mut self.token_uses),
+            defs: self.cx.swap_defs(SavedDefs::default()),
+            program: self.cx.take_program(),
+            names: self.names.take(),
+            types: self.scope_types.replace(ScopeTypes::default()),
+        }
+    }
+
+    /// Puts back what [`Ctx::put_aside`] put away.
+    ///
+    /// # Cost
+    ///
+    /// Constant, but for the definitions of the branches the decision may
+    /// have given, which it drops.
+    fn put_back(&mut self, aside: Aside) {
+        self.locals = aside.locals;
+        self.opened = aside.opened;
+        self.env = aside.env;
+        self.depth = aside.depth;
+        self.token_uses = aside.uses;
+        self.cx.swap_defs(aside.defs);
+        self.cx.give_program(aside.program);
+        self.names = aside.names;
+        self.scope_types.replace(aside.types);
+    }
+
     /// Drops every local. A definition starts with none.
+    ///
+    /// # Cost
+    ///
+    /// Linear in what it drops: the locals, the opened records, the uses of
+    /// tokens, the requests, and the kept reads of the scope.
     pub fn clear_locals(&mut self) {
-        self.locals.clear();
+        let old = std::mem::take(&mut self.locals);
+        self.locals_log.push(LocalsUndo::Replaced(old));
         self.hole_reads.clear();
         self.scope_read = None;
         self.holes_tried.clear();
@@ -2135,6 +2986,7 @@ impl<'s> Ctx<'s> {
         self.binder_types.clear();
         self.opened.clear();
         self.token_uses.clear();
+        self.token_index.forget();
         self.requests.clear();
         self.builds = 0;
         self.building.clear();
@@ -2144,7 +2996,7 @@ impl<'s> Ctx<'s> {
         self.env = Env::empty();
         self.depth = Lvl(0);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.replace(ScopeTypes::default());
         self.cx.leave_program(Lvl(0));
     }
 
@@ -2154,6 +3006,10 @@ impl<'s> Ctx<'s> {
     /// tracked function, and that its binders start after the locals in
     /// scope here. It gives what was said before, which the caller puts
     /// back with [`Ctx::leave_body`].
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn enter_body(&mut self, tracked: bool) -> (bool, usize, bool) {
         let was = (self.body_tracked, self.body_first, self.in_body);
         self.body_tracked = tracked;
@@ -2194,10 +3050,31 @@ impl<'s> Ctx<'s> {
         self.body_first
     }
 
+    /// How many locals were in scope where the trace was last looked for,
+    /// or where the scope last went back below that, whichever is less.
+    pub fn trace_seen(&self) -> usize {
+        self.trace_seen.min(self.locals.len())
+    }
+
+    /// Notes that the trace was looked for with this many locals in scope.
+    pub fn set_trace_seen(&mut self, len: usize) {
+        self.trace_seen = len;
+    }
+
     /// Says how the local at a level holds its value, for the search: as a
     /// token, as a value used once that may hold one, or as neither. A field
     /// that a pattern binds is held as the value it comes out of holds it
     /// (the table of `lang.md` 2.4).
+    ///
+    /// # Cost
+    ///
+    /// A scan of the locals from the innermost for the one that binds the
+    /// level: linear in the locals above it.
+    ///
+    /// # Called by
+    ///
+    /// `crate::matching::open_token`, `crate::matching::hold_fields`,
+    /// `crate::unify::Unifier::hold`.
     pub fn set_held(&mut self, level: Lvl, tracked: bool, once: bool) {
         if let Some(local) = self
             .locals
@@ -2216,6 +3093,16 @@ impl<'s> Ctx<'s> {
     /// Holds the local at a level out of the program: a field that a pattern
     /// binds in a value held `tracked` is a token or is held at `0`,
     /// whatever its declared class (the table of `lang.md` 2.4).
+    ///
+    /// # Cost
+    ///
+    /// A scan for the local, then [`lus_core::eval::Cx::leave_program`] and one
+    /// [`lus_core::eval::Cx::hold_in_program`] for each local of the program
+    /// above it: a square of those in the worst case.
+    ///
+    /// # Called by
+    ///
+    /// `crate::matching::open_token`, `crate::matching::hold_fields`.
     pub fn hold_out_of_program(&mut self, level: Lvl) {
         if let Some(local) = self
             .locals
@@ -2235,6 +3122,11 @@ impl<'s> Ctx<'s> {
     }
 
     /// The local that binds a level.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the locals from the innermost for the one that binds the
+    /// level: linear in the locals above it.
     pub fn local_at(&self, level: Lvl) -> Option<&Local> {
         self.locals
             .iter()
@@ -2257,17 +3149,38 @@ impl<'s> Ctx<'s> {
         self.token_uses.len()
     }
 
+    /// Takes the index of the tokens out, for a read that needs the context
+    /// whole; [`Ctx::put_token_index`] puts it back.
+    pub(crate) fn take_token_index(&mut self) -> crate::tokens::scope::Index {
+        std::mem::take(&mut self.token_index)
+    }
+
+    /// Puts the index of the tokens back.
+    pub(crate) fn put_token_index(&mut self, index: crate::tokens::scope::Index) {
+        self.token_index = index;
+    }
+
     /// Takes out the uses noted since `from`: what one branch used, which
     /// the branch after it does not see (`lang.md` 2.6).
+    ///
+    /// # Cost
+    ///
+    /// Linear in the uses taken: it moves them out.
     pub fn take_token_uses(&mut self, from: usize) -> Vec<TokenUse> {
         if from >= self.token_uses.len() {
             return Vec::new();
         }
+        self.token_index.forget();
         self.token_uses.split_off(from)
     }
 
     /// Says who took the tokens used since `from`: the call or the
     /// constructor whose binder they were written for.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the uses noted since `from`; each that has no taker gets a
+    /// copy of `by`.
     pub fn token_uses_went_to(&mut self, from: usize, by: &By) {
         for used in self.token_uses.iter_mut().skip(from) {
             if used.by.is_none() {
@@ -2290,6 +3203,10 @@ impl<'s> Ctx<'s> {
     /// Lets every request that waits see the locals from `from` on: what a
     /// move of the checker brings into scope after the request was made is
     /// a candidate for it (`lang.md` 4.6).
+    ///
+    /// # Cost
+    ///
+    /// Linear in the requests that wait.
     pub fn requests_see_from(&mut self, from: usize) {
         for request in &mut self.requests {
             if request.after.is_none() {
@@ -2305,6 +3222,10 @@ impl<'s> Ctx<'s> {
     }
 
     /// Takes out the requests made since `from`.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the requests taken: it moves them out.
     pub fn take_requests(&mut self, from: usize) -> Vec<crate::tokens::Request> {
         if from >= self.requests.len() {
             return Vec::new();
@@ -2332,6 +3253,10 @@ impl<'s> Ctx<'s> {
     /// Ends one branch that started with `from` uses noted: what it used is
     /// set aside, so that the branch after it starts as this one did
     /// (`lang.md` 2.6).
+    ///
+    /// # Cost
+    ///
+    /// Linear in the uses the branch noted.
     pub fn leave_branch_uses(&mut self, from: usize) {
         let own = self.take_token_uses(from);
         match self.branch_uses.last_mut() {
@@ -2342,6 +3267,11 @@ impl<'s> Ctx<'s> {
 
     /// Ends a `match`: the branches use the same tokens, so what any of them
     /// used is used after it (`lang.md` 2.6).
+    ///
+    /// # Cost
+    ///
+    /// Linear in the uses the branches made, times the uses already known: each
+    /// is looked up in the list by a scan.
     pub fn leave_branches(&mut self) {
         let Some(kept) = self.branch_uses.pop() else {
             return;
@@ -2361,6 +3291,10 @@ impl<'s> Ctx<'s> {
 
     /// Says that a declared type is a fact that the search reads
     /// (`lang.md` 4.6).
+    ///
+    /// # Cost
+    ///
+    /// Linear in the facts noted: a scan for a repeat.
     pub fn note_read_fact(&mut self, global: GlobalId) {
         if !self.read_facts.contains(&global) {
             self.read_facts.push(global);
@@ -2379,6 +3313,11 @@ impl<'s> Ctx<'s> {
 
     /// Whether a type is a fact that the search reads: a `Frozen`, an
     /// `Invariant`, a `Permanent` or an `Exposed` (`lang.md` 4.6).
+    ///
+    /// # Cost
+    ///
+    /// Constant when no fact is noted; otherwise one [`Ctx::force`] of the type
+    /// and a scan of the facts.
     pub fn reads_fact(&self, ty: &Value) -> Elab<bool> {
         if self.read_facts.is_empty() {
             return Ok(false);
@@ -2422,6 +3361,10 @@ impl<'s> Ctx<'s> {
 
     /// Says that the fields of a local were taken apart by a rebind. The
     /// record goes away with the scope it was opened in.
+    ///
+    /// # Cost
+    ///
+    /// Constant: two pushes and one edit of the scope counted.
     pub fn open_record(&mut self, opened: Opened) {
         let here = self.locals.len();
         self.opened_roots.push(opened.local);
@@ -2437,6 +3380,10 @@ impl<'s> Ctx<'s> {
 
     /// The locals at the root of the records a rebind opened since the mark,
     /// each once, in order.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the roots opened since the mark, times those already found.
     pub fn opened_roots_since(&self, mark: usize) -> Vec<Lvl> {
         let mut found: Vec<Lvl> = Vec::new();
         for level in self.opened_roots.get(mark..).unwrap_or_default() {
@@ -2449,6 +3396,10 @@ impl<'s> Ctx<'s> {
 
     /// What is known about a local whose fields were rebound, the innermost
     /// record of that local first. Nothing opened gives `None`.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the opened records from the innermost.
     pub fn opened_record(&self, local: Lvl) -> Option<&Opened> {
         self.opened
             .iter()
@@ -2461,14 +3412,24 @@ impl<'s> Ctx<'s> {
 
     /// Says what local an expression bound in front of its statement is, or
     /// that it is bound no more.
+    ///
+    /// # Cost
+    ///
+    /// One insert or one removal in a map by expression: logarithmic in the
+    /// expressions bound in front.
     pub fn set_in_front(&mut self, expr: ExprId, bound: Option<InFront>) {
         match bound {
-            Some(bound) => self.in_front.insert(expr, bound),
-            None => self.in_front.remove(&expr),
+            Some(bound) => Rc::make_mut(&mut self.in_front).insert(expr, bound),
+            None => Rc::make_mut(&mut self.in_front).remove(&expr),
         };
     }
 
     /// The local an expression bound in front of its statement is.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in a map by expression, and a copy of the entry (its value is
+    /// a pointer copy).
     pub fn in_front(&self, expr: ExprId) -> Option<InFront> {
         self.in_front.get(&expr).cloned()
     }
@@ -2477,7 +3438,7 @@ impl<'s> Ctx<'s> {
     /// that a nested hoist point has its own and puts the outer one back
     /// after it.
     pub fn swap_in_front(&mut self, table: BTreeMap<ExprId, InFront>) -> BTreeMap<ExprId, InFront> {
-        std::mem::replace(&mut self.in_front, table)
+        Rc::unwrap_or_clone(std::mem::replace(&mut self.in_front, Rc::new(table)))
     }
 
     /// Says that a call stands in code: a binding holds what it gives.
@@ -2521,12 +3482,12 @@ impl<'s> Ctx<'s> {
     /// Notes a binder left out whose type waits for an unknown: the value
     /// that stands for it, and its type.
     pub fn note_pending_unit(&mut self, meta: Value, ty: Value, origin: Origin) {
-        self.pending_units.push((meta, ty, origin));
+        Rc::make_mut(&mut self.pending_units).push((meta, ty, origin));
     }
 
     /// Takes the binders whose type waited.
     pub fn take_pending_units(&mut self) -> Vec<(Value, Value, Origin)> {
-        std::mem::take(&mut self.pending_units)
+        Rc::unwrap_or_clone(std::mem::take(&mut self.pending_units))
     }
 
     /// Takes the calls whose `Full` proof waits.
@@ -2563,6 +3524,10 @@ impl<'s> Ctx<'s> {
     }
 
     /// Starts a hoist point that can bind these calls in front of it.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the roots: it copies them.
     pub fn enter_point(&mut self, calls: Vec<ExprId>, roots: &[ExprId]) {
         self.points.push(calls);
         self.point_roots.push(roots.to_vec());
@@ -2570,6 +3535,10 @@ impl<'s> Ctx<'s> {
 
     /// Whether an expression is the whole of the point started last: what
     /// it is, the point binds around it, and nothing binds it in front.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the roots of the point: a scan.
     pub fn is_point_root(&self, expr: ExprId) -> bool {
         self.point_roots
             .last()
@@ -2586,6 +3555,11 @@ impl<'s> Ctx<'s> {
     /// the call is one of its own, and of no point around it. A block with
     /// no statement only groups, so a call in it belongs to the statement
     /// the block stands in (`lang.md` 2.12).
+    ///
+    /// # Cost
+    ///
+    /// Linear in the calls of the points: it scans the point and then the
+    /// points around it.
     pub fn point_binds(&self, call: ExprId) -> bool {
         let Some((own, around)) = self.points.split_last() else {
             return false;
@@ -2595,6 +3569,11 @@ impl<'s> Ctx<'s> {
 
     /// Asks to hear the types these expressions are checked against, and
     /// gives the table as it was.
+    ///
+    /// # Cost
+    ///
+    /// Copies the whole table of types wanted, then adds one entry for each
+    /// expression: linear in the table and the expressions.
     pub fn want_types(&mut self, exprs: &[ExprId]) -> BTreeMap<ExprId, Option<Value>> {
         let mut table = self.wanted.clone();
         for expr in exprs {
@@ -2611,6 +3590,10 @@ impl<'s> Ctx<'s> {
     }
 
     /// The types heard for these expressions, with the table put back.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the expressions asked, one lookup each.
     pub fn heard_types(
         &mut self,
         exprs: &[ExprId],
@@ -2638,6 +3621,11 @@ impl<'s> Ctx<'s> {
         &mut self.exit_frames
     }
 
+    /// The loops being elaborated whose type an exit makes.
+    pub fn loop_types(&mut self) -> &mut Vec<crate::loops::LoopType> {
+        &mut self.loop_types
+    }
+
     /// The places being elaborated where paths of control meet.
     pub fn meets(&mut self) -> &mut Vec<crate::meets::Meet> {
         &mut self.meets
@@ -2660,6 +3648,17 @@ impl<'s> Ctx<'s> {
 
     /// The innermost local of that name, so that a rebind hides the one before
     /// it.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the locals from the innermost, comparing names: linear in the
+    /// locals above the one found, all of them when none is. Every use of a
+    /// name in the source asks it.
+    ///
+    /// # Called by
+    ///
+    /// `crate::block::one_statement`, `crate::block::local_level`,
+    /// `crate::block::written_outside`, `crate::block::note_block_end`.
     pub fn lookup_local(&self, sym: Symbol) -> Option<usize> {
         self.locals.iter().rposition(|local| {
             local.sym == Some(sym)
@@ -2670,6 +3669,10 @@ impl<'s> Ctx<'s> {
     /// The local `self` stands for: the innermost function or `loop` in scope,
     /// whatever its label (`lang.md` 2.1). A `type` is what `Self` stands
     /// for, never `self`.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the locals from the innermost.
     pub fn lookup_self(&self) -> Option<usize> {
         self.locals.iter().rposition(|local| {
             matches!(
@@ -2682,6 +3685,10 @@ impl<'s> Ctx<'s> {
 
     /// The local `Self` stands for: the innermost `type` in scope, whatever
     /// its label (`lang.md` 2.1).
+    ///
+    /// # Cost
+    ///
+    /// A scan of the locals from the innermost.
     pub fn lookup_self_type(&self) -> Option<usize> {
         self.locals.iter().rposition(|local| {
             matches!(local.kind, LocalKind::SelfFunction(SelfFunction::Type(..)))
@@ -2690,6 +3697,20 @@ impl<'s> Ctx<'s> {
 
     /// The term and the value of a use of a local. A binder is a variable, and
     /// the self name of a top-level definition is that global.
+    ///
+    /// # Cost
+    ///
+    /// Copies the whole local at that place (its type and its kept tokens are
+    /// pointer copies), then adds one to three nodes to the store and evaluates
+    /// the term once ([`Ctx::eval`]). The self name of a `type` over parameters
+    /// adds one node for each. A local with a stale change is checked against
+    /// the stale list ([`Ctx::read_of_local`]).
+    ///
+    /// # Called by
+    ///
+    /// `crate::expr::local_value`, `crate::lambda::binders`,
+    /// `crate::block::written_outside`, `crate::opened::head_of`,
+    /// `crate::loops::carried_now`.
     pub fn local_use(&mut self, at: usize, origin: Origin) -> Elab<(TermId, Value)> {
         let Some(local) = self.locals.get(at).cloned() else {
             return Err(ElabError::Core(CoreError::BadId));
@@ -2731,20 +3752,37 @@ impl<'s> Ctx<'s> {
         self.pushes = self.pushes.saturating_add(1);
         local.pushed = self.pushes;
         if local.kind.binds() {
-            // The environment keeps the type of a variable: a call through
-            // it is read by that type (rule 6 of `lang.md` 1.3).
-            self.env = match &local.kind {
-                // A binding is glued to its value, so that a branch that
-                // defines its level makes it the constructor in every value
-                // that read it (`lang.md` 2.6, 2.7).
-                LocalKind::Defined(value) => self.env.push(Value::Unfold(
+            let parent = self.scope_node();
+            // A binding is glued to its value, so that a branch that defines
+            // its level makes it the constructor in every value that read it
+            // (`lang.md` 2.6, 2.7). The scope holds it as the environment
+            // does.
+            let defined = match &local.kind {
+                LocalKind::Defined(value) => Some(Value::Unfold(
                     UnfoldHead::Local(local.level),
                     Spine::new(),
                     Lazy::ready(value.clone()),
                 )),
-                _ => self
-                    .env
-                    .push_typed(Value::var(local.level), local.ty.clone()),
+                _ => None,
+            };
+            let node = self.cx.metas_mut().push_scope(
+                parent,
+                local.name,
+                local.ty.clone(),
+                local.mark.unwrap_or(Mark::Many),
+                defined.clone(),
+            );
+            local.scope = Some(node);
+            // The environment keeps the type of a variable: a call through
+            // it is read by that type (rule 6 of `lang.md` 1.3). It is the
+            // scope of the node, which a meta made in it reads as it was.
+            self.env = match defined {
+                Some(glued) => self.env.push_in_scope(glued, None, (node, parent)),
+                None => self.env.push_in_scope(
+                    Value::var(local.level),
+                    Some(local.ty.clone()),
+                    (node, parent),
+                ),
             };
             self.depth = Lvl(self.depth.0.saturating_add(1));
             if local.in_program {
@@ -2755,8 +3793,8 @@ impl<'s> Ctx<'s> {
             }
         }
         self.locals.push(local);
+        self.locals_log.push(LocalsUndo::Pushed);
         self.names = None;
-        self.scope_types.replace(None);
     }
 
     // ---- the position ------------------------------------------------------
@@ -2768,6 +3806,10 @@ impl<'s> Ctx<'s> {
 
     /// Goes into another position and gives back the one that was, which the
     /// caller puts back.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn set_position(&mut self, position: Position) -> Position {
         // What makes a position erased with nothing said is a type.
         if position == Position::Erased && self.position == Position::Runtime {
@@ -2780,6 +3822,10 @@ impl<'s> Ctx<'s> {
     /// or an argument for a binder held at `0`, and gives back the position
     /// that was, which the caller puts back. Inside an erased position the
     /// reason it is erased stays the outer one.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn set_erased(&mut self, why: ErasedAs) -> Position {
         if self.position == Position::Runtime {
             self.erased_as = why;
@@ -2794,43 +3840,147 @@ impl<'s> Ctx<'s> {
 
     // ---- metavariables -----------------------------------------------------
 
-    /// A fresh metavariable of that type, as a function of the `Bound` locals
-    /// in scope, applied to them at once. A `Runtime` one is
-    /// announced to the unifier, which solves it only under the local
-    /// definitions that are in force here.
+    /// A fresh metavariable of that type, made in the scope as it stands.
+    ///
+    /// The meta refers to its scope and copies none of it (`lang.md` 2.3). It
+    /// keeps the node of the innermost binder in the tree of scopes, the
+    /// depth, and the environment as it stands, each shared; its type is
+    /// written in the scope, at its levels. `Term::Meta(m)` alone is the meta
+    /// applied to the variables of its scope, by level, and so is
+    /// `Value::Flex(m, [])`.
+    ///
+    /// A `Runtime` meta is announced to the unifier, which solves it only
+    /// under the local definitions that are in force here.
+    ///
+    /// # Cost
+    ///
+    /// One entry in the store of metas and one node for its term, plus a walk
+    /// of the type ([`lus_core::quote::quotable_over`]) with a logarithmic
+    /// look in the tree of scopes for each variable it names. It does not
+    /// grow with the scope. A meta read in another scope pays the size of
+    /// its scope there, where it is read; a meta that stands for a term of
+    /// the source pays it at every reading ([`Ctx::fresh_term_meta`]).
+    ///
+    /// # Invariants
+    ///
+    /// - A term [`Term::Meta`] stands only where the levels below the depth
+    ///   of `m` are the binders of its scope. A term that moves those levels
+    ///   writes the meta as [`Term::MetaIn`] first, with one value for
+    ///   each level a solution may name ([`lus_core::meta::scope_written`]).
+    /// - An environment reads the meta as itself where its lineage says it is
+    ///   a scope the meta's scope is part of, then variables at their own
+    ///   level over bound binders ([`lus_core::meta::MetaStore::reads_own_scope`]),
+    ///   or where each level a solution may name holds what the scope gave it.
+    ///   Anywhere else, a local function applied to real arguments most
+    ///   often, it is read with the values that environment gives those
+    ///   levels ([`lus_core::value::Elim::Scope`]).
+    /// - A solution is a value of the scope and a term at its depth; the value
+    ///   is the term evaluated in the environment the meta was made in. No
+    ///   lambda is built over the scope. A reader that wants the type as a
+    ///   `Pi` writes it from the tree ([`lus_core::meta::closed_type`]).
+    /// - The type names only the levels a solution may name: a type that
+    ///   names a transparent binding that is no name, or a level past the
+    ///   scope, is `BadId`, as a goal that cannot be stated over the locals
+    ///   in scope is no goal (`lang.md` 3.4).
+    ///
+    /// # Called by
+    ///
+    /// `crate::call::match_with`, `crate::call::apply_binders`,
+    /// `crate::memory::ends`, `crate::tokens::request_here`,
+    /// [`Ctx::hole_asked_by`].
     pub fn fresh_meta(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
-        let abstraction = self.abstraction();
-        self.meta_over(abstraction, ty, origin)
+        self.meta_in_scope(ty, origin, false)
     }
 
-    /// The same, as a function of every binder in scope, a transparent binding
-    /// among them: what an unknown that stands for a term of the source needs
-    /// (`lang.md` 3.4).
-    pub fn fresh_term_meta(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
-        let abstraction = self.abstraction_of_a_term();
-        self.meta_over(abstraction, ty, origin)
-    }
-
-    fn meta_over(
+    /// A fresh metavariable made here, whose solution may name every binder
+    /// in scope when `defined`, a transparent binding among them.
+    fn meta_in_scope(
         &mut self,
-        abstraction: Abstraction,
         ty: &Value,
         origin: Origin,
+        defined: bool,
     ) -> Elab<(TermId, Value)> {
-        let closed = self.closed_over(&abstraction, ty, origin)?;
-        let ty = self.eval_in(&Env::empty(), closed)?;
+        let node = self.scope_node();
+        // A scope whose binders are not the variables of the environment,
+        // in the middle of a move, has no meta of its own: no level of the
+        // binders would read as the local it is.
+        let top = self
+            .locals
+            .iter()
+            .rev()
+            .find(|local| local.kind.binds())
+            .map_or(0, |local| local.level.0.saturating_add(1));
+        if top != self.depth.0 {
+            return Err(ElabError::Core(CoreError::BadId));
+        }
+        // The type is stated over the binders a solution may name: one that
+        // names another is no type of an unknown here, as a goal that cannot
+        // be stated over the locals in scope is none (`lang.md` 3.4).
+        let depth = self.depth;
+        lus_core::quote::quotable_over(&mut self.cx, depth, ty, (node, defined))?;
+        let scope = MetaScope {
+            node,
+            depth: self.depth,
+            env: self.env.clone(),
+            defined,
+        };
         let mode = self.position.mode();
-        let meta = self.cx.metas_mut().fresh(ty, mode, origin);
+        let meta = self
+            .cx
+            .metas_mut()
+            .fresh_in(ty.clone(), mode, origin, scope);
         if mode == MetaMode::Runtime {
             let Ctx { cx, unifier, .. } = self;
             unifier.made_runtime(cx, meta);
         }
-        self.applied(meta, &abstraction.levels, origin)
+        // The node given back may be written over with what solves the
+        // unknown at this place, so it is shared with no other.
+        let node = self.cx.store_mut().add_apart(Term::Meta(meta), origin);
+        if !defined {
+            return Ok((node, Value::Flex(meta, Spine::new())));
+        }
+        // One that stands for a term of the source is given each binder as
+        // the variable it is, a binding among them, so that a solution names
+        // the binding (`lang.md` 3.4). Wherever it is read again it is given
+        // what the environment there holds.
+        let scope: Vec<Value> = self
+            .locals
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| {
+                self.cx
+                    .name_of(local.level)
+                    .cloned()
+                    .unwrap_or_else(|| Value::var(local.level))
+            })
+            .collect();
+        Ok((
+            node,
+            Value::Flex(meta, Spine::one(Elim::Scope(scope.into()))),
+        ))
+    }
+
+    /// The same, for an unknown that stands for a term of the source
+    /// (`lang.md` 3.4): its solution may name every binder in scope, a
+    /// transparent binding among them. A solution that names `x` of
+    /// `x = e;` keeps the binding, and one that cannot name it holds `e`
+    /// again, which is the value written twice.
+    ///
+    /// # Cost
+    ///
+    /// As [`Ctx::fresh_meta`].
+    ///
+    /// # Called by
+    ///
+    /// `crate::expr::defer`, `crate::expr::constant`,
+    /// `crate::expr::computed_value`, `crate::literal::deferred`.
+    pub fn fresh_term_meta(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
+        self.meta_in_scope(ty, origin, true)
     }
 
     /// A type of the scope as a closed type: the `Pi` over the binders of an
-    /// abstraction to it. It is the type of a metavariable made here, and the
-    /// goal of a hole as it is decided (`lang.md` section 3).
+    /// abstraction to it. It is the goal of a hole as it is decided where it
+    /// is asked (`lang.md` section 3).
     fn closed_over(
         &mut self,
         abstraction: &Abstraction,
@@ -2847,8 +3997,8 @@ impl<'s> Ctx<'s> {
             let place = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
             let local = self.locals.get(index).ok_or(CoreError::BadId)?;
             let (pushed, name, mark) = (local.pushed, local.name, local.mark);
-            // Every unknown made in a scope stands under the binders of
-            // that scope, so the type of each is written once.
+            // Every goal asked in a scope stands under the binders of that
+            // scope, so the type of each is written once.
             let now = (self.cx.metas().changes(), self.cx.store().rewrites());
             let ty = match self.binder_types.get(&pushed) {
                 Some((known, ty, open)) if *known == at && open.is_none_or(|was| was == now) => *ty,
@@ -2877,6 +4027,10 @@ impl<'s> Ctx<'s> {
 
     /// A fresh metavariable that stands for a type: its own type is `Type` at
     /// a fresh level.
+    ///
+    /// # Cost
+    ///
+    /// One fresh level and one [`Ctx::fresh_meta`].
     pub fn fresh_type_meta(&mut self, origin: Origin) -> Elab<(TermId, Value)> {
         let level = self.fresh_level();
         let was = self.set_position(Position::Erased);
@@ -2892,12 +4046,42 @@ impl<'s> Ctx<'s> {
     /// erased position wherever it is written (`lang.md` section 3). So such a
     /// hole is an erased unknown even where the program runs, which is what
     /// lets the checker decide it and lets it stay open until it does.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::hole_asked_by`].
+    ///
+    /// # Called by
+    ///
+    /// `crate::expr::check_form`, `crate::expr::infer`,
+    /// `crate::memory::filled_proof`, `crate::memory::full_in_hand`.
     pub fn hole(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
+        self.hole_written(ty, origin)
+    }
+
+    fn hole_written(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
         self.hole_asked_by(ty, origin, None)
     }
 
     /// The same for a hole the program did not write: the checker owes it,
     /// and the error of such a hole says who asked (`lang.md` section 8).
+    ///
+    /// # Cost
+    ///
+    /// Reads whether the type is a proposition the checker decides, and then,
+    /// when it is, reads the facts of the type ([`crate::facts::pairs_read`]).
+    /// It makes one unknown ([`Ctx::fresh_meta`]) and notes a site for it
+    /// ([`Ctx::note_hole_site`]), which copies every local in scope, the stack
+    /// of local definitions and the uses of tokens, and reads the scope for the
+    /// hypotheses the decision will use (kept while nothing the read rests on
+    /// changed). A type that is a function type to a proposition makes a lambda
+    /// over fresh locals first, pushing and dropping each. A hole thus costs
+    /// the size of the scope, at every `_`, and again at every goal asked.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::hole`], `crate::equal_types::try_cast`,
+    /// `crate::loops::next_fuel`.
     pub fn hole_asked_by(
         &mut self,
         ty: &Value,
@@ -2944,16 +4128,90 @@ impl<'s> Ctx<'s> {
         self.set_position(was);
         let (term, value) = made?;
         self.note_hole_site(&value, Some(ty), origin, asked_by, decides);
-        if decides && self.asks_holes_in_place {
+        if decides {
+            self.decide_in_place(&value, ty, origin)?;
+        }
+        Ok((term, value))
+    }
+
+    /// A hole whose goal holds no unknown, decided where its statement
+    /// stands, under the hypotheses in scope there (`lang.md` 3.1, "When"):
+    /// its proof is the one deciding it last gives, and a token whose type
+    /// names it is known where the search needs it. A goal that holds an
+    /// unknown, or that is not proved with every hypothesis read, is left to
+    /// the end of the definition, which reports it.
+    ///
+    /// # Cost
+    ///
+    /// One walk of the goal for an unknown, and one [`Ctx::decide_hole_here`]
+    /// for a goal that holds none; with [`Ctx::ask_holes_in_place`] on,
+    /// one [`Ctx::ask`] before it, whose answer is kept.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::hole_asked_by`], [`Ctx::hole_for_left_out`].
+    fn decide_in_place(&mut self, value: &Value, ty: &Value, origin: Origin) -> Elab<()> {
+        if self.asks_holes_in_place {
             let asked = self.ask(ty, origin)?;
             self.asked_in_place.push((origin, asked));
         }
-        Ok((term, value))
+        let Value::Flex(meta, _) = self.force(value)? else {
+            return Ok(());
+        };
+        let depth = self.depth;
+        if !lus_core::quote::unsolved_metas(&mut self.cx, depth, ty)?.is_empty() {
+            return Ok(());
+        }
+        // A list the goal gives for an array carries the proof of its
+        // length, which is no unknown of the goal (`lang.md` 2.10). Still
+        // open, it may name any local of its scope, and the goal closed
+        // over it would read all of them: it is decided first, where it
+        // stands (`lang.md` 3.1, "When").
+        for proof in crate::memory::open_lengths(self, ty)? {
+            match self.decide_hole_here(proof) {
+                Ok(_) => {}
+                Err(ElabError::Hole(at)) => self.found_holes.truncate(at as usize),
+                Err(other) => return Err(other),
+            }
+        }
+        match self.decide_hole_here(meta) {
+            Ok(true) => {
+                self.decided_in_place.push(origin);
+                // Its site is read again only for a hole still open, or one
+                // a search decides again (`asked_by`): the copy of the scope
+                // goes now, not at the end of the definition, so a body of
+                // many such holes does not hold a scope for each.
+                if let Some(site) = self.hole_sites.last_mut()
+                    && site.meta == Some(meta)
+                    && site.asked_by.is_none()
+                {
+                    site.forget_scope();
+                }
+            }
+            Ok(false) => {}
+            // Not proved here: the end of the definition decides it again and
+            // reports it there, after what fails before it.
+            Err(ElabError::Hole(at)) => self.found_holes.truncate(at as usize),
+            Err(other) => return Err(other),
+        }
+        Ok(())
     }
 
     /// Makes an unknown a call made for a binder it left out a hole of the
     /// checker, once the other entries told that its type is a goal form
     /// (`lang.md` 2.3). The scope is the one the unknown was made in.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::facts::pairs_read`] and then either one hole under
+    /// parameters and one [`Ctx::unify`], or one [`Ctx::note_hole_site`] (a
+    /// copy of the scope and a read of it, as [`Ctx::hole_asked_by`] says).
+    ///
+    /// # Called by
+    ///
+    /// `crate::call::match_with`, `crate::call::apply_binders`,
+    /// `crate::loops::found_at_entry`, `crate::memory::sized_meta`,
+    /// `crate::memory::left_out_with_length`.
     pub fn hole_for_left_out(&mut self, value: &Value, ty: &Value, origin: Origin) -> Elab<()> {
         self.bindings_as_values(|ctx| {
             crate::facts::pairs_read(ctx, ty, origin, None)?;
@@ -2961,7 +4219,7 @@ impl<'s> Ctx<'s> {
                 return ctx.unify(origin, value, &made);
             }
             ctx.note_hole_site(value, Some(ty), origin, None, true);
-            Ok(())
+            ctx.decide_in_place(value, ty, origin)
         })
     }
 
@@ -3039,6 +4297,17 @@ impl<'s> Ctx<'s> {
     ) {
         if let Value::Flex(meta, _) = value {
             let abstraction = self.abstraction();
+            // A hole is decided with its type closed over the binders of its
+            // scope, which is written here, where the types of those binders
+            // are written once for every hole made in the scope.
+            if decides
+                && let Some(ty) = self.cx.metas().ty(*meta).cloned()
+                && self.cx.metas().depth(*meta) == self.depth
+                && let Ok(closed) = self.closed_over(&abstraction, &ty, origin)
+                && let Ok(closed) = self.eval_in(&Env::empty(), closed)
+            {
+                self.cx.metas_mut().set_closed(*meta, closed);
+            }
             let mut site = self.site_here(&abstraction, origin, decides, goal);
             site.meta = Some(*meta);
             site.asked_by = asked_by;
@@ -3201,6 +4470,24 @@ impl<'s> Ctx<'s> {
     /// same holds of a hole in the type of a binder the goal stands under:
     /// the proof a call left out, where the result of the call was taken
     /// apart.
+    ///
+    /// # Cost
+    ///
+    /// Builds a text key of the scope and the goal on every call, the goal
+    /// written with its names ([`Ctx::goal_text`]); looks it up in the answers kept
+    /// for the definition; a goal asked before in the same scope is a lookup.
+    /// Otherwise one [`Ctx::ask_once`]: one closed goal ([`Ctx::closed_over`]),
+    /// one site (a copy of the scope), the decision with the stages `Alone` and
+    /// then `Scope` ([`crate::holes::Decide::ask`]), and one application and
+    /// one [`lus_core::quote::quote`] of the proof. A goal that waits on an
+    /// unknown of a hole of the program decides that hole and asks again, in a
+    /// loop, up to the nesting the decision allows.
+    ///
+    /// # Called by
+    ///
+    /// `crate::memory::has_the_length`, `crate::memory::erased_element`,
+    /// `crate::moves::decided_now`, `crate::moves::split`,
+    /// `crate::moves::thaw`.
     pub fn ask(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
         self.ask_as(goal, origin, false)
     }
@@ -3209,7 +4496,23 @@ impl<'s> Ctx<'s> {
     /// goal not proved comes with the code of its error and no text, which
     /// would cost a print of the goal and of each atom of the
     /// counterexample.
+    ///
+    /// # Cost
+    ///
+    /// As [`Ctx::ask`]; an answer is kept apart, and a goal not proved comes
+    /// with no text, which saves a print of the goal and of each atom of the
+    /// counterexample.
+    ///
+    /// # Called by
+    ///
+    /// `crate::facts::sized`, `crate::facts::decided`,
+    /// `crate::memory::full_in_hand`, `crate::moves::proved`,
+    /// `crate::moves::same_cell`.
     pub fn ask_quietly(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
+        self.ask_quietly_written(goal, origin)
+    }
+
+    fn ask_quietly_written(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
         self.ask_as(goal, origin, true)
     }
 
@@ -3221,15 +4524,16 @@ impl<'s> Ctx<'s> {
     }
 
     fn ask_here(&mut self, goal: &Value, origin: Origin, quiet: bool) -> Elab<Asked> {
+        let written = self.goal_text(goal)?;
         let full = format!(
-            "{}|{:?}|{}|{}|{:?}|{:?}|{:?}",
+            "{}|{:?}|{}|{}|{:?}|{:?}|{}",
             self.locals.len(),
             self.locals.last().map(|local| local.pushed),
             self.depth.0,
             self.token_uses.len(),
             self.cx.innermost_def(),
             origin,
-            goal
+            written
         );
         let key = match quiet {
             true => format!("quiet|{full}"),
@@ -3269,6 +4573,37 @@ impl<'s> Ctx<'s> {
         }
     }
 
+    /// A goal as text that tells it apart from any other in the same scope:
+    /// written with the names in force, and every argument shown. The terms
+    /// written for it are taken back.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::quote`] and one [`lus_core::print::print_term_with`]: the
+    /// size of the goal and of the names it reaches. A name stands for its
+    /// value, so an index built over the ones before it is one word, where
+    /// the value's own form writes each of them out at every place it is
+    /// shared.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::ask_as`].
+    fn goal_text(&mut self, goal: &Value) -> Elab<String> {
+        let mark = self.cx.store().mark();
+        let written = self.quote(goal).map(|term| {
+            let names = |name: Name| name.0.to_string();
+            lus_core::print::print_term_with(
+                self.cx.store(),
+                self.cx.signature(),
+                &names,
+                term,
+                lus_core::print::PrintOptions::verbose(),
+            )
+        });
+        self.cx.store_mut().rewind(mark);
+        written
+    }
+
     /// Decides one hole of the program before the end of its definition,
     /// when its type is fixed, and says whether it holds. One that was not
     /// decided with every hypothesis read is left for the end.
@@ -3276,6 +4611,18 @@ impl<'s> Ctx<'s> {
     /// A hypothesis it needs may itself hold a hole, the `_` of a fact
     /// stated some lines before: that one is decided first, by the same
     /// rule, and the hole is tried again.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::decide_hole_within`] at nesting 0: it gives up at once on a
+    /// hole tried before at the same stamp. Otherwise a decision of the hole
+    /// ([`crate::unify::HoleSolver::solve`]) in an empty scope, with one
+    /// [`Ctx::enter_scope`] each way, and the holes it set aside decided in
+    /// turn, up to 64 deep.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::ask_as`], [`Ctx::decide_holes_in`], [`Ctx::decide_in_place`].
     pub(crate) fn decide_hole_here(&mut self, meta: MetaId) -> Elab<bool> {
         self.decide_hole_within(meta, 0)
     }
@@ -3283,7 +4630,21 @@ impl<'s> Ctx<'s> {
     /// Decides here each hole of the program that `value` holds, the `_` of
     /// a proof in an argument the search compares, when its type is fixed
     /// (`lang.md` 3.1, "When"), and says whether any was decided.
+    ///
+    /// # Cost
+    ///
+    /// One scan of the value for its unknowns
+    /// ([`crate::unify::mentioned_metas`], a walk of the whole value) and one
+    /// [`Ctx::decide_hole_here`] for each.
+    ///
+    /// # Called by
+    ///
+    /// `crate::cases::scrutinee_term`, `crate::tokens::same_argument`.
     pub fn decide_holes_in(&mut self, value: &Value) -> Elab<bool> {
+        self.decide_holes_in_written(value)
+    }
+
+    fn decide_holes_in_written(&mut self, value: &Value) -> Elab<bool> {
         let depth = self.depth();
         let metas = crate::unify::mentioned_metas(&mut self.cx, depth, value)?;
         let mut decided = false;
@@ -3337,16 +4698,7 @@ impl<'s> Ctx<'s> {
             // The hole is read under the binders of its own site, as it is
             // at the end of the definition: what this scope defines is put
             // away meanwhile.
-            let here = self.enter_scope(Scope {
-                locals: Vec::new(),
-                opened: Vec::new(),
-                env: Env::empty(),
-                depth: Lvl(0),
-                defs: SavedDefs::default(),
-                position: self.position,
-                erased_as: self.erased_as,
-                uses: Vec::new(),
-            });
+            let here = self.put_aside();
             let Ctx {
                 cx,
                 levels,
@@ -3372,7 +4724,7 @@ impl<'s> Ctx<'s> {
                 .keeping(hole_reads)
                 .searching(measures);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
-            self.enter_scope(here);
+            self.put_back(here);
             if solved? {
                 return Ok(true);
             }
@@ -3469,16 +4821,7 @@ impl<'s> Ctx<'s> {
         // the end of the definition: the locals of this scope, what its
         // branches define and which of its variables run are named by
         // levels of their own, and are put away meanwhile.
-        let here = self.enter_scope(Scope {
-            locals: Vec::new(),
-            opened: Vec::new(),
-            env: Env::empty(),
-            depth: Lvl(0),
-            defs: SavedDefs::default(),
-            position: self.position,
-            erased_as: self.erased_as,
-            uses: Vec::new(),
-        });
+        let here = self.put_aside();
         let base = self.meta_base;
         let measures = self.searched_measures();
         let Ctx {
@@ -3510,7 +4853,7 @@ impl<'s> Ctx<'s> {
             .searching(measures);
         let answered = holes.ask(cx, levels, closed, site);
         let binders = holes.take_binders();
-        self.enter_scope(here);
+        self.put_back(here);
         Ok((answered?, binders))
     }
 
@@ -3518,6 +4861,10 @@ impl<'s> Ctx<'s> {
     /// made, as well as at the end of the definition, and keeps each answer
     /// for [`Ctx::asked_in_place`]. Nothing of the language turns it on: it
     /// is how a test asks a goal at a point of a body.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn ask_holes_in_place(&mut self) {
         self.asks_holes_in_place = true;
     }
@@ -3545,6 +4892,13 @@ impl<'s> Ctx<'s> {
         &self.asked_in_place
     }
 
+    /// The holes decided where they were made, by their origin, in the order
+    /// they were made: those whose goal held no unknown there (`lang.md`
+    /// 3.1, "When").
+    pub fn decided_in_place(&self) -> &[Origin] {
+        &self.decided_in_place
+    }
+
     /// Whether a type is one of the propositions the checker decides
     /// (`lang.md` section 3). A type it cannot force is not one.
     fn proves_a_proposition(&self, ty: &Value) -> bool {
@@ -3567,6 +4921,11 @@ impl<'s> Ctx<'s> {
     /// Writes down the mismatch a cast stands at and gives the number its
     /// holes carry, so that an equation the checker cannot prove is the
     /// ordinary type mismatch again.
+    ///
+    /// # Cost
+    ///
+    /// Copies the mismatch, which holds the two values and a copy of the stack
+    /// of local definitions.
     pub fn add_cast(&mut self, mismatch: &Mismatch) -> u32 {
         let at = u32::try_from(self.casts.len()).unwrap_or(u32::MAX);
         self.casts.push(mismatch.clone());
@@ -3578,8 +4937,31 @@ impl<'s> Ctx<'s> {
         self.casts.get(at as usize)
     }
 
+    /// How many casts the definition made so far.
+    pub(crate) fn casts_len(&self) -> usize {
+        self.casts.len()
+    }
+
+    /// Adds a note to each cast made since `from`, for the error it gives
+    /// where its equation does not hold.
+    pub(crate) fn note_casts_from(&mut self, from: usize, note: &str) {
+        for cast in self.casts.iter_mut().skip(from) {
+            cast.notes.push(note.to_string());
+        }
+    }
+
     /// The equation between two values as it stands here, for a cast of
     /// `lang.md` 3.4 to keep until its arguments are decided.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::unify_at`] (the names of the scope), one copy of the stack of
+    /// local definitions ([`lus_core::eval::Cx::save_defs`]) and a copy of the
+    /// two values (pointers).
+    ///
+    /// # Called by
+    ///
+    /// `crate::expr::check_against`, `crate::expr::array_of_length`.
     pub fn equation_at(
         &mut self,
         origin: Origin,
@@ -3620,8 +5002,12 @@ impl<'s> Ctx<'s> {
 
     /// Puts off a cast whose two types are not fixed yet: the other arguments
     /// of the call may still solve what one of them holds (`lang.md` 3.4).
+    ///
+    /// # Cost
+    ///
+    /// Constant: it keeps the cast, which holds a copy of its scope.
     pub fn defer_cast(&mut self, cast: DeferredCast) {
-        self.deferred.push(cast);
+        Rc::make_mut(&mut self.deferred).push(cast);
     }
 
     /// Gives the unknown that stood for a value the term it stands for
@@ -3635,6 +5021,16 @@ impl<'s> Ctx<'s> {
     /// the scope check. An unknown that another equation already gave a value
     /// is left with it: the two stand for one and the same value of the
     /// source, and the error of the definition is not this one.
+    ///
+    /// # Cost
+    ///
+    /// Builds an environment of one variable for each binder in scope (linear
+    /// in the depth), one [`Ctx::eval_in`] of the term, and one [`Ctx::unify`].
+    ///
+    /// # Called by
+    ///
+    /// `crate::equal_types::settle_in_scope`,
+    /// `crate::equal_types::stands_as_written`, `crate::literal::settle`.
     pub fn solve_for(&mut self, origin: Origin, stands_for: &Value, term: TermId) -> Elab<()> {
         // A constant is its value as it is written: no cell holds it, and a
         // type reads an array in it as the list of its full cells, where
@@ -3715,7 +5111,7 @@ impl<'s> Ctx<'s> {
                 found = Some(at);
             }
         }
-        match found.and_then(|at| self.deferred.get_mut(at)) {
+        match found.and_then(|at| Rc::make_mut(&mut self.deferred).get_mut(at)) {
             Some(cast) => {
                 cast.named.push(named);
                 Ok(true)
@@ -3725,15 +5121,29 @@ impl<'s> Ctx<'s> {
     }
 
     /// The casts that waited from `from` on, taken off the list.
+    ///
+    /// # Cost
+    ///
+    /// Constant besides moving the casts taken: linear in them.
     pub fn take_deferred_casts(&mut self, from: usize) -> Vec<DeferredCast> {
         if from >= self.deferred.len() {
             return Vec::new();
         }
-        self.deferred.split_off(from)
+        Rc::make_mut(&mut self.deferred).split_off(from)
     }
 
     /// The scope as the core reads it, for asking the type of a term the
     /// checker built.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the locals in scope: one entry for each that binds, the type
+    /// cloned (a pointer copy).
+    ///
+    /// # Called by
+    ///
+    /// `crate::block::fits`, `crate::cases::scrutinee_type`,
+    /// `crate::equal_types::family`, `crate::call::type_of_default`.
     pub fn scope_locals(&self) -> Locals {
         let mut locals = Locals::new();
         for local in &self.locals {
@@ -3750,50 +5160,20 @@ impl<'s> Ctx<'s> {
         locals
     }
 
-    /// The term and the value of `?m` applied to the variables it is a
-    /// function of.
-    fn applied(&mut self, meta: MetaId, levels: &[Lvl], origin: Origin) -> Elab<(TermId, Value)> {
-        // The node given back may be written over with what solves the
-        // unknown at this place, so it is shared with no other.
-        if levels.is_empty() {
-            let node = self.cx.store_mut().add_apart(Term::Meta(meta), origin);
-            return Ok((node, Value::Flex(meta, Spine::new())));
-        }
-        let head = self.add(Term::Meta(meta), origin);
-        let mut terms = Vec::with_capacity(levels.len());
-        let mut values = Vec::with_capacity(levels.len());
-        for level in levels {
-            let Some(ix) = level.to_index(self.depth) else {
-                return Err(ElabError::Core(CoreError::BadId));
-            };
-            terms.push(self.add(Term::Var(ix), origin));
-            values.push(Value::var(*level));
-        }
-        let range = self.cx.store_mut().add_terms(&terms);
-        let term = self
-            .cx
-            .store_mut()
-            .add_apart(Term::App(head, range), origin);
-        let args: Args = values.into();
-        Ok((term, Value::Flex(meta, Spine::one(Elim::App(args)))))
-    }
-
-    /// The levels a metavariable made here is a function of, and the
-    /// environment that moves a value onto its binders.
-    pub(crate) fn abstraction(&self) -> Abstraction {
-        self.abstraction_of(false)
-    }
-
-    /// The same over every binder in scope, a transparent binding among them.
+    /// The levels a goal closed here is a function of, and the environment
+    /// that moves a value onto its binders: the levels of the scope a
+    /// solution of a meta made here may name, as
+    /// [`lus_core::meta::MetaStore::kept`] gives them.
     ///
-    /// It is what an unknown that stands for a term the source wrote needs: a
-    /// solution that names `x` of `x = e;` keeps the binding, and one that
-    /// cannot name it holds `e` again, which is the value written twice.
-    pub(crate) fn abstraction_of_a_term(&self) -> Abstraction {
-        self.abstraction_of(true)
-    }
-
-    fn abstraction_of(&self, with_defined: bool) -> Abstraction {
+    /// # Cost
+    ///
+    /// One pass over the locals and one environment of as many values as there
+    /// are binders: linear in the locals in scope.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::note_hole_site`], [`Ctx::ask_once`].
+    pub(crate) fn abstraction(&self) -> Abstraction {
         let mut levels = Vec::new();
         let mut values = Vec::with_capacity(self.locals.len());
         for local in &self.locals {
@@ -3807,7 +5187,11 @@ impl<'s> Ctx<'s> {
             // function is a rigid variable of the term too: a solution may
             // mention it (`apply(inner, k)` inside `inner`), so it is an
             // argument like any `Bound` local.
-            if with_defined && matches!(local.kind, LocalKind::Defined(_))
+            // A name is an argument too: a solution may be written with it,
+            // and the meta is applied to the value it stands for
+            // (`lang.md` 4.2).
+            let named = matches!(local.kind, LocalKind::Defined(_)) && self.cx.is_name(local.level);
+            if named
                 || matches!(
                     local.kind,
                     LocalKind::Bound
@@ -3857,7 +5241,7 @@ impl<'s> Ctx<'s> {
         // written with none in force (`lang.md` 2.6). Written with them, a local a branch defined would be its
         // definition, which holds in that branch alone, and the type is kept
         // for the binder outside it too.
-        let defs = self.cx.swap_defs(SavedDefs::default());
+        let defs = self.cx.swap_defs_only(SavedDefs::default());
         // Each variable goes to the binder of the abstraction that stands
         // for its local; one of a local the abstraction leaves out has no
         // index under the new binders.
@@ -3876,6 +5260,11 @@ impl<'s> Ctx<'s> {
     // ---- unification -------------------------------------------------------
 
     /// Where an equation made here stands.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::names`]: constant when the locals have not changed since the
+    /// last one.
     pub fn unify_at(&mut self, origin: Origin) -> UnifyAt {
         let names = self.names();
         UnifyAt { origin, names }
@@ -3883,6 +5272,17 @@ impl<'s> Ctx<'s> {
 
     /// The body of a closure under the values its binders stand for: the
     /// result of a function type under the arguments of a call.
+    ///
+    /// # Cost
+    ///
+    /// One [`lus_core::eval::close_body`]: the cost of evaluating the body
+    /// once.
+    ///
+    /// # Called by
+    ///
+    /// `crate::call::call`, `crate::call::apply_named`,
+    /// `crate::lambda::binders`, `crate::loops::next_fuel`,
+    /// `crate::loops::call_of_self`.
     pub fn close(&self, closure: &Closure, values: &[Value]) -> Elab<Value> {
         Ok(close_body(&self.cx, closure, values, 0)?)
     }
@@ -3890,6 +5290,20 @@ impl<'s> Ctx<'s> {
     /// Ends a definition: the equations that waited are tried again, every
     /// proof hole is left open, and what is left is the first error
     /// before reporting any remaining hole.
+    ///
+    /// # Cost
+    ///
+    /// The sum of what waits at the end of a definition, each once: the
+    /// requests of the last statement ([`crate::tokens::settle_statement`]),
+    /// the literals ([`crate::literal::settle`]), the equations
+    /// ([`Ctx::settle_equations`]), the casts ([`Ctx::settle_casts`]), the
+    /// searches for a measure ([`crate::measure_search::run`]) and the decision
+    /// of every hole ([`Ctx::decide_holes`]). It is where the bulk of the proof
+    /// search of a definition runs.
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::declare`, `crate::top::define`.
     pub fn end_of_definition(&mut self) -> Elab<()> {
         // A request that no statement ended is asked for the last time.
         crate::tokens::settle_statement(self, 0)?;
@@ -3938,9 +5352,17 @@ impl<'s> Ctx<'s> {
         self.const_sites.push(site);
     }
 
-    /// The `const` sites of the definition, taken off the context.
     /// Whether the unknown `meta`, a term, is the head of what stands for a
     /// `const` or a call the checker runs until the checker computes it.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the `const` sites noted, with a look at the head of the node
+    /// of each.
+    ///
+    /// # Called by
+    ///
+    /// `crate::constant::parts`.
     pub fn stands_for_a_constant(&self, meta: TermId) -> bool {
         let store = self.cx.store();
         let head = |node: TermId| match store.term(node) {
@@ -3955,6 +5377,7 @@ impl<'s> Ctx<'s> {
             .any(|site| matches!(head(site.node), Some(Term::Meta(found)) if found == wanted))
     }
 
+    /// The `const` sites of the definition, taken off the context.
     pub fn take_const_sites(&mut self) -> Vec<ConstSite> {
         std::mem::take(&mut self.const_sites)
     }
@@ -3970,7 +5393,6 @@ impl<'s> Ctx<'s> {
         std::mem::take(&mut self.key_sites)
     }
 
-    /// Enters or leaves a `const`, and gives how many it stood inside before.
     /// Says which expression is the value of the top-level definition being
     /// elaborated: the one place where `memory.static` is called
     /// (`lang.md` 2.2). Gives back what was set before.
@@ -3979,6 +5401,10 @@ impl<'s> Ctx<'s> {
     }
 
     /// Whether `expr` is that place. It is one call, so asking takes it.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn take_static_site(&mut self, expr: ExprId) -> bool {
         let found = self.static_site == Some(expr);
         if found {
@@ -3987,6 +5413,7 @@ impl<'s> Ctx<'s> {
         found
     }
 
+    /// Enters or leaves a `const`, and gives how many it stood inside before.
     pub fn set_inside_const(&mut self, count: u32) -> u32 {
         std::mem::replace(&mut self.inside_const, count)
     }
@@ -4029,11 +5456,19 @@ impl<'s> Ctx<'s> {
 
     /// True when the item writes its own type or its value with this
     /// function, so a result `const U` stands on it (`lang.md` 2.15).
+    ///
+    /// # Cost
+    ///
+    /// Linear in the functions the item writes itself with.
     pub fn is_own_function(&self, function: FunctionId) -> bool {
         self.own_functions.contains(&function)
     }
 
     /// Says where the source wrote the type of the parameter at that level.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the locals from the innermost for the level.
     pub fn set_written_at(&mut self, level: Lvl, origin: Origin) {
         if let Some(local) = self
             .locals
@@ -4046,6 +5481,15 @@ impl<'s> Ctx<'s> {
     }
 
     /// Marks the local at that level as a key.
+    ///
+    /// # Cost
+    ///
+    /// A scan for the local, then [`Ctx::tell_program`]: it tells evaluation
+    /// about every variable of the program again, a square of their number.
+    ///
+    /// # Called by
+    ///
+    /// `crate::function::open_signature`, `crate::function::binders_and_result`.
     pub fn set_key(&mut self, level: Lvl) {
         if let Some(local) = self
             .locals
@@ -4065,38 +5509,52 @@ impl<'s> Ctx<'s> {
     /// take a fuel the checker makes, because the structural check refused
     /// them (`lang.md` 2.14). The set holds for every attempt at the
     /// definition until it is set again.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the sites: it builds the set again.
     pub fn set_fuelled(&mut self, fuelled: &[SourceExpr]) {
         self.fuelled = fuelled.iter().map(|site| (*site, ())).collect();
     }
 
-    /// Whether the `loop` or the function this expression of the module being
+    /// Whether the `loop` or the function this expression of the tree being
     /// elaborated writes takes a fuel the checker makes.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in a map: logarithmic in the sites.
     pub fn is_fuelled(&self, expr: ExprId) -> bool {
-        let site = SourceExpr {
-            module: self.module.index(),
-            expr: index_of(expr.index()),
-        };
-        self.fuelled.contains_key(&site)
+        self.fuelled.contains_key(&self.written(expr))
     }
 
     /// The expression an origin was made for, when it was made for one. It is
     /// what names a `loop` or a function across a rewind, which hands the
     /// origins out again.
+    ///
+    /// # Cost
+    ///
+    /// Constant: the site of the origin holds the key of its node.
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::unproved`, `crate::top::made_unproved`.
     pub fn written_at(&self, origin: Origin) -> Option<SourceExpr> {
-        self.origin_of
-            .iter()
-            .find(|((_, kind, _), found)| *kind == 0 && **found == origin)
-            .map(|((module, _, expr), _)| SourceExpr {
-                module: *module,
-                expr: *expr,
-            })
+        let at = usize::try_from(origin.0.checked_sub(1)?).ok()?;
+        match self.origins.get(at)?.key? {
+            (module, 0, expr) => Some(SourceExpr { module, expr }),
+            _ => None,
+        }
     }
 
-    /// The expression of the module being elaborated, as [`Ctx::written_at`]
-    /// names it.
+    /// The expression of the tree being elaborated, the module's or one the
+    /// checker wrote in its place, as [`Ctx::written_at`] names it.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn written(&self, expr: ExprId) -> SourceExpr {
         SourceExpr {
-            module: self.module.index(),
+            module: self.tree_key(),
             expr: index_of(expr.index()),
         }
     }
@@ -4108,6 +5566,10 @@ impl<'s> Ctx<'s> {
 
     /// Registers the search for the measure of a recursion and gives its
     /// place, which its calls name it by.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn register_search(&mut self, search: Search) -> u32 {
         self.searches.push(search);
         u32::try_from(self.searches.len().saturating_sub(1)).unwrap_or(u32::MAX)
@@ -4128,6 +5590,16 @@ impl<'s> Ctx<'s> {
     /// Tries the holes of some sites alone and takes back all it did: the
     /// first hole that did not hold, or `None` when all held. The search for a
     /// measure asks this once for each candidate (`lang.md` 2.14).
+    ///
+    /// # Cost
+    ///
+    /// One decision of the holes of the sites alone
+    /// ([`crate::holes::Decide::attempt`]), taking back all it did. The search
+    /// for a measure calls it once for each candidate.
+    ///
+    /// # Called by
+    ///
+    /// `crate::measure_search::choose`.
     pub fn attempt_sites(&mut self, sites: &[usize]) -> Elab<Option<FoundHole>> {
         let base = self.meta_base;
         let Ctx {
@@ -4157,25 +5629,27 @@ impl<'s> Ctx<'s> {
     }
 
     /// The solution a metavariable made here takes to stand for a value of
-    /// this scope: the value written under the binders of the metavariable.
+    /// this scope: the value written in the scope of the metavariable, and
+    /// the same as a term there.
     ///
     /// It is worked out where the scope stands and kept, so that the value
     /// can be given to the metavariable later, when the scope is gone.
-    pub fn solution_here(&mut self, meta: MetaId, value: &Value) -> Elab<Value> {
-        let abstraction = self.abstraction();
-        let arity = Lvl(u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX));
-        let body = self.rename(value, &abstraction, arity)?;
-        if abstraction.levels.is_empty() {
-            return self.eval_in(&Env::empty(), body);
+    ///
+    /// # Cost
+    ///
+    /// One renaming of the whole value into the scope of the metavariable
+    /// ([`crate::unify::written_in_scope`]), and an evaluation of what it
+    /// wrote where the value could not stand as it is.
+    ///
+    /// # Called by
+    ///
+    /// `crate::measure_search::candidates`.
+    pub fn solution_here(&mut self, meta: MetaId, value: &Value) -> Elab<(Value, TermId)> {
+        let depth = self.depth;
+        match crate::unify::written_in_scope(&mut self.cx, meta, depth, value)? {
+            Some(written) => Ok(written),
+            None => Err(ElabError::Core(CoreError::Malformed)),
         }
-        let ty = self.cx.metas().ty(meta).cloned().ok_or(CoreError::BadId)?;
-        let Value::Pi(closure, _) = force(&self.cx, ty)? else {
-            return Err(ElabError::Core(CoreError::Malformed));
-        };
-        if self.cx.store().telescope_len(closure.telescope) != arity.0 {
-            return Err(ElabError::Core(CoreError::Malformed));
-        }
-        Ok(Value::Lam(Closure { body, ..closure }))
     }
 
     /// Tries every waiting equation again and takes the pinned step of
@@ -4239,7 +5713,7 @@ impl<'s> Ctx<'s> {
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads);
-        let ended = unifier.decide(cx, levels, &mut holes);
+        let ended = unifier.decide(cx, levels, &mut AtEnd(&mut holes));
         // A hole that was not decided leaves its metavariable unsolved, so the
         // unifier answers `Unsolved` for the very hole that has a better error
         // of its own (`lang.md` section 3). The hole's error wins.
@@ -4279,6 +5753,18 @@ impl<'s> Ctx<'s> {
     /// body raised on the way out would otherwise win over a cast that stands
     /// before it. The equations of those casts are decided here instead, in
     /// the order the casts stand in the source.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the hole sites of the definition (linear in them, with one
+    /// [`Ctx::loc`] each), a sort of the casts found, and for each the decision
+    /// of its hole ([`crate::unify::HoleSolver::solve`]) until one fails, with
+    /// the local definitions set aside. Asked once for each error the body
+    /// raises.
+    ///
+    /// # Called by
+    ///
+    /// `crate::error::Ctx::diagnostic`.
     pub fn cast_before(&mut self, place: Loc) -> Option<ElabError> {
         if self.holes_decided {
             return None;
@@ -4368,8 +5854,51 @@ impl<'s> Ctx<'s> {
         })))
     }
 
+    /// Gives an unknown of this scope a term written at this depth, where
+    /// [`crate::unify::Unifier::solve_written`] may; false where the caller
+    /// is to unify the term's value with the unknown instead.
+    ///
+    /// # Cost
+    ///
+    /// As [`crate::unify::Unifier::solve_written`].
+    ///
+    /// # Called by
+    ///
+    /// `crate::tokens::take_cast`.
+    pub(crate) fn solve_written(&mut self, unknown: &Value, term: TermId) -> Elab<bool> {
+        let Value::Flex(meta, _) = unknown else {
+            return Ok(false);
+        };
+        if self.cx.metas().depth(*meta) != self.depth {
+            return Ok(false);
+        }
+        let Ctx {
+            cx,
+            levels,
+            unifier,
+            ..
+        } = self;
+        match unifier.solve_written(cx, levels, unknown, term) {
+            Ok(done) => Ok(done),
+            Err(UnifyError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
+            Err(UnifyError::Core(error)) => Err(ElabError::Core(error)),
+        }
+    }
+
     /// Makes `found` equal to `expected`. An equation that waits is not an
     /// error yet.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::unify_at`] and one [`crate::unify::Unifier::unify`]: a
+    /// comparison of the two values that solves the unknowns it meets, and
+    /// keeps the equation when it must wait. See its own Cost.
+    ///
+    /// # Called by
+    ///
+    /// `crate::block::in_front`, `crate::call::match_with`,
+    /// `crate::call::build_units`, `crate::call::put_in_defaults`,
+    /// `crate::call::settle_units`.
     pub fn unify(&mut self, origin: Origin, found: &Value, expected: &Value) -> Elab<()> {
         let at = self.unify_at(origin);
         let Ctx {
@@ -4390,17 +5919,35 @@ impl<'s> Ctx<'s> {
     /// The point the elaboration stands at now, which [`Ctx::rewind`] takes
     /// the context back to. It is what lets a definition be elaborated again
     /// another way once the first attempt is known to be the wrong one.
+    ///
+    /// # Cost
+    ///
+    /// Copies a good part of the context: the scope but its locals, the
+    /// unifier with its waiting equations, the defaults, the searches, the
+    /// requests, the pending proofs of `Full` and the memory state; the rest
+    /// are lengths. The table of what is bound in front, the deferred casts,
+    /// the binders whose type waits and the metas the unifier was told of are
+    /// shared with the context, and copied only where one changes while the
+    /// checkpoint holds it. A caller that takes one for each attempt pays
+    /// this for each.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::attempt`], [`Ctx::probe`], `crate::block::in_front`,
+    /// `crate::moves::moved`, `crate::top::attempts_short`.
     pub fn checkpoint(&mut self) -> Checkpoint {
         Checkpoint {
+            moved_names: self.moved_names.len(),
             module: self.module,
             statement: self.statement,
             store: self.cx.store().mark(),
-            signature: self.cx.signature_mut().mark(),
+            signature: self.cx.mark_signature(),
             metas: self.cx.metas_mut().mark(),
             levels: self.levels.mark(),
             binder_types: self.hole_reads.binder_types_kept(),
             unifier: self.unifier.clone(),
-            scope: self.scope(),
+            scope: self.scope_but_locals(),
+            locals_log: self.locals_log.len(),
             rebinds: self.rebinds.len(),
             stale: self.stale.len(),
             kept_terms: self.kept_terms,
@@ -4451,6 +5998,14 @@ impl<'s> Ctx<'s> {
     /// a value found in the walk that is undone, and kept past it, stands on
     /// them. Those terms name no metavariable, so nothing reads what the
     /// rewind takes back through them.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::go_back`] that leaves the terms in the store.
+    ///
+    /// # Called by
+    ///
+    /// `crate::moves::undo`.
     pub fn rewind_keeping_terms(&mut self, checkpoint: Checkpoint) {
         self.go_back(checkpoint, true);
     }
@@ -4465,6 +6020,20 @@ impl<'s> Ctx<'s> {
     /// so making it again gives the same one. The count of local definitions
     /// stays too, because a cached value names a definition by it and a
     /// number handed out again could name another.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::go_back`]: it cuts every table back to its length and puts
+    /// back the copies, rewinds the signature where it changed (the caches
+    /// of the core are then emptied again), tells evaluation about every
+    /// variable of the program (a square of their number), drops the key of
+    /// each origin dropped, and, when terms were dropped, filters the table
+    /// of binder types: linear in the whole table.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::attempt`], [`Ctx::probe`], `crate::block::in_front`,
+    /// `crate::block::match_walk`.
     pub fn rewind(&mut self, checkpoint: Checkpoint) {
         let keep_terms = self.kept_terms != checkpoint.kept_terms;
         self.go_back(checkpoint, keep_terms);
@@ -4473,6 +6042,17 @@ impl<'s> Ctx<'s> {
     /// Runs `body` and keeps what it made when it gives `Ok`. What it made
     /// before an `Err` is undone, and the error is given back: one that
     /// stands on terms, such as a move, is not for this.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::checkpoint`], the body, and one [`Ctx::rewind`] when the body
+    /// fails: see them. A body that succeeds costs the checkpoint alone.
+    ///
+    /// # Called by
+    ///
+    /// `crate::block::written_outside`, `crate::facts::stated_but`,
+    /// `crate::facts::refuted_here`, `crate::meets::at_its_path`,
+    /// `crate::tokens::settle`.
     pub fn attempt<T>(&mut self, body: impl FnOnce(&mut Self) -> Elab<T>) -> Elab<T> {
         let checkpoint = self.checkpoint();
         let made = body(self);
@@ -4484,6 +6064,15 @@ impl<'s> Ctx<'s> {
 
     /// Runs `body` and undoes everything it made, keeping only what it gives
     /// back.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::checkpoint`], the body, and one [`Ctx::rewind`], always.
+    ///
+    /// # Called by
+    ///
+    /// `crate::cases::by_case`, `crate::function::elab_binder_naming`,
+    /// `crate::moves::holds_every_piece`, `crate::tokens::proposition`.
     pub fn probe<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> T {
         let checkpoint = self.checkpoint();
         let found = body(self);
@@ -4492,8 +6081,10 @@ impl<'s> Ctx<'s> {
     }
 
     fn go_back(&mut self, checkpoint: Checkpoint, keep_terms: bool) {
+        self.moved_names.truncate(checkpoint.moved_names);
         let rewrites = self.cx.store().rewrites();
         let Checkpoint {
+            moved_names: _,
             module,
             statement,
             store,
@@ -4503,6 +6094,7 @@ impl<'s> Ctx<'s> {
             binder_types,
             unifier,
             scope,
+            locals_log,
             rebinds,
             stale,
             kept_terms: _,
@@ -4567,7 +6159,7 @@ impl<'s> Ctx<'s> {
         }
         let globals_before = self.cx.signature().global_count();
         let type_cons_before = self.cx.signature().type_con_count();
-        self.cx.signature_mut().rewind(signature);
+        self.cx.rewind_signature(signature);
         let declared = self.cx.signature().global_count() < globals_before
             || self.cx.signature().type_con_count() < type_cons_before;
         self.cx.metas_mut().rewind(metas);
@@ -4577,7 +6169,7 @@ impl<'s> Ctx<'s> {
         self.hole_reads.go_back(&self.cx, rewrites, binder_types);
         self.unifier = unifier;
         let Scope {
-            locals,
+            locals: _,
             opened,
             env,
             depth,
@@ -4587,22 +6179,24 @@ impl<'s> Ctx<'s> {
             uses,
         } = scope;
         self.token_uses = uses;
+        self.token_index.forget();
         self.erased_as = erased_as;
-        self.locals = locals;
+        self.undo_locals(locals_log);
         self.opened = opened;
         self.env = env;
         self.depth = depth;
         self.position = position;
         self.cx.swap_defs(defs);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.replace(ScopeTypes::default());
         self.tell_program();
         // Origin `n` is the site at `n - 1`, so the ones kept are those up to
-        // the number of sites there were.
-        if self.origins.len() > origins {
-            self.origins.truncate(origins);
-            let kept = u32::try_from(origins).unwrap_or(u32::MAX);
-            self.origin_of.retain(|_, origin| origin.0 <= kept);
+        // the number of sites there were. A node's origin is made once, with
+        // its site, so the keys to drop are those of the sites dropped.
+        for site in self.origins.drain(origins.min(self.origins.len())..) {
+            if let Some(key) = site.key {
+                self.origin_of.remove(&key);
+            }
         }
         self.definitions.truncate(definitions);
         self.definition = definition;
@@ -4687,6 +6281,10 @@ impl<'s> Ctx<'s> {
     /// Counts what is evaluated from here against the work of one
     /// definition, so that a function that never ends without going deep is
     /// cut short as a deep one is (LUS9002).
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn limit_work(&self) {
         self.cx.set_work(WORK_OF_A_DEFINITION);
     }
@@ -4739,6 +6337,12 @@ impl<'s> Ctx<'s> {
     /// `Exited` in scope answers where no token does (`lang.md` 2.6). An
     /// end that gives no `Exited` and had one answered so is the error of
     /// that request.
+    ///
+    /// # Cost
+    ///
+    /// One call of `make`, whose cost is its own, and, when a request was
+    /// answered by an `Exited`, one look at the term it made
+    /// ([`crate::block::is_exited_end`]).
     pub(crate) fn make_end(
         &mut self,
         make: &mut dyn FnMut(&mut Ctx<'s>) -> Elab<TermId>,
@@ -4766,6 +6370,10 @@ impl<'s> Ctx<'s> {
 
     /// Stops counting: what runs between two definitions is the compiler's
     /// own.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn free_work(&self) {
         // What the definition that ends here took is kept: the most of the
         // run is what a reader of its cost asks for.
@@ -4777,10 +6385,81 @@ impl<'s> Ctx<'s> {
         self.cx.set_work(u64::MAX);
     }
 
+    /// Has every definition, once done, drop what it made that the
+    /// signature does not reach ([`Ctx::compact_definition`]). A run whose
+    /// reader reads only the signature and the store after it turns it on;
+    /// one that reads the metas or the sites of holes after the run does
+    /// not.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::elaborate_each`.
+    pub fn compact_definitions(&mut self) {
+        self.compacts = true;
+    }
+
+    /// Whether the definitions are compacted ([`Ctx::compact_definitions`]).
+    pub fn compacts(&self) -> bool {
+        self.compacts
+    }
+
+    /// Cuts the store back to `mark`, where a definition began, and writes
+    /// again from there what the signature reaches of what the definition
+    /// made: the rest, most of what a body makes, is read no more. The metas
+    /// of the definition, from `first_meta` on, lose their solutions, which
+    /// read terms that are gone.
+    ///
+    /// # Cost
+    ///
+    /// Linear in what the definition added to the store, plus one look at
+    /// each global, type and constructor of the signature
+    /// ([`lus_core::signature::Signature::relocate`]).
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::item_statement`.
+    pub fn compact_definition(
+        &mut self,
+        mark: lus_core::store::StoreMark,
+        first_meta: u32,
+    ) -> Elab<()> {
+        let mut tail = self.cx.store_mut().cut_back(mark);
+        let mut signature = std::mem::take(self.cx.signature_mut());
+        let moved = signature.relocate(self.cx.store_mut(), &mut tail);
+        *self.cx.signature_mut() = signature;
+        moved?;
+        self.cx.metas_mut().forget_solutions(first_meta);
+        Ok(())
+    }
+
     /// Starts a definition: it owns the metavariables and the origins from
     /// here on.
+    ///
+    /// # Cost
+    ///
+    /// Linear in what it clears: one [`Ctx::clear_locals`] and about thirty
+    /// tables, and the start of the unifier
+    /// ([`crate::unify::Unifier::begin_definition`]).
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::item_statement`.
     pub fn begin_definition(&mut self, definition: Definition) {
         self.clear_locals();
+        // A checkpoint is taken for one statement and never outlives it, so
+        // nothing goes back past here: the log of the locals of the
+        // definitions before, which holds every local they had, is dropped.
+        self.locals_log.clear();
+        // The sites of the holes of the definitions before were decided
+        // with them: what each copied of its scope is read no more.
+        for site in &mut self.hole_sites {
+            site.forget_scope();
+        }
+        self.cx.metas_mut().release();
         self.asked_memo.clear();
         self.asked_memo_index.clear();
         self.limit_work();
@@ -4795,7 +6474,7 @@ impl<'s> Ctx<'s> {
         self.bind_first.clear();
         self.bind_types.clear();
         self.pending_full.clear();
-        self.pending_units.clear();
+        self.pending_units = Rc::default();
         self.points.clear();
         self.point_roots.clear();
         self.memory = crate::memory::State::default();
@@ -4806,13 +6485,18 @@ impl<'s> Ctx<'s> {
         self.definitions.push(definition);
         // A cast that the definition before this one left waiting belongs to
         // that definition and is reported with it.
-        self.deferred.clear();
+        self.deferred = Rc::default();
         self.literals.clear();
         self.defaults.clear();
         // So is a search for a measure: it belongs to the definition that met
         // its loop.
         self.searches.clear();
         self.class_checks.clear();
+        // So are its `const`s and the arguments of its keys, which it runs
+        // and checks at its end: one that failed before its end never did,
+        // and they read terms of its own (`lang.md` 2.15, section 8).
+        self.const_sites.clear();
+        self.key_sites.clear();
         self.first_hole_site = self.hole_sites.len();
         self.holes_decided = false;
         let at = u32::try_from(self.definitions.len().saturating_sub(1)).unwrap_or(u32::MAX);
@@ -4822,6 +6506,14 @@ impl<'s> Ctx<'s> {
     }
 
     /// Ends a definition, whether it passed or failed.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::clear_locals`] and constant work.
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::item_statement`.
     pub fn end_definition(&mut self) {
         self.definition = None;
         self.free_work();
@@ -4834,6 +6526,10 @@ impl<'s> Ctx<'s> {
 
     /// Gives the definition being elaborated its global, which its self name
     /// stands for.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn set_definition_global(&mut self, global: GlobalId) {
         if let Some(at) = self.definition
             && let Some(definition) = self.definitions.get_mut(at as usize)
@@ -4843,6 +6539,20 @@ impl<'s> Ctx<'s> {
     }
 
     /// Declares a global and links it to the item that writes it.
+    ///
+    /// # Cost
+    ///
+    /// Takes the signature of the core mutably three times, each of which
+    /// empties the shared values of globals, the table of quoted terms and the
+    /// pairs found apart ([`lus_core::eval::Cx::signature_mut`]); one walk of
+    /// the declared type for whether it is an action
+    /// ([`lus_core::check::action::action_by_type`]); and two map inserts.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::declare_item`], `crate::devices::declare`,
+    /// `crate::function::self_global`, `crate::inductive::self_global`,
+    /// `crate::statics::define`.
     pub fn declare_global(&mut self, item: Option<ItemRef>, decl: GlobalDecl) -> GlobalId {
         let global = self.cx.signature_mut().add_global(decl);
         // The constructors a definition sees are those of its module and the
@@ -4870,6 +6580,10 @@ impl<'s> Ctx<'s> {
 
     /// A global with a type and no body: an `extern`, an `axiom` or a forward
     /// declaration.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::declare_global`].
     pub fn declare_item(
         &mut self,
         item: ItemRef,
@@ -4894,13 +6608,13 @@ impl<'s> Ctx<'s> {
         self.globals.get(&item).copied()
     }
 
-    /// The item a global comes from.
     /// The tables a message reads the module of a definition off
     /// (`lang.md` 2.9).
     pub fn module_tables(&self) -> (&BTreeMap<GlobalId, ItemRef>, &BTreeMap<TypeConId, TypeInfo>) {
         (&self.items, &self.types)
     }
 
+    /// The item a global comes from.
     pub fn item_of_global(&self, global: GlobalId) -> Option<ItemRef> {
         self.items.get(&global).copied()
     }
@@ -4925,6 +6639,14 @@ impl<'s> Ctx<'s> {
     // ---- the side tables ---------------------------------------------------
 
     /// Declares what `lus_elab` knows about an inductive type.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the constructors: one insert in the table by name for each.
+    ///
+    /// # Called by
+    ///
+    /// `crate::inductive::type_body`.
     pub fn declare_type(&mut self, type_con: TypeConId, item: Option<ItemRef>, info: TypeInfo) {
         for ctor in &info.ctors {
             self.ctors_by_name
@@ -4948,6 +6670,10 @@ impl<'s> Ctx<'s> {
     }
 
     /// The constructor of that name of that type, when it has one.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the constructors of the type: a scan by name.
     pub fn ctor_of(&self, type_con: TypeConId, sym: Symbol) -> Option<CtorId> {
         let info = self.types.get(&type_con)?;
         info.ctors
@@ -4964,6 +6690,10 @@ impl<'s> Ctx<'s> {
 
     /// Whether a constructor of that type is exported: the constructor and
     /// the item of the type are both `pub` (`lang.md` 2.9).
+    ///
+    /// # Cost
+    ///
+    /// Linear in the constructors of the type: a scan.
     pub fn ctor_is_exported(&self, type_con: TypeConId, ctor: CtorId) -> bool {
         self.types.get(&type_con).is_some_and(|info| {
             info.is_pub
@@ -4978,6 +6708,10 @@ impl<'s> Ctx<'s> {
     /// elaborated: in the module that defines the type always, and elsewhere
     /// when the constructor and the item of the type are both `pub`
     /// (`lang.md` 2.9).
+    ///
+    /// # Cost
+    ///
+    /// Linear in the constructors of the type: a scan.
     pub fn ctor_is_visible(&self, type_con: TypeConId, ctor: CtorId) -> bool {
         let Some(info) = self.types.get(&type_con) else {
             return false;

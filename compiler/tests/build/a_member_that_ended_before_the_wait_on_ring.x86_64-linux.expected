@@ -1,0 +1,5 @@
+the first task ended before the wait
+the task that ended first was answered
+the stopped task was joined
+the task of one turn was answered first
+exit 0

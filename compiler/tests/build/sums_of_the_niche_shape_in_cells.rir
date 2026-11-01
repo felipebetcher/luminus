@@ -1,0 +1,120 @@
+variant Error_i32 { A0; A1; A2; A3; A4; A5; A6; A7; A8; A9; A10; A11; A12; A13; A14; A15; A16; A17; A18; A19; Other(i32); }
+variant Stopped_Error_i32 { Failed(Error_i32); Cancelled; TimedOut; }
+variant Result_Stopped_Error_i32 { Ok; Error(Stopped_Error_i32); }
+variant Dec { Yes; No; }
+variant Result_Stopped_Error_i32_tag { Ok; Error; }
+variant niche_test { equal; differ; }
+variant Stopped_Error_i32_tag { Failed; Cancelled; TimedOut; }
+variant Error_i32_tag { A0; A1; A2; A3; A4; A5; A6; A7; A8; A9; A10; A11; A12; A13; A14; A15; A16; A17; A18; A19; Other; }
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = make Result_Stopped_Error_i32.Ok()
+    v1 = slot Result_Stopped_Error_i32
+    store v1, v0
+    v2 = call main_dwhich(v1)
+    v3 = const 1
+    v4 = compare eq i64 v2, v3 : Dec
+    switch v4 { Yes => b1, No => b2 }
+b1():
+    v5 = make Stopped_Error_i32.Cancelled()
+    v6 = make Result_Stopped_Error_i32.Error(v5)
+    store v1, v6
+    v7 = call main_dwhich(v1)
+    v8 = const 4
+    v9 = compare eq i64 v7, v8 : Dec
+    switch v9 { Yes => b3, No => b4 }
+b2():
+    v33 = const 1
+    callsymbol exit(v33)
+    unreachable
+b3():
+    v10 = make Stopped_Error_i32.TimedOut()
+    v11 = make Result_Stopped_Error_i32.Error(v10)
+    store v1, v11
+    v12 = call main_dwhich(v1)
+    v13 = const 5
+    v14 = compare eq i64 v12, v13 : Dec
+    switch v14 { Yes => b5, No => b6 }
+b4():
+    v32 = const 2
+    callsymbol exit(v32)
+    unreachable
+b5():
+    v15 = const i32 7
+    v16 = make Error_i32.Other(v15)
+    v17 = make Stopped_Error_i32.Failed(v16)
+    v18 = make Result_Stopped_Error_i32.Error(v17)
+    store v1, v18
+    v19 = call main_dwhich(v1)
+    v20 = const 2
+    v21 = compare eq i64 v19, v20 : Dec
+    switch v21 { Yes => b7, No => b8 }
+b6():
+    v31 = const 3
+    callsymbol exit(v31)
+    unreachable
+b7():
+    v22 = make Error_i32.A19()
+    v23 = make Stopped_Error_i32.Failed(v22)
+    v24 = make Result_Stopped_Error_i32.Error(v23)
+    store v1, v24
+    v25 = call main_dwhich(v1)
+    v26 = const 3
+    v27 = compare eq i64 v25, v26 : Dec
+    switch v27 { Yes => b9, No => b10 }
+b8():
+    v30 = const 4
+    callsymbol exit(v30)
+    unreachable
+b9():
+    v28 = const 0
+    callsymbol exit(v28)
+    unreachable
+b10():
+    v29 = const 5
+    callsymbol exit(v29)
+    unreachable
+}
+
+function main_dwhich(v0: ptr noalias readonly nonnull deref 8) -> (i64) total {
+b0(v0: ptr):
+    v1 = load unaligned v0 : i8
+    v2 = const i8 253
+    v3 = compare eq i8 v1, v2 : niche_test
+    switch v3 { equal => b1, differ => b3 }
+b1():
+    v4 = const 1
+    return v4
+b2():
+    v5 = load unaligned v0 : i8
+    v6 = const i8 254
+    v7 = compare eq i8 v5, v6 : niche_test
+    switch v7 { equal => b5, differ => b7 }
+b3():
+    jump b2()
+b4():
+    v10 = load v0 : Error_i32_tag
+    switch v10 { A0 => b10, A1 => b10, A2 => b10, A3 => b10, A4 => b10, A5 => b10, A6 => b10, A7 => b10, A8 => b10, A9 => b10, A10 => b10, A11 => b10, A12 => b10, A13 => b10, A14 => b10, A15 => b10, A16 => b10, A17 => b10, A18 => b10, A19 => b10, Other => b9 }
+b5():
+    v13 = const 4
+    return v13
+b6():
+    v14 = const 5
+    return v14
+b7():
+    v8 = const i8 255
+    v9 = compare eq i8 v5, v8 : niche_test
+    switch v9 { equal => b6, differ => b8 }
+b8():
+    jump b4()
+b9():
+    v11 = const 2
+    return v11
+b10():
+    v12 = const 3
+    return v12
+}
+
+main = main_dmain

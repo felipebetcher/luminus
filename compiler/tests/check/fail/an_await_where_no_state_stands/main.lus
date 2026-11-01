@@ -1,0 +1,38 @@
+// An `await` stands where its value is bound at once (lang.md 2.5): as a
+// binding or a statement, at the end of a block, as the scrutinee of a
+// `match`, as the base of a field, and in a branch or a loop body that is one
+// of those. Outside an async body there is no machine to stop; in the start
+// value of a loop's state the loop has not begun; inside an expression what is
+// evaluated before it would be kept with no name; and a lambda has no state
+// of its own. Each is said with the code to write instead.
+
+(Instant) = std.system;
+driver = std.driver;
+
+outside = function (until: Instant) -> u64 {
+    .Sleep(result = slept) = driver.sleep_until(until).await;   //~ ERROR LUS2043
+    1
+};
+
+in_a_start_value = async function (until: Instant) -> u64 {
+    loop (asked = driver.sleep_until(until).await) {   //~ ERROR LUS2043
+        1
+    }
+};
+
+leaf = async function () -> u64 {
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
+    4
+};
+
+in_an_expression = async function () -> u64 {
+    match leaf().await == 4 {   //~ ERROR LUS2043
+        .Yes { 1 }
+        .No { 0 }
+    }
+};
+
+in_a_lambda = async function () -> u64 {
+    later = function (u: Unit) -> u64 { leaf().await };   //~ ERROR LUS2043
+    later(.Unit)
+};

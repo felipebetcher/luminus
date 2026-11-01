@@ -7,7 +7,7 @@
 (Host, puts, open_heap, close_heap) = std.effects;
 vec = std.vec;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     open_heap();
     // No memory: there is nothing to free, so the program says so and ends.
     // Nothing gives `T`, so the call writes it. The allocator is malloc, and

@@ -20,7 +20,7 @@ right = function (pair: const (left: u64, right: u64)) -> (got: u64, same: Eq(go
     (got = q.deref)
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     x = read(n = 2).got;
     y = read(n = 3).got;
     z = local(a = 1).got;

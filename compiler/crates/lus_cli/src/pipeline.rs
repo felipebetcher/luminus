@@ -269,9 +269,21 @@ impl Pipeline {
 /// on literals. The kernel reads what these reach and nothing else of the
 /// store; a copy that is asked for more says so, and its answer does not
 /// count.
+/// The roots of every global and every type of the signature: what a later
+/// reader of the run can reach.
+pub(crate) fn roots_of_all(signature: &Signature) -> Roots {
+    let globals = (0, signature.global_count());
+    roots_in(signature, globals, (0, signature.type_con_count()))
+}
+
 fn roots_of(signature: &Signature, piece: &Declared) -> Roots {
+    roots_in(signature, piece.globals, piece.type_cons)
+}
+
+/// The roots of the globals and the types in these ranges.
+fn roots_in(signature: &Signature, globals: (u32, u32), type_cons: (u32, u32)) -> Roots {
     let mut roots = Roots::default();
-    for at in piece.globals.0..piece.globals.1 {
+    for at in globals.0..globals.1 {
         let id = GlobalId::new(at);
         if let Some(decl) = signature.global(id) {
             roots.terms.push(decl.ty);
@@ -281,7 +293,7 @@ fn roots_of(signature: &Signature, piece: &Declared) -> Roots {
             roots.terms.extend([cell.ty, cell.value]);
         }
     }
-    for at in piece.type_cons.0..piece.type_cons.1 {
+    for at in type_cons.0..type_cons.1 {
         let Some(decl) = signature.type_con(TypeConId::new(at)) else {
             continue;
         };

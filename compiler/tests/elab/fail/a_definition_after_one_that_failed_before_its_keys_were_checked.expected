@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `u64`, found `Le(nat(count), 32)`
+  --> compiler/tests/elab/fail/a_definition_after_one_that_failed_before_its_keys_were_checked/main.lus:78:56
+   |
+78 |         .Yes = written == count else { .No { (served = fits, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };   //~ ERROR LUS2001
+   |                                                        ^^^^
+   = expected: u64
+   = found: Le(nat(count), 32)
+   = difference: at = the whole type, expected = Integer(Unsigned, W64), found = Le(nat(count), 32)
+1 error

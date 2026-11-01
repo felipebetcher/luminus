@@ -24,7 +24,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::action::fill_actions;
-use lus_core::check::ends::fill_may_not_end;
+use lus_core::check::ends::{fill_code_only, fill_may_not_end};
 use lus_core::check::{CheckCode, CheckError, Datum, erased, nosize, positivity, recursion};
 use lus_core::children::children;
 use lus_core::components::components;
@@ -179,7 +179,9 @@ fn placed(ctx: &Ctx, origin: Origin, whose: Option<ItemRef>, at: Loc) -> (Option
 
 // ---- the groups of one module ------------------------------------------------
 
-/// Positivity over the type formers one module declared (`lang.md` 2.4).
+/// Positivity over the type formers one module declared (`lang.md` 2.4),
+/// then the fields of their constructors that only code that runs calls
+/// (`lang.md` 2.8).
 ///
 /// The groups come callees first, so a former that another one mentions is
 /// checked before it: the rule for a parameter of a former outside the group
@@ -199,9 +201,13 @@ fn types_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
             .collect();
         let at = type_loc(run.ctx(), group.first().copied());
         run.ctx().limit_work();
+        // Then which fields of each constructor only code that runs calls: a
+        // record that holds what may not end there stands in an erased
+        // position (`lang.md` 2.8).
         let outcome = {
             let (ctx, info) = run.checking();
             positivity::check(ctx.cx(), &group, info)
+                .and_then(|errors| fill_code_only(ctx.cx(), &group, info).map(|()| errors))
         };
         match outcome {
             Ok(errors) => push(run, errors, None, at, found),
@@ -216,6 +222,11 @@ fn types_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
 
 /// Recursion, what may not end, and usage with erasure, over the globals one
 /// module declared (`lang.md` 2.8, 1.1 and 1.2).
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::Cycles::of` checks this again: the globals split into
+/// cycles of mutual mention (`lang.md` 2.8).
 fn globals_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
     let ids: Vec<GlobalId> = (module.globals.0..module.globals.1)
         .map(GlobalId::new)
@@ -257,7 +268,7 @@ fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) 
     {
         let (ctx, info) = run.checking();
         let cx = ctx.cx();
-        let filled = fill_may_not_end(cx.store(), cx.signature(), group, info);
+        let filled = fill_may_not_end(cx, group, info);
         if let Err(error) = filled {
             found.push(Found {
                 item: member,
@@ -524,6 +535,22 @@ fn reported(run: &mut Elaboration, found: Vec<Found>) -> Vec<Diagnostic> {
             }
         }
     }
+    // The parts of an async function are made from its plain function, so
+    // an error of the plain function is the cause of the same error in a
+    // part: the cause is said once (`lang.md` section 8).
+    let plains: Vec<ItemRef> = kept
+        .iter()
+        .filter_map(|one| one.item)
+        .filter(|item| crate::machine::is_plain(run.ctx(), *item))
+        .collect();
+    kept.retain(|one| {
+        !one.item.is_some_and(|item| {
+            !plains.contains(&item)
+                && plains
+                    .iter()
+                    .any(|plain| crate::machine::same_machine(run.ctx(), item, *plain))
+        })
+    });
     let mut diags: Vec<Diagnostic> = kept
         .into_iter()
         .map(|one| match one.what {
@@ -612,7 +639,13 @@ fn furthest(ctx: &Ctx, term: TermId, at: Loc) -> u32 {
 fn diagnostic(ctx: &mut Ctx, error: &CheckError, loc: Loc) -> Diagnostic {
     let mut made = Diagnostic::new(code_of(error.code), loc, message(ctx, error));
     let names = names_around(ctx, error);
+    // A future used no time is a call of an async function that ran
+    // nothing: the error says what to do with it (`lang.md` 2.5).
+    let future = error.data.iter().any(|(key, _)| *key == "future");
     for (key, datum) in &error.data {
+        if *key == "future" {
+            continue;
+        }
         let text = match (key, datum) {
             (&"call" | &"occurrence", Datum::Term(term)) => {
                 as_written(ctx, *term).unwrap_or_else(|| shown(ctx, datum, &names))
@@ -631,6 +664,16 @@ fn diagnostic(ctx: &mut Ctx, error: &CheckError, loc: Loc) -> Diagnostic {
     }
     for note in &error.notes {
         made = made.with_note(loc, (*note).to_string());
+    }
+    if future {
+        made = made
+            .with_data(
+                "why",
+                Data::str(
+                    "calling an async function runs nothing; the work starts where the future is awaited or given to a driver",
+                ),
+            )
+            .with_data("fix", Data::str("`x = fut.await;`, or `driver.spawn(fut, ...)`"));
     }
     made
 }
@@ -769,6 +812,15 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
             order.unwrap_or_default()
         );
     }
+    // A cell of static memory does not end, so what it holds at the `}` of
+    // `main` stays there: a value used once would be dropped (`lang.md`
+    // 4.2), as one in the cell of a local would at its `}`.
+    if error.code == CheckCode::CellCannotDie {
+        let cell = value("cell").unwrap_or_default();
+        return format!(
+            "`{cell}` holds a value used once at the `}}` of `main`: a cell of static memory ends `main` empty, or holding a value of class `*`"
+        );
+    }
     // A prefix that does not fit says why, as the elaborator's own do.
     if error.code == CheckCode::ChosenOnNoDefinition {
         return value("reason").unwrap_or_default();
@@ -796,6 +848,9 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
         .data
         .iter()
         .any(|(key, datum)| *key == "mark" && matches!(datum, Datum::Mark(Mark::Tracked)));
+    if error.data.iter().any(|(key, _)| *key == "future") {
+        return format!("`{path}` is a future that was never awaited or spawned");
+    }
     match (value("count"), value("mark")) {
         (Some(count), Some(_)) if nameless => format!(
             "`{path}` is a token that has no name, and it is used {count}: a token is used once, by a call that finds it or in the result of the function"

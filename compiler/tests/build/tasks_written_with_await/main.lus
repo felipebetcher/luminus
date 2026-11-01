@@ -1,0 +1,87 @@
+// The program of `tasks_on_the_inline_driver`, with the task written as an
+// async function: the checker makes its step from the body, with the state
+// it keeps across each `await` and what it waits on there (lang.md 2.5). An
+// async parent spawns it from its future and joins it. The driver performs
+// every request at once on the thread that asks, so the spawn runs the task
+// to its end and the join finds it ended (lang.md 4.11). It prints what the
+// step written by hand prints.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+Times = type { Times(first: Instant, second: Instant) };
+
+// ---- Sleeping twice ---------------------------------------------------------
+
+naps = async function (times: Times) -> u64 {
+    .Times(first, second) = times;
+    .Sleep(result = slept) = driver.sleep_until(until = first).await;
+    match slept {
+        .Ok { puts(text = "slept once"); }
+        .Error { puts(text = "the first sleep failed"); }
+    };
+    .Sleep(result = again) = driver.sleep_until(until = second).await;
+    match again {
+        .Ok { puts(text = "slept twice"); }
+        .Error { puts(text = "the second sleep failed"); }
+    };
+    2
+};
+
+// ---- An async parent that spawns it -----------------------------------------
+
+parent = async function (times: Times) -> u64 {
+    (heap = mine) = open_heap();
+    (made, state = heap) = memory.alloc(T = TaskCell(naps, (times)), state = mine);
+    .Some(value = (at = child, access = cell, alloc = owned)) = made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = naps(times), at = child, F = naps, args = (times), cell = cell);
+    .Spawn(key, held = promised) =
+        driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = child, key, held = promised);
+    puts(text = "the parent spawned the task");
+    // No deadline and no stop reach this join, so it gives what ended
+    // (lang.md 4.11).
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    puts(text = "the parent joined the task");
+    driver.ended(at = child, held = back, joined = driver.surely(joined));
+    (got) = memory.move_out(at = child.result.ref);
+    memory.free(at = child);
+    close_heap();
+    got
+};
+
+// ---- The program ------------------------------------------------------------
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { .Error(reason = exit(status = 1)) } };
+    first = system.after(now, duration = 1000000);
+    second = system.after(now = first, duration = 1000000);
+    times: Times = .Times(first, second);
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, (times))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = parent(times), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 2 {
+        .Yes { puts(text = "the task ended with 2"); }
+        .No { puts(text = "the task gave another result"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

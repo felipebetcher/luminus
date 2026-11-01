@@ -22,7 +22,7 @@ low_of = function (
     x % size
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     inputs: Array(u64, 1) = [300];
     x = inputs[0];
     a = low(x, width = (size = 256, k = 8));

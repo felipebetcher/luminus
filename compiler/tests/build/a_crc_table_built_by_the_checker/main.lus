@@ -1,0 +1,50 @@
+// The table of CRC-32, 256 words the checker builds as a `const` (lang.md
+// 2.15): each entry is eight shifts that fold in the polynomial with an `xor`
+// on a 32-bit literal. The loop that fills it holds `Filled` of its cells,
+// a proposition of class `0` whatever the cells are, so the run of the
+// checker never reads it (lang.md 1.3, rule 2).
+
+(Host, puts) = std.effects;
+(Access) = std.memory;
+
+// One entry of the CRC-32 table: eight shifts of `n`, each folding in the
+// polynomial where the low bit was set.
+entry = function (n: u32) -> u32 {
+    loop (c: u32 = n, k: u32 = 0) {
+        .Yes = k < 8 else { .No { c } };
+        low = c & 1;
+        shifted = c >> 1;
+        match low == 1 {
+            .Yes { self(c = shifted ^ 3988292384, k = k + 1) }
+            .No { self(c = shifted, k = k + 1) }
+        }
+    }
+};
+
+crcs = function () -> const Array(u32, 256) {
+    cells: Array(u32, 256) = [0; 256];
+    done: (items: 0 Array(u32, 256), filled: Filled(items), access: Access(cells.ref, items)) = loop (
+        i: u64 = 0,
+        items: 0 Array(u32, 256) = [0; 256],
+        filled: Filled(items) = _,
+        access: Access(cells.ref, items),
+    ) {
+        .Yes = i < 256 else {
+            .No { }
+        };
+        (to = n) = convert(x = i, sign = .Unsigned, width = .W32);
+        mut cells[i] = entry(n);
+        self(i = i + 1)
+    };
+    cells
+};
+
+table = const crcs();
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    at = table.ref;
+    match at[1] == 1996959894 {
+        .Yes { puts(text = "the entry of 1 is 0x77073096"); }
+        .No { puts(text = "wrong"); }
+    };
+};

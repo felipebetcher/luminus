@@ -21,7 +21,7 @@ turns = function (a: u64) -> (via_name: u64, via_address: u64) {
     (via_name = x, via_address)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     inputs: Array(u64, 1) = [9];
     (via_name, via_address) = turns(a = inputs[0]);
     match via_name == 2 {

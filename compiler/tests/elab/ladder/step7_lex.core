@@ -47,6 +47,8 @@ extern Splits : function (T: Type) -> 0 Type
 roles Splits(T positional)
 extern Objective : function (P: Type) -> 0 Type
 roles Objective(P positional)
+extern Capturable : function (P: Type) -> 0 Type
+roles Capturable(P positional)
 extern NoMask : function (S: Type) -> 0 Type
 roles NoMask(S positional)
 Nat erased : Type

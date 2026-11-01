@@ -8,12 +8,22 @@
 //! evaluates it only at a head that has to be unfolded, a definition such as
 //! `Not`. The types of the cycle of the former are checked together: each of
 //! them is a "self" in the fields of every other.
+//!
+//! A `match` stuck on its scrutinee stands for one of its branches. A self
+//! may stand in the branches when no self chooses the branch: none occurs in
+//! the scrutinee, in the type of a variable or of a global it reads, in a
+//! constructor in it, in the type of the `match` or in the hypotheses of the
+//! branches, and the `match` is not on an address. Each branch is then held
+//! to the same rules, and a `match` that one of its own branches reaches
+//! again is refused. For the types of the variables the walk keeps the type
+//! of each one it brings into scope.
 
 use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, MatchId, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::signature::Signature;
 use lus_core::term::{Binder, Term};
 
@@ -29,6 +39,33 @@ use crate::{Kernel, Refusal, Why};
 /// parameters, refusing with `Why::Positivity` at the field that breaks the
 /// rule: a field in which a type of the cycle of `id` is not strictly
 /// positive, or in which a parameter the table marks positive is not.
+///
+/// # Cost
+///
+/// One [`cycle_of`] for `id`, which reads every term that the fields of `id`
+/// mention and the bodies of the globals they mention, each term once, and
+/// numbers them in a graph for [`crate::level::strong_components`]. Then, for each
+/// field of each constructor, one [`Walker`] for the cycle and one for each
+/// parameter the table marks positive, so a field costs `1 + marked` walks. Each
+/// walk builds an environment of the parameters and the fields before the field
+/// (so a constructor of `f` fields builds `O(f^2)` variables in all), reads the
+/// field's type as a term and evaluates only at a head that must unfold, with
+/// [`crate::eval::whnf`]. [`Walker::occurs`] reads every part of a type again at
+/// each [`Walker::positive`] step: it asks whether anything occurs in the type
+/// before it takes it apart, so a type nested `d` deep is read `O(d)` times. The
+/// walker's table of which globals reach the cycle is new for each walk, so a
+/// global's body is walked again for each field and target. A stuck `match`
+/// that holds an occurrence reads the type of every variable the walk has
+/// brought into scope, then its scrutinee, its motive and the hypotheses of
+/// its branches.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::positivity::check`], strict positivity of `lang.md` 2.4.
+///
+/// # Called by
+///
+/// [`crate::check_rest`], [`crate::check_former`].
 pub fn check_positivity<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TypeConId,
@@ -52,15 +89,30 @@ pub fn check_positivity<S: Terms>(
             let bound = params.saturating_add(field);
             let mut targets = vec![Target::Selves(&selves)];
             targets.extend(marked.iter().map(|param| Target::Param(Lvl(*param))));
+            // The type of each variable in scope: the parameters, then the
+            // fields before this one, each under the variables before it.
+            let param_binders = store.telescope(decl.params).ok_or(malformed)?;
+            let before = param_binders
+                .iter()
+                .chain(binders.iter().take(field as usize));
+            let mut scope = BTreeMap::new();
+            for (level, binder) in (0u32..).zip(before) {
+                scope.insert(level, InScope::Typed(fresh_env(level), binder.ty));
+            }
             for target in targets {
                 let mut walker = Walker {
                     kernel: &mut *kernel,
                     target,
                     reach: BTreeMap::new(),
+                    reach_typed: BTreeMap::new(),
                     next: bound,
                     depth: Depth::default(),
+                    skip_params: false,
+                    scope: scope.clone(),
+                    walking: Vec::new(),
+                    strict: None,
                 };
-                let env = walker.fresh_env(bound);
+                let env = fresh_env(bound);
                 if !walker.positive(Item::Term(env, binder.ty))? {
                     return Err(refused);
                 }
@@ -197,6 +249,19 @@ enum Target<'s> {
     Param(Lvl),
 }
 
+/// What the walk knows of the type of a variable in scope.
+#[derive(Clone, Debug)]
+enum InScope {
+    /// A parameter, a field before the one walked, or a binder of a function
+    /// type or a tuple type the walk opened: its type, a term under the
+    /// variables before it.
+    Typed(Env, TermId),
+    /// A field or a hypothesis of a branch of a stuck `match` whose
+    /// scrutinee holds no self: its type is made of the scrutinee's, which
+    /// holds none either.
+    Clean,
+}
+
 /// A type the walk reads: a term under an environment while its head shows,
 /// or a value once it had to be evaluated.
 #[derive(Clone, Debug)]
@@ -211,9 +276,26 @@ struct Walker<'k, 'a, S: Terms> {
     target: Target<'k>,
     /// Whether a global's body reaches a type of the cycle, by global.
     reach: BTreeMap<GlobalId, bool>,
+    /// Whether a global's type or body reaches a type of the cycle, through
+    /// the types and bodies of the globals they mention, by global.
+    reach_typed: BTreeMap<GlobalId, bool>,
     /// The level the next fresh variable gets.
     next: u32,
     depth: Depth,
+    /// Whether the walk skips the parameters of a constructor: inside an
+    /// argument of a declared former whose binder is not a `Type`, where
+    /// they repeat the type the argument has (`lang.md` 2.4).
+    skip_params: bool,
+    /// The type of each variable the walk brought into scope, by level.
+    /// Levels are never given twice, so an entry stays true.
+    scope: BTreeMap<u32, InScope>,
+    /// The stuck `match`es whose branches the walk stands in.
+    walking: Vec<MatchId>,
+    /// Set while the walk reads what may not hold a self because it chooses
+    /// a branch of a stuck `match`: the variables whose type holds what the
+    /// walk asks about. A constructor of a self, and a global whose type or
+    /// body reaches one, occur there too.
+    strict: Option<BTreeSet<u32>>,
 }
 
 impl<S: Terms> Walker<'_, '_, S> {
@@ -230,13 +312,6 @@ impl<S: Terms> Walker<'_, '_, S> {
         let value = Value::new(ValueKind::Var(Lvl(self.next), Few::new()));
         self.next = self.next.saturating_add(1);
         value
-    }
-
-    /// The environment of `count` variables at the levels `0..count`.
-    fn fresh_env(&self, count: u32) -> Env {
-        (0..count).fold(Env::new(), |env, level| {
-            env.push(Value::new(ValueKind::Var(Lvl(level), Few::new())))
-        })
     }
 
     fn enter(&mut self, term: Option<TermId>) -> Result<(), Refusal> {
@@ -287,6 +362,24 @@ impl<S: Terms> Walker<'_, '_, S> {
             },
             Term::TypeCon(id) => Ok(self.is_self(id)),
             Term::Global(id) => self.reaches(id),
+            Term::Ctor(id) if self.strict.is_some() => self.ctor_of_self(id),
+            Term::App(head, args) if self.skip_params => {
+                let store = self.kernel.store;
+                let head_node = store.term(head).ok_or_else(|| self.malformed(head))?;
+                let skip = match head_node {
+                    Term::Ctor(ctor) => self.ctor_params(ctor)?,
+                    _ => 0,
+                };
+                if skip == 0 && self.occurs_term(env, local, head)? {
+                    return Ok(true);
+                }
+                for arg in store.terms(args).iter().skip(skip) {
+                    if self.occurs_term(env, local, *arg)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
             Term::Match(id) => {
                 // A `match` is read without its motive, which is a type
                 // about the result and not a part of it.
@@ -295,6 +388,14 @@ impl<S: Terms> Walker<'_, '_, S> {
                     .match_data(id)
                     .ok_or_else(|| self.malformed(term))?;
                 if self.occurs_term(env, local, data.scrutinee)? {
+                    return Ok(true);
+                }
+                // A `match` on an address reads the cell through its address
+                // and its access (`lang.md` 2.6).
+                if let Some(place) = data.place
+                    && (self.occurs_term(env, local, place.at)?
+                        || self.occurs_term(env, local, place.access)?)
+                {
                     return Ok(true);
                 }
                 let store = self.kernel.store;
@@ -344,7 +445,11 @@ impl<S: Terms> Walker<'_, '_, S> {
         match value.kind() {
             ValueKind::Var(level, spine) => {
                 let is_target = matches!(self.target, Target::Param(param) if param == *level);
-                Ok(is_target || self.occurs_spine(spine)?)
+                let tainted = self
+                    .strict
+                    .as_ref()
+                    .is_some_and(|tainted| tainted.contains(&level.0));
+                Ok(is_target || tainted || self.occurs_spine(spine)?)
             }
             ValueKind::Global(id, spine) => Ok(self.reaches(*id)? || self.occurs_spine(spine)?),
             ValueKind::Sort(..)
@@ -374,7 +479,15 @@ impl<S: Terms> Walker<'_, '_, S> {
             }
             ValueKind::Tuple(fields) => self.occurs_values(fields),
             ValueKind::TypeCon(id, args) => Ok(self.is_self(*id) || self.occurs_values(args)?),
-            ValueKind::Ctor(_, args) => self.occurs_values(args),
+            ValueKind::Ctor(id, _) if self.strict.is_some() && self.ctor_of_self(*id)? => Ok(true),
+            ValueKind::Ctor(id, args) => {
+                let skip = if self.skip_params {
+                    self.ctor_params(*id)?
+                } else {
+                    0
+                };
+                self.occurs_values(args.get(skip..).unwrap_or_default())
+            }
             ValueKind::Fix(id, env, spine) => {
                 let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
                 let data = store.fix_data(*id).ok_or(malformed)?;
@@ -393,6 +506,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             ValueKind::Array(..)
             | ValueKind::Frame(_)
             | ValueKind::FieldAt(..)
+            | ValueKind::ArmAt(..)
             | ValueKind::ValueAt(..)
             | ValueKind::FrozenValue(..) => self.occurs_values(&value.memory_parts()),
         }
@@ -452,6 +566,17 @@ impl<S: Terms> Walker<'_, '_, S> {
         Ok(false)
     }
 
+    /// How many parameters of its type a constructor takes before its
+    /// fields.
+    fn ctor_params(&self, id: CtorId) -> Result<usize, Refusal> {
+        let signature = self.kernel.signature;
+        let owner = signature
+            .ctor(id)
+            .and_then(|decl| signature.type_con(decl.type_con))
+            .ok_or_else(|| self.kernel.refuse(Origin::CHECKER, Why::Malformed))?;
+        Ok(self.store().telescope_len(owner.params) as usize)
+    }
+
     fn is_self(&self, id: TypeConId) -> bool {
         matches!(self.target, Target::Selves(selves) if selves.contains(&id))
     }
@@ -463,6 +588,9 @@ impl<S: Terms> Walker<'_, '_, S> {
         let Target::Selves(selves) = self.target else {
             return Ok(false);
         };
+        if self.strict.is_some() {
+            return self.reaches_typed(selves, id);
+        }
         if let Some(known) = self.reach.get(&id) {
             return Ok(*known);
         }
@@ -498,6 +626,64 @@ impl<S: Terms> Walker<'_, '_, S> {
             self.reach.insert(at, false);
         }
         Ok(false)
+    }
+
+    /// True when the type or the body of the global `id` mentions a type of
+    /// the cycle, directly or through the types and bodies of the globals
+    /// they mention: what a global read where no self may stand must not do.
+    fn reaches_typed(&mut self, selves: &[TypeConId], id: GlobalId) -> Result<bool, Refusal> {
+        if let Some(known) = self.reach_typed.get(&id) {
+            return Ok(*known);
+        }
+        let (store, signature) = (self.kernel.store, self.kernel.signature);
+        let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
+        let mut visited: BTreeSet<GlobalId> = BTreeSet::new();
+        let mut stack = vec![id];
+        let mut found = false;
+        while let Some(at) = stack.pop() {
+            if !visited.insert(at) || self.reach_typed.get(&at) == Some(&false) {
+                continue;
+            }
+            if self.reach_typed.get(&at) == Some(&true) {
+                found = true;
+                break;
+            }
+            let decl = signature.global(at).ok_or(malformed)?;
+            let mut out = Vec::new();
+            mentions(store, signature, decl.ty, &mut out).ok_or(malformed)?;
+            if let Some(body) = decl.body {
+                mentions(store, signature, body, &mut out).ok_or(malformed)?;
+            }
+            for node in out {
+                match node {
+                    Node::Type(seen) if selves.contains(&seen) => found = true,
+                    Node::Type(_) => {}
+                    Node::Global(next) => stack.push(next),
+                }
+            }
+            if found {
+                break;
+            }
+        }
+        if found {
+            self.reach_typed.insert(id, true);
+        } else {
+            // Everything the walk visited reaches only what `id` reaches.
+            for at in visited {
+                self.reach_typed.insert(at, false);
+            }
+        }
+        Ok(found)
+    }
+
+    /// True when the constructor `id` makes a value of a type of the cycle.
+    fn ctor_of_self(&self, id: CtorId) -> Result<bool, Refusal> {
+        let decl = self
+            .kernel
+            .signature
+            .ctor(id)
+            .ok_or_else(|| self.kernel.refuse(Origin::CHECKER, Why::Malformed))?;
+        Ok(self.is_self(decl.type_con))
     }
 
     // ---- the rules --------------------------------------------------------
@@ -602,6 +788,9 @@ impl<S: Terms> Walker<'_, '_, S> {
         if !self.occurs_value(&value)? {
             return Ok(true);
         }
+        if let Some((scrutinee, id, env)) = split_match(&value) {
+            return self.stuck_match(scrutinee, id, &env);
+        }
         match value.kind() {
             ValueKind::TypeCon(id, args) => {
                 let items = args.iter().cloned().map(Item::Value).collect();
@@ -632,10 +821,125 @@ impl<S: Terms> Walker<'_, '_, S> {
                     None => Ok(false),
                 }
             }
-            // Anything else, a stuck `match` or an opaque definition among
+            // Anything else, an opaque definition or a `match` called among
             // them: the walk cannot see where the occurrence stands.
             _ => Ok(false),
         }
+    }
+
+    /// A `match` stuck on `scrutinee` (`lang.md` 2.4): no self may choose
+    /// the branch, and each branch is positive. Under the motive's binder
+    /// stands the scrutinee, and under a branch body its fields and then its
+    /// hypotheses (`lang.md` 2.6), each a fresh variable here.
+    fn stuck_match(&mut self, scrutinee: Value, id: MatchId, env: &Env) -> Result<bool, Refusal> {
+        let store = self.kernel.store;
+        let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
+        let data = store.match_data(id).ok_or(malformed)?;
+        // A `match` on an address reads its tag from the cell, not from a
+        // value of a type.
+        if data.place.is_some() || data.type_con.is_some_and(|former| self.is_self(former)) {
+            return Ok(false);
+        }
+        let tainted = self.tainted()?;
+        let chosen = self.strictly(tainted.clone(), |walker| {
+            Ok(walker.occurs_value(&scrutinee)?
+                || walker.occurs_term(&env.push(scrutinee.clone()), 0, data.motive)?)
+        })?;
+        if chosen || self.walking.contains(&id) {
+            return Ok(false);
+        }
+        self.walking.push(id);
+        let answer = self.branches(&data, env, &tainted);
+        self.walking.pop();
+        answer
+    }
+
+    /// The branches and the catch-all of a stuck `match` whose scrutinee and
+    /// motive hold no self: the hypotheses of each branch hold none, and its
+    /// body is positive.
+    fn branches(
+        &mut self,
+        data: &lus_core::term::MatchData,
+        env: &Env,
+        tainted: &BTreeSet<u32>,
+    ) -> Result<bool, Refusal> {
+        let store = self.kernel.store;
+        let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
+        for branch in store.branches(data.branches) {
+            let fields = branch_fields(store, self.kernel.signature, branch).ok_or(malformed)?;
+            let mut inner = env.clone();
+            for _ in 0..fields {
+                inner = inner.push(self.fresh_clean());
+            }
+            let hypotheses = store.telescope(branch.hypotheses).ok_or(malformed)?;
+            for hypothesis in hypotheses {
+                let held = self.strictly(tainted.clone(), |walker| {
+                    walker.occurs_term(&inner, 0, hypothesis.ty)
+                })?;
+                if held {
+                    return Ok(false);
+                }
+                inner = inner.push(self.fresh_clean());
+            }
+            if !self.positive(Item::Term(inner, branch.body))? {
+                return Ok(false);
+            }
+        }
+        match data.default {
+            Some(default) => self.positive(Item::Term(env.clone(), default)),
+            None => Ok(true),
+        }
+    }
+
+    /// The variables in scope whose type holds what the walk asks about.
+    fn tainted(&mut self) -> Result<BTreeSet<u32>, Refusal> {
+        let typed: Vec<(u32, Env, TermId)> = self
+            .scope
+            .iter()
+            .filter_map(|(level, known)| match known {
+                InScope::Typed(env, ty) => Some((*level, env.clone(), *ty)),
+                InScope::Clean => None,
+            })
+            .collect();
+        let mut tainted = BTreeSet::new();
+        for (level, env, ty) in typed {
+            if self.occurs_term(&env, 0, ty)? {
+                tainted.insert(level);
+            }
+        }
+        Ok(tainted)
+    }
+
+    /// Runs `read` with the walk strict: a variable of `tainted`, a
+    /// constructor of a self and a global whose type or body reaches a self
+    /// count as occurrences.
+    fn strictly(
+        &mut self,
+        tainted: BTreeSet<u32>,
+        read: impl FnOnce(&mut Self) -> Result<bool, Refusal>,
+    ) -> Result<bool, Refusal> {
+        let outer = self.strict.replace(tainted);
+        let skip = std::mem::replace(&mut self.skip_params, false);
+        let found = read(self);
+        self.strict = outer;
+        self.skip_params = skip;
+        found
+    }
+
+    /// A fresh variable of the type `ty` under `env`: a binder of a function
+    /// type or of a tuple type the walk opened.
+    fn fresh_typed(&mut self, env: &Env, ty: TermId) -> Value {
+        let level = self.next;
+        self.scope.insert(level, InScope::Typed(env.clone(), ty));
+        self.fresh()
+    }
+
+    /// A fresh variable whose type holds no self: a field or a hypothesis of
+    /// a branch of a stuck `match` that no self chooses.
+    fn fresh_clean(&mut self) -> Value {
+        let level = self.next;
+        self.scope.insert(level, InScope::Clean);
+        self.fresh()
     }
 
     /// A variable applied: positive only when it is the parameter asked
@@ -674,7 +978,9 @@ impl<S: Terms> Walker<'_, '_, S> {
 
     /// A declared former applied, an `extern` or an `axiom` with no body: it
     /// is taken to be positive in its parameters of type `Type` (`lang.md`
-    /// 2.4), and takes no occurrence in the others.
+    /// 2.4), and takes no occurrence in the others, where the parameters of
+    /// a constructor are not read: typing fixes them from the arguments
+    /// before.
     fn declared(&mut self, id: GlobalId, args: Vec<Item>) -> Result<bool, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
@@ -683,14 +989,32 @@ impl<S: Terms> Walker<'_, '_, S> {
             Term::Pi(binders, _, _) => store.telescope(binders).ok_or(malformed)?,
             _ => &[],
         };
+        // The `Give` of a `Trade` and the type a judgment speaks of are read as
+        // no value of the type (`lang.md` 2.4).
+        let builtins = self.kernel.signature.builtins();
+        let contrary = [
+            Known::TradeTrade,
+            Known::PreludeSplits,
+            Known::PreludeObjective,
+            Known::PreludeCapturable,
+            Known::PreludeNoMask,
+        ]
+        .into_iter()
+        .any(|known| builtins.global(known) == Some(id));
         for (at, arg) in args.into_iter().enumerate() {
             let of_type = binders
                 .get(at)
                 .is_some_and(|binder| matches!(store.term(binder.ty), Some(Term::Sort(..))));
-            let fine = if of_type {
+            let positive = !(contrary && at == 0);
+            let fine = if of_type && !positive {
+                !self.occurs(&arg)?
+            } else if of_type {
                 self.positive(arg)?
             } else {
-                !self.occurs(&arg)?
+                let outer = std::mem::replace(&mut self.skip_params, true);
+                let found = self.occurs(&arg);
+                self.skip_params = outer;
+                !found?
             };
             if !fine {
                 return Ok(false);
@@ -710,7 +1034,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             if self.occurs_term(&env, 0, binder.ty)? {
                 return Ok(false);
             }
-            let fresh = self.fresh();
+            let fresh = self.fresh_typed(&env, binder.ty);
             env = env.push(fresh.clone());
             args.push(fresh);
         }
@@ -734,7 +1058,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             if !self.positive(Item::Term(env.clone(), binder.ty))? {
                 return Ok(false);
             }
-            let fresh = self.fresh();
+            let fresh = self.fresh_typed(&env, binder.ty);
             env = env.push(fresh);
         }
         Ok(true)
@@ -754,6 +1078,38 @@ impl<S: Terms> Walker<'_, '_, S> {
         }
         Ok(true)
     }
+}
+
+/// The environment of `count` variables at the levels `0..count`.
+fn fresh_env(count: u32) -> Env {
+    (0..count).fold(Env::new(), |env, level| {
+        env.push(Value::new(ValueKind::Var(Lvl(level), Few::new())))
+    })
+}
+
+/// A value stuck on a `match`, split: what the `match` waits on, the
+/// `match`, and the environment its motive and branches are under. Nothing
+/// when the last thing waiting on the value is not a `match`.
+fn split_match(value: &Value) -> Option<(Value, MatchId, Env)> {
+    let spine = match value.kind() {
+        ValueKind::Var(_, spine)
+        | ValueKind::Global(_, spine)
+        | ValueKind::Fix(_, _, spine)
+        | ValueKind::Decided(_, spine) => spine,
+        _ => return None,
+    };
+    let (Elim::Match(id, env), before) = spine.split_last()? else {
+        return None;
+    };
+    let before: Few<Elim> = before.iter().cloned().collect();
+    let kind = match value.kind() {
+        ValueKind::Var(level, _) => ValueKind::Var(*level, before),
+        ValueKind::Global(global, _) => ValueKind::Global(*global, before),
+        ValueKind::Fix(fix, made, _) => ValueKind::Fix(*fix, made.clone(), before),
+        ValueKind::Decided(decided, _) => ValueKind::Decided(*decided, before),
+        _ => return None,
+    };
+    Some((Value::new(kind), *id, env.clone()))
 }
 
 /// How many binders a list holds, as a number of variables.

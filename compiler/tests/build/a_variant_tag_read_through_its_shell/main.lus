@@ -1,0 +1,38 @@
+// A variant in a local cell is cut at `.A` by a write of `m`: the shell and
+// the access to each field are in scope. `kind` gets the shell alone and
+// reads the tag through it by a `match` on the address; the shell comes
+// back, and the cell is mended where it is asked whole (lang.md 2.6, 2.10).
+
+(Event, Host, Exited, puts) = std.effects;
+(Ref, Access, Shell) = std.memory;
+
+S = type { A(m: u64, n: u64), B(k: u64) };
+
+// The number of the constructor, read through the shell: one load at
+// offset 0.
+kind = function (at: Ref(S), s: 0 S, shell: Shell(at, .Init(s))) -> (k: u64, shell) {
+    match at {
+        .A { (k = 1) }
+        .B { (k = 2) }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    cell: S = .A(m = 5, n = 6);
+    mut cell.m = 7;
+    (k) = kind(at = cell.ref);
+    match k == 1 {
+        .Yes { puts(text = "the shell read .A"); }
+        .No { puts(text = "the shell read another constructor"); }
+    };
+    match cell.ref {
+        .A {
+            match cell.m == 7 {
+                .Yes { puts(text = "the cell was mended at .A"); }
+                .No { puts(text = "the field holds another number"); }
+            };
+        }
+        .B { puts(text = "the cell holds .B"); }
+    };
+    .Ok(value = { })
+};

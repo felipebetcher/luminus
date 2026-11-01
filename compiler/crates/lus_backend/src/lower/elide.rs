@@ -380,7 +380,7 @@ fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
             desired,
             ..
         } => vec![at, expected, desired],
-        Op::AtomicAdd { at, by, .. } | Op::AtomicSub { at, by, .. } => vec![at, by],
+        Op::AtomicRmw { at, by, .. } => vec![at, by],
         Op::ByteOf { number } => vec![number],
         Op::NumberOf { byte } | Op::Freeze { byte } => vec![byte],
         Op::Address { of } | Op::Expose { of } => vec![of],
@@ -952,7 +952,7 @@ impl Ask<'_> {
                         false => Access::Escape,
                     },
                 )),
-                Op::AtomicAdd { at: cell, by, .. } | Op::AtomicSub { at: cell, by, .. } => {
+                Op::AtomicRmw { at: cell, by, .. } => {
                     out.push((
                         at,
                         match *cell == value && *by != value {

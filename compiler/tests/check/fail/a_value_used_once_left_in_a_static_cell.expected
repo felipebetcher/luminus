@@ -1,0 +1,8 @@
+error[LUS4006]: a cell that cannot die: `slot` holds a value used once at the `}` of `main`: a cell of static memory ends `main` empty, or holding a value of class `*`
+  --> compiler/tests/check/fail/a_value_used_once_left_in_a_static_cell/main.lus:15:5
+   |
+15 |     mut slot.deref = .Ticket(number = 7);   //~ ERROR LUS4006
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cell: slot
+   = path: slot.deref
+1 error

@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `device.Device(memory.at_cell(REGS, 2), _)` is in scope for `device`
+error[LUS4018]: there is no access here: no `Device(memory.at_cell(REGS, 2), _)` is in scope for `device`
  --> main.lus:9:5
   |
 9 |     device.write(at = REGS[2].ref, value = 0);
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = binder: device
-  = request: device.Device(memory.at_cell(REGS, 2), _)
+  = request: Device(memory.at_cell(REGS, 2), _)

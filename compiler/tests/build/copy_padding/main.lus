@@ -18,7 +18,7 @@ Entry = type {
     Entry(kind: u8, count: u64, flag: u8),
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     first: Entry = .Entry(kind = 3, count = 40, flag = 1);
     second: Entry = .Entry(kind = 0, count = 0, flag = 0);
     bytes.copy_bytes(

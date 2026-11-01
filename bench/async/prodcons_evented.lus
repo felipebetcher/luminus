@@ -1,0 +1,139 @@
+// prodcons on `evented`: a spawned producer sends 0..999,999 over a channel
+// of 64 cells, then closes it; the root receives and sums them, and joins
+// the producer. A full ring waits on the sender's bell, an empty one on the
+// receiver's, and a side rings the other's only where it said it waits.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref) = std.memory;
+(TaskCell, Listen) = std.driver;
+(Channel, Names, Sender, Receiver, Closed, Drained) = std.channel;
+(evented) = std.evented;
+memory = std.memory;
+driver = std.driver;
+channel = std.channel;
+
+count: u64 = 1000000;
+
+Ring = Channel(u64, 64);
+
+// Sends 0..count - 1, then closes the channel.
+produce = async function (at: Ref(Ring), names: Names, sender: Sender(at, names), space: Listen(at.tx.ref))
+    -> (sent: u64, closed: Closed(at, names), space: Listen(at.tx.ref)) {
+    loop (i: u64 = 0, spins: u64 = 0, sender: Sender(at, names) = sender, space: Listen(at.tx.ref) = space, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
+        match i < count {
+            .No {
+                (closed = shut) = channel.close(at, sender = sender);
+                (sent = i, closed = shut, space = space)
+            }
+            .Yes {
+                waiting = channel.waiting_after(spins);
+                (result = sent, sender = kept) = channel.try_send(at, item = i, waiting, sender = sender);
+                match sent {
+                    .Sent { self(i = i + 1, spins = 0, sender = kept) }
+                    .Full(item) {
+                        match waiting {
+                            .Spins(next) {
+                                .Yield = driver.yield_now().await;
+                                self(i, spins = next, sender = kept)
+                            }
+                            .Sleeps {
+                                .Notify(listen = heard) = driver.notify(ev = at.tx.ref, bound = driver.no_bound, listen = space).await;
+                                self(i, spins, sender = kept, space = heard)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Receives until the channel is closed and empty, and gives the sum.
+receive = async function (at: Ref(Ring), names: Names, receiver: Receiver(at, names), items: Listen(at.rx.ref))
+    -> (sum: u64, drained: Drained(at, names), items: Listen(at.rx.ref)) {
+    loop (sum: u64 = 0, spins: u64 = 0, receiver: Receiver(at, names) = receiver, items: Listen(at.rx.ref) = items, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
+        waiting = channel.waiting_after(spins);
+        match channel.try_recv(at, waiting, receiver = receiver).result {
+            .Got(value, receiver = kept) {
+                (sum = more) = add_wrap(a = sum, b = value);
+                self(sum = more, spins = 0, receiver = kept)
+            }
+            .Empty(receiver = kept) {
+                match waiting {
+                    .Spins(next) {
+                        .Yield = driver.yield_now().await;
+                        self(sum, spins = next, receiver = kept)
+                    }
+                    .Sleeps {
+                        .Notify(listen = heard) = driver.notify(ev = at.rx.ref, bound = driver.no_bound, listen = items).await;
+                        self(sum, spins, receiver = kept, items = heard)
+                    }
+                }
+            }
+            .Ended(drained = all) { (sum, drained = all, items = items) }
+        }
+    }
+};
+
+// Makes the channel, spawns the producer, receives, joins the producer and
+// ends the channel. Gives the sum, or 0 where the producer did not send them
+// all.
+start = async function () -> u64 {
+    (heap = mine) = open_heap();
+    (made = ring_made, state = after_ring) = memory.alloc(T = Ring, state = mine);
+    .Some(value = (at = ch, access = ring_cell, alloc = ring_owned)) = ring_made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    (names = names, sender = sender, space = space, receiver = receiver, items = items) =
+        channel.make(at = ch, cap = 64, access = ring_cell);
+    (made = cell_made, state = after_cell) =
+        memory.alloc(T = TaskCell(produce, (at = ch, names = names, sender = sender, space = space)), state = after_ring);
+    .Some(value = (at = child, access = cell, alloc = owned)) = cell_made else {
+        .None {
+            channel.abandon(at = ch, sender = sender, space = space, receiver = receiver, items = items);
+            memory.free(at = ch, state = after_cell);
+            close_heap();
+            0
+        }
+    };
+    close_heap();
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = produce(at = ch, names = names, sender = sender, space = space), at = child, F = produce, args = (at = ch, names = names, sender = sender, space = space), cell = cell);
+    .Spawn(key, held = promised) = driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = child, key, held = promised);
+    (sum = total, drained = drained, items = items_back) = receive(at = ch, names = names, receiver = receiver, items = items).await;
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    driver.ended(at = child, held = back, joined = driver.surely(joined));
+    (got = (sent, closed = shut, space = space_back)) = memory.move_out(at = child.result.ref);
+    channel.end(at = ch, closed = shut, drained = drained, space = space_back, items = items_back);
+    open_heap();
+    memory.free(at = child);
+    memory.free(at = ch);
+    close_heap();
+    match sent == count {
+        .Yes { total }
+        .No { 0 }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(start, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = driver.block_on(fut = start(), at = cell, rt = here, D = evented) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result == 499999500000 {
+        .Yes { puts(text = "prodcons: the sum is right"); }
+        .No { puts(text = "prodcons: the sum is wrong"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = after, D = evented);
+    close_heap();
+    .Ok(value = { })
+};

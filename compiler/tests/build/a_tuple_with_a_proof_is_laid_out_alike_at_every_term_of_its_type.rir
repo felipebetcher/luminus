@@ -1,0 +1,51 @@
+variant Option_i64 { None; Some(i64); }
+variant Dec { Yes; No; }
+variant Option_i64_tag { None; Some; }
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 7
+    v1 = make Option_i64.Some(v0)
+    v2 = slot Option_i64
+    store v2, v1
+    v3 = call main_dfilled(v2)
+    v4 = const 7
+    v5 = compare eq i64 v3, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
+b1():
+    v6 = make Option_i64.None()
+    store v2, v6
+    v7 = call main_dfilled(v2)
+    v8 = const 0
+    v9 = compare eq i64 v7, v8 : Dec
+    switch v9 { Yes => b3, No => b4 }
+b2():
+    v12 = const 1
+    callsymbol exit(v12)
+    unreachable
+b3():
+    v10 = const 0
+    callsymbol exit(v10)
+    unreachable
+b4():
+    v11 = const 2
+    callsymbol exit(v11)
+    unreachable
+}
+
+function main_dfilled(v0: ptr noalias readonly nonnull deref 16) -> (i64) total {
+b0(v0: ptr):
+    v1 = load v0 : Option_i64_tag
+    switch v1 { None => b1, Some => b2 }
+b1():
+    v2 = const 0
+    return v2
+b2():
+    v3 = const 8
+    v4 = elemaddr inbounds v0, byte, v3
+    v5 = load v4 : i64
+    return v5
+}
+
+main = main_dmain

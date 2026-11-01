@@ -1,0 +1,21 @@
+error[LUS2001]: type mismatch: expected `Access(op, Rd(size = asked.size, tag = t))`, found `Access(op, asked)`
+  --> compiler/tests/elab/fail/a_token_named_after_a_write_has_its_type_before_it/main.lus:13:6
+   |
+13 |     (access)    //~ ERROR LUS2001
+   |      ^^^^^^
+   = expected: Access(op, Rd(size = asked.size, tag = t))
+   = found: Access(op, asked)
+   = difference: at = argument 2, argument 1, argument 1, expected = t, found = asked.tag
+note: `access` went to the cut by field at line 12, and what the checker gives back is found where it is asked, not by this name: leave `access` out
+  --> compiler/tests/elab/fail/a_token_named_after_a_write_has_its_type_before_it/main.lus:13:6
+note: the equation section 3.4 could not prove: `Eq(Rd(size = asked.size, tag = asked.tag), Rd(size = asked.size, tag = t))`
+  --> compiler/tests/elab/fail/a_token_named_after_a_write_has_its_type_before_it/main.lus:13:6
+note: this hole has to prove `Rd(size = asked.size, tag = asked.tag)` equal to `Rd(size = asked.size, tag = t)`
+  --> compiler/tests/elab/fail/a_token_named_after_a_write_has_its_type_before_it/main.lus:13:6
+note: left: Rd(size = asked.size, tag = asked.tag)
+  --> compiler/tests/elab/fail/a_token_named_after_a_write_has_its_type_before_it/main.lus:13:6
+note: right: Rd(size = asked.size, tag = t)
+  --> compiler/tests/elab/fail/a_token_named_after_a_write_has_its_type_before_it/main.lus:13:6
+note: difference: at = argument 1, argument 1, left = asked.tag, right = t
+  --> compiler/tests/elab/fail/a_token_named_after_a_write_has_its_type_before_it/main.lus:13:6
+1 error

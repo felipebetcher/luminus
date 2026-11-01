@@ -1,9 +1,9 @@
 // A branch that gives an `Exited` owes nothing of what is in scope: the local
 // cell that holds a vector, which cannot die, is left in it (lang.md 2.6).
-(Host, puts, open_heap, close_heap, exit, Exited) = std.effects;
+(Event, Host, puts, open_heap, close_heap, exit, Exited) = std.effects;
 vec = std.vec;
 
-pub run = function (host: Host, n: u64) -> Result((host: Host), Exited) {
+pub run = function (done: List(Event), host: Host(done), n: u64) -> Result((done: List(Event), host: Host(done)), Exited) {
     open_heap();
     .Some(value = numbers) = vec.new(cap = 16, T = u64).made else {
         .None {

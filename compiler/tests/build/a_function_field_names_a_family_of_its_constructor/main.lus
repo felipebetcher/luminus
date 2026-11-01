@@ -1,0 +1,32 @@
+// A field of a constructor is a function whose type names a family that
+// another field of the same constructor holds. A function value is a code
+// address, whatever the types of its binders, so the record has a layout
+// (lang.md 2.5, 5).
+
+(Event, Host, puts) = std.effects;
+memory = std.memory;
+
+Check = type {
+    Check(Fact: function (n: u64) -> 0 Type, test: function (n: u64) -> Maybe(Fact(n))),
+};
+
+Small = function (n: u64) -> 0 Type { Lt(nat(n), 10) };
+
+below_ten = function (n: u64) -> Maybe(Small(n)) {
+    match n < 10 {
+        .Yes(proof = proof) { .Yes(proof = proof) }
+        .No { .No }
+    }
+};
+
+// Read at run time, so that the call below is not computed by the checker.
+seven = memory.static(value = 7, T = u64);
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    check: Check = .Check(test = below_ten, Fact = Small);
+    .Check(test = run) = check;
+    match run(n = seven.deref) {
+        .Yes { puts(text = "the test ran through its field"); }
+        .No { puts(text = "the test said no"); }
+    };
+};

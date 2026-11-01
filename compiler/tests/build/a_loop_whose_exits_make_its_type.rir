@@ -1,0 +1,115 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the dependent loop turned five times"
+string s1 = "the dependent loop turned another count"
+string s2 = "the plain loop gave 10"
+string s3 = "the plain loop gave another number"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const i8 1
+    v1 = const i8 2
+    v2 = const i8 3
+    v3 = const i8 4
+    v4 = slot [i8; 4]
+    v5 = const 0
+    v6 = elemaddr inbounds v4, i8, v5
+    store v6, v0
+    v7 = const 1
+    v8 = elemaddr inbounds v4, i8, v7
+    store v8, v1
+    v9 = const 2
+    v10 = elemaddr inbounds v4, i8, v9
+    store v10, v2
+    v11 = const 3
+    v12 = elemaddr inbounds v4, i8, v11
+    store v12, v3
+    v13 = const 5
+    v14 = call main_ddependent(v4, v13)
+    v15 = const 5
+    v16 = compare eq i64 v14, v15 : Dec
+    switch v16 { Yes => b1, No => b2 }
+b1():
+    v17 = string s0
+    v18 = callsymbol puts(v17)
+    jump b3()
+b2():
+    v19 = string s1
+    v20 = callsymbol puts(v19)
+    jump b3()
+b3():
+    v21 = const 5
+    v22 = int add i64 v14, v21
+    v23 = call main_dplain(v22)
+    v24 = const 10
+    v25 = compare eq i64 v23, v24 : Dec
+    switch v25 { Yes => b4, No => b5 }
+b4():
+    v26 = string s2
+    v27 = callsymbol puts(v26)
+    jump b6()
+b5():
+    v28 = string s3
+    v29 = callsymbol puts(v28)
+    jump b6()
+b6():
+    return
+}
+
+function main_ddependent(v0: ptr noalias readonly nonnull deref 4, v1: i64) -> (i64) total {
+b0(v0: ptr, v1: i64):
+    v2 = const 0
+    jump b1(v2)
+b1(v3: i64):
+    v4 = compare ult i64 v3, v1 : Dec
+    switch v4 { Yes => b2, No => b3 }
+b2():
+    call main_dtouch(v0)
+    v5 = const 100
+    v6 = compare ult i64 v3, v5 : Dec
+    switch v6 { Yes => b4, No => b5 }
+b3():
+    jump b6(v3)
+b4():
+    v7 = const 1
+    v8 = int addnuw i64 v3, v7
+    jump b1(v8)
+b5():
+    jump b6(v3)
+b6(v9: i64):
+    return v9
+}
+
+function main_dplain(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v1, v0)
+b1(v2: i64, v3: i64):
+    v4 = const 3
+    v5 = compare ult i64 v2, v4 : Dec
+    switch v5 { Yes => b2, No => b3 }
+b2():
+    v6 = const 0
+    v7 = compare ult i64 v6, v3 : Dec
+    switch v7 { Yes => b4, No => b5 }
+b3():
+    jump b6(v2, v3)
+b4():
+    v8 = const 1
+    v9 = int addnuw i64 v2, v8
+    v10 = const 1
+    v11 = int subnuw i64 v3, v10
+    jump b1(v9, v11)
+b5():
+    jump b6(v2, v3)
+b6(v12: i64, v13: i64):
+    v14 = int add i64 v12, v13
+    return v14
+}
+
+function main_dtouch(v0: ptr noalias readonly nonnull deref 4) -> () total {
+b0(v0: ptr):
+    return
+}
+
+main = main_dmain

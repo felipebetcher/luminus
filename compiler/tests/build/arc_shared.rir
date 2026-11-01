@@ -1,9 +1,9 @@
 variant niche Option_ptr { None; Some(ptr); }
 variant Running_ptr_i64 { Started(ptr); Done(i64); }
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
 variant u64_checked { value(i64); overflow; }
 variant Result_i64 { Ok(i64); Error; }
+variant Dec { Yes; No; }
 variant Result_ptr_ptr { Ok(ptr); Error(ptr); }
 layout Block = struct { i64, i64 }
 layout thread = struct { i64, i64, code, ptr }
@@ -77,39 +77,34 @@ b5(v8: ptr):
 
 function std_darc_dclone_d2(v0: ptr nonnull) -> (ptr, Option_ptr) {
 b0(v0: ptr):
-    v1 = const 1
-    jump b1(v1)
-b1(v2: i64):
-    v3 = const 0
-    v4 = compare eq i64 v2, v3 : Dec
-    switch v4 { Yes => b2, No => b3 }
-b2():
-    v5 = make Option_ptr.None()
-    return v0, v5
+    v1 = fieldaddr v0, Block, 0
+    v2 = atomicload relaxed v1
+    jump b1(v2)
+b1(v3: i64):
+    v4 = const 1
+    v5 = checked add i64 v3, v4 : u64_checked
+    switch v5 { value => b2, overflow => b3 }
+b2(v6: i64):
+    v8 = int addnuw i64 v3, v4
+    v9 = make Result_i64.Ok(v8)
+    jump b4(v9)
 b3():
-    v6 = const 1
-    v7 = checked add i64 v2, v6 : u64_checked
-    switch v7 { value => b4, overflow => b5 }
-b4(v8: i64):
-    v10 = make Result_i64.Ok(v8)
-    jump b6(v10)
-b5():
-    v11 = make Result_i64.Error()
-    jump b6(v11)
-b6(v9: Result_i64):
-    switch v9 { Ok => b7, Error => b8 }
-b7(v12: i64):
-    v13 = fieldaddr v0, Block, 0
-    v14, v15 = atomicexchange relaxed relaxed v13, v2, v12 : Dec
-    switch v15 { Yes => b9, No => b10 }
-b8():
-    v17 = make Option_ptr.None()
-    return v0, v17
-b9():
-    v16 = make Option_ptr.Some(v0)
+    v10 = make Result_i64.Error()
+    jump b4(v10)
+b4(v7: Result_i64):
+    switch v7 { Ok => b5, Error => b6 }
+b5(v11: i64):
+    v12 = fieldaddr v0, Block, 0
+    v13, v14 = atomicexchange relaxed relaxed v12, v3, v11 : Dec
+    switch v14 { Yes => b7, No => b8 }
+b6():
+    v16 = make Option_ptr.None()
     return v0, v16
-b10():
-    jump b1(v14)
+b7():
+    v15 = make Option_ptr.Some(v0)
+    return v0, v15
+b8():
+    jump b1(v13)
 }
 
 function examples_darc__shared_dhandle__or__end(v0: Option_ptr) -> (ptr nonnull) {

@@ -3,9 +3,9 @@
 // the literal at the key's width are decided there (lang.md 2.11). Each
 // takes the host, so each call runs.
 
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 
-first = function (host: Host, width: const Width) -> (x: Integer(.Unsigned, width), small: Lt(nat(x), 10), host) {
+first = function (done: List(Event), host: Host(done), width: const Width) -> (x: Integer(.Unsigned, width), small: Lt(nat(x), 10), host) {
     match width {
         .W8 { (x = 3, host = host) }
         .W16 { (x = 4, host = host) }
@@ -14,11 +14,11 @@ first = function (host: Host, width: const Width) -> (x: Integer(.Unsigned, widt
     }
 };
 
-zero = function (host: Host, sign: const Sign, width: const Width) -> (x: Integer(sign, width), host) {
+zero = function (done: List(Event), host: Host(done), sign: const Sign, width: const Width) -> (x: Integer(sign, width), host) {
     (x = 0, host = host)
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     a = first(width = .W8).x;
     b = first(width = .W64).x;
     c = convert(x = a, sign = .Unsigned, width = .W64);

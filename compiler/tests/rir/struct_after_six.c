@@ -33,9 +33,10 @@ long long lus_compete(long long a, long long b, long long c, long long d,
     return a + b + c + d + p.a + p.b + q.a + q.b + g;
 }
 
-// A struct of ONE word after six words. C does not put it through memory: the
-// one eightbyte lands on the stack as a plain word. The three below are the
-// three things that one word can hold.
+// A struct of ONE eightbyte after six words. C does not put it through
+// memory: the one eightbyte lands on the stack as a plain word. The three
+// below are a number, an address, and the tag of one byte of a variant with
+// no field (lang.md 5).
 
 struct one {
     long long a;
@@ -46,7 +47,7 @@ struct cell {
 };
 
 struct flag {
-    unsigned long long tag;
+    unsigned char tag;
 };
 
 long long lus_one_after_six(long long a, long long b, long long c, long long d,

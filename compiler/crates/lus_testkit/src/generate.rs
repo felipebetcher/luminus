@@ -56,7 +56,7 @@ pub fn program(seed: u64) -> Generated {
     );
     text.push_str(HEADER);
     text.push_str(&writer.top);
-    text.push_str("main = function (host: Host) -> (host) {\n");
+    text.push_str("main = function (host: Host(.Nil)) -> (host: Host(_)) {\n");
     text.push_str(&writer.main);
     text.push_str("    puts(text = \"done\");\n};\n");
     Generated {
@@ -67,7 +67,7 @@ pub fn program(seed: u64) -> Generated {
 
 /// What every program imports, and the helpers its cells use.
 const HEADER: &str = "\
-(Host, puts, open_heap, close_heap) = std.effects;
+(Event, Host, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, alloca) = std.memory;
 memory = std.memory;
 bytes = std.bytes;
@@ -1130,13 +1130,13 @@ impl Writer {
             let body = std::mem::replace(&mut self.main, before);
             let params = std::mem::take(&mut self.params);
             let name = self.fresh("test");
-            let mut binders = vec!["host: Host".to_string()];
+            let mut binders = vec!["done: List(Event), host: Host(done)".to_string()];
             let mut args = Vec::new();
             for (param, ty, value) in &params {
                 binders.push(format!("{param}: {}", ty.name()));
                 args.push(format!("{param} = {value}"));
             }
-            let mut result = "host".to_string();
+            let mut result = "host: Host(append(_, done))".to_string();
             if let Some((taken, given)) = tokens {
                 binders.push(taken);
                 result.push_str(", ");

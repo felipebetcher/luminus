@@ -16,7 +16,11 @@
 (let
   (tuple
     (field_pat
+      (name Event))
+    (field_pat
       (name Host))
+    (field_pat
+      (name Blocking))
     (field_pat
       (name exit))
     (field_pat
@@ -77,9 +81,18 @@
     (binder thread
       (type
         (name ThreadId)))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (name done)))))
     (binder root
       (type
         (call
@@ -88,10 +101,24 @@
             (name thread))
           (arg
             (ctor Top)))))
+    (binder may
+      (type
+        (name Blocking)))
     (result
       (tuple_type
-        (given host)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
         (given root)
+        (given may)
         (binder result
           (type
             (call
@@ -150,9 +177,18 @@
               (name Arc)
               (arg
                 (name value)))))))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (name done)))))
     (result
       (call
         (name Result)
@@ -166,7 +202,10 @@
                     (name value)))))
             (binder host
               (type
-                (name Host)))))
+                (call
+                  (name Host)
+                  (arg
+                    (name done)))))))
         (arg
           (name Exited))))
     (body
@@ -200,7 +239,10 @@
   (function
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (ctor Nil)))))
     (result
       (name Exited))
     (body
@@ -391,42 +433,50 @@
           (tuple
             (field_pat got
               (name from_first)))
-          (call
-            (path
-              (name threads)
-              finish)
-            (arg running
-              (name first))))
+          (path
+            (call
+              (path
+                (name threads)
+                finish)
+              (arg running
+                (name first)))
+            result))
         (let
           (tuple
             (field_pat got
               (name from_second)))
-          (call
-            (path
-              (name threads)
-              finish)
-            (arg running
-              (name second))))
+          (path
+            (call
+              (path
+                (name threads)
+                finish)
+              (arg running
+                (name second)))
+            result))
         (let
           (tuple
             (field_pat got
               (name from_third)))
-          (call
-            (path
-              (name threads)
-              finish)
-            (arg running
-              (name third))))
+          (path
+            (call
+              (path
+                (name threads)
+                finish)
+              (arg running
+                (name third)))
+            result))
         (let
           (tuple
             (field_pat got
               (name from_fourth)))
-          (call
-            (path
-              (name threads)
-              finish)
-            (arg running
-              (name fourth))))
+          (path
+            (call
+              (path
+                (name threads)
+                finish)
+              (arg running
+                (name fourth)))
+            result))
         (let
           (name total)
           (binary +

@@ -1,0 +1,8 @@
+error[LUS4005]: a read of a cell that is not full: `b` is not known to hold no empty cell: the layout of `W(T)` is not known: `Filled` of it does not compute, and only a fact in scope gives it
+  --> compiler/tests/check/fail/filled_at_a_sum_whose_built_constructors_wait_on_a_variable/main.lus:13:57
+   |
+13 | b_filled = function (T: Type, b: 0 W(T)) -> Filled(b) { _ };   //~ ERROR LUS4005
+   |                                                         ^
+   = type: W(T)
+   = value: b
+1 error

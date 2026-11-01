@@ -68,6 +68,14 @@ extern in_mono : tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b
 roles in_mono(a implicit, b implicit, le implicit, saw implicit)
 extern in_join : tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)))
 roles in_join(a implicit, b implicit, left implicit, right implicit)
+extern Sees : function (v: View) -> tracked Type
+roles Sees(v positional)
+extern sees_intro : tracked function (v: View, saw: In(v)) -> (sees: Sees(v))
+roles sees_intro(v implicit, saw implicit)
+extern sees_elim : tracked function (v: View, sees: Sees(v)) -> (sees'1: Sees(v), saw: In(v))
+roles sees_elim(v implicit, sees found)
+extern sees_forget : tracked function (v: View, sees: Sees(v)) -> Unit
+roles sees_forget(v implicit, sees found)
 extern at_intro : tracked function (P: tracked Type, held: P) -> (v: View, saw: In(v), kept: At(P, v))
 roles at_intro(P implicit, held found)
 extern at_elim : tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v)) -> (held: P)
@@ -100,6 +108,8 @@ pending_pair = function (P: tracked Type, Q: tracked Type, thread: ThreadId, lef
 pending_unpair : tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId, pending: Pending((left: P, right: Q), thread)) -> (left: Pending(P, thread), right: Pending(Q, thread))
 roles pending_unpair(P implicit, Q implicit, thread implicit, pending found)
 pending_unpair = function (P: tracked Type, Q: tracked Type, thread: ThreadId, pending: Pending((left: P, right: Q), thread)) { match pending as _ return (left: Pending(P, thread), right: Pending(Q, thread)) { (seen, will, paired) with (_: 0 Eq(Pending((left: P, right: Q), thread), pending, (seen, will, paired))) => { at_unpair(P = P, Q = Q, v = seen, kept = paired): tracked (left: At(P, seen), right: At(Q, seen)) = at_unpair(P, Q, seen, paired); match at_unpair(P = P, Q = Q, v = seen, kept = paired) as _'1 return (left: Pending(P, thread), right: Pending(Q, thread)) { (left_kept, right_kept) with (_'1: 0 Eq((left: At(P, seen), right: At(Q, seen)), at_unpair(P = P, Q = Q, v = seen, kept = paired), (left_kept, right_kept))) => ((seen, will, left_kept), (seen, will, right_kept)), }; }, }; }
+extern acquires_none : tracked function (thread: ThreadId) -> (will: Acquires(none, thread))
+roles acquires_none(thread implicit)
 extern released_none : tracked function (thread: ThreadId) -> (did: Releases(none, thread))
 roles released_none(thread implicit)
 extern releases_in : tracked function (v: View, thread: ThreadId, bound: Bound, did: Releases(v, thread), mask: Mask(thread, bound)) -> (saw: In(v), mask'1: Mask(thread, bound))
@@ -175,10 +185,10 @@ Rmw erased : Type
 Rmw = Rmw
 rmw_value erased : function (op: Rmw, value: Nat, by: Nat) -> Nat
 roles rmw_value(op positional, value positional, by positional)
-rmw_value = function (op: Rmw, value: Nat, by: Nat) { match op as _ return Nat { Add with (_: 0 Eq(Rmw, op, Add)) => add(value, by), Sub with (_: 0 Eq(Rmw, op, Sub)) => sub(value, by), }; }
+rmw_value = function (op: Rmw, value: Nat, by: Nat) { match op as _ return Nat { Add with (_: 0 Eq(Rmw, op, Add)) => add(value, by), Sub with (_: 0 Eq(Rmw, op, Sub)) => sub(value, by), Or with (_: 0 Eq(Rmw, op, Or)) => bitwise(Or, 64, value, by), And with (_: 0 Eq(Rmw, op, And)) => bitwise(And, 64, value, by), }; }
 RmwFits erased : function (op: Rmw, value: Nat, by: Nat) -> 0 Type
 roles RmwFits(op positional, value positional, by positional)
-RmwFits = function (op: Rmw, value: Nat, by: Nat) { match op as _ return 0 Type { Add with (_: 0 Eq(Rmw, op, Add)) => Lt(add(value, by), pow2(64)), Sub with (_: 0 Eq(Rmw, op, Sub)) => Le(by, value), }; }
+RmwFits = function (op: Rmw, value: Nat, by: Nat) { match op as _ return 0 Type { Add with (_: 0 Eq(Rmw, op, Add)) => Lt(add(value, by), pow2(64)), Sub with (_: 0 Eq(Rmw, op, Sub)) => Le(by, value), Or with (_: 0 Eq(Rmw, op, Or)) => Unit, And with (_: 0 Eq(Rmw, op, And)) => Unit, }; }
 extern rmw : function (at: Ref(u64), by: u64, op: const Rmw, order: const Order, id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View, released: View, open: Eq(Phase, rule(value), Open), never_held: function (any: u64) -> Not(Eq(Phase, rule(any), Held)), fits: RmwFits(op, nat(W64, value), nat(W64, by)), cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before), did: Did(order, released, thread), mask: Mask(thread, bound)) -> (old: u64, same: Eq(u64, old, value), new: 0 u64, updated: Eq(Nat, nat(W64, new), rmw_value(op, nat(W64, value), nat(W64, by))), next: Write, now: View, cell'1: Cell(at, id, rule, new, next), seen'1: At(Seen(at, id, part), now), saw'1: In(now), after: ViewLe(before, now), above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, new), turn: At(TurnOf(at, id, rule, new, next), now), carries: Carries(order, released, now, view(next)), read: Acquired(order, view(next), now, thread), mask'1: Mask(thread, bound))
 roles rmw(at named, by named, op implicit, order implicit, id implicit, rule implicit, value implicit, w implicit, part implicit, thread implicit, bound implicit, before implicit, released implicit, open implicit, never_held implicit, fits implicit, cell found, seen found, saw implicit, did implicit, mask found)
 extern SeqCell erased : function (at: Ref(u64), id: Name, value: u64) -> tracked Type
@@ -198,6 +208,24 @@ extern seq_compare_exchange : function (at: Ref(u64), expected: u64, desired: u6
 roles seq_compare_exchange(at named, expected named, desired named, id implicit, value implicit, part implicit, thread implicit, bound implicit, before implicit, cell found, seen found, saw implicit, mask found)
 extern seq_rmw : function (at: Ref(u64), by: u64, op: const Rmw, id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Bound, before: View, fits: RmwFits(op, nat(W64, value), nat(W64, by)), cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before), mask: Mask(thread, bound)) -> (old: u64, same: Eq(u64, old, value), new: 0 u64, updated: Eq(Nat, nat(W64, new), rmw_value(op, nat(W64, value), nat(W64, by))), now: View, cell'1: SeqCell(at, id, new), seen'1: At(Seen(at, id, part), now), saw'1: In(now), after: ViewLe(before, now), mask'1: Mask(thread, bound))
 roles seq_rmw(at named, by named, op implicit, id implicit, value implicit, part implicit, thread implicit, bound implicit, before implicit, fits implicit, cell found, seen found, saw implicit, mask found)
+extern RiseCell erased : function (at: Ref(u64), id: Name, value: u64, w: Write) -> tracked Type
+roles RiseCell(at positional, id positional, value positional, w positional)
+extern rise_share : tracked function (at: Ref(u64), value: 0 u64, P: tracked Type, access: Access(u64, at, Init(u64, value), 1), publish: P) -> (id: Name, w: Write, cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1), saw: In(view(w)), published: At(P, view(w)), wrote: Wrote(id, w, value), turn: Turn(at, id, w))
+roles rise_share(at named, value implicit, P implicit, access found, publish found)
+extern rise_unshare : tracked function (at: Ref(u64), id: Name, value: 0 u64, w: Write, cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1), turn: Turn(at, id, w)) -> (access: Access(u64, at, Init(u64, value), 1))
+roles rise_unshare(at named, id implicit, value implicit, w implicit, cell found, seen found, turn found)
+extern rise_whole_seen : tracked function (at: Ref(u64), id: Name, value: 0 u64, w: Write, cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1)) -> (cell'1: RiseCell(at, id, value, w), seen'1: Seen(at, id, 1), saw: In(view(w)))
+roles rise_whole_seen(at named, id implicit, value implicit, w implicit, cell found, seen found)
+extern rise_turn_last : tracked function (at: Ref(u64), id: Name, value: 0 u64, w: Write, r: Write, mine: 0 u64, cell: RiseCell(at, id, value, w), turn: Turn(at, id, r), wrote: Wrote(id, r, mine)) -> (cell'1: RiseCell(at, id, value, w), turn'1: Turn(at, id, r), same: Eq(Write, r, w), value'1: Eq(u64, mine, value))
+roles rise_turn_last(at named, id implicit, value implicit, w implicit, r implicit, mine implicit, cell found, turn found, wrote implicit)
+extern rise_below : tracked function (at: Ref(u64), id: Name, value: 0 u64, w: Write, r: Write, got: 0 u64, cell: RiseCell(at, id, value, w), wrote: Wrote(id, r, got)) -> (cell'1: RiseCell(at, id, value, w), below: Le(nat(W64, got), nat(W64, value)))
+roles rise_below(at named, id implicit, value implicit, w implicit, r implicit, got implicit, cell found, wrote implicit)
+extern risen : tracked function (at: Ref(u64), id: Name, value: 0 u64, w: Write, r1: Write, v1: 0 u64, r2: Write, v2: 0 u64, cell: RiseCell(at, id, value, w), first: Wrote(id, r1, v1), second: Wrote(id, r2, v2), le: Le(nat(W64, v1), nat(W64, v2))) -> (cell'1: RiseCell(at, id, value, w), le'1: ViewLe(view(r1), view(r2)))
+roles risen(at named, id implicit, value implicit, w implicit, r1 implicit, v1 implicit, r2 implicit, v2 implicit, cell found, first implicit, second implicit, le implicit)
+extern rise_load : function (at: Ref(u64), order: const Order, id: Name, value: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View, cell: RiseCell(at, id, value, w), seen: Seen(at, id, part), saw: In(before), mask: Mask(thread, bound)) -> (got: u64, r: Write, now: View, cell'1: RiseCell(at, id, value, w), seen'1: At(Seen(at, id, part), now), saw'1: In(now), after: ViewLe(before, now), wrote: Wrote(id, r, got), below: Le(nat(W64, got), nat(W64, value)), read: Acquired(order, view(r), now, thread), mask'1: Mask(thread, bound))
+roles rise_load(at named, order implicit, id implicit, value implicit, w implicit, part implicit, thread implicit, bound implicit, before implicit, cell found, seen found, saw implicit, mask found)
+extern rise_store : function (at: Ref(u64), value: u64, order: const Order, id: Name, old: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View, cell: RiseCell(at, id, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before), grows: Lt(nat(W64, old), nat(W64, value)), knows: ViewLe(view(w), before), mask: Mask(thread, bound)) -> (next: Write, now: View, cell'1: RiseCell(at, id, value, next), seen'1: At(Seen(at, id, part), now), saw'1: In(now), turn'1: At(Turn(at, id, next), now), wrote: Wrote(id, next, value), after: ViewLe(before, now), carries: ViewLe(now, view(next)), behind: ViewLe(view(next), now), mask'1: Mask(thread, bound))
+roles rise_store(at named, value named, order implicit, id implicit, old implicit, w implicit, part implicit, thread implicit, bound implicit, before implicit, cell found, seen found, turn found, saw implicit, grows implicit, knows implicit, mask found)
 roles Order.Relaxed()
 roles Order.Acquire()
 roles Order.Release()
@@ -212,3 +240,5 @@ roles Phase.Final()
 roles Write.Write(stamp positional, seen positional)
 roles Rmw.Add()
 roles Rmw.Sub()
+roles Rmw.Or()
+roles Rmw.And()

@@ -1,0 +1,38 @@
+// group.lus
+// The async side of a task group of driver.lus: the wait for a member's end.
+
+(Ref) = std.memory;
+(Machine, Bound, GroupCell, Group) = std.driver;
+(Stopped) = std.system;
+driver = std.driver;
+
+// Waits until a member of the group in the cell `at` may have ended, within
+// `bound`, and gives the group back. It looks first: where a member ended that `next`
+// has not answered, it ends at once and asks nothing, so the program may
+// wait before it looks, or after `next` said `.NotYet` (lang.md 4.11). Where
+// no seat is live, no member will end, and it ends at once too. Otherwise it
+// sets the group's `waiter` and looks again (`armed_mask`), and asks
+// `.JoinNext` where that look finds none ended either, lending the driver
+// the right to `waiter` for the wait. On a driver that runs
+// the members on this thread no member runs between the look and the wait;
+// one that runs them apart sleeps on `waiter`, and a member that ends after
+// the look reads it there and wakes the sleep. Its result says nothing of
+// which: `next` looks again.
+pub join_next = async function (
+    F: const Machine,
+    n: const Nat,
+    at: Ref(GroupCell(F, n)),
+    members: 0 List(Option(F.Args)),
+    group: Group(at, members),
+    bound: Bound,
+) -> (result: Result(Unit, Stopped), group: Group(at, members)) {
+    (mask = ended, live = seated, group = looked) = driver.ended_mask(at, F = F, n = n, members = members, group = group);
+    .Yes = ended == 0 else { .No { (result = .Ok(value = .Unit), group = looked) } };
+    .No = seated == 0 else { .Yes { (result = .Ok(value = .Unit), group = looked) } };
+    (mask = after, group = armed) = driver.armed_mask(at, F = F, n = n, members = members, group = looked);
+    .Yes = after == 0 else { .No { (result = .Ok(value = .Unit), group = armed) } };
+    (ids = ids, kept = kept, loan = loan, lent = lent) = driver.lend_waiter(at, F = F, n = n, members = members, group = armed);
+    .JoinNext(result, loan = back) = driver.wait_next(head = at.front.head.ref, bound, wg = ids.wg, wid = ids.wid, part = kept, loan = loan).await;
+    (group = again) = driver.unlend_waiter(at, F = F, n = n, members = members, ids = ids, kept = kept, lent = lent, loan = back);
+    (result, group = again)
+};

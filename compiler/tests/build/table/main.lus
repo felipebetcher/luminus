@@ -39,7 +39,7 @@ whole = function () -> Pair {
 
 // The index is read from an array in the frame, so the call of `power` is no
 // closed computation: it runs.
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     inputs: Array(u64, 2) = [3, 0];
     high = power(index = inputs[0]);
     low = power(index = inputs[1]);

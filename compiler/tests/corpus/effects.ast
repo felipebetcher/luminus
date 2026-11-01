@@ -11,20 +11,76 @@
   (path
     (name std)
     memory))
-(extern (pub) Host
-  (type
-    (mark tracked
-      (type))))
 (extern (pub) Str
   (type
     (mark *
       (type))))
+(def (pub) Event
+  (mark 0
+    (type_def
+      (ctor_decl (pub) Read
+        (fields
+          (binder descriptor
+            (type
+              (name i32)))
+          (binder bytes
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u8)))))))
+      (ctor_decl (pub) Wrote
+        (fields
+          (binder descriptor
+            (type
+              (name i32)))
+          (binder bytes
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u8)))))))
+      (ctor_decl (pub) Put
+        (fields
+          (binder text
+            (type
+              (name Str)))))
+      (ctor_decl (pub) Spawned)
+      (ctor_decl (pub) Joined
+        (fields
+          (binder did
+            (type
+              (call
+                (name List)
+                (arg
+                  (self_type))))))))))
+(extern (pub) Host
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
+      (result
+        (mark tracked
+          (type))))))
 (extern (pub) puts
   (type
     (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
       (binder host
         (type
-          (name Host)))
+          (call
+            (name Host)
+            (arg
+              (name done)))))
       (binder text
         (type
           (call
@@ -50,14 +106,263 @@
               (name part)))))
       (result
         (tuple_type
-          (given host)
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (call
+                        (ctor Put)
+                        (arg
+                          (name bytes))))
+                    (arg
+                      (name done)))))))
           (given read))))))
+(extern (pub) fork_host
+  (type
+    (mark tracked
+      (function
+        (binder done
+          (type
+            (call
+              (name List)
+              (arg
+                (name Event)))))
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (name done)))))
+        (result
+          (tuple_type
+            (binder host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (ctor Cons)
+                      (arg
+                        (ctor Spawned))
+                      (arg
+                        (name done)))))))
+            (binder child
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (ctor Nil)))))))))))
+(extern (pub) join_host
+  (type
+    (mark tracked
+      (function
+        (binder done
+          (type
+            (call
+              (name List)
+              (arg
+                (name Event)))))
+        (binder did
+          (type
+            (call
+              (name List)
+              (arg
+                (name Event)))))
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (name done)))))
+        (binder child
+          (type
+            (call
+              (name Host)
+              (arg
+                (name did)))))
+        (result
+          (tuple_type
+            (binder host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (ctor Cons)
+                      (arg
+                        (call
+                          (ctor Joined)
+                          (arg
+                            (name did))))
+                      (arg
+                        (name done)))))))))))))
+(def (pub) Aside
+  (mark tracked
+    (type_def
+      (params
+        (binder done
+          (type
+            (call
+              (name List)
+              (arg
+                (name Event))))))
+      (ctor_decl Aside
+        (fields
+          (binder ran
+            (type
+              (call
+                (name List)
+                (arg
+                  (name Event)))))
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (name ran))
+                    (arg
+                      (name done))))))))))))
+(def (pub) set_aside
+  (mark tracked
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
+      (result
+        (tuple_type
+          (binder aside
+            (type
+              (call
+                (name Aside)
+                (arg
+                  (name done)))))))
+      (body
+        (block
+          (tail
+            (tuple
+              (arg aside
+                (call
+                  (ctor Aside)
+                  (arg ran
+                    (ctor Nil))
+                  (arg host
+                    (name host)))))))))))
+(def (pub) take_back
+  (mark tracked
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
+      (binder aside
+        (type
+          (call
+            (name Aside)
+            (arg
+              (name done)))))
+      (result
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (hole))
+                    (arg
+                      (name done)))))))))
+      (body
+        (block
+          (let
+            (ctor Aside
+              (fields
+                (field_pat host
+                  (name back))))
+            (name aside))
+          (tail
+            (tuple
+              (arg host
+                (name back)))))))))
+(def (pub) put_back
+  (mark tracked
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
+      (binder ran
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (call
+                (name append)
+                (arg
+                  (name ran))
+                (arg
+                  (name done)))))))
+      (result
+        (tuple_type
+          (binder aside
+            (type
+              (call
+                (name Aside)
+                (arg
+                  (name done)))))))
+      (body
+        (block
+          (tail
+            (tuple
+              (arg aside
+                (call
+                  (ctor Aside)
+                  (arg ran
+                    (name ran))
+                  (arg host
+                    (name host)))))))))))
 (def (pub) open_heap
   (mark tracked
     (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
       (binder host
         (type
-          (name Host)))
+          (call
+            (name Host)
+            (arg
+              (name done)))))
       (result
         (tuple_type
           (given host)
@@ -73,9 +378,18 @@
 (def (pub) close_heap
   (mark tracked
     (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
       (binder host
         (type
-          (name Host)))
+          (call
+            (name Host)
+            (arg
+              (name done)))))
       (binder heap
         (type
           (name Heap)))
@@ -87,15 +401,28 @@
           (let
             (ctor Heap)
             (name heap)))))))
+(extern (pub) Blocking
+  (type
+    (mark tracked
+      (type))))
 (def (pub) Exited
   (mark tracked
     (type_def)))
 (extern (pub) exit
   (type
     (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
       (binder host
         (type
-          (name Host)))
+          (call
+            (name Host)
+            (arg
+              (name done)))))
       (binder status
         (type
           (name u64)))

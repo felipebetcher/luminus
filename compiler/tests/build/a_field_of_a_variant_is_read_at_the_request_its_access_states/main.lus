@@ -1,0 +1,36 @@
+// A reply is indexed by the request it answers, and the mail holds it with
+// the request erased. Once `.Refl = told` makes the request `.Sleep`, the
+// field read out of the mail is at that request, as the access states it,
+// so `.Slept` is the only constructor its type leaves (lang.md 2.10).
+
+(Host, exit, Exited) = std.effects;
+(Ref, Access) = std.memory;
+memory = std.memory;
+
+Request = type { Sleep(n: u64), Yield };
+
+Reply = type (want: Request) {
+    Slept(n: 0 u64, v: u64): Self(.Sleep(n)),
+    Yielded(w: u64): Self(.Yield),
+};
+
+Mail = type { Asked(want: Request), Replied(want: 0 Request, reply: Reply(want)) };
+
+take = function (
+    mail: Ref(Mail),
+    wanted: 0 Request,
+    told: Eq(wanted, .Sleep(n = 1)),
+    r: 0 Reply(wanted),
+    access: Access(mail, .Init(.Replied(reply = r, want = wanted))),
+) -> (v: u64, access: Access(mail, .Uninit)) {
+    .Refl = told;
+    (got = answer) = memory.move_out(at = mail.reply.ref);
+    .Slept(v) = answer;
+    (v)
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    mail: Mail = .Replied(reply = .Slept(v = 42, n = 1), want = .Sleep(n = 1));
+    (v) = take(mail = mail.ref, told = .Refl);
+    exit(status = v)
+};

@@ -25,7 +25,9 @@ use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::json::quoted;
 use lus_diag::source::SourceMap;
 use lus_elab::top::{Elaboration, elaborate};
-use lus_elab::{DiskFiles, ModuleState, Overlay, Session, collect, load, root_clash};
+use lus_elab::{
+    DiskFiles, ModuleState, Overlay, Session, collect, load, root_clash, target_module,
+};
 use lus_syntax::intern::Interner;
 use lus_syntax::lexer::lex;
 use lus_syntax::parser::parse;
@@ -170,15 +172,17 @@ fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn
         Command::Check(check) => check_files(&check, settings, out, err),
         Command::Build(what) => build::build(&what, &settings, err),
         Command::Run(running) => build::run(&running, &settings, out, err),
-        Command::Dump(Dump::Rir(entry)) => build::dump_rir(&entry, out, err),
+        Command::Dump(Dump::Rir(entry, target)) => build::dump_rir(&entry, target, out, err),
         Command::Dump(Dump::Tokens(file)) => dump_file(OneFile::Tokens, &file, out, err),
         Command::Dump(Dump::Ast(file)) => dump_file(OneFile::Tree, &file, out, err),
         Command::Dump(Dump::Modules { roots, paths }) => dump_modules(&roots, &paths, out, err),
-        Command::Dump(Dump::Core { roots, file }) => {
-            dump_one(OneModule::Core, &roots, &file, out, err)
-        }
+        Command::Dump(Dump::Core {
+            roots,
+            file,
+            target,
+        }) => dump_one(OneModule::Core, &roots, &file, target, out, err),
         Command::Dump(Dump::Holes { roots, file }) => {
-            dump_one(OneModule::Holes, &roots, &file, out, err)
+            dump_one(OneModule::Holes, &roots, &file, None, out, err)
         }
         // The version needs no thread and `run` has printed it already.
         Command::Version => 0,
@@ -191,7 +195,7 @@ fn roots_of(command: &Command) -> &[Root] {
         Command::Check(check) => &check.roots,
         Command::Build(what) => &what.program.roots,
         Command::Run(running) => &running.program.roots,
-        Command::Dump(Dump::Rir(entry)) => &entry.roots,
+        Command::Dump(Dump::Rir(entry, _)) => &entry.roots,
         Command::Dump(
             Dump::Modules { roots, .. } | Dump::Core { roots, .. } | Dump::Holes { roots, .. },
         ) => roots,
@@ -341,7 +345,12 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
 /// answer on every machine, and a change to the checker is read as fewer
 /// of something.
 fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
+    // What the signature reaches is what a later reader can still read;
+    // the rest of the store is what the run kept and needs no more.
+    let roots = pipeline::roots_of_all(ctx.cx().signature());
+    let reached = ctx.cx().store().reached_counts(&roots);
     let counts = ctx.counts();
+    let decisions = ctx.cx().decisions();
     let lines = [
         ("statements", counts.statements),
         ("moves", counts.moves),
@@ -352,7 +361,38 @@ fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
         ("goals asked", counts.asks),
         ("goals remembered", counts.asks_remembered),
         ("scopes read", counts.sites),
+        ("holes decided at the end", decisions.holes_at_end.get()),
+        ("hypotheses read", decisions.hypotheses_read.get()),
+        ("atoms compared", decisions.atoms_compared.get()),
+        (
+            "goals read under every hypothesis",
+            decisions.whole_scopes.get(),
+        ),
         ("unfoldings", ctx.cx().forces()),
+        (
+            "terms in the store",
+            u64::from(ctx.cx().store().term_count()),
+        ),
+        (
+            "telescope binders",
+            u64::from(ctx.cx().store().binder_count()),
+        ),
+        (
+            "argument entries",
+            u64::from(ctx.cx().store().term_list_count()),
+        ),
+        ("terms the signature reaches", u64::from(reached.0)),
+        (
+            "argument entries the signature reaches",
+            u64::from(reached.1),
+        ),
+        (
+            "telescope binders the signature reaches",
+            u64::from(reached.2),
+        ),
+        ("metas", u64::from(ctx.cx().metas().count())),
+        ("scope nodes", u64::from(ctx.cx().metas().scope_count())),
+        ("name nodes", u64::from(ctx.cx().name_count())),
     ];
     for (name, count) in lines {
         let _ = writeln!(err, "count {name}: {count}");
@@ -536,7 +576,7 @@ fn session_of(roots: &[(String, String)], paths: &[String], target: Target) -> S
             let overlay = Overlay {
                 below: &DiskFiles,
                 path: files::target_path(dir),
-                text: files::target_module(target),
+                text: target_module(target.constructor()),
             };
             load(&overlay, roots, paths)
         }
@@ -558,16 +598,18 @@ enum OneModule {
 
 /// `lus dump core` and `lus dump holes`: what one file became on standard
 /// output, and the diagnostics of the run on standard error, as the other
-/// dumps print them.
+/// dumps print them. The run is for `target`, or for the default target.
 fn dump_one(
     what: OneModule,
     roots: &[(String, String)],
     file: &str,
+    target: Option<Target>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
     let asked = files::printed_path(file);
-    let session = session_of(roots, std::slice::from_ref(&asked), build::default_target());
+    let target = target.unwrap_or_else(build::default_target);
+    let session = session_of(roots, std::slice::from_ref(&asked), target);
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }

@@ -55,6 +55,42 @@ use crate::{Kernel, Refusal, Why, action};
 
 /// Checks what stands in the global `id` while an `Opened` of an `.Atomic`
 /// or a `.Sequential` invariant is held (`Why::Atomic`).
+///
+/// # Cost
+///
+/// One walk over the body of the global, in the order the program runs: each
+/// node once, the branches of a `match` each once from the same state. But it
+/// is more than the size of the body:
+///
+/// - Each call and each constructor evaluates its argument terms after walking
+///   them, so a term nested `n` calls deep is evaluated once by each of the `n`
+///   calls around it, at the cost of [`crate::eval::eval`].
+/// - Each `match` asks [`crate::typing::checked_type`] for the type of its
+///   scrutinee again.
+/// - Each node is looked up in the list of the tracked functions of the global
+///   with a linear scan, and the list itself is found by a scan of every
+///   tracked function of the whole program, once per global.
+/// - Each call that takes a sequential `Opened` compares its cells with each
+///   cell held, with [`crate::conv::conv`].
+///
+/// The cache is cleared twice, so nothing it holds is shared with the global
+/// before or after.
+///
+/// # Invariants
+///
+/// Sets `kernel.global` to `id`. Leaves the cache empty, on a refusal as well.
+/// With no `Opened` in the program it reads nothing, and refuses nothing.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::atomic::check`], what stands while an atomic invariant is
+/// open (`lang.md` 4.8). The core follows what the usage walk wrote down and
+/// gives every statement that breaks the rule; this one reads the types again
+/// and stops at the first.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_atomic<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
@@ -225,7 +261,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// kind, thread, bound)` whose kind is `.Atomic`, `.Sequential`, or no
     /// constructor at all (`lang.md` 4.8).
     fn follows(&mut self, ty: &Value) -> Result<bool, Refusal> {
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let ty = whnf(self.kernel, ty)?;
         let ValueKind::Global(id, spine) = ty.kind() else {
             return Ok(false);
@@ -253,7 +289,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// The `cells` of `ty` when it is an `Opened` whose kind is written
     /// `.Sequential(cells)` (`lang.md` 4.8).
     fn cells_of(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let ty = whnf(self.kernel, ty)?;
         let ValueKind::Global(id, spine) = ty.kind() else {
             return Ok(None);
@@ -444,7 +480,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // (`lang.md` 2.15).
             Term::Const(_, form) => self.walk(cx, form, scale, state),
             Term::Proj(base, _, _) => self.walk(cx, base, scale, state),
-            Term::Meta(_) => Err(self.refuse(at, Why::Meta)),
+            Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
             // A name, a literal, a type and a proof run nothing.
             Term::Var(_)
             | Term::Global(_)
@@ -855,7 +891,12 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let Some(data) = store.match_data(id) else {
             return Err(self.refuse(at, Why::Malformed));
         };
-        self.walk(cx, data.scrutinee, scale, state)?;
+        // A `match` on an address reads the tag through the address, and
+        // the value in the cell is erased (`lang.md` 2.6).
+        match data.place {
+            Some(place) => self.walk(cx, place.at, scale, state)?,
+            None => self.walk(cx, data.scrutinee, scale, state)?,
+        }
         let ty = typing::checked_type(self.kernel, cx, data.scrutinee)?;
         let ty = whnf(self.kernel, &ty)?;
         let branches = store.branches(data.branches).to_vec();

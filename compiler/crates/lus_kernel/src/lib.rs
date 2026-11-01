@@ -177,8 +177,9 @@ pub enum Why {
     /// (`lang.md` 2.15).
     Const,
     /// The cell of a local is made of a type that is not in the program, or
-    /// the address of a field is asked of what is no record, or of a field
-    /// that is not in the program (`lang.md` 2.10).
+    /// the address of a field is asked of what is no record, of a
+    /// constructor of what is no variant, or of a field that is not in the
+    /// program (`lang.md` 2.10).
     Cell,
     /// A cell dies at its `}` holding a linear content (`lang.md` 2.10).
     Dies,
@@ -191,12 +192,14 @@ pub enum Why {
     /// than its shell has, with an access that is not whole (`lang.md`
     /// 2.10).
     Whole,
-    /// An access is cut by field that is to no record, or whose content is
-    /// neither `.Uninit` nor `.Init` (`lang.md` 2.10).
+    /// An access is cut by field that is to no record, whose content is
+    /// neither `.Uninit` nor `.Init`, or that is to a variant whose content
+    /// states no constructor (`lang.md` 2.10).
     Cut,
     /// A mend is given a content that is neither `.Uninit` nor `.Init`, or a
     /// piece that is not what the cut of its content gives for that field:
-    /// another address, another part, another content, or another token
+    /// another address, another part, another content, or another token;
+    /// or a variant is mended to another constructor than its shell keeps
     /// (`lang.md` 2.10).
     Mend,
     /// An access below part 1 is cut or mended whose content holds a token
@@ -218,6 +221,9 @@ pub enum Why {
     /// The `Mask` of the first thread is mentioned other than as the
     /// value of the binding around the body of `main` (`lang.md` 4.2, 4.8).
     Root,
+    /// The `Blocking` of the first thread is mentioned other than as the
+    /// value of the binding around the body of `main` (`lang.md` 4.2).
+    Blocking,
     /// A cell of static memory is not a declared address of what it holds,
     /// starts with what is no value form of that type, or has an access
     /// that is not whole with that content; or `memory.static` is called,
@@ -242,6 +248,10 @@ pub enum Why {
     /// is not visible, or a constructor makes a value there (`lang.md` 2.9,
     /// 2.10, 4.1, LUS4022).
     Hidden,
+    /// The tag width a `type` fixes by `#[tagged(W)]` is no width of a tag,
+    /// or does not hold the number of its last constructor (`lang.md` 2.2,
+    /// section 5, LUS1015).
+    Tagged,
 }
 
 impl fmt::Display for Why {
@@ -291,6 +301,9 @@ impl fmt::Display for Why {
                 "an instruction runs while a sequential invariant is open that is not over one of its cells"
             }
             Why::Root => "the root mask of the first thread is mentioned outside the start of main",
+            Why::Blocking => {
+                "the blocking of the first thread is mentioned outside the start of main"
+            }
             Why::Static => {
                 "a cell of static memory or its access is not what a definition at the top level makes"
             }
@@ -303,6 +316,9 @@ impl fmt::Display for Why {
             Why::Hidden => {
                 "a record is opened, or a value is made, where its constructor is not visible"
             }
+            Why::Tagged => {
+                "the tag width a type fixes is no width of a tag or does not hold its constructors"
+            }
         };
         out.write_str(text)
     }
@@ -312,6 +328,18 @@ impl fmt::Display for Why {
 /// answers, the level graph over the whole program, and the state of the one
 /// global being checked. `S` is the store it reads: the one a run built, or
 /// a copy that holds what the kernel reaches.
+///
+/// # Invariants
+///
+/// The store, the signature and the answers of the checker are only read.
+///
+/// The memo tables of the whole run, `levels`, `formulas`, `function_kinds`,
+/// `declared_types`, `global_values` and `terms`, read the store and the
+/// signature only, which never change, so [`Checking::module`] hands them on
+/// from one module to the next and each entry is made once. `cache` holds the
+/// values of the global being checked only: [`check_rest`] clears it before and
+/// after the passes that fill it. `sizing` is back to empty after each
+/// [`size::closed_laid`].
 pub struct Kernel<'a, S: Terms = TermStore> {
     /// Every term of the program.
     pub store: &'a S,
@@ -413,10 +441,6 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// that is asked again inside its own layout holds itself, and has no
     /// layout (`lang.md` section 5).
     pub sizing: Vec<TypeConId>,
-    /// How many readings of `layout` in conversion are under way: a type of
-    /// several constructors is laid out there only where its parameters
-    /// name no variable (`lang.md` 2.10).
-    pub laying: u32,
     /// When set, the problem read for each certificate, in the order the
     /// evidence is walked, and no certificate is run: what [`arith::read`]
     /// fills a hand-built evidence with.
@@ -476,7 +500,6 @@ struct Kept {
     in_evidence: u32,
     sorts_asked: BTreeMap<MatchId, SortClass>,
     sizing: Vec<TypeConId>,
-    laying: u32,
     readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
     decided: BTreeSet<lus_core::ids::DecidedId>,
     goals: BTreeSet<lus_core::ids::DecidedId>,
@@ -508,7 +531,6 @@ impl Kept {
             in_evidence: 0,
             sorts_asked: BTreeMap::new(),
             sizing: Vec::new(),
-            laying: 0,
             readings: None,
             decided: BTreeSet::new(),
             goals: BTreeSet::new(),
@@ -522,6 +544,17 @@ impl Kept {
 
 impl<'a, S: Terms> Kernel<'a, S> {
     /// A kernel over this program, before any global is checked.
+    ///
+    /// # Cost
+    ///
+    /// Builds the table of actions with one
+    /// [`lus_core::signature::Signature::is_action`] for each global of the
+    /// signature: linear in the number of globals. Everything else starts
+    /// empty.
+    ///
+    /// # Called by
+    ///
+    /// [`layouts`].
     pub fn new(store: &'a S, signature: &'a Signature, info: &'a CheckInfo) -> Self {
         Kernel::resume(store, signature, info, Kept::new())
     }
@@ -557,7 +590,6 @@ impl<'a, S: Terms> Kernel<'a, S> {
             in_evidence: kept.in_evidence,
             sorts_asked: kept.sorts_asked,
             sizing: kept.sizing,
-            laying: kept.laying,
             readings: kept.readings,
             decided: kept.decided,
             goals: kept.goals,
@@ -589,7 +621,6 @@ impl<'a, S: Terms> Kernel<'a, S> {
             in_evidence: self.in_evidence,
             sorts_asked: self.sorts_asked,
             sizing: self.sizing,
-            laying: self.laying,
             readings: self.readings,
             decided: self.decided,
             goals: self.goals,
@@ -602,6 +633,14 @@ impl<'a, S: Terms> Kernel<'a, S> {
 
     /// True when the global `id` is `main`: it is one of the globals the
     /// kernel was told. A kernel made by [`Kernel::new`] was told none.
+    ///
+    /// # Cost
+    ///
+    /// A scan of `mains`: linear in their number, one for each program.
+    ///
+    /// # Called by
+    ///
+    /// `crate::held::start_of_main`.
     pub fn is_main(&self, id: GlobalId) -> bool {
         self.mains.contains(&id)
     }
@@ -613,6 +652,10 @@ impl<'a, S: Terms> Kernel<'a, S> {
     }
 
     /// A refusal of the global being checked, at `origin`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn refuse(&self, origin: Origin, why: Why) -> Refusal {
         Refusal {
             origin,
@@ -657,6 +700,12 @@ impl<'a, S: Terms> Kernel<'a, S> {
 /// memory are bound at the head of those globals and of no other, so a
 /// second function of the type of `main` that began with the same bindings
 /// is refused.
+///
+/// # Cost
+///
+/// One [`Checking::new`], one [`Checking::module`] over every global and one
+/// [`Checking::finish`]: one pass over the program, typing first. Each part
+/// says what it costs.
 pub fn check_program<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -680,6 +729,12 @@ pub fn check_program<S: Terms>(
 /// Each later core has to extend the earlier one: its terms and its
 /// signature hold every entry of the earlier one as it was. A caller that
 /// cannot say so checks the whole program at the end instead.
+///
+/// # Invariants
+///
+/// `kept` is `None` only while [`Checking::module`] runs: it takes the kept
+/// state and puts it back. `globals` holds the globals given so far, in the
+/// order given.
 pub struct Checking {
     /// What the kernel computed so far.
     kept: Option<Kept>,
@@ -697,6 +752,10 @@ impl Default for Checking {
 
 impl Checking {
     /// A check that has read nothing.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it builds empty collections and the empty kept state.
     pub fn new() -> Checking {
         Checking {
             kept: Some(Kept::new()),
@@ -707,6 +766,26 @@ impl Checking {
 
     /// Checks the globals of one module, typing first for each of them and
     /// then the rest, as [`check_program`] does for a whole program.
+    ///
+    /// # Cost
+    ///
+    /// Builds a kernel with [`Kernel::resume`], whose table of actions costs
+    /// one lookup for every global of the signature: a program given in `m`
+    /// modules pays that `m` times. Then one [`check_types`] for each global,
+    /// one [`cycles_of`] over the globals of the module, which is repeated,
+    /// with one global left out, for each global it refuses, and one
+    /// [`check_rest`] for each global. Before each of these it scans the
+    /// refusals so far to see whether the global was refused: `globals` times
+    /// `refusals`.
+    ///
+    /// # Invariants
+    ///
+    /// Puts the kept state back, so the next module reads what this one
+    /// computed.
+    ///
+    /// # Called by
+    ///
+    /// [`check_program`].
     pub fn module<S: Terms>(
         &mut self,
         store: &S,
@@ -755,6 +834,18 @@ impl Checking {
     /// no global reaches, and the universe levels. It gives every refusal,
     /// at most one for each global and in the order the globals were given,
     /// or nothing when the kernel says yes.
+    ///
+    /// # Cost
+    ///
+    /// Builds a kernel with [`Kernel::resume`], linear in the globals of the
+    /// signature. Then one [`check_unreached`], one
+    /// [`crate::level::check_levels`] over the levels of the whole program, and
+    /// a sort of the refusals by the place of each global in `globals`, a scan
+    /// for each key: the refusals times their logarithm times `globals`.
+    ///
+    /// # Called by
+    ///
+    /// [`check_program`].
     pub fn finish<S: Terms>(
         self,
         store: &S,
@@ -800,6 +891,12 @@ impl Checking {
 /// (section 5). Each type is a term under one binder, which stands for a
 /// variable; `None` where `layout` is stuck at the type, or the kernel
 /// refused to read it.
+///
+/// # Cost
+///
+/// One [`Kernel::new`], then for each type one [`crate::eval::eval`] and one
+/// [`size::closed_laid`], each with the budget that gives. A refusal gives
+/// `None` for that type and costs the rest nothing.
 pub fn layouts<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -889,6 +986,9 @@ fn check_rest<S: Terms>(
     size::check_table(kernel, id)?;
     if let Some(type_con) = bound_type_con(kernel, id) {
         ending::check_former_ending(kernel, type_con)?;
+        let checked = ending::check_code_only(kernel, type_con);
+        kernel.cache.clear();
+        checked?;
         formation::check_former_stored(kernel, type_con)?;
     }
     let acted = action::check_action(kernel, cycles, id);
@@ -979,6 +1079,9 @@ fn check_former<S: Terms>(
     kernel.cache.clear();
     checked?;
     ending::check_former_ending(kernel, type_con)?;
+    let checked = ending::check_code_only(kernel, type_con);
+    kernel.cache.clear();
+    checked?;
     formation::check_former_stored(kernel, type_con)?;
     held::check_former_held(kernel, type_con)
 }
@@ -995,6 +1098,16 @@ pub struct Mentions {
 
 /// What the type and the body of the global `id` mention. A term the store
 /// does not hold mentions nothing.
+///
+/// # Cost
+///
+/// Walks each term the type and the body reach once. A set of the terms seen
+/// keeps a shared term from being read twice, so it is linear in the distinct
+/// terms, times the logarithm of their number.
+///
+/// # Called by
+///
+/// [`check_unreached`].
 pub fn mentions<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Mentions {
     let Some(decl) = signature.global(id) else {
         return Mentions::default();
@@ -1006,6 +1119,11 @@ pub fn mentions<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Men
 /// What the type former `id` mentions: in the types of its parameters and
 /// indices, and in the types of the fields and the indices of each of its
 /// constructors. A telescope the store does not hold mentions nothing.
+///
+/// # Cost
+///
+/// One [`crate::ending::former_terms`], then the walk of [`mentions`] over the
+/// terms of the former: linear in the distinct terms.
 pub fn former_mentions<S: Terms>(store: &S, signature: &Signature, id: TypeConId) -> Mentions {
     let Some(found) = ending::former_terms(store, signature, id) else {
         return Mentions::default();
@@ -1159,12 +1277,14 @@ mod tests {
             Why::Atomic,
             Why::Sequential,
             Why::Root,
+            Why::Blocking,
             Why::Static,
             Why::Device,
             Why::Table,
             Why::Stored,
             Why::Subjective,
             Why::Hidden,
+            Why::Tagged,
         ];
         let mut counted = 0;
         for why in &all {
@@ -1206,15 +1326,17 @@ mod tests {
                 | Why::Atomic
                 | Why::Sequential
                 | Why::Root
+                | Why::Blocking
                 | Why::Static
                 | Why::Device
                 | Why::Table
                 | Why::Stored
                 | Why::Subjective
-                | Why::Hidden => 1,
+                | Why::Hidden
+                | Why::Tagged => 1,
             };
         }
-        assert_eq!(counted, 43);
+        assert_eq!(counted, 45);
         all
     }
 

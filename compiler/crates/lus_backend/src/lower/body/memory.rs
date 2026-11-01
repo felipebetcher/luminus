@@ -4,7 +4,8 @@
 //! **An address is a value** (`lang.md` 2.10 and 5). The cell of a local
 //! with an address is a slot of the frame, and what the binding names is its
 //! address: the access to it and its frame mark are tokens. The address of a
-//! field is the address of its record plus a constant offset. The end of a
+//! field is the address of its record plus a constant offset, and so is the
+//! address of a field of a constructor in a cell. The end of a
 //! cell, the cut of an access by field and its mend take tokens and give
 //! tokens, so they are nothing. A read and a write through an address are
 //! calls of the library, lowered with the other instructions of the table
@@ -41,7 +42,7 @@ use std::rc::Rc;
 use lus_core::check::tokens::is_some_type;
 use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{FormId, Lvl, Origin, TermId};
+use lus_core::ids::{CtorId, FormId, Lvl, Origin, TermId};
 use lus_core::integer::Width;
 use lus_core::library::Known;
 use lus_core::term::{Binder, Form, Term};
@@ -196,6 +197,16 @@ impl Fields<'_> {
             Fields::InBlock(_, block) => block.len(),
         }
     }
+}
+
+/// Where the cell of a field of a constructor sits in the cell of its type
+/// (`lang.md` 2.10).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ArmPlace {
+    /// A field of the struct of a type laid out as one constructor.
+    Field(LayoutId, u32),
+    /// That many bytes from the start of the cell.
+    Byte(u64),
 }
 
 /// One step from the address of what a cell holds to one of its leaves.
@@ -376,6 +387,9 @@ impl Lowering<'_> {
                 }) => self.cell_of_length(w, ty, origin, rec)?,
                 Err(error) => return Err(error),
             },
+            // A view is the address it views: the access beside it is erased
+            // (`lang.md` 2.10).
+            Form::View(at, _) => return self.lower(w, at, tail, rec),
             Form::Field(at, field, _) => {
                 let found = self.field_in(w.leaves, at, field, origin)?;
                 let base = self.lower(w, at, Tail::No, rec)?;
@@ -396,6 +410,24 @@ impl Lowering<'_> {
                     None => vec![one_of(base, origin)?],
                 }
             }
+            // The field of a constructor in a cell is at a constant offset
+            // from the cell, as the field of a record is (`lang.md` 2.10
+            // and 5).
+            Form::Arm(at, ctor, field) => {
+                let found = self.arm_in(w.leaves, at, ctor, field, origin)?;
+                let base = self.lower(w, at, Tail::No, rec)?;
+                if !w.live {
+                    return Ok(Vec::new());
+                }
+                let base = one_of(base, origin)?;
+                match found {
+                    ArmPlace::Field(of, field) => {
+                        w.one(Op::FieldAddr { base, of, field }, origin)?
+                    }
+                    ArmPlace::Byte(0) => vec![base],
+                    ArmPlace::Byte(offset) => vec![at_byte(w, base, offset, origin)?],
+                }
+            }
             // The address of a constant is the address of a data symbol
             // that holds its value, read-only (`lang.md` 2.15 and 5).
             Form::ConstantRef(global) => {
@@ -410,7 +442,7 @@ impl Lowering<'_> {
             }
             Form::ValueFrozen(..) => Vec::new(),
             // Every part of these is a token, and so is what they give.
-            Form::End(..) | Form::Cut(_) | Form::Mend(..) => Vec::new(),
+            Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..) => Vec::new(),
             // A part, the type of a frame mark, the bytes of a literal in an
             // erased position and the fact that holds of it have no bytes.
             Form::Frame(_) | Form::Bytes(_) | Form::Frozen(_) => Vec::new(),
@@ -517,7 +549,8 @@ impl Lowering<'_> {
 
     /// Where the cell of a field sits in the record the address `at` points
     /// to: the struct and the number of the field in it, or `None` when the
-    /// record is one leaf and the field is at the address itself.
+    /// record is one leaf, or the field has no byte, and the field is at the
+    /// address itself.
     fn field_in(
         &mut self,
         leaves: &mut Leaves,
@@ -563,16 +596,70 @@ impl Lowering<'_> {
         }
         let record = self.close_erased(depth, &record, origin)?;
         match self.lay_here(leaves, depth, &record, origin)? {
-            Lay::Struct(of) => {
-                let index = leaves
-                    .field_index(self.cx, self.levels, self.names, depth, &record, field)
-                    .map_err(|error| self.leaf_error(error, origin, depth, &record))?
-                    .ok_or_else(|| internal(origin, "the address of a field with no cell"))?;
-                Ok(Some((of, index)))
-            }
-            Lay::Leaf(_) | Lay::Array { .. } => Ok(None),
+            // A field of no byte, an empty record, has no place in the
+            // struct: nothing is loaded or stored there, and its address is
+            // that of the record (`lang.md` section 5).
+            Lay::Struct(of) => Ok(leaves
+                .field_index(self.cx, self.levels, self.names, depth, &record, field)
+                .map_err(|error| self.leaf_error(error, origin, depth, &record))?
+                .map(|index| (of, index))),
+            Lay::Leaf(_) | Lay::Bounded { .. } | Lay::Array { .. } => Ok(None),
             Lay::Unaligned(_) => Err(unaligned_record(origin)),
         }
+    }
+
+    /// Where the cell of field `field` of the constructor `ctor` sits in the
+    /// cell of a type of several constructors the address `at` points to
+    /// (`lang.md` 2.10). The offsets are those of the backend's own layout
+    /// of that type, the one the checker's is compared with (`lang.md` 5):
+    /// where the records of the constructors start, after the tag or at 0
+    /// with none, plus where the field sits in the record of `ctor`. A type
+    /// laid out as the one constructor it builds is that record, and its
+    /// field is found as the field of a record is.
+    fn arm_in(
+        &mut self,
+        leaves: &mut Leaves,
+        at: TermId,
+        ctor: CtorId,
+        field: u32,
+        origin: Origin,
+    ) -> Result<ArmPlace, LowerError> {
+        let ty = self.type_here(at, origin)?;
+        let cell = ref_pointee(self.cx, &ty).ok_or_else(|| {
+            internal(
+                origin,
+                "the address of a field of a constructor of what is no address",
+            )
+        })?;
+        let depth = self.scope.depth();
+        let cell = self.close_erased(depth, &cell, origin)?;
+        let found = leaves
+            .ctor_field_index(self.cx, self.levels, self.names, depth, &cell, ctor, field)
+            .map_err(|error| self.leaf_error(error, origin, depth, &cell))?;
+        let Some((number, index)) = found else {
+            return Ok(match self.field_in(leaves, at, field, origin)? {
+                Some((of, field)) => ArmPlace::Field(of, field),
+                None => ArmPlace::Byte(0),
+            });
+        };
+        let Lay::Leaf(Ty::Variant(variant)) = self.lay_here(leaves, depth, &cell, origin)? else {
+            return Err(internal(
+                origin,
+                "a cell of several constructors that holds no variant",
+            ));
+        };
+        // A field of no byte has no place in the record of its constructor:
+        // its address is where that record starts.
+        crate::layout::arm_offset(
+            leaves.builder().program(),
+            self.target,
+            variant,
+            number,
+            index,
+        )
+        .map_err(|_| internal(origin, "a variant with no layout on its target"))?
+        .map(ArmPlace::Byte)
+        .ok_or_else(|| internal(origin, "a field past the record of its constructor"))
     }
 
     // ---- array literals -------------------------------------------------------
@@ -1079,7 +1166,7 @@ fn paths_into(
             out.push((prefix.clone(), Ty::Ptr));
             prefix.pop();
         }
-        Lay::Leaf(ty) => {
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
             if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
                 return Err(internal(
                     origin,
@@ -1162,7 +1249,7 @@ pub(in crate::lower) fn value_places(
             out.push((first, Ty::Ptr, Some(lay.clone())));
             first.saturating_add(1)
         }
-        Lay::Leaf(ty) => {
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => {
             out.push((first, *ty, None));
             first.saturating_add(1)
         }
@@ -1283,7 +1370,7 @@ fn width(leaves: &Leaves, lay: &Lay, rec: u32, origin: Origin) -> Result<u64, Lo
     }
     let next = rec.saturating_add(1);
     Ok(match lay {
-        Lay::Leaf(_) => 1,
+        Lay::Leaf(_) | Lay::Bounded { .. } => 1,
         Lay::Unaligned(of) => width(leaves, of, next, origin)?,
         Lay::Struct(id) => {
             let total = fields_width(leaves, *id, next, origin)?;
@@ -1414,6 +1501,108 @@ pub(in crate::lower) struct HeldParts {
     /// A leaf of a constructor may sit below its own alignment, held by a
     /// field at alignment 1: every load and store of a leaf says so.
     pub(in crate::lower) loose: bool,
+    /// Where the type is of the niche shape, its niche: then it has no tag,
+    /// and its niche tells the constructor (`lang.md` 5).
+    pub(in crate::lower) niche: Option<NicheAt>,
+}
+
+/// Where a type of the niche shape is told apart (`lang.md` 5): how many
+/// constructors it has, the one held, the offset and the bytes of the scalar
+/// of its niche, whether it is an address, and the lowest value taken. The
+/// `j`-th other constructor is that value plus `j`, below `2^(8 width)`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::lower) struct NicheAt {
+    pub(in crate::lower) count: usize,
+    pub(in crate::lower) held: usize,
+    pub(in crate::lower) at: u64,
+    pub(in crate::lower) width: u64,
+    pub(in crate::lower) address: bool,
+    pub(in crate::lower) low: u128,
+}
+
+impl NicheAt {
+    /// The niche of the checker's layout of a type of the niche shape.
+    pub(in crate::lower) fn of_free(
+        count: usize,
+        held: usize,
+        free: &lus_core::layout::Free,
+    ) -> Option<NicheAt> {
+        Some(NicheAt {
+            count,
+            held,
+            at: u64::try_from(&free.at).ok()?,
+            width: u64::from(free.width),
+            address: free.address,
+            low: u128::try_from(&free.lo).ok()?,
+        })
+    }
+
+    /// The niche of the backend's layout of a variant of the niche shape.
+    pub(in crate::lower) fn of_held(count: usize, held: &crate::layout::Held) -> NicheAt {
+        NicheAt {
+            count,
+            held: held.ctor as usize,
+            at: held.niche.at,
+            width: held.niche.width,
+            address: held.niche.address,
+            low: held.niche.lo,
+        }
+    }
+
+    /// The value the constructor `number` is in the niche, or `None` for the
+    /// one held.
+    pub(in crate::lower) fn taken(&self, number: usize) -> Option<u64> {
+        let place = match number.cmp(&self.held) {
+            std::cmp::Ordering::Less => number,
+            std::cmp::Ordering::Equal => return None,
+            std::cmp::Ordering::Greater => number - 1,
+        };
+        let all = 1u128 << (8 * self.width.min(8));
+        u64::try_from((self.low + place as u128) % all).ok()
+    }
+
+    /// The scalar the niche is read as: an address, or the integer of its
+    /// width.
+    pub(in crate::lower) fn ty(&self) -> Ty {
+        match (self.address, self.width) {
+            (true, _) => Ty::Ptr,
+            (false, 1) => Ty::I8,
+            (false, 2) => Ty::I16,
+            (false, 4) => Ty::I32,
+            (false, _) => Ty::I64,
+        }
+    }
+}
+
+/// Writes the value of the constructor `number` in the niche of a type of
+/// the niche shape at `base`: nothing for the one held, whose fields hold
+/// it (`lang.md` 5).
+pub(super) fn niche_store(
+    w: &mut Walk<'_>,
+    base: ValueId,
+    niche: &NicheAt,
+    number: usize,
+    origin: Origin,
+) -> Result<(), LowerError> {
+    let Some(value) = niche.taken(number) else {
+        return Ok(());
+    };
+    let at = at_byte(w, base, niche.at, origin)?;
+    let ty = niche.ty();
+    let value = match ty {
+        Ty::Ptr => one_of(w.one(Op::ConstNull, origin)?, origin)?,
+        ty => one_of(w.one(Op::Const { ty, bits: value }, origin)?, origin)?,
+    };
+    w.op(
+        Op::Store {
+            to: at,
+            value,
+            volatile: false,
+            unaligned: true,
+        },
+        origin,
+    )?;
+    Ok(())
 }
 
 /// What the lowering needs of the type whose place holds `lay`, or `None`
@@ -1485,12 +1674,14 @@ pub(in crate::lower) fn held_parts(
         }
         ctors.push(own);
     }
+    let count_of = found.ctors.len();
     Ok(Some(HeldParts {
         lay,
         memory,
         tag: found.tag,
         ctors,
         loose,
+        niche: laid.held.map(|held| NicheAt::of_held(count_of, &held)),
     }))
 }
 
@@ -1617,7 +1808,7 @@ fn every_leaf_into(
     }
     let next = rec.saturating_add(1);
     match lay {
-        Lay::Leaf(ty) => out.push(*ty),
+        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => out.push(*ty),
         Lay::Unaligned(of) => every_leaf_into(leaves, of, out, next, origin)?,
         Lay::Struct(id) => {
             let fields = leaves

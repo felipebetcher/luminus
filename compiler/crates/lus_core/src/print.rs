@@ -65,6 +65,10 @@ pub struct PrintOptions {
 impl PrintOptions {
     /// Shows everything the term holds. This is what a `cannot infer` error
     /// wants and what the snapshot tests pin.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it builds a value of four fields.
     pub fn verbose() -> Self {
         PrintOptions {
             implicits: true,
@@ -92,23 +96,25 @@ struct NothingInferred;
 /// The module a definition of another module is written behind (`lang.md`
 /// 2.9). The core knows no module, so the caller says.
 pub trait ModulePaths {
-    /// The path written in front of a global, `vec` in `vec.push`, or
-    /// nothing when the global is written bare.
-    fn of_global(&self, id: GlobalId) -> Option<String>;
+    /// The path written in front of a global of another module, `vec` in
+    /// `vec.push`, given the name it is written with, or `None` for a global
+    /// of this module or of one whose names are in scope everywhere. An empty
+    /// path writes a global of another module bare.
+    fn of_global(&self, id: GlobalId, name: &str) -> Option<String>;
 
     /// The same for a type former, `vec` in `vec.Vec`.
-    fn of_type_con(&self, id: TypeConId) -> Option<String>;
+    fn of_type_con(&self, id: TypeConId, name: &str) -> Option<String>;
 }
 
 /// What a caller that knows no module says: every name is written bare.
 struct NoModules;
 
 impl ModulePaths for NoModules {
-    fn of_global(&self, _id: GlobalId) -> Option<String> {
+    fn of_global(&self, _id: GlobalId, _name: &str) -> Option<String> {
         None
     }
 
-    fn of_type_con(&self, _id: TypeConId) -> Option<String> {
+    fn of_type_con(&self, _id: TypeConId, _name: &str) -> Option<String> {
         None
     }
 }
@@ -125,6 +131,10 @@ pub struct Hooks<'a> {
 
 impl Hooks<'static> {
     /// No inferred mark, and every name bare.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it holds two references to tables with no entry.
     pub fn none() -> Self {
         Hooks {
             marks: &NothingInferred,
@@ -169,6 +179,21 @@ fn written_text(written: Written) -> &'static str {
 
 /// Writes `term` in the surface syntax. `names` gives the text of a `Name`:
 /// the core never reads a name itself.
+///
+/// # Cost
+///
+/// One [`print_open_term`] with an empty scope: one walk that writes the whole
+/// term as a tree. A part shared in the store is written once for each place it
+/// stands, so the cost is the length of the text, which can be far more than the
+/// number of nodes the store holds. A term nested past [`MAX_DEPTH`] ends in
+/// `...`.
+///
+/// # Called by
+///
+/// The elaborator uses it to compare two terms by their text, once for each term
+/// compared: `lus_elab::holes::same_value`, `lus_elab::holes::same_zonk`,
+/// `lus_elab::holes::same_facts`, `lus_elab::hypotheses::same_terms`,
+/// `lus_elab::ctx::Ctx::read_again_is`.
 pub fn print_term(
     store: &TermStore,
     signature: &Signature,
@@ -179,6 +204,10 @@ pub fn print_term(
 }
 
 /// Writes a closed `term`, showing as much of it as `options` asks for.
+///
+/// # Cost
+///
+/// The same as [`print_term`]: one walk that writes the whole term as a tree.
 pub fn print_term_with(
     store: &TermStore,
     signature: &Signature,
@@ -202,6 +231,12 @@ pub fn print_term_with(
 /// outward. The message is read next to the source, and at that place the
 /// plain `world` means the innermost one, because a rebind hides the old:
 /// `add(world'1, world)` is the old world and then the new one.
+///
+/// # Cost
+///
+/// One [`PrintScope::new`] over `scope`, then one walk that writes the whole term
+/// as a tree, so linear in the length of `scope` and in the length of the text.
+/// A term that is one variable reads only the entries inside its index.
 pub fn print_open_term(
     store: &TermStore,
     signature: &Signature,
@@ -223,6 +258,11 @@ pub fn print_open_term(
 
 /// The same, showing what a pass inferred on the binders that carry no mark.
 /// This is what `lus dump core` writes once the passes have run.
+///
+/// # Cost
+///
+/// The same as [`print_open_term`]: one [`PrintScope::new`] over `scope` and one
+/// walk of the term.
 pub fn print_open_term_with_marks(
     store: &TermStore,
     signature: &Signature,
@@ -240,6 +280,17 @@ pub fn print_open_term_with_marks(
 }
 
 /// The same, with everything the caller hands over in `hooks`.
+///
+/// # Cost
+///
+/// One [`PrintScope::new`] over `scope`, which is linear in its length, a clone
+/// of its entries, and one walk that writes the whole term as a tree. A caller
+/// that prints many terms in one context pays the scope again for each, and
+/// should keep a [`PrintScope`] and call [`print_open_term_in`].
+///
+/// # Called by
+///
+/// `lus_elab::error::Ctx::print_hooked`.
 pub fn print_open_term_hooked(
     store: &TermStore,
     signature: &Signature,
@@ -268,6 +319,17 @@ pub fn print_open_term_hooked(
 /// The names of a context as a printer writes them. They are the same for
 /// every term printed in that context, so a caller that prints many of
 /// them works them out once.
+///
+/// # Invariants
+///
+/// `entries` has one entry for each name of the scope, outermost first, and the
+/// text of each is the one the source would reach: among entries that share a
+/// name the innermost keeps the plain one. It is read only, so one scope may
+/// serve many terms.
+///
+/// # Called by
+///
+/// [`print_open_term_in`], `lus_elab::ctx::Ctx::print_scope`.
 #[derive(Clone)]
 pub struct PrintScope {
     entries: Vec<Entry>,
@@ -276,6 +338,12 @@ pub struct PrintScope {
 impl PrintScope {
     /// The context `scope`, outermost first, with each name written by
     /// `names`.
+    ///
+    /// # Cost
+    ///
+    /// Walks `scope` once from the inside out: one call of `names` and one insert in
+    /// a hash set for each entry. A name that repeats takes the first free mark from a
+    /// counter kept for that name, so a long scope of one name is still linear.
     pub fn new(names: &dyn Fn(Name) -> String, scope: &[Name]) -> PrintScope {
         // The whole scope is known before the walk, so it is read from the
         // inside out and the name goes to the entry that the source would
@@ -312,6 +380,16 @@ impl PrintScope {
 /// [`print_open_term_hooked`] in a context whose names were written before.
 /// `names` writes the names of the binders inside the term, and is the one
 /// the scope was written with.
+///
+/// # Cost
+///
+/// A clone of the entries of `scope`, linear in its length, and one walk that
+/// writes the whole term as a tree. It does not read the scope again, as
+/// [`PrintScope::new`] does.
+///
+/// # Called by
+///
+/// `lus_elab::error::Ctx::print_hooked`, `lus_elab::holes::Decide::print`.
 pub fn print_open_term_in(
     store: &TermStore,
     signature: &Signature,
@@ -332,6 +410,22 @@ pub fn print_open_term_in(
 /// leaves out is written by name on both sides, and nothing else:
 /// `Vec(items, T = u64)` and `Vec(items, T = Str)`. When there is no such
 /// argument, both are written with everything the terms hold.
+///
+/// # Cost
+///
+/// Writes each side twice, each with its own [`PrintScope::new`]. When the two
+/// texts read the same it then looks for the first hidden difference:
+/// [`Printer::first_hidden_difference`] goes down the calls of the two terms
+/// together and, at each call, writes the head and every argument of both sides
+/// again, so a chain of nested calls writes its arguments once for each level
+/// above them. It then writes both sides twice more with the one argument
+/// revealed, and as a last resort twice more with everything shown. So it is a
+/// few walks of the whole of each term, and quadratic in the nesting of calls at
+/// worst.
+///
+/// # Called by
+///
+/// `lus_elab::error::Ctx::two_sides`.
 pub fn print_open_pair(
     store: &TermStore,
     signature: &Signature,
@@ -585,7 +679,8 @@ impl<'a> Printer<'a> {
             Term::Global(id) => self.global_name(id),
             Term::TypeCon(id) => self.type_con_name(id),
             Term::Ctor(id) => self.ctor_name(id),
-            Term::Meta(id) => {
+            // The scope a meta reads is part of the meta, and is not shown.
+            Term::Meta(id) | Term::MetaIn(id, _) => {
                 let _ = write!(self.out, "?{}", self.meta_number(id));
             }
             // Levels are inferred and never written in the source, so the
@@ -703,6 +798,22 @@ impl<'a> Printer<'a> {
                 let field = (self.names)(name);
                 let _ = write!(self.out, ".{field}.ref");
             }
+            // The field of a constructor is written by its name, as the
+            // program writes it in the branch that holds that constructor.
+            Form::Arm(at, ctor, field) => {
+                self.term(at, Place::Head, depth);
+                let name = self
+                    .signature
+                    .ctor(ctor)
+                    .and_then(|decl| self.store.telescope(decl.fields))
+                    .and_then(|fields| fields.get(field as usize))
+                    .map(|binder| binder.name);
+                let field = match name {
+                    Some(name) => (self.names)(name),
+                    None => field.to_string(),
+                };
+                let _ = write!(self.out, ".{field}.ref");
+            }
             Form::Bytes(id) => match self.store.str_bytes(id) {
                 Some(bytes) => self.out.push_str(&quoted(bytes)),
                 None => {
@@ -736,6 +847,8 @@ impl<'a> Printer<'a> {
             // The proof of the length is erased, and the list is what the
             // source wrote.
             Form::Sized(list, _) => self.term(list, Place::Head, depth),
+            // A view is the address it views; the access is erased.
+            Form::View(at, _) => self.term(at, Place::Head, depth),
             Form::Cell(part) => self.form_call("cell", &[part], depth),
             Form::Frame(part) => self.form_call("Frame", &[part], depth),
             Form::End(frame, access) => self.form_call("end", &[frame, access], depth),
@@ -744,6 +857,11 @@ impl<'a> Printer<'a> {
                 let mut all = vec![content];
                 all.extend_from_slice(self.store.terms(parts));
                 self.form_call("mend", &all, depth);
+            }
+            Form::Empty(access, parts) => {
+                let mut all = vec![access];
+                all.extend_from_slice(self.store.terms(parts));
+                self.form_call("empty", &all, depth);
             }
         }
     }
@@ -1606,10 +1724,12 @@ impl<'a> Printer<'a> {
         };
         match self.signature.global(id) {
             Some(decl) => {
-                if let Some(module) = self.modules.of_global(id) {
+                let text = (self.names)(decl.name);
+                if let Some(module) = self.modules.of_global(id, &text)
+                    && !module.is_empty()
+                {
                     let _ = write!(self.out, "{module}.");
                 }
-                let text = (self.names)(decl.name);
                 self.out.push_str(&text);
             }
             None => {
@@ -1633,12 +1753,12 @@ impl<'a> Printer<'a> {
             };
             match self.store.term(body) {
                 Some(Term::Global(target))
-                    if target != at && self.modules.of_global(target).is_some() =>
+                    if target != at && self.modules.of_global(target, "").is_some() =>
                 {
                     found = Some(body);
                     at = target;
                 }
-                Some(Term::TypeCon(target)) if self.modules.of_type_con(target).is_some() => {
+                Some(Term::TypeCon(target)) if self.modules.of_type_con(target, "").is_some() => {
                     return Some(body);
                 }
                 _ => break,
@@ -1650,10 +1770,12 @@ impl<'a> Printer<'a> {
     fn type_con_name(&mut self, id: TypeConId) {
         match self.signature.type_con(id) {
             Some(decl) => {
-                if let Some(module) = self.modules.of_type_con(id) {
+                let text = (self.names)(decl.name);
+                if let Some(module) = self.modules.of_type_con(id, &text)
+                    && !module.is_empty()
+                {
                     let _ = write!(self.out, "{module}.");
                 }
-                let text = (self.names)(decl.name);
                 self.out.push_str(&text);
             }
             None => {

@@ -16,6 +16,6 @@ last = function (n: u64, some: Lt(0, nat(n))) -> u64 {
     at[n - 1]
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     exit(status = last(n = 5))
 };

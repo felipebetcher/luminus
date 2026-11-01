@@ -1,0 +1,63 @@
+// A loop that awaits a child is bound with no type: its exits make the
+// type (lang.md 2.13). The step writes the code after the loop at each exit,
+// where `sum` is a state of the loop around or, after the stop, a name the
+// part after the `await` binds to the field that kept it; either is held as
+// the state is, so the field `sum` of the type is no erased one.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant, Duration, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// ---- A child ------------------------------------------------------------------
+
+leaf = async function (n: u64) -> u64 {
+    (until) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    puts(text = "the leaf slept");
+    n
+};
+
+// ---- A loop bound with no type -----------------------------------------------
+
+parent = async function () -> u64 {
+    ended = loop (i: u64 = 0, sum: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = i < 3 else { .No { (count = i, sum) } };
+        got = leaf(n = i).await;
+        .Yes = got < 3 else { .No { (count = i, sum) } };
+        .Yes = sum < 4 else { .No { (count = i, sum) } };
+        self(i = i + 1, sum = sum + got)
+    };
+    (count = c, sum = s) = ended;
+    add_wrap(a = c, b = s).sum
+};
+
+// ---- The program ------------------------------------------------------------
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(parent, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = cell, rt = here, D = inline) else { .Error(reason) { .Error(reason) } };
+    match cell.result == 6 {
+        .Yes { puts(text = "the parent gave 6"); }
+        .No { puts(text = "the parent gave another result"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

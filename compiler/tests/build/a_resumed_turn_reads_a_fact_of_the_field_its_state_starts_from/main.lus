@@ -1,0 +1,102 @@
+// A loop around an `await` whose turn keeps, across the stop, facts typed by
+// a state: `inside` names `sent`. Where the step resumes the loop is written
+// again, and its first turn starts each state from the field that kept it;
+// what that turn alone takes is typed by the fields, since the type of a
+// state reads the states before it as variables, and the equation of each
+// state to its field joins the two in the turn (lang.md 2.14, 4.11). The
+// program checks; `main` does not run the loop.
+
+(Event, Host, puts) = std.effects;
+(Ref, Access, at_offset) = std.memory;
+memory = std.memory;
+(Bound, Free) = std.driver;
+driver = std.driver;
+(Descriptor, Waits, Open, Stopped) = std.system;
+
+// A range at one count is the range at a count equal to it.
+recount = function (n: Nat, buffer: Ref(Array(u8, n)), from: Nat, s: Nat, t: Nat, same: Eq(s, t), piece: Ref(Array(u8, s)), at: Eq(piece, at_offset(buffer, from, count = s)))
+    -> Eq(cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = same), at_offset(buffer, from, count = t)) {
+    match same {
+        .Refl { at }
+    }
+};
+
+
+cut_from = function (
+    size: usize,
+    buffer: Ref(Array(u8, nat(size))),
+    items: List(u8),
+    long: Eq(length(items), nat(size)),
+    access: Access(buffer, items),
+    from: usize,
+    within: Le(nat(from), nat(size)),
+) -> (
+    piece: Ref(Array(u8, sub(nat(size), nat(from)))),
+    on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
+    cells: 0 Array(u8, sub(nat(size), nat(from))),
+    is: Eq(cells, drop(nat(from), contents(items))),
+    full: Filled(cells),
+    front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), contents(items))),
+    lent: Access(piece, cells),
+) {
+    rest = size - from;
+    (piece, same = sliced) = memory.slice(at = buffer, from, count = rest);
+    counted: Eq(nat(rest), sub(nat(size), nat(from))) = _;
+    at = cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = counted);
+    on = recount(buffer, nat(from), counted, sliced);
+    (left = front, right = back) = memory.cut(at = buffer, k = nat(from), access = access);
+    lent = cast(value = back, Family = function (a: Ref(Array(u8, sub(nat(size), nat(from))))) -> tracked Type { Access(a, drop(nat(from), contents(items))) }, eq = sym(on));
+    (piece = at, on = on, cells = drop(nat(from), contents(items)), is = .Refl, front = front, lent = lent)
+};
+
+mend_from = function (
+    size: usize,
+    buffer: Ref(Array(u8, nat(size))),
+    items: List(u8),
+    long: Eq(length(items), nat(size)),
+    from: usize,
+    within: Le(nat(from), nat(size)),
+    piece: Ref(Array(u8, sub(nat(size), nat(from)))),
+    on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
+    cells: 0 Array(u8, sub(nat(size), nat(from))),
+    is: Eq(cells, drop(nat(from), contents(items))),
+    front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), contents(items))),
+    lent: Access(piece, cells),
+) -> (access: Access(buffer, items)) {
+    .Refl = is;
+    back = cast(value = lent, Family = function (a: Ref(Array(u8, sub(nat(size), nat(from))))) -> tracked Type { Access(a, drop(nat(from), contents(items))) }, eq = on);
+    (access = mended) = memory.mend(at = buffer, k = nat(from), within = within, left = front, right = back);
+    (access = cast(value = mended, Family = function (c: Array(u8, nat(size))) -> tracked Type { Access(buffer, c) }, eq = array_eq(append_take_drop(nat(from), items = contents(items)), n = nat(size))))
+};
+
+remaining = function (size: usize, count: usize, sent: usize, within: Le(nat(count), nat(size)), below: Le(nat(sent), nat(count)))
+    -> (left: usize, ends: Le(add(nat(sent), nat(left)), nat(count)), fits: Le(nat(left), sub(nat(size), nat(sent))), inside: Le(nat(sent), nat(size))) {
+    left = count - sent;
+    (left)
+};
+
+advance = function (count: usize, sent: usize, left: usize, written: usize, ends: Le(add(nat(sent), nat(left)), nat(count)), wrote: Le(nat(written), nat(left)))
+    -> (sent: usize, below: Le(nat(sent), nat(count))) {
+    (sent = sent + written)
+};
+
+one = function (left: usize) -> (written: usize, wrote: Le(nat(written), nat(left))) { (written = 0) };
+
+twice = async function (file: Descriptor, waits: Waits, open: Open(file, waits), free: Free(waits), size: usize, buffer: Ref(Array(u8, nat(size))), items: List(u8), long: Eq(length(items), nat(size)), access: Access(buffer, items), count: usize, within: Le(nat(count), nat(size)), bound: Bound)
+    -> (sent: usize, below: Le(nat(sent), nat(count)), result: Result(Unit, Stopped), open: Open(file, waits), access: Access(buffer, items)) {
+    loop (sent: usize = 0, below: Le(nat(sent), nat(count)), ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, waits), whole: Access(buffer, items)) unbounded {
+        .No = sent == count else { .Yes { (sent, result = .Ok(value = .Unit), open = usable, access = whole) } };
+        (left, ends = ends, fits = fits, inside = inside) = remaining(size, count, sent, within = within, below = below);
+        (piece, on = on, cells = cells, is = is, full = full, front = front, lent = lent) = cut_from(size, buffer, from = sent, items = items, long = long, access = whole, within = inside);
+        .Ready(result = got, open = back) = driver.ready(file, interest = .Readable, bound, waits = waits, open = usable, free = free).await;
+        (access = again) = mend_from(size, buffer, from = sent, piece, items = items, long = long, within = inside, on = on, cells = cells, is = is, front = front, lent = lent);
+        .Ok = got else { .Error(reason) { (sent, result = .Error(reason), open = back, access = again) } };
+        (written, wrote = wrote) = one(left);
+        (sent = next, below = under) = advance(count, sent, left, written, ends = ends, wrote = wrote);
+        self(sent = next, below = under, usable = back, whole = again)
+    }
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    puts(text = "the loop around the wait checks");
+};

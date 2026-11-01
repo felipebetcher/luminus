@@ -26,6 +26,8 @@
 //!   and `(pub)`. A label is a level, so its content is on the next line.
 //! - A bare entry of the tuple type of a result is `(given NAME)`, where a
 //!   binder would be.
+//! - The attributes of a statement of the top level come first among its
+//!   children, one `(attr NAME ...)` each, with its arguments as children.
 //! - A constructor pattern written with parentheses prints `(fields ...)`
 //!   even when they are empty, so that `.Yes()` is told from `.Yes`.
 //! - An argument of a call and an element of a tuple are the same node: `(arg
@@ -193,6 +195,7 @@ impl<'a> Printer<'a> {
                     self.word("(pub)");
                 }
                 self.ident(name);
+                self.attributes(level + 1, id);
                 self.labelled_opt(level + 1, "type", ty);
                 if let Some(value) = value {
                     self.child(level + 1, value);
@@ -210,6 +213,7 @@ impl<'a> Printer<'a> {
                     self.word("(pub)");
                 }
                 self.ident(name);
+                self.attributes(level + 1, id);
                 self.labelled(level + 1, "type", ty);
                 if let Some(symbol) = symbol {
                     self.line(level + 1);
@@ -226,6 +230,7 @@ impl<'a> Printer<'a> {
                 exits,
             } => {
                 self.open("let");
+                self.attributes(level + 1, id);
                 self.line(level + 1);
                 self.pat(level + 1, pat);
                 self.labelled_opt(level + 1, "type", ty);
@@ -245,6 +250,19 @@ impl<'a> Printer<'a> {
                 self.close();
             }
             Stmt::Expr(value) => self.wrap(level, "expr", value),
+        }
+    }
+
+    /// The attributes written before a statement, each on its own line.
+    fn attributes(&mut self, level: usize, id: StmtId) {
+        for attr in self.ast.attributes(id) {
+            self.line(level);
+            self.open("attr");
+            self.ident(attr.name);
+            for &arg in self.ast.expr_list(attr.args) {
+                self.child(level + 1, arg);
+            }
+            self.close();
         }
     }
 
@@ -288,6 +306,19 @@ impl<'a> Printer<'a> {
             Expr::Const(inner) => self.wrap(level, "const", inner),
             Expr::Deref(inner) => self.wrap(level, "deref", inner),
             Expr::AddressOf(inner) => self.wrap(level, "address_of", inner),
+            Expr::Async(inner) => self.wrap(level, "async", inner),
+            Expr::Await(inner) => self.wrap(level, "await", inner),
+            Expr::InFrame(inner) => self.wrap(level, "in_frame", inner),
+            Expr::Machine { part, .. } => {
+                self.open("machine");
+                self.word(&part.suffix());
+                self.close();
+            }
+            Expr::Core(number) => {
+                self.open("core");
+                self.word(&number.to_string());
+                self.close();
+            }
             // Its binder prints it with the name. Anywhere else no parse
             // makes one.
             Expr::Given => self.leaf("given"),

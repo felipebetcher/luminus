@@ -7,7 +7,8 @@
 //! - at an `Array(U, n)`, the value is the list of the contents of its
 //!   cells, and each is `.Init(x)` with `x` filled at `U`. The list is read
 //!   as it is written: a list written out, `contents`, `append`,
-//!   `replicate`, `take`, `drop` and `update`;
+//!   `replicate`, `take`, `drop` and `update`. Under `update` the list is
+//!   still an array of that type, and one in hand is full;
 //! - `nth(items, i, ..)`, an element of a list at an index that may not be
 //!   known, is filled when every value of `items` is, read as `contents`
 //!   reads them;
@@ -54,6 +55,15 @@ pub enum Filled {
 }
 
 /// Where a reading stopped, and why.
+///
+/// # Invariants
+///
+/// `path` lists the fields the reading entered, outermost first, and `cell` is
+/// the place of the cell it stopped at only when that place is known.
+///
+/// # Called by
+///
+/// [`filled`].
 #[derive(Clone, Debug)]
 pub struct Stops {
     /// The fields the reading went into, the outermost first.
@@ -72,7 +82,9 @@ pub enum Why {
     /// This part of the value is not written out, and its type holds an
     /// array: nothing says its cells are full.
     NotWritten(Value, Value),
-    /// The layout of this type is not known: it may hold an array.
+    /// The layout of this type is not known: it may hold an array, or it is
+    /// a tuple type or a `type` whose layout does not compute, which a value
+    /// written out is not read through (`lang.md` 3.1).
     Layout(Value),
     /// These cells of an array are not written out: nothing says they are
     /// full.
@@ -90,6 +102,15 @@ pub enum Known {
 }
 
 /// The `T` and the `value` of a type that is `Filled(T, value)`.
+///
+/// # Cost
+///
+/// One [`force_at_with`] of `ty` without unfolding, and a read of its spine.
+/// Nothing is walked.
+///
+/// # Called by
+///
+/// [`known_of`], `lus_elab::holes::shape_of`.
 pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
     let Some(former) = cx
         .signature()
@@ -120,6 +141,17 @@ pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>
 /// What a hypothesis of this type says, when it is `Filled(T, value)` or
 /// `function (value: T) -> Filled(T, value)`, with `proof`, the hypothesis.
 /// It stands under `depth` binders.
+///
+/// # Cost
+///
+/// One [`filled_of`] of `ty`. For a function type it also forces `ty`, evaluates
+/// the type of the binder, closes the body once under a fresh variable, and calls
+/// [`filled_of`] and [`force_at`] on the result. No part of a value is walked.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::filled_hole`, `lus_elab::holes::Decide::kept_hole`:
+/// once for each fact in scope.
 pub fn known_of(
     cx: &Cx,
     depth: Lvl,
@@ -162,6 +194,22 @@ pub fn known_of(
 ///
 /// `held` says, by level, which variables are held in the program: a value
 /// in hand is filled, whatever its type (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// First one evaluation of `Filled` of `ty` and `value`, forced, which runs the
+/// layout of the type in the prelude. If that does not settle it, one reading of
+/// the value at the type. The reading visits each part of the value that is
+/// written out. At every part it calls [`holds_array`], which walks the type of
+/// that part whole, so a type is walked again at each part below it and a deep
+/// value costs its depth times the size of its type. It also makes two
+/// conversions for each fact in `known`, and one [`in_hand`]. A list of cells is
+/// read at most [`MAX_CELLS`] steps, and each cell is read in turn. The
+/// reading is bounded by [`MAX_DEPTH`].
+///
+/// # Called by
+///
+/// [`crate::valid::kept`], `lus_elab::holes::Decide::filled_hole`.
 pub fn filled(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -233,6 +281,20 @@ fn by_computation(cx: &Cx, ty: &Value, value: &Value) -> Result<Option<Value>, C
 
 /// Whether a type that stands under `locals` holds an array at any depth,
 /// in a field in the program. `None` where its layout is not known.
+///
+/// # Cost
+///
+/// Walks the type once, whole: each field of each constructor of a `type`, each
+/// field of a tuple type, evaluating the type of each field with [`eval_at`] and
+/// asking its class with [`class_of`]. A `type` met again is compared by
+/// conversion with the one it was met at, one conversion for each argument. It
+/// stops at the first array. The walk is bounded by [`MAX_DEPTH`], and it keeps
+/// no table, so a type that shares a part is walked once for each way to reach
+/// it.
+///
+/// # Called by
+///
+/// [`filled`], for every part of the value it reads.
 pub fn holds_array(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -438,7 +500,28 @@ fn constant_type(cx: &Cx, id: GlobalId, rec: u32) -> Result<Option<Value>, CoreE
 /// Whether a value is one the program has in hand (`lang.md` 2.10): a
 /// variable held in the program, as `held` says by level, a top-level
 /// constant, a call that is given values, or a field in the program of
-/// one. An array in hand is `n` values, so every cell of it is full.
+/// one. A tuple or a constructor of such values is read with its type, by
+/// [`in_hand_typed`]. An array in hand is `n` values, so every cell of it is full.
+///
+/// # Cost
+///
+/// One [`force_at_with`] of the head. A call of a function adds, for the
+/// function, an evaluation of its type and of the type of each binder, a
+/// class for each binder, and one [`in_hand`] for each argument that stands for a
+/// binder held in the program, so it recurses over the arguments. A projection
+/// adds one force of the type, an evaluation of the type of the field, and one
+/// projection for each field before it, so a path to field `k` costs `k` projections
+/// for each step. It never reads the value apart from its head, its arguments and
+/// its projections.
+///
+/// # Mirrors
+///
+/// `lus_kernel::cells::in_hand` checks this again: a value the program has in
+/// hand (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`filled`], `crate::valid::Judge::value_runs`.
 pub fn in_hand(
     cx: &Cx,
     locals: Locals<'_>,
@@ -541,6 +624,91 @@ pub fn in_hand(
         }
         base = crate::eval::project(cx, base, *field, *name)?;
         ty = field_ty;
+    }
+    Ok(true)
+}
+
+/// Whether `value`, of the type `ty`, is one the program has in hand
+/// (`lang.md` 2.10): what [`in_hand`] says, or a tuple or a constructor of
+/// that type whose fields in the program are each in hand, a number or a
+/// function, each read at the type of its field. The type says which
+/// fields are in the program, and that a list is no array: the contents of
+/// an array are a list of constructors, and are no value of the program.
+///
+/// # Cost
+///
+/// One [`in_hand`], then a force of the value and of the type, and for each
+/// field an evaluation and a class of its type and one [`in_hand_typed`] of
+/// the field, so it recurses over the parts.
+///
+/// # Mirrors
+///
+/// `lus_kernel::cells::in_hand_typed` checks this again: a tuple or a
+/// constructor of values in hand (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::filled::Read::value`,
+/// `crate::valid::Judge::value_runs`.
+pub fn in_hand_typed(
+    cx: &Cx,
+    locals: Locals<'_>,
+    held: &dyn Fn(Lvl) -> bool,
+    value: &Value,
+    ty: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    if in_hand(cx, locals, held, value, rec)? {
+        return Ok(true);
+    }
+    let shape = force_at(cx, ty.clone(), rec)?;
+    let (binders, env, parts) = match (force_at(cx, value.clone(), rec)?, shape) {
+        (Value::Tuple(_, fields), Value::TupleTy(closure, _)) => {
+            let binders = cx.store().telescope(closure.telescope);
+            let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+            (binders, closure.env.clone(), fields.to_vec())
+        }
+        (Value::Ctor(id, args), Value::TypeCon(former, given)) => {
+            let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+            if decl.type_con != former {
+                return Ok(false);
+            }
+            let declared = cx.signature().type_con(former).ok_or(CoreError::BadId)?;
+            let params = cx.store().telescope_len(declared.params) as usize;
+            let binders = cx.store().telescope(decl.fields);
+            let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+            let (Some(given), Some(fields)) = (given.get(..params), args.get(params..)) else {
+                return Ok(false);
+            };
+            let env = Env::empty().extend(given.iter().cloned());
+            (binders, env, fields.to_vec())
+        }
+        _ => return Ok(false),
+    };
+    if binders.len() != parts.len() {
+        return Ok(false);
+    }
+    let mut env = env;
+    for (binder, part) in binders.iter().zip(&parts) {
+        let part_ty = eval_at(cx, &env, binder.ty, rec)?;
+        env = env.push(part.clone());
+        let class = match binder.written {
+            Written::Ghost => Class4::Zero,
+            Written::Tracked => Class4::Tracked,
+            Written::Once | Written::None => class_of(cx, locals, &part_ty)?,
+        };
+        if matches!(class, Class4::Zero | Class4::Tracked)
+            || !matches!(integer_at(cx, &part_ty, rec)?, Integer::Other)
+            || matches!(force_at(cx, part_ty.clone(), rec)?, Value::Pi(..))
+        {
+            continue;
+        }
+        if !in_hand_typed(cx, locals, held, part, &part_ty, rec.saturating_add(1))? {
+            return Ok(false);
+        }
     }
     Ok(true)
 }
@@ -856,19 +1024,22 @@ impl Read<'_> {
         if let Some(proof) = self.assumed(ty, value)? {
             return Ok(Ok(proof));
         }
-        if holds.is_none() {
-            return Ok(self.stops(Why::Layout(ty.clone())));
-        }
-        let in_hand = in_hand(
+        // A value in hand is filled whatever the layout of its type, which
+        // the proof `held` does not read (`lang.md` 2.10, 3.1).
+        let in_hand = in_hand_typed(
             self.cx,
             self.outer,
             &|level: Lvl| self.held.get(level.0 as usize) == Some(&true),
             value,
+            ty,
             rec,
         )?;
         if in_hand {
             let held = Steps::call(self.steps.held, vec![ty.clone(), value.clone()]);
             return Ok(Ok(held));
+        }
+        if holds.is_none() {
+            return Ok(self.stops(Why::Layout(ty.clone())));
         }
         let builtins = *self.cx.signature().builtins();
         // An element of a list at an index that is not known: every value
@@ -899,7 +1070,7 @@ impl Read<'_> {
         match &forced {
             Value::Array(parts) => {
                 let elem = parts.0.clone();
-                self.cells(&elem, value.clone(), &mut 0, next)
+                self.cells(&elem, value.clone(), Some(ty), &mut 0, next)
             }
             Value::Rigid(Head::Global(id), spine) => {
                 let args: &[Value] = match spine.as_slice() {
@@ -908,7 +1079,7 @@ impl Read<'_> {
                 };
                 match args {
                     [elem, _] if builtins.global(library::Known::PreludeArray) == Some(*id) => {
-                        self.cells(&elem.clone(), value.clone(), &mut 0, next)
+                        self.cells(&elem.clone(), value.clone(), Some(ty), &mut 0, next)
                     }
                     // `Filled` of `pack(item)` is `Filled` of `item`.
                     [of] if builtins.global(library::Known::BytesUnaligned) == Some(*id) => {
@@ -924,6 +1095,11 @@ impl Read<'_> {
                     }
                     _ => unwritten(self),
                 }
+            }
+            Value::TupleTy(..) | Value::TypeCon(..)
+                if crate::layout::closed_laid(self.cx, &forced)?.is_none() =>
+            {
+                Ok(self.stops(Why::Layout(ty.clone())))
             }
             Value::TupleTy(closure, _) => {
                 let Value::Tuple(_, values) = force_at(self.cx, value.clone(), rec)? else {
@@ -1040,11 +1216,14 @@ impl Read<'_> {
 
     /// The cells of an array, a list of contents of `elem`: the proof of
     /// `FilledCells(elem, list)`, which `Filled` of the array computes to.
-    /// `at` is the place of the next cell, as far as it is known.
+    /// `array` is the type of the array the list is, while the steps read
+    /// keep its length. `at` is the place of the next cell, as far as it is
+    /// known.
     fn cells(
         &mut self,
         elem: &Value,
         list: Value,
+        array: Option<&Value>,
         at: &mut u64,
         rec: u32,
     ) -> Result<Proved, CoreError> {
@@ -1064,6 +1243,7 @@ impl Read<'_> {
                 .fold(proof, |proof, wrap| wrap(proof))
         };
         let mut list = list;
+        let mut array = array.cloned();
         let mut steps = 0usize;
         loop {
             steps = steps.saturating_add(1);
@@ -1083,13 +1263,14 @@ impl Read<'_> {
                         return Ok(Ok(finish(wraps, proof)));
                     }
                     [_, left, right] if id == builtins.global(library::Known::PreludeAppend) => {
-                        let first = match self.cells(elem, left.clone(), at, next)? {
+                        let first = match self.cells(elem, left.clone(), None, at, next)? {
                             Ok(proof) => proof,
                             Err(stops) => return Ok(Err(stops)),
                         };
                         let (lemma, elem, left, right) =
                             (self.steps.append, elem.clone(), left.clone(), right.clone());
                         list = right.clone();
+                        array = None;
                         wraps.push(Box::new(move |second| {
                             Steps::call(lemma, vec![elem, left, right, first, second])
                         }));
@@ -1123,6 +1304,7 @@ impl Read<'_> {
                         };
                         let (elem, count, inner) = (elem.clone(), count.clone(), cells.clone());
                         list = cells.clone();
+                        array = None;
                         wraps.push(Box::new(move |all| {
                             Steps::call(lemma, vec![elem, count, inner, all])
                         }));
@@ -1154,6 +1336,22 @@ impl Read<'_> {
             if let Some(proof) = self.assumed_cells(elem, &folded)? {
                 return Ok(Ok(finish(wraps, proof)));
             }
+            // An array in hand under the cells written since, as a field of
+            // a record in its cell is: every cell of it is full
+            // (`lang.md` 2.10).
+            if let Some(array) = &array
+                && in_hand_typed(
+                    self.cx,
+                    self.outer,
+                    &|level: Lvl| self.held.get(level.0 as usize) == Some(&true),
+                    &folded,
+                    array,
+                    rec,
+                )?
+            {
+                let held = Steps::call(self.steps.held, vec![array.clone(), folded.clone()]);
+                return Ok(Ok(finish(wraps, held)));
+            }
             if let Value::Unfold(_, _, work) = &folded {
                 list = work.get(self.cx, 0)?;
                 continue;
@@ -1178,6 +1376,7 @@ impl Read<'_> {
                     *at = at.saturating_add(1);
                     let (lemma, elem, rest) = (self.steps.cons, elem.clone(), tail.clone());
                     list = tail.clone();
+                    array = None;
                     wraps.push(Box::new(move |others| {
                         Steps::call(lemma, vec![elem, value, rest, here, others])
                     }));

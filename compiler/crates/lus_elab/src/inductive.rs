@@ -379,13 +379,18 @@ fn type_body(
 
     let is_pub = item.is_some_and(|item| item_is_pub(ctx, item));
     let ctors = add_constructors(ctx, type_con, &made, (kept, is_pub))?;
+    tagged(ctx, item, type_con, kept)?;
     let body = value_of(ctx, type_con, all, binders, origin)?;
     // The self name is a global, and the class of a field that names it is
     // read through its body, so the body is set before the roles of the
     // constructors are. `top.rs` keeps it for a top-level definition.
     if let Some(global) = global {
-        let depth = ctx.depth();
-        let written = zonk(ctx.cx_mut(), depth, body)?;
+        // The body stands where the `type` does, at `base`, as its type does:
+        // the parameters in scope here are not its own. An unknown in the
+        // type of a parameter reads the levels of the scope it was made in
+        // (`lang.md` 2.3), so a zonk at another depth writes its solution
+        // with variables that point past the binders of the body.
+        let written = zonk(ctx.cx_mut(), base, body)?;
         ctx.cx_mut()
             .signature_mut()
             .set_global_body(global, written)?;
@@ -415,6 +420,74 @@ fn type_body(
     }
     let (term, value) = applied_to_scope(ctx, type_con, held, sort, captured, origin)?;
     Ok(Former::Done(term, value))
+}
+
+/// Gives the former the width of its tag that `#[tagged(W)]` before its
+/// definition fixes (`lang.md` 2.2, 5), once its constructors are in. The
+/// names phase read the rest of the attribute; whether two constructors
+/// have result types that unify needs them elaborated, so it is read here,
+/// with the parameters as variables: an equation left open counts as "may
+/// unify" (`lang.md` 3.3). A `type` that needs no tag is LUS1015.
+fn tagged(ctx: &mut Ctx, item: Option<ItemRef>, type_con: TypeConId, kept: usize) -> Elab<()> {
+    let Some(item) = item else {
+        return Ok(());
+    };
+    let session = ctx.session();
+    let (Some(entry), Some(module), Some(ast)) = (
+        session.items(item.module).get(item.index as usize),
+        session.module(item.module),
+        ctx.ast(),
+    ) else {
+        return Ok(());
+    };
+    // The frame of an async function keeps its tag apart, at the smallest
+    // width that holds its stops: the step reads the tag through the shell
+    // of the frame where a stop's mail is lent (`lang.md` 2.5, 2.10).
+    let frame = lus_syntax::ast::MachinePart::Frame.suffix();
+    if session.interner.get(entry.name.sym).ends_with(&frame) && ctx.lowered().is_some() {
+        let count = ctx
+            .cx()
+            .signature()
+            .type_con(type_con)
+            .map_or(0, |decl| decl.ctors.len());
+        let depth = Lvl(u32::try_from(kept).unwrap_or(u32::MAX));
+        let params: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+        let lookup = |_: Lvl| None;
+        let seen = lus_core::class::Locals::Lookup(depth, &lookup);
+        if lus_core::class::needs_tag(ctx.cx(), seen, type_con, &params)? {
+            ctx.cx_mut()
+                .signature_mut()
+                .set_type_con_tagged(type_con, lus_core::layout::smallest_tag(count))?;
+        }
+        return Ok(());
+    }
+    let (asked, misfits) =
+        crate::items::read_attributes(session, ast, module.file, entry.definition);
+    let Some((width, span)) = asked.tagged.filter(|_| misfits.is_empty()) else {
+        return Ok(());
+    };
+    let depth = Lvl(u32::try_from(kept).unwrap_or(u32::MAX));
+    let params: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+    let lookup = |_: Lvl| None;
+    let seen = lus_core::class::Locals::Lookup(depth, &lookup);
+    if !lus_core::class::needs_tag(ctx.cx(), seen, type_con, &params)? {
+        let place = "a `type` no two of whose constructors have result types that unify";
+        return Err(ElabError::Plain(Box::new(
+            Diagnostic::new(
+                codes::ATTRIBUTE_DOES_NOT_FIT,
+                ctx.loc_of_span(span),
+                format!(
+                    "`tagged` stands only before the definition of a `type` that needs a tag, and this is {place}, which needs none"
+                ),
+            )
+            .with_data("attribute", Data::str("tagged"))
+            .with_data("why", Data::str(format!("it stands before {place}"))),
+        )));
+    }
+    ctx.cx_mut()
+        .signature_mut()
+        .set_type_con_tagged(type_con, width)?;
+    Ok(())
 }
 
 /// LUS2037: a field of a constructor has the name of a parameter of its
@@ -729,6 +802,7 @@ fn declare(
         level,
         class,
         ctors: Vec::new(),
+        tagged: None,
     })
 }
 
@@ -772,6 +846,11 @@ fn add_constructors(
 /// The class written before `type` against the structural one: `0` and `1`
 /// are always accepted, and `*` is LUS2018 when a field of class `1`, or of a
 /// class not known, makes the type `1` (`lang.md` 2.4).
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::check_declared` checks this again: the class written
+/// before a type former against the structural class (`lang.md` 2.4).
 fn declared_class(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -906,6 +985,11 @@ fn definition_item(ctx: &Ctx, expr: ExprId) -> Option<ItemRef> {
     let item = ctx.definition()?.item;
     if item.module != ctx.module() {
         return None;
+    }
+    // A part of an async function is elaborated from a tree of the checker,
+    // where the statement of the item does not stand (`lang.md` 2.5).
+    if let Some(value) = ctx.lowered_value() {
+        return (value == expr).then_some(item);
     }
     let found = ctx.session().items(item.module).get(item.index as usize)?;
     match ctx.stmt(found.definition) {

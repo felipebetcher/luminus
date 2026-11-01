@@ -1026,6 +1026,71 @@
                         (name a))
                       (arg
                         (name b)))))))))))))
+(extern (pub) Sees
+  (type
+    (function
+      (binder v
+        (type
+          (name View)))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) sees_intro
+  (type
+    (mark tracked
+      (function
+        (binder v
+          (type
+            (name View)))
+        (binder saw
+          (type
+            (call
+              (name In)
+              (arg
+                (name v)))))
+        (result
+          (tuple_type
+            (binder sees
+              (type
+                (call
+                  (name Sees)
+                  (arg
+                    (name v)))))))))))
+(extern (pub) sees_elim
+  (type
+    (mark tracked
+      (function
+        (binder v
+          (type
+            (name View)))
+        (binder sees
+          (type
+            (call
+              (name Sees)
+              (arg
+                (name v)))))
+        (result
+          (tuple_type
+            (given sees)
+            (binder saw
+              (type
+                (call
+                  (name In)
+                  (arg
+                    (name v)))))))))))
+(extern (pub) sees_forget
+  (type
+    (mark tracked
+      (function
+        (binder v
+          (type
+            (name View)))
+        (binder sees
+          (type
+            (call
+              (name Sees)
+              (arg
+                (name v)))))))))
 (extern (pub) at_intro
   (type
     (mark tracked
@@ -1784,6 +1849,23 @@
                     (name will))
                   (arg kept
                     (name right_kept)))))))))))
+(extern (pub) acquires_none
+  (type
+    (mark tracked
+      (function
+        (binder thread
+          (type
+            (name ThreadId)))
+        (result
+          (tuple_type
+            (binder will
+              (type
+                (call
+                  (name Acquires)
+                  (arg
+                    (name none))
+                  (arg
+                    (name thread)))))))))))
 (extern (pub) released_none
   (type
     (mark tracked
@@ -4032,7 +4114,9 @@
   (mark 0
     (type_def
       (ctor_decl (pub) Add)
-      (ctor_decl (pub) Sub))))
+      (ctor_decl (pub) Sub)
+      (ctor_decl (pub) Or)
+      (ctor_decl (pub) And))))
 (def (pub) rmw_value
   (function
     (binder op
@@ -4067,6 +4151,34 @@
                 (tail
                   (call
                     (name sub)
+                    (arg
+                      (name value))
+                    (arg
+                      (name by))))))
+            (branch
+              (ctor Or)
+              (block
+                (tail
+                  (call
+                    (name bitwise)
+                    (arg
+                      (ctor Or))
+                    (arg
+                      (number 64))
+                    (arg
+                      (name value))
+                    (arg
+                      (name by))))))
+            (branch
+              (ctor And)
+              (block
+                (tail
+                  (call
+                    (name bitwise)
+                    (arg
+                      (ctor And))
+                    (arg
+                      (number 64))
                     (arg
                       (name value))
                     (arg
@@ -4117,7 +4229,17 @@
                     (arg
                       (name by))
                     (arg
-                      (name value))))))))))))
+                      (name value))))))
+            (branch
+              (ctor Or)
+              (block
+                (tail
+                  (name Unit))))
+            (branch
+              (ctor And)
+              (block
+                (tail
+                  (name Unit))))))))))
 (extern (pub) rmw
   (type
     (function
@@ -5112,6 +5234,843 @@
                 (name ViewLe)
                 (arg
                   (name before))
+                (arg
+                  (name now)))))
+          (given mask))))))
+(extern (pub) RiseCell
+  (type
+    (function
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u64)))))
+      (binder id
+        (type
+          (name Name)))
+      (binder value
+        (type
+          (name u64)))
+      (binder w
+        (type
+          (name Write)))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) rise_share
+  (type
+    (mark tracked
+      (function
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name u64)))))
+        (binder value
+          (type
+            (mark 0
+              (name u64))))
+        (binder P
+          (type
+            (mark tracked
+              (type))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name at))
+              (arg
+                (name value)))))
+        (binder publish
+          (type
+            (name P)))
+        (result
+          (tuple_type
+            (binder id
+              (type
+                (name Name)))
+            (binder w
+              (type
+                (name Write)))
+            (binder cell
+              (type
+                (call
+                  (name RiseCell)
+                  (arg
+                    (name at))
+                  (arg
+                    (name id))
+                  (arg
+                    (name value))
+                  (arg
+                    (name w)))))
+            (binder seen
+              (type
+                (call
+                  (name Seen)
+                  (arg
+                    (name at))
+                  (arg
+                    (name id))
+                  (arg
+                    (number 1)))))
+            (binder saw
+              (type
+                (call
+                  (name In)
+                  (arg
+                    (call
+                      (name view)
+                      (arg
+                        (name w)))))))
+            (binder published
+              (type
+                (call
+                  (name At)
+                  (arg
+                    (name P))
+                  (arg
+                    (call
+                      (name view)
+                      (arg
+                        (name w)))))))
+            (binder wrote
+              (type
+                (call
+                  (name Wrote)
+                  (arg
+                    (name id))
+                  (arg
+                    (name w))
+                  (arg
+                    (name value)))))
+            (binder turn
+              (type
+                (call
+                  (name Turn)
+                  (arg
+                    (name at))
+                  (arg
+                    (name id))
+                  (arg
+                    (name w)))))))))))
+(extern (pub) rise_unshare
+  (type
+    (mark tracked
+      (function
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name u64)))))
+        (binder id
+          (type
+            (name Name)))
+        (binder value
+          (type
+            (mark 0
+              (name u64))))
+        (binder w
+          (type
+            (name Write)))
+        (binder cell
+          (type
+            (call
+              (name RiseCell)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (name value))
+              (arg
+                (name w)))))
+        (binder seen
+          (type
+            (call
+              (name Seen)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (number 1)))))
+        (binder turn
+          (type
+            (call
+              (name Turn)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (name w)))))
+        (result
+          (tuple_type
+            (binder access
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (name at))
+                  (arg
+                    (name value)))))))))))
+(extern (pub) rise_whole_seen
+  (type
+    (mark tracked
+      (function
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name u64)))))
+        (binder id
+          (type
+            (name Name)))
+        (binder value
+          (type
+            (mark 0
+              (name u64))))
+        (binder w
+          (type
+            (name Write)))
+        (binder cell
+          (type
+            (call
+              (name RiseCell)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (name value))
+              (arg
+                (name w)))))
+        (binder seen
+          (type
+            (call
+              (name Seen)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (number 1)))))
+        (result
+          (tuple_type
+            (given cell)
+            (given seen)
+            (binder saw
+              (type
+                (call
+                  (name In)
+                  (arg
+                    (call
+                      (name view)
+                      (arg
+                        (name w)))))))))))))
+(extern (pub) rise_turn_last
+  (type
+    (mark tracked
+      (function
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name u64)))))
+        (binder id
+          (type
+            (name Name)))
+        (binder value
+          (type
+            (mark 0
+              (name u64))))
+        (binder w
+          (type
+            (name Write)))
+        (binder r
+          (type
+            (name Write)))
+        (binder mine
+          (type
+            (mark 0
+              (name u64))))
+        (binder cell
+          (type
+            (call
+              (name RiseCell)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (name value))
+              (arg
+                (name w)))))
+        (binder turn
+          (type
+            (call
+              (name Turn)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (name r)))))
+        (binder wrote
+          (type
+            (call
+              (name Wrote)
+              (arg
+                (name id))
+              (arg
+                (name r))
+              (arg
+                (name mine)))))
+        (result
+          (tuple_type
+            (given cell)
+            (given turn)
+            (binder same
+              (type
+                (call
+                  (name Eq)
+                  (arg
+                    (name r))
+                  (arg
+                    (name w)))))
+            (binder value
+              (type
+                (call
+                  (name Eq)
+                  (arg
+                    (name mine))
+                  (arg
+                    (name value)))))))))))
+(extern (pub) rise_below
+  (type
+    (mark tracked
+      (function
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name u64)))))
+        (binder id
+          (type
+            (name Name)))
+        (binder value
+          (type
+            (mark 0
+              (name u64))))
+        (binder w
+          (type
+            (name Write)))
+        (binder r
+          (type
+            (name Write)))
+        (binder got
+          (type
+            (mark 0
+              (name u64))))
+        (binder cell
+          (type
+            (call
+              (name RiseCell)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (name value))
+              (arg
+                (name w)))))
+        (binder wrote
+          (type
+            (call
+              (name Wrote)
+              (arg
+                (name id))
+              (arg
+                (name r))
+              (arg
+                (name got)))))
+        (result
+          (tuple_type
+            (given cell)
+            (binder below
+              (type
+                (call
+                  (name Le)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name got))))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name value)))))))))))))
+(extern (pub) risen
+  (type
+    (mark tracked
+      (function
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name u64)))))
+        (binder id
+          (type
+            (name Name)))
+        (binder value
+          (type
+            (mark 0
+              (name u64))))
+        (binder w
+          (type
+            (name Write)))
+        (binder r1
+          (type
+            (name Write)))
+        (binder v1
+          (type
+            (mark 0
+              (name u64))))
+        (binder r2
+          (type
+            (name Write)))
+        (binder v2
+          (type
+            (mark 0
+              (name u64))))
+        (binder cell
+          (type
+            (call
+              (name RiseCell)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (name value))
+              (arg
+                (name w)))))
+        (binder first
+          (type
+            (call
+              (name Wrote)
+              (arg
+                (name id))
+              (arg
+                (name r1))
+              (arg
+                (name v1)))))
+        (binder second
+          (type
+            (call
+              (name Wrote)
+              (arg
+                (name id))
+              (arg
+                (name r2))
+              (arg
+                (name v2)))))
+        (binder le
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name v1))))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name v2)))))))
+        (result
+          (tuple_type
+            (given cell)
+            (binder le
+              (type
+                (call
+                  (name ViewLe)
+                  (arg
+                    (call
+                      (name view)
+                      (arg
+                        (name r1))))
+                  (arg
+                    (call
+                      (name view)
+                      (arg
+                        (name r2)))))))))))))
+(extern (pub) rise_load
+  (type
+    (function
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u64)))))
+      (binder order
+        (type
+          (const
+            (name Order))))
+      (binder id
+        (type
+          (name Name)))
+      (binder value
+        (type
+          (mark 0
+            (name u64))))
+      (binder w
+        (type
+          (name Write)))
+      (binder part
+        (type
+          (name Part)))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder bound
+        (type
+          (name Bound)))
+      (binder before
+        (type
+          (name View)))
+      (binder cell
+        (type
+          (call
+            (name RiseCell)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name value))
+            (arg
+              (name w)))))
+      (binder seen
+        (type
+          (call
+            (name Seen)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name part)))))
+      (binder saw
+        (type
+          (call
+            (name In)
+            (arg
+              (name before)))))
+      (binder mask
+        (type
+          (call
+            (name Mask)
+            (arg
+              (name thread))
+            (arg
+              (name bound)))))
+      (result
+        (tuple_type
+          (binder got
+            (type
+              (name u64)))
+          (binder r
+            (type
+              (name Write)))
+          (binder now
+            (type
+              (name View)))
+          (given cell)
+          (binder seen
+            (type
+              (call
+                (name At)
+                (arg
+                  (call
+                    (name Seen)
+                    (arg
+                      (name at))
+                    (arg
+                      (name id))
+                    (arg
+                      (name part))))
+                (arg
+                  (name now)))))
+          (binder saw
+            (type
+              (call
+                (name In)
+                (arg
+                  (name now)))))
+          (binder after
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name before))
+                (arg
+                  (name now)))))
+          (binder wrote
+            (type
+              (call
+                (name Wrote)
+                (arg
+                  (name id))
+                (arg
+                  (name r))
+                (arg
+                  (name got)))))
+          (binder below
+            (type
+              (call
+                (name Le)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name got))))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name value)))))))
+          (binder read
+            (type
+              (call
+                (name Acquired)
+                (arg
+                  (name order))
+                (arg
+                  (call
+                    (name view)
+                    (arg
+                      (name r))))
+                (arg
+                  (name now))
+                (arg
+                  (name thread)))))
+          (given mask))))))
+(extern (pub) rise_store
+  (type
+    (function
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u64)))))
+      (binder value
+        (type
+          (name u64)))
+      (binder order
+        (type
+          (const
+            (name Order))))
+      (binder id
+        (type
+          (name Name)))
+      (binder old
+        (type
+          (mark 0
+            (name u64))))
+      (binder w
+        (type
+          (name Write)))
+      (binder part
+        (type
+          (name Part)))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder bound
+        (type
+          (name Bound)))
+      (binder before
+        (type
+          (name View)))
+      (binder cell
+        (type
+          (call
+            (name RiseCell)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name old))
+            (arg
+              (name w)))))
+      (binder seen
+        (type
+          (call
+            (name Seen)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name part)))))
+      (binder turn
+        (type
+          (call
+            (name Turn)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name w)))))
+      (binder saw
+        (type
+          (call
+            (name In)
+            (arg
+              (name before)))))
+      (binder grows
+        (type
+          (call
+            (name Lt)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name old))))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name value)))))))
+      (binder knows
+        (type
+          (call
+            (name ViewLe)
+            (arg
+              (call
+                (name view)
+                (arg
+                  (name w))))
+            (arg
+              (name before)))))
+      (binder mask
+        (type
+          (call
+            (name Mask)
+            (arg
+              (name thread))
+            (arg
+              (name bound)))))
+      (result
+        (tuple_type
+          (binder next
+            (type
+              (name Write)))
+          (binder now
+            (type
+              (name View)))
+          (binder cell
+            (type
+              (call
+                (name RiseCell)
+                (arg
+                  (name at))
+                (arg
+                  (name id))
+                (arg
+                  (name value))
+                (arg
+                  (name next)))))
+          (binder seen
+            (type
+              (call
+                (name At)
+                (arg
+                  (call
+                    (name Seen)
+                    (arg
+                      (name at))
+                    (arg
+                      (name id))
+                    (arg
+                      (name part))))
+                (arg
+                  (name now)))))
+          (binder saw
+            (type
+              (call
+                (name In)
+                (arg
+                  (name now)))))
+          (binder turn
+            (type
+              (call
+                (name At)
+                (arg
+                  (call
+                    (name Turn)
+                    (arg
+                      (name at))
+                    (arg
+                      (name id))
+                    (arg
+                      (name next))))
+                (arg
+                  (name now)))))
+          (binder wrote
+            (type
+              (call
+                (name Wrote)
+                (arg
+                  (name id))
+                (arg
+                  (name next))
+                (arg
+                  (name value)))))
+          (binder after
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name before))
+                (arg
+                  (name now)))))
+          (binder carries
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name now))
+                (arg
+                  (call
+                    (name view)
+                    (arg
+                      (name next)))))))
+          (binder behind
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (call
+                    (name view)
+                    (arg
+                      (name next))))
                 (arg
                   (name now)))))
           (given mask))))))

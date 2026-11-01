@@ -1,9 +1,9 @@
-error[LUS3007]: `Objective` fails: the content holds `memory.Access(data, 7)`: put it under `At`
+error[LUS3007]: `Objective` fails: the content holds `Access(data, 7)`: put it under `At`
   --> compiler/tests/holes/fail/an_access_released_with_no_fence_is_not_objective/main.lus:42:24
    |
 42 |     (released = out) = atomic.released_objective(P = Access(data, 7), thread = thread, held = gift);   //~ ERROR LUS3007
    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = type: memory.Access(data, 7)
-   = holds: memory.Access(data, 7)
+   = type: Access(data, 7)
+   = holds: Access(data, 7)
    = objective: no
 1 error

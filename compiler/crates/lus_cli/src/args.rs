@@ -10,9 +10,9 @@
 //! lus dump tokens FILE
 //! lus dump ast FILE
 //! lus dump modules [--root NAME=DIR]... PATH...
-//! lus dump core [--root NAME=DIR]... FILE
+//! lus dump core [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] FILE
 //! lus dump holes [--root NAME=DIR]... FILE
-//! lus dump rir [--root NAME=DIR]... FILE
+//! lus dump rir [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] FILE
 //! lus --version
 //! ```
 //!
@@ -143,6 +143,8 @@ pub(crate) enum Dump {
         roots: Vec<Root>,
         /// The one file whose definitions are printed.
         file: String,
+        /// The machine `std.target` names, or `None` for this one.
+        target: Option<Target>,
     },
     /// The holes of one file with their goals and hypotheses.
     Holes {
@@ -152,7 +154,8 @@ pub(crate) enum Dump {
         file: String,
     },
     /// The program whose `main` one file defines, lowered to the runtime IR.
-    Rir(Entry),
+    /// The machine is `--target`, or this one.
+    Rir(Entry, Option<Target>),
 }
 
 /// The form the diagnostics are printed in.
@@ -390,20 +393,48 @@ fn dump(args: &[String]) -> Option<Command> {
         "ast" => Dump::Ast(one_file(rest)?),
         "modules" => modules(rest)?,
         "core" => {
-            let (roots, file) = with_roots_and_one_file(rest)?;
-            Dump::Core { roots, file }
+            let (target, rest) = target_option(rest)?;
+            let (roots, file) = with_roots_and_one_file(&rest)?;
+            Dump::Core {
+                roots,
+                file,
+                target,
+            }
         }
         "holes" => {
             let (roots, file) = with_roots_and_one_file(rest)?;
             Dump::Holes { roots, file }
         }
         "rir" => {
-            let (roots, file) = with_roots_and_one_file(rest)?;
-            Dump::Rir(Entry { roots, file })
+            let (target, rest) = target_option(rest)?;
+            let (roots, file) = with_roots_and_one_file(&rest)?;
+            Dump::Rir(Entry { roots, file }, target)
         }
         _ => return None,
     };
     Some(Command::Dump(what))
+}
+
+/// One `--target` among the arguments, taken out of them: the machine `dump
+/// core` elaborates for and `dump rir` lowers for, which is this one by
+/// default. Two are an error, as for `check`.
+fn target_option(args: &[String]) -> Option<(Option<Target>, Vec<String>)> {
+    let mut target = None;
+    let mut rest = Vec::with_capacity(args.len());
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        if arg == "--target" {
+            if target.is_some() {
+                return None;
+            }
+            target = Some(target_named(args.get(at + 1)?)?);
+            at += 2;
+        } else {
+            rest.push(arg.clone());
+            at += 1;
+        }
+    }
+    Some((target, rest))
 }
 
 /// The one file `dump tokens` and `dump ast` read. They take nothing else.
@@ -662,12 +693,21 @@ mod tests {
     }
 
     #[test]
-    fn dump_core_takes_the_roots_and_one_file() {
+    fn dump_core_takes_the_roots_one_file_and_a_target() {
         assert_eq!(
             read(&["dump", "core", "--root", "std=std", "std/prelude.lus"]),
             Some(Command::Dump(Dump::Core {
                 roots: vec![root("std")],
                 file: "std/prelude.lus".to_string(),
+                target: None,
+            }))
+        );
+        assert_eq!(
+            read(&["dump", "core", "--target", "arm64-apple", "a.lus"]),
+            Some(Command::Dump(Dump::Core {
+                roots: Vec::new(),
+                file: "a.lus".to_string(),
+                target: Some(Target::Arm64Apple),
             }))
         );
         // One file and no more: the dump prints the definitions of one module.
@@ -676,6 +716,7 @@ mod tests {
         assert_eq!(read(&["dump", "core", "--root", "lib=lib"]), None);
         assert_eq!(read(&["dump", "core", "a.lus", "--root"]), None);
         assert_eq!(read(&["dump", "core", "--format", "json", "a.lus"]), None);
+        assert_eq!(read(&["dump", "core", "--target", "riscv", "a.lus"]), None);
     }
 
     #[test]
@@ -858,15 +899,39 @@ mod tests {
     }
 
     #[test]
-    fn dump_rir_takes_the_roots_and_one_file() {
+    fn dump_rir_takes_the_roots_one_file_and_a_target() {
         assert_eq!(
             read(&["dump", "rir", "a.lus", "--root", "std=std"]),
-            Some(Command::Dump(Dump::Rir(program(&["std"], "a.lus"))))
+            Some(Command::Dump(Dump::Rir(program(&["std"], "a.lus"), None)))
+        );
+        assert_eq!(
+            read(&[
+                "dump",
+                "rir",
+                "--target",
+                "x86_64-linux",
+                "a.lus",
+                "--root",
+                "std=std"
+            ]),
+            Some(Command::Dump(Dump::Rir(
+                program(&["std"], "a.lus"),
+                Some(Target::X8664Linux)
+            )))
         );
         assert_eq!(read(&["dump", "rir"]), None);
         assert_eq!(read(&["dump", "rir", "a.lus", "b.lus"]), None);
+        assert_eq!(read(&["dump", "rir", "--target", "riscv", "a.lus"]), None);
         assert_eq!(
-            read(&["dump", "rir", "--target", "x86_64-linux", "a"]),
+            read(&[
+                "dump",
+                "rir",
+                "--target",
+                "x86_64-linux",
+                "--target",
+                "arm64-apple",
+                "a.lus"
+            ]),
             None
         );
     }

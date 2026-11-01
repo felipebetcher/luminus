@@ -314,6 +314,34 @@ fn stated_but(
 /// The first access in scope that a fact is not stated of: one that nothing
 /// used, that the source cannot name by a path, and of which the fact is
 /// not in scope.
+/// Whether the token at `steps` from `root` stands inside a value held in
+/// the program: the root or a field on its path, before the token, whose
+/// type is a `type` of class `1` or `*`. A tuple is no such value: what a
+/// call gives as a tuple is taken apart, and a token in it is in scope by
+/// itself (`lang.md` 2.10, 4.6), as the access `alloca` gives is.
+///
+/// Cost: one [`crate::tokens::at_path`] and one class for each step.
+/// Invariants: none.
+/// Mirrors: none.
+/// Called by: [`pending`].
+fn inside_a_value(ctx: &mut Ctx, root: Lvl, steps: &[(u32, Name)], origin: Origin) -> Elab<bool> {
+    for end in 0..steps.len() {
+        let Some(prefix) = steps.get(..end) else {
+            break;
+        };
+        let (_, _, ty) = crate::tokens::at_path(ctx, root, prefix, origin)?;
+        if matches!(ctx.force(&ty)?, Value::TypeCon(..))
+            && matches!(
+                crate::roles::class_here(ctx, &ty)?,
+                Class4::One | Class4::Many
+            )
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Option<Pending>> {
     let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
         return Ok(None);
@@ -372,6 +400,15 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
         if local.sym.is_some() && !token.steps.is_empty() {
             continue;
         }
+        // A token inside a value held in the program, as the value a read of
+        // a cell gave, goes where that value goes: the call would take it
+        // from under the value, which is then used whole (`lang.md` 2.10).
+        if inside_a_value(ctx, token.root, &token.steps, origin)? {
+            continue;
+        }
+        let Some(local) = ctx.local_at(token.root) else {
+            continue;
+        };
         let pushed = local.pushed();
         let builtins = ctx.cx().signature().builtins();
         let declared = (
@@ -773,6 +810,11 @@ fn reading(ctx: &mut Ctx, left: &Held, right: &Held) -> Elab<Option<Reading>> {
     if !converts_as_is(ctx, &left.cell, &right.cell)? {
         return Ok(None);
     }
+    // Inside two fields of one record the two are apart by their paths, as
+    // the search reads them (`lang.md` 3.2): no fact is stated of them.
+    if crate::memory::apart_by_fields(ctx, &left.at, &right.at)? {
+        return Ok(None);
+    }
     Ok(Some((
         PairFact::Apart,
         vec![left.at.clone(), right.at.clone()],
@@ -781,13 +823,37 @@ fn reading(ctx: &mut Ctx, left: &Held, right: &Held) -> Elab<Option<Reading>> {
     )))
 }
 
+/// The values of a fact of two tokens, with the two tokens the other way
+/// round.
+fn turned(fact: PairFact, of: &[Value]) -> Vec<Value> {
+    let mut turned = of.to_vec();
+    match (fact, turned.as_mut_slice()) {
+        (PairFact::Apart | PairFact::ApartRanges, [left, right]) => std::mem::swap(left, right),
+        (PairFact::Agree, [_, left, right]) => std::mem::swap(left, right),
+        _ => {}
+    }
+    turned
+}
+
+/// Whether an address is the address of a field, `p.f.ref`.
+fn is_field_address(ctx: &mut Ctx, at: &Value) -> Elab<bool> {
+    let term = ctx.quote(at)?;
+    let store = ctx.cx().store();
+    Ok(match store.term(term) {
+        Some(lus_core::term::Term::Form(form)) => {
+            matches!(store.form(form), Some(lus_core::term::Form::Field(..)))
+        }
+        _ => false,
+    })
+}
+
 /// The variables that these values name.
 pub(crate) fn levels_of(ctx: &mut Ctx, values: &[Value]) -> Elab<Vec<Lvl>> {
     let depth = ctx.depth();
     let mut found = Vec::new();
     for value in values {
         let term = ctx.quote(value)?;
-        for ix in variables_named(ctx.cx(), term)? {
+        for ix in variables_named(ctx.cx(), term, depth)? {
             if let Some(level) = Lvl::of_index(depth, lus_core::ids::Ix(ix)) {
                 found.push(level);
             }
@@ -843,6 +909,12 @@ pub fn pairs_read(
     candidate: Option<&Value>,
 ) -> Elab<()> {
     let of_a_request = candidate.is_some();
+    // Only a problem of 3.1 or 3.2 reads a pair (`lang.md` 4.6). A judgment
+    // read off a type, `Objective` or `NoMask` among them, reads no fact of
+    // two tokens, whatever its goal names.
+    if !of_a_request && !reads_pairs(ctx, goal) {
+        return Ok(());
+    }
     let builtins = ctx.cx().signature().builtins();
     if builtins.global(Known::MemoryApart).is_none()
         && builtins.global(Known::MemoryAgree).is_none()
@@ -875,7 +947,14 @@ pub fn pairs_read(
             let Some(function) = fact.function(ctx.cx().signature().builtins()) else {
                 continue;
             };
-            if declined(ctx, function, &of)? || in_scope(ctx, function, &of)? {
+            // `apart`, `apart_ranges` and `agree` say the same of their
+            // two tokens in either order.
+            let turned = turned(fact, &of);
+            if declined(ctx, function, &of)?
+                || in_scope(ctx, function, &of)?
+                || declined(ctx, function, &turned)?
+                || in_scope(ctx, function, &turned)?
+            {
                 continue;
             }
             let mut asked = levels_of(ctx, &first)?;
@@ -919,6 +998,25 @@ pub fn pairs_read(
         }
     }
     Ok(())
+}
+
+/// Whether a hole of this goal is a problem of 3.1 or 3.2 (`lang.md` 4.6):
+/// arithmetic, with `Full` and the bounds of a depth, or an equality. The
+/// judgments read off a type, of 3.3, 3.5, 3.7, 3.8 and 4.8, read none.
+///
+/// # Cost
+///
+/// One [`crate::holes::decides_a_hole`]: two forces of the head of the goal.
+///
+/// # Called by
+///
+/// [`pairs_read`].
+fn reads_pairs(ctx: &Ctx, goal: &Value) -> bool {
+    use crate::holes::GoalKind;
+    matches!(
+        crate::holes::decides_a_hole(ctx.cx(), goal, 0),
+        Some(GoalKind::Arithmetic | GoalKind::Equality | GoalKind::Cells | GoalKind::Depth)
+    )
 }
 
 /// Whether a goal that mentions no variable holds by its own terms: 3.1
@@ -1104,20 +1202,38 @@ pub fn state_pair(
         ) else {
             return Ok(None);
         };
-        let ([cell, at, x, p], [_, to, y, q]) = (one.as_slice(), other.as_slice()) else {
+        let ([cell, at, x, p], [other_cell, to, y, q]) = (one.as_slice(), other.as_slice()) else {
             return Ok(None);
         };
         let mut of = vec![at.clone(), to.clone()];
         if fact == PairFact::Agree {
             of = vec![at.clone(), x.clone(), y.clone()];
         }
+        // `apart` is of two cells of one type, by conversion (`lang.md`
+        // 4.6). The address of a field is at the values its type leaves out
+        // that the type it is written at names (`lang.md` 2.10), so the call
+        // is written at the cell of the access whose address is one: the
+        // other address is at that type by conversion alone.
+        let cell = match fact == PairFact::Apart
+            && !is_field_address(ctx, at)?
+            && is_field_address(ctx, to)?
+        {
+            true => other_cell,
+            false => cell,
+        };
         let Some(goals) = asked_of_pair(ctx, fact, (cell, at, p), (to, q))? else {
             return Ok(None);
         };
+        let mut entries: Vec<(&str, Entry)> = Vec::new();
+        if fact == PairFact::Apart {
+            let Some(cell_ty) = crate::memory::type_of_value(ctx, cell) else {
+                return Ok(None);
+            };
+            entries.push(("T", Entry::Term(ctx.quote(cell)?, cell_ty)));
+        }
         let part_ty = builtins
             .type_con(Known::MemoryPart)
             .map(|part| Value::TypeCon(part, std::rc::Rc::from(Vec::new())));
-        let mut entries: Vec<(&str, Entry)> = Vec::new();
         for (name, goal) in goals {
             // The two parts are written before the proof of their sum,
             // which no unknown stands in.

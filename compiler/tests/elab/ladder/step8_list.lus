@@ -182,6 +182,14 @@ pub extern Splits: function (T: Type) -> 0 Type;
 // too (lang.md 2.5).
 pub extern Objective: function (P: Type) -> 0 Type;
 
+// Capturable(P) says that a P is objective held at 0, as what a lambda
+// captures is: decided as Objective(P), except that a token counts as
+// objective, since held at 0 it is no resource and gives no fact (lang.md 2.5,
+// 3.8). It is the fact a lambda that captures a value of a type the judgment
+// does not decide asks of that type, and that a generic declaration takes for
+// it. Objective(P) gives it too.
+pub extern Capturable: function (P: Type) -> 0 Type;
+
 // NoMask(S) says that S mentions no Mask or Opened, which are never stored
 // (lang.md 4.8). It is what the state given to a thread, the
 // content of an invariant and the kept part of a trade have to be. A hole fills
@@ -544,7 +552,7 @@ pub leading_zeros_below = function (w: Nat, n: Nat, some: Not(Eq(n, 0)))
                 .Zero {
                     quotient: Eq(div(n, pow2(w)), Nat.Zero) = _;
                     step: Eq(leading_zeros(.Succ(w), n), .Succ(leading_zeros(w, n))) = cong(
-                        0 function (d: Nat) -> Nat {
+                        function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(leading_zeros(w, n)) }
                                 .Succ(_) { Nat.Zero }
@@ -563,7 +571,7 @@ pub leading_zeros_below = function (w: Nat, n: Nat, some: Not(Eq(n, 0)))
                 .Succ(k) {
                     quotient: Eq(div(n, pow2(w)), .Succ(k)) = _;
                     step: Eq(leading_zeros(.Succ(w), n), Nat.Zero) = cong(
-                        0 function (d: Nat) -> Nat {
+                        function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(leading_zeros(w, n)) }
                                 .Succ(_) { Nat.Zero }
@@ -593,7 +601,7 @@ pub trailing_zeros_below = function (
                 .Zero {
                     low: Eq(rem(n, 2), Nat.Zero) = _;
                     step: Eq(trailing_zeros(.Succ(w), n), .Succ(trailing_zeros(w, half(n)))) = cong(
-                        0 function (d: Nat) -> Nat {
+                        function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(trailing_zeros(w, half(n))) }
                                 .Succ(_) { Nat.Zero }
@@ -612,7 +620,7 @@ pub trailing_zeros_below = function (
                 .Succ(k) {
                     low: Eq(rem(n, 2), .Succ(k)) = _;
                     step: Eq(trailing_zeros(.Succ(w), n), Nat.Zero) = cong(
-                        0 function (d: Nat) -> Nat {
+                        function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(trailing_zeros(w, half(n))) }
                                 .Succ(_) { Nat.Zero }
@@ -1648,6 +1656,29 @@ pub append_assoc = function (T: Type, a: List(T), b: List(T), c: List(T))
     }
 };
 
+// Two equal lists stay equal behind the same list. The trace of the Host is
+// read so: what a callee did stands in front of the events after it
+// (lang.md 4.2).
+pub append_same = function (T: Type, front: List(T), a: List(T), b: List(T), same: Eq(a, b))
+    -> Eq(append(front, a), append(front, b)) {
+    match same {
+        .Refl { .Refl }
+    }
+};
+
+// `append` of a list that starts empty, or with one item, by its first
+// step. Both hold by computation over variables; a proof of the trace of
+// the Host names them, so the checker never has to reduce `append` over a
+// trace the program holds (lang.md 4.2).
+pub append_nil_front = function (T: Type, list: List(T)) -> Eq(list, append(List.Nil, list)) {
+    .Refl
+};
+
+pub append_cons_front = function (T: Type, head: T, front: List(T), rest: List(T))
+    -> Eq(List.Cons(head, append(front, rest)), append(List.Cons(head, front), rest)) {
+    .Refl
+};
+
 pub length_append = function (T: Type, left: List(T), right: List(T))
     -> Eq(length(append(left, right)), add(length(left), length(right))) {
     match left {
@@ -1892,11 +1923,12 @@ pub Scalar = 0 type {
 // A record is the chain of its fields in the order they are declared to
 // `.End`: each at its offset with its layout, or `.Erased`, with no bytes,
 // where it is held at `0` or tracked. A type of several constructors is the
-// chain of their records, `.Choice` to `.Last`. One that needs a tag has it as
-// one word at offset 0, and each record starts at `start`; one of the one-word
-// shape is the record `held` of its constructor `full`, and zero for `empty`;
-// one that needs no tag has each record at offset 0. A link of a chain has no
-// size of its own.
+// chain of their records, `.Choice` to `.Last`. One of the tag shape has its
+// tag in its first `tag` bytes, and each record starts at `start`. One of the
+// niche shape has each record at offset 0: the constructor at `held` is its
+// record, and the `j`-th other is the number `low + j` in the `width` bytes at
+// `at`, and no byte else. One that needs no tag has each record at offset 0.
+// A link of a chain has no size of its own (lang.md 2.10, 5).
 pub Layout = 0 type {
     pub Scalar(kind: Scalar, size: Nat, align: Nat),
     pub Array(element: Self, count: Nat),
@@ -1905,11 +1937,11 @@ pub Layout = 0 type {
     pub Field(offset: Nat, layout: Self, rest: Self),
     pub Erased(rest: Self),
     pub End,
-    pub Tagged(ctors: Self, start: Nat, size: Nat, align: Nat),
+    pub Tagged(ctors: Self, tag: Nat, start: Nat, size: Nat, align: Nat),
     pub Untagged(ctors: Self, size: Nat, align: Nat),
     pub Choice(record: Self, rest: Self),
     pub Last(record: Self),
-    pub OneWord(empty: Nat, full: Nat, none: Self, held: Self),
+    pub Niche(ctors: Self, held: Nat, at: Nat, width: Nat, low: Nat, size: Nat, align: Nat),
 };
 
 pub extern layout: function (T: Type) -> Layout;
@@ -1924,11 +1956,11 @@ pub size_of = function (layout: Layout) -> Nat {
         .Field(_, _, _) { 0 }
         .Erased(_) { 0 }
         .End { 0 }
-        .Tagged(_, _, size, _) { size }
+        .Tagged(_, _, _, size, _) { size }
         .Untagged(_, size, _) { size }
         .Choice(_, _) { 0 }
         .Last(_) { 0 }
-        .OneWord(_, _, _, _) { 8 }
+        .Niche(_, _, _, _, _, size, _) { size }
     }
 };
 
@@ -1941,11 +1973,11 @@ pub align_of = function (layout: Layout) -> Nat {
         .Field(_, _, _) { 1 }
         .Erased(_) { 1 }
         .End { 1 }
-        .Tagged(_, _, _, align) { align }
+        .Tagged(_, _, _, _, align) { align }
         .Untagged(_, _, align) { align }
         .Choice(_, _) { 1 }
         .Last(_) { 1 }
-        .OneWord(_, _, _, _) { 8 }
+        .Niche(_, _, _, _, _, _, align) { align }
     }
 };
 
@@ -1982,6 +2014,13 @@ pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;
 pub Content = 0 type (T: Type) {
     pub Uninit,
     pub Init(value: T),
+};
+
+// Two contents `.Init` are one only where their values are: what a read of a
+// cell says of its content says of the value read.
+pub init_same = function (T: Type, a: T, b: T, same: Eq(Content.Init(a), Content.Init(b))) -> Eq(a, b) {
+    .Refl = same;
+    .Refl
 };
 
 // The content of an array Array(T, n) is n cells long. It is the one equation
@@ -2029,11 +2068,11 @@ pub Rep = function (layout: Layout) -> Type {
         .Field(_, layout, rest) { (head: self(layout), tail: self(rest)) }
         .Erased(rest) { self(rest) }
         .End { Unit }
-        .Tagged(ctors, _, _, _) { self(ctors) }
+        .Tagged(ctors, _, _, _, _) { self(ctors) }
         .Untagged(ctors, _, _) { self(ctors) }
         .Choice(record, rest) { Result(self(record), self(rest)) }
         .Last(record) { self(record) }
-        .OneWord(_, _, _, held) { Option(self(held)) }
+        .Niche(ctors, _, _, _, _, _, _) { self(ctors) }
     }
 };
 
@@ -2087,14 +2126,6 @@ pub OnSide = function (
     }
 };
 
-// `P` of the value of a `.Some`, and nothing of `.None`.
-pub OnSome = function (A: Type, P: function (value: A) -> 0 Type, option: Option(A)) -> 0 Type {
-    match option {
-        .None { Unit }
-        .Some(value) { P(value) }
-    }
-};
-
 // Every cell of every array of a value seen through a layout is full.
 pub FilledRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
     match layout {
@@ -2105,13 +2136,13 @@ pub FilledRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
         .Field(_, layout, rest) { (head: self(layout, value.head), tail: self(rest, value.tail)) }
         .Erased(rest) { self(rest, value) }
         .End { Unit }
-        .Tagged(ctors, _, _, _) { self(ctors, value) }
+        .Tagged(ctors, _, _, _, _) { self(ctors, value) }
         .Untagged(ctors, _, _) { self(ctors, value) }
         .Choice(record, rest) {
             OnSide(function (this) { self(record, this) }, function (other) { self(rest, other) }, value)
         }
         .Last(record) { self(record, value) }
-        .OneWord(_, _, _, held) { OnSome(function (this) { self(held, this) }, value) }
+        .Niche(ctors, _, _, _, _, _, _) { self(ctors, value) }
     }
 };
 
@@ -2123,7 +2154,7 @@ pub Filled = function (T: Type, value: T) -> 0 Type {
 // that is known, and a generic function that reads a T whole takes it as a
 // premise and passes it on.
 pub Solid = function (T: Type) -> 0 Type {
-    function (value: T) -> Filled(value)
+    function (value: 0 T) -> Filled(value)
 };
 
 pub Full = 0 type (T: Type, content: Content(T)) {
@@ -2466,11 +2497,11 @@ pub has_array = function (layout: Layout) -> Bool {
         .Field(_, layout, rest) { either(self(layout), self(rest)) }
         .Erased(rest) { self(rest) }
         .End { .No }
-        .Tagged(ctors, _, _, _) { self(ctors) }
+        .Tagged(ctors, _, _, _, _) { self(ctors) }
         .Untagged(ctors, _, _) { self(ctors) }
         .Choice(record, rest) { either(self(record), self(rest)) }
         .Last(record) { self(record) }
-        .OneWord(_, _, _, held) { self(held) }
+        .Niche(ctors, _, _, _, _, _, _) { self(ctors) }
     }
 };
 
@@ -2491,7 +2522,7 @@ pub filled_rep_no_array = function (
         }
         .Erased(rest) { self(rest, value, none) }
         .End { .Unit }
-        .Tagged(ctors, _, _, _) { self(ctors, value, none) }
+        .Tagged(ctors, _, _, _, _) { self(ctors, value, none) }
         .Untagged(ctors, _, _) { self(ctors, value, none) }
         .Choice(record, rest) {
             parts = neither(none);
@@ -2501,12 +2532,7 @@ pub filled_rep_no_array = function (
             }
         }
         .Last(record) { self(record, value, none) }
-        .OneWord(_, _, _, held) {
-            match value {
-                .None { .Unit }
-                .Some(value = this) { self(held, this, none) }
-            }
-        }
+        .Niche(ctors, _, _, _, _, _, _) { self(ctors, value, none) }
     }
 };
 
@@ -2902,6 +2928,21 @@ pub mend_update_after = function (
             }
         }
     }
+};
+
+// The pieces of a cut around one cell whose cell is two equal contents are
+// equal. The checker mends with it, and writes no function over the pieces:
+// one would capture the list, whose contents may hold facts of one thread
+// (lang.md 2.5, 3.8).
+pub mend_same = function (T: Type, front: List(Content(T)), a: Content(T), b: Content(T), tail: List(Content(T)), same: Eq(a, b))
+    -> Eq(append(front, .Cons(a, tail)), append(front, .Cons(b, tail))) {
+    match same { .Refl { .Refl } }
+};
+
+// The same list written at one index, of two equal lists, is the same.
+pub updated_alike = function (T: Type, a: List(Content(T)), b: List(Content(T)), i: Nat, value: Content(T), same: Eq(a, b))
+    -> Eq(update(a, i, value), update(b, i, value)) {
+    match same { .Refl { .Refl } }
 };
 
 // A cell written with what it holds leaves the list as it was: the content of

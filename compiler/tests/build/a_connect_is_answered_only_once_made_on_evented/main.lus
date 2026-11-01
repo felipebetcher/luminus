@@ -1,0 +1,248 @@
+// A task waits until one socket is writable, then connects another, on
+// `evented`: a change of the first socket while the connect is in progress
+// is no readiness of the second, and the connect is answered only once it is
+// made (lang.md 4.11).
+//
+// The root connects to a server it spawns, sends a byte the server never
+// reads, and waits until its socket is writable. It then connects a second
+// socket to a listener of backlog 0 whose queue one connection fills
+// already: Linux drops the new connection's first segment, and the connect
+// stays in progress, which is why this runs on Linux only. The server
+// closes its connection with the byte unread while the connect waits, which
+// resets the root's first socket and reports it writable; the connect ends
+// at its deadline all the same.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(evented) = std.evented;
+(Descriptor, Endpoint, Instant, Duration, never, loopback) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+// What a wait that should end is given before it gives up.
+patience: Duration = 1000000000;
+// The connect that stays in progress, which ends at its deadline.
+brief: Duration = 300000000;
+// When the server closes its connection, from the start: within that
+// connect.
+close_at: Duration = 100000000;
+
+// The deadline `duration` from now, or never where the clock fails.
+deadline = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// Sends one byte on a socket that does not block, and gives how many went.
+send_byte = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
+    -> (host: Host(append(_, done)), open, sent: u64) {
+    byte: Array(u8, 1) = [33];
+    (result) = system.send_bytes(file, buffer = byte.ref, count = 1, waits = .NonBlocking, may = .Unit);
+    match result {
+        .Ok(value = wrote) { (sent = wrote.written) }
+        .Error { (sent = 0) }
+    }
+};
+
+// A port of the loopback that no socket holds: one a listener was given and
+// gave back. It gives port 0 where the system failed.
+free_port = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), at: Endpoint) {
+    .Ok(value = .Opened(file = probe, open = probing)) = system.listen_tcp(at = .Endpoint(address = loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
+        .Error { (at = .Endpoint(address = loopback, port = 0)) }
+    };
+    (result = found, open = named) = system.local_endpoint(socket = probe, open = probing);
+    system.close_descriptor(file = probe, open = named);
+    match found {
+        .Ok(value = at) { (at) }
+        .Error { (at = .Endpoint(address = loopback, port = 0)) }
+    }
+};
+
+// Where the listener `file` listens, or port 0 where the system failed.
+endpoint_of = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
+    -> (host: Host(append(_, done)), open, at: Endpoint) {
+    (result = found) = system.local_endpoint(socket = file);
+    match found {
+        .Ok(value = at) { (at) }
+        .Error { (at = .Endpoint(address = loopback, port = 0)) }
+    }
+};
+
+// The server: listens at `place`, accepts a connection, and closes it at
+// `last` with what came on it unread, which resets it. It gives 1 where
+// every step did what it should.
+serve = async function (until: Instant, last: Instant, place: Endpoint) -> u64 {
+    .Ok(value = .Opened(file = listener, open = listening)) = system.listen_tcp(at = place, backlog = 1, mode = .NonBlocking).result else {
+        .Error {
+            puts(text = "the server could not listen");
+            0
+        }
+    };
+    .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = listening).await;
+    heard_is: Eq(heard, listener) = .Refl;
+    .Refl = heard_is;
+    .Ok(value = .Accepted(file = server, open = serving)) = taken else {
+        .Error {
+            system.close_descriptor(file = listener, open = listen_open);
+            0
+        }
+    };
+    .Sleep = driver.sleep_until(until = last).await;
+    .Refl = heard_is;
+    system.close_descriptor(file = server, open = serving);
+    system.close_descriptor(file = listener, open = listen_open);
+    1
+};
+
+// The alignment of a task's cell, held as a token: a token is kept across
+// an `await` by its name, and the join of the task reads the fact.
+Placed = tracked type (T: Type, at: memory.Ref(T)) { Placed(aligned: memory.Aligned(T, at)) };
+
+// The alignment of the cell `at`, from its access, as a token.
+place_of = tracked function (T: Type, at: memory.Ref(T), access: memory.Access(at, .Uninit)) -> (access: memory.Access(at, .Uninit), kept: Placed(at)) {
+    (aligned = lined) = memory.placed(at, access = access);
+    (kept = .Placed(aligned = lined))
+};
+
+// The root: spawns the server, waits until its socket is writable, fills
+// the full listener's queue, then connects to it. A step that fails leaves
+// the next ones failing too, and every path joins the server. It gives 2
+// where the connect reached its deadline and the server did what it should.
+both = async function () -> u64 {
+    (at = place) = free_port();
+    // The listener that never accepts: backlog 0 holds one connection.
+    .Ok(value = .Opened(file = full, open = filling)) = system.listen_tcp(at = .Endpoint(address = loopback, port = 0), backlog = 0, mode = .NonBlocking).result else { .Error { 0 } };
+    (at = there, open = full_open) = endpoint_of(file = full, open = filling);
+    .Ok(value = .Opened(file = client, open = connecting)) = system.socket_tcp(mode = .NonBlocking).result else {
+        .Error {
+            system.close_descriptor(file = full, open = full_open);
+            0
+        }
+    };
+    .Ok(value = .Opened(file = first, open = firsting)) = system.socket_tcp(mode = .NonBlocking).result else {
+        .Error {
+            system.close_descriptor(file = client, open = connecting);
+            system.close_descriptor(file = full, open = full_open);
+            0
+        }
+    };
+    .Ok(value = .Opened(file = pending, open = pend)) = system.socket_tcp(mode = .NonBlocking).result else {
+        .Error {
+            system.close_descriptor(file = first, open = firsting);
+            system.close_descriptor(file = client, open = connecting);
+            system.close_descriptor(file = full, open = full_open);
+            0
+        }
+    };
+    (until) = deadline(duration = patience);
+    (until = last) = deadline(duration = close_at);
+    (heap = mine) = open_heap();
+    (made = cell_made, state = after_alloc) = memory.alloc(T = TaskCell(serve, (until, last, place)), state = mine);
+    .Some(value = (at = cell, access = empty, alloc = owned)) = cell_made else {
+        .None {
+            close_heap();
+            system.close_descriptor(file = pending, open = pend);
+            system.close_descriptor(file = first, open = firsting);
+            system.close_descriptor(file = client, open = connecting);
+            system.close_descriptor(file = full, open = full_open);
+            0
+        }
+    };
+    (access = whole, kept = kept) = place_of(at = cell, access = empty);
+    (run, step, sid = sid, first = begin, begun = begun, seen = seen, n = n, stake = stake, fact = fact, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = serve(until, last, place), at = cell, F = serve, args = (until, last, place), cell = whole);
+    .Spawn(key, held = held) = driver.spawn(at = cell, run, step, sid = sid, first = begin, begun = begun, seen = seen, n = n, stake = stake, words = words, ender = ender, waiter = waiter).await;
+    (task = serving) = driver.spawned(at = cell, key, held = held);
+    // The server listens before the client connects: it runs at the next
+    // turn of the loop.
+    .Yield = driver.yield_now().await;
+
+    .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = place, bound = .Bound(until, shielded = .No), open = connecting).await;
+    dialed_is: Eq(dialed, client) = .Refl;
+    match connected {
+        .Ok { }
+        .Error { puts(text = "the client could not connect"); }
+    };
+    (sent, open = sent_open) = send_byte(file = client, open = connected_open);
+    match sent == 1 {
+        .Yes { }
+        .No { puts(text = "the client's byte did not go"); }
+    };
+    // The client's registration is now for writes, and this task's.
+    .Ready(result = room, file = asked, open = room_open) = driver.ready(file = client, interest = .Writable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = sent_open).await;
+    .Refl = dialed_is;
+    asked_is: Eq(asked, client) = .Refl;
+    match room {
+        .Ok { }
+        .Error { puts(text = "the client was not writable"); }
+    };
+
+    // The first connection to the full listener fills its queue.
+    .Connect(result = queued, file = filled, open = first_open) = driver.connect(file = first, to = there, bound = .Bound(until, shielded = .No), open = firsting).await;
+    .Refl = dialed_is;
+    .Refl = asked_is;
+    filled_is: Eq(filled, first) = .Refl;
+    match queued {
+        .Ok { }
+        .Error { puts(text = "the first connection to the full listener was not made"); }
+    };
+    // The server resets the client while this waits.
+    (until = soon) = deadline(duration = brief);
+    .Connect(result = made, file = tried, open = pending_open) = driver.connect(file = pending, to = there, bound = .Bound(until = soon, shielded = .No), open = pend).await;
+    .Refl = dialed_is;
+    .Refl = asked_is;
+    .Refl = filled_is;
+    tried_is: Eq(tried, pending) = .Refl;
+    .Refl = tried_is;
+    timed_out: u64 = match made {
+        .Ok {
+            puts(text = "the connect in progress was answered");
+            0
+        }
+        .Error(reason) {
+            match reason {
+                .TimedOut {
+                    puts(text = "the connect in progress reached its deadline");
+                    1
+                }
+                _ {
+                    puts(text = "the connect in progress failed");
+                    0
+                }
+            }
+        }
+    };
+    system.close_descriptor(file = pending, open = pending_open);
+    system.close_descriptor(file = first, open = first_open);
+    system.close_descriptor(file = client, open = room_open);
+    system.close_descriptor(file = full, open = full_open);
+
+    .Placed(aligned = lined_again) = kept;
+    .Join(result = joined, held = back) = driver.join(task = serving, bound = driver.forever).await;
+    driver.ended(at = cell, held = back, joined = driver.surely(joined));
+    (got = served) = memory.move_out(at = cell.result.ref);
+    memory.free(at = cell, state = after_alloc);
+    close_heap();
+    (sum = did) = add_wrap(a = served, b = timed_out);
+    did
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(both, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = both(), at = root, rt = here, D = evented) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 2 {
+        .Yes { puts(text = "the root and the server did what they should"); }
+        .No { puts(text = "the root or the server did not do what it should"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

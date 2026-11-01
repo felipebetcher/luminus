@@ -9,7 +9,7 @@ use crate::eval::Cx;
 use crate::ids::{TelescopeId, TermId};
 use crate::signature::Signature;
 use crate::store::{TermStore, Terms};
-use crate::term::{Binder, BranchData, FixData, LetData, MatchData, Range, Term};
+use crate::term::{Binder, BranchData, FixData, InPlace, LetData, MatchData, Range, Term};
 
 /// One term a node holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -50,6 +50,19 @@ impl Child {
 /// holds nothing either: its goal is closed, and the hypotheses it read
 /// stand under the binders of the goal, not under the node's scope, so a
 /// walk that looks inside one does it in its own arm.
+///
+/// # Cost
+///
+/// Reads the one node, never its children's own children: [`each_child`] adds
+/// each child once, so the cost is the number of terms the node holds, with
+/// the telescope of a `Pi`, `Lam`, tuple type, `Fix` or branch read once. No
+/// allocation up to [`IN_PLACE`] children, one vector copy past it.
+///
+/// # Called by
+///
+/// [`map_children`], `lus_elab::constant::holds`,
+/// `crate::check::recursion::Walk::finds_in`,
+/// `crate::check::positivity::Run::names_of`, `crate::strict::roots`.
 pub fn children<S: Terms + ?Sized>(
     store: &S,
     signature: &Signature,
@@ -66,6 +79,13 @@ const IN_PLACE: usize = 8;
 
 /// The children of one node, in the order [`children`] gives them. They are
 /// read as a slice.
+///
+/// # Invariants
+///
+/// `few[..len]` holds the children while `more` is empty. Once there are more
+/// than [`IN_PLACE`] of them, `more` holds all of them, in order, and `few` is
+/// not read again. The slice the type derefs to is whichever of the two is in
+/// use.
 #[derive(Clone, Debug)]
 pub struct Children {
     /// The first ones, while there are no more than [`IN_PLACE`].
@@ -158,6 +178,15 @@ impl Iterator for ChildrenIter {
 }
 
 /// The same, added to the end of `out`, for a walk that keeps one list.
+///
+/// # Cost
+///
+/// One [`each_child`]: the number of terms the node holds, pushed onto `out`.
+/// Never walks below the node.
+///
+/// # Called by
+///
+/// `crate::check::closed::mentions`, `crate::strict::Parts::of_term`.
 pub fn push_children<S: Terms + ?Sized>(
     store: &S,
     signature: &Signature,
@@ -168,6 +197,23 @@ pub fn push_children<S: Terms + ?Sized>(
 }
 
 /// The same, each given to `visit` in turn, for a walk that keeps no list.
+///
+/// # Cost
+///
+/// Visits the terms the node holds once each, calling `out` once per child. A
+/// telescope is read once, a `Match` once per branch, a `Form` through
+/// `flat_parts`. Does not recurse into a child, and allocates nothing of its
+/// own.
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::parts_into` checks this again: the terms a node holds
+/// and the binders each stands under (`lang.md` 2.6).
+///
+/// # Called by
+///
+/// [`children`], [`push_children`], `crate::quote::metas_of_term`,
+/// `crate::zonk::unsolved_in_term`.
 pub fn each_child<S: Terms + ?Sized>(
     store: &S,
     signature: &Signature,
@@ -190,6 +236,7 @@ pub fn each_child<S: Terms + ?Sized>(
         | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => {}
+        Term::MetaIn(_, args) => terms(out, args),
         Term::Pi(telescope, result, _) | Term::Lam(telescope, result) => {
             let count = telescope_children(store, telescope, 0, out)?;
             out(Child::under(result, count));
@@ -224,6 +271,10 @@ pub fn each_child<S: Terms + ?Sized>(
             if let Some(default) = data.default {
                 out(Child::here(default));
             }
+            if let Some(place) = data.place {
+                out(Child::here(place.at));
+                out(Child::here(place.access));
+            }
         }
         Term::Fix(id) => {
             let data = store.fix_data(id).ok_or(CoreError::BadId)?;
@@ -246,6 +297,20 @@ pub fn each_child<S: Terms + ?Sized>(
 /// with the binders it stands under past the node. `None` when `map` gave
 /// every child back as it was, so a walk that changes nothing keeps the ids
 /// it had.
+///
+/// # Cost
+///
+/// Reads the children once, calls `map` once per child in order, and then
+/// builds the node again only when some child changed. The cost beyond `map`
+/// is the number of children, plus one new node, and a new telescope, branch
+/// list or flat list, in the store, when the node is rebuilt. A `Match`
+/// copies its branch list. `map` itself usually walks the child, so the whole
+/// walk is a pass over the term as a tree.
+///
+/// # Called by
+///
+/// [`crate::weaken::rename`], [`crate::zonk::zonk_at`],
+/// `lus_elab::cases::rebind`.
 pub fn map_children(
     cx: &mut Cx,
     node: Term,
@@ -295,6 +360,7 @@ fn with_children(
         | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => node,
+        Term::MetaIn(meta, args) => Term::MetaIn(meta, terms_with(store, args.len(), &mut next)?),
         Term::Pi(telescope, _, class) => {
             let telescope = telescope_with(store, telescope, &mut next)?;
             Term::Pi(telescope, next()?, class)
@@ -344,12 +410,20 @@ fn with_children(
                 Some(_) => Some(next()?),
                 None => None,
             };
+            let place = match data.place {
+                Some(_) => Some(InPlace {
+                    at: next()?,
+                    access: next()?,
+                }),
+                None => None,
+            };
             let branches = store.add_branches(&branches);
             Term::Match(store.add_match(MatchData {
                 scrutinee,
                 motive,
                 branches,
                 default,
+                place,
                 ..data
             }))
         }
@@ -429,6 +503,17 @@ fn terms_with(
 /// on the term. A function value runs its body where it is called, and the
 /// value form of a `const` is what runs (`lang.md` 2.15). A form of memory
 /// gives its parts that stand in code.
+///
+/// # Cost
+///
+/// Reads the node once and returns a new vector of its running parts, one
+/// entry per part. A call of a constructor reads its type's parameter
+/// telescope once. Does not walk below the node.
+///
+/// # Called by
+///
+/// [`crate::check::ends::runtime_may_not_end_at`],
+/// [`crate::check::action::running_parts_under`].
 pub fn running_parts<S: Terms + ?Sized>(
     store: &S,
     signature: &Signature,
@@ -441,6 +526,7 @@ pub fn running_parts<S: Terms + ?Sized>(
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
+        | Term::MetaIn(..)
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::Integer(..)
@@ -474,7 +560,12 @@ pub fn running_parts<S: Terms + ?Sized>(
         Term::Proj(base, _, _) => vec![(base, false)],
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
-            let mut parts = vec![(data.scrutinee, false)];
+            // A `match` on an address reads the tag at the address, and its
+            // scrutinee, the value in the cell, is erased (`lang.md` 2.6).
+            let mut parts = match data.place {
+                Some(place) => vec![(place.at, false)],
+                None => vec![(data.scrutinee, false)],
+            };
             parts.extend(
                 store
                     .branches(data.branches)
@@ -500,6 +591,22 @@ pub fn running_parts<S: Terms + ?Sized>(
 /// or, for the branch of a tuple, the names the pattern wrote. A constructor
 /// the signature does not hold is `BadId`: read under the wrong number of
 /// binders, the body would name the wrong variables.
+///
+/// # Cost
+///
+/// Constant: one constructor lookup in the signature and the length of its
+/// field telescope, or the length of the names the pattern wrote.
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::branch_fields` checks this again: how many variables a
+/// branch binds (`lang.md` 2.6).
+///
+/// # Called by
+///
+/// [`each_child`], [`crate::check::action::running_parts_under`],
+/// `lus_elab::matching::abstract_match`, `crate::quote::quote_match`,
+/// `crate::conv::Conversion::match_bodies`.
 pub fn branch_fields<S: Terms + ?Sized>(
     store: &S,
     signature: &Signature,

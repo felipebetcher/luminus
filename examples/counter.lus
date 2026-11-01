@@ -29,7 +29,7 @@ bump = function (
     mut counter.deref = counter.deref + 1;
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     bump();
     bump();
     bump();

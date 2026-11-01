@@ -1,0 +1,66 @@
+// The tuples of `elab/fail/a_tuple_whose_fields_give_no_type` and the loops
+// of `elab/fail/a_loop_whose_every_exit_names_a_value_bound_inside_it`, each
+// declared with the type its error writes out, copied as it is (lang.md
+// 2.13). That type names an earlier field where the fields' types named the
+// value it holds: `one` for `content`, `bytes` for `nat(n)`, `at` for
+// `pair.n`. In `named` the error adds the state `i` to the exit as a field
+// of its own name, which the type then names.
+
+(Host, Exited, puts) = std.effects;
+(Ref, Access) = std.memory;
+memory = std.memory;
+
+// Two fields hold `content`, and the type of `access` names it.
+twice = function (room: Ref(Array(u8, 4)), content: 0 Array(u8, 4), access: Access(room, content)) -> (access: Access(room, content)) {
+    both: (one: 0 Array(u8, 4), two: 0 Array(u8, 4), access: Access(room, one)) = (one = content, two = content, access = access);
+    (one = x, two = y, access = a) = both;
+    (access = a)
+};
+
+// `bytes` holds `nat(n)`, which the type of `cells` names.
+expression = function (n: u64, cells: Array(u8, nat(n))) -> u64 {
+    held: (bytes: Nat, cells: Array(u8, bytes)) = (cells, bytes = nat(n));
+    n
+};
+
+// The first count, read where the program runs.
+start = memory.static(value = 22, T = u64);
+
+// `at` holds `pair.n`, and the type of `below` names it.
+held = function (start: u64) -> u64 {
+    found: (at: u64, below: Less(at, 10)) = loop (i: u64 = start) {
+        match i < 10 {
+            .Yes(proof = small) {
+                pair: (n: u64, fits: Less(n, 10)) = (n = i, fits = small);
+                (at = pair.n, below = pair.fits)
+            }
+            .No { self(i = i - 3) }
+        }
+    };
+    (at = stop) = found;
+    stop
+};
+
+// The type of `below` named the state `i`; the exit holds it first.
+named = function (start: u64) -> u64 {
+    found: (i: u64, count: u64, below: Less(i, 10)) = loop (i: u64 = start) {
+        match i < 10 {
+            .Yes(proof = small) { (i, count = start, below = small) }
+            .No { self(i = i - 3) }
+        }
+    };
+    (i = stop, count = c) = found;
+    add_wrap(a = stop, b = c).sum
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    match held(start = start.deref) == 7 {
+        .Yes { puts(text = "the held loop stopped on 7"); }
+        .No { puts(text = "the held loop stopped on another count"); }
+    };
+    match named(start = start.deref) == 29 {
+        .Yes { puts(text = "the named loop gave 7 and its start"); }
+        .No { puts(text = "the named loop gave another sum"); }
+    };
+    .Ok(value = { })
+};

@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: a `match` on `at` reads the tag of its cell, and there is no access to it here: the shell `shell` holds `c`, which is no `.Init`, so it says nothing of the tag
+  --> compiler/tests/elab/fail/a_tag_read_through_a_shell_whose_content_is_no_init/main.lus:10:11
+   |
+10 |     match at {   //~ ERROR LUS4018
+   |           ^^
+   = content: c
+1 error

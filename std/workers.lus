@@ -1,0 +1,70 @@
+// workers.lus
+// The driver that runs each spawned task on a thread of its own.
+//
+// The root task runs on the thread of `block_on`. Each request a task hands
+// up is performed at once on the thread the task runs on, with the blocking
+// call of system.lus and that thread's Blocking, as on `inline`: the loop is
+// `driver.drive_root`, the same as `inline`'s, but for one word. A `.Spawn`
+// starts a thread with `threads.start`, whose function runs the child to its
+// end, its first step included, and the child's own spawns on threads of
+// their own; it answers at once, with the thread's handle laid over the
+// header's `link` word. Where no thread can be made, the child runs to its
+// end on the thread that asked, as `start` does (lang.md 4.2). A `.Join`
+// waits for the thread with `threads.join`, then meets the task's end word,
+// which the child's thread wrote last (lang.md 4.11).
+//
+// A thread has no wait with a deadline, so a `.Join` with one looks at the
+// end word every millisecond until the deadline. A `.JoinNext` sleeps on the
+// futex of the group's `waiter` word, which the member that ends next wakes,
+// for a tick at most (`sleep_on_group` of driver.lus). A stop is not
+// delivered to a task on another thread, and a `.Cancel` gives the task back.
+//
+// The state of a task moves to another thread once, through the start of a
+// thread, which synchronizes (lang.md 4.2): `threads.spawn` asks `NoMask` of
+// it, not `Objective`, so the driver asks nothing of it, and a task may hold
+// an `Access` that it borrows (lang.md 4.11). The loop has nothing to keep:
+// each task's thread is in its own header. Its state is a type of one
+// constructor and no field, of no bytes, which counts as `1` (lang.md 1.1).
+
+(Ref, Heap) = std.memory;
+(Event, Host, Blocking, Exited) = std.effects;
+(ThreadId, Mask) = std.invariant;
+(Name) = std.ghost;
+(Driver, Machine, TaskCell, Fresh, Ended) = std.driver;
+driver = std.driver;
+
+pub Idle = * type { pub Idle };
+
+open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, tasks: u64, done: List(Event), host: Host(done))
+    -> (root, may, heap, host: Host(append(_, done)), made: Option(Idle)) {
+    (made = .Some(value = .Idle))
+};
+
+close = function (inst: Name, thread: ThreadId, rt: Idle, heap: Heap, done: List(Event), host: Host(done))
+    -> (heap, host: Host(append(_, done))) {
+    .Idle = rt;
+};
+
+// Steps the root task to its end on this thread, and every task it spawns
+// on a thread of its own.
+block_on = function (
+    inst: Name,
+    thread: ThreadId,
+    F: const Machine,
+    args: 0 F.Args,
+    at: Ref(TaskCell(F, args)),
+    rt: Idle,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    fresh: Fresh(at),
+    send: Unit,
+    done: List(Event),
+    host: Host(done),
+) -> Result((rt: Idle, root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
+    .Ok(value = (ended = over)) = driver.drive_root(at, spawning = .Apart, F = F, args = args, fresh = fresh) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (rt, ended = over))
+};
+
+pub workers: Driver = .Driver(open, close, block_on, Loop = function (inst, home) { Idle }, Send = function (S) { Unit });

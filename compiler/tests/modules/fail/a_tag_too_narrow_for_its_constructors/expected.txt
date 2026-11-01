@@ -1,0 +1,8 @@
+error[LUS1015]: an attribute that does not fit where it stands: `u8` does not hold 256, the number of the last constructor: write `u16`
+ --> compiler/tests/modules/fail/a_tag_too_narrow_for_its_constructors/main.lus:5:3
+  |
+5 | #[tagged(u8)]   //~ ERROR LUS1015
+  |   ^^^^^^^^^^
+  = attribute: tagged
+  = why: its width does not hold the number of the last constructor
+1 error

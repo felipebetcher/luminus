@@ -17,7 +17,7 @@ pub say = puts;
 pub first = function (rows: Array(u64, 4)) -> u64 { rows[0] };
 pub through = function (f: function (n: u64) -> u64) -> u64 { f(n = 1) };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     cell: u64 = 7;
     at = again(p = cell.ref);
     say(text = "exports");

@@ -1,0 +1,34 @@
+// The trace of the Host is newest first. `main` starts it empty, and a
+// function that writes `append(_, done)` gives back what its body did in
+// front of what it was given: here `.Put("b")` then `.Put("a")`, which the
+// checker finds at the end of the body (lang.md 4.2).
+
+(Event, Host, puts) = std.effects;
+
+two = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+    puts(text = "a");
+    puts(text = "b");
+};
+
+// The same two writes with the trace written out: conversion alone says it.
+written = function (done: List(Event), host: Host(done))
+    -> (host: Host(.Cons(.Put("b"), .Cons(.Put("a"), done)))) {
+    puts(text = "a");
+    puts(text = "b");
+};
+
+// A callee's own `did` stands in front of the writes after it, so the trace
+// at the end is `append_assoc` of the prelude away from `append(did, done)`.
+after = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+    puts(text = "c");
+    two();
+    puts(text = "d");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    puts(text = "first");
+    puts(text = "second");
+    two();
+    written();
+    after();
+};

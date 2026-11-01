@@ -22,7 +22,7 @@ Shape = type {
 // checked against `size(Link)`.
 Link = type { End, Next(at: Ref(u64)) };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     shape: Shape = .Wide(low = 7, high = 9);
     raw = bytes.bytes_of(at = shape.ref);
     // The bytes are numbers from here on, and no more a `Shape` to the

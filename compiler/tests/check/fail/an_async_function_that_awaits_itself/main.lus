@@ -1,0 +1,26 @@
+// An async function does not await itself: its child would run in a slot of
+// its own cell, a cell that holds itself (lang.md 2.5). Nor does it await
+// itself through another: a cycle needs a forward declaration, and an async
+// function has none.
+
+(Machine) = std.driver;
+
+again = async function (n: u64) -> u64 {
+    self(n = 0).await   //~ ERROR LUS2043
+};
+
+// So in a statement as at the end of the body.
+again_bound = async function (n: u64) -> u64 {
+    x = self(n = 0).await;   //~ ERROR LUS2043
+    x
+};
+
+ping: async function (n: u64) -> u64;   //~ ERROR LUS0005
+
+pong = async function (n: u64) -> u64 {
+    ping(n = n).await   //~ ERROR LUS2043
+};
+
+ping = async function (n: u64) -> u64 {
+    pong(n = n).await   //~ ERROR LUS2043
+};

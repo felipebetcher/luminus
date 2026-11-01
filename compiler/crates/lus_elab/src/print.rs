@@ -15,6 +15,7 @@ use lus_core::print::ModulePaths;
 
 use crate::ctx::{Ctx, TypeInfo};
 use crate::items::ItemRef;
+use crate::lookup::Head;
 use crate::session::{ModuleId, Session};
 
 /// The module paths of the definitions a message of the module `here`
@@ -49,9 +50,12 @@ impl<'c> ModulePrefixes<'c> {
         }
     }
 
-    /// The path `module` is written as from `here`, or nothing when its
-    /// names are written bare.
-    fn prefix(&self, module: ModuleId) -> Option<String> {
+    /// The path a name of `module` is written behind from `here`, so that it
+    /// resolves there as written (`lang.md` 2.9): nothing for this module or
+    /// a silent import; empty where this file binds the name itself from
+    /// that module; the name this file binds the module to; or else the
+    /// module's whole path, which every file reaches through its root.
+    fn prefix(&self, module: ModuleId, name: &str) -> Option<String> {
         if module == self.here {
             return None;
         }
@@ -66,35 +70,43 @@ impl<'c> ModulePrefixes<'c> {
         if silent {
             return None;
         }
-        let path = &session.module(module)?.name;
-        let last = last_name(path);
-        let clash = current
-            .imports
-            .iter()
-            .filter_map(|import| import.target)
-            .filter(|other| *other != module)
-            .filter_map(|other| session.module(other))
-            .any(|other| last_name(&other.name) == last);
-        if clash {
-            return Some(path.clone());
+        let text = |sym| session.interner.get(sym);
+        let bound = session.bound(self.here);
+        let bare = !name.is_empty()
+            && bound.iter().any(|one| match one.target {
+                Head::Item(item) => {
+                    item.module == module
+                        && text(one.name.sym) == name
+                        && session
+                            .items(module)
+                            .get(item.index as usize)
+                            .is_some_and(|own| text(own.name.sym) == name)
+                }
+                Head::Module(_) => false,
+            });
+        if bare {
+            return Some(String::new());
         }
-        Some(last.to_string())
+        let alias = bound
+            .iter()
+            .find(|one| one.target == Head::Module(module))
+            .map(|one| text(one.name.sym).to_string());
+        Some(alias.unwrap_or_else(|| {
+            session
+                .module(module)
+                .map_or_else(String::new, |found| found.name.clone())
+        }))
     }
 }
 
 impl ModulePaths for ModulePrefixes<'_> {
-    fn of_global(&self, id: GlobalId) -> Option<String> {
+    fn of_global(&self, id: GlobalId, name: &str) -> Option<String> {
         let item = self.items.get(&id)?;
-        self.prefix(item.module)
+        self.prefix(item.module, name)
     }
 
-    fn of_type_con(&self, id: TypeConId) -> Option<String> {
+    fn of_type_con(&self, id: TypeConId, name: &str) -> Option<String> {
         let module = self.types.get(&id)?.module;
-        self.prefix(module)
+        self.prefix(module, name)
     }
-}
-
-/// The last name of a module's path: `vec` of `std.vec`.
-fn last_name(path: &str) -> &str {
-    path.rsplit('.').next().unwrap_or(path)
 }

@@ -1,18 +1,18 @@
 // A function that may stop the program and otherwise gives the Host back
-// gives `Result((host: Host), Exited)`, which has no byte: its `.Error` is
+// gives `Result((done: List(Event), host: Host(done)), Exited)`, which has no byte: its `.Error` is
 // never built (lang.md 5). Its caller takes it apart with no tag to read,
 // since the one value there is is `.Ok` (rule 5 of lang.md 1.3). The first
 // call prints and returns; the second stops the program with the status 4.
 
-(Host, puts, exit, Exited) = std.effects;
+(Event, Host, puts, exit, Exited) = std.effects;
 
-small = function (n: u64, host: Host) -> Result((host: Host), Exited) {
+small = function (n: u64, done: List(Event), host: Host(done)) -> Result((done: List(Event), host: Host(done)), Exited) {
     .Yes = n < 5 else { .No { .Error(reason = exit(status = 4)) } };
     puts(text = "small");
     .Ok(value = { })
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     .Ok = small(n = 3) else { .Error(reason) { reason } };
     .Ok = small(n = 9) else { .Error(reason) { reason } };
     exit(status = 0)

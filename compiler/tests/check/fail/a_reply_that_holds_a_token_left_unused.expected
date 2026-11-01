@@ -1,0 +1,9 @@
+error[LUS4001]: usage of `name` does not match its type: `reply` is used 0 times, and its binder says `1`
+  --> compiler/tests/check/fail/a_reply_that_holds_a_token_left_unused/main.lus:21:5
+   |
+21 |     reply = notify(ev, listen = listen).await;   //~ ERROR LUS4001
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = path: reply
+   = mark: 1
+   = count: 0 times
+1 error

@@ -1,0 +1,20 @@
+// `two()` ends `say` after a `puts`, with no binding. Its `Host` is the one
+// that `puts` gave, and its result is given back with what it did behind
+// what came before it, as an exit finds it (lang.md 4.2).
+
+(Event, Host, puts, exit, Exited) = std.effects;
+
+two = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: u64) {
+    puts(text = "two");
+    (made = 7)
+};
+
+say = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: u64) {
+    puts(text = "one");
+    two()
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    (made) = say();
+    exit(status = made)
+};

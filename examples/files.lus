@@ -14,25 +14,26 @@
 // Each string literal is read through the fact that nobody writes it, so the
 // call names no access.
 
-(Host, Str, puts) = std.effects;
+(Event, Host, Str, puts) = std.effects;
 (Ref, Access) = std.memory;
 
 extern File: 0 Type;
 extern Open: function (file: Ref(File)) -> tracked Type;
 
 extern fopen: function (
-    host: Host,
+    done: List(Event),
+    host: Host(done),
     path: Ref(Str),
     path_bytes: 0 Str,
     path_read: Access(path, path_bytes, part = _),
     mode: Ref(Str),
     mode_bytes: 0 Str,
     mode_read: Access(mode, mode_bytes, part = _),
-) -> (host, path_read, mode_read, made: Option((file: Ref(File), open: Open(file))));
+) -> (host: Host(append(_, done)), path_read, mode_read, made: Option((file: Ref(File), open: Open(file))));
 
-extern fclose: function (host: Host, file: Ref(File), open: Open(file)) -> (host, status: i32);
+extern fclose: function (done: List(Event), host: Host(done), file: Ref(File), open: Open(file)) -> (host: Host(append(_, done)), status: i32);
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     .Some(value = (file)) = fopen(path = "/dev/null", mode = "r").made else {
         .None { puts(text = "cannot open /dev/null"); }
     };

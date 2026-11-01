@@ -743,6 +743,82 @@ pub get = function (
 
 // ---- clone -----------------------------------------------------------------
 
+// A handle says that the state of the count is above zero, which a subtract
+// and a read of the count owe. What the state guards is under the view of the
+// last write, which the thread may not have seen, so the handle goes under
+// that stamp and the fact comes out of it: a fact is objective.
+alive = tracked function (
+    T: * Type,
+    objective: Objective(T),
+    block: 0 Ref(Block(T)),
+    id: Name,
+    handles: Name,
+    name: Name,
+    value: 0 T,
+    mine: Part,
+    count: 0 u64,
+    last: Write,
+    held: At(Guards(block, id, handles, name, value, count), view(last)),
+    handle: Handle(handles, mine),
+) -> (held, handle, some: Lt(0, nat(count))) {
+    (kept = handle_at) = atomic.at_plain(P = Handle(handles, mine));
+    atomic.at_pair(left = held, right = handle_at);
+    (kept = told) = atomic.at_step(
+        Q = (
+            left: (
+                left: Guards(block, id, handles, name, value, count),
+                right: Handle(handles, mine),
+            ),
+            right: Lt(0, nat(count)),
+        ),
+        step = function (held = (left = guards)) {
+            match guards {
+                .Over(count = dead) {
+                    count_some(count = dead);
+                    match absurd(T = Empty) { }
+                }
+                .Live as whole { (got = (left = (left = whole))) }
+            }
+        },
+    );
+    (left = same, right = fact_at) = atomic.at_unpair();
+    (right = unit_back) = atomic.at_unpair();
+    atomic.at_objective(kept = unit_back);
+    atomic.at_objective(kept = fact_at);
+};
+
+// What a load or a failed exchange of the count read, while the thread holds
+// a handle: the value of some write, which need not be the last, and which is
+// above zero. Zero is .Final, so a write of zero is the last and its value is
+// the state; a handle keeps the state above zero.
+found_above = tracked function (
+    T: * Type,
+    objective: Objective(T),
+    block: 0 Ref(Block(T)),
+    id: Name,
+    handles: Name,
+    name: Name,
+    value: 0 T,
+    mine: Part,
+    count: 0 u64,
+    last: Write,
+    r: Write,
+    found: 0 u64,
+    cell: Cell(block.count.ref, id, count_rule, count, last),
+    held: At(Guards(block, id, handles, name, value, count), view(last)),
+    handle: Handle(handles, mine),
+    wrote: Wrote(id, r, found),
+) -> (cell, held, handle, some: Lt(0, nat(found))) {
+    (some = live) = alive(last = last);
+    (fact = is_last) = atomic.wrote_last(at = block.count.ref);
+    .No = found == 0 else {
+        .Yes {
+            (_, zeroed) = is_last(final_at(eq(a = found, b = 0), _));
+            match absurd(T = Empty) { }
+        }
+    };
+};
+
 // The two cases of the compare and exchange of `clone`, before the invariant
 // is closed. It gives the content that goes back. Where the exchange succeeded
 // it gives two handles for the one it took, and where it failed the handle as
@@ -795,7 +871,7 @@ one_more = tracked function (
     held: At(Guards(block, id, handles, name, value, state), view(w)),
     got: match ok {
         .Yes { (first: Handle(handles, part_half(mine)), second: Handle(handles, part_half(mine))) }
-        .No { (handle: Handle(handles, mine)) }
+        .No { (handle: Handle(handles, mine), some: Lt(0, nat(found))) }
     },
 ) {
     match ok {
@@ -844,7 +920,9 @@ one_more = tracked function (
             (got = (first = one))
         }
         .No {
-            (got = (handle))
+            (r = read, wrote = written) = outcome;
+            (some = above) = found_above(last = last, r = read, found = found, wrote = written);
+            (got = (some = above))
         }
     }
 };
@@ -855,8 +933,10 @@ one_more = tracked function (
 //
 // Nothing bounds the count, so the sum is checked: `second` is `.None` where
 // the count would not fit, and the handle comes back whole as `first`. The
-// loop starts from a count of 1, and each exchange that fails gives the value
-// it found for the next turn.
+// loop starts from the count a load at .Relaxed read, so a clone of an Arc
+// that is already shared does no exchange that fails for a guess of 1, and
+// each exchange that fails gives the value it found for the next turn. Every
+// value a handle reads is above zero (`found_above`), so no turn tests it.
 pub clone = function (
     T: * Type,
     objective: Objective(T),
@@ -869,26 +949,20 @@ pub clone = function (
 ) -> (first: Arc(value), second: Option(Arc(value)), mask) {
     // The handle and its parts go into scope with no name.
     .Arc(block, id = cell_id, handles = count_id, name = inv, q = mine, shared = fact) = arc;
-    atomic.in_none();
+    (saw = start) = atomic.in_none();
     atomic.released_none(thread = thread);
+    // The first guess: the value of some write of the count, above zero.
+    (inside = (w = latest)) = invariant.open(handle = fact, above = above);
+    (got = seed, r = read, saw = loaded, wrote = written) = atomic.load(at = block.count.ref, order = .Relaxed, saw = start);
+    (some = seeded) = found_above(last = latest, r = read, found = seed, wrote = written);
+    invariant.close(handle = fact);
+    atomic.at_elim(saw = loaded);
     // The parts of the handle and the Mask are captured: a turn that goes on
     // leaves them as they were. The handle is a state: the exchange that
     // succeeds gives two for it, so it does not leave that exit as the loop
-    // found it (lang.md 2.14).
-    loop (guess: u64 = 1, handle: Handle(count_id, mine)) unbounded {
-        // A value of the count that is zero is .Final: no exchange expects it.
-        // No handle finds it while it holds one, and the test says so to the
-        // checker.
-        .No = guess == 0 else {
-            .Yes {
-                (
-                    first = .Arc(
-                        block,
-                    ),
-                    second = .None,
-                )
-            }
-        };
+    // found it (lang.md 2.14). A value of the count that is zero is .Final,
+    // and no exchange expects it: `some` says the guess is not zero.
+    loop (guess: u64 = seed, some: 0 Lt(0, nat(guess)) = seeded, handle: Handle(count_id, mine)) unbounded {
         .Ok(value = (sum = more)) = add_checked(a = guess, b = 1) else {
             .Error {
                 (
@@ -912,6 +986,7 @@ pub clone = function (
             success = .Relaxed,
             failure = .Relaxed,
             open = open_above(eq(a = guess, b = 0), _),
+            saw = start,
         );
         // The two cases, before the close.
         (held = fresh, got = taken) = one_more(
@@ -941,8 +1016,8 @@ pub clone = function (
                 )
             }
             .No {
-                (handle = back) = taken;
-                self(guess = found)
+                (handle = back, some = above_zero) = taken;
+                self(guess = found, some = above_zero)
             }
         }
     }
@@ -966,50 +1041,6 @@ Mine = function (
         access: Access(block.value.ref, value, q),
         alloc: Alloc(block, part = q),
     )
-};
-
-// A handle says that the state of the count is above zero, which the subtract
-// owes. What the state guards is under the view of the last write, which the
-// thread may not have seen, so the handle goes under that stamp and the fact
-// comes out of it: a fact is objective.
-alive = tracked function (
-    T: * Type,
-    objective: Objective(T),
-    block: 0 Ref(Block(T)),
-    id: Name,
-    handles: Name,
-    name: Name,
-    value: 0 T,
-    mine: Part,
-    count: 0 u64,
-    last: Write,
-    held: At(Guards(block, id, handles, name, value, count), view(last)),
-    handle: Handle(handles, mine),
-) -> (held, handle, some: Lt(0, nat(count))) {
-    (kept = handle_at) = atomic.at_plain(P = Handle(handles, mine));
-    atomic.at_pair(left = held, right = handle_at);
-    (kept = told) = atomic.at_step(
-        Q = (
-            left: (
-                left: Guards(block, id, handles, name, value, count),
-                right: Handle(handles, mine),
-            ),
-            right: Lt(0, nat(count)),
-        ),
-        step = function (held = (left = guards)) {
-            match guards {
-                .Over(count = dead) {
-                    count_some(count = dead);
-                    match absurd(T = Empty) { }
-                }
-                .Live as whole { (got = (left = (left = whole))) }
-            }
-        },
-    );
-    (left = same, right = fact_at) = atomic.at_unpair();
-    (right = unit_back) = atomic.at_unpair();
-    atomic.at_objective(kept = unit_back);
-    atomic.at_objective(kept = fact_at);
 };
 
 // What the subtract of `drop` leaves its thread, under the view of its write:

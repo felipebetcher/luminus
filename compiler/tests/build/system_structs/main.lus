@@ -4,7 +4,7 @@
 // is a `match` on the target (lang.md 6). `system_structs.c` builds against
 // the headers, checks the layouts there, and checks each field it is given.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 (Ref, Access) = std.memory;
 (Target, target) = std.target;
 
@@ -32,12 +32,13 @@ address_family_internet: u16 = 2;
 clock_monotonic: i32 = const match target { .Arm64Apple { 6 } .X86_64Linux { 1 } };
 
 extern clock_gettime: function (
-    host: Host,
+    done: List(Event),
+    host: Host(done),
     clock: i32,
     at: Ref(Time),
     old: 0 Time,
     access: Access(at, old),
-) -> (host, now: 0 Time, access: Access(at, now), status: i32);
+) -> (host: Host(append(_, done)), now: 0 Time, access: Access(at, now), status: i32);
 
 extern time_is: function (time: Time) -> (fits: i32);
 extern watched_is: function (watched: Watched) -> (fits: i32);
@@ -45,7 +46,7 @@ extern address_is: function (address: InternetAddress) -> (fits: i32);
 extern time_of: function () -> Time;
 
 // Says whether C found each field where the program put it.
-say = function (host: Host, fits: i32) -> (host) {
+say = function (done: List(Event), host: Host(done), fits: i32) -> (host: Host(append(_, done))) {
     match fits == 1 {
         .Yes { puts(text = "as C reads it"); }
         .No { puts(text = "a field is not where C reads it"); }
@@ -63,7 +64,7 @@ address_of = function (port: u16) -> InternetAddressOn(target) {
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     puts(text = "timespec:");
     say(fits = time_is(time = .Time(seconds = 5, nanoseconds = 7)).fits);
     puts(text = "pollfd:");

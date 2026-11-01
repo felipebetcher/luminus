@@ -1,16 +1,16 @@
 //! What `main` holds and may leave (`lang.md` 4.2, 4.8; 2.2 for static
 //! memory and the registers).
 //!
-//! Three kinds of token are declared values no name of a program reaches:
-//! the `Mask` of the first thread, the access to each cell of static
-//! memory and the `Device` of each declared value. Each is in scope in
-//! `main` from its first statement, as the value of one binding at the
-//! start of the body, and `main` may leave it. A mention of one anywhere
-//! else would be a second token of one thread, one cell or one register,
-//! and is refused. The three are one rule; what differs between them is the
-//! data of `Held`.
+//! Four kinds of token are declared values no name of a program reaches:
+//! the `Mask` and the `Blocking` of the first thread, the access to each
+//! cell of static memory and the `Device` of each declared value. Each is
+//! in scope in `main` from its first statement, as the value of one
+//! binding at the start of the body, and `main` may leave it. A mention of
+//! one anywhere else would be a second token of one thread, one cell or one
+//! register, and is refused. The four are one rule; what differs between
+//! them is the data of `Held`.
 //!
-//! `main` has the type `function (host: Host) -> (host)` and no other
+//! `main` has the type `function (host: Host(.Nil)) -> (host: Host(_))` and no other
 //! (4.2). The core carries a name as a number, so the kernel is told which
 //! global is `main`, and reads the bindings in that global only: another
 //! function of that type that starts with the same bindings is refused.
@@ -23,11 +23,13 @@ use lus_core::library::Known;
 use lus_core::signature::{GlobalKind, Signature};
 use lus_core::term::Term;
 
+use crate::class::{self, Class4};
 use crate::conv::conv;
 use crate::ending::{FormerTerm, former_terms, parts_and_defaults_into};
 use crate::eval::{eval, whnf};
 use crate::fx::FxSet;
 use crate::statics::{check_cell, points_to};
+use crate::typing::Context;
 use crate::value::Few;
 use crate::value::few;
 use crate::value::{Elim, Env, Value, ValueKind};
@@ -38,6 +40,8 @@ use crate::{Kernel, Refusal, Why};
 pub enum Held {
     /// The `Mask` of the first thread (4.8).
     Root,
+    /// The `Blocking` of the first thread (4.2).
+    Blocking,
     /// The access to a cell of static memory (2.2).
     Access,
     /// The `Device` of a declared value (2.2).
@@ -46,21 +50,27 @@ pub enum Held {
 
 impl Held {
     /// Every kind, in the order the kernel checks them.
-    pub const ALL: [Held; 3] = [Held::Root, Held::Access, Held::Device];
+    pub const ALL: [Held; 4] = [Held::Root, Held::Blocking, Held::Access, Held::Device];
 
     /// True when the global `id` is a token of this kind.
     fn holds(self, signature: &Signature, id: GlobalId) -> bool {
         match self {
             Held::Root => signature.builtins().first_root == Some(id),
+            Held::Blocking => signature.builtins().first_blocking == Some(id),
             Held::Access => signature.static_of_access(id).is_some(),
             Held::Device => signature.value_of_device(id).is_some(),
         }
     }
 
     /// The refusal of a token of this kind where it may not stand.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn why(self) -> Why {
         match self {
             Held::Root => Why::Root,
+            Held::Blocking => Why::Blocking,
             Held::Access => Why::Static,
             Held::Device => Why::Device,
         }
@@ -72,14 +82,26 @@ impl Held {
     fn maker(self, signature: &Signature) -> Option<GlobalId> {
         match self {
             Held::Access => signature.builtins().global(Known::MemoryStatic),
-            Held::Root | Held::Device => None,
+            Held::Root | Held::Blocking | Held::Device => None,
         }
     }
 
     /// True when `ty`, under `depth` locals, is the type of the token of
     /// this kind a binding at the start of `main` binds: `Mask(first, .Top)`,
-    /// an access at a cell of static memory, whatever it holds and whatever
-    /// the part, or a `Device`, whatever its address and its part.
+    /// `Blocking`, an access at a cell of static memory, whatever it holds
+    /// and whatever the part, or a `Device`, whatever its address and its
+    /// part.
+    ///
+    /// # Cost
+    ///
+    /// One test of the kind. The `Mask` costs one [`conv`] against a type built for
+    /// the test; a `Blocking` one [`whnf`] of the type; an access costs two
+    /// [`whnf`], one of the type and one of its address; a `Device` costs one
+    /// [`whnf`] of the type.
+    ///
+    /// # Called by
+    ///
+    /// `crate::marks::Walk::count_term`.
     pub fn is_bound_type<S: Terms>(
         self,
         kernel: &mut Kernel<'_, S>,
@@ -88,6 +110,7 @@ impl Held {
     ) -> Result<bool, Refusal> {
         match self {
             Held::Root => is_first_root(kernel, depth, ty),
+            Held::Blocking => is_blocking(kernel, ty),
             Held::Access => is_access(kernel, ty),
             Held::Device => is_device(kernel, ty),
         }
@@ -115,13 +138,13 @@ fn start_of_main<S: Terms>(
     let Some(Term::Lam(telescope, mut at)) = store.term(body) else {
         return Ok(Vec::new());
     };
-    // `main` takes the `Host` and nothing else (`lang.md` 4.2).
+    // `main` takes the `Host` with nothing done and nothing else (`lang.md`
+    // 4.2).
     let Some([only]) = store.telescope(telescope) else {
         return Ok(Vec::new());
     };
     let taken = eval(kernel, &Env::new(), only.ty)?;
-    let expected = Value::new(ValueKind::Global(host, Few::new()));
-    if !conv(kernel, Lvl(0), &taken, &expected)? {
+    if !is_host_at_start(kernel, &taken, host)? {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
@@ -141,8 +164,32 @@ fn start_of_main<S: Terms>(
     Ok(out)
 }
 
+/// True when `ty` is `Host(.Nil)`: the `Host` before any effect, which
+/// `main` takes (`lang.md` 4.2).
+fn is_host_at_start<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+    host: GlobalId,
+) -> Result<bool, Refusal> {
+    let Some(nil) = kernel.signature.builtins().ctor(Known::PreludeListCtorNil) else {
+        return Ok(false);
+    };
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::Global(id, spine) = ty.kind() else {
+        return Ok(false);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(false);
+    };
+    let ([done], true) = (args.as_slice(), *id == host) else {
+        return Ok(false);
+    };
+    let done = whnf(kernel, done)?;
+    Ok(matches!(done.kind(), ValueKind::Ctor(ctor, _) if *ctor == nil))
+}
+
 /// The bindings at the start of `main` in the global `id` that bind a token
-/// of the kind `held`, each as its id, its term and its value. The three
+/// of the kind `held`, each as its id, its term and its value. The four
 /// kinds come in any order (`lang.md` 4.2).
 fn bound_at_start<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -157,9 +204,26 @@ fn bound_at_start<S: Terms>(
         .collect())
 }
 
-/// The bindings at the start of `main` in the global `id`, each with the
-/// kind of token it binds: inside the body of each, `main` may leave a
+/// The bindings at the start of the body of `main` in the global `id`, each
+/// with the kind of token it binds: inside the body of each, `main` may leave a
 /// token of that kind.
+///
+/// # Cost
+///
+/// Reads the start of `main` once for each of the three kinds, so three times
+/// the cost of one reading: an [`eval`] of the type of the parameter, one
+/// [`conv`] against `Host`, and a walk of the leading bindings. A global that is
+/// not `main` returns before the [`eval`]. The reading is not kept between the
+/// kinds.
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::binding`, the tokens the entry function holds
+/// from its first statement, `lang.md` 4.2.
+///
+/// # Called by
+///
+/// `crate::marks::Walk::global`.
 pub fn bindings_of_main<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
@@ -220,6 +284,30 @@ fn is_access<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
     ))
 }
 
+/// True when `ty` is `Blocking` of `effects.lus`.
+///
+/// # Cost
+///
+/// One [`whnf`] of the type.
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::is_first_root`, which takes a `Blocking`
+/// as a token `main` may leave (`lang.md` 4.2).
+///
+/// # Called by
+///
+/// [`Held::is_bound_type`], [`may_leave`].
+fn is_blocking<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
+    let Some(blocking) = kernel.signature.builtins().global(Known::EffectsBlocking) else {
+        return Ok(false);
+    };
+    let ty = whnf(kernel, ty)?;
+    Ok(
+        matches!(ty.kind(), ValueKind::Global(former, spine) if *former == blocking && spine.is_empty()),
+    )
+}
+
 /// True when `ty` is the type of a `Device`, whatever its address and its
 /// part.
 fn is_device<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
@@ -234,38 +322,45 @@ fn is_device<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
 }
 
 /// True when `ty`, under `depth` locals, is the type of a token `main` may
-/// leave at its `}` (`lang.md` 4.2): the `Mask` of the first thread,
-/// which ends with the thread; a token at an address inside a cell of
-/// static memory; or a `Device`. A cell and a register do not end.
+/// leave at its `}` (`lang.md` 4.2): the `Mask` and the `Blocking` of the
+/// first thread, which end with the thread; a token at an address inside a
+/// cell of static memory; or a `Device`. A cell and a register do not end.
+///
+/// # Cost
+///
+/// Up to four tests in turn: a [`conv`] for the `Mask`, one [`whnf`] for a
+/// `Blocking`, then for an address inside static memory one [`whnf`] of the
+/// type and one for each step outwards from the address to its cell, linear in
+/// the nesting of the address, then one [`whnf`] for a `Device`.
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::is_first_root`, the tokens the entry function
+/// may leave at its closing brace, `lang.md` 4.2.
+///
+/// # Called by
+///
+/// `crate::marks::Walk::may_be_left`.
 pub fn may_leave<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     ty: &Value,
 ) -> Result<bool, Refusal> {
-    Ok(is_first_root(kernel, depth, ty)? || is_inside(kernel, ty)? || is_device(kernel, ty)?)
+    Ok(is_first_root(kernel, depth, ty)?
+        || is_blocking(kernel, ty)?
+        || is_inside(kernel, ty)?
+        || is_device(kernel, ty)?)
 }
 
 /// True when `ty` is the type of a token at an address inside a cell of
 /// static memory: the access to the cell, to a field, to a cell or to a
 /// range of it, or the `Shell` of a record there.
 fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
-    let builtins = *kernel.signature.builtins();
-    let ty = whnf(kernel, ty)?;
-    let ValueKind::Global(former, spine) = ty.kind() else {
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let Some((_, at, _)) = cell_token(kernel, ty)? else {
         return Ok(false);
     };
-    if Some(*former) != builtins.global(Known::MemoryAccess)
-        && Some(*former) != builtins.global(Known::MemoryShell)
-    {
-        return Ok(false);
-    }
-    let [Elim::App(args)] = spine.as_slice() else {
-        return Ok(false);
-    };
-    let [_, at, _, _] = args.as_slice() else {
-        return Ok(false);
-    };
-    let mut at = whnf(kernel, at)?;
+    let mut at = whnf(kernel, &at)?;
     // Each step goes one address outwards: from a field to its record, and
     // from a cell or a range to its array.
     loop {
@@ -273,7 +368,7 @@ fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
             ValueKind::Global(cell, spine) if spine.is_empty() => {
                 return Ok(kernel.signature.static_cell(*cell).is_some());
             }
-            ValueKind::FieldAt(record, _) => record.clone(),
+            ValueKind::FieldAt(record, _) | ValueKind::ArmAt(record, ..) => record.clone(),
             // A cell, a range, or the same address at another type
             // (`lang.md` 2.10): each names its base third.
             ValueKind::Global(step, spine)
@@ -293,6 +388,78 @@ fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
         };
         at = whnf(kernel, &outer)?;
     }
+}
+
+/// True when `ty` is the type of a token at an address inside a cell of
+/// static memory, an access or a `Shell`, whose content is neither `.Uninit`
+/// nor of a type of class `*`. `lang.md` 4.2, "What `main` may leave": a
+/// cell of static memory left at the `}` of `main` holds `.Uninit` or a
+/// content of class `*`, the condition the end of the cell of a local asks.
+/// A content the kernel cannot read as `.Uninit` is taken as full.
+///
+/// # Cost
+///
+/// One [`whnf`] of the type, the walk of [`is_inside`] outwards from the
+/// address, one [`whnf`] of the content, and one class walk of the type of
+/// the cell where the content is not `.Uninit`.
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::static_that_dies`, what a cell of static
+/// memory may hold at the end of main (`lang.md` 4.2).
+///
+/// # Called by
+///
+/// `crate::marks::Walk::may_be_left`.
+pub fn dies_in_static<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<bool, Refusal> {
+    if !is_inside(kernel, ty)? {
+        return Ok(false);
+    }
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let Some((cell_ty, _, content)) = cell_token(kernel, ty)? else {
+        return Ok(false);
+    };
+    let content = whnf(kernel, &content)?;
+    if let ValueKind::Ctor(ctor, _) = content.kind()
+        && Some(*ctor) == builtins.ctor(Known::PreludeContentCtorUninit)
+    {
+        return Ok(false);
+    }
+    Ok(class::class_of(kernel, cx, &cell_ty)? != Class4::Many)
+}
+
+/// The type, the address and the content of `ty` when it is an access,
+/// `Access(T, at, content, part)`, or a shell, `Shell(T, at, content, part,
+/// taken)` (`lang.md` 2.10): each states those three first.
+fn cell_token<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<(Value, Value, Value)>, Refusal> {
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::Global(former, spine) = ty.kind() else {
+        return Ok(None);
+    };
+    let arity = if Some(*former) == builtins.global(Known::MemoryAccess) {
+        4
+    } else if Some(*former) == builtins.global(Known::MemoryShell) {
+        5
+    } else {
+        return Ok(None);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    Ok(match args.as_slice() {
+        [cell_ty, at, content, ..] if args.len() == arity => {
+            Some((cell_ty.clone(), at.clone(), content.clone()))
+        }
+        _ => None,
+    })
 }
 
 /// What a mention found in a term is.
@@ -381,6 +548,21 @@ fn only_bound<S: Terms>(
 /// that its type and its body mention a token only as the value of a
 /// binding at the start of `main`, once (`lang.md` 2.2, 2.15, 4.2, 4.8).
 /// `former` is the type former the global is bound to, if any.
+///
+/// # Cost
+///
+/// One walk over every distinct term of the type and the body to find the
+/// globals they mention, then, for each of the three kinds, the checks of the
+/// declaration ([`crate::statics::check_cell`] or the one of a `Device`), the
+/// start of `main` read again, and, only when the global mentions a token of
+/// the kind or its maker, one more walk over every distinct term. So at most
+/// four walks of the global, linear in its size each. It clears the cache of the
+/// kernel after each kind, so what one kind evaluated is evaluated again by the
+/// next. The type former, when there is one, adds [`check_former_held`].
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_held<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
@@ -398,7 +580,7 @@ pub fn check_held<S: Terms>(
         kernel.cache.clear();
         checked?;
     }
-    // The type former `id` is bound to mentions none of the three either.
+    // The type former `id` is bound to mentions none of the four either.
     match former {
         Some(former) => check_former_held(kernel, former),
         None => Ok(()),
@@ -418,6 +600,8 @@ fn check_kind<S: Terms>(
     match held {
         Held::Root if kernel.signature.builtins().first_root.is_none() => return Ok(()),
         Held::Root => {}
+        Held::Blocking if kernel.signature.builtins().first_blocking.is_none() => return Ok(()),
+        Held::Blocking => {}
         Held::Access => more = check_cell(kernel, id)?,
         Held::Device => check_device(kernel, id)?,
     }
@@ -527,6 +711,16 @@ fn check_device<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<()
 /// `main` and nowhere else (`lang.md` 4.2), and a former is not `main`: its
 /// parameters and indices, and the fields and indices of its constructors,
 /// are read.
+///
+/// # Cost
+///
+/// Three walks, one for each kind of token, each over every distinct term of
+/// the parameters, the indices, and the fields and indices of the constructors
+/// of the former; so linear in the size of the former, three times.
+///
+/// # Called by
+///
+/// [`check_held`], [`crate::check_former`].
 pub fn check_former_held<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> Result<(), Refusal> {
     let Some(found) = former_terms(kernel.store, kernel.signature, id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

@@ -191,6 +191,17 @@ Section builtin.
     by iDestruct (tower_agree with "H1 H2") as %[= ?].
   Qed.
 
+  (** [Shell(at, content, part, taken)]: [taken] names the tokens the cut
+      gave out, for the checker, and the shell holds nothing of it. It is
+      erased, so the shell is the same at every [taken], and the mend reads
+      it only to know a token by the cut that gave it (lang.md 2.10). *)
+  Definition shell_named Ts l (c : content (record Ts)) q {A : Type} (taken : A) : vProp :=
+    shell Ts l c q.
+
+  Lemma shell_named_erased Ts l (c : content (record Ts)) q {A B : Type} (a : A) (b : B) :
+    shell_named Ts l c q a ⊣⊢ shell_named Ts l c q b.
+  Proof. done. Qed.
+
   (** The whole shell is given any content. *)
   Lemma shell_update Ts l (c c' : content (record Ts)) :
     shell Ts l c 1 ⊢ |==> shell Ts l c' 1.
@@ -482,6 +493,15 @@ Section builtin.
     ⌜placed_at (alloc_token T l' p) l⌝ ∗ alloc T l' (q * p).
   Proof. apply token_out. Qed.
 
+  (** A token of an [extern] former has one value, [()]: its type is all
+      there is of it. So any token of that type is the one a content names
+      at its field, and the mend that takes another gives back the content
+      of the shell (lang.md 2.10). *)
+  Lemma token_one_value (P : Qp → vProp) `{!∀ q, Timeless (P q)} `{!Joins P} p
+      (a b : ty_car (token P p)) :
+    a = b.
+  Proof. cbn in a, b. by destruct a, b. Qed.
+
   (** A token with no part comes out as itself, and only when the access
       is whole: below 1 there is no such access. *)
   Lemma whole_token_out (P : vProp) `{!Timeless P} l q :
@@ -493,6 +513,11 @@ Section builtin.
     - iIntros "[(%ws & _ & _ & $) _]".
     - iIntros "H". iSplit; [|done]. iExists []. rewrite cells_nil. by iFrame.
   Qed.
+
+  (** The same of a token with no part. *)
+  Lemma whole_token_one_value (P : vProp) `{!Timeless P} (a b : ty_car (whole_token P)) :
+    a = b.
+  Proof. cbn in a, b. by destruct a, b. Qed.
 
   (** The tokens a record holds come out at its cut: the access to a field
       that is a token is the token, with the facts of the address of the

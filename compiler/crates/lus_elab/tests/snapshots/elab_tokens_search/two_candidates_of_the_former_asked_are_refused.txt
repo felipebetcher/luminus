@@ -3,6 +3,6 @@ error[LUS2002]: cannot infer: cannot infer `deal`; write `deal = ...`
   |
 7 |     unpair();
   |     ^^^^^^^^
-  = type: tokens.Deal((left: _, right: _))
+  = type: Deal((left: _, right: _))
   = binder: deal
   = write: deal = ...

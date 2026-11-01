@@ -839,6 +839,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
@@ -896,8 +898,14 @@
                 (tail
                   (number 0))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -909,6 +917,255 @@
               (block
                 (tail
                   (number 0))))))))))
+(def (pub) at_most
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Bool))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Yes))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (tail
+                  (match
+                    (name b)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (ctor No))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name b1))))
+                      (block
+                        (tail
+                          (call
+                            (self_fn)
+                            (arg
+                              (name a1))
+                            (arg
+                              (name b1))))))))))))))))
+(def (pub) equal
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Bool))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (match
+                    (name b)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (ctor Yes))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (ctor No))))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (tail
+                  (match
+                    (name b)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (ctor No))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name b1))))
+                      (block
+                        (tail
+                          (call
+                            (self_fn)
+                            (arg
+                              (name a1))
+                            (arg
+                              (name b1))))))))))))))))
+(def (pub) pick
+  (mark 0
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder b
+        (type
+          (name Bool)))
+      (binder yes
+        (type
+          (name T)))
+      (binder no
+        (type
+          (name T)))
+      (result
+        (name T))
+      (body
+        (block
+          (tail
+            (match
+              (name b)
+              (branch
+                (ctor Yes)
+                (block
+                  (tail
+                    (name yes))))
+              (branch
+                (ctor No)
+                (block
+                  (tail
+                    (name no)))))))))))
+(def (pub) Pick
+  (function
+    (binder b
+      (type
+        (name Bool)))
+    (binder yes
+      (type
+        (mark 0
+          (type))))
+    (binder no
+      (type
+        (mark 0
+          (type))))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (match
+            (name b)
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (name yes))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (name no))))))))))
+(def (pub) is_held
+  (function
+    (binder ctors
+      (type
+        (name Layout)))
+    (binder value
+      (type
+        (call
+          (name Rep)
+          (arg
+            (name ctors)))))
+    (binder held
+      (type
+        (name Nat)))
+    (result
+      (name Bool))
+    (body
+      (block
+        (tail
+          (call
+            (name equal)
+            (arg
+              (call
+                (name choice)
+                (arg
+                  (name ctors))
+                (arg
+                  (name value))))
+            (arg
+              (name held))))))))
+(def (pub) niche_number
+  (function
+    (binder place
+      (type
+        (name Nat)))
+    (binder held
+      (type
+        (name Nat)))
+    (binder low
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name at_most)
+              (arg
+                (name place))
+              (arg
+                (name held)))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (call
+                    (name add)
+                    (arg
+                      (name low))
+                    (arg
+                      (name place))))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (call
+                    (name add)
+                    (arg
+                      (name low))
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (name place))
+                        (arg
+                          (number 1))))))))))))))
 (def (pub) serialize
   (function
     (binder layout
@@ -1138,6 +1395,8 @@
                   (field_pat
                     (name ctors))
                   (field_pat
+                    (name tag))
+                  (field_pat
                     (name start))
                   (field_pat
                     (name size))
@@ -1171,7 +1430,7 @@
                                         (arg
                                           (name value))))
                                     (arg
-                                      (number 8))))))))
+                                      (name tag))))))))
                         (arg
                           (call
                             (self_fn)
@@ -1262,56 +1521,81 @@
                     (arg
                       (number 0))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
-                    (wildcard))
+                    (name ctors))
                   (field_pat
-                    (wildcard))
+                    (name held))
                   (field_pat
-                    (wildcard))
+                    (name niche))
                   (field_pat
-                    (name held))))
+                    (name width))
+                  (field_pat
+                    (name low))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
               (block
                 (tail
-                  (match
-                    (name value)
-                    (branch
-                      (ctor None)
-                      (block
-                        (tail
+                  (call
+                    (name fit)
+                    (arg
+                      (name size))
+                    (arg
+                      (call
+                        (name pick)
+                        (arg
                           (call
-                            (name replicate)
+                            (name is_held)
                             (arg
-                              (number 8))
+                              (name ctors))
+                            (arg
+                              (name value))
+                            (arg
+                              (name held))))
+                        (arg
+                          (call
+                            (self_fn)
+                            (arg
+                              (name ctors))
+                            (arg
+                              (name value))
+                            (arg
+                              (number 0))))
+                        (arg
+                          (call
+                            (name append)
                             (arg
                               (call
-                                (ctor Init)
+                                (name replicate)
+                                (arg
+                                  (name niche))
+                                (arg
+                                  (ctor Uninit))))
+                            (arg
+                              (call
+                                (name contents)
                                 (arg
                                   (call
-                                    (name number)
-                                    (arg n
-                                      (number 0))))))))))
-                    (branch
-                      (ctor Some
-                        (fields
-                          (field_pat value
-                            (name this))))
-                      (block
-                        (tail
-                          (call
-                            (name fit)
-                            (arg
-                              (number 8))
-                            (arg
-                              (call
-                                (self_fn)
-                                (arg
-                                  (name held))
-                                (arg
-                                  (name this))
-                                (arg
-                                  (number 0))))))))))))))))))
+                                    (name digits)
+                                    (arg
+                                      (call
+                                        (name niche_number)
+                                        (arg
+                                          (call
+                                            (name choice)
+                                            (arg
+                                              (name ctors))
+                                            (arg
+                                              (name value))))
+                                        (arg
+                                          (name held))
+                                        (arg
+                                          (name low))))
+                                    (arg
+                                      (name width))))))))))))))))))))
 (def (pub) to_bytes
   (function
     (binder T
@@ -1784,6 +2068,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
@@ -1863,33 +2149,28 @@
                     (arg
                       (name value))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
+                    (name ctors))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
-                    (name held))))
+                    (wildcard))))
               (block
                 (tail
                   (call
-                    (name OnSome)
+                    (self_fn)
                     (arg
-                      (lambda
-                        (field_pat
-                          (name this))
-                        (body
-                          (block
-                            (tail
-                              (call
-                                (self_fn)
-                                (arg
-                                  (name held))
-                                (arg
-                                  (name this))))))))
+                      (name ctors))
                     (arg
                       (name value))))))))))))
 (def (pub) Bounded
@@ -2099,6 +2380,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
@@ -2151,78 +2434,28 @@
                     (arg
                       (name record))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
+                  (field_pat
+                    (name ctors))
                   (field_pat
                     (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
-                    (name none))
+                    (wildcard))
                   (field_pat
-                    (name held))))
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
               (block
                 (tail
                   (call
-                    (name both)
+                    (self_fn)
                     (arg
-                      (call
-                        (self_fn)
-                        (arg
-                          (name none))))
-                    (arg
-                      (call
-                        (self_fn)
-                        (arg
-                          (name held))))))))))))))
-(def (pub) OnOption
-  (function
-    (binder A
-      (type
-        (type)))
-    (binder none
-      (type
-        (mark 0
-          (type))))
-    (binder P
-      (type
-        (function
-          (binder value
-            (type
-              (name A)))
-          (result
-            (mark 0
-              (type))))))
-    (binder option
-      (type
-        (call
-          (name Option)
-          (arg
-            (name A)))))
-    (result
-      (mark 0
-        (type)))
-    (body
-      (block
-        (tail
-          (match
-            (name option)
-            (branch
-              (ctor None)
-              (block
-                (tail
-                  (name none))))
-            (branch
-              (ctor Some
-                (fields
-                  (field_pat
-                    (name value))))
-              (block
-                (tail
-                  (call
-                    (name P)
-                    (arg
-                      (name value))))))))))))
+                      (name ctors))))))))))))
 (def (pub) ReadCells
   (function
     (binder T
@@ -2561,6 +2794,8 @@
                   (field_pat
                     (name ctors))
                   (field_pat
+                    (name tag))
+                  (field_pat
                     (name start))
                   (field_pat
                     (wildcard))
@@ -2577,7 +2812,7 @@
                             (call
                               (name take)
                               (arg
-                                (number 8))
+                                (name tag))
                               (arg
                                 (call
                                   (name drop)
@@ -2599,7 +2834,7 @@
                                       (arg
                                         (name value))))
                                   (arg
-                                    (number 8)))))))))
+                                    (name tag)))))))))
                     (binder record
                       (type
                         (call
@@ -2703,20 +2938,46 @@
                     (arg
                       (name at))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
-                    (wildcard))
+                    (name ctors))
+                  (field_pat
+                    (name held))
+                  (field_pat
+                    (name niche))
+                  (field_pat
+                    (name width))
+                  (field_pat
+                    (name low))
                   (field_pat
                     (wildcard))
                   (field_pat
-                    (wildcard))
-                  (field_pat
-                    (name held))))
+                    (wildcard))))
               (block
                 (tail
                   (call
-                    (name OnOption)
+                    (name Pick)
+                    (arg
+                      (call
+                        (name is_held)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name held))))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name bytes))
+                        (arg
+                          (name at))))
                     (arg
                       (call
                         (name Eq)
@@ -2724,46 +2985,41 @@
                           (call
                             (name take)
                             (arg
-                              (number 8))
+                              (name width))
                             (arg
                               (call
                                 (name drop)
                                 (arg
-                                  (name at))
+                                  (call
+                                    (name add)
+                                    (arg
+                                      (name at))
+                                    (arg
+                                      (name niche))))
                                 (arg
                                   (name bytes))))))
                         (arg
                           (call
-                            (name replicate)
-                            (arg
-                              (number 8))
+                            (name contents)
                             (arg
                               (call
-                                (ctor Init)
+                                (name digits)
                                 (arg
                                   (call
-                                    (name number)
-                                    (arg n
-                                      (number 0))))))))))
-                    (arg
-                      (lambda
-                        (field_pat
-                          (name this))
-                        (body
-                          (block
-                            (tail
-                              (call
-                                (self_fn)
+                                    (name niche_number)
+                                    (arg
+                                      (call
+                                        (name choice)
+                                        (arg
+                                          (name ctors))
+                                        (arg
+                                          (name value))))
+                                    (arg
+                                      (name held))
+                                    (arg
+                                      (name low))))
                                 (arg
-                                  (name held))
-                                (arg
-                                  (name this))
-                                (arg
-                                  (name bytes))
-                                (arg
-                                  (name at))))))))
-                    (arg
-                      (name value))))))))))))
+                                  (name width))))))))))))))))))
 (def (pub) Valid
   (mark 0
     (type_def
@@ -2989,53 +3245,6 @@
                 (name valid))))
           (arg
             (name item)))))))
-(def (pub) at_most
-  (function
-    (binder a
-      (type
-        (name Nat)))
-    (binder b
-      (type
-        (name Nat)))
-    (result
-      (name Bool))
-    (body
-      (block
-        (tail
-          (match
-            (name a)
-            (branch
-              (ctor Zero)
-              (block
-                (tail
-                  (ctor Yes))))
-            (branch
-              (ctor Succ
-                (fields
-                  (field_pat
-                    (name a1))))
-              (block
-                (tail
-                  (match
-                    (name b)
-                    (branch
-                      (ctor Zero)
-                      (block
-                        (tail
-                          (ctor No))))
-                    (branch
-                      (ctor Succ
-                        (fields
-                          (field_pat
-                            (name b1))))
-                      (block
-                        (tail
-                          (call
-                            (self_fn)
-                            (arg
-                              (name a1))
-                            (arg
-                              (name b1))))))))))))))))
 (def (pub) at_most_le
   (function
     (binder a
@@ -3108,67 +3317,6 @@
                                   (name a1))
                                 (arg b
                                   (name b1))))))))))))))))))
-(def (pub) equal
-  (function
-    (binder a
-      (type
-        (name Nat)))
-    (binder b
-      (type
-        (name Nat)))
-    (result
-      (name Bool))
-    (body
-      (block
-        (tail
-          (match
-            (name a)
-            (branch
-              (ctor Zero)
-              (block
-                (tail
-                  (match
-                    (name b)
-                    (branch
-                      (ctor Zero)
-                      (block
-                        (tail
-                          (ctor Yes))))
-                    (branch
-                      (ctor Succ
-                        (fields
-                          (field_pat
-                            (wildcard))))
-                      (block
-                        (tail
-                          (ctor No))))))))
-            (branch
-              (ctor Succ
-                (fields
-                  (field_pat
-                    (name a1))))
-              (block
-                (tail
-                  (match
-                    (name b)
-                    (branch
-                      (ctor Zero)
-                      (block
-                        (tail
-                          (ctor No))))
-                    (branch
-                      (ctor Succ
-                        (fields
-                          (field_pat
-                            (name b1))))
-                      (block
-                        (tail
-                          (call
-                            (self_fn)
-                            (arg
-                              (name a1))
-                            (arg
-                              (name b1))))))))))))))))
 (def (pub) equal_eq
   (function
     (binder a
@@ -3490,6 +3638,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
@@ -3525,8 +3675,14 @@
                 (tail
                   (ctor No))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -3887,6 +4043,8 @@
                   (field_pat
                     (name ctors))
                   (field_pat
+                    (name tag))
+                  (field_pat
                     (name start))
                   (field_pat
                     (name size))
@@ -3920,7 +4078,7 @@
                               (call
                                 (name at_most)
                                 (arg
-                                  (number 8))
+                                  (name tag))
                                 (arg
                                   (name start))))
                             (arg
@@ -4044,16 +4202,22 @@
                         (arg
                           (name room))))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
-                    (wildcard))
+                    (name ctors))
+                  (field_pat
+                    (name held))
+                  (field_pat
+                    (name niche))
+                  (field_pat
+                    (name width))
                   (field_pat
                     (wildcard))
                   (field_pat
-                    (wildcard))
+                    (name size))
                   (field_pat
-                    (name held))))
+                    (wildcard))))
               (block
                 (tail
                   (call
@@ -4072,34 +4236,49 @@
                           (call
                             (name at_most)
                             (arg
-                              (number 8))
+                              (name size))
                             (arg
                               (name room))))
                         (arg
-                          (match
-                            (name value)
-                            (branch
-                              (ctor None)
-                              (block
-                                (tail
-                                  (ctor Yes))))
-                            (branch
-                              (ctor Some
-                                (fields
-                                  (field_pat value
-                                    (name this))))
-                              (block
-                                (tail
+                          (call
+                            (name both)
+                            (arg
+                              (call
+                                (name at_most)
+                                (arg
+                                  (call
+                                    (name add)
+                                    (arg
+                                      (name niche))
+                                    (arg
+                                      (name width))))
+                                (arg
+                                  (name size))))
+                            (arg
+                              (call
+                                (name pick)
+                                (arg
+                                  (call
+                                    (name is_held)
+                                    (arg
+                                      (name ctors))
+                                    (arg
+                                      (name value))
+                                    (arg
+                                      (name held))))
+                                (arg
                                   (call
                                     (self_fn)
                                     (arg
-                                      (name held))
+                                      (name ctors))
                                     (arg
-                                      (name this))
+                                      (name value))
                                     (arg
                                       (number 0))
                                     (arg
-                                      (number 8))))))))))))))))))))
+                                      (name size))))
+                                (arg
+                                  (ctor Yes))))))))))))))))))
 (def (pub) laid_apart
   (function
     (binder layout
@@ -5996,6 +6175,8 @@
                   (field_pat
                     (name ctors))
                   (field_pat
+                    (name tag))
+                  (field_pat
                     (name start))
                   (field_pat
                     (name size))
@@ -6027,7 +6208,7 @@
                                         (arg
                                           (name value))))
                                     (arg
-                                      (number 8))))))))
+                                      (name tag))))))))
                         (arg
                           (call
                             (name serialize)
@@ -6084,45 +6265,81 @@
                   (match
                     (name has)))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
-                    (wildcard))
+                    (name ctors))
                   (field_pat
-                    (wildcard))
+                    (name held))
                   (field_pat
-                    (wildcard))
+                    (name niche))
                   (field_pat
-                    (name held))))
+                    (name width))
+                  (field_pat
+                    (name low))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
               (block
                 (tail
-                  (match
-                    (name value)
-                    (branch
-                      (ctor None)
-                      (block
-                        (tail
-                          (ctor Refl))))
-                    (branch
-                      (ctor Some
-                        (fields
-                          (field_pat value
-                            (name this))))
-                      (block
-                        (tail
+                  (call
+                    (name fit_len)
+                    (arg
+                      (call
+                        (name pick)
+                        (arg
                           (call
-                            (name fit_len)
+                            (name is_held)
+                            (arg
+                              (name ctors))
+                            (arg
+                              (name value))
+                            (arg
+                              (name held))))
+                        (arg
+                          (call
+                            (name serialize)
+                            (arg
+                              (name ctors))
+                            (arg
+                              (name value))
+                            (arg
+                              (number 0))))
+                        (arg
+                          (call
+                            (name append)
                             (arg
                               (call
-                                (name serialize)
+                                (name replicate)
                                 (arg
-                                  (name held))
+                                  (name niche))
                                 (arg
-                                  (name this))
+                                  (ctor Uninit))))
+                            (arg
+                              (call
+                                (name contents)
                                 (arg
-                                  (number 0))))
-                            (arg count
-                              (number 8))))))))))))))))
+                                  (call
+                                    (name digits)
+                                    (arg
+                                      (call
+                                        (name niche_number)
+                                        (arg
+                                          (call
+                                            (name choice)
+                                            (arg
+                                              (name ctors))
+                                            (arg
+                                              (name value))))
+                                        (arg
+                                          (name held))
+                                        (arg
+                                          (name low))))
+                                    (arg
+                                      (name width))))))))))
+                    (arg count
+                      (name size))))))))))))
 (def (pub) reads_cells
   (function
     (binder T
@@ -6925,6 +7142,309 @@
                                     right))
                                 (arg
                                   (name next))))))))))))))))))
+(def (pub) reads_niche
+  (function
+    (binder b
+      (type
+        (name Bool)))
+    (binder bytes
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name Byte)))))))
+    (binder at
+      (type
+        (name Nat)))
+    (binder niche
+      (type
+        (name Nat)))
+    (binder width
+      (type
+        (name Nat)))
+    (binder size
+      (type
+        (name Nat)))
+    (binder records
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name Byte)))))))
+    (binder word
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name Byte)))))))
+    (binder apart
+      (type
+        (name Bool)))
+    (binder Held
+      (type
+        (mark 0
+          (type))))
+    (binder long
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name length)
+              (arg
+                (name word))))
+          (arg
+            (name width)))))
+    (binder fits
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name add)
+              (arg
+                (name niche))
+              (arg
+                (name width))))
+          (arg
+            (name size)))))
+    (binder laid
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name pick)
+              (arg
+                (name b))
+              (arg
+                (name apart))
+              (arg
+                (ctor Yes))))
+          (arg
+            (ctor Yes)))))
+    (binder chain
+      (type
+        (function
+          (binder laid
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name apart))
+                (arg
+                  (ctor Yes)))))
+          (binder window
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name take)
+                    (arg
+                      (name size))
+                    (arg
+                      (call
+                        (name drop)
+                        (arg
+                          (name at))
+                        (arg
+                          (name bytes))))))
+                (arg
+                  (call
+                    (name fit)
+                    (arg
+                      (name size))
+                    (arg
+                      (name records)))))))
+          (result
+            (name Held)))))
+    (binder window
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name take)
+              (arg
+                (name size))
+              (arg
+                (call
+                  (name drop)
+                  (arg
+                    (name at))
+                  (arg
+                    (name bytes))))))
+          (arg
+            (call
+              (name fit)
+              (arg
+                (name size))
+              (arg
+                (call
+                  (name pick)
+                  (arg
+                    (name b))
+                  (arg
+                    (name records))
+                  (arg
+                    (call
+                      (name append)
+                      (arg
+                        (call
+                          (name replicate)
+                          (arg
+                            (name niche))
+                          (arg
+                            (ctor Uninit))))
+                      (arg
+                        (name word)))))))))))
+    (result
+      (call
+        (name Pick)
+        (arg
+          (name b))
+        (arg
+          (name Held))
+        (arg
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name take)
+                (arg
+                  (name width))
+                (arg
+                  (call
+                    (name drop)
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (name at))
+                        (arg
+                          (name niche))))
+                    (arg
+                      (name bytes))))))
+            (arg
+              (name word))))))
+    (body
+      (block
+        (tail
+          (match
+            (name b)
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (call
+                    (name chain)
+                    (arg
+                      (name laid))
+                    (arg
+                      (name window))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (name before)
+                  (type
+                    (call
+                      (name Le)
+                      (arg
+                        (name niche))
+                      (arg
+                        (name size))))
+                  (hole))
+                (let
+                  (name past)
+                  (call
+                    (name window_skip)
+                    (arg
+                      (name bytes))
+                    (arg
+                      (name at))
+                    (arg
+                      (call
+                        (name replicate)
+                        (arg
+                          (name niche))
+                        (arg
+                          (ctor Uninit))))
+                    (arg
+                      (name word))
+                    (arg
+                      (name before))
+                    (arg
+                      (call
+                        (name length_replicate)
+                        (arg
+                          (ctor Uninit))
+                        (arg T
+                          (call
+                            (name Content)
+                            (arg
+                              (name Byte))))
+                        (arg count
+                          (name niche))))
+                    (arg
+                      (name window))))
+                (let
+                  (name inside)
+                  (type
+                    (call
+                      (name Le)
+                      (arg
+                        (name width))
+                      (arg
+                        (call
+                          (name sub)
+                          (arg
+                            (name size))
+                          (arg
+                            (name niche))))))
+                  (hole))
+                (let
+                  (name got)
+                  (call
+                    (name window_take)
+                    (arg
+                      (call
+                        (name drop)
+                        (arg
+                          (call
+                            (name add)
+                            (arg
+                              (name at))
+                            (arg
+                              (name niche))))
+                        (arg
+                          (name bytes))))
+                    (arg
+                      (name word))
+                    (arg
+                      (name inside))
+                    (arg
+                      (name past))))
+                (tail
+                  (call
+                    (name trans)
+                    (arg
+                      (name got))
+                    (arg
+                      (call
+                        (name fit_exact)
+                        (arg
+                          (name long))))))))))))))
 (def (pub) reads_in
   (function
     (binder layout
@@ -8276,6 +8796,8 @@
                   (field_pat
                     (name ctors))
                   (field_pat
+                    (name tag))
+                  (field_pat
                     (name start))
                   (field_pat
                     (name size))
@@ -8325,12 +8847,12 @@
                         (name p3)
                         right))))
                 (let
-                  (name word)
+                  (name before)
                   (type
                     (call
                       (name Le)
                       (arg
-                        (number 8))
+                        (name tag))
                       (arg
                         (name start))))
                   (call
@@ -8340,7 +8862,7 @@
                         (name p3)
                         left))
                     (arg a
-                      (number 8))
+                      (name tag))
                     (arg b
                       (name start))))
                 (let
@@ -8359,7 +8881,7 @@
                         (name p4)
                         left))))
                 (let
-                  (name digits8)
+                  (name word)
                   (call
                     (name contents)
                     (arg
@@ -8373,15 +8895,15 @@
                             (arg
                               (name value))))
                         (arg
-                          (number 8))))))
+                          (name tag))))))
                 (let
-                  (name tag)
+                  (name lead)
                   (call
                     (name fit)
                     (arg
                       (name start))
                     (arg
-                      (name digits8))))
+                      (name word))))
                 (let
                   (name records)
                   (call
@@ -8407,7 +8929,7 @@
                       (call
                         (name append)
                         (arg
-                          (name tag))
+                          (name lead))
                         (arg
                           (name records))))
                     (arg
@@ -8420,7 +8942,7 @@
                     (arg
                       (name window))))
                 (let
-                  (name tag_long)
+                  (name lead_long)
                   (type
                     (call
                       (name Eq)
@@ -8428,37 +8950,37 @@
                         (call
                           (name length)
                           (arg
-                            (name tag))))
+                            (name lead))))
                       (arg
                         (name start))))
                   (call
                     (name fit_len)
                     (arg
-                      (name digits8))
+                      (name word))
                     (arg count
                       (name start))))
                 (let
-                  (name word_fits)
+                  (name tag_fits)
                   (type
                     (call
                       (name Le)
                       (arg
-                        (number 8))
+                        (name tag))
                       (arg
                         (name size))))
                   (hole))
                 (let
-                  (name word_covered)
+                  (name tag_covered)
                   (type
                     (call
                       (name Le)
                       (arg
-                        (number 8))
+                        (name tag))
                       (arg
                         (call
                           (name length)
                           (arg
-                            (name tag))))))
+                            (name lead))))))
                   (hole))
                 (let
                   (name first)
@@ -8469,7 +8991,7 @@
                         (call
                           (name take)
                           (arg
-                            (number 8))
+                            (name tag))
                           (arg
                             (call
                               (name drop)
@@ -8481,9 +9003,9 @@
                         (call
                           (name fit)
                           (arg
-                            (number 8))
+                            (name tag))
                           (arg
-                            (name tag))))))
+                            (name lead))))))
                   (call
                     (name window_head)
                     (arg
@@ -8494,17 +9016,17 @@
                         (arg
                           (name bytes))))
                     (arg
-                      (name tag))
+                      (name lead))
                     (arg
                       (name records))
                     (arg
-                      (name word_fits))
+                      (name tag_fits))
                     (arg
-                      (name word_covered))
+                      (name tag_covered))
                     (arg
                       (name inside))))
                 (let
-                  (name digits_long)
+                  (name word_long)
                   (type
                     (call
                       (name Eq)
@@ -8512,9 +9034,9 @@
                         (call
                           (name length)
                           (arg
-                            (name digits8))))
+                            (name word))))
                       (arg
-                        (number 8))))
+                        (name tag))))
                   (call
                     (name trans)
                     (arg
@@ -8531,7 +9053,7 @@
                                 (arg
                                   (name value))))
                             (arg
-                              (number 8))))))
+                              (name tag))))))
                     (arg
                       (call
                         (name digits_len)
@@ -8543,7 +9065,7 @@
                             (arg
                               (name value))))
                         (arg count
-                          (number 8))))))
+                          (name tag))))))
                 (let
                   (name read_tag)
                   (call
@@ -8557,14 +9079,14 @@
                           (call
                             (name fit_fit)
                             (arg
-                              (name digits8))
+                              (name word))
                             (arg
-                              (name word))))
+                              (name before))))
                         (arg
                           (call
                             (name fit_exact)
                             (arg
-                              (name digits_long))))))))
+                              (name word_long))))))))
                 (let
                   (name after)
                   (call
@@ -8574,13 +9096,13 @@
                     (arg
                       (name at))
                     (arg
-                      (name tag))
+                      (name lead))
                     (arg
                       (name records))
                     (arg
                       (name inner))
                     (arg
-                      (name tag_long))
+                      (name lead_long))
                     (arg
                       (name inside))))
                 (tail
@@ -8760,16 +9282,22 @@
                     (arg
                       (name window))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
-                    (wildcard))
+                    (name ctors))
                   (field_pat
-                    (wildcard))
+                    (name held))
                   (field_pat
-                    (wildcard))
+                    (name niche))
                   (field_pat
-                    (name held))))
+                    (name width))
+                  (field_pat
+                    (name low))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
               (block
                 (let
                   (name p1)
@@ -8798,108 +9326,215 @@
                         (name p1)
                         right))))
                 (let
-                  (name word)
-                  (type
-                    (call
-                      (name Le)
-                      (arg
-                        (number 8))
-                      (arg
-                        (name room))))
+                  (name p3)
                   (call
-                    (name at_most_le)
+                    (name both_yes)
                     (arg
                       (path
                         (name p2)
-                        left))
-                    (arg a
-                      (number 8))
-                    (arg b
-                      (name room))))
+                        right))))
+                (let
+                  (name taken)
+                  (call
+                    (name niche_number)
+                    (arg
+                      (call
+                        (name choice)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))))
+                    (arg
+                      (name held))
+                    (arg
+                      (name low))))
+                (let
+                  (name word)
+                  (call
+                    (name contents)
+                    (arg
+                      (call
+                        (name digits)
+                        (arg
+                          (name taken))
+                        (arg
+                          (name width))))))
+                (let
+                  (name records)
+                  (call
+                    (name serialize)
+                    (arg
+                      (name ctors))
+                    (arg
+                      (name value))
+                    (arg
+                      (number 0))))
+                (let
+                  (name chosen)
+                  (call
+                    (name pick)
+                    (arg
+                      (call
+                        (name is_held)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name held))))
+                    (arg
+                      (name records))
+                    (arg
+                      (call
+                        (name append)
+                        (arg
+                          (call
+                            (name replicate)
+                            (arg
+                              (name niche))
+                            (arg
+                              (ctor Uninit))))
+                        (arg
+                          (name word))))))
+                (let
+                  (name inside)
+                  (call
+                    (name window_in)
+                    (arg
+                      (call
+                        (name drop)
+                        (arg
+                          (name at))
+                        (arg
+                          (name bytes))))
+                    (arg
+                      (name chosen))
+                    (arg
+                      (call
+                        (name at_most_le)
+                        (arg
+                          (path
+                            (name p2)
+                            left))))
+                    (arg
+                      (name window))))
+                (let
+                  (name long)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name length)
+                          (arg
+                            (name word))))
+                      (arg
+                        (name width))))
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name length_contents)
+                        (arg
+                          (call
+                            (name digits)
+                            (arg
+                              (name taken))
+                            (arg
+                              (name width))))))
+                    (arg
+                      (call
+                        (name digits_len)
+                        (arg
+                          (name taken))
+                        (arg count
+                          (name width))))))
                 (tail
-                  (match
-                    (name value)
-                    (branch
-                      (ctor None)
-                      (block
-                        (tail
-                          (call
-                            (name window_take)
-                            (arg
+                  (call
+                    (name reads_niche)
+                    (arg
+                      (call
+                        (name is_held)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name held))))
+                    (arg
+                      (name bytes))
+                    (arg
+                      (name at))
+                    (arg
+                      (name niche))
+                    (arg
+                      (name records))
+                    (arg
+                      (name word))
+                    (arg
+                      (name long))
+                    (arg
+                      (call
+                        (name at_most_le)
+                        (arg
+                          (path
+                            (name p3)
+                            left))))
+                    (arg
+                      (path
+                        (name p3)
+                        right))
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name fits))
+                        (field_pat
+                          (name slice))
+                        (body
+                          (block
+                            (tail
                               (call
-                                (name drop)
+                                (self_fn)
+                                (arg
+                                  (name ctors))
+                                (arg
+                                  (name value))
+                                (arg
+                                  (name bytes))
                                 (arg
                                   (name at))
                                 (arg
-                                  (name bytes))))
-                            (arg
-                              (call
-                                (name replicate)
+                                  (number 0))
                                 (arg
-                                  (number 8))
+                                  (name size))
                                 (arg
-                                  (call
-                                    (ctor Init)
-                                    (arg
-                                      (call
-                                        (name number)
-                                        (arg n
-                                          (number 0))))))))
-                            (arg
-                              (name word))
-                            (arg
-                              (name window))))))
-                    (branch
-                      (ctor Some
-                        (fields
-                          (field_pat value
-                            (name this))))
-                      (block
-                        (let
-                          (name inside)
-                          (call
-                            (name window_in)
-                            (arg
-                              (call
-                                (name drop)
+                                  (name fits))
                                 (arg
-                                  (name at))
-                                (arg
-                                  (name bytes))))
-                            (arg
-                              (call
-                                (name serialize)
-                                (arg
-                                  (name held))
-                                (arg
-                                  (name this))
-                                (arg
-                                  (number 0))))
-                            (arg
-                              (name word))
-                            (arg
-                              (name window))))
-                        (tail
-                          (call
-                            (self_fn)
-                            (arg
-                              (name held))
-                            (arg
-                              (name this))
-                            (arg
-                              (name bytes))
-                            (arg
-                              (name at))
-                            (arg
-                              (number 0))
-                            (arg
-                              (number 8))
-                            (arg
-                              (path
-                                (name p2)
-                                right))
-                            (arg
-                              (name inside))))))))))))))))
+                                  (name slice))))))))
+                    (arg
+                      (name inside))
+                    (arg apart
+                      (call
+                        (name apart_in)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (number 0))
+                        (arg
+                          (name size))))
+                    (arg Held
+                      (call
+                        (name Reads)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name bytes))
+                        (arg
+                          (name at))))))))))))))
 (def (pub) reads_serialize
   (function
     (binder layout
@@ -9671,6 +10306,8 @@
                   (field_pat
                     (name ctors))
                   (field_pat
+                    (name tag))
+                  (field_pat
                     (name start))
                   (field_pat
                     (name size))
@@ -9711,14 +10348,14 @@
                               (arg
                                 (name at))
                               (arg
-                                (number 8))))
+                                (name tag))))
                           (arg
                             (call
                               (name sub)
                               (arg
                                 (name start))
                               (arg
-                                (number 8)))))))
+                                (name tag)))))))
                     (binder record
                       (type
                         (call
@@ -9870,16 +10507,22 @@
                     (arg
                       (name room))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
-                    (wildcard))
+                    (name ctors))
+                  (field_pat
+                    (name held))
+                  (field_pat
+                    (name niche))
+                  (field_pat
+                    (name width))
                   (field_pat
                     (wildcard))
                   (field_pat
-                    (wildcard))
+                    (name size))
                   (field_pat
-                    (name held))))
+                    (wildcard))))
               (block
                 (tail
                   (tuple_type
@@ -9895,43 +10538,84 @@
                               (arg
                                 (name at))
                               (arg
-                                (number 8))))
+                                (name size))))
                           (arg
                             (call
                               (name sub)
                               (arg
                                 (name room))
                               (arg
-                                (number 8)))))))
-                    (binder held
+                                (name size)))))))
+                    (binder inside
                       (type
                         (call
-                          (name OnOption)
+                          (name Pick)
                           (arg
-                            (name Unit))
+                            (call
+                              (name is_held)
+                              (arg
+                                (name ctors))
+                              (arg
+                                (name value))
+                              (arg
+                                (name held))))
                           (arg
-                            (lambda
-                              (field_pat
-                                (name this))
-                              (body
-                                (block
-                                  (tail
-                                    (call
-                                      (self_fn)
-                                      (arg
-                                        (name held))
-                                      (arg
-                                        (name this))
-                                      (arg
-                                        (name bytes))
-                                      (arg
-                                        (name at))
-                                      (arg
-                                        (number 0))
-                                      (arg
-                                        (number 8))))))))
+                            (call
+                              (self_fn)
+                              (arg
+                                (name ctors))
+                              (arg
+                                (name value))
+                              (arg
+                                (name bytes))
+                              (arg
+                                (name at))
+                              (arg
+                                (number 0))
+                              (arg
+                                (name size))))
                           (arg
-                            (name value)))))))))))))))
+                            (tuple_type
+                              (binder before
+                                (type
+                                  (call
+                                    (name Blank)
+                                    (arg
+                                      (name bytes))
+                                    (arg
+                                      (name at))
+                                    (arg
+                                      (name niche)))))
+                              (binder past
+                                (type
+                                  (call
+                                    (name Blank)
+                                    (arg
+                                      (name bytes))
+                                    (arg
+                                      (call
+                                        (name add)
+                                        (arg
+                                          (call
+                                            (name add)
+                                            (arg
+                                              (name at))
+                                            (arg
+                                              (name niche))))
+                                        (arg
+                                          (name width))))
+                                    (arg
+                                      (call
+                                        (name sub)
+                                        (arg
+                                          (name size))
+                                        (arg
+                                          (call
+                                            (name add)
+                                            (arg
+                                              (name niche))
+                                            (arg
+                                              (name width))))))))))))))))))))))))
 (def (pub) Pads
   (function
     (binder layout
@@ -11461,6 +12145,398 @@
                               (name here))
                             (arg
                               (name after))))))))))))))))
+(def (pub) exact_niche
+  (function
+    (binder b
+      (type
+        (name Bool)))
+    (binder bytes
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name Byte)))))))
+    (binder at
+      (type
+        (name Nat)))
+    (binder niche
+      (type
+        (name Nat)))
+    (binder width
+      (type
+        (name Nat)))
+    (binder size
+      (type
+        (name Nat)))
+    (binder records
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name Byte)))))))
+    (binder word
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name Byte)))))))
+    (binder apart
+      (type
+        (name Bool)))
+    (binder Held
+      (type
+        (mark 0
+          (type))))
+    (binder Free
+      (type
+        (mark 0
+          (type))))
+    (binder long
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name length)
+              (arg
+                (name word))))
+          (arg
+            (name width)))))
+    (binder fits
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name add)
+              (arg
+                (name niche))
+              (arg
+                (name width))))
+          (arg
+            (name size)))))
+    (binder laid
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name pick)
+              (arg
+                (name b))
+              (arg
+                (name apart))
+              (arg
+                (ctor Yes))))
+          (arg
+            (ctor Yes)))))
+    (binder chain
+      (type
+        (function
+          (binder laid
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name apart))
+                (arg
+                  (ctor Yes)))))
+          (binder read
+            (type
+              (name Held)))
+          (binder pads
+            (type
+              (name Free)))
+          (result
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name fit)
+                  (arg
+                    (name size))
+                  (arg
+                    (name records))))
+              (arg
+                (call
+                  (name take)
+                  (arg
+                    (name size))
+                  (arg
+                    (call
+                      (name drop)
+                      (arg
+                        (name at))
+                      (arg
+                        (name bytes)))))))))))
+    (binder read
+      (type
+        (call
+          (name Pick)
+          (arg
+            (name b))
+          (arg
+            (name Held))
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name take)
+                  (arg
+                    (name width))
+                  (arg
+                    (call
+                      (name drop)
+                      (arg
+                        (call
+                          (name add)
+                          (arg
+                            (name at))
+                          (arg
+                            (name niche))))
+                      (arg
+                        (name bytes))))))
+              (arg
+                (name word)))))))
+    (binder pads
+      (type
+        (call
+          (name Pick)
+          (arg
+            (name b))
+          (arg
+            (name Free))
+          (arg
+            (tuple_type
+              (binder before
+                (type
+                  (call
+                    (name Blank)
+                    (arg
+                      (name bytes))
+                    (arg
+                      (name at))
+                    (arg
+                      (name niche)))))
+              (binder past
+                (type
+                  (call
+                    (name Blank)
+                    (arg
+                      (name bytes))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (call
+                            (name add)
+                            (arg
+                              (name at))
+                            (arg
+                              (name niche))))
+                        (arg
+                          (name width))))
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (name size))
+                        (arg
+                          (call
+                            (name add)
+                            (arg
+                              (name niche))
+                            (arg
+                              (name width))))))))))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name fit)
+            (arg
+              (name size))
+            (arg
+              (call
+                (name pick)
+                (arg
+                  (name b))
+                (arg
+                  (name records))
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (call
+                        (name replicate)
+                        (arg
+                          (name niche))
+                        (arg
+                          (ctor Uninit))))
+                    (arg
+                      (name word))))))))
+        (arg
+          (call
+            (name take)
+            (arg
+              (name size))
+            (arg
+              (call
+                (name drop)
+                (arg
+                  (name at))
+                (arg
+                  (name bytes))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name b)
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (call
+                    (name chain)
+                    (arg
+                      (name laid))
+                    (arg
+                      (name read))
+                    (arg
+                      (name pads))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (name rest)
+                  (call
+                    (name sub)
+                    (arg
+                      (name size))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (name niche))
+                        (arg
+                          (name width))))))
+                (let
+                  (name tail)
+                  (call
+                    (name exact_pad)
+                    (arg
+                      (name bytes))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (name at))
+                        (arg
+                          (name niche))))
+                    (arg
+                      (name rest))
+                    (arg
+                      (name long))
+                    (arg
+                      (call
+                        (name sym)
+                        (arg
+                          (name read))))
+                    (arg
+                      (path
+                        (name pads)
+                        past))))
+                (let
+                  (name joined)
+                  (call
+                    (name exact_join)
+                    (arg
+                      (name bytes))
+                    (arg
+                      (name at))
+                    (arg
+                      (name word))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (name width))
+                        (arg
+                          (name rest))))
+                    (arg
+                      (call
+                        (name length_replicate)
+                        (arg
+                          (ctor Uninit))
+                        (arg T
+                          (call
+                            (name Content)
+                            (arg
+                              (name Byte))))
+                        (arg count
+                          (name niche))))
+                    (arg
+                      (call
+                        (name sym)
+                        (arg
+                          (path
+                            (name pads)
+                            before))))
+                    (arg
+                      (name tail))))
+                (let
+                  (name count)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name add)
+                          (arg
+                            (name niche))
+                          (arg
+                            (call
+                              (name add)
+                              (arg
+                                (name width))
+                              (arg
+                                (name rest))))))
+                      (arg
+                        (name size))))
+                  (hole))
+                (tail
+                  (call
+                    (name exact_move)
+                    (arg
+                      (name bytes))
+                    (arg
+                      (call
+                        (name append)
+                        (arg
+                          (call
+                            (name replicate)
+                            (arg
+                              (name niche))
+                            (arg
+                              (ctor Uninit))))
+                        (arg
+                          (name word))))
+                    (arg
+                      (ctor Refl))
+                    (arg
+                      (name count))
+                    (arg
+                      (name joined))))))))))))
 (def (pub) exact_in
   (function
     (binder layout
@@ -12890,6 +13966,8 @@
                   (field_pat
                     (name ctors))
                   (field_pat
+                    (name tag))
+                  (field_pat
                     (name start))
                   (field_pat
                     (name size))
@@ -12939,12 +14017,12 @@
                         (name p3)
                         right))))
                 (let
-                  (name word)
+                  (name before)
                   (type
                     (call
                       (name Le)
                       (arg
-                        (number 8))
+                        (name tag))
                       (arg
                         (name start))))
                   (call
@@ -12954,7 +14032,7 @@
                         (name p3)
                         left))
                     (arg a
-                      (number 8))
+                      (name tag))
                     (arg b
                       (name start))))
                 (let
@@ -12973,7 +14051,7 @@
                         (name p4)
                         left))))
                 (let
-                  (name digits8)
+                  (name word)
                   (call
                     (name contents)
                     (arg
@@ -12987,15 +14065,15 @@
                             (arg
                               (name value))))
                         (arg
-                          (number 8))))))
+                          (name tag))))))
                 (let
-                  (name tag)
+                  (name lead)
                   (call
                     (name fit)
                     (arg
                       (name start))
                     (arg
-                      (name digits8))))
+                      (name word))))
                 (let
                   (name records)
                   (call
@@ -13007,7 +14085,7 @@
                     (arg
                       (number 0))))
                 (let
-                  (name digits_long)
+                  (name word_long)
                   (type
                     (call
                       (name Eq)
@@ -13015,9 +14093,9 @@
                         (call
                           (name length)
                           (arg
-                            (name digits8))))
+                            (name word))))
                       (arg
-                        (number 8))))
+                        (name tag))))
                   (call
                     (name trans)
                     (arg
@@ -13034,7 +14112,7 @@
                                 (arg
                                   (name value))))
                             (arg
-                              (number 8))))))
+                              (name tag))))))
                     (arg
                       (call
                         (name digits_len)
@@ -13046,7 +14124,7 @@
                             (arg
                               (name value))))
                         (arg count
-                          (number 8))))))
+                          (name tag))))))
                 (let
                   (name padded)
                   (call
@@ -13061,9 +14139,9 @@
                         (arg
                           (name start))
                         (arg
-                          (number 8))))
+                          (name tag))))
                     (arg
-                      (name digits_long))
+                      (name word_long))
                     (arg
                       (call
                         (name sym)
@@ -13084,14 +14162,14 @@
                         (call
                           (name add)
                           (arg
-                            (number 8))
+                            (name tag))
                           (arg
                             (call
                               (name sub)
                               (arg
                                 (name start))
                               (arg
-                                (number 8))))))
+                                (name tag))))))
                       (arg
                         (name start))))
                   (hole))
@@ -13101,7 +14179,7 @@
                     (call
                       (name Eq)
                       (arg
-                        (name tag))
+                        (name lead))
                       (arg
                         (call
                           (name take)
@@ -13119,7 +14197,7 @@
                     (arg
                       (name bytes))
                     (arg
-                      (name digits8))
+                      (name word))
                     (arg
                       (ctor Refl))
                     (arg
@@ -13222,7 +14300,7 @@
                       (call
                         (name fit_len)
                         (arg
-                          (name digits8))
+                          (name word))
                         (arg count
                           (name start))))
                     (arg
@@ -13263,7 +14341,7 @@
                             (call
                               (name append)
                               (arg
-                                (name tag))
+                                (name lead))
                               (arg
                                 (name records))))))
                       (arg
@@ -13286,7 +14364,7 @@
                       (call
                         (name append)
                         (arg
-                          (name tag))
+                          (name lead))
                         (arg
                           (name records))))
                     (arg
@@ -13316,7 +14394,7 @@
                           (call
                             (name append)
                             (arg
-                              (name tag))
+                              (name lead))
                             (arg
                               (name records))))
                         (arg count
@@ -13475,16 +14553,22 @@
                     (arg
                       (name pads))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
-                    (wildcard))
+                    (name ctors))
                   (field_pat
-                    (wildcard))
+                    (name held))
                   (field_pat
-                    (wildcard))
+                    (name niche))
                   (field_pat
-                    (name held))))
+                    (name width))
+                  (field_pat
+                    (name low))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
               (block
                 (let
                   (name p1)
@@ -13513,155 +14597,266 @@
                         (name p1)
                         right))))
                 (let
-                  (name word)
-                  (type
-                    (call
-                      (name Le)
-                      (arg
-                        (number 8))
-                      (arg
-                        (name room))))
+                  (name p3)
                   (call
-                    (name at_most_le)
+                    (name both_yes)
                     (arg
                       (path
                         (name p2)
-                        left))
-                    (arg a
-                      (number 8))
-                    (arg b
-                      (name room))))
-                (tail
-                  (match
-                    (name value)
-                    (branch
-                      (ctor None)
-                      (block
-                        (let
-                          (name long)
+                        right))))
+                (let
+                  (name taken)
+                  (call
+                    (name niche_number)
+                    (arg
+                      (call
+                        (name choice)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))))
+                    (arg
+                      (name held))
+                    (arg
+                      (name low))))
+                (let
+                  (name word)
+                  (call
+                    (name contents)
+                    (arg
+                      (call
+                        (name digits)
+                        (arg
+                          (name taken))
+                        (arg
+                          (name width))))))
+                (let
+                  (name records)
+                  (call
+                    (name serialize)
+                    (arg
+                      (name ctors))
+                    (arg
+                      (name value))
+                    (arg
+                      (number 0))))
+                (let
+                  (name chosen)
+                  (call
+                    (name pick)
+                    (arg
+                      (call
+                        (name is_held)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name held))))
+                    (arg
+                      (name records))
+                    (arg
+                      (call
+                        (name append)
+                        (arg
                           (call
-                            (name length_replicate)
+                            (name replicate)
                             (arg
-                              (call
-                                (ctor Init)
-                                (arg
-                                  (call
-                                    (name number)
-                                    (arg n
-                                      (number 0))))))
-                            (arg T
-                              (call
-                                (name Content)
-                                (arg
-                                  (name Byte))))
-                            (arg count
-                              (number 8))))
-                        (tail
+                              (name niche))
+                            (arg
+                              (ctor Uninit))))
+                        (arg
+                          (name word))))))
+                (let
+                  (name long)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name length)
+                          (arg
+                            (name word))))
+                      (arg
+                        (name width))))
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name length_contents)
+                        (arg
                           (call
-                            (name exact_room)
+                            (name digits)
                             (arg
-                              (name bytes))
+                              (name taken))
                             (arg
-                              (name at))
-                            (arg
-                              (name word))
-                            (arg
-                              (name long))
-                            (arg
-                              (call
-                                (name sym)
-                                (arg
-                                  (name read))))
-                            (arg
-                              (path
-                                (name pads)
-                                after))))))
-                    (branch
-                      (ctor Some
-                        (fields
-                          (field_pat value
-                            (name this))))
-                      (block
-                        (let
-                          (name serial)
-                          (call
-                            (name serialize)
-                            (arg
-                              (name held))
-                            (arg
-                              (name this))
-                            (arg
-                              (number 0))))
-                        (let
-                          (name here)
-                          (type
+                              (name width))))))
+                    (arg
+                      (call
+                        (name digits_len)
+                        (arg
+                          (name taken))
+                        (arg count
+                          (name width))))))
+                (let
+                  (name here)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name fit)
+                          (arg
+                            (name size))
+                          (arg
+                            (name chosen))))
+                      (arg
+                        (call
+                          (name take)
+                          (arg
+                            (name size))
+                          (arg
                             (call
-                              (name Eq)
+                              (name drop)
                               (arg
-                                (call
-                                  (name fit)
-                                  (arg
-                                    (number 8))
-                                  (arg
-                                    (name serial))))
+                                (name at))
                               (arg
-                                (call
-                                  (name take)
-                                  (arg
-                                    (number 8))
-                                  (arg
-                                    (call
-                                      (name drop)
-                                      (arg
-                                        (name at))
-                                      (arg
-                                        (name bytes))))))))
-                          (call
-                            (self_fn)
-                            (arg
-                              (name held))
-                            (arg
-                              (name this))
-                            (arg
-                              (name bytes))
-                            (arg
-                              (name at))
-                            (arg
-                              (number 0))
-                            (arg
-                              (number 8))
-                            (arg
-                              (path
-                                (name p2)
-                                right))
-                            (arg
-                              (name read))
-                            (arg
-                              (path
-                                (name pads)
-                                held))))
-                        (tail
-                          (call
-                            (name exact_room)
-                            (arg
-                              (name bytes))
-                            (arg
-                              (name at))
-                            (arg
-                              (name word))
-                            (arg
+                                (name bytes))))))))
+                  (call
+                    (name exact_niche)
+                    (arg
+                      (call
+                        (name is_held)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name held))))
+                    (arg
+                      (name bytes))
+                    (arg
+                      (name at))
+                    (arg
+                      (name niche))
+                    (arg
+                      (name records))
+                    (arg
+                      (name word))
+                    (arg
+                      (name long))
+                    (arg
+                      (call
+                        (name at_most_le)
+                        (arg
+                          (path
+                            (name p3)
+                            left))))
+                    (arg
+                      (path
+                        (name p3)
+                        right))
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name fits))
+                        (field_pat
+                          (name seen))
+                        (field_pat
+                          (name free))
+                        (body
+                          (block
+                            (tail
                               (call
-                                (name fit_len)
+                                (self_fn)
                                 (arg
-                                  (name serial))
-                                (arg count
-                                  (number 8))))
-                            (arg
-                              (name here))
-                            (arg
-                              (path
-                                (name pads)
-                                after))))))))))))))))
+                                  (name ctors))
+                                (arg
+                                  (name value))
+                                (arg
+                                  (name bytes))
+                                (arg
+                                  (name at))
+                                (arg
+                                  (number 0))
+                                (arg
+                                  (name size))
+                                (arg
+                                  (name fits))
+                                (arg
+                                  (name seen))
+                                (arg
+                                  (name free))))))))
+                    (arg
+                      (name read))
+                    (arg
+                      (path
+                        (name pads)
+                        inside))
+                    (arg apart
+                      (call
+                        (name apart_in)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (number 0))
+                        (arg
+                          (name size))))
+                    (arg Held
+                      (call
+                        (name Reads)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name bytes))
+                        (arg
+                          (name at))))
+                    (arg Free
+                      (call
+                        (name PadsIn)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name bytes))
+                        (arg
+                          (name at))
+                        (arg
+                          (number 0))
+                        (arg
+                          (name size))))))
+                (tail
+                  (call
+                    (name exact_room)
+                    (arg
+                      (name bytes))
+                    (arg
+                      (name at))
+                    (arg
+                      (call
+                        (name at_most_le)
+                        (arg
+                          (path
+                            (name p2)
+                            left))))
+                    (arg
+                      (call
+                        (name fit_len)
+                        (arg
+                          (name chosen))
+                        (arg count
+                          (name size))))
+                    (arg
+                      (name here))
+                    (arg
+                      (path
+                        (name pads)
+                        after))))))))))))
 (def (pub) exact_reads
   (function
     (binder layout
@@ -17426,6 +18621,367 @@
       (block
         (tail
           (hole))))))
+(def (pub) same_niche
+  (function
+    (binder b
+      (type
+        (name Bool)))
+    (binder bytes
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name Byte)))))))
+    (binder other
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name Byte)))))))
+    (binder at
+      (type
+        (name Nat)))
+    (binder there
+      (type
+        (name Nat)))
+    (binder niche
+      (type
+        (name Nat)))
+    (binder width
+      (type
+        (name Nat)))
+    (binder size
+      (type
+        (name Nat)))
+    (binder word
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name Byte)))))))
+    (binder apart
+      (type
+        (name Bool)))
+    (binder Held
+      (type
+        (mark 0
+          (type))))
+    (binder Moved
+      (type
+        (mark 0
+          (type))))
+    (binder fits
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name add)
+              (arg
+                (name niche))
+              (arg
+                (name width))))
+          (arg
+            (name size)))))
+    (binder laid
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name pick)
+              (arg
+                (name b))
+              (arg
+                (name apart))
+              (arg
+                (ctor Yes))))
+          (arg
+            (ctor Yes)))))
+    (binder chain
+      (type
+        (function
+          (binder laid
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name apart))
+                (arg
+                  (ctor Yes)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name take)
+                    (arg
+                      (name size))
+                    (arg
+                      (call
+                        (name drop)
+                        (arg
+                          (name at))
+                        (arg
+                          (name bytes))))))
+                (arg
+                  (call
+                    (name take)
+                    (arg
+                      (name size))
+                    (arg
+                      (call
+                        (name drop)
+                        (arg
+                          (name there))
+                        (arg
+                          (name other)))))))))
+          (binder read
+            (type
+              (name Held)))
+          (result
+            (name Moved)))))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name take)
+              (arg
+                (name size))
+              (arg
+                (call
+                  (name drop)
+                  (arg
+                    (name at))
+                  (arg
+                    (name bytes))))))
+          (arg
+            (call
+              (name take)
+              (arg
+                (name size))
+              (arg
+                (call
+                  (name drop)
+                  (arg
+                    (name there))
+                  (arg
+                    (name other)))))))))
+    (binder read
+      (type
+        (call
+          (name Pick)
+          (arg
+            (name b))
+          (arg
+            (name Held))
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name take)
+                  (arg
+                    (name width))
+                  (arg
+                    (call
+                      (name drop)
+                      (arg
+                        (call
+                          (name add)
+                          (arg
+                            (name at))
+                          (arg
+                            (name niche))))
+                      (arg
+                        (name bytes))))))
+              (arg
+                (name word)))))))
+    (result
+      (call
+        (name Pick)
+        (arg
+          (name b))
+        (arg
+          (name Moved))
+        (arg
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name take)
+                (arg
+                  (name width))
+                (arg
+                  (call
+                    (name drop)
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (name there))
+                        (arg
+                          (name niche))))
+                    (arg
+                      (name other))))))
+            (arg
+              (name word))))))
+    (body
+      (block
+        (tail
+          (match
+            (name b)
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (call
+                    (name chain)
+                    (arg
+                      (name laid))
+                    (arg
+                      (name same))
+                    (arg
+                      (name read))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (name before)
+                  (type
+                    (call
+                      (name Le)
+                      (arg
+                        (name niche))
+                      (arg
+                        (name size))))
+                  (hole))
+                (let
+                  (name whole)
+                  (call
+                    (name split_at)
+                    (arg
+                      (name before))))
+                (let
+                  (name split)
+                  (call
+                    (name same_move)
+                    (arg
+                      (name bytes))
+                    (arg
+                      (name other))
+                    (arg
+                      (ctor Refl))
+                    (arg
+                      (ctor Refl))
+                    (arg
+                      (name whole))
+                    (arg
+                      (name same))
+                    (arg p2
+                      (name at))
+                    (arg q2
+                      (name there))
+                    (arg n2
+                      (call
+                        (name add)
+                        (arg
+                          (name niche))
+                        (arg
+                          (call
+                            (name sub)
+                            (arg
+                              (name size))
+                            (arg
+                              (name niche))))))))
+                (let
+                  (name past)
+                  (call
+                    (name same_skip)
+                    (arg
+                      (name niche))
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (name size))
+                        (arg
+                          (name niche))))
+                    (arg
+                      (name bytes))
+                    (arg
+                      (name other))
+                    (arg
+                      (name at))
+                    (arg
+                      (name there))
+                    (arg
+                      (name split))))
+                (let
+                  (name inside)
+                  (type
+                    (call
+                      (name Le)
+                      (arg
+                        (name width))
+                      (arg
+                        (call
+                          (name sub)
+                          (arg
+                            (name size))
+                          (arg
+                            (name niche))))))
+                  (hole))
+                (let
+                  (name here)
+                  (call
+                    (name same_take)
+                    (arg
+                      (name bytes))
+                    (arg
+                      (name other))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (name at))
+                        (arg
+                          (name niche))))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (name there))
+                        (arg
+                          (name niche))))
+                    (arg
+                      (name inside))
+                    (arg
+                      (name past))
+                    (arg m
+                      (name width))))
+                (tail
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name sym)
+                        (arg
+                          (name here))))
+                    (arg
+                      (name read))))))))))))
 (def (pub) reads_same
   (function
     (binder layout
@@ -18730,6 +20286,8 @@
                   (field_pat
                     (name ctors))
                   (field_pat
+                    (name tag))
+                  (field_pat
                     (name start))
                   (field_pat
                     (name size))
@@ -18817,12 +20375,12 @@
                     (arg m
                       (name size))))
                 (let
-                  (name word_fits)
+                  (name tag_fits)
                   (type
                     (call
                       (name Le)
                       (arg
-                        (number 8))
+                        (name tag))
                       (arg
                         (name size))))
                   (call
@@ -18835,7 +20393,7 @@
                             (name p3)
                             left))
                         (arg a
-                          (number 8))
+                          (name tag))
                         (arg b
                           (name start))))
                     (arg
@@ -18853,11 +20411,11 @@
                     (arg
                       (name there))
                     (arg
-                      (name word_fits))
+                      (name tag_fits))
                     (arg
                       (name inside))
                     (arg m
-                      (number 8))))
+                      (name tag))))
                 (let
                   (name whole)
                   (call
@@ -19137,16 +20695,22 @@
                     (arg
                       (name read))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
-                    (wildcard))
+                    (name ctors))
                   (field_pat
-                    (wildcard))
+                    (name held))
                   (field_pat
-                    (wildcard))
+                    (name niche))
                   (field_pat
-                    (name held))))
+                    (name width))
+                  (field_pat
+                    (name low))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
               (block
                 (let
                   (name p1)
@@ -19175,24 +20739,13 @@
                         (name p1)
                         right))))
                 (let
-                  (name word)
-                  (type
-                    (call
-                      (name Le)
-                      (arg
-                        (number 8))
-                      (arg
-                        (name room))))
+                  (name p3)
                   (call
-                    (name at_most_le)
+                    (name both_yes)
                     (arg
                       (path
                         (name p2)
-                        left))
-                    (arg a
-                      (number 8))
-                    (arg b
-                      (name room))))
+                        right))))
                 (let
                   (name inside)
                   (call
@@ -19206,60 +20759,148 @@
                     (arg
                       (name there))
                     (arg
-                      (name word))
+                      (call
+                        (name at_most_le)
+                        (arg
+                          (path
+                            (name p2)
+                            left))))
                     (arg
                       (name same))
                     (arg m
-                      (number 8))))
-                (tail
-                  (match
-                    (name value)
-                    (branch
-                      (ctor None)
-                      (block
-                        (tail
+                      (name size))))
+                (let
+                  (name word)
+                  (call
+                    (name contents)
+                    (arg
+                      (call
+                        (name digits)
+                        (arg
                           (call
-                            (name trans)
+                            (name niche_number)
                             (arg
                               (call
-                                (name sym)
+                                (name choice)
                                 (arg
-                                  (name inside))))
-                            (arg
-                              (name read))))))
-                    (branch
-                      (ctor Some
-                        (fields
-                          (field_pat value
-                            (name this))))
-                      (block
-                        (tail
-                          (call
-                            (self_fn)
+                                  (name ctors))
+                                (arg
+                                  (name value))))
                             (arg
                               (name held))
                             (arg
-                              (name this))
-                            (arg
-                              (name bytes))
-                            (arg
-                              (name other))
-                            (arg
-                              (name at))
-                            (arg
-                              (name there))
-                            (arg
-                              (number 0))
-                            (arg
-                              (number 8))
-                            (arg
-                              (path
-                                (name p2)
-                                right))
-                            (arg
-                              (name inside))
-                            (arg
-                              (name read))))))))))))))))
+                              (name low))))
+                        (arg
+                          (name width))))))
+                (tail
+                  (call
+                    (name same_niche)
+                    (arg
+                      (call
+                        (name is_held)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name held))))
+                    (arg
+                      (name bytes))
+                    (arg
+                      (name other))
+                    (arg
+                      (name at))
+                    (arg
+                      (name there))
+                    (arg
+                      (name niche))
+                    (arg
+                      (name width))
+                    (arg
+                      (name word))
+                    (arg
+                      (call
+                        (name at_most_le)
+                        (arg
+                          (path
+                            (name p3)
+                            left))))
+                    (arg
+                      (path
+                        (name p3)
+                        right))
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name fits))
+                        (field_pat
+                          (name shared))
+                        (field_pat
+                          (name got))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name ctors))
+                                (arg
+                                  (name value))
+                                (arg
+                                  (name bytes))
+                                (arg
+                                  (name other))
+                                (arg
+                                  (name at))
+                                (arg
+                                  (name there))
+                                (arg
+                                  (number 0))
+                                (arg
+                                  (name size))
+                                (arg
+                                  (name fits))
+                                (arg
+                                  (name shared))
+                                (arg
+                                  (name got))))))))
+                    (arg
+                      (name inside))
+                    (arg
+                      (name read))
+                    (arg apart
+                      (call
+                        (name apart_in)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (number 0))
+                        (arg
+                          (name size))))
+                    (arg Held
+                      (call
+                        (name Reads)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name bytes))
+                        (arg
+                          (name at))))
+                    (arg Moved
+                      (call
+                        (name Reads)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (name other))
+                        (arg
+                          (name there))))))))))))))
 (def (pub) rep_cells_len
   (function
     (binder T

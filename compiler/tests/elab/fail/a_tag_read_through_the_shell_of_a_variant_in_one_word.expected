@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: a `match` on `slot` reads the tag of its cell, and there is no access to it here: the shell `shell` holds no byte of the tag: `Slot` keeps its tag in a field; add `#[tagged(u8)]` to `Slot`
+  --> compiler/tests/elab/fail/a_tag_read_through_the_shell_of_a_variant_in_one_word/main.lus:11:11
+   |
+11 |     match slot {   //~ ERROR LUS4018
+   |           ^^^^
+   = type: Slot
+1 error

@@ -1,0 +1,28 @@
+// `sub_wrap(a = 0, b = 1)` has a width no argument gives, so its fact
+// `same` names `pow2(bits(width))` of an unknown width. The first call of
+// `take` reads that fact for the length of `cells`, left out, before its
+// argument `every` fixes the width at `u64`. A read after that computes
+// `2^64` where the first read wrote the call, so what a hole reads of a
+// fact that names an unknown is not kept for the next one.
+// The program is still refused: the call depends on nothing.
+
+(Ref, Access) = std.memory;
+
+take = function (n: Nat, at: Ref(Array(u64, n)), cells: 0 Array(u64, n), i: u64, every: u64, live: Access(at, cells))
+    -> (y: u64, live: Access(at, cells)) {
+    (y = i)
+};
+
+f = function (n: Nat, at: Ref(Array(u64, n)), cells: 0 Array(u64, n), live: Access(at, cells), i: u64)
+    -> (r: u64, live: Access(at, cells)) {
+    (diff = every) = sub_wrap(a = 0, b = 1);    //~ ERROR LUS2028
+    (y = y0) = take(at, i, every);
+    (y = y1) = take(at, i, every);
+    (y = y2) = take(at, i, every);
+    (y = y3) = take(at, i, every);
+    (y = y4) = take(at, i, every);
+    (y = y5) = take(at, i, every);
+    (y = y6) = take(at, i, every);
+    (y = y7) = take(at, i, every);
+    (r = y7)
+};

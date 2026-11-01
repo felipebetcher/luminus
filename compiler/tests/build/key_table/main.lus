@@ -14,7 +14,7 @@ pick = function (i: u64, table: const Array(u32, 3), in_range: Lt(nat(i), 3)) ->
     table[i]
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     summed: Result(u32, Exited) = loop (i: u64 = 0, sum: u32 = 0) {
         .Yes = i < 3 else {
             .No { .Ok(value = sum) }

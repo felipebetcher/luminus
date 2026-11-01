@@ -15,16 +15,17 @@
 use lus_core::store::Terms;
 use std::collections::BTreeMap;
 
-use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::store::Evidence;
 use lus_core::term::{FixKind, Term, Unfold};
 
-use crate::eval::Depth;
+use crate::class::{kind_of_function, open_binders, takes_or_gives_once_in};
+use crate::eval::{Depth, whnf};
 use crate::fx::FxSet;
 use crate::level::strong_components;
 use crate::typing::{Context, Position};
-use crate::value::{Elim, Value, ValueKind};
+use crate::value::{Elim, Telescope, Value, ValueKind};
 use crate::{Kernel, Refinements, Refusal, Why};
 
 /// How many choices of parameters a cycle of globals is tried with before the
@@ -97,6 +98,19 @@ pub(crate) enum FormerTerm {
 /// constructor the types and defaults of its fields and the indices of its
 /// result. What the store or the signature does not hold stands where it
 /// would be. `None` when the signature has no such former.
+///
+/// # Cost
+///
+/// One pass over the telescopes of the former: linear in the number of binders
+/// of its parameters, its indices and the fields of its constructors, plus the
+/// indices of the result of each constructor. It allocates one list and reads
+/// nothing below a binder's type, so it costs the size of the declaration and
+/// not of the terms in it.
+///
+/// # Called by
+///
+/// [`check_former_ending`], [`crate::held::check_former_held`],
+/// [`crate::former_mentions`], `crate::positivity::successors`.
 pub(crate) fn former_terms<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -154,6 +168,15 @@ pub(crate) fn former_terms<S: Terms>(
 /// The parts of a term in the order they are written, each with the number of
 /// binders it stands under. `None` when an id of the term is not in the store
 /// or the signature, or the term is none of the language.
+///
+/// # Cost
+///
+/// One allocation and one [`parts_into`]: the number of parts the one node
+/// holds.
+///
+/// # Called by
+///
+/// [`crate::running::mentions`].
 pub(crate) fn parts<S: Terms>(store: &S, signature: &Signature, term: Term) -> Option<Vec<Part>> {
     let mut out = Vec::new();
     parts_into(store, signature, term, &mut out)?;
@@ -162,6 +185,36 @@ pub(crate) fn parts<S: Terms>(store: &S, signature: &Signature, term: Term) -> O
 
 /// [`parts`], in `out` in place of what it held: a walk that reads one node
 /// at a time fills one list for all of them.
+///
+/// # Cost
+///
+/// Reads the one node and never what is under its parts. It clears `out` and
+/// pushes one entry per part: linear in the binders of its telescopes, the
+/// arguments of a call and, for a `match`, the hypotheses and the body of each
+/// branch. A form, array, list, repeat or `const` goes through `flat_parts` of
+/// the store, which builds a list of its own. A caller that walks a whole term
+/// calls it once per node, with one `out` for the walk, so the walk costs the
+/// number of nodes; a term the store shares among several parents is read again
+/// for each parent unless the caller keeps a table of seen terms.
+///
+/// # Invariants
+///
+/// Gives the parts in the order they are written, each with the number of
+/// binders of the holder it stands under. `None` leaves `out` cleared or half
+/// filled, so a caller that gets `None` must not read it.
+///
+/// # Mirrors
+///
+/// [`lus_core::children::each_child`], the terms a node holds and the binders
+/// each stands under, `lang.md` 2.6. The core gives a decided hole no part;
+/// this gives its goal, its hypotheses and its proof, as parts closed on their
+/// own.
+///
+/// # Called by
+///
+/// `crate::action::binds_cell_in`, `crate::action::holds_action`,
+/// [`parts`], [`parts_and_defaults_into`], [`facts_of`],
+/// [`crate::forms::frame_mark_ends`].
 pub(crate) fn parts_into<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -199,6 +252,7 @@ pub(crate) fn parts_into<S: Terms>(
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
+        | Term::MetaIn(..)
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::Integer(..)
@@ -256,6 +310,12 @@ pub(crate) fn parts_into<S: Terms>(
                     edge: Edge::Tail,
                 });
             }
+            // The cell a `match` on an address reads its tag from
+            // (`lang.md` 2.6).
+            if let Some(place) = data.place {
+                out.push(plain(place.at, 0));
+                out.push(plain(place.access, 0));
+            }
         }
         Term::Fix(id) => {
             let data = store.fix_data(id)?;
@@ -304,6 +364,14 @@ pub(crate) fn parts_into<S: Terms>(
 /// of a telescope it holds, each under the binders before its own. A default
 /// is a term the call runs in place of an argument left out, so it stands
 /// where a term of the body does (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// One allocation and one [`parts_and_defaults_into`].
+///
+/// # Called by
+///
+/// [`Rules::walk_term`], [`Pieces::walk_term`].
 pub(crate) fn parts_and_defaults<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -315,6 +383,17 @@ pub(crate) fn parts_and_defaults<S: Terms>(
 }
 
 /// [`parts_and_defaults`], in `out` in place of what it held.
+///
+/// # Cost
+///
+/// One [`parts_into`], then one pass over the binders of the telescope the node
+/// holds, if it holds one: linear in the parts of the node and its binders. It
+/// never reads below the node.
+///
+/// # Called by
+///
+/// [`parts_and_defaults`], `crate::held::only_bound`,
+/// `crate::held::globals_in`.
 pub(crate) fn parts_and_defaults_into<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -354,6 +433,22 @@ pub(crate) fn in_scope_of_hole<S: Terms>(store: &S, head: TermId, arg: TermId) -
 /// How many variables a branch binds: the fields of its constructor, or for
 /// the one branch of a tuple, one for each name it gives, since the core
 /// keeps the tuple's type only in the scrutinee's type.
+///
+/// # Cost
+///
+/// Constant: one constructor lookup in the signature and the length of its
+/// field telescope, or the number of names a pattern wrote for a tuple.
+///
+/// # Mirrors
+///
+/// [`lus_core::children::branch_fields`], how many variables a branch binds,
+/// `lang.md` 2.6.
+///
+/// # Called by
+///
+/// [`parts_into`], [`Pieces::walk_term`],
+/// `crate::positivity::Walker::occurs_term_inner`,
+/// `crate::positivity::Walker::occurs_spine`, [`crate::running::mentions`].
 pub(crate) fn branch_fields<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -376,6 +471,23 @@ struct Facts {
     mentions: Vec<(GlobalId, Origin)>,
     /// The first opaque `Fix` of the body: an `unbounded` loop.
     opaque: Option<Origin>,
+    /// The globals given to a type former, whose identity is all it reads:
+    /// a record there that holds a definition that may not end mentions
+    /// nothing of it (`lang.md` 2.8).
+    formed: Vec<(GlobalId, Origin)>,
+    /// The fields that are globals the body projects off a record whose
+    /// fields are known, each at the place of its projection.
+    projected: Vec<(GlobalId, Origin)>,
+    /// The names in the fields of a constructor the body writes where the
+    /// record is not the value of the definition: what takes it may project
+    /// it, so each is a mention, but for a field only code that runs calls
+    /// in a definition that runs nothing (`lang.md` 2.8). Each with its
+    /// constructor and the number of its field.
+    fielded: Vec<(GlobalId, CtorId, usize, Origin)>,
+    /// The records written in a field the body projects off a record whose
+    /// fields are known, each at the place of its projection: what takes the
+    /// field may project it in turn (`lang.md` 2.8).
+    projected_records: Vec<(TermId, Origin)>,
     /// The place of the body, or the checker's place when there is none.
     origin: Origin,
     /// The body.
@@ -383,8 +495,12 @@ struct Facts {
 }
 
 /// Walks a body in pre-order, parts in the order they are written. A term met
-/// twice (the store may share one) is read once, which changes nothing of
-/// what is found.
+/// twice (the store may share one) in the same standing is read once, which
+/// changes nothing of what is found. The body, when it is a record, and a
+/// record written in a field of a held record are held: the names in their
+/// fields run nothing, and the definition's name stands for the record
+/// (`lang.md` 2.8). A record written anywhere else may be projected by what
+/// takes it, so the names in its fields are mentions.
 fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<Facts> {
     let mut facts = Facts {
         origin: store.origin(body)?,
@@ -392,11 +508,11 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
         ..Facts::default()
     };
     let mut seen_globals: FxSet<GlobalId> = FxSet::default();
-    let mut seen_terms: FxSet<TermId> = FxSet::default();
-    let mut stack = vec![body];
+    let mut seen_terms: FxSet<(TermId, bool)> = FxSet::default();
+    let mut stack = vec![(body, is_record(store, body))];
     let mut parts = Vec::new();
-    while let Some(at) = stack.pop() {
-        if !seen_terms.insert(at) {
+    while let Some((at, held)) = stack.pop() {
+        if !seen_terms.insert((at, held)) {
             continue;
         }
         let term = store.term(at)?;
@@ -415,10 +531,349 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
             }
             _ => {}
         }
+        // A projection off a record whose fields are known reads one field,
+        // and nothing of the rest (`lang.md` 2.8).
+        if let Term::Proj(base, field, _) = term
+            && let Some(held) = held_field(store, signature, base, field)
+        {
+            if let Some(Term::Global(id)) = store.term(held) {
+                facts.projected.push((id, origin));
+            } else if is_record(store, held) {
+                facts.projected_records.push((held, origin));
+            }
+            continue;
+        }
+        let global = |part: TermId| matches!(store.term(part), Some(Term::Global(_)));
         parts_into(store, signature, term, &mut parts)?;
-        stack.extend(parts.iter().rev().map(|part| part.term));
+        // A decided hole mentions what its goal and its hypotheses mention,
+        // and nothing else (`lang.md` 3.1): the proof term after them is not
+        // read.
+        if let Term::Decided(id) = term {
+            let hypotheses = store.terms(store.decided(id)?.hypotheses).len();
+            parts.truncate(hypotheses.saturating_add(1));
+        }
+        // The parts that are records held as this one is.
+        let mut inner: Vec<TermId> = Vec::new();
+        match term {
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+                let args = store.terms(args);
+                if held {
+                    inner.extend(args.iter().copied().filter(|&arg| is_record(store, arg)));
+                } else if let Some(Term::Ctor(ctor)) = store.term(head) {
+                    // A name in a field is read with its field, and a
+                    // parameter of the type for its identity, as a type
+                    // former reads it.
+                    let params = ctor_params(store, signature, Some(ctor));
+                    for (place, &arg) in args.iter().enumerate() {
+                        if let Some(Term::Global(id)) = store.term(arg) {
+                            let origin = store.origin(arg)?;
+                            match place.checked_sub(params) {
+                                Some(field) => facts.fielded.push((id, ctor, field, origin)),
+                                None => facts.formed.push((id, origin)),
+                            }
+                        }
+                    }
+                }
+                parts.retain(|part| !(args.contains(&part.term) && global(part.term)));
+            }
+            Term::Tuple(_, fields) => {
+                let fields = store.terms(fields);
+                if held {
+                    inner.extend(
+                        fields
+                            .iter()
+                            .copied()
+                            .filter(|&item| is_record(store, item)),
+                    );
+                    parts.retain(|part| !(fields.contains(&part.term) && global(part.term)));
+                }
+            }
+            // A type former reads the identity of a global it is given.
+            Term::App(head, args) if forms_a_type(store, signature, head) => {
+                let args = store.terms(args);
+                for part in &parts {
+                    if args.contains(&part.term)
+                        && let Some(Term::Global(id)) = store.term(part.term)
+                    {
+                        facts.formed.push((id, store.origin(part.term)?));
+                    }
+                }
+                parts.retain(|part| !(args.contains(&part.term) && global(part.term)));
+            }
+            _ => {}
+        }
+        stack.extend(
+            parts
+                .iter()
+                .rev()
+                .map(|part| (part.term, inner.contains(&part.term))),
+        );
     }
     Some(facts)
+}
+
+/// Whether the term is a record written in place: a constructor applied, or
+/// a tuple.
+fn is_record<S: Terms>(store: &S, term: TermId) -> bool {
+    match store.term(term) {
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_))),
+        Some(Term::Tuple(..)) => true,
+        _ => false,
+    }
+}
+
+/// How many parameters of its type a constructor is applied to before its
+/// fields; none for a tuple.
+fn ctor_params<S: Terms>(store: &S, signature: &Signature, ctor: Option<CtorId>) -> usize {
+    ctor.and_then(|ctor| signature.ctor(ctor))
+        .and_then(|decl| signature.type_con(decl.type_con))
+        .map_or(0, |owner| store.telescope_len(owner.params) as usize)
+}
+
+/// Whether the table of the fields only code that runs calls says yes of
+/// the field `field` of the constructor. A constructor or a field it does
+/// not reach is a no.
+fn code_only_at(table: &[Vec<bool>], ctor: CtorId, field: usize) -> bool {
+    table
+        .get(ctor.index() as usize)
+        .and_then(|fields| fields.get(field))
+        .copied()
+        .unwrap_or(false)
+}
+
+/// The term held at the field `field` of `base`, where `base` is, through
+/// the bodies of globals, a constructor applied in full or a tuple. The
+/// arguments of a constructor are the parameters of its type, then its
+/// fields.
+///
+/// # Cost
+///
+/// Follows the bodies of the globals `base` names, at most `MAX_HELD` of
+/// them, then reads one argument: constant per step.
+///
+/// # Invariants
+///
+/// Never evaluates: it reads terms as they are written.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::held_field`], the field a projection of a record
+/// reads (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// `crate::ending::facts_of`, [`projection_in`].
+pub(crate) fn held_field<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    base: TermId,
+    field: u32,
+) -> Option<TermId> {
+    let mut at = base;
+    for _ in 0..MAX_HELD {
+        match store.term(at)? {
+            Term::Global(id) => at = signature.global(id)?.body?,
+            Term::App(head, args) => {
+                let Some(Term::Ctor(ctor)) = store.term(head) else {
+                    return None;
+                };
+                let decl = signature.ctor(ctor)?;
+                let owner = signature.type_con(decl.type_con)?;
+                let params = store.telescope_len(owner.params) as usize;
+                let fields = store.telescope_len(decl.fields) as usize;
+                let args = store.terms(args);
+                if args.len() != params.saturating_add(fields) {
+                    return None;
+                }
+                return args.get(params.saturating_add(field as usize)).copied();
+            }
+            Term::Tuple(_, fields) => return store.terms(fields).get(field as usize).copied(),
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Whether the global is, through the bodies of globals, a constructor or a
+/// tuple that holds in a field the name of a definition that may not end, or
+/// another such record, named or written in the field (`lang.md` 2.8). With
+/// `code_only`, the table of the
+/// fields of each constructor that only code that runs calls, those fields
+/// are left out: where code has to end, nothing runs what they hold. Without
+/// it every field counts, as for the table of what may not end, since what
+/// mentions the record may run any field where code runs.
+///
+/// # Cost
+///
+/// Linear in the records it reaches and their fields: each global and each
+/// record written in place is read once, through a set of those read. It
+/// reaches no record more than `MAX_HELD` fields deep. Nothing is kept from
+/// one call to the next: every caller pays it for every global it asks about.
+///
+/// # Invariants
+///
+/// Reads `table` as it stands, and writes nothing.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::holds_may_not_end`], a record that holds what may
+/// not end (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// `crate::ending::endless`, `crate::ending::check_entry`, [`held_argument`].
+pub(crate) fn holds_endless<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    table: &[bool],
+    code_only: Option<&[Vec<bool>]>,
+    id: GlobalId,
+) -> bool {
+    let mut seen_globals: FxSet<GlobalId> = FxSet::default();
+    seen_globals.insert(id);
+    record_of(store, signature, id).is_some_and(|record| {
+        record_endless(store, signature, table, code_only, record, seen_globals)
+    })
+}
+
+/// Whether the record `record`, a constructor applied or a tuple, holds in a
+/// field the name of a definition that may not end, or another such record,
+/// named or written there, as [`holds_endless`] reads it. `seen_globals` are
+/// the globals already read.
+fn record_endless<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    table: &[bool],
+    code_only: Option<&[Vec<bool>]>,
+    record: TermId,
+    mut seen_globals: FxSet<GlobalId>,
+) -> bool {
+    // Each global and each record written in place is read once, so a record
+    // shared by many fields, or reached again through a cycle of globals,
+    // costs one read. The depth of a record is how many fields lead to it.
+    let mut seen_records: FxSet<TermId> = FxSet::default();
+    let mut stack: Vec<(TermId, u32)> = vec![(record, 0)];
+    while let Some((at, depth)) = stack.pop() {
+        if depth >= MAX_HELD || !seen_records.insert(at) {
+            continue;
+        }
+        let (held, ctor): (&[TermId], _) = match store.term(at) {
+            Some(Term::App(head, args)) => match store.term(head) {
+                Some(Term::Ctor(ctor)) => (store.terms(args), Some(ctor)),
+                _ => continue,
+            },
+            Some(Term::Tuple(_, fields)) => (store.terms(fields), None),
+            _ => continue,
+        };
+        let params = ctor_params(store, signature, ctor);
+        let deeper = depth.saturating_add(1);
+        for (place, &term) in held.iter().enumerate() {
+            // A field only code that runs calls runs nothing where code has
+            // to end.
+            let left_out = match (code_only, ctor) {
+                (Some(fields), Some(ctor)) => place
+                    .checked_sub(params)
+                    .is_some_and(|field| code_only_at(fields, ctor, field)),
+                _ => false,
+            };
+            if left_out {
+                continue;
+            }
+            match store.term(term) {
+                Some(Term::Global(other)) => {
+                    if entry(table, other) {
+                        return true;
+                    }
+                    if seen_globals.insert(other)
+                        && let Some(record) = record_of(store, signature, other)
+                    {
+                        stack.push((record, deeper));
+                    }
+                }
+                // A record written in a field is held there as a named one
+                // is (`lang.md` 2.8).
+                _ if is_record(store, term) => stack.push((term, deeper)),
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// The record a global is, through the bodies of the globals it is an alias
+/// of: a constructor applied or a tuple.
+fn record_of<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Option<TermId> {
+    let mut at = signature.global(id)?.body?;
+    for _ in 0..MAX_HELD {
+        match store.term(at)? {
+            Term::Global(other) => at = signature.global(other)?.body?,
+            _ if is_record(store, at) => return Some(at),
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Whether the head of a call is a type former: a `type`, or a global whose
+/// declared type ends in a sort.
+///
+/// # Cost
+///
+/// Walks the `Pi`s of the declared type of a global head, at most
+/// `MAX_HELD` of them.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::forms_a_type`], the heads whose arguments are
+/// read for their identity (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// `crate::ending::facts_of`, `crate::typing::app_type`.
+pub(crate) fn forms_a_type<S: Terms>(store: &S, signature: &Signature, head: TermId) -> bool {
+    match store.term(head) {
+        Some(Term::TypeCon(_)) => true,
+        Some(Term::Global(id)) => {
+            let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
+                return false;
+            };
+            for _ in 0..MAX_HELD {
+                match store.term(at) {
+                    Some(Term::Sort(..)) => return true,
+                    Some(Term::Pi(_, body, _)) => at = body,
+                    _ => return false,
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// How far a record is read through the globals that name it, and through
+/// the records it holds.
+const MAX_HELD: u32 = 64;
+
+/// True where a mention of the global `id` would let what may not end run
+/// where it must end: a definition that may not end, or a record that holds
+/// one in a field that code that has to end may call (`lang.md` 2.8).
+///
+/// # Cost
+///
+/// One read of the table and one [`holds_endless`].
+///
+/// # Called by
+///
+/// [`mention_in`], [`projection_in`], [`held_name`].
+fn endless<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
+    entry(&kernel.info.may_not_end, id)
+        || holds_endless(
+            kernel.store,
+            kernel.signature,
+            &kernel.info.may_not_end,
+            Some(&kernel.info.code_only),
+            id,
+        )
 }
 
 /// The number of parameters of a global, for its recursive calls: the binders
@@ -439,6 +894,14 @@ fn params_of<S: Terms>(store: &S, body: Option<TermId>) -> u32 {
 /// The cycles of the globals of a program and what the table of what may not
 /// end has to say about each. It is found once, before the globals are
 /// checked, and read by `check_ending` for each.
+///
+/// # Invariants
+///
+/// `order`, `facts`, `component` and `recursive` are parallel: the entry at a
+/// position belongs to the global at that position of `order`, and `position`
+/// maps each global to it. `members` is indexed by component number, and every
+/// global of `order` is in the list of its component, in the order given. A
+/// global given twice is held once.
 #[derive(Clone, Debug, Default)]
 pub struct Cycles {
     /// Where each global given stands in `facts`.
@@ -460,6 +923,27 @@ impl Cycles {
     /// The cycles of `globals`, the globals to check in the order the
     /// elaborator checked them. A global may be given twice; it counts once.
     /// A term the store does not hold refuses with `Why::Malformed`.
+    ///
+    /// # Cost
+    ///
+    /// Walks the body of every given global once, by [`facts_of`], which keeps
+    /// a table of seen terms, so each term of a body counts once however often
+    /// the store shares it. Then one pass of
+    /// [`crate::level::strong_components`] over the graph of mentions: linear
+    /// in the globals plus the mentions, with a lookup in a map of positions
+    /// for each mention. It is made once for the program, not per global;
+    /// [`crate::cycles_of`] calls it before any global is checked.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_elab::passes::globals_of`, which splits the globals of a module
+    /// into the strongly connected components of the relation "the body of one
+    /// mentions the other" and runs the passes of recursion and ending on each,
+    /// `lang.md` 2.8.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::cycles_of`].
     pub fn of<S: Terms>(kernel: &Kernel<'_, S>, globals: &[GlobalId]) -> Result<Cycles, Refusal> {
         let (store, signature) = (kernel.store, kernel.signature);
         let mut cycles = Cycles::default();
@@ -519,6 +1003,15 @@ impl Cycles {
 
     /// The globals of the cycle of `id`, in the order they were given; `id`
     /// alone when it is in no cycle, and nothing when it was not given.
+    ///
+    /// # Cost
+    ///
+    /// Logarithmic in the number of globals: a lookup in the map of positions,
+    /// then two indexings. It never copies the members.
+    ///
+    /// # Called by
+    ///
+    /// `crate::action::is_action`, [`check_entry`], [`check_recursion`].
     pub fn cycle(&self, id: GlobalId) -> &[GlobalId] {
         self.position
             .get(&id)
@@ -529,6 +1022,14 @@ impl Cycles {
 
     /// True when the body of `id` mentions a global of its own cycle, itself
     /// included, so that the rules of recursion apply to those calls.
+    ///
+    /// # Cost
+    ///
+    /// Logarithmic in the number of globals: a lookup in the map of positions.
+    ///
+    /// # Called by
+    ///
+    /// [`check_ending`].
     pub fn is_recursive(&self, id: GlobalId) -> bool {
         self.position
             .get(&id)
@@ -549,6 +1050,40 @@ impl Cycles {
 /// in the table of what may not end (`Why::Ending`), against the cycles of
 /// the program. A global that is not in `cycles` refuses with
 /// `Why::Malformed`.
+///
+/// # Cost
+///
+/// One `check_recursion` and one `check_entry`. The first walks the body as a
+/// tree, with no table of seen terms. For each local function or loop that
+/// calls itself and is not `unbounded` it then walks the body of that function
+/// once for each of its parameters, until one passes, so a local function of
+/// `a` parameters costs `a` times its body, and one nested in another is walked
+/// again by each outer one. When `id` is in a cycle it also runs the structural
+/// check of the whole cycle: a walk of the body of every member for every
+/// parameter of it, then a search over one parameter for each member, which
+/// tries at most 100000 choices before it refuses with [`Why::Limit`].
+/// [`crate::check_rest`] calls this once for each global, so a cycle of `m`
+/// globals repeats that check `m` times. The second reads the mentions of each
+/// member of the cycle, and for each mention tests whether it is in the cycle,
+/// so it is `m` times the mentions of a member times `m`.
+///
+/// # Invariants
+///
+/// Reads the table of what may not end and the table of kinds as they stand;
+/// never writes them. A global that `cycles` does not hold is refused as
+/// malformed.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::recursion::check_globals`], every call in a cycle passes
+/// a piece of a parameter and a self name is never a value, `lang.md` 2.8 and
+/// 2.14, [`lus_core::check::ends::fill_may_not_end`], the table of what may
+/// not end, `lang.md` 2.8, and [`lus_core::check::ends::term_may_not_end_at`],
+/// the reasons a body gives its entry of that table, `lang.md` 2.8.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_ending<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cycles: &Cycles,
@@ -573,6 +1108,21 @@ pub fn check_ending<S: Terms>(
 /// it or in a default of a binder of it (`lang.md` 2.8, 2.14). The type is
 /// checked as written, so a loop that never ends in it is refused where it
 /// stands. It names the global `kernel.global`.
+///
+/// # Cost
+///
+/// One walk of the declared type as a tree, with the rules of recursion, and
+/// for each local function or loop in it that calls itself the same walks as in
+/// [`check_ending`] for a body. No cycle is read.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::recursion::check_globals`], where the declared type of
+/// each global of a cycle is walked for its loops too, `lang.md` 2.8 and 2.14.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_declared<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let decl = kernel
         .signature
@@ -586,6 +1136,17 @@ pub fn check_declared<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<
 /// parameters and indices, the fields of each constructor under the
 /// parameters, and the indices of its result. It names the global
 /// `kernel.global`.
+///
+/// # Cost
+///
+/// One walk, as a tree, of every term [`former_terms`] gives: a type or default
+/// of a binder or an index of a result. Each walk first pushes one entry for
+/// each binder the term stands under, so a term under `u` binders costs its
+/// size plus `u`.
+///
+/// # Called by
+///
+/// [`crate::check_rest`], [`crate::check_former`].
 pub fn check_former_ending<S: Terms>(
     kernel: &Kernel<'_, S>,
     type_con: TypeConId,
@@ -598,6 +1159,90 @@ pub fn check_former_ending<S: Terms>(
             FormerTerm::Term { term, under, .. } => rules.walk_under(term, under)?,
             FormerTerm::NoTelescope(_) => return Err(rules.refuse(rules.top, Why::Malformed)),
             FormerTerm::NoCtor => return Err(malformed()),
+        }
+    }
+    Ok(())
+}
+
+/// The entries of the table of the fields that only code that runs calls,
+/// for the constructors of one type former: each field the table says yes
+/// of is declared of a function type that runs and takes or gives a value
+/// used once, under the parameters of its type and the fields before it. A
+/// call through such a field is no term, so it stands only where code runs
+/// (rule 6 of `lang.md` 1.3), and a definition that may not end held there
+/// never runs where code has to end (`lang.md` 2.8). An entry that says no
+/// asks nothing: the field counts as any other. It names the global
+/// `kernel.global`.
+///
+/// # Cost
+///
+/// Nothing for a constructor whose entries all say no. Otherwise one
+/// opening of the parameters and of the fields, each binder's type evaluated
+/// once, then for each field that says yes one `whnf`, one
+/// [`kind_of_function`] and one [`takes_or_gives_once_in`].
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::fill_code_only`], which fills the table
+/// (`lang.md` 2.8, rule 6 of 1.3).
+///
+/// # Called by
+///
+/// [`crate::check_rest`], [`crate::check_former`].
+pub fn check_code_only<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    type_con: TypeConId,
+) -> Result<(), Refusal> {
+    let malformed = |kernel: &Kernel<'_, S>| kernel.refuse(Origin::CHECKER, Why::Malformed);
+    let Some(decl) = kernel.signature.type_con(type_con) else {
+        return Err(malformed(kernel));
+    };
+    let (params, ctors) = (decl.params, decl.ctors.clone());
+    let says = |kernel: &Kernel<'_, S>, ctor: CtorId| {
+        kernel
+            .info
+            .code_only
+            .get(ctor.index() as usize)
+            .cloned()
+            .unwrap_or_default()
+    };
+    if ctors
+        .iter()
+        .all(|&ctor| !says(kernel, ctor).contains(&true))
+    {
+        return Ok(());
+    }
+    let cx = Context::new().erased();
+    let (after_params, _) =
+        open_binders(kernel, &cx, &Telescope::of_term(cx.env().clone(), params))?;
+    for ctor in ctors {
+        let answers = says(kernel, ctor);
+        if !answers.contains(&true) {
+            continue;
+        }
+        let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
+            return Err(malformed(kernel));
+        };
+        if answers.len() != kernel.store.telescope_len(fields) as usize {
+            return Err(malformed(kernel));
+        }
+        let telescope = Telescope::of_term(after_params.env().clone(), fields);
+        let (inner, _) = open_binders(kernel, &after_params, &telescope)?;
+        let base = after_params.depth().0 as usize;
+        for (place, _) in answers.iter().enumerate().filter(|(_, says)| **says) {
+            let level = u32::try_from(base.saturating_add(place)).map_err(|_| malformed(kernel))?;
+            let Some(ty) = inner.at_level(Lvl(level)).map(|local| local.ty.clone()) else {
+                return Err(malformed(kernel));
+            };
+            // A tracked function is called in tracked code, and an erased one,
+            // as one whose result is a type, anywhere: only one that runs is
+            // called where code runs alone (`lang.md` 1.2).
+            let normal = whnf(kernel, &ty)?;
+            let runs =
+                kind_of_function(kernel, &inner, &normal)? == Some(lus_core::check::Kind::Runs);
+            if !runs || !takes_or_gives_once_in(kernel, &inner, &normal)? {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Ending(kernel.global)));
+            }
         }
     }
     Ok(())
@@ -622,25 +1267,169 @@ fn declaration_rules<'a, S: Terms>(kernel: &'a Kernel<'a, S>, top: TermId) -> Ru
 /// A mention of the global `id` where typing stands, at `at`. In an erased
 /// position, and in a tracked function, it must not be a definition that may
 /// not end (`lang.md` 2.8): such a definition is never erased, so it cannot
-/// stand for a proof, and a tracked function ends. A
+/// stand for a proof, and a tracked function ends. Nor may it be a record
+/// that holds one, which what takes it may project. A
 /// binding of one is never `0` for the same reason, and its value is typed at
 /// the binding's mark, so it is caught here too.
+///
+/// # Cost
+///
+/// The position and the table of what may not end are read; where the
+/// position must end, [`holds_endless`] follows the record `id` may be, at
+/// most `MAX_HELD` deep.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::erased_may_not_end_at`], a mention of a definition
+/// that may not end in a position that has to end, `lang.md` 2.8.
+///
+/// # Called by
+///
+/// `crate::forms::constant_type`, `crate::typing::type_of_term`.
 pub fn mention_in<S: Terms>(
     kernel: &Kernel<'_, S>,
     cx: &Context,
     id: GlobalId,
     at: Origin,
 ) -> Result<(), Refusal> {
-    if must_end(cx) && entry(&kernel.info.may_not_end, id) {
+    if must_end(cx) && endless(kernel, id) {
         return Err(kernel.refuse(at, Why::Ending(id)));
     }
     Ok(())
+}
+
+/// A projection of the field `field` of `base` where typing stands, at `at`:
+/// where it must end, the field may not be a definition that may not end,
+/// or a record that holds one (`lang.md` 2.8). True when `base` is a global
+/// whose fields are known: the projection reads that field and nothing of
+/// the rest, so the base is no mention.
+///
+/// # Cost
+///
+/// One [`held_field`], and where the position must end and the field is a
+/// global, one [`holds_endless`].
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::erased_may_not_end_at`], a projection of a field
+/// that may not end in a position that has to end (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// `crate::typing::proj_type`.
+pub fn projection_in<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    cx: &Context,
+    base: TermId,
+    field: u32,
+    at: Origin,
+) -> Result<bool, Refusal> {
+    let Some(held) = held_field(kernel.store, kernel.signature, base, field) else {
+        return Ok(false);
+    };
+    if must_end(cx) {
+        if let Some(Term::Global(id)) = kernel.store.term(held)
+            && endless(kernel, id)
+        {
+            return Err(kernel.refuse(at, Why::Ending(id)));
+        }
+        // A record written in the field is held there, and what takes it
+        // may project it.
+        if is_record(kernel.store, held)
+            && record_endless(
+                kernel.store,
+                kernel.signature,
+                &kernel.info.may_not_end,
+                Some(&kernel.info.code_only),
+                held,
+                FxSet::default(),
+            )
+        {
+            return Err(kernel.refuse(at, Why::Ending(kernel.global)));
+        }
+    }
+    Ok(matches!(kernel.store.term(base), Some(Term::Global(_))))
+}
+
+/// True when the global given as the argument at `place` of the
+/// constructor `head` may skip the check of a mention. Where code need not
+/// end, a name held in a field runs nothing, the name of a definition that
+/// may not end included. Where it has to end, what takes the record may
+/// project it, so only a field only code that runs calls holds a name that
+/// is no mention there, and a parameter of the type is read for its
+/// identity (`lang.md` 2.8, rule 6 of 1.3).
+///
+/// # Cost
+///
+/// Where code need not end, one read of the table and one [`holds_endless`];
+/// where it has to end, one read of the table of the fields only code that
+/// runs calls.
+///
+/// # Called by
+///
+/// `crate::typing::app_type`.
+pub fn held_name<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    cx: &Context,
+    head: TermId,
+    place: usize,
+    id: GlobalId,
+) -> bool {
+    if !must_end(cx) {
+        return endless(kernel, id);
+    }
+    let Some(Term::Ctor(ctor)) = kernel.store.term(head) else {
+        return false;
+    };
+    // A parameter of the type is read for its identity, as a type former
+    // reads its arguments.
+    let params = ctor_params(kernel.store, kernel.signature, Some(ctor));
+    match place.checked_sub(params) {
+        Some(field) => code_only_at(&kernel.info.code_only, ctor, field),
+        None => held_argument(kernel, id),
+    }
+}
+
+/// True when the global given as an argument may skip the check of a
+/// mention: a record that holds what may not end, given to a constructor or
+/// a type former, which hold or read its identity, or to a key of a call
+/// that runs, which is the instance the callee is built for (`lang.md` 2.8).
+///
+/// # Cost
+///
+/// One read of the table and one [`holds_endless`].
+///
+/// # Called by
+///
+/// `crate::typing::app_type`.
+pub fn held_argument<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
+    !entry(&kernel.info.may_not_end, id)
+        && holds_endless(
+            kernel.store,
+            kernel.signature,
+            &kernel.info.may_not_end,
+            None,
+            id,
+        )
 }
 
 /// A local function or loop where typing stands, at `at`: an `unbounded`
 /// loop, which is opaque, is an error in an erased position and in a tracked
 /// function (`lang.md` 2.8).
 /// It names the entry of the global being checked, which the loop makes true.
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::erased_may_not_end_at`], an unbounded loop in a
+/// position that has to end, `lang.md` 2.8.
+///
+/// # Called by
+///
+/// `crate::typing::fix_type`.
 pub fn loop_in<S: Terms>(
     kernel: &Kernel<'_, S>,
     cx: &Context,
@@ -696,12 +1485,54 @@ fn check_entry<S: Terms>(
     let cycle = cycles.cycle(id);
     // A global of the cycle mentions every other, so they are all true as soon
     // as one has a reason; the reason of `id` itself is named first.
-    let mut reason = own_reason(info, cycle, facts);
+    let table = &info.may_not_end;
+    // A definition that runs may run any field of a record it mentions. One
+    // that is erased or tracked runs nothing, so a field only code that runs
+    // calls holds nothing there (`lang.md` 2.8, rule 6 of 1.3).
+    let code_only_in = |member: GlobalId| {
+        let runs = !matches!(
+            info.erased.get(member.index() as usize),
+            Some(lus_core::check::Kind::Erased | lus_core::check::Kind::Tracked)
+        );
+        (!runs).then_some(info.code_only.as_slice())
+    };
+    let endless_in = |code_only: Option<&[Vec<bool>]>, id: GlobalId| {
+        entry(table, id) || holds_endless(kernel.store, kernel.signature, table, code_only, id)
+    };
+    let record_in = |code_only: Option<&[Vec<bool>]>, record: TermId| {
+        record_endless(
+            kernel.store,
+            kernel.signature,
+            table,
+            code_only,
+            record,
+            FxSet::default(),
+        )
+    };
+    let mine = code_only_in(id);
+    let mut reason = own_reason(
+        info,
+        cycle,
+        facts,
+        mine,
+        &|given| endless_in(mine, given),
+        &|record| record_in(mine, record),
+    );
     if reason.is_none() {
-        let theirs = cycle
-            .iter()
-            .filter_map(|member| cycles.facts(*member))
-            .any(|theirs| own_reason(info, cycle, theirs).is_some());
+        let theirs = cycle.iter().any(|member| {
+            let code_only = code_only_in(*member);
+            cycles.facts(*member).is_some_and(|theirs| {
+                own_reason(
+                    info,
+                    cycle,
+                    theirs,
+                    code_only,
+                    &|given| endless_in(code_only, given),
+                    &|record| record_in(code_only, record),
+                )
+                .is_some()
+            })
+        });
         if theirs {
             reason = Some(
                 facts
@@ -725,15 +1556,54 @@ fn own_reason(
     info: &lus_core::check::CheckInfo,
     cycle: &[GlobalId],
     facts: &Facts,
+    code_only: Option<&[Vec<bool>]>,
+    endless: &dyn Fn(GlobalId) -> bool,
+    record: &dyn Fn(TermId) -> bool,
 ) -> Option<Origin> {
     if let Some(origin) = facts.opaque {
         return Some(origin);
     }
-    facts
+    // A mention of a record that holds what may not end counts as one of
+    // what it holds, since what takes the record may project it; given to a
+    // type former it is only its identity, and a projection reads the one
+    // field it names (`lang.md` 2.8).
+    let mentioned = facts
         .mentions
         .iter()
-        .find(|(mentioned, _)| !cycle.contains(mentioned) && entry(&info.may_not_end, *mentioned))
-        .map(|(_, origin)| *origin)
+        .find(|(mentioned, _)| !cycle.contains(mentioned) && endless(*mentioned));
+    let formed = facts
+        .formed
+        .iter()
+        .find(|(given, _)| !cycle.contains(given) && entry(&info.may_not_end, *given));
+    let projected = facts
+        .projected
+        .iter()
+        .find(|(field, _)| !cycle.contains(field) && endless(*field));
+    // A name in a field of a record the body writes is a mention, but for a
+    // field only code that runs calls in a definition that runs nothing.
+    let fielded = facts
+        .fielded
+        .iter()
+        .filter(|(given, ctor, field, _)| {
+            !cycle.contains(given)
+                && !code_only.is_some_and(|table| code_only_at(table, *ctor, *field))
+                && endless(*given)
+        })
+        .map(|(_, _, _, origin)| origin)
+        .next();
+    let projected_record = facts
+        .projected_records
+        .iter()
+        .find(|(held, _)| record(*held))
+        .map(|(_, origin)| origin);
+    [mentioned, formed, projected]
+        .into_iter()
+        .flatten()
+        .map(|(_, origin)| origin)
+        .chain(fielded)
+        .chain(projected_record)
+        .copied()
+        .min_by_key(|origin| origin.0)
 }
 
 /// The rules of recursion on the body of `id`: every occurrence of a self
@@ -1479,6 +2349,13 @@ impl<'w, S: Terms> Pieces<'w, S> {
             Term::Match(id) => {
                 let data = self.store.match_data(id).ok_or(malformed)?;
                 self.walk(data.scrutinee)?;
+                // A `match` on an address takes apart the value in the cell
+                // as any `match` takes apart its scrutinee, and names the
+                // address and the access as well (`lang.md` 2.6).
+                if let Some(place) = data.place {
+                    self.walk(place.at)?;
+                    self.walk(place.access)?;
+                }
                 let taken = matches!(
                     self.path_kind(data.scrutinee),
                     Some(Kind::Same | Kind::Piece)

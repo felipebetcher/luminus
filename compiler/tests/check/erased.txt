@@ -17,6 +17,7 @@ std/prelude.lus
   Bool: erased
   Splits: not erased
   Objective: not erased
+  Capturable: not erased
   NoMask: not erased
   Nat: erased
   add: erased
@@ -127,6 +128,9 @@ std/prelude.lus
   cons_same: erased
   append_nil: erased
   append_assoc: erased
+  append_same: erased
+  append_nil_front: erased
+  append_cons_front: erased
   length_append: erased
   length_append_one: erased
   length_replicate: erased
@@ -151,6 +155,7 @@ std/prelude.lus
   NoSize: erased
   Array: not erased
   Content: erased
+  init_same: erased
   array_len: not erased
   ScalarRep: erased
   Rep: erased
@@ -158,7 +163,6 @@ std/prelude.lus
   rep_cells: erased
   AllFull: erased
   OnSide: erased
-  OnSome: erased
   FilledRep: erased
   Filled: erased
   Solid: erased
@@ -209,6 +213,8 @@ std/prelude.lus
   mend_cell: erased
   mend_update: erased
   mend_update_after: erased
+  mend_same: erased
+  updated_alike: erased
   update_same: erased
   update_update: erased
   array_eq: erased

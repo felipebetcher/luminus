@@ -1,0 +1,8 @@
+error[LUS4018]: there is no access here: no `Access(at.count.ref, _)` is in scope for `access`
+  --> compiler/tests/elab/fail/a_field_of_a_variant_after_the_cell_is_written_whole/main.lus:14:13
+   |
+14 |             mut count.deref = 0;   //~ ERROR LUS4018
+   |             ^^^^^^^^^^^^^^^^^^^^
+   = binder: access
+   = request: Access(at.count.ref, _)
+1 error

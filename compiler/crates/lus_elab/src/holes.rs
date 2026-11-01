@@ -29,8 +29,9 @@
 //! elaborator wrote applies it to the locals, so the type at the hole is the
 //! result of the `Pi` at those arguments.
 //!
-//! **When.** A hole of the program is decided at the end of its definition,
-//! once unification has fixed its type. A goal the checker asks of itself
+//! **When.** A hole of the program whose type holds no unknown where it
+//! stands is decided there, and any other at the end of its definition, once
+//! unification has fixed its type. A goal the checker asks of itself
 //! while it elaborates a body is decided where its statement stands, with
 //! the hypotheses in scope there (`lang.md` 3.1, "When"): [`Decide::ask`]
 //! answers a proof, why the goal does not hold, or the unknown it waits for.
@@ -57,7 +58,8 @@ use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert, full_cells};
 use lus_core::depth::{NoMask, Reach, depth_of, no_mask, no_mask_of, reaches};
 use lus_core::error::CoreError;
 use lus_core::eval::{
-    Cx, SavedDefs, Unfolding, close_body, eval_at, force, force_at_with, open_telescope, project,
+    Cx, Decisions, SavedDefs, Unfolding, close_body, eval_at, force, force_at_with, open_telescope,
+    project,
 };
 use lus_core::filled::{Filled, Why as FilledWhy, filled, filled_of, known_of};
 use lus_core::ids::{
@@ -67,7 +69,9 @@ use lus_core::integer::{Integer, Sign, Width, integer_at, nat_keys};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::nat::BigUint;
-use lus_core::objective::{Objective, Part, objective, objective_of};
+use lus_core::objective::{
+    Objective, Part, capturable_of, objective, objective_captured, objective_of,
+};
 use lus_core::print::{Hooks, PrintOptions, PrintScope, print_open_term_in};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
@@ -122,6 +126,10 @@ pub enum GoalKind {
 
 impl GoalKind {
     /// The code a hole of this kind reports when it is not decided.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match on the kind.
     pub fn code(self) -> Code {
         match self {
             GoalKind::Arithmetic => codes::ARITHMETIC_HOLE_FAILS,
@@ -153,6 +161,10 @@ pub enum AskedBy {
 
 impl AskedBy {
     /// The word the structured form writes under `asked_by`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match on the kind.
     pub fn name(self) -> &'static str {
         match self {
             AskedBy::Measure => "measure",
@@ -166,6 +178,10 @@ impl AskedBy {
     /// A cast keeps the line of its own goal: what a reader of the type
     /// mismatch needs is the equation and the counterexample, and those are
     /// what LUS3001 and LUS3002 already say (`lang.md` 3.4).
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match on the kind.
     pub fn message(self) -> Option<&'static str> {
         match self {
             AskedBy::Measure => Some("the measure does not go down"),
@@ -175,6 +191,11 @@ impl AskedBy {
 }
 
 /// One hole the checker looked at, with what it decided.
+///
+/// # Called by
+///
+/// [`Decide::solve`], [`crate::ctx::Ctx::attempt_sites`],
+/// [`crate::ctx::Ctx::found_holes`].
 #[derive(Clone, Debug)]
 pub struct FoundHole {
     /// Where the hole is written.
@@ -283,6 +304,21 @@ pub struct HoleError {
 
 /// The solver of `lang.md` section 3: it decides every hole of a goal form
 /// and records the ones it cannot.
+///
+/// # Invariants
+///
+/// `found` only grows while a hole is decided, and [`Decide::attempt`] cuts it
+/// back to its length at the start. `by_origin` stands for the hole being
+/// decided and is emptied after each one. `binders` holds what the first stage
+/// of a goal read, for the second stage of that goal and for no other: a value
+/// kept there is used only if the solutions and the store stand as they did when
+/// it was read. `budget` is at most the budget the search itself allows.
+///
+/// # Called by
+///
+/// `crate::ctx::Ctx::decide_hole_turns`, `crate::ctx::Ctx::ask_at`,
+/// [`crate::ctx::Ctx::attempt_sites`], `crate::ctx::Ctx::decide_holes`,
+/// [`crate::ctx::Ctx::cast_before`].
 pub struct Decide<'a> {
     sites: &'a [HoleSite],
     found: &'a mut Vec<FoundHole>,
@@ -320,10 +356,20 @@ pub struct Decide<'a> {
     binders: RefCell<Option<Binders>>,
     /// The unknowns of the measures the checker is still searching.
     measures: Vec<MetaId>,
+    /// True while a goal is decided under the facts its variables reach
+    /// ([`Decide::rings`]): what is read of those facts is kept with that
+    /// scope alone, and never for the holes after it.
+    ringed: Cell<bool>,
 }
 
 /// The binders of a goal with their types, as the first stage of its
 /// decision read them: the second stage reads the hypotheses into them.
+///
+/// # Invariants
+///
+/// `read` is the count of solutions and the rewrites of the store when the
+/// binders were read. They are used again only while both are the same, and
+/// only for a goal with as many binders.
 pub(crate) struct Binders {
     scope: Scope,
     /// The solutions and the store they were read under.
@@ -470,6 +516,10 @@ impl<'a> Decide<'a> {
     /// goals are printed with, and `base` the first metavariable of the
     /// definition, which the unknowns of a goal are numbered from. `tries`
     /// counts the uses of what is kept that are tried against a new read.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it builds the struct with empty lists and no cache.
     pub(crate) fn new(
         sites: &'a [HoleSite],
         found: &'a mut Vec<FoundHole>,
@@ -492,11 +542,16 @@ impl<'a> Decide<'a> {
             tries,
             stages: Stages::Both,
             binders: RefCell::new(None),
+            ringed: Cell::new(false),
             measures: Vec::new(),
         }
     }
 
     /// The binders the first stage read of a goal it did not prove.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it moves the binders out of the cell and leaves it empty.
     pub(crate) fn take_binders(&self) -> Option<Binders> {
         self.binders.take()
     }
@@ -601,6 +656,10 @@ impl<'a> Decide<'a> {
 
     /// The same solver with a budget of work of the caller's own, where it
     /// is less than the one the search allows itself.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn within(mut self, budget: Option<u64>) -> Decide<'a> {
         if let Some(budget) = budget {
             self.budget = budget;
@@ -616,11 +675,12 @@ impl HoleSolver for Decide<'_> {
         levels: &mut LevelGraph,
         meta: MetaId,
     ) -> Result<bool, CoreError> {
-        let Some(ty) = cx.metas().ty(meta).cloned() else {
+        if cx.metas().ty(meta).is_none() {
             return Ok(false);
-        };
-        // A meta is a function of the locals the hole stood under, so its type
-        // is one `Pi` over them and those are the binders to peel.
+        }
+        // The goal is read closed: the `Pi` over the locals of the scope of
+        // the meta a solution may name, and those are the binders to peel.
+        let ty = lus_core::meta::closed_type(cx, meta)?;
         let arity = match &ty {
             Value::Pi(closure, _) => cx.store().telescope_len(closure.telescope),
             _ => 0,
@@ -647,9 +707,12 @@ impl HoleSolver for Decide<'_> {
         });
         let mine = site.filter(|site| same_scope(cx, site, meta, arity));
         let (decided, hole) = self.decide(cx, levels, closed, &parts, mine, true)?;
+        // What is decided is a function of the binders of the goal, and the
+        // meta takes it applied to them where it was made.
         let solved = match decided {
             Some(value) => {
-                cx.metas_mut().solve(meta, value)?;
+                let value = lus_core::meta::opened(cx, meta, value)?;
+                lus_core::meta::solve_with_value(cx, meta, value)?;
                 true
             }
             None => false,
@@ -727,6 +790,41 @@ impl Decide<'_> {
     /// hypothesis whose proof mentions one is set aside: a proof found
     /// without it stands, and a goal not proved without it waits too, since
     /// the counterexample may break what that hypothesis will state.
+    ///
+    /// # Cost
+    ///
+    /// One [`unknown_read`] of the goal and of the types it reads, a walk of each
+    /// term, then [`Decide::decide`] once. That reads the scope: for each hypothesis
+    /// of the site it evaluates two terms with [`value_of`], writes the proof again
+    /// with every solution ([`Decide::solved_proof`]) and scans the proof and the
+    /// type for an unknown, so a goal costs the number and the size of the
+    /// hypotheses in scope. When the reads are kept ([`Decide::keeping`]) the scope
+    /// is read once for all the goals that share it; the key of a kept scope holds
+    /// the count of solutions and the rewrites of the store, so any solution or
+    /// rewrite in between drops it and the scope is read again. Then come the steps
+    /// of the contents and of the constructors ([`Decide::content_steps`],
+    /// [`Decide::constructor_steps`]) and one procedure for the kind of goal,
+    /// first under the facts the goal reaches ([`Decide::rings`]) and under
+    /// every fact only where those do not prove it. For
+    /// arithmetic that is one translation of all the facts into a problem
+    /// ([`lus_core::arith::translate::translate_kept`]) and one search
+    /// ([`lus_decide::omega::decide_within`]) bounded by the budget; a goal that the
+    /// first reading does not prove reads the closure over the equalities in scope
+    /// and translates again. A proof is checked again with
+    /// [`lus_core::arith::certificate::check`]. A goal that is not proved is written
+    /// out: the goal and every hypothesis are quoted and printed.
+    ///
+    /// # Invariants
+    ///
+    /// Writes nothing into `found`. It leaves the definitions in force in `cx` as it
+    /// found them. The proof it gives is a function of the binders the goal is
+    /// closed over.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::ask_at`, which `crate::ctx::Ctx::ask_once` calls
+    /// twice for a goal the goal alone does not prove: once with the goal alone and
+    /// once with its scope.
     pub fn ask(
         &mut self,
         cx: &mut Cx,
@@ -792,6 +890,24 @@ impl Decide<'_> {
     /// A hole whose goal still holds an unknown is not looked at (the rule
     /// "When" of `lang.md` 3.1), so it rules nothing out here. It is decided
     /// with the others at the end, and its error is its own.
+    ///
+    /// # Cost
+    ///
+    /// One [`HoleSolver::solve`] for each of the sites, in order, until the first
+    /// that is not decided. Each is a whole decision as [`Decide::ask`] describes it
+    /// and also writes the hole out. Then one unsolve for each solution given, and a
+    /// cut of `found`. So it costs the sum of the decisions of the sites it reaches,
+    /// and the search for a measure runs it once for each candidate
+    /// (`lang.md` 2.14).
+    ///
+    /// # Invariants
+    ///
+    /// A trial: every meta it solved is unsolved again and `found` has the length it
+    /// had. It does not take back the terms it wrote in the store.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::ctx::Ctx::attempt_sites`].
     pub fn attempt(
         &mut self,
         cx: &mut Cx,
@@ -840,6 +956,20 @@ impl Decide<'_> {
 /// facts are `hypotheses`: the first group of the scope, then the atoms the
 /// closure of 3.2 proves equal in the reading of the goal with what comes
 /// before. Each is a term under those binders with the type it proves.
+///
+/// # Cost
+///
+/// Builds a scope from `locals` ([`Scope::of_hypotheses`] clones the type of
+/// every binder up to `depth`), then reads the numbers of the scope
+/// ([`Decide::numbers_of_the_scope`]), translates the goal under all the facts
+/// once ([`translate_goal`]) and, if that reads, asks the closure for the atoms
+/// it identifies ([`Decide::identified_atoms`]). So it is linear in the binders and
+/// the facts, plus the closure over their equalities. It runs for every
+/// condition of a step of the contents.
+///
+/// # Called by
+///
+/// [`Decide::content_steps`].
 pub(crate) fn made_hypotheses(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -947,13 +1077,29 @@ struct Scope {
 
 /// What closing a goal at one depth reads of the scope and not of the goal:
 /// it is the same for every goal closed there.
+///
+/// A definition is unfolded where what is read reaches it, directly or
+/// through the definitions it names in turn, and not before: a name is read
+/// as an atom by a goal that does not reach it (`lang.md` 3.1), so a scope
+/// with a name for each statement before it costs a hole what the hole
+/// reads.
 struct Unfolded {
-    /// Every local as what the branches define it to be.
-    unfold: Env,
+    /// How many binders the scope has.
+    depth: Lvl,
+    /// The definition in force of each local a branch or a name defines,
+    /// as written.
+    defs: BTreeMap<Lvl, Value>,
+    /// Each local as it is read so far: a defined one that was reached,
+    /// unfolded, and any other as itself.
+    current: RefCell<Vec<Value>>,
+    /// `current` as an environment.
+    unfold: RefCell<Env>,
+    /// The defined locals unfolded in `current`.
+    reached: RefCell<BTreeSet<Lvl>>,
     /// The locals no branch defines.
     open: Vec<Lvl>,
-    /// The locals that the definition of a branch names.
-    named_by_defs: BTreeSet<Lvl>,
+    /// The locals that the definitions reached name.
+    named_by_defs: RefCell<BTreeSet<Lvl>>,
     /// For the proof of a hypothesis, by its term: the proof with every
     /// definition unfolded, whether it names a parameter of the goal, and
     /// the locals it mentions.
@@ -1013,6 +1159,16 @@ struct Read {
 }
 
 /// What a scope is known by (see [`Decide::scope_key`]).
+///
+/// # Invariants
+///
+/// Two keys are equal only when the read of the site, the names of the binders,
+/// the count of solutions, the rewrites of the store and the budget are all the
+/// same. A scope prepared under one key is used for a goal that has an equal one.
+///
+/// # Called by
+///
+/// [`Prepared`], [`crate::reads::Reads`].
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ScopeKey {
     read: (u64, [bool; 2]),
@@ -1023,6 +1179,16 @@ pub(crate) struct ScopeKey {
 }
 
 /// What the decision prepares of a scope once for every goal asked in it.
+///
+/// # Invariants
+///
+/// `base` is the scope as the site reads it with no goal in it, and `ready` is
+/// the scope after the steps, kept only for a goal that adds nothing to them. A
+/// `Prepared` is used only under an equal `key`.
+///
+/// # Called by
+///
+/// [`Decide::prepared_scope`], [`crate::reads::Reads::prepared`].
 pub(crate) struct Prepared {
     key: ScopeKey,
     /// The scope as the site reads it, before any goal is in it.
@@ -1034,6 +1200,8 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    /// The key the scope was prepared under (see [`Decide::scope_key`]): what a goal
+    /// has to equal for [`crate::reads::Reads`] to give it this scope.
     pub(crate) fn key(&self) -> &ScopeKey {
         &self.key
     }
@@ -1239,7 +1407,16 @@ impl Decide<'_> {
             .as_ref()
             .filter(|_| plain)
             .and_then(|prepared| prepared.ready.borrow().clone());
-        match ready {
+        // The goal is decided first under the facts its variables reach.
+        // More facts prove whatever fewer prove, so a proof found there is
+        // a proof under the scope; a goal it does not prove is decided under
+        // every fact, and its answer is that one (`lang.md` 3.1). The steps
+        // of the contents read every fact of the scope, and a goal is most
+        // often proved without what they give, so the facts the goal reaches
+        // are tried before the steps too. Steps that give nothing leave the
+        // same facts, which were tried already.
+        let mut ringed_first = false;
+        let tried = match ready {
             Some(ready) => {
                 debug_assert!(
                     !self.tries.tried() || self.steps_again_are(cx, levels, &scope, &ready),
@@ -1250,14 +1427,48 @@ impl Decide<'_> {
                     written: scope.written,
                     ..ready
                 };
+                None
             }
             None => {
+                let (found, any) = self.in_rings(
+                    cx,
+                    levels,
+                    closed,
+                    parts,
+                    site,
+                    &scope,
+                    (&goal, &hypotheses),
+                )?;
+                if let Some((value, hole)) = found {
+                    return Ok((Some(value), hole));
+                }
+                ringed_first = any;
+                let before = scope.facts.len();
                 self.content_steps(cx, levels, &mut scope)?;
                 self.constructor_steps(cx, levels, &mut scope, false)?;
                 if let Some(prepared) = prepared.as_ref().filter(|_| plain) {
                     prepared.ready.replace(Some(scope.clone()));
                 }
+                Some(before)
             }
+        };
+        if tried.is_none_or(|before| scope.facts.len() != before) {
+            let (found, any) = self.in_rings(
+                cx,
+                levels,
+                closed,
+                parts,
+                site,
+                &scope,
+                (&goal, &hypotheses),
+            )?;
+            if let Some((value, hole)) = found {
+                return Ok((Some(value), hole));
+            }
+            ringed_first |= any;
+        }
+        if ringed_first {
+            Decisions::one(&cx.decisions().whole_scopes);
         }
         let made = self.run_in(
             cx,
@@ -1281,6 +1492,176 @@ impl Decide<'_> {
             ready.reading = scope.reading.clone();
         }
         made
+    }
+
+    /// The first proof found under one of the [`Decide::rings`] of `scope`,
+    /// and whether it has any. A ring that proves nothing gives its work
+    /// back.
+    ///
+    /// # Cost
+    ///
+    /// One [`Decide::rings`], then one [`Decide::run_in`] for each ring until
+    /// one proves the goal.
+    ///
+    /// # Called by
+    ///
+    /// [`Decide::run`].
+    #[allow(clippy::too_many_arguments)]
+    fn in_rings(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        closed: TermId,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+        scope: &Scope,
+        (goal, hypotheses): (&str, &[String]),
+    ) -> Result<(Option<(Value, FoundHole)>, bool), CoreError> {
+        let rings = self.rings(cx, scope)?;
+        let any = !rings.is_empty();
+        for mut ringed in rings {
+            let left = cx.work_left();
+            self.ringed.set(true);
+            let made = self.run_in(
+                cx,
+                levels,
+                closed,
+                parts,
+                site,
+                (&mut ringed, None, goal.to_string(), hypotheses.to_vec()),
+            );
+            self.ringed.set(false);
+            if let Ok((Some(value), hole)) = made
+                && cx.work_left() > 0
+            {
+                return Ok((Some((value, hole)), any));
+            }
+            cx.set_work(left);
+        }
+        Ok((None, any))
+    }
+
+    /// The scopes a goal is decided under before the whole of its scope,
+    /// smallest first: the facts that mention a variable of the goal, then
+    /// every fact the goal reaches through a chain of facts that share a
+    /// variable. A definition in force is an equation between its variable
+    /// and those its value mentions, and is a link of such a chain. The
+    /// parameters of the goal are in each. Only a scope with more facts
+    /// than the one before and fewer than the whole is given; a goal that
+    /// mentions no variable, such as `Empty`, is given none.
+    ///
+    /// # Cost
+    ///
+    /// One quote and one walk of the goal, of each definition in force, and
+    /// of the type of each fact of the scope, written with the names in
+    /// force; then one pass over the facts for each step of the chains.
+    ///
+    /// # Invariants
+    ///
+    /// The facts of each are those of `scope`, in its order, and what was
+    /// read of its whole list is not in the copy.
+    ///
+    /// # Called by
+    ///
+    /// [`Decide::run`].
+    fn rings(&self, cx: &mut Cx, scope: &Scope) -> Result<Vec<Scope>, CoreError> {
+        let depth = scope.depth;
+        let goal = quote(cx, depth, &scope.goal, QuoteMode::Folded)?;
+        let mut reached = levels_named(cx, depth, goal)?;
+        if reached.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Each link is the set of variables one fact or one definition
+        // mentions; a definition mentions its own variable too.
+        let defs: Vec<Lvl> = cx.defs_in_force().map(|(level, _)| level).collect();
+        let mut links = Vec::with_capacity(defs.len());
+        for level in defs {
+            let Some(value) = cx.def(level).cloned() else {
+                continue;
+            };
+            let written = quote(cx, depth, &value, QuoteMode::Folded)?;
+            let mut named = levels_named(cx, depth, written)?;
+            named.insert(level);
+            links.push(named);
+        }
+        let mut of_facts = Vec::with_capacity(scope.held);
+        for fact in scope.facts.iter().take(scope.held) {
+            let written = quote(cx, depth, &fact.ty, QuoteMode::Folded)?;
+            of_facts.push(levels_named(cx, depth, written)?);
+        }
+        let meets = |named: &BTreeSet<Lvl>, reached: &BTreeSet<Lvl>| {
+            named.iter().any(|level| reached.contains(level))
+        };
+        // The definitions are read through first: they are what the goal
+        // is in the branch, and no fact.
+        let through_defs = |reached: &mut BTreeSet<Lvl>| loop {
+            let before = reached.len();
+            for named in &links {
+                if meets(named, reached) {
+                    reached.extend(named.iter().copied());
+                }
+            }
+            if reached.len() == before {
+                break;
+            }
+        };
+        through_defs(&mut reached);
+        let one_ring: Vec<bool> = of_facts
+            .iter()
+            .map(|named| meets(named, &reached))
+            .collect();
+        let mut chained = one_ring.clone();
+        loop {
+            let before = reached.len();
+            for (at, named) in of_facts.iter().enumerate() {
+                if chained.get(at) == Some(&true) {
+                    reached.extend(named.iter().copied());
+                }
+            }
+            through_defs(&mut reached);
+            for (at, named) in of_facts.iter().enumerate() {
+                if meets(named, &reached)
+                    && let Some(kept) = chained.get_mut(at)
+                {
+                    *kept = true;
+                }
+            }
+            if reached.len() == before {
+                break;
+            }
+        }
+        let mut made = Vec::new();
+        let mut last = 0;
+        for keep in [one_ring, chained] {
+            let count = keep.iter().filter(|kept| **kept).count();
+            if count == 0 || count <= last || count == scope.held {
+                continue;
+            }
+            last = count;
+            made.push(self.ringed_scope(scope, &keep));
+        }
+        Ok(made)
+    }
+
+    /// A copy of `scope` with the facts of its own that `keep` says and
+    /// every parameter of the goal, and nothing read of its facts.
+    fn ringed_scope(&self, scope: &Scope, keep: &[bool]) -> Scope {
+        let facts: Vec<Fact> = scope
+            .facts
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| *at >= scope.held || keep.get(*at) == Some(&true))
+            .map(|(_, fact)| fact.clone())
+            .collect();
+        let held = keep.iter().filter(|kept| **kept).count();
+        let ringed = Scope {
+            facts,
+            held,
+            notes: RefCell::new(Vec::new()),
+            ..scope.clone()
+        };
+        ringed.read_again();
+        ringed
     }
 
     /// The first stage of a decision (see [`Stages`]): the goal under the
@@ -1398,7 +1779,12 @@ impl Decide<'_> {
             Some(Shape::NoSize(ty)) => self.no_size_hole(cx, levels, scope, &ty, closed)?,
             Some(Shape::Splits(ty)) => self.splits_hole(cx, levels, scope, &ty, closed)?,
             Some(Shape::Lex(args)) => self.lex_hole(cx, levels, scope, &args)?,
-            Some(Shape::Objective(ty)) => self.objective_hole(cx, levels, scope, &ty, closed)?,
+            Some(Shape::Objective(ty)) => {
+                self.objective_hole(cx, levels, scope, &ty, closed, false)?
+            }
+            Some(Shape::Capturable(ty)) => {
+                self.objective_hole(cx, levels, scope, &ty, closed, true)?
+            }
             Some(Shape::NoMask(ty)) => self.no_mask_hole(cx, levels, scope, &ty, closed)?,
             Some(Shape::Depth { of, level }) => {
                 self.depth_hole(cx, levels, scope, (&of, &level), closed)?
@@ -1636,15 +2022,19 @@ impl Decide<'_> {
         // (`lang.md` 2.10). A local that binds nothing, as the self name of
         // a definition, carries the level of the binder after it, and is not
         // that binder.
+        // The first local that binds each level, read once for the site.
+        let in_hand: BTreeMap<Lvl, bool> = site.map_or_else(BTreeMap::new, |site| {
+            let mut found = BTreeMap::new();
+            for local in site.locals.iter().filter(|local| local.kind.binds()) {
+                found.entry(local.level).or_insert(local.in_hand);
+            }
+            found
+        });
         let program = (0..parts.names.len())
             .map(|at| {
-                site.and_then(|site| {
-                    let level = site.binders.get(at)?;
-                    site.locals
-                        .iter()
-                        .find(|local| local.level == *level && local.kind.binds())
-                })
-                .is_some_and(|local| local.in_hand)
+                site.and_then(|site| site.binders.get(at))
+                    .and_then(|level| in_hand.get(level).copied())
+                    .unwrap_or(false)
             })
             .collect();
         let mut scope = Scope {
@@ -1883,7 +2273,7 @@ impl Decide<'_> {
         facts: &Facts,
     ) -> Result<Result<Translated, NotInFragment>, CoreError> {
         let read = read_of(scope, facts);
-        let Some(reads) = self.kept(cx) else {
+        let Some(reads) = self.kept(cx).filter(|_| !self.ringed.get()) else {
             return self.translate_in_scope(cx, levels, scope, goal, &read);
         };
         // A hypothesis is known by its local and by the term of its proof,
@@ -2272,6 +2662,9 @@ impl Decide<'_> {
         goal: (&Value, &Value, &Value),
         parts: &Parts,
     ) -> Result<Result<TermId, Box<HoleError>>, CoreError> {
+        if let Some(term) = self.by_conversion(cx, levels, scope, goal, parts)? {
+            return Ok(Ok(term));
+        }
         let noted = scope.notes.borrow().len();
         if let Some(made) = self.equality_reading(cx, levels, scope, goal, parts, Terms::new())? {
             return Ok(made);
@@ -2283,6 +2676,60 @@ impl Decide<'_> {
             Some(made) => Ok(made),
             None => Ok(Err(self.difference(cx, levels, scope, goal)?)),
         }
+    }
+
+    /// `.Refl`, under the binders of the scope, when the two sides of the
+    /// goal are the same by conversion (`lang.md` 3.2): what `.Refl` proves
+    /// written in the program, the hole finds, before the closure reads a
+    /// hypothesis. A comparison that goes deeper than the checker goes shows
+    /// nothing, and the closure is asked.
+    fn by_conversion(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        (ty, left, right): (&Value, &Value, &Value),
+        parts: &Parts,
+    ) -> Result<Option<TermId>, CoreError> {
+        // As for a chain of the closure, a goal that is a function type to
+        // an equality would need the parameters of that type as well.
+        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+        if scope.depth != Lvl(arity) && !scope.opened {
+            return Ok(None);
+        }
+        let builtins = *cx.signature().builtins();
+        let Some((refl, params)) = builtins
+            .type_con(Known::PreludeEq)
+            .and_then(|eq| cx.signature().type_con(eq))
+            .and_then(|decl| Some((*decl.ctors.first()?, decl.params)))
+        else {
+            return Ok(None);
+        };
+        let params = cx.store().telescope_len(params);
+        if params == 0 {
+            return Ok(None);
+        }
+        let at = ConvAt {
+            depth: scope.depth,
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        match convert(cx, levels, at, left, right, &mut NoSolving) {
+            Ok(answer) if answer.is_equal() => {}
+            Ok(_) | Err(CoreError::TooDeep) => return Ok(None),
+            Err(error) => return Err(error),
+        }
+        // `.Refl` takes the parameters of `Eq`: the type, then the left side
+        // for each one after it, since it has no field.
+        let ty = quote(cx, scope.depth, ty, QuoteMode::Folded)?;
+        let side = quote(cx, scope.depth, left, QuoteMode::Folded)?;
+        let mut args = vec![ty];
+        args.resize(params as usize, side);
+        let head = cx.store_mut().add(Term::Ctor(refl), Origin::CHECKER);
+        let args = cx.store_mut().add_terms(&args);
+        Ok(Some(
+            cx.store_mut().add(Term::App(head, args), Origin::CHECKER),
+        ))
     }
 
     /// A goal between `contents(x)` and a list whose cells are all `.Init`,
@@ -2542,7 +2989,23 @@ impl Decide<'_> {
         (of, level): (&Value, &Value),
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        let found = reaches(cx, levels, lus_core::class::Locals::Types(&scope.types), of)?;
+        // A fact on a depth in scope bounds a part that nothing computes,
+        // and the decided term holds each one that did, as a judgment read
+        // off a type holds the facts of its form (`lang.md` 3).
+        let mut depth_facts = Vec::new();
+        let mut known = Vec::new();
+        for fact in &scope.facts {
+            if lus_core::check::nosize::is_depth_fact(cx, &fact.ty, 0)? {
+                depth_facts.push(fact.term);
+                known.push(fact.ty.clone());
+            }
+        }
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        let (found, used) = reaches(cx, levels, locals, of, &known)?;
+        let depth_facts: Vec<TermId> = used
+            .iter()
+            .filter_map(|number| depth_facts.get(*number).copied())
+            .collect();
         if let [only] = &found[..]
             && !only.computed
             && only.under.is_empty()
@@ -2607,13 +3070,15 @@ impl Decide<'_> {
             Ok(Ok((Evidence::Depth(cases), facts.unwrap_or_default())))
         })?;
         match proved {
-            Ok((evidence, facts)) => Ok(Ok(decided_meta(
-                cx,
-                scope,
-                closed,
-                &terms_of(&facts),
-                evidence,
-            )?)),
+            Ok((evidence, facts)) => {
+                let mut held = terms_of(&facts);
+                for term in depth_facts {
+                    if !held.contains(&term) {
+                        held.push(term);
+                    }
+                }
+                Ok(Ok(decided_meta(cx, scope, closed, &held, evidence)?))
+            }
             Err(error) => {
                 let reach = failed.borrow().and_then(|at| found.get(at));
                 Ok(Err(self.depth_error(
@@ -2750,7 +3215,10 @@ impl Decide<'_> {
             }
             FilledWhy::Layout(part) => {
                 let part = self.show(cx, scope, part)?;
-                format!("the layout of `{part}`{stands} is not known, and it may hold an array")
+                format!(
+                    "the layout of `{part}`{stands} is not known: `Filled` of it does not \
+                     compute, and only a fact in scope gives it"
+                )
             }
         };
         let mut data = vec![("type", Data::str(of)), ("value", Data::str(shown.clone()))];
@@ -3340,8 +3808,8 @@ impl Decide<'_> {
                 let asks = match what {
                     Placed::Address => "the eight pieces of one address",
                     Placed::Tag => "a tag, read from closed numbers",
-                    Placed::Word => {
-                        "the word of a type of one word, the pieces of one address or zeros"
+                    Placed::Niche => {
+                        "the niche of a type of the niche shape, read from closed numbers or the pieces of one address"
                     }
                 };
                 format!(
@@ -3399,18 +3867,6 @@ impl Decide<'_> {
                 format!(
                     "the tag at {byte} is {number}{stands}, and the type has {count} \
                      constructors, numbered from 0"
-                )
-            }
-            Why::NotZero(found) => {
-                let is = match found {
-                    Found::Uninit => "is `.Uninit`",
-                    Found::Number => "is a number that is not zero",
-                    Found::Piece | Found::OtherPiece => "is a piece of an address",
-                    Found::NotKnown => "is not known to be zero",
-                };
-                format!(
-                    "{byte} {is}{stands}: at a type of one word the bytes are the eight \
-                     pieces of one address, in order, or eight `bytes.number(0)`"
                 )
             }
             Why::NotConstructor(value) => {
@@ -3476,7 +3932,10 @@ impl Decide<'_> {
 
     /// A goal `Objective(P)` (`lang.md` 3.8), decided by looking at `P`. A
     /// fact `Objective` in scope answers for the part the rules do not
-    /// decide, so every one of them is stored with the decision.
+    /// decide, so every one of them is stored with the decision. With
+    /// `at_zero`, a goal `Capturable(P)`: `P` is read held at `0`, where a
+    /// token counts as objective, and a fact `Capturable` answers too
+    /// (`lang.md` 2.5).
     fn objective_hole(
         &self,
         cx: &mut Cx,
@@ -3484,18 +3943,30 @@ impl Decide<'_> {
         scope: &Scope,
         ty: &Value,
         closed: TermId,
+        at_zero: bool,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
-        let former = cx.signature().builtins().global(Known::PreludeObjective);
+        let builtins = *cx.signature().builtins();
+        let mut formers = vec![builtins.global(Known::PreludeObjective)];
+        if at_zero {
+            formers.push(builtins.global(Known::PreludeCapturable));
+        }
         for fact in &scope.facts {
-            if is_fact_of(cx, former, &fact.ty, 0)? {
-                facts.push(fact.term);
-                known.push(fact.ty.clone());
+            for former in &formers {
+                if is_fact_of(cx, *former, &fact.ty, 0)? {
+                    facts.push(fact.term);
+                    known.push(fact.ty.clone());
+                    break;
+                }
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
-        let (decided, part) = match objective(cx, levels, locals, ty, &known)? {
+        let judged = match at_zero {
+            true => objective_captured(cx, levels, locals, ty, &known)?,
+            false => objective(cx, levels, locals, ty, &known)?,
+        };
+        let (decided, part) = match judged {
             Objective::Yes => {
                 return Ok(Ok(decided_meta(
                     cx,
@@ -3510,10 +3981,11 @@ impl Decide<'_> {
         };
         let shown = self.show(cx, scope, ty)?;
         let (held, stands) = self.shown_part(cx, scope, &part)?;
+        let fact = if at_zero { "Capturable" } else { "Objective" };
         let message = match decided {
             true => format!("the content holds `{held}`{stands}: put it under `At`"),
             false => format!(
-                "nothing says that `{held}`{stands} is objective: a fact `Objective({held})` \
+                "nothing says that `{held}`{stands} is objective: a fact `{fact}({held})` \
                  in scope decides it"
             ),
         };
@@ -3582,7 +4054,7 @@ impl Decide<'_> {
                  function, and nothing else"
             ),
             true => format!(
-                "`{shown}` mentions `{held}`{stands}: a mask or an open invariant is a binder \
+                "`{shown}` mentions `{held}`{stands}: a mask, an open invariant or a `Blocking` is a binder \
                  or a result of a function, and nothing else"
             ),
             false => format!(
@@ -5231,9 +5703,10 @@ impl Decide<'_> {
     /// a dump show.
     ///
     /// The text of a type is the same in every hole its hypothesis stands
-    /// in, where no branch defines a variable, no binder is written by the
-    /// fact it holds, and no two binders share a name: a print tells a
-    /// name that a later binder hides from that binder's.
+    /// in under the same names, where no branch defines a variable, no
+    /// binder is written by the fact it holds, and no two binders share a
+    /// name: a print tells a name that a later binder hides from that
+    /// binder's, and a binder of the type from a name in scope.
     fn shown_facts(&self, cx: &mut Cx, scope: &Unshown) -> Result<Vec<String>, CoreError> {
         let plain = self.by_origin.borrow().iter().all(Option::is_none) && {
             let mut names: Vec<Name> = scope.names.clone();
@@ -5241,35 +5714,45 @@ impl Decide<'_> {
             names.windows(2).all(|pair| pair[0] != pair[1])
         };
         let kept = self.kept(cx).filter(|_| plain);
+        let under = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            scope.names.hash(&mut hasher);
+            hasher.finish()
+        };
         let mut found = Vec::with_capacity(scope.facts.len());
         for at in 0..scope.facts.len() {
             let Some((text, ty, local)) = scope.facts.get(at).cloned() else {
                 continue;
             };
             let shown = match kept.zip(local) {
-                Some((reads, local)) => match reads.fact(local).shown {
-                    Some(shown) => {
-                        debug_assert!(
-                            !self.tries.tried() || {
-                                let left = cx.work_left();
-                                let mark = cx.store().mark();
-                                let now = self.show_at(cx, scope.depth, &scope.names, &ty);
-                                cx.set_work(left);
-                                cx.store_mut().rewind(mark);
-                                now.map_or(true, |now| now == shown)
-                            },
-                            "what was kept of the text of a hypothesis is not its text"
-                        );
-                        shown
-                    }
-                    None => {
-                        let shown = self.show_at(cx, scope.depth, &scope.names, &ty)?;
-                        if fixed(cx, scope.depth, &ty) {
-                            reads.keep_fact(local, |read| read.shown = Some(shown.clone()));
+                Some((reads, local)) => {
+                    match reads.fact(local).shown.filter(|(at, _)| *at == under) {
+                        Some((_, shown)) => {
+                            debug_assert!(
+                                !self.tries.tried() || {
+                                    let left = cx.work_left();
+                                    let mark = cx.store().mark();
+                                    let now = self.show_at(cx, scope.depth, &scope.names, &ty);
+                                    cx.set_work(left);
+                                    cx.store_mut().rewind(mark);
+                                    now.map_or(true, |now| now == shown)
+                                },
+                                "what was kept of the text of a hypothesis is not its text"
+                            );
+                            shown
                         }
-                        shown
+                        None => {
+                            let shown = self.show_at(cx, scope.depth, &scope.names, &ty)?;
+                            if fixed(cx, scope.depth, &ty) {
+                                reads.keep_fact(local, |read| {
+                                    read.shown = Some((under, shown.clone()))
+                                });
+                            }
+                            shown
+                        }
                     }
-                },
+                }
                 None => self.show_at(cx, scope.depth, &scope.names, &ty)?,
             };
             found.push(format!("{text}: {shown}"));
@@ -5593,6 +6076,17 @@ fn field_names(cx: &Cx, ctor: CtorId) -> Result<Vec<Name>, CoreError> {
 
 /// Why a type has a size, as one sentence (`lang.md` 3.3). LUS3003 and
 /// LUS6001 both say it, with the names of the run.
+///
+/// # Cost
+///
+/// Walks the chain of reasons once, one call for each field it goes through, and
+/// writes one sentence. Each level puts the text of the level below inside its
+/// own, so the text is copied once for each level: quadratic in the depth of
+/// the chain at worst. It reads the signature for each name.
+///
+/// # Called by
+///
+/// [`Decide::why`], `crate::passes::shown_plainly`.
 pub(crate) fn why_it_has_a_size(
     cx: &Cx,
     text_of: &dyn Fn(Name) -> String,
@@ -5915,7 +6409,10 @@ fn refining_env(cx: &Cx, depth: Lvl) -> Env {
     let mut env = Env::empty();
     for at in 0..depth.0 {
         let level = Lvl(at);
-        let value = cx.def(level).cloned().unwrap_or_else(|| Value::var(level));
+        let value = cx
+            .def_or_name(level)
+            .cloned()
+            .unwrap_or_else(|| Value::var(level));
         env = env.push(value);
     }
     env
@@ -6067,6 +6564,18 @@ fn key_terms(cx: &mut Cx, keys: &[CtorId]) -> Vec<TermId> {
 /// What `nat` takes before a value of this type, when the type is an
 /// unsigned integer type whose width is closed: the width (`lang.md` 2.11).
 /// `None` for any other type.
+///
+/// # Cost
+///
+/// One [`integer_at`], a force of the type, then [`nat_keys`]: constant after the
+/// force.
+///
+/// # Called by
+///
+/// [`Decide::numbers_that_differ`],
+/// [`Decide::numbers_of_literals`],
+/// `crate::memory::index_nat`, `crate::measure_search::states`,
+/// `crate::measure_search::width`.
 pub(crate) fn unsigned(cx: &Cx, ty: &Value) -> Result<Option<Vec<CtorId>>, CoreError> {
     Ok(match integer_at(cx, ty, 0)? {
         Integer::Closed(found) => nat_keys(cx, found),
@@ -6472,6 +6981,16 @@ fn is_closed_value(cx: &mut Cx, value: &Value) -> Result<bool, CoreError> {
 }
 
 /// Whether a type is `Nat`.
+///
+/// # Cost
+///
+/// One [`force_at_with`] of `ty`, unfolding: the head only.
+///
+/// # Called by
+///
+/// [`Decide::literal_equations`],
+/// [`Decide::closure_of`], [`typed_sort`],
+/// [`shape_of`], `crate::measure_search::states`.
 pub(crate) fn is_nat(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at_with(cx, ty.clone(), 0, Unfolding::Yes)? {
         Value::TypeCon(id, args) => {
@@ -6710,6 +7229,17 @@ struct Closing {
 /// before it, and `None` when no such order exists. Each entry is a binder
 /// with the binders its type mentions. The scope's own order is kept wherever
 /// it holds: the binder of the lowest level that is ready goes next.
+///
+/// # Cost
+///
+/// At most one placement for each binder. Each looks through the whole table for
+/// the first entry not yet placed whose needs are all placed, and tests
+/// membership in `placed` by a linear search. For `n` binders and `m` mentions
+/// in all, that is `n³ + m·n²` at worst. The table is not copied.
+///
+/// # Called by
+///
+/// [`closing`].
 pub fn binder_order(mentions: &BTreeMap<Lvl, Vec<Lvl>>) -> Option<Vec<Lvl>> {
     let mut placed: Vec<Lvl> = Vec::with_capacity(mentions.len());
     while placed.len() < mentions.len() {
@@ -6829,7 +7359,7 @@ fn env_of(values: &[Value]) -> Env {
 
 /// The levels a term at `depth` names, from the indices it names them by.
 fn levels_named(cx: &Cx, depth: Lvl, term: TermId) -> Result<BTreeSet<Lvl>, CoreError> {
-    Ok(variables_named(cx, term)?
+    Ok(variables_named(cx, term, depth)?
         .into_iter()
         .filter_map(|ix| depth.0.checked_sub(ix.saturating_add(1)).map(Lvl))
         .collect())
@@ -6896,7 +7426,7 @@ fn mentioned_at_once(
             .open
             .iter()
             .copied()
-            .filter(|level| read.named_by_defs.contains(level))
+            .filter(|level| read.named_by_defs.borrow().contains(level))
             .collect(),
         false => Vec::new(),
     };
@@ -6909,7 +7439,7 @@ fn mentioned_at_once(
         .iter()
         .copied()
         .filter(
-            |level| match reaches_a_def && read.named_by_defs.contains(level) {
+            |level| match reaches_a_def && read.named_by_defs.borrow().contains(level) {
                 true => alone.contains(level),
                 false => named.contains(level),
             },
@@ -6928,7 +7458,7 @@ fn mentioned_by_each(
     // A local the term does not name is never looked up, so reading the
     // term gives one answer for all of those: it is asked once for them,
     // and once for each local the term names.
-    let named: Option<Vec<Lvl>> = match variables_named(cx, term) {
+    let named: Option<Vec<Lvl>> = match variables_named(cx, term, depth) {
         Ok(found) => Some(
             found
                 .into_iter()
@@ -6976,12 +7506,145 @@ fn mentions_one(cx: &mut Cx, depth: Lvl, term: TermId, level: Lvl) -> Result<boo
     }
 }
 
-/// A value at `depth`, read with every definition of a branch unfolded and
-/// written again at that depth.
-fn unfolded(cx: &mut Cx, depth: Lvl, unfold: &Env, value: &Value) -> Result<TermId, CoreError> {
-    let term = quote(cx, depth, value, QuoteMode::Folded)?;
-    let read = eval_at(cx, unfold, term, 0)?;
-    quote(cx, depth, &read, QuoteMode::Folded)
+/// A value at `at`, at or past the depth of the scope, read with every
+/// definition it reaches unfolded and written again at that depth. The
+/// binders past the scope are the parameters of a goal, which no branch
+/// defines.
+///
+/// # Cost
+///
+/// A quote and a zonk of the value, an evaluation under the definitions
+/// reached and a second quote, besides what [`reach`] unfolds for the first
+/// time.
+///
+/// # Called by
+///
+/// [`closing`].
+fn unfolded(cx: &mut Cx, at: Lvl, read: &Unfolded, value: &Value) -> Result<TermId, CoreError> {
+    let term = quote(cx, at, value, QuoteMode::Folded)?;
+    let term = zonk(cx, at, term)?;
+    reach(cx, at, read, term)?;
+    let env = (read.depth.0..at.0).fold(read.unfold.borrow().clone(), |env, level| {
+        env.push(Value::var(Lvl(level)))
+    });
+    let moved = eval_at(cx, &env, term, 0)?;
+    quote(cx, at, &moved, QuoteMode::Folded)
+}
+
+/// What closing reads of the scope at `depth`, with no definition reached
+/// yet.
+///
+/// # Cost
+///
+/// One look at each definition in force and one value for each binder.
+///
+/// # Called by
+///
+/// [`closing`].
+fn unfolding(cx: &Cx, depth: Lvl) -> Unfolded {
+    let defs = cx.defs_below(depth);
+    let current: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+    let open = (0..depth.0)
+        .map(Lvl)
+        .filter(|level| !defs.contains_key(level))
+        .collect();
+    Unfolded {
+        depth,
+        defs,
+        unfold: RefCell::new(env_of(&current)),
+        current: RefCell::new(current),
+        reached: RefCell::new(BTreeSet::new()),
+        open,
+        named_by_defs: RefCell::new(BTreeSet::new()),
+        proofs: RefCell::new(BTreeMap::new()),
+        types: RefCell::new(BTreeMap::new()),
+    }
+}
+
+/// Unfolds each definition the term, written at `at` with no solved unknown
+/// in it, names, and the definitions those name in turn, each after the
+/// ones it names. A definition does not mention what it defines (`lang.md`
+/// 2.6); where the definitions still name each other in a ring, every one
+/// is unfolded as [`unfolding_env`] reads them all.
+///
+/// # Cost
+///
+/// One walk of the term, then for each definition reached for the first
+/// time a quote, a zonk, a walk, an evaluation and one environment of the
+/// scope. A definition reached before costs a lookup.
+///
+/// # Called by
+///
+/// [`unfolded`].
+fn reach(cx: &mut Cx, at: Lvl, read: &Unfolded, term: TermId) -> Result<(), CoreError> {
+    if read.defs.len() == read.reached.borrow().len() {
+        return Ok(());
+    }
+    let named = levels_named(cx, at, term)?;
+    let mut path = BTreeSet::new();
+    for level in named {
+        if read.defs.contains_key(&level) && !visit(cx, read, level, &mut path)? {
+            let (env, named_by_defs) = unfolding_env(cx, read.depth)?;
+            *read.unfold.borrow_mut() = env;
+            *read.named_by_defs.borrow_mut() = named_by_defs;
+            *read.reached.borrow_mut() = read.defs.keys().copied().collect();
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// Unfolds the definition of `level` after those it names. False where the
+/// definitions it reaches name each other in a ring, or go deeper than the
+/// checker reads.
+///
+/// # Cost
+///
+/// For each definition reached for the first time: a quote, a zonk, a walk,
+/// an evaluation and one environment of the scope.
+///
+/// # Called by
+///
+/// [`reach`], and itself for the definitions a definition names.
+fn visit(
+    cx: &mut Cx,
+    read: &Unfolded,
+    level: Lvl,
+    path: &mut BTreeSet<Lvl>,
+) -> Result<bool, CoreError> {
+    if read.reached.borrow().contains(&level) {
+        return Ok(true);
+    }
+    if !path.insert(level) || path.len() > lus_core::error::MAX_DEPTH as usize {
+        return Ok(false);
+    }
+    let Some(value) = read.defs.get(&level).cloned() else {
+        return Ok(true);
+    };
+    let depth = read.depth;
+    let term = quote(cx, depth, &value, QuoteMode::Folded)?;
+    let term = zonk(cx, depth, term)?;
+    let named = levels_named(cx, depth, term)?;
+    read.named_by_defs
+        .borrow_mut()
+        .extend(named.iter().copied());
+    for one in named {
+        if read.defs.contains_key(&one) && !visit(cx, read, one, path)? {
+            return Ok(false);
+        }
+    }
+    let env = read.unfold.borrow().clone();
+    let unfolded = eval_at(cx, &env, term, 0)?;
+    {
+        let mut current = read.current.borrow_mut();
+        if let Some(slot) = current.get_mut(level.0 as usize) {
+            *slot = unfolded;
+        }
+        *read.unfold.borrow_mut() = env_of(&current);
+    }
+    read.reached.borrow_mut().insert(level);
+    path.remove(&level);
+    Ok(true)
 }
 
 /// The goal of a hole closed over the locals it reads (`lang.md` section 3),
@@ -7027,7 +7690,7 @@ fn unknown_read(
     }
     let depth = u32::try_from(types.len()).unwrap_or(u32::MAX);
     let level_of = |under: u32, ix: u32| under.checked_sub(ix.saturating_add(1));
-    let mut todo: Vec<u32> = variables_named(cx, goal)?
+    let mut todo: Vec<u32> = variables_named(cx, goal, Lvl(depth))?
         .into_iter()
         .filter_map(|ix| level_of(depth, ix))
         .collect();
@@ -7047,7 +7710,7 @@ fn unknown_read(
             return Ok(Some(unknown));
         }
         todo.extend(
-            variables_named(cx, ty)?
+            variables_named(cx, ty, Lvl(level))?
                 .into_iter()
                 .filter_map(|ix| level_of(level, ix)),
         );
@@ -7084,28 +7747,14 @@ fn closing(
     let read = match kept {
         Some(read) => read,
         None => {
-            let (unfold, named_by_defs) = unfolding_env(cx, depth)?;
-            let open: Vec<Lvl> = (0..depth.0)
-                .map(Lvl)
-                .filter(|level| cx.def(*level).is_none())
-                .collect();
-            let read = Rc::new(Unfolded {
-                unfold,
-                open,
-                named_by_defs,
-                proofs: RefCell::new(BTreeMap::new()),
-                types: RefCell::new(BTreeMap::new()),
-            });
+            let read = Rc::new(unfolding(cx, depth));
             scope.unfolded.borrow_mut().insert(depth, read.clone());
             read
         }
     };
-    let unfold = &read.unfold;
-    let goal_term = unfolded(cx, depth, unfold, goal)?;
+    let goal_term = unfolded(cx, depth, &read, goal)?;
     // The parameters of the goal, which a proof may name, stay as they are.
     let inner = Lvl(scope.depth.0.max(depth.0));
-    let unfold_inner =
-        (depth.0..inner.0).fold(unfold.clone(), |env, at| env.push(Value::var(Lvl(at))));
     let mut proofs = Vec::with_capacity(hypotheses.len());
     let mut waiting = mentioned(cx, depth, goal_term, &read)?;
     for &term in hypotheses {
@@ -7125,10 +7774,10 @@ fn closing(
         };
         // A proof that cannot be written under the locals alone names a
         // parameter of the goal.
-        let (written, names_parameter) = match unfolded(cx, depth, unfold, &proof) {
+        let (written, names_parameter) = match unfolded(cx, depth, &read, &proof) {
             Ok(term) => (term, false),
             Err(CoreError::BadId) if inner.0 > depth.0 => {
-                (unfolded(cx, inner, &unfold_inner, &proof)?, true)
+                (unfolded(cx, inner, &read, &proof)?, true)
             }
             Err(error) => return Err(error),
         };
@@ -7141,12 +7790,7 @@ fn closing(
         // under that type (`lang.md` section 3, "The locals").
         let written = match declared {
             Some(ty) if !is_a_path(cx, written) => {
-                let env = if names_parameter {
-                    &unfold_inner
-                } else {
-                    unfold
-                };
-                let ty = unfolded(cx, at, env, &ty)?;
+                let ty = unfolded(cx, at, &read, &ty)?;
                 let body = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
                 let id = cx.store_mut().add_let(LetData {
                     name: NO_NAME,
@@ -7167,10 +7811,10 @@ fn closing(
     }
     // A proof the checker wrote is written as a proof of the scope is.
     for proof in given {
-        let (written, names_parameter) = match unfolded(cx, depth, unfold, proof) {
+        let (written, names_parameter) = match unfolded(cx, depth, &read, proof) {
             Ok(term) => (term, false),
             Err(CoreError::BadId) if inner.0 > depth.0 => {
-                (unfolded(cx, inner, &unfold_inner, proof)?, true)
+                (unfolded(cx, inner, &read, proof)?, true)
             }
             Err(error) => return Err(error),
         };
@@ -7195,7 +7839,7 @@ fn closing(
                     .get(level.0 as usize)
                     .ok_or(CoreError::BadId)?
                     .clone();
-                let ty = unfolded(cx, depth, unfold, &ty)?;
+                let ty = unfolded(cx, depth, &read, &ty)?;
                 let mentions = mentioned(cx, depth, ty, &read)?;
                 read.types
                     .borrow_mut()
@@ -7559,19 +8203,22 @@ fn same_scope(cx: &Cx, site: &HoleSite, meta: MetaId, arity: u32) -> bool {
     if made == meta {
         return true;
     }
-    let Ok(Value::Flex(found, spine)) = force(cx, applied_to_its_binders(cx, made)) else {
+    let Ok(Value::Flex(found, spine)) = force(cx, Value::Flex(made, Spine::new())) else {
         return false;
     };
     if found != meta {
         return false;
     }
+    // Each meta reads the levels of its scope a solution may name, so the
+    // two take the same binders when those levels are the same.
+    let binders = cx.metas().kept(made);
     match spine.as_slice() {
-        [] => arity == 0,
-        [Elim::App(args)] => {
-            args.len() == arity as usize
-                && args.iter().enumerate().all(|(at, value)| {
+        [] => *cx.metas().kept(meta) == *binders,
+        [Elim::Scope(args)] => {
+            args.len() == binders.len()
+                && args.iter().zip(binders.iter()).all(|(value, at)| {
                     matches!(value, Value::Rigid(Head::Var(level), rest)
-                        if rest.is_empty() && level.0 as usize == at)
+                        if rest.is_empty() && level == at)
                 })
         }
         _ => false,
@@ -7586,24 +8233,9 @@ fn resolves_to_meta(cx: &Cx, site: MetaId, meta: MetaId) -> bool {
         return true;
     }
     matches!(
-        force(cx, applied_to_its_binders(cx, site)),
+        force(cx, Value::Flex(site, Spine::new())),
         Ok(Value::Flex(found, _)) if found == meta
     )
-}
-
-/// A metavariable applied to the binders it is a function of.
-fn applied_to_its_binders(cx: &Cx, meta: MetaId) -> Value {
-    let arity = match cx.metas().ty(meta) {
-        Some(Value::Pi(closure, _)) => cx.store().telescope_len(closure.telescope),
-        _ => 0,
-    };
-    let args: Vec<Value> = (0..arity).map(|at| Value::var(Lvl(at))).collect();
-    let spine = if args.is_empty() {
-        Vec::new()
-    } else {
-        vec![Elim::App(Args::from(args))]
-    };
-    Value::Flex(meta, Spine::from(spine))
 }
 
 /// A goal taken apart: the locals it stands under, the type of each of them,
@@ -7681,6 +8313,21 @@ const MAX_TELESCOPES: u32 = 64;
 /// value of its parameters, so it is decided under them (`lang.md` section 3),
 /// and a proof stands in an erased position wherever it is written. This is
 /// what says so before the hole is made.
+///
+/// # Cost
+///
+/// One [`goal_kind`] of the type. When that is `None` and the type is a function
+/// type, it forces the type, closes its body once under fresh variables and
+/// asks again of the result, at most `MAX_TELESCOPES` (64) times. Each step is
+/// the head of the type, not a walk of it.
+///
+/// # Called by
+///
+/// [`parts_of_goal`], [`Decide::read_hypotheses`]
+/// (for the type of each binder when there is no site),
+/// `crate::ctx::Ctx::proves_a_proposition`, `crate::tokens::proposition`,
+/// `crate::moves::decided_now`, `crate::block::is_fact`,
+/// `crate::call::match_with`, `crate::call::pairs_before_requests`.
 pub(crate) fn decides_a_hole(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
     if let Some(kind) = goal_kind(cx, ty, 0) {
         return Some(kind);
@@ -7717,6 +8364,17 @@ pub(crate) fn decides_a_hole(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> 
 /// not one may not end, and this solver may not turn a hole that nothing
 /// solved into an error of the checker: the definition reports the error it
 /// really has, as it did before.
+///
+/// # Cost
+///
+/// Two forces of the head of the type, one without unfolding and one with, an
+/// [`int_order`] read of it, and some lookups: no walk of the type. A `Not` is
+/// looked through at most `MAX_NOT` (64) times, one force each.
+///
+/// # Called by
+///
+/// [`decides_a_hole`], `crate::ctx::Ctx::hole_under_parameters`,
+/// `crate::memory::facts_of`.
 pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
     if rec >= MAX_NOT {
         return None;
@@ -7753,7 +8411,8 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         Value::TypeCon(id, _) => type_con_kind(&builtins, id),
         // `Objective` is declared, and stays stuck as well (`lang.md` 3.8).
         Value::Rigid(Head::Global(id), _)
-            if builtins.global(Known::PreludeObjective) == Some(id) =>
+            if builtins.global(Known::PreludeObjective) == Some(id)
+                || builtins.global(Known::PreludeCapturable) == Some(id) =>
         {
             Some(GoalKind::Objective)
         }
@@ -7784,6 +8443,15 @@ fn is_part_order(builtins: &Builtins, id: GlobalId) -> bool {
 /// `lang.md` 3.1 with no atom: what a hole of it decides is that the
 /// hypotheses contradict each other. Another type with no constructor is no
 /// goal form.
+///
+/// # Cost
+///
+/// Constant time: a match and a lookup.
+///
+/// # Called by
+///
+/// [`goal_kind`], [`search_hint`], [`translate_goal`], [`shape_of`],
+/// [`Decide::counterexample`].
 pub(crate) fn is_empty_type(cx: &Cx, forced: &Value) -> bool {
     match forced {
         Value::TypeCon(id, args) => {
@@ -7866,6 +8534,8 @@ enum Shape {
     Lex(Box<[Value; 6]>),
     /// `Objective(P)`.
     Objective(Value),
+    /// `Capturable(P)`.
+    Capturable(Value),
     /// `NoMask(S)`.
     NoMask(Value),
     /// `Lt(depth(P), level)`.
@@ -7999,6 +8669,11 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
             Ok(objective_of(cx, forced, 0)?.map(Shape::Objective))
         }
         ref forced @ Value::Rigid(Head::Global(id), _)
+            if builtins.global(Known::PreludeCapturable) == Some(id) =>
+        {
+            Ok(capturable_of(cx, forced, 0)?.map(Shape::Capturable))
+        }
+        ref forced @ Value::Rigid(Head::Global(id), _)
             if builtins.global(Known::PreludeNoMask) == Some(id) =>
         {
             Ok(no_mask_of(cx, forced, 0)?.map(Shape::NoMask))
@@ -8013,7 +8688,7 @@ fn kind_of(shape: &Shape) -> GoalKind {
         Shape::Arithmetic | Shape::Lex(_) => GoalKind::Arithmetic,
         Shape::Equality { .. } | Shape::NotEquality => GoalKind::Equality,
         Shape::NoSize(_) => GoalKind::Layout,
-        Shape::Objective(_) => GoalKind::Objective,
+        Shape::Objective(_) | Shape::Capturable(_) => GoalKind::Objective,
         Shape::Depth { .. } => GoalKind::Depth,
         Shape::Splits(_) => GoalKind::Parts,
         Shape::NoMask(_) => GoalKind::Masks,
@@ -8041,6 +8716,10 @@ fn global_call(value: &Value) -> Option<(GlobalId, Args)> {
 
 /// One hole as a report writes it: where it is, what it asks, the hypotheses
 /// that were in scope, and the error when it was not decided.
+///
+/// # Called by
+///
+/// [`reported`].
 #[derive(Clone, Debug)]
 pub struct ReportedHole {
     /// Where the hole is written.
@@ -8063,6 +8742,16 @@ impl ReportedHole {
 }
 
 /// Every hole a run looked at, in the order they were found.
+///
+/// # Cost
+///
+/// Clones the whole list of holes found, then writes one [`ReportedHole`] for
+/// each, which clones its goal and hypotheses and builds its diagnostic: linear
+/// in the holes and the text they hold.
+///
+/// # Called by
+///
+/// [`crate::passes::finish`], [`crate::dump::print_holes`].
 pub fn reported(ctx: &mut Ctx) -> Vec<ReportedHole> {
     let holes: Vec<FoundHole> = ctx.found_holes().to_vec();
     holes.iter().map(|hole| report(ctx, hole)).collect()
@@ -8082,11 +8771,28 @@ fn report(ctx: &mut Ctx, hole: &FoundHole) -> ReportedHole {
 
 /// Whether the error of a hole is a limit of the compiler, which says
 /// nothing of the program: its code starts with 9 (`lang.md` section 8).
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Called by
+///
+/// [`Decide::solve`], `crate::ctx::Ctx::ask_once`.
 pub(crate) fn is_a_limit(code: Code) -> bool {
     code.0 / 1000 == 9
 }
 
 /// The error of a hole the checker could not decide, at the place of the `_`.
+///
+/// # Cost
+///
+/// One clone of the message, of each datum and of each note: linear in the size
+/// of the error.
+///
+/// # Called by
+///
+/// [`report`], [`error_of`], `crate::ctx::Ctx::ask_once`.
 pub fn diagnostic(loc: Loc, error: &HoleError) -> Diagnostic {
     let mut made = Diagnostic::new(error.code, loc, error.message.clone());
     for (name, value) in &error.data {
@@ -8099,6 +8805,14 @@ pub fn diagnostic(loc: Loc, error: &HoleError) -> Diagnostic {
 }
 
 /// The error one hole of a definition reports, by its place in the run.
+///
+/// # Cost
+///
+/// One clone of the error of the hole, then [`diagnostic`]: linear in its text.
+///
+/// # Called by
+///
+/// `crate::error::Ctx::made`.
 pub(crate) fn error_of(ctx: &mut Ctx, at: u32) -> Option<Diagnostic> {
     let hole = ctx.found_holes().get(at as usize)?;
     let origin = hole.origin;
@@ -8616,6 +9330,7 @@ impl Decide<'_> {
                 branches,
                 default: None,
                 on_a_binding: false,
+                place: None,
             });
             let term = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             found.push((
@@ -8727,6 +9442,7 @@ impl Decide<'_> {
                 branches,
                 default,
                 on_a_binding: false,
+                place: None,
             });
             let taken = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             let telescope =
@@ -8827,6 +9543,7 @@ fn no_branch(
         branches,
         default: None,
         on_a_binding: false,
+        place: None,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }

@@ -1,0 +1,27 @@
+(def square
+  (attr inline)
+  (function
+    (binder x
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (binary *
+            (name x)
+            (name x)))))))
+(def (pub) report
+  (attr noinline)
+  (attr cold)
+  (function
+    (binder code
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (name code))))))

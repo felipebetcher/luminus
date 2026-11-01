@@ -4,44 +4,47 @@
 // mode, and `fcntl` with nothing, a number and an address after `...`. The
 // declarations agree on what stands before `...` (lang.md 5).
 
-(Host, Str, puts) = std.effects;
+(Event, Host, Str, puts) = std.effects;
 (Ref, Access) = std.memory;
 (target) = std.target;
 
 extern open_existing: function (
-    host: Host,
+    done: List(Event),
+    host: Host(done),
     path: Ref(Str),
     path_bytes: 0 Str,
     path_read: Access(path, path_bytes, part = _),
     flags: i32,
     ...,
-) -> (host, path_read, descriptor: i32) = "open";
+) -> (host: Host(append(_, done)), path_read, descriptor: i32) = "open";
 
 extern open_creating: function (
-    host: Host,
+    done: List(Event),
+    host: Host(done),
     path: Ref(Str),
     path_bytes: 0 Str,
     path_read: Access(path, path_bytes, part = _),
     flags: i32,
     ...,
     mode: u32,
-) -> (host, path_read, descriptor: i32) = "open";
+) -> (host: Host(append(_, done)), path_read, descriptor: i32) = "open";
 
-extern control: function (host: Host, descriptor: i32, command: i32, ...) -> (host, result: i32) =
+extern control: function (done: List(Event), host: Host(done), descriptor: i32, command: i32, ...) -> (host: Host(append(_, done)), result: i32) =
     "fcntl";
 
-extern control_number: function (host: Host, descriptor: i32, command: i32, ..., argument: i32)
-    -> (host, result: i32) = "fcntl";
+extern control_number: function (done: List(Event), host: Host(done), descriptor: i32, command: i32, ..., argument: i32)
+    -> (host: Host(append(_, done)), result: i32) = "fcntl";
 
 extern control_address: function (
-    host: Host,
+    done: List(Event),
+    host: Host(done),
     descriptor: i32,
     command: i32,
     ...,
     argument: Ref(Str),
-) -> (host, result: i32) = "fcntl";
+) -> (host: Host(append(_, done)), result: i32) = "fcntl";
 
-extern close: function (host: Host, descriptor: i32) -> (host, status: i32);
+extern close: function (done: List(Event), host: Host(done), descriptor: i32) -> (host: Host(append(_, done)), status: i32);
 
 // `O_WRONLY | O_CREAT`, whose second bit differs between the machines.
 write_creating: i32 = const match target { .Arm64Apple { 513 } .X86_64Linux { 65 } };
@@ -51,7 +54,7 @@ get_flags: i32 = 1;
 set_flags: i32 = 2;
 close_on_exec: i32 = 1;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     made = open_creating(path = "/dev/null", flags = write_creating, mode = 420).descriptor;
     match made < 0 {
         .Yes { puts(text = "open with a mode failed"); }

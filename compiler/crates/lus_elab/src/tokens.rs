@@ -46,7 +46,7 @@ use crate::ctx::{By, Ctx, LocalKind, Position, TokenUse};
 use crate::error::{Elab, ElabError};
 use crate::hypotheses::line_of;
 
-mod scope;
+pub(crate) mod scope;
 
 use scope::Wanted;
 pub(crate) use scope::{
@@ -60,6 +60,14 @@ pub const MAX_BUILDS: u32 = 8;
 /// A binder declared `tracked` that a call, a constructor or a tuple value
 /// leaves out (`lang.md` 4.6), or an implicit binder of a fact that the
 /// search reads.
+///
+/// # Invariants
+///
+/// `limit` is the number of locals that were in scope where the request was made:
+/// a token that came in after it is no candidate, unless `after` says a move of
+/// the checker brought it. `own` holds the unknowns of the binders the call
+/// itself leaves out, and no other. `builds` is at most [`MAX_BUILDS`]: one more
+/// is LUS9006. A request with `fact` set uses nothing when it finds a token.
 #[derive(Clone)]
 pub struct Request {
     /// The name of the binder.
@@ -126,7 +134,7 @@ struct Candidate {
     /// The local its path starts at.
     root: Lvl,
     /// The fields of the path, from the local inwards.
-    steps: Vec<(u32, Name)>,
+    steps: Path,
     /// The value, as unification reads it.
     value: Value,
     /// Its type.
@@ -135,6 +143,158 @@ struct Candidate {
     used: Option<TokenUse>,
     /// The former of its type, as it was read where the scope was.
     former: Former,
+}
+
+/// The fields of a path from a local inwards, as the walk over the scope
+/// builds it: each field with the path before it, which the candidates above
+/// it and beside it share. A candidate under a record `n` deep then costs
+/// one step of its own and the walk of the record costs `n`, where a list
+/// of its own for each candidate would cost the square of `n`.
+///
+/// # Invariants
+///
+/// `len` of a step counts the steps up to and including it.
+#[derive(Clone, Default)]
+pub(crate) struct Path(Option<Rc<Step>>);
+
+/// One field of a path, with the path before it.
+struct Step {
+    number: u32,
+    name: Name,
+    len: usize,
+    before: Path,
+}
+
+// A path is as long as a record is deep, so it is let go one step at a time
+// rather than by a recursion as deep as the record.
+impl Drop for Step {
+    fn drop(&mut self) {
+        let mut next = self.before.0.take();
+        while let Some(step) = next {
+            match Rc::try_unwrap(step) {
+                Ok(mut step) => next = step.before.0.take(),
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+impl Path {
+    /// The local itself, with no field.
+    pub(crate) fn root() -> Path {
+        Path(None)
+    }
+
+    /// This path and one field more after it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one step, which shares this path.
+    fn then(&self, number: u32, name: Name) -> Path {
+        Path(Some(Rc::new(Step {
+            number,
+            name,
+            len: self.len().saturating_add(1),
+            before: self.clone(),
+        })))
+    }
+
+    /// How many fields the path has.
+    fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, |step| step.len)
+    }
+
+    /// The fields, from the local inwards.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the fields: one walk of the path.
+    pub(crate) fn to_vec(&self) -> Vec<(u32, Name)> {
+        let mut out = Vec::with_capacity(self.len());
+        let mut at = &self.0;
+        while let Some(step) = at {
+            out.push((step.number, step.name));
+            at = &step.before.0;
+        }
+        out.reverse();
+        out
+    }
+
+    /// The fields by number, from the local inwards.
+    fn fields(&self) -> Vec<u32> {
+        self.to_vec()
+            .into_iter()
+            .map(|(number, _)| number)
+            .collect()
+    }
+
+    /// The path `count` fields shorter, from the end.
+    fn up(&self, count: usize) -> &Path {
+        let mut at = self;
+        for _ in 0..count {
+            match &at.0 {
+                Some(step) => at = &step.before,
+                None => return at,
+            }
+        }
+        at
+    }
+
+    /// True when the path and `fields` agree as far as both go: a use of
+    /// `fields` covers the path, or the path holds what the use took.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the length of the path.
+    pub(crate) fn agrees_with(&self, fields: &[u32]) -> bool {
+        let shared = fields.len().min(self.len());
+        let mut at = self.up(self.len() - shared);
+        for &field in fields.get(..shared).unwrap_or(&[]).iter().rev() {
+            let Some(step) = &at.0 else {
+                return false;
+            };
+            if step.number != field {
+                return false;
+            }
+            at = &step.before;
+        }
+        true
+    }
+
+    /// True when the path goes on from `prefix`: longer, and the same up to
+    /// there.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the length of the path; constant from where the two share a
+    /// step.
+    fn extends(&self, prefix: &Path) -> bool {
+        self.len() > prefix.len() && self.up(self.len() - prefix.len()) == prefix
+    }
+}
+
+impl PartialEq for Path {
+    fn eq(&self, other: &Path) -> bool {
+        if self.len() != other.len() {
+            return false;
+        }
+        let (mut one, mut other) = (self, other);
+        loop {
+            match (&one.0, &other.0) {
+                (None, None) => return true,
+                (Some(a), Some(b)) => {
+                    if Rc::ptr_eq(a, b) {
+                        return true;
+                    }
+                    if (a.number, a.name) != (b.number, b.name) {
+                        return false;
+                    }
+                    (one, other) = (&a.before, &b.before);
+                }
+                _ => return false,
+            }
+        }
+    }
 }
 
 /// What a candidate needs to answer a request beyond conversion.
@@ -148,6 +308,13 @@ struct Fit {
     doubt: Option<crate::memory::Doubt>,
     /// What keeps the candidate that the address chose from answering.
     trouble: Option<crate::memory::Trouble>,
+    /// The unknowns the candidate fixes before it is taken, each with its
+    /// value: the `did` of a trace of the `Host` (`lang.md` 4.2).
+    solved: Vec<(Value, Value)>,
+    /// True where only a candidate that answers as it stands counts: an
+    /// address that does not convert is then not asked of 3.1, since a proof
+    /// would ask a cast and a doubt would not answer either.
+    as_it_stands: bool,
 }
 
 /// A token in scope whose fields the search does not reach by a path: its
@@ -229,12 +396,40 @@ enum Asked {
 /// (`lang.md` 4.6): the ones that exactly one candidate answers are taken
 /// first, and the others are asked again after them. One that still
 /// mentions an unknown waits for the end of its statement.
+///
+/// # Cost
+///
+/// Asks the requests the call left, by [`take_unique`] and then [`ask_all`]. The
+/// first loops until no request is taken, and taking one may fix what another
+/// asks, so a call that left `r` requests asks each up to `r` times; each asking
+/// works out the rivals of the request (a pass over the later and the waiting
+/// requests, one conversion per pair that asks the same part, so quadratic in `r`)
+/// and then reads the scope once for the request and asks each unused candidate of
+/// its former, by conversion of the arguments the request fixes. [`ask_all`] is one
+/// more pass of the same. Nothing is asked when the call left none.
+///
+/// # Called by
+///
+/// [`crate::call::apply_binders`], `crate::call::match_with`.
 pub fn settle_call(ctx: &mut Ctx, from: usize) -> Elab<()> {
     settle(ctx, from, false)
 }
 
 /// Asks the requests that wait, where their statement ends: what the
 /// statement fixes is fixed, so each is answered here or is an error.
+///
+/// # Cost
+///
+/// As [`settle_call`], with the requests that waited, and then
+/// `crate::memory::pending_full`. Where defaults wait it asks the requests with
+/// them first and again without, so [`ask_all`] may run twice, inside
+/// [`Ctx::attempt`], which rewinds the context on a failure.
+///
+/// # Called by
+///
+/// `crate::block::one_statement`, `crate::block::statements_in_scope`,
+/// [`crate::ctx::Ctx::end_of_definition`], `crate::hoist::bindings`,
+/// `crate::loops::ends`.
 pub fn settle_statement(ctx: &mut Ctx, from: usize) -> Elab<()> {
     settle(ctx, from, true)?;
     // A proof that a cell is full, left out of a call, is decided once the
@@ -326,6 +521,15 @@ fn ask_all(ctx: &mut Ctx, from: usize, pass: Pass) -> Elab<()> {
 /// The address a request asks an `Access` at, when it leaves the part open:
 /// the part is an unknown of a binder its own call leaves out, which only
 /// the token found fixes (`lang.md` 4.6).
+///
+/// # Cost
+///
+/// Two [`Ctx::force`] of the type of the request and of its part, and one more of
+/// its address. Constant besides those.
+///
+/// # Called by
+///
+/// [`crate::memory::pieces`], [`crate::tokens::open_part`].
 pub(crate) fn open_access(ctx: &mut Ctx, request: &Request) -> Elab<Option<Value>> {
     if request.fact || !crate::memory::addresses_are_values(ctx) {
         return Ok(None);
@@ -515,6 +719,7 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: Rivals) -> Elab<Ask
             let Some(stopped) = exited_in_scope(ctx, request)? else {
                 return Err(ElabError::Plain(diagnostic));
             };
+            stopped_trace(ctx, request, stopped)?;
             stopped_answers(ctx, request, stopped)?;
             ctx.note_stopped(ElabError::Plain(diagnostic));
             Ok(Asked::Taken)
@@ -558,7 +763,16 @@ fn ask_held(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: Rivals) -> Ela
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
         let mut fit = Fit::default();
         let last = pass == Pass::Last;
-        match answers(ctx, request, &asked, &candidate.ty, last, &mut fit)? {
+        let answer = match answers(ctx, request, &asked, &candidate.ty, last, &mut fit) {
+            Err(ElabError::Core(CoreError::TooDeep)) => {
+                let all = everything(ctx, request)?;
+                return Err(compared_too_deep(no_token(
+                    ctx, request, &asked, &all, true,
+                )));
+            }
+            answer => answer?,
+        };
+        match answer {
             Answer::Yes => {
                 yes.push(candidate);
                 fits.push(fit);
@@ -716,8 +930,9 @@ fn ask_held(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: Rivals) -> Ela
                 }
                 return Err(error);
             }
-            let text = path_text(ctx, candidate.root, &candidate.steps);
-            let path = (candidate.root, candidate.steps.as_slice());
+            let steps = candidate.steps.to_vec();
+            let text = path_text(ctx, candidate.root, &steps);
+            let path = (candidate.root, steps.as_slice());
             return Err(crate::memory::in_the_way(
                 ctx, request, path, &text, trouble,
             ));
@@ -904,7 +1119,7 @@ fn same_head(asked: &Value, held: &Value) -> bool {
 fn several_propositions(ctx: &mut Ctx, request: &Request, found: &[&Candidate]) -> ElabError {
     let texts: Vec<String> = found
         .iter()
-        .map(|one| path_text(ctx, one.root, &one.steps))
+        .map(|one| path_text(ctx, one.root, &one.steps.to_vec()))
         .collect();
     let asked = request.ty.clone();
     let ty = asked_text(ctx, &asked);
@@ -937,8 +1152,8 @@ fn unused_of(ctx: &Ctx, scan: &Scan) -> Vec<Unused> {
         .filter(|one| one.used.is_none())
         .map(|one| Unused {
             root: one.root,
-            steps: one.steps.clone(),
-            text: path_text(ctx, one.root, &one.steps),
+            steps: one.steps.to_vec(),
+            text: path_text(ctx, one.root, &one.steps.to_vec()),
             ty: one.ty.clone(),
         })
         .collect()
@@ -974,6 +1189,18 @@ fn mentions_an_unknown(ctx: &mut Ctx, request: &Request, asked: &Value) -> Elab<
 
 /// The path a term is: the local it starts at and the fields it goes
 /// through. A name the checker bound to a path is that path.
+///
+/// # Cost
+///
+/// Reads the term down its projections to the variable, at most
+/// `MAX_PATH` of them, and then through the names that are bound to
+/// a path, at most as many again, one lookup of a local each. Linear in the length
+/// of the path.
+///
+/// # Called by
+///
+/// [`crate::tokens::used`], [`crate::tokens::used_by`],
+/// [`crate::tokens::used_by_kept`], [`crate::tokens::not_used_whole`].
 pub fn path_of(ctx: &Ctx, term: TermId) -> Option<(Lvl, Vec<u32>)> {
     let (root, fields) = chain_of(ctx, term, 0)?;
     Some(through_aliases(ctx, root, fields))
@@ -1042,6 +1269,20 @@ fn path_of_value(value: &Value) -> Option<(Lvl, Vec<u32>)> {
 
 /// Says that the path a term is was used where the program runs, when the
 /// term is a path: a token, or a value that holds tokens, went there.
+///
+/// # Cost
+///
+/// One [`path_of`] and one [`note_use`]. `note_use` reads every local before the
+/// body of the function the term stands in, and every use noted so far, to see
+/// that this one is not noted yet: linear in the locals outside the body and in
+/// the uses, for each use. A name bound by `as` to a value taken apart notes each
+/// of its fields as well.
+///
+/// # Called by
+///
+/// [`crate::expr::check`], [`crate::expr::infer`],
+/// `crate::expr::check_path`, `crate::expr::infer_path`,
+/// `crate::expr::local_value`.
 pub fn used(ctx: &mut Ctx, term: TermId, at: Loc) {
     if ctx.position() != Position::Runtime {
         return;
@@ -1054,6 +1295,16 @@ pub fn used(ctx: &mut Ctx, term: TermId, at: Loc) {
 
 /// The same for a token that a move of the checker took, which a message
 /// names by `by`.
+///
+/// # Cost
+///
+/// As [`used`]: one [`path_of`] and one [`note_use`], which reads the locals
+/// outside the body and the uses noted so far.
+///
+/// # Called by
+///
+/// `crate::moves::cut`, `crate::moves::split`, `crate::moves::join`,
+/// `crate::moves::mend`, `crate::moves::one_token`.
 pub fn used_by(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
     let Some((root, fields)) = path_of(ctx, term) else {
         return;
@@ -1068,6 +1319,17 @@ pub fn used_by(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
 /// The same for a use that keeps the token: a split by case, a fact of two
 /// tokens, a freeze, and the bytes of a cell taken as it or the other way
 /// (`lang.md` 4.6). Where the token went is this use.
+///
+/// # Cost
+///
+/// As [`used`]: one [`path_of`] and one [`note_use`], which reads the locals
+/// outside the body and the uses noted so far.
+///
+/// # Called by
+///
+/// [`crate::cases::split_by_case`], `crate::facts::stated_but`,
+/// `crate::moves::as_bytes`, `crate::moves::as_value`,
+/// `crate::moves::frozen_again`.
 pub fn used_by_kept(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
     let Some((root, fields)) = path_of(ctx, term) else {
         return;
@@ -1082,6 +1344,17 @@ pub fn used_by_kept(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
 /// Asks a request that the checker makes itself, where nothing more will be
 /// known of it: it is answered, or it is the error of a request that
 /// nothing answers.
+///
+/// # Cost
+///
+/// One `ask` with nothing more to wait for: it forces the type, reads the scope
+/// once with [`crate::tokens::scope::read`], asks each unused candidate of the
+/// former by conversion, and takes the token that answers. A request nothing
+/// answers is built or is the error, whose text reads the whole scope again.
+///
+/// # Called by
+///
+/// `crate::memory::ends`.
 pub fn ask_last(ctx: &mut Ctx, request: &Request) -> Elab<()> {
     match ask(ctx, request, Pass::Last, Rivals::default())? {
         Asked::Taken => Ok(()),
@@ -1093,7 +1366,7 @@ pub fn ask_last(ctx: &mut Ctx, request: &Request) -> Elab<()> {
 fn token_of(candidate: &Candidate) -> crate::moves::Token {
     crate::moves::Token {
         root: candidate.root,
-        steps: candidate.steps.clone(),
+        steps: candidate.steps.to_vec(),
     }
 }
 
@@ -1255,6 +1528,16 @@ fn not_whole(
 /// The type of the token of a declared former in scope whose address is
 /// `at`, by conversion: what the access to a cell says of it where the
 /// checker stands, with nothing taken (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// One [`Ctx::quote`] of the address and one read of the scope for the tokens of
+/// the former, then a [`Ctx::force`] and one conversion of the address for each
+/// unused candidate, until one fits.
+///
+/// # Called by
+///
+/// `crate::memory::erased_content`, [`crate::memory::write_statement`].
 pub fn token_at(
     ctx: &mut Ctx,
     former: lus_core::value::Former,
@@ -1298,6 +1581,18 @@ pub fn token_at(
 
 /// The term, the value and the type of the token at a path, where the
 /// checker stands.
+///
+/// # Cost
+///
+/// For each field of the path, one [`Ctx::force`] of the type and
+/// [`crate::path::fields_of`], which reads every field of the record at that
+/// step, and one projection. So linear in the length of the path times the size of
+/// the records on it.
+///
+/// # Called by
+///
+/// `crate::moves::cut`, `crate::moves::split`, `crate::moves::join`,
+/// [`crate::cases::split_by_case`], `crate::meets::at_its_path`.
 pub fn at_path(
     ctx: &mut Ctx,
     root: Lvl,
@@ -1333,6 +1628,16 @@ pub fn at_path(
 
 /// Where each token of a declared former whose address is `at` went, when
 /// it was used and did not come back at that address.
+///
+/// # Cost
+///
+/// Reads the scope once, with the tokens that were used (`scan`), and for each used
+/// token of the former one [`Ctx::force`] of its type and one conversion of the
+/// address. Linear in the tokens in scope.
+///
+/// # Called by
+///
+/// `crate::moves::not_held`.
 pub fn went_at(ctx: &mut Ctx, former: lus_core::value::Former, at: &Value) -> Elab<Vec<String>> {
     let scan = scan(ctx, ctx.locals_len(), None, false)?;
     let mut went = Vec::new();
@@ -1359,6 +1664,15 @@ pub fn went_at(ctx: &mut Ctx, former: lus_core::value::Former, at: &Value) -> El
 /// Takes back the use of a path that was noted since `from`, where the
 /// path turned out to be the base of a longer one: `v.f` is a use of that
 /// one field and of no other (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// One [`path_of`], and then takes the uses noted since `from` off the list and
+/// notes back the ones that remain: linear in the uses noted since `from`.
+///
+/// # Called by
+///
+/// `crate::path::path_base`.
 pub fn not_used_whole(ctx: &mut Ctx, from: usize, term: TermId) {
     let Some((root, fields)) = path_of(ctx, term) else {
         return;
@@ -1420,6 +1734,16 @@ fn note_use(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: Option<By>)
 
 /// Says that a `match` or a pattern takes the value at a path apart: that
 /// is the one use of it (`lang.md` 2.6).
+///
+/// # Cost
+///
+/// One walk through the aliases of the path and one `note_use`, which reads the
+/// locals outside the body and the uses noted so far.
+///
+/// # Called by
+///
+/// `crate::matching::hold_fields`, [`crate::matching::open_token`],
+/// `crate::matching::left_out_under_as`, [`crate::memory::with_tuple`].
 pub fn taken_apart(ctx: &mut Ctx, root: Lvl, fields: &[u32], at: Loc) {
     let (root, fields) = through_aliases(ctx, root, fields.to_vec());
     note_use(ctx, root, fields, at, None);
@@ -1428,6 +1752,17 @@ pub fn taken_apart(ctx: &mut Ctx, root: Lvl, fields: &[u32], at: Loc) {
 /// How the value at a path is held: `tracked`, in the program, or neither,
 /// which is `None`. The local is read at its own flag and each field by the
 /// table of `lang.md` 2.4.
+///
+/// # Cost
+///
+/// Goes through the aliases of the path, and for each field on it forces the
+/// type, copies the binders of the record, reads all its fields with
+/// [`crate::path::fields_of`], asks [`held_in`] of the field and projects. Linear
+/// in the length of the path times the size of the records on it.
+///
+/// # Called by
+///
+/// `crate::matching::hold_fields`, [`crate::matching::open_token`].
 pub fn held_at(ctx: &mut Ctx, root: Lvl, fields: &[u32]) -> Elab<Option<Held>> {
     let (root, fields) = through_aliases(ctx, root, fields.to_vec());
     let Some(local) = ctx.local_at(root).cloned() else {
@@ -1474,6 +1809,16 @@ fn held_of_local(local: &crate::ctx::Local) -> Option<Held> {
 
 /// How a field is held in a value held so (the table of `lang.md` 2.4), for
 /// the search: `None` for a field that holds no token.
+///
+/// # Cost
+///
+/// One class read of the type of the field, [`crate::roles::class_here`] or
+/// [`crate::roles::held_once`].
+///
+/// # Called by
+///
+/// `crate::matching::hold_fields`, [`crate::matching::open_token`],
+/// [`crate::tokens::held_at`].
 pub fn held_in(ctx: &Ctx, holder: Held, written: Written, ty: &Value) -> Elab<Option<Held>> {
     if written == Written::Ghost {
         return Ok(None);
@@ -1514,6 +1859,16 @@ fn record_binders(ctx: &Ctx, forced: &Value) -> Option<Vec<Binder>> {
 
 /// Whether the body being elaborated holds a token, or a value that may
 /// hold one, in scope: only then may a request need one taken apart.
+///
+/// # Cost
+///
+/// Walks the locals of the body from its start until one holds a token:
+/// linear in the locals, and it stops at the first.
+///
+/// # Called by
+///
+/// [`crate::facts::pairs_read`], `crate::facts::stated_but`,
+/// `crate::moves::retried_at`.
 pub fn holds_any(ctx: &Ctx) -> bool {
     ctx.locals()
         .iter()
@@ -1523,6 +1878,15 @@ pub fn holds_any(ctx: &Ctx) -> bool {
 
 /// Whether a local from `from` on holds a token, or a value that may hold
 /// one: what a binding that brought them gave.
+///
+/// # Cost
+///
+/// Walks the locals from `from` until one holds a token: linear in the locals
+/// after it, and it stops at the first.
+///
+/// # Called by
+///
+/// `crate::hoist::after_one`.
 pub fn holds_any_from(ctx: &Ctx, from: usize) -> bool {
     ctx.locals()
         .iter()
@@ -1562,7 +1926,22 @@ fn everything(ctx: &mut Ctx, request: &Request) -> Elab<Scan> {
 ///
 /// Every field is read, however deep. A field whose type is the type of a
 /// value above it on the path holds itself, and its fields would have no
-/// end: it is a candidate, and the walk does not go into it.
+/// end: it is a candidate, and the walk does not go into it. Only a declared
+/// `type` can hold itself: a tuple type is what a term computes, and a term
+/// that computes a type ends, so its fields end too. A `Filled` of a closed
+/// array of `n` cells is a tuple `n` deep.
+///
+/// # Cost
+///
+/// One forcing of the type, and for a record one [`crate::path::fields_of`]
+/// and a walk of each field. A declared `type` is compared by conversion with
+/// each value above it on the path that is of the same former; a tuple type
+/// is compared with none, so a chain of tuples `n` deep costs `n` steps and
+/// no conversion.
+///
+/// # Called by
+///
+/// [`fields_of_node`], `crate::tokens::scope::read_under`.
 fn walk(
     ctx: &mut Ctx,
     node: Candidate,
@@ -1589,10 +1968,13 @@ fn walk(
         }
         return Ok(());
     };
-    for one in above.iter() {
-        if crate::call::converts_as_is(ctx, one, &forced)? {
-            out.cut = true;
-            return Ok(());
+    if let Value::TypeCon(former, _) = &forced {
+        for one in above.iter() {
+            let same_former = matches!(one, Value::TypeCon(other, _) if other == former);
+            if same_former && crate::call::converts_as_is(ctx, one, &forced)? {
+                out.cut = true;
+                return Ok(());
+            }
         }
     }
     let Some(fields) = crate::path::fields_of(ctx, &forced, &node.value)? else {
@@ -1623,11 +2005,9 @@ fn fields_of_node(
         };
         let value =
             lus_core::eval::project(ctx.cx(), node.value.clone(), field.number, field.name)?;
-        let mut steps = node.steps.clone();
-        steps.push((field.number, field.name));
         let next = Candidate {
             root: node.root,
-            steps,
+            steps: node.steps.then(field.number, field.name),
             value,
             ty: field.ty,
             used: None,
@@ -1645,6 +2025,19 @@ fn fields_of_node(
 /// token the call found by the name of the call that gave it, so it grows
 /// with the body before it. Where the text is not to be had, as in a call
 /// the checker writes, the core term is printed.
+///
+/// # Cost
+///
+/// Takes the text of the call from its source and lexes it once with
+/// `written_once`, so linear in the length of the text; where the text is not to
+/// be had it prints the whole core term of the call, which grows with the body
+/// before it (it names the tokens the call found by the calls that gave them).
+/// One [`Ctx::made_name`] either way.
+///
+/// # Called by
+///
+/// `crate::block::one_statement`, `crate::hoist::one_call`,
+/// `crate::memory::bind_alloca`.
 pub fn name_of_call(ctx: &mut Ctx, expr: lus_syntax::ast::ExprId, term: TermId) -> Name {
     let loc = ctx.expr_loc(expr);
     let text = ctx.session().sources.text(loc.file);
@@ -1700,6 +2093,15 @@ fn written_once(file: lus_diag::span::FileId, text: &str) -> Option<String> {
 
 /// Whether a value of this type holds a token where it stands in the
 /// program: it is one, or it is a record with a field that is one.
+///
+/// # Cost
+///
+/// One class read with [`crate::roles::class_here`], one [`Ctx::force`], and a
+/// copy of the binders of the record with one pass over them.
+///
+/// # Called by
+///
+/// `crate::block::one_statement`.
 pub fn gives_tokens(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
     if crate::roles::class_here(ctx, ty)? == Class4::Tracked {
         return Ok(true);
@@ -1717,6 +2119,15 @@ pub fn gives_tokens(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 /// whose fields are all found: each `tracked` field is a request at this
 /// exit, and each erased one is found as an implicit binder is
 /// (`lang.md` 2.5 and 2.7). `None` for any other type.
+///
+/// # Cost
+///
+/// One [`Ctx::force`] of the type, a pass over its binders, one `match_tuple` that
+/// makes a request for each `tracked` field, and one [`Ctx::quote`] of the type.
+///
+/// # Called by
+///
+/// `crate::block::no_value`.
 pub fn found_result(ctx: &mut Ctx, origin: Origin, expected: &Value) -> Elab<Option<TermId>> {
     let Value::TupleTy(closure, class) = ctx.force(expected)? else {
         return Ok(None);
@@ -1741,6 +2152,11 @@ pub fn found_result(ctx: &mut Ctx, origin: Origin, expected: &Value) -> Elab<Opt
 // ---- what a path of control holds where it ends --------------------------------
 
 /// A token in scope that nothing used.
+///
+/// # Invariants
+///
+/// `steps` are the fields of the path from the local inwards, and `text` is the
+/// path as [`path_text`] writes it for them.
 #[derive(Clone)]
 pub struct Unused {
     /// The local its path starts at.
@@ -1760,6 +2176,10 @@ impl Unused {
     }
 
     /// The name of the token alone: its last field, or its local.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: the last step, or one lookup of the local.
     pub fn name(&self, ctx: &Ctx) -> Name {
         match self.steps.last() {
             Some((_, name)) => *name,
@@ -1772,8 +2192,37 @@ impl Unused {
 
 /// The tokens in scope that nothing used, each listed once: a record of
 /// tokens is its fields (`lang.md` 2.10), so it is listed as them.
+///
+/// # Cost
+///
+/// Reads the whole scope once, for every token no use covers, and then compares
+/// each token with every other to drop the ones that hold others: quadratic in the
+/// unused tokens, with a prefix test of their paths. One [`path_text`] for each
+/// token listed.
+///
+/// # Called by
+///
+/// `crate::meets::end_of_branch`, `crate::meets::at_its_path`,
+/// `crate::loops::loop_pass`, `crate::moves::cut_point`,
+/// `crate::moves::frozen_again`.
 pub fn unused(ctx: &mut Ctx) -> Elab<Vec<Unused>> {
-    let scan = scan_unused(ctx, ctx.locals_len(), None, false, None)?;
+    unused_from(ctx, 0)
+}
+
+/// The tokens not used, under the locals at `from` and after it only.
+///
+/// # Cost
+///
+/// That of [`scope::read_from`] over the locals from `from`, then quadratic
+/// in the tokens found, which are few: each is compared with the others for
+/// the one that holds it.
+///
+/// # Called by
+///
+/// [`unused`], [`crate::indices::name_the_indices`].
+pub fn unused_from(ctx: &mut Ctx, from: usize) -> Elab<Vec<Unused>> {
+    let limit = ctx.locals_len();
+    let scan = scope::read_from(ctx, from, (limit, None, false), Wanted::Unused(None))?;
     let left: Vec<&Candidate> = scan
         .candidates
         .iter()
@@ -1781,18 +2230,17 @@ pub fn unused(ctx: &mut Ctx) -> Elab<Vec<Unused>> {
         .collect();
     let mut out: Vec<Unused> = Vec::new();
     for candidate in &left {
-        let holds_others = left.iter().any(|other| {
-            other.root == candidate.root
-                && other.steps.len() > candidate.steps.len()
-                && other.steps.starts_with(&candidate.steps)
-        });
+        let holds_others = left
+            .iter()
+            .any(|other| other.root == candidate.root && other.steps.extends(&candidate.steps));
         if holds_others {
             continue;
         }
+        let steps = candidate.steps.to_vec();
         out.push(Unused {
             root: candidate.root,
-            steps: candidate.steps.clone(),
-            text: path_text(ctx, candidate.root, &candidate.steps),
+            text: path_text(ctx, candidate.root, &steps),
+            steps,
             ty: candidate.ty.clone(),
         });
     }
@@ -1801,7 +2249,16 @@ pub fn unused(ctx: &mut Ctx) -> Elab<Vec<Unused>> {
 
 /// A request that no call makes: a token of this type, asked where the
 /// elaboration stands.
-fn request_here(
+///
+/// # Cost
+///
+/// One fresh unknown of the type, and a copy of `open`.
+///
+/// # Called by
+///
+/// The requests of this module, and `crate::memory::view`, which asks the
+/// moves for the empty access at an address.
+pub(crate) fn request_here(
     ctx: &mut Ctx,
     name: &str,
     ty: &Value,
@@ -1841,6 +2298,19 @@ pub enum Met {
 /// `self` and at an exit of a loop. It is asked as a call asks a found
 /// binder, and nothing more will be known of it (`lang.md` 4.6). `open` are
 /// the unknowns in its type that the token found fixes.
+///
+/// # Cost
+///
+/// One `request_here`, which makes an unknown with [`Ctx::fresh_meta`], and one
+/// `ask` with nothing more to wait for: the scope is read once and each unused
+/// candidate of the former is asked by conversion. A request nothing answers
+/// reads the scope again to say where the tokens went.
+///
+/// # Called by
+///
+/// `crate::meets::ask_leaving`, [`crate::meets::at_self`],
+/// `crate::meets::exit_of_loop`, `crate::meets::passed_on_as_found`,
+/// `crate::moves::piece`.
 pub fn meet(ctx: &mut Ctx, name: &str, ty: &Value, open: &[MetaId], origin: Origin) -> Elab<Met> {
     let request = request_here(ctx, name, ty, open, origin)?;
     match ask(ctx, &request, Pass::Last, Rivals::default()) {
@@ -1870,6 +2340,14 @@ pub fn meet(ctx: &mut Ctx, name: &str, ty: &Value, open: &[MetaId], origin: Orig
 
 /// Finds the token a state of a loop with no start value starts from, at
 /// the entry of the loop (`lang.md` 2.14).
+///
+/// # Cost
+///
+/// One `request_here` and one `ask` with nothing more to wait for, as [`meet`].
+///
+/// # Called by
+///
+/// `crate::loops::loop_pass`.
 pub fn found(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<TermId> {
     let request = request_here(ctx, name, ty, &[], origin)?;
     match ask(ctx, &request, Pass::Last, Rivals::default())? {
@@ -1879,6 +2357,17 @@ pub fn found(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<Term
 }
 
 /// Whether a token of this type is in scope and unused, with nothing taken.
+///
+/// # Cost
+///
+/// One [`Ctx::force`] and one [`Ctx::quote`] of the type, one read of the scope for
+/// the tokens of its former, and one `answers` for each unused candidate until
+/// one holds what is asked as it stands. An address is compared by conversion
+/// alone: no goal of 3.1 is asked.
+///
+/// # Called by
+///
+/// `crate::meets::held_at_this_end`, `crate::moves::holds_every_piece`.
 pub fn holds(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
     holds_as(ctx, ty, false)
 }
@@ -1886,6 +2375,14 @@ pub fn holds(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 /// Whether a token of this type, or a part of it, is in scope and unused.
 /// A token that the checker split is held in its parts (`lang.md` 4.6): a
 /// candidate that answers but for its part is one of them.
+///
+/// # Cost
+///
+/// As [`holds`], and it also accepts a candidate that answers but for its part.
+///
+/// # Called by
+///
+/// [`crate::meets::before_value`], `crate::meets::exit_of_loop`.
 pub fn holds_a_part(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
     holds_as(ctx, ty, true)
 }
@@ -1916,7 +2413,10 @@ fn holds_as(ctx: &mut Ctx, ty: &Value, parts: bool) -> Elab<bool> {
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
         // A candidate that would need a cast or that leaves a doubt does
         // not hold what is asked as it stands.
-        let mut fit = Fit::default();
+        let mut fit = Fit {
+            as_it_stands: true,
+            ..Fit::default()
+        };
         let answer = answers(ctx, &request, &asked, &candidate.ty, true, &mut fit)?;
         if answer == Answer::Yes
             && fit.casts.is_empty()
@@ -1946,6 +2446,15 @@ fn request_by(request: &Request) -> Option<By> {
 }
 
 /// Says that the token at a path went to what `by` names.
+///
+/// # Cost
+///
+/// One `note_use`, which reads the locals outside the body and the uses noted so
+/// far.
+///
+/// # Called by
+///
+/// `crate::loops::loop_pass`.
 pub fn went(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: &str) {
     let by = By {
         text: by.to_string(),
@@ -1955,6 +2464,15 @@ pub fn went(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: &str) {
 }
 
 /// The uses a path of control made, as LUS4023 says where a token went.
+///
+/// # Cost
+///
+/// One pass over the uses given, and one [`line_of`] for each that covers the
+/// token.
+///
+/// # Called by
+///
+/// `crate::meets::end_of_branch`.
 pub fn went_texts(ctx: &Ctx, token: &Unused, uses: &[TokenUse]) -> Vec<String> {
     let fields = token.fields();
     uses.iter()
@@ -1970,6 +2488,17 @@ pub fn went_texts(ctx: &Ctx, token: &Unused, uses: &[TokenUse]) -> Vec<String> {
 }
 
 /// The type of a token as a message writes it.
+///
+/// # Cost
+///
+/// One [`Ctx::force`] and one print of the type with [`Ctx::show`], and a pass over
+/// the printed text: linear in its length.
+///
+/// # Called by
+///
+/// `crate::meets::differ`, `crate::meets::exits_differ`,
+/// `crate::moves::piece`, `crate::moves::holds_no_part`,
+/// `crate::meets::not_as_found`.
 pub fn type_text(ctx: &mut Ctx, ty: &Value) -> String {
     let forced = ctx.force(ty).unwrap_or_else(|_| ty.clone());
     asked_text(ctx, &forced)
@@ -2042,8 +2571,19 @@ fn answers(
             Ok(Answer::No)
         }
         // A token whose type is a variable, or a field of one as `A.State`
-        // is, is of no former, whatever the request leaves open.
-        (Value::TypeCon(..) | Value::Rigid(Head::Global(_), _), Value::Rigid(Head::Var(_), _)) => {
+        // is, is of no former, and no tuple, whatever the request leaves
+        // open.
+        (
+            Value::TypeCon(..) | Value::Rigid(Head::Global(_), _) | Value::TupleTy(..),
+            Value::Rigid(Head::Var(_), _),
+        ) => Ok(Answer::No),
+        // Two tuple types of other numbers of fields are two types, whatever
+        // their fields leave open: a hole decided later inside one does not
+        // make them one.
+        (Value::TupleTy(one, _), Value::TupleTy(other, _))
+            if ctx.cx().store().telescope_len(one.telescope)
+                != ctx.cx().store().telescope_len(other.telescope) =>
+        {
             Ok(Answer::No)
         }
         _ => whole(ctx, asked, &held),
@@ -2052,7 +2592,7 @@ fn answers(
 
 /// The former a type has at its head, for the two kinds a declaration
 /// names.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Former {
     /// A type with constructors.
     Type(TypeConId),
@@ -2310,6 +2850,23 @@ fn same_argument(
     fit: &mut Fit,
 ) -> Elab<Answer> {
     let written = asked.clone();
+    // A trace asked as `append(did, done)` with `did` unknown is answered by
+    // the events the candidate's trace has in front of `done`, and the
+    // token is cast along the proof of that (`lang.md` 4.2).
+    if let Some((did, item, done)) = crate::trace::asked_did(ctx, &written)?
+        && crate::equal_types::is_known(ctx, held)?
+        && crate::equal_types::is_known(ctx, &done)?
+    {
+        let Some(found) = crate::trace::find(ctx, held, &done, &item, request.origin)? else {
+            return Ok(Answer::No);
+        };
+        fit.solved.push((did, found.did));
+        if let Some(proof) = found.proof {
+            fit.casts
+                .push((place, written, crate::memory::Along::Argument(proof)));
+        }
+        return Ok(Answer::Yes);
+    }
     let asked = ctx.force(asked)?;
     if let Value::Flex(meta, _) = &asked {
         return Ok(match last || request.own.contains(meta) {
@@ -2362,6 +2919,9 @@ fn same_argument(
         return Ok(Answer::No);
     }
     if crate::memory::pointee(ctx, &ty)?.is_none() {
+        return Ok(Answer::No);
+    }
+    if fit.as_it_stands {
         return Ok(Answer::No);
     }
     // An address loaded from a table computes to a `match` on the index,
@@ -2511,6 +3071,9 @@ fn declared_former(ctx: &Ctx, global: GlobalId) -> bool {
 /// leaves open is found by unification with the candidate, and the token is
 /// used where the call stands (`lang.md` 4.6).
 fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> Elab<()> {
+    for (unknown, value) in &fit.solved {
+        ctx.unify(request.origin, value, unknown)?;
+    }
     if !fit.casts.is_empty() {
         return take_cast(ctx, request, candidate, fit);
     }
@@ -2524,9 +3087,9 @@ fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> E
     // call has no name there, and the unknown stands for it.
     if let Some(ix) = candidate.root.to_index(request.depth) {
         let mut node = Term::Var(ix);
-        for (number, name) in &candidate.steps {
+        for (number, name) in candidate.steps.to_vec() {
             let base = ctx.add(node, request.origin);
-            node = Term::Proj(base, *number, *name);
+            node = Term::Proj(base, number, name);
         }
         // The node of a request is made apart, so a refusal is a fault.
         if !ctx.overwrite(request.node, node, request.origin) {
@@ -2534,7 +3097,7 @@ fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> E
         }
     }
     if !request.fact {
-        let fields = candidate.steps.iter().map(|(number, _)| *number).collect();
+        let fields = candidate.steps.fields();
         let at = ctx.loc(request.origin);
         note_use(ctx, candidate.root, fields, at, request_by(request));
     }
@@ -2562,6 +3125,47 @@ fn exited_in_scope(ctx: &Ctx, request: &Request) -> Elab<Option<(Lvl, TypeConId)
         }
     }
     Ok(None)
+}
+
+/// The `did` of a trace that a request on a path that stops asks, as the
+/// `match` with no branch on the `Exited`: nothing was given, so nothing
+/// else says what was done (`lang.md` 2.6, 4.2).
+fn stopped_trace(ctx: &mut Ctx, request: &Request, stopped: (Lvl, TypeConId)) -> Elab<()> {
+    let asked = ctx.force(&request.ty)?;
+    let Some((host, [trace])) = asked.call() else {
+        return Ok(());
+    };
+    if ctx.cx().signature().builtins().global(Known::EffectsHost) != Some(host) {
+        return Ok(());
+    }
+    let Some((did, item, _)) = crate::trace::asked_did(ctx, trace)? else {
+        return Ok(());
+    };
+    let Some(list) = ctx.cx().signature().builtins().type_con(Known::PreludeList) else {
+        return Ok(());
+    };
+    let ty = Value::TypeCon(list, Rc::from(vec![item]));
+    let ix = stopped.0.to_index(ctx.depth()).ok_or(CoreError::BadId)?;
+    let scrutinee = ctx.add(Term::Var(ix), request.origin);
+    let under = Lvl(ctx.depth().0.saturating_add(1));
+    let motive =
+        lus_core::quote::quote(ctx.cx_mut(), under, &ty, lus_core::quote::QuoteMode::Folded)?;
+    let motive_name = ctx.no_name();
+    let store = ctx.cx_mut().store_mut();
+    let branches = store.add_branches(&[]);
+    let id = store.add_match(lus_core::term::MatchData {
+        scrutinee,
+        type_con: Some(stopped.1),
+        motive_name,
+        motive,
+        branches,
+        default: None,
+        on_a_binding: false,
+        place: None,
+    });
+    let term = ctx.add(Term::Match(id), request.origin);
+    let value = ctx.eval(term)?;
+    ctx.unify(request.origin, &value, &did)
 }
 
 /// Answers a request with the `match` with no branch on an `Exited`, at the
@@ -2593,6 +3197,7 @@ fn stopped_answers(
             branches,
             default: None,
             on_a_binding: false,
+            place: None,
         });
         Ok(Term::Match(id))
     };
@@ -2615,8 +3220,8 @@ fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit)
         return Err(ElabError::Core(CoreError::BadId));
     };
     let mut term = ctx.add(Term::Var(ix), request.origin);
-    for (number, name) in &candidate.steps {
-        term = ctx.add(Term::Proj(term, *number, *name), request.origin);
+    for (number, name) in candidate.steps.to_vec() {
+        term = ctx.add(Term::Proj(term, number, name), request.origin);
     }
     let mut ty = candidate.ty.clone();
     for (place, to, proof) in &fit.casts {
@@ -2637,7 +3242,11 @@ fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit)
     }
     ctx.unify(request.origin, &ty, &request.ty)?;
     let value = ctx.eval(term)?;
-    ctx.unify(request.origin, &value, &request.stands_for)?;
+    // The unknown is given the term just written, not the value read back
+    // from it: a proof of a long trace shares its lists between its steps.
+    if !ctx.solve_written(&request.stands_for, term)? {
+        ctx.unify(request.origin, &value, &request.stands_for)?;
+    }
     if ctx.depth() == request.depth
         && let Some(node) = ctx.cx().store().term(term)
     {
@@ -2647,7 +3256,7 @@ fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit)
         }
     }
     if !request.fact {
-        let fields = candidate.steps.iter().map(|(number, _)| *number).collect();
+        let fields = candidate.steps.fields();
         let at = ctx.loc(request.origin);
         note_use(ctx, candidate.root, fields, at, request_by(request));
     }
@@ -2814,6 +3423,17 @@ fn fitting(
 
 /// A path as a message writes it: the name of its local, or what stands for
 /// one that has none, and its fields.
+///
+/// # Cost
+///
+/// One pass over the steps of the path, one lookup for the local and one for each
+/// step in the cells of the local.
+///
+/// # Called by
+///
+/// [`crate::memory::forget`], `crate::moves::forget_cells`,
+/// `crate::facts::stated_but`, [`crate::facts::state_pair`],
+/// [`crate::tokens::open`].
 pub(crate) fn path_text(ctx: &Ctx, root: Lvl, steps: &[(u32, Name)]) -> String {
     let mut text = match ctx.local_at(root) {
         // The tuple a `match` or a loop left has no name: a token in it is
@@ -2873,7 +3493,7 @@ fn asked_text(ctx: &mut Ctx, asked: &Value) -> String {
 
 /// Where a token went: "`made` went to `take` at line 4".
 fn went_text(ctx: &Ctx, candidate: &Candidate, used: &TokenUse) -> String {
-    let text = path_text(ctx, candidate.root, &candidate.steps);
+    let text = path_text(ctx, candidate.root, &candidate.steps.to_vec());
     let line = line_of(ctx, used.at);
     match &used.by {
         Some(by) => format!("`{text}` went to `{by}` at line {line}"),
@@ -2956,9 +3576,38 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
         let names = ctx.names();
         let wanted = ctx.show(&wanted, &names);
         let found = ctx.show(&found, &names);
-        let path = path_text(ctx, candidate.root, &candidate.steps);
+        let path = path_text(ctx, candidate.root, &candidate.steps.to_vec());
         (path, wanted, found)
     });
+    // An access at the address asked, at another type of the cell: the
+    // address of a view prints as the address it views, so the message says
+    // which type the access there has (`lang.md` 2.10).
+    let retyped = match (full && went.is_empty(), &ended, &recount) {
+        (true, None, None) => {
+            let mut found = None;
+            for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
+                if let Ok(Some(types)) = other_type(ctx, asked, &candidate.ty) {
+                    found = Some((
+                        path_text(ctx, candidate.root, &candidate.steps.to_vec()),
+                        types,
+                    ));
+                    break;
+                }
+            }
+            found
+        }
+        _ => None,
+    };
+    if let Some((path, (held, wanted))) = retyped {
+        let message = format!(
+            "no `{ty}` is in scope for {asks}: `{path}` is at that address with a cell of `{held}`, and the request asks a cell of `{wanted}`"
+        );
+        return ElabError::of(
+            Diagnostic::new(codes::NO_ACCESS_HERE, loc, message)
+                .with_data("binder", Data::str(name))
+                .with_data("request", Data::str(ty)),
+        );
+    }
     let message = match (went.is_empty(), ended, recount) {
         (true, None, Some((path, wanted, found))) => format!(
             "no `{ty}` is in scope for {asks}: `{path}` is at that address with `{found}` cells, and the request writes `{wanted}`; two counts are compared by computation, so the range is named with the count it is held with"
@@ -2992,6 +3641,23 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
     ElabError::of(diagnostic)
 }
 
+/// The error of a request whose comparison with a token in scope went
+/// past a limit of the checker: that token may be the one asked, so it
+/// decides nothing, and it is LUS9002 with the error the request would be
+/// and a note that names the limit (`lang.md` 4.6).
+fn compared_too_deep(error: ElabError) -> ElabError {
+    crate::moves::at_a_limit(
+        error,
+        format!(
+            "comparing a token in scope with the one asked went past a limit of the \
+             checker, an address of more than {} steps or a term deeper than {}, and \
+             stopped: a limit of the compiler",
+            crate::path::MAX_PATH,
+            lus_core::error::MAX_DEPTH,
+        ),
+    )
+}
+
 /// The count the request writes and the count of the range a candidate
 /// holds, where it is the range the request asks with another count
 /// (`lang.md` 3.2). `None` for any other candidate.
@@ -3011,12 +3677,40 @@ fn other_count(
     crate::moves::other_count(ctx, &wanted, &found, origin)
 }
 
+/// The types of the cell of `held` and of `asked`, two accesses at one
+/// address by conversion, where those types differ: a cell of a some-type
+/// and of its full type, or of the full type at two values. `None` otherwise.
+fn other_type(ctx: &mut Ctx, asked: &Value, held: &Value) -> Elab<Option<(String, String)>> {
+    let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
+        return Ok(None);
+    };
+    let (Some(wanted), Some(found)) = (
+        crate::memory::arguments_of(ctx, asked, access, 4)?,
+        crate::memory::arguments_of(ctx, held, access, 4)?,
+    ) else {
+        return Ok(None);
+    };
+    let (Some(wanted_at), Some(found_at)) = (wanted.get(1), found.get(1)) else {
+        return Ok(None);
+    };
+    if !crate::call::converts_as_is(ctx, wanted_at, found_at)?
+        || crate::call::converts_as_is(ctx, &wanted[0], &found[0])?
+    {
+        return Ok(None);
+    }
+    let names = ctx.names();
+    Ok(Some((
+        ctx.show(&found[0], &names),
+        ctx.show(&wanted[0], &names),
+    )))
+}
+
 /// LUS4020: several candidates answer a request (`lang.md` 4.6). The call
 /// names the one it means.
 fn several_answer(ctx: &mut Ctx, request: &Request, candidates: &[&Candidate]) -> ElabError {
     let texts: Vec<String> = candidates
         .iter()
-        .map(|one| path_text(ctx, one.root, &one.steps))
+        .map(|one| path_text(ctx, one.root, &one.steps.to_vec()))
         .collect();
     let asked = request.ty.clone();
     let ty = asked_text(ctx, &asked);
@@ -3062,6 +3756,14 @@ fn cannot_infer(ctx: &mut Ctx, request: &Request) -> ElabError {
 
 /// The file of the module that declares a type, as a message names it:
 /// `vec.lus`.
+///
+/// # Cost
+///
+/// Constant time: a lookup and one format.
+///
+/// # Called by
+///
+/// [`crate::moves::field_outside`], `crate::moves::not_visible`.
 pub(crate) fn module_file(ctx: &Ctx, type_con: TypeConId) -> String {
     let name = ctx
         .type_info(type_con)
@@ -3135,7 +3837,7 @@ fn inside_a_token(
                 kind: crate::moves::Kind::Open {
                     token: crate::moves::Token {
                         root: whole.at.root,
-                        steps: whole.at.steps.clone(),
+                        steps: whole.at.steps.to_vec(),
                     },
                     ctor: *only,
                 },
@@ -3146,7 +3848,7 @@ fn inside_a_token(
         }
         let ty = asked_text(ctx, asked);
         let loc = ctx.loc(request.origin);
-        let text = path_text(ctx, whole.at.root, &whole.at.steps);
+        let text = path_text(ctx, whole.at.root, &whole.at.steps.to_vec());
         let former = former_text(ctx, whole.type_con);
         let file = module_file(ctx, whole.type_con);
         let name = &request.name;
@@ -3204,6 +3906,16 @@ fn holds_the_former(ctx: &Ctx, ctor: CtorId, asked: &Value, rec: u32) -> bool {
 /// type leaves, around what `body` makes: its fields come into scope with
 /// no name, and that is the one use of it, as a pattern binding is
 /// (`lang.md` 4.6). `made` is the move that asks it.
+///
+/// # Cost
+///
+/// One [`at_path`], one [`path_text`], and one `crate::matching::open_token`, which
+/// elaborates `body` once under the fields of the token; the cost is that of
+/// `body` and of the pattern.
+///
+/// # Called by
+///
+/// `crate::moves::write_move`.
 pub fn open(
     ctx: &mut Ctx,
     made: &crate::moves::Move,
@@ -3239,6 +3951,11 @@ fn built_too_deep(ctx: &mut Ctx, request: &Request) -> ElabError {
 }
 
 /// A token in scope that was not used: where it stands, and its type.
+///
+/// # Invariants
+///
+/// `steps` are the fields of the path from the local `root` inwards, as for
+/// [`Unused`], and no use covers the token it names.
 pub(crate) struct Unspent {
     /// The local its path starts at.
     pub root: Lvl,
@@ -3250,12 +3967,30 @@ pub(crate) struct Unspent {
 
 /// Every token the body holds where the checker stands that no use covers,
 /// in scope order: what the facts of `lang.md` 4.6 are stated of.
+///
+/// # Cost
+///
+/// One read of the scope for every token no use covers, as [`unused`], and a clone
+/// of the candidates it keeps: linear in the tokens in scope.
+///
+/// # Called by
+///
+/// `crate::cases::held`.
 pub(crate) fn unspent(ctx: &mut Ctx) -> Elab<Vec<Unspent>> {
     unspent_under(ctx, None)
 }
 
 /// The same, of the tokens whose type former may be this one: the others
 /// are not of it, whatever an unknown is solved to ([`may_answer`]).
+///
+/// # Cost
+///
+/// As [`unspent`], with only the tokens whose type former may be the one given.
+///
+/// # Called by
+///
+/// [`crate::moves::bytes_held`], `crate::facts::pending`,
+/// `crate::facts::accesses`.
 pub(crate) fn unspent_of(
     ctx: &mut Ctx,
     former: impl Into<lus_core::value::Former>,
@@ -3271,28 +4006,46 @@ fn unspent_under(ctx: &mut Ctx, former: Option<Former>) -> Elab<Vec<Unspent>> {
         .filter(|candidate| candidate.used.is_none())
         .map(|candidate| Unspent {
             root: candidate.root,
-            steps: candidate.steps,
+            steps: candidate.steps.to_vec(),
             ty: candidate.ty,
         })
         .collect())
 }
 
 /// Every value in scope and every field of one that the search reaches,
-/// used or not, whose type former may be this one, in scope order: where a
-/// fact of that former that the search reads may stand (`lang.md` 4.6).
+/// used or not, whose type is of this former, in scope order: where a fact of
+/// that former that the search reads stands (`lang.md` 4.6).
+///
+/// # Cost
+///
+/// One read of the scope for every value in scope and every field of one that
+/// the search reaches, whose type former may be the one given, used or not:
+/// linear in the values in scope and the size of the records on them. Then one
+/// [`Ctx::force`] of the type of each, and a copy of the path of each that is
+/// of the former. A path is copied only there: a proof over the cells of a
+/// long array holds a field at each depth, and copying every path would be
+/// quadratic in its length.
+///
+/// # Called by
+///
+/// `crate::facts::frozen_in_scope`, [`crate::memory::pieces`].
 pub(crate) fn every_value(
     ctx: &mut Ctx,
     former: impl Into<lus_core::value::Former>,
 ) -> Elab<Vec<Unspent>> {
-    let wanted = Wanted::Of(former.into().into());
+    let former = former.into();
+    let wanted = Wanted::Of(former.into());
     let scan = scope::read(ctx, ctx.locals_len(), None, true, wanted)?;
-    Ok(scan
-        .candidates
-        .into_iter()
-        .map(|candidate| Unspent {
+    let mut found = Vec::new();
+    for candidate in scan.candidates {
+        if former.arguments(&ctx.force(&candidate.ty)?).is_none() {
+            continue;
+        }
+        found.push(Unspent {
             root: candidate.root,
-            steps: candidate.steps,
+            steps: candidate.steps.to_vec(),
             ty: candidate.ty,
-        })
-        .collect())
+        });
+    }
+    Ok(found)
 }

@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `memory.Access(UART0, _, _)` is in scope for `access`
+error[LUS4018]: there is no access here: no `Access(UART0, _, _)` is in scope for `access`
  --> main.lus:8:12
   |
 8 |     seen = UART0.deref;
   |            ^^^^^^^^^^^
   = binder: access
-  = request: memory.Access(UART0, _, _)
+  = request: Access(UART0, _, _)

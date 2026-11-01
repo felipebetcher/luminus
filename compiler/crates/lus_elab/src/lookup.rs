@@ -209,7 +209,7 @@ pub(crate) fn module_of_path(
     let (mut found, taken) = match scoped(head) {
         Scoped::Module(target) => (target, 1),
         Scoped::Value => return None,
-        Scoped::Outside => match root_part(session, module, &chain) {
+        Scoped::Outside => match root_part(session, module, ast, &parts, &chain) {
             Some(reached) => reached,
             None => match session.silent(module, head)? {
                 Head::Module(target) => (target, 1),
@@ -228,9 +228,44 @@ pub(crate) fn module_of_path(
 
 /// The module a path from a root reaches, and how many names that takes, as
 /// the graph found it: the longest prefix of the path that is one of the
-/// paths the module reaches.
-fn root_part(session: &Session, module: ModuleId, chain: &[ExprId]) -> Option<(ModuleId, usize)> {
+/// paths the module reaches. A path of a tree the checker built for an async
+/// function is no node the graph read, so it is read by its text: the
+/// longest prefix that is a module the file reaches, directly or through the
+/// modules it reaches (`lang.md` 2.5, 2.9).
+fn root_part(
+    session: &Session,
+    module: ModuleId,
+    ast: &Ast,
+    parts: &[Symbol],
+    chain: &[ExprId],
+) -> Option<(ModuleId, usize)> {
     let found = session.module(module)?;
+    if !std::ptr::eq(ast, &found.ast) {
+        let mut text = String::new();
+        let mut reached = None;
+        for (at, part) in parts.iter().enumerate() {
+            if at > 0 {
+                text.push('.');
+            }
+            text.push_str(session.interner.get(*part));
+            // A module the file reaches, or one it reaches through those, which
+            // comes before it in the order of the run and is elaborated.
+            let known = found
+                .imports
+                .iter()
+                .find(|import| !import.silent && import.module == text)
+                .and_then(|import| import.target)
+                .or_else(|| {
+                    session
+                        .module_by_name(&text)
+                        .filter(|target| target.index() < module.index())
+                });
+            if let Some(target) = known {
+                reached = Some((target, at.saturating_add(1)));
+            }
+        }
+        return reached;
+    }
     for (at, expr) in chain.iter().enumerate().rev() {
         let import = found
             .imports

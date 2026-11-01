@@ -6,7 +6,7 @@
 // the block. A cell of one is written and read as a held array's is, and
 // a constant of one is its place in read-only static data.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 
 fives: Option(Array(u64, 5000)) = .Some(value = [5; 5000]);
 
@@ -21,26 +21,26 @@ pick = function (rows: Option(Array(u64, 5000))) -> u64 {
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-some = function (host: Host) -> (host) {
+some = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     data: Array(u64, 5000) = [7; 5000];
     match pick(rows = .Some(value = data)) == 7 { .Yes { puts(text = "the array of a held option ends in 7"); } .No { puts(text = "the held option is wrong"); } };
 };
 
-none = function (host: Host) -> (host) {
+none = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     match pick(rows = .None) == 0 { .Yes { puts(text = "an empty held option gives 0"); } .No { puts(text = "the empty option is wrong"); } };
 };
 
-kept = function (host: Host) -> (host) {
+kept = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     data: Array(u64, 5000) = [9; 5000];
     rows: Option(Array(u64, 5000)) = .Some(value = data);
     match pick(rows) == 9 { .Yes { puts(text = "a held option read out of its cell ends in 9"); } .No { puts(text = "the option in a cell is wrong"); } };
 };
 
-constant = function (host: Host) -> (host) {
+constant = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     match pick(rows = fives) == 5 { .Yes { puts(text = "a held option that is a constant ends in 5"); } .No { puts(text = "the constant option is wrong"); } };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     some();
     none();
     kept();

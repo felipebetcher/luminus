@@ -19,7 +19,7 @@
 //! cell with the work to run: `Lazy`. **A cache is an inference rule**, so the
 //! cell knows what its value rests on: see `Lazy::get`.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::fmt;
 use std::rc::Rc;
 
@@ -29,6 +29,7 @@ use crate::eval::{self, Cx, DefStamp};
 use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, Lvl, MatchId};
 use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::integer::IntegerType;
+use crate::meta::ScopeId;
 use crate::nat::BigUint;
 use crate::term::{PiClass, SortClass};
 
@@ -82,6 +83,15 @@ impl Value {
 
     /// The global a stuck value is stuck on and what waits on it, glued or
     /// not.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it reads the head and the spine of the one value and copies
+    /// nothing.
+    ///
+    /// # Called by
+    ///
+    /// [`Value::call`], `crate::strict::memory::call_of`.
     pub fn global_spine(&self) -> Option<(GlobalId, &[Elim])> {
         match self {
             Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
@@ -91,6 +101,10 @@ impl Value {
     }
 
     /// A global applied once to its arguments, glued or not.
+    ///
+    /// # Cost
+    ///
+    /// Constant, through [`Value::global_spine`].
     pub fn call(&self) -> Option<(GlobalId, &[Value])> {
         match self.global_spine()? {
             (id, [Elim::App(args)]) => Some((id, args)),
@@ -104,12 +118,29 @@ impl Value {
 /// through any. Every part of a value is immutable, so two values with the
 /// same identity read the same, while one of them is kept alive to keep the
 /// addresses from being reused.
-pub(crate) type Identity = [usize; 6];
+pub type Identity = [usize; 6];
 
 impl Value {
     /// The identity of the value, or `None` for one that holds no shared
     /// part and is written as one node: it is as cheap to quote again as to
     /// look up.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it reads the tag of the value and the addresses of the shared
+    /// parts it holds one level down, and never walks into them.
+    ///
+    /// # Invariants
+    ///
+    /// Two values with the same identity read the same only while one of them
+    /// is kept alive, because an address can be reused once its part is freed.
+    /// The tables of [`crate::quote::Quoted`] keep a copy of each value they
+    /// key on.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::quote::unsolved_metas`], `crate::quote::quote_kept`,
+    /// `crate::arith::translate::identities`.
     pub(crate) fn identity(&self) -> Option<Identity> {
         let (tag, a, b, c, spine) = match self {
             Value::Rigid(Head::Var(_) | Head::Global(_) | Head::Decided(_), spine)
@@ -198,11 +229,16 @@ pub enum FormValue {
     End(Value, Value),
     /// The address of a field of the record at that address.
     Field(Value, u32, Name),
+    /// The address of a field of a constructor in the cell at that address.
+    Arm(Value, CtorId, u32),
     /// The cut by field of that access.
     Cut(Value),
     /// The mend of an access to a record: its content, then the shell and
     /// what stands for each field.
     Mend(Value, Rc<[Value]>),
+    /// An empty cell at the other type: the access, then the some-type and
+    /// the values of the parameters it leaves out.
+    Empty(Value, Rc<[Value]>),
     /// The bytes of a string literal.
     Bytes(StrId),
     /// The fact `Frozen` of a string literal.
@@ -224,6 +260,17 @@ pub enum FormValue {
 impl FormValue {
     /// Every value the form holds, in the order it is written. A walk that
     /// looks for a variable or a meta reads these.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of parts the form holds, at most the parts of a
+    /// `Mend`: it builds a new vector and clones each value, a pointer copy per
+    /// part. Does not walk into the values.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::index_unify::occurs`], `crate::zonk::unsolved_in_value`,
+    /// `crate::conv::Conversion::forms`.
     pub fn values(&self) -> Vec<Value> {
         match self {
             FormValue::Bytes(_)
@@ -236,10 +283,11 @@ impl FormValue {
             FormValue::Cell(part)
             | FormValue::Frame(part)
             | FormValue::Field(part, ..)
+            | FormValue::Arm(part, ..)
             | FormValue::Cut(part) => vec![part.clone()],
             FormValue::End(frame, access) => vec![frame.clone(), access.clone()],
             FormValue::Sized(list, proof) => vec![list.clone(), proof.clone()],
-            FormValue::Mend(content, parts) => {
+            FormValue::Mend(content, parts) | FormValue::Empty(content, parts) => {
                 let mut found = vec![content.clone()];
                 found.extend(parts.iter().cloned());
                 found
@@ -284,6 +332,16 @@ pub enum Former {
 impl Former {
     /// The former and the arguments of `forced`, a forced value, when it is
     /// a former applied to arguments.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it reads the head and the spine, and clones the shared
+    /// arguments as a pointer copy.
+    ///
+    /// # Called by
+    ///
+    /// [`Former::arguments`], `lus_elab::tokens::open_part`,
+    /// `lus_elab::moves::parted_of`.
     pub fn of(forced: &Value) -> Option<(Former, Args)> {
         match forced {
             Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
@@ -297,6 +355,10 @@ impl Former {
 
     /// The arguments of `forced`, a forced value, when it is this former
     /// applied to them.
+    ///
+    /// # Cost
+    ///
+    /// Constant, through [`Former::of`].
     pub fn arguments(self, forced: &Value) -> Option<Args> {
         match Former::of(forced) {
             Some((former, args)) if former == self => Some(args),
@@ -305,6 +367,10 @@ impl Former {
     }
 
     /// This former applied to `args`, as it stands once forced.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it builds the value of one call from the shared arguments.
     pub fn applied(self, args: Args) -> Value {
         match self {
             Former::Global(id) => Value::Rigid(Head::Global(id), Spine::one(Elim::App(args))),
@@ -336,17 +402,43 @@ pub enum Elim {
     /// branches need. The branches are not evaluated until a constructor
     /// arrives.
     Match(MatchId, Env),
+    /// The values of the scope of the meta at the head, where it is read in
+    /// another scope: one for each level its solution may name, the
+    /// outermost first (`lang.md` 2.3). It is only ever the first
+    /// elimination of a `Flex`; a `Flex` with none reads its scope as it was
+    /// where it was made.
+    Scope(Args),
 }
 
 /// The eliminations that wait on a stuck value, the first one applied first.
 ///
 /// A spine is shared, not copied: a copy of a stuck value counts, and a
-/// push makes a new run with one more, since every copy keeps its own.
-/// Spines are short and copies are many, so this is the cheap side. Most
-/// spines hold one elimination, a call of a global, so that one is kept in
-/// place and costs no allocation of its own.
+/// push onto a short spine makes a new run with one more, since every copy
+/// keeps its own. Spines are short and copies are many, so this is the cheap
+/// side. Most spines hold one elimination, a call of a global, so that one is
+/// kept in place and costs no allocation of its own.
+///
+/// A spine of [`LONG`] or more eliminations is extended by sharing instead:
+/// the new spine holds the one it extends and the elimination after it. The
+/// projections that reach a field of a record `n` deep, which a walk over
+/// the record pushes one at a time, then cost `n` and not its square, and
+/// the spines of the fields on one path share one chain. Such a spine is
+/// read as one run the first time something reads it as a slice, and that
+/// run is kept with it.
+///
+/// # Invariants
+///
+/// [`Run::None`] is an empty spine, [`Run::One`] has exactly one elimination,
+/// [`Run::Many`] two or more and [`Run::Long`] more than [`LONG`], in the order
+/// they are applied. Every way to build one ([`Spine::push`], [`Extend`],
+/// `From<Vec<Elim>>`) keeps that, so no `Many` holds fewer than two, and the
+/// `len` and `first` of a `Long` are those of its run.
 #[derive(Clone, Default)]
 pub struct Spine(Run);
+
+/// How many eliminations a spine holds in one run at most before a push
+/// shares it instead of copying it.
+const LONG: usize = 8;
 
 /// How a spine holds its eliminations.
 #[derive(Clone, Default)]
@@ -354,8 +446,65 @@ enum Run {
     #[default]
     None,
     One(Elim),
-    /// Two or more.
+    /// Two or more, up to [`LONG`] when made by pushes.
     Many(Rc<[Elim]>),
+    /// More than [`LONG`]: the spine it extends and one elimination after it.
+    Long(Rc<Long>),
+}
+
+/// A spine that shares the spine it extends.
+struct Long {
+    /// The spine extended, which holds at least [`LONG`] eliminations.
+    rest: Spine,
+    /// The elimination after it.
+    last: Elim,
+    /// The first elimination of the whole, kept here so that it is read in
+    /// constant time.
+    first: Elim,
+    /// How many eliminations the whole holds.
+    len: usize,
+    /// The eliminations in one run, made the first time they are read so.
+    flat: OnceCell<Rc<[Elim]>>,
+}
+
+impl Long {
+    /// The eliminations in one run: the run of the nearest spine below that
+    /// has one, then each elimination pushed after it. It walks the chain in
+    /// a loop, since one may be as long as a record is deep.
+    fn run(&self) -> Rc<[Elim]> {
+        let mut pushed = vec![&self.last];
+        let mut below = &self.rest;
+        let base: &[Elim] = loop {
+            match &below.0 {
+                Run::Long(long) => match long.flat.get() {
+                    Some(flat) => break flat,
+                    None => {
+                        pushed.push(&long.last);
+                        below = &long.rest;
+                    }
+                },
+                _ => break below.as_slice(),
+            }
+        };
+        base.iter()
+            .chain(pushed.into_iter().rev())
+            .cloned()
+            .collect()
+    }
+}
+
+// A chain of shared spines is as long as the pushes that made it, so it is
+// let go one link at a time rather than by a recursion as deep as the chain.
+impl Drop for Long {
+    fn drop(&mut self) {
+        let mut next = std::mem::take(&mut self.rest.0);
+        while let Run::Long(long) = next {
+            match Rc::try_unwrap(long) {
+                Ok(mut long) => next = std::mem::take(&mut long.rest.0),
+                Err(_) => break,
+            }
+        }
+    }
 }
 
 impl Spine {
@@ -370,11 +519,65 @@ impl Spine {
     }
 
     /// The eliminations, the first one applied first.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it borrows the one elimination or the shared run, and copies
+    /// nothing. A shared spine read so for the first time makes its run,
+    /// linear in its length, and keeps it; the spines it extends keep none.
     pub fn as_slice(&self) -> &[Elim] {
         match &self.0 {
             Run::None => &[],
             Run::One(elim) => std::slice::from_ref(elim),
             Run::Many(elims) => elims,
+            Run::Long(long) => long.flat.get_or_init(|| long.run()),
+        }
+    }
+
+    /// How many eliminations wait.
+    ///
+    /// # Cost
+    ///
+    /// Constant: a shared run keeps its length.
+    pub fn len(&self) -> usize {
+        match &self.0 {
+            Run::None => 0,
+            Run::One(_) => 1,
+            Run::Many(elims) => elims.len(),
+            Run::Long(long) => long.len,
+        }
+    }
+
+    /// True when no elimination waits.
+    pub fn is_empty(&self) -> bool {
+        matches!(self.0, Run::None)
+    }
+
+    /// The elimination applied first.
+    ///
+    /// # Cost
+    ///
+    /// Constant: a shared run keeps its first elimination.
+    pub fn first(&self) -> Option<&Elim> {
+        match &self.0 {
+            Run::None => None,
+            Run::One(elim) => Some(elim),
+            Run::Many(elims) => elims.first(),
+            Run::Long(long) => Some(&long.first),
+        }
+    }
+
+    /// The elimination applied last.
+    ///
+    /// # Cost
+    ///
+    /// Constant: a shared run keeps its last elimination.
+    pub fn last(&self) -> Option<&Elim> {
+        match &self.0 {
+            Run::None => None,
+            Run::One(elim) => Some(elim),
+            Run::Many(elims) => elims.last(),
+            Run::Long(long) => Some(&long.last),
         }
     }
 
@@ -386,13 +589,49 @@ impl Spine {
             Run::One(Elim::App(args)) => (1, args.as_ptr().addr()),
             Run::One(Elim::Proj(field, name)) => (2 | (*field as usize) << 2, name.0 as usize),
             Run::One(Elim::Match(id, env)) => (3 | (id.index() as usize) << 2, env.address()),
+            Run::One(Elim::Scope(args)) => (5, args.as_ptr().addr()),
             Run::Many(elims) => (4, elims.as_ptr().addr()),
+            Run::Long(long) => (6, Rc::as_ptr(long).addr()),
         }
     }
 
     /// The spine with one more elimination after the others.
+    ///
+    /// # Cost
+    ///
+    /// Constant on an empty spine and on one with one elimination, where it
+    /// allocates the run of two. On a spine of two to [`LONG`] it builds a new
+    /// run and clones every elimination into it, a pointer copy for each:
+    /// linear in the length of the spine, with no sharing of the old run. On
+    /// a longer spine it allocates one link that shares the spine: constant,
+    /// so a spine built by `k` pushes costs `k`.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::apply_at`], [`crate::eval::project_at`],
+    /// [`crate::eval::match_value`].
     pub fn push(&mut self, elim: Elim) {
-        self.extend(std::iter::once(elim));
+        self.0 = match std::mem::take(&mut self.0) {
+            Run::None => Run::One(elim),
+            Run::One(first) => Run::Many([first, elim].into_iter().collect()),
+            Run::Many(run) if run.len() < LONG => {
+                Run::Many(run.iter().cloned().chain([elim]).collect())
+            }
+            Run::Many(run) => Run::Long(Rc::new(Long {
+                first: run[0].clone(),
+                len: run.len().saturating_add(1),
+                rest: Spine(Run::Many(run)),
+                last: elim,
+                flat: OnceCell::new(),
+            })),
+            Run::Long(long) => Run::Long(Rc::new(Long {
+                first: long.first.clone(),
+                len: long.len.saturating_add(1),
+                rest: Spine(Run::Long(long)),
+                last: elim,
+                flat: OnceCell::new(),
+            })),
+        };
     }
 }
 
@@ -430,23 +669,9 @@ impl FromIterator<Elim> for Spine {
 
 impl Extend<Elim> for Spine {
     fn extend<I: IntoIterator<Item = Elim>>(&mut self, elims: I) {
-        let mut elims = elims.into_iter();
-        if let Run::None = self.0 {
-            let Some(first) = elims.next() else {
-                return;
-            };
-            self.0 = Run::One(first);
+        for elim in elims {
+            self.push(elim);
         }
-        let Some(second) = elims.next() else {
-            return;
-        };
-        let before = std::mem::take(&mut self.0);
-        let run: Rc<[Elim]> = match before {
-            Run::One(first) => [first, second].into_iter().chain(elims).collect(),
-            Run::Many(run) => run.iter().cloned().chain([second]).chain(elims).collect(),
-            Run::None => [second].into_iter().chain(elims).collect(),
-        };
-        self.0 = Run::Many(run);
     }
 }
 
@@ -464,7 +689,11 @@ impl IntoIterator for Spine {
     type IntoIter = Elims;
 
     fn into_iter(self) -> Elims {
-        Elims { run: self.0, at: 0 }
+        let run = match self.0 {
+            Run::Long(long) => Run::Many(Rc::clone(long.flat.get_or_init(|| long.run()))),
+            run => run,
+        };
+        Elims { run, at: 0 }
     }
 }
 
@@ -490,6 +719,8 @@ impl Iterator for Elims {
                 self.at = self.at.saturating_add(1);
                 elim
             }
+            // A shared spine is read as its run before it is taken.
+            Run::Long(_) => None,
         }
     }
 }
@@ -507,8 +738,13 @@ pub struct Closure {
 
 impl Closure {
     /// Which closure this is: its environment by where it is kept, and its
-    /// telescope and body by their ids.
-    fn identity(&self) -> (usize, usize, usize) {
+    /// telescope and body by their ids. Kept as a key, the closure is kept
+    /// too, so that no other environment takes the address.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one address and two ids, and nothing is walked.
+    pub(crate) fn identity(&self) -> (usize, usize, usize) {
         (
             self.env.address(),
             self.telescope.index() as usize,
@@ -530,8 +766,34 @@ impl Closure {
 /// pushed, and that is how it is stored: each node is an environment of its
 /// own. Its `prev` is the environment it was pushed onto, which is also the
 /// first half of its tree, and the second half of its tree is `prev.next`.
+///
+/// # Invariants
+///
+/// Every node is the head of an environment of its own: `len` is the number of
+/// values of the environment it heads, `prev` is the environment it was pushed
+/// onto, and the trees follow the skew-binary sizes, only the first two of
+/// which may be equal. Nothing mutates a node once it is made, so a closure
+/// that kept an environment sees the same values for ever, and `address` of an
+/// environment is its identity while a copy lives. The one exception is
+/// [`Spares`], which takes a node back only when no copy of its environment is
+/// alive.
+///
+/// `lineage` of a node says, when it is known, which scope the environment
+/// is: the values the elaborator gave the binders of the scope ending at a
+/// node of the tree of scopes ([`crate::meta::ScopeId`]), then a run of
+/// variables each at its own level. A metavariable made in a scope on that
+/// path reads its scope here as it was ([`Env::lineage`]).
 #[derive(Clone, Default)]
 pub struct Env(Option<Rc<Node>>);
+
+/// Which scope an environment is: the values the elaborator gave the
+/// binders of the scope ending at `top`, none where `top` is `None`, then
+/// `vars` variables, each at its own level.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Lineage {
+    pub top: Option<ScopeId>,
+    pub vars: u32,
+}
 
 /// One block of the list, and the root of the first tree of the environment
 /// it heads.
@@ -539,6 +801,8 @@ struct Node {
     held: Held,
     /// How many values the environment this node heads holds.
     len: u32,
+    /// Which scope the environment is, when it is known.
+    lineage: Option<Lineage>,
     /// How many values the tree rooted here holds.
     count: u32,
     /// How many blocks the tree rooted here holds: `2^k - 1`.
@@ -599,6 +863,10 @@ impl Env {
     }
 
     /// How many values it holds.
+    ///
+    /// # Cost
+    ///
+    /// Constant: the head node holds the length.
     pub fn len(&self) -> u32 {
         self.first().map_or(0, |node| node.len)
     }
@@ -610,6 +878,10 @@ impl Env {
 
     /// True when the two are one environment, not two that hold equal
     /// values: what is read in one is what is read in the other.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one pointer comparison, never a walk of the values.
     pub fn is_same(&self, other: &Env) -> bool {
         match (&self.0, &other.0) {
             (Some(one), Some(two)) => Rc::ptr_eq(one, two),
@@ -641,6 +913,49 @@ impl Env {
         self.cons(Held::One(value, Some(Rc::new(ty))))
     }
 
+    /// The environment with the value the elaborator gives the binder of
+    /// the node `scope` of the tree of scopes, whose parent is `parent`.
+    /// Where this environment is the scope of `parent`, the new one is the
+    /// scope of `scope`.
+    ///
+    /// # Cost
+    ///
+    /// As [`Env::push`]: one node.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::push`.
+    pub fn push_in_scope(
+        &self,
+        value: Value,
+        ty: Option<Value>,
+        (scope, parent): (ScopeId, Option<ScopeId>),
+    ) -> Env {
+        let held = Held::One(value, ty.map(Rc::new));
+        let lineage = match self.lineage() {
+            Some(Lineage { top, vars: 0 }) if top == parent => Some(Lineage {
+                top: Some(scope),
+                vars: 0,
+            }),
+            _ => self.lineage_after(&held),
+        };
+        Env(Some(Rc::new(self.node_with(held, lineage))))
+    }
+
+    /// Which scope the environment is, when it is known: a metavariable
+    /// made in a scope on that path reads its scope here as it was
+    /// (`lang.md` 2.3).
+    ///
+    /// # Cost
+    ///
+    /// Constant: the head node keeps it.
+    pub fn lineage(&self) -> Option<Lineage> {
+        match self.first() {
+            Some(node) => node.lineage,
+            None => Some(Lineage { top: None, vars: 0 }),
+        }
+    }
+
     /// The push itself: when the first two trees have one size, the new block
     /// joins them into a tree of twice that size and one more; otherwise it
     /// is a tree of one in front.
@@ -648,8 +963,37 @@ impl Env {
         Env(Some(Rc::new(self.node(held))))
     }
 
+    /// Which scope the environment is once `held` is pushed with no node of
+    /// the tree of scopes: one more variable of the run, where each value of
+    /// `held` is the variable of its own level, and not known otherwise.
+    fn lineage_after(&self, held: &Held) -> Option<Lineage> {
+        let Lineage { top, vars } = self.lineage()?;
+        let len = self.len();
+        let itself = |at: u32, value: &Value| {
+            matches!(value, Value::Rigid(Head::Var(level), spine)
+                if level.0 == at && spine.is_empty())
+        };
+        let all = match held {
+            Held::One(value, _) => itself(len, value),
+            Held::Many(values) => values
+                .iter()
+                .zip(len..)
+                .all(|(value, at)| itself(at, value)),
+        };
+        all.then(|| Lineage {
+            top,
+            vars: vars.saturating_add(held.len()),
+        })
+    }
+
     /// The node that heads this environment with `held` pushed onto it.
     fn node(&self, held: Held) -> Node {
+        let lineage = self.lineage_after(&held);
+        self.node_with(held, lineage)
+    }
+
+    /// The same, of a known lineage.
+    fn node_with(&self, held: Held, lineage: Option<Lineage>) -> Node {
         let own = held.len();
         let joined = self.first().and_then(|first| {
             let second = first.next.first()?;
@@ -663,6 +1007,7 @@ impl Env {
         Node {
             held,
             len: self.len().saturating_add(own),
+            lineage,
             count: below.saturating_add(own),
             size,
             prev: self.clone(),
@@ -671,6 +1016,11 @@ impl Env {
     }
 
     /// The type of the variable bound at a level, when it was said.
+    ///
+    /// # Cost
+    ///
+    /// One [`Env::slot`] walk: logarithmic in the number of blocks of the
+    /// environment.
     pub fn type_at(&self, level: Lvl) -> Option<&Value> {
         let back = self.len().checked_sub(1)?.checked_sub(level.0)?;
         let (node, back) = self.slot(Ix(back))?;
@@ -678,6 +1028,11 @@ impl Env {
     }
 
     /// The value bound at a level, as it was pushed and without forcing it.
+    ///
+    /// # Cost
+    ///
+    /// One [`Env::lookup`]: logarithmic in the number of blocks of the
+    /// environment.
     pub fn at_level(&self, level: Lvl) -> Option<&Value> {
         let back = self.len().checked_sub(1)?.checked_sub(level.0)?;
         self.lookup(Ix(back))
@@ -686,6 +1041,16 @@ impl Env {
     /// The environment with every value of `values`, the first one outermost.
     /// Two or more go in as one block, so the push costs the run and one
     /// node, however many values there are.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of values given, to collect them into one run, and
+    /// one node allocation, however many they are. No value is copied beyond a
+    /// pointer copy. Zero values or one go in with no run.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::close_body`].
     pub fn extend(&self, values: impl IntoIterator<Item = Value>) -> Env {
         let mut values = values.into_iter();
         match values.size_hint() {
@@ -706,6 +1071,16 @@ impl Env {
     /// The same for a shared run of values, which goes in as one block: one
     /// allocation for the run, and no value copied. A run of none leaves the
     /// environment as it is.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one node allocation that shares the run, and no value is
+    /// copied. It reads at most the first two nodes of `self` to see whether
+    /// the trees join.
+    ///
+    /// # Called by
+    ///
+    /// [`Env::extend`], [`crate::eval::apply_fix`].
     pub fn extend_shared(&self, values: &Args) -> Env {
         if values.is_empty() {
             return self.clone();
@@ -715,6 +1090,15 @@ impl Env {
 
     /// The shared run of `len` values whose outermost is at index `first`,
     /// when one block of the environment is exactly those values.
+    ///
+    /// # Cost
+    ///
+    /// One [`Env::slot`] walk: logarithmic in the number of blocks, and a
+    /// pointer copy of the run when it is found.
+    ///
+    /// # Called by
+    ///
+    /// `crate::eval::eval_list`.
     pub(crate) fn run_at(&self, first: Ix, len: usize) -> Option<Args> {
         let (node, back) = self.slot(first)?;
         match &node.held {
@@ -725,6 +1109,11 @@ impl Env {
 
     /// What the variable at this index stands for, or `None` when the index
     /// reaches past the environment.
+    ///
+    /// # Cost
+    ///
+    /// One [`Env::slot`] walk: logarithmic in the number of blocks of the
+    /// environment, never linear in the number of values.
     pub fn lookup(&self, ix: Ix) -> Option<&Value> {
         let (node, back) = self.slot(ix)?;
         node.held.value(back)
@@ -788,6 +1177,13 @@ impl fmt::Debug for Env {
 /// the call returned, emptied and kept for the next call. A call pushes its
 /// arguments as one node, and most calls leave no closure over it behind,
 /// so the allocation of one call serves the next.
+///
+/// # Invariants
+///
+/// A node kept in `nodes` holds nothing ([`Node::spare`]) and is owned by
+/// `Spares` alone, since [`Spares::keep`] stores it only when no other copy of
+/// its environment is alive. `kept` is the number of the first slots that
+/// hold one, and never passes [`Spares::MOST`].
 pub(crate) struct Spares {
     nodes: [Cell<Option<Rc<Node>>>; Spares::MOST],
     kept: Cell<usize>,
@@ -809,6 +1205,15 @@ impl Spares {
     const MOST: usize = 16;
 
     /// [`Env::extend_shared`], in a node kept here when there is one.
+    ///
+    /// # Cost
+    ///
+    /// Constant: as [`Env::extend_shared`], with the node written into a kept
+    /// allocation when one is there and no other copy of it is held.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::apply_at`].
     pub(crate) fn extend_shared(&self, env: &Env, values: &Args) -> Env {
         if values.is_empty() {
             return env.clone();
@@ -837,6 +1242,15 @@ impl Spares {
     /// Keeps the node `env` starts with when no other copy of `env` is
     /// alive, after dropping what it held. Nothing can read the node again
     /// or know its address: a copy would have been one more count.
+    ///
+    /// # Cost
+    ///
+    /// Constant, but dropping what the node held can free a chain of nodes that
+    /// nothing else holds, which costs one step for each of them.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::apply_at`].
     pub(crate) fn keep(&self, env: Env) {
         let Env(Some(mut node)) = env else {
             return;
@@ -857,6 +1271,7 @@ impl Node {
         Node {
             held: Held::One(Value::Integer(IntegerType::U64, 0), None),
             len: 0,
+            lineage: None,
             count: 0,
             size: 0,
             prev: Env::empty(),
@@ -922,6 +1337,14 @@ struct Glued {
 /// work that read none is kept for good, and one that read some is kept with
 /// the stamp of the innermost definition in force and used again only while
 /// that very definition is still there.
+///
+/// # Invariants
+///
+/// Every copy shares one cell. The cell holds a value only when the work that
+/// filled it was run, and then with the stamp of the local definition it
+/// read, if any; it is used again only while that definition is in force. The
+/// cell is taken and put back while it is read, so a work that asks for its
+/// own cell finds it empty and computes it again.
 #[derive(Clone)]
 pub struct Lazy {
     glued: Rc<Glued>,
@@ -929,6 +1352,10 @@ pub struct Lazy {
 
 impl Lazy {
     /// A value that `work` computes when someone first asks.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one allocation for the cell and its work. The work is not run.
     pub fn new(work: Work) -> Lazy {
         Lazy {
             glued: Rc::new(Glued {
@@ -939,6 +1366,10 @@ impl Lazy {
     }
 
     /// A value that is already there and rests on nothing.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one allocation, holding the value already computed.
     pub fn ready(value: Value) -> Lazy {
         Lazy {
             glued: Rc::new(Glued {
@@ -953,6 +1384,27 @@ impl Lazy {
 
     /// The value, computed now if the cell holds none that still stands. Every
     /// copy of this `Lazy` shares the answer.
+    ///
+    /// # Cost
+    ///
+    /// A [`Lazy::peek`] when the cell is full, which is constant and clones the
+    /// value as a pointer copy. Otherwise it runs the work once and keeps the
+    /// value: the cost of that evaluation, one [`crate::eval::eval_at`], one
+    /// [`crate::eval::apply_at`] and so on, as its `Work` names. A work that
+    /// read a local definition is kept only for as long as that definition
+    /// stands, so it runs again when the definition is gone and comes back. The
+    /// work of a chain of `Apply`, `Project` and `Match` forces the cell it is
+    /// made on first, so a call built on a call pays for each link once.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::eval::whnf` checks this again: a transparent global unfolds
+    /// to its body (`lang.md` 2.2).
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::callee_global`], [`crate::eval::force_written`],
+    /// [`crate::eval::local_value`], `crate::quote::quote_in`.
     pub fn get(&self, cx: &Cx, depth: u32) -> Result<Value, CoreError> {
         if let Some(value) = self.peek(cx) {
             return Ok(value);
@@ -1014,6 +1466,16 @@ impl Lazy {
     /// The value when it has been computed and still stands, and `None`
     /// otherwise. It is what lets a printer show a glued value without forcing
     /// it, and what says whether `get` has work to do.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it takes the cell and puts it back, and clones the value as a
+    /// pointer copy. When the value rests on a local definition it asks
+    /// [`crate::eval::Cx::def_is_live`], and counts the read.
+    ///
+    /// # Called by
+    ///
+    /// [`Lazy::get`], [`crate::eval::force_at`].
     pub fn peek(&self, cx: &Cx) -> Option<Value> {
         // The cell is taken and put back: a `Content` gives no reference to what it holds,
         // and a `RefCell` would fail if the work asked for this very value

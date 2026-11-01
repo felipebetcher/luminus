@@ -133,6 +133,7 @@ impl Lexer<'_> {
                 b'&' => self.punctuation(TokenKind::Amp, 1),
                 b'^' => self.punctuation(TokenKind::Caret, 1),
                 b'|' => self.punctuation(TokenKind::Pipe, 1),
+                b'#' => self.punctuation(TokenKind::Hash, 1),
                 // A `//` was taken for a comment already, so this is a slash.
                 b'/' => self.punctuation(TokenKind::Slash, 1),
                 // The longest token wins.
@@ -409,6 +410,7 @@ fn starts_a_token(c: char) -> bool {
             | '&'
             | '^'
             | '|'
+            | '#'
             | '"'
             | '_'
     ) || c.is_ascii_alphanumeric()
@@ -478,7 +480,7 @@ mod tests {
     #[test]
     fn every_punctuation_has_its_kind() {
         assert_eq!(
-            clean("( ) { } [ ] , : ; . ... = == -> => * < + - / % << >> & ^ |"),
+            clean("( ) { } [ ] , : ; . ... = == -> => * < + - / % << >> & ^ | #"),
             vec![
                 TokenKind::LParen,
                 TokenKind::RParen,
@@ -506,8 +508,24 @@ mod tests {
                 TokenKind::Amp,
                 TokenKind::Caret,
                 TokenKind::Pipe,
+                TokenKind::Hash,
             ]
         );
+    }
+
+    #[test]
+    fn a_hash_ends_a_bad_run_and_stands_alone_before_a_bracket() {
+        // `#[` is two tokens: the parser reads them together (`lang.md` 2.1).
+        assert_eq!(
+            clean("#[inline]"),
+            vec![
+                TokenKind::Hash,
+                TokenKind::LBracket,
+                TokenKind::Name,
+                TokenKind::RBracket
+            ]
+        );
+        assert_eq!(kinds("@#"), vec![TokenKind::Error, TokenKind::Hash]);
     }
 
     #[test]
@@ -634,6 +652,8 @@ mod tests {
             ("ref", TokenKind::KwRef),
             ("mut", TokenKind::KwMut),
             ("deref", TokenKind::KwDeref),
+            ("async", TokenKind::KwAsync),
+            ("await", TokenKind::KwAwait),
         ];
         for (word, kind) in words {
             assert_eq!(clean(word), vec![kind], "{word}");
@@ -907,7 +927,7 @@ mod tests {
 
     #[test]
     fn a_character_that_starts_no_token_is_one_error_for_the_whole_run() {
-        let text = "a @#$ b";
+        let text = "a @$? b";
         assert_eq!(
             kinds(text),
             vec![TokenKind::Name, TokenKind::Error, TokenKind::Name]
@@ -917,7 +937,7 @@ mod tests {
 
     #[test]
     fn a_bad_run_names_its_first_character() {
-        let (_, diags) = run("@#");
+        let (_, diags) = run("@$");
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].message, "found `@`");
         assert_eq!(diags[0].data, vec![("found", Data::Str("`@`".to_string()))]);

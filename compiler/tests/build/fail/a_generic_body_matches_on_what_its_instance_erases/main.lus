@@ -19,7 +19,7 @@ which = function (T: Type, x: Pick(T), n: u64) -> (value: T, n: u64) {
     }
 };
 
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     (n) = which(x = .A(value = 5), n = seed(), T = Nat);
     exit(status = n)
 };

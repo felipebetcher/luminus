@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert};
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, SavedDefs, Unfolding, close_body, force, force_at_with};
+use lus_core::eval::{Cx, SavedDefs, Unfolding, force, force_at_with};
 use lus_core::ids::{GlobalId, Lvl, MetaId, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
@@ -36,6 +36,12 @@ use rename::{RenameError, rename};
 
 /// Where an equation was made: the place in the source, and the names of the
 /// locals by level. The depth of the context is the number of names.
+///
+/// # Invariants
+///
+/// `names` has one entry for each local in scope, outermost first, so the depth
+/// of the context is its length. It is shared, not copied, with every equation
+/// made at the same scope.
 #[derive(Clone, Debug)]
 pub struct UnifyAt {
     /// The use that made the equation.
@@ -53,6 +59,11 @@ impl UnifyAt {
 
 /// Where a comparison found two values different: the sub-values, the path
 /// to them, and the binders they stand under, outermost first.
+///
+/// # Invariants
+///
+/// `left` and `right` stand under the binders of the comparison, `under`, which
+/// `path` went through; they are read at the depth of the equation plus those.
 #[derive(Clone, Debug)]
 pub struct Found {
     /// What was found there.
@@ -66,6 +77,12 @@ pub struct Found {
 }
 
 /// An equation that cannot hold: what LUS2001 is made of.
+///
+/// # Invariants
+///
+/// `left` and `right` are the two sides as the equation was made. `found`, when
+/// set, is a place inside them; `defs` are the local definitions in force where
+/// the equation was made, which printing and forcing must be done under.
 #[derive(Clone)]
 pub struct Mismatch {
     /// Where the equation was made.
@@ -79,12 +96,22 @@ pub struct Mismatch {
     pub found: Option<Found>,
     /// The local definitions the values are to be forced and printed under.
     pub defs: SavedDefs,
+    /// What the place the equation stands at adds to the error.
+    pub notes: Vec<String>,
 }
 
 impl Mismatch {
     /// The equation between two values as it was made, with no difference
     /// found in it yet. A cast of `lang.md` 3.4 keeps one so that the value it
     /// stands at reports it when the equation of an argument does not hold.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it moves what it is given.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::equation_at`.
     pub fn between(at: UnifyAt, left: Value, right: Value, defs: SavedDefs) -> Mismatch {
         Mismatch {
             at,
@@ -92,6 +119,7 @@ impl Mismatch {
             right,
             found: None,
             defs,
+            notes: Vec::new(),
         }
     }
 }
@@ -239,6 +267,7 @@ impl Postponed {
             right: self.right.clone(),
             found,
             defs: self.defs.clone(),
+            notes: Vec::new(),
         })
     }
 }
@@ -277,6 +306,15 @@ impl From<Failed> for EndError {
 }
 
 /// The equations of one definition at a time.
+///
+/// # Invariants
+///
+/// `postponed` is in the order the equations were made, and a pass tries them in
+/// that order. A mark names one equation, or all the parts a pinned step made of
+/// one. `made` is the mark of the equation the last [`Unifier::unify`] left
+/// waiting, and `None` when it left none. `reported` is set only at the end of a
+/// definition, by `record_waiting`. The whole unifier is `Clone`, and a
+/// [`crate::ctx::Ctx::checkpoint`] copies it with its waiting equations.
 #[derive(Clone, Default)]
 pub struct Unifier {
     postponed: Vec<Postponed>,
@@ -287,8 +325,10 @@ pub struct Unifier {
     /// The number of metas there were when the definition began.
     first_meta: u32,
     /// For each `Runtime` meta the elaborator announced, the local definitions
-    /// that were in force where it was made.
-    runtime: BTreeMap<MetaId, SavedDefs>,
+    /// that were in force where it was made. It is shared with the copies a
+    /// checkpoint takes, and copied only where a meta is announced while one
+    /// holds it.
+    runtime: Rc<BTreeMap<MetaId, SavedDefs>>,
     /// The equations that wait at the end of the definition, as LUS2002
     /// lists them, each with the metas it mentions.
     reported: Vec<Postponed>,
@@ -302,10 +342,19 @@ impl Unifier {
 
     /// Marks the start of a definition: the metas made from here on are its
     /// own.
+    ///
+    /// # Cost
+    ///
+    /// Empties the waiting equations, the announced metas and the reported ones:
+    /// linear in what they hold.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::begin_definition`, `crate::top::item_statement`.
     pub fn begin_definition(&mut self, cx: &Cx) {
         self.first_meta = cx.metas().count();
         self.postponed.clear();
-        self.runtime.clear();
+        self.runtime = Rc::default();
         self.reported.clear();
     }
 
@@ -317,12 +366,41 @@ impl Unifier {
     /// `?m = succ(a)` and `?m = succ(b)` are one equation, and outside it they
     /// are two programs, so a solution found inside the branch is not the
     /// value that runs.
+    ///
+    /// # Cost
+    ///
+    /// Copies the stack of local definitions in force ([`Cx::save_defs`]), linear in
+    /// their number, and keeps it with the meta.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::meta_in_scope`.
     pub fn made_runtime(&mut self, cx: &Cx, meta: MetaId) {
-        self.runtime.insert(meta, cx.save_defs());
+        Rc::make_mut(&mut self.runtime).insert(meta, cx.save_defs());
     }
 
     /// Makes `left`, what was found, equal to `right`, what was expected. `Ok`
     /// means they are equal or the equation waits.
+    ///
+    /// # Cost
+    ///
+    /// One [`convert`] of the two values in `Full` mode, whose cost is the core's
+    /// (it reads both as far as they differ), and a copy of the stack of local
+    /// definitions for the equation. A difference is looked at once more to see
+    /// whether it waits on an unknown (`waits_on_an_argument`: a force and a walk of
+    /// the unknowns of each differing part).
+    ///
+    /// When the comparison solves a meta, one [`Unifier::settle`] pass follows: every
+    /// waiting equation whose last try read something that changed (a solved meta,
+    /// a new edge of the level graph, a solution taken back) is converted again, and
+    /// passes go on until one solves nothing. So one solution costs a conversion for
+    /// each stale waiting equation, once per pass, and a definition with `w` equations
+    /// waiting and `s` solutions can do `s` times `w` conversions. An equation
+    /// none of whose reads changed is kept without a try.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::ctx::Ctx::unify`].
     pub fn unify(
         &mut self,
         cx: &mut Cx,
@@ -390,8 +468,73 @@ impl Unifier {
         Ok(())
     }
 
+    /// Solves an unknown that stands in its own scope with a term written
+    /// there already, as a solution found by comparison would, and tries the
+    /// waiting equations again. A request answered by a term
+    /// the elaborator made gives its unknown that term: reading the value
+    /// back would walk every part it shares with another as often as it is
+    /// shared. False, with nothing done, where the unknown is solved, stands
+    /// under a spine, is read at run time, or the term names a level its
+    /// scope does not keep; the caller then compares the two.
+    ///
+    /// # Cost
+    ///
+    /// One walk of the term for the variables it names, one evaluation of
+    /// it where the unknown was made, then one pass over the waiting
+    /// equations, as a solution by comparison costs.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::ctx::Ctx::solve_written`].
+    pub fn solve_written(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        unknown: &Value,
+        term: TermId,
+    ) -> Result<bool, UnifyError> {
+        let Value::Flex(meta, spine) = unknown else {
+            return Ok(false);
+        };
+        let meta = *meta;
+        if !spine.is_empty()
+            || cx.metas().lookup(meta).is_some()
+            || !Solver::new(&self.runtime).may_solve(cx, meta)
+        {
+            return Ok(false);
+        }
+        let depth = cx.metas().depth(meta);
+        let kept = cx.metas().kept(meta);
+        let named = lus_core::strict::variables_named(cx, term, depth)?;
+        let inside = named.iter().all(|ix| {
+            depth
+                .0
+                .checked_sub(ix.saturating_add(1))
+                .is_some_and(|level| kept.contains(&Lvl(level)))
+        });
+        if !inside {
+            return Ok(false);
+        }
+        // The value is what the term reads where the unknown was made, as
+        // a solution by comparison is.
+        let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env.clone();
+        let solution = lus_core::eval::eval(cx, &env, term)?;
+        cx.metas_mut().solve(meta, solution, term)?;
+        self.round(cx, levels)?;
+        Ok(true)
+    }
+
     /// Ends a definition: the pinned step, the holes, then the first error
     /// among what is left.
+    ///
+    /// # Cost
+    ///
+    /// One [`Unifier::settle`] and one [`Unifier::decide`]: see their costs.
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::define`, `crate::top::declare`,
+    /// [`crate::ctx::Ctx::end_of_definition`].
     pub fn end_of_definition(
         &mut self,
         cx: &mut Cx,
@@ -410,6 +553,19 @@ impl Unifier {
     /// a cast whether its two types are known. The pinned step of 2.3 waits for
     /// [`Unifier::decide`] instead, because it is never gone back on and a
     /// cast still holds the equation it left behind here.
+    ///
+    /// # Cost
+    ///
+    /// A pass over the waiting equations ([`Unifier::round`]), then the pinned step.
+    /// The pinned step looks for its oldest candidate by reading every waiting
+    /// equation in turn (a force of both sides and a walk of their unknowns),
+    /// once for each candidate it takes, and a pass follows each, so it is
+    /// quadratic in the number of waiting equations.
+    ///
+    /// # Called by
+    ///
+    /// [`Unifier::end_of_definition`], `crate::ctx::Ctx::settle_equations`,
+    /// `crate::holes::Decide::refute_with`, `crate::holes::Decide::refute_under`.
     pub fn settle(&mut self, cx: &mut Cx, levels: &mut LevelGraph) -> Result<(), EndError> {
         // A meta may have been solved after the last equation was tried, so
         // an equation that became true is found true here and never reported.
@@ -419,6 +575,23 @@ impl Unifier {
 
     /// Takes the pinned step of `lang.md` 2.3, decides the holes, and reports
     /// the first error among what is left.
+    ///
+    /// # Cost
+    ///
+    /// A pass and the pinned step as in [`Unifier::settle`], then one visit of every
+    /// meta the definition made. For each unsolved erased one, one call of
+    /// `holes.solve`, a pass over the waiting equations if it solved, and, if not, one
+    /// `quote` of its type to see whether it holds unknowns; the held ones are asked
+    /// again until a round decides none. So up to the number of metas times the
+    /// number of waiting equations, plus what the solver costs. At the end the
+    /// unknowns of every waiting equation are listed (`record_waiting`: a walk of both
+    /// sides of each).
+    ///
+    /// # Called by
+    ///
+    /// [`Unifier::end_of_definition`], `crate::reads::Reads::decide`,
+    /// `crate::holes::Decide::solve`, `crate::holes::Decide::search`,
+    /// `crate::holes::Decide::ask`.
     pub fn decide(
         &mut self,
         cx: &mut Cx,
@@ -496,7 +669,8 @@ impl Unifier {
             return Vec::new();
         };
         cx.metas().begin_reading();
-        let quoted = quote(cx, Lvl(0), &ty, QuoteMode::Folded);
+        let depth = cx.metas().depth(meta);
+        let quoted = quote(cx, depth, &ty, QuoteMode::Folded);
         let read = cx.metas().end_reading();
         if quoted.is_err() {
             return Vec::new();
@@ -511,14 +685,26 @@ impl Unifier {
         self.postponed.len()
     }
 
-    /// The mark of the equation the last [`Unifier::unify`] left waiting, when
-    /// it left one.
+    /// The mark of the equation the last [`Unifier::unify`] left waiting, when it
+    /// left one.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::waiting_equation`.
     pub fn made(&self) -> Option<u32> {
         self.made
     }
 
     /// Whether the equation of a mark still waits. One that no longer does was
     /// found true, or was taken back.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the waiting equations, linear in their number.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::equation_waits`.
     pub fn waits(&self, mark: u32) -> bool {
         self.postponed.iter().any(|equation| equation.mark == mark)
     }
@@ -530,18 +716,42 @@ impl Unifier {
     /// between the type it had and that one owes nothing. A cast is made only
     /// between two types that hold no unknown, so the equation could have
     /// solved none either.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the waiting equations, linear in their number.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::forget_equation`.
     pub fn forget(&mut self, mark: u32) {
         self.postponed.retain(|equation| equation.mark != mark);
     }
 
     /// Holds one equation while a cast of `lang.md` 3.4 is worked out over it:
     /// it is not tried again and it is not reported until it is let go.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the waiting equations, linear in their number.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::hold_equation`.
     pub fn hold(&mut self, mark: u32) {
         self.set_held(mark, true);
     }
 
     /// Lets a held equation go again, which is what happens when no cast could
     /// be made: the equation is the unifier's own once more.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the waiting equations, linear in their number.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::release_equation`.
     pub fn release(&mut self, mark: u32) {
         self.set_held(mark, false);
     }
@@ -571,6 +781,15 @@ impl Unifier {
     /// A meta is mentioned when it stands anywhere in either side, through
     /// the solution of another meta too. None of these is a difference, so
     /// each one has no `found`.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the reported equations, each searched for the meta, and a copy of
+    /// each that mentions it.
+    ///
+    /// # Called by
+    ///
+    /// `crate::error::Ctx::unsolved`.
     pub fn waiting_on(&self, meta: MetaId) -> Vec<Mismatch> {
         self.reported
             .iter()
@@ -923,6 +1142,19 @@ fn waits_on_its_arguments(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<bool
 /// as a reader of it would see it. A meta reached only through the solution
 /// of another one counts, and a solved meta does not. The term is read
 /// without being written.
+///
+/// # Cost
+///
+/// One [`lus_core::quote::unsolved_metas`] of the value: a walk of the whole
+/// value in `Folded` mode, with each solved meta replaced by its solution.
+/// Callers that ask it of many values, or of one value at many places, walk it
+/// each time.
+///
+/// # Called by
+///
+/// `crate::tokens::mentions_an_unknown`, `crate::equal_types::is_known`,
+/// `crate::ctx::Ctx::decide_holes_in`, `crate::call::waits_for_tokens`,
+/// `crate::call::pairs_before_requests`.
 pub fn mentioned_metas(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Vec<MetaId>, CoreError> {
     lus_core::quote::unsolved_metas(cx, depth, value)
 }
@@ -970,9 +1202,20 @@ impl<'a> Solver<'a> {
         }
     }
 
-    /// Solves `meta`, applied to the variables of `pattern`, with `value`, and
-    /// says whether it did. A check that the renaming failed is a `false`, and
+    /// Solves `meta`, read as `pattern` says, with `value`, and says
+    /// whether it did. A check that the renaming failed is a `false`, and
     /// the equation waits.
+    ///
+    /// The solution is written in the scope of the meta (`lang.md` 2.3).
+    /// Where the meta reads its own scope and is not called, and the value
+    /// passed the checks as it stands, the value itself is the solution, and
+    /// no lambda is built. Otherwise the term the renaming wrote is
+    /// evaluated where the meta was made.
+    ///
+    /// # Cost
+    ///
+    /// One renaming of the value ([`rename()`]), and an evaluation of what it
+    /// wrote where the value could not stand as it is.
     fn solve(
         &mut self,
         cx: &mut Cx,
@@ -984,42 +1227,40 @@ impl<'a> Solver<'a> {
         if !self.may_solve(cx, meta) {
             return Ok(false);
         }
-        // `?m(x)(y)` is `v` when `?m(x)` is the function of `y` whose body is
+        let depth = cx.metas().depth(meta);
+        // `?m(y)` is `v` when `?m` is the function of `y` whose body is
         // `v`: the binders of that function are the ones the type of the
-        // meta gives it. A type that is no such function yet says nothing,
-        // and the equation waits.
-        let inner = match (pattern.called, pattern.more.is_empty()) {
-            (false, _) => None,
-            (true, true) => Some(cx.store_mut().add_telescope(&[])),
-            (true, false) => {
-                match inner_telescope(cx, meta, pattern.levels.len(), pattern.more.len())? {
-                    Some(telescope) => Some(telescope),
-                    None => return Ok(false),
-                }
-            }
+        // meta gives it, written in its scope. A type that is no such
+        // function yet says nothing, and the equation waits.
+        let inner = match pattern.called {
+            false => None,
+            true => match inner_telescope(cx, meta, pattern.more.len())? {
+                Some(telescope) => Some(telescope),
+                None => return Ok(false),
+            },
         };
-        let variables: Vec<Lvl> = pattern
-            .levels
-            .iter()
-            .chain(&pattern.more)
-            .copied()
-            .collect();
-        let body = match rename(cx, meta, at.depth, &variables, value) {
-            Ok(body) => body,
+        let renamed = match rename(cx, meta, at.depth, &pattern.scope, &pattern.more, value) {
+            Ok(renamed) => renamed,
             Err(RenameError::Blocked(_)) => return Ok(false),
             Err(RenameError::Core(error)) => return Err(error),
         };
-        // `?m(x)()` is `v` when `?m(x)` is the function of no parameter whose
-        // body is `v` (`lang.md` 2.3). The variables of the pattern are the
-        // binders outside it, so the body reads them where it did.
-        let body = match inner {
+        // `?m()` is `v` when `?m` is the function of no parameter whose body
+        // is `v` (`lang.md` 2.3). The variables of the scope are the binders
+        // outside it, so the body reads them where it did.
+        let term = match inner {
             Some(telescope) => cx
                 .store_mut()
-                .add(Term::Lam(telescope, body), Origin::CHECKER),
-            None => body,
+                .add(Term::Lam(telescope, renamed), Origin::CHECKER),
+            None => renamed,
         };
-        let solution = solution_value(cx, meta, pattern.levels.len(), body)?;
-        cx.metas_mut().solve(meta, solution)?;
+        // The value is what the term reads where the meta was made: a
+        // variable a `match` defined is its definition there, a call the
+        // checks unfolded is unfolded, and a binding a meta that stands for
+        // a term of the source names is what the binding was given.
+        let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env.clone();
+        debug_assert_eq!(env.level(), depth);
+        let solution = lus_core::eval::eval(cx, &env, term)?;
+        cx.metas_mut().solve(meta, solution, term)?;
         self.solved = true;
         Ok(true)
     }
@@ -1039,7 +1280,7 @@ impl FlexHandler for Solver<'_> {
             return Ok(None);
         }
         let (meta, spine) = flexible;
-        let Some(pattern) = pattern_of(cx, spine)? else {
+        let Some(pattern) = pattern_of(cx, meta, spine)? else {
             return Ok(None);
         };
         let mut order = vec![(meta, pattern, other.clone())];
@@ -1048,7 +1289,7 @@ impl FlexHandler for Solver<'_> {
         // refuses.
         if let Value::Flex(other_meta, other_spine) = other
             && *other_meta != meta
-            && let Some(other_pattern) = pattern_of(cx, other_spine)?
+            && let Some(other_pattern) = pattern_of(cx, *other_meta, other_spine)?
         {
             let theirs = (*other_meta, other_pattern, Value::Flex(meta, spine.clone()));
             if other_meta.index() > meta.index() {
@@ -1066,96 +1307,148 @@ impl FlexHandler for Solver<'_> {
     }
 }
 
+/// `value`, which stands under `depth` binders, as a solution of `meta`
+/// read in its own scope: the value, and the term it is there. `None` when
+/// the value is not of that scope.
+///
+/// # Cost
+///
+/// One renaming of the value ([`rename()`]), and an evaluation of what it
+/// wrote where the value could not stand as it is.
+///
+/// # Called by
+///
+/// `crate::ctx::Ctx::solution_here`.
+pub(crate) fn written_in_scope(
+    cx: &mut Cx,
+    meta: MetaId,
+    depth: Lvl,
+    value: &Value,
+) -> Result<Option<(Value, TermId)>, CoreError> {
+    let term = match rename(cx, meta, depth, &Scope::Own, &[], value) {
+        Ok(term) => term,
+        Err(RenameError::Blocked(_)) => return Ok(None),
+        Err(RenameError::Core(error)) => return Err(error),
+    };
+    let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env.clone();
+    let solution = lus_core::eval::eval(cx, &env, term)?;
+    Ok(Some((solution, term)))
+}
+
 /// What a meta is applied to when its spine is a pattern.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Pattern {
-    /// The distinct variables of its context it is applied to.
-    levels: Vec<Lvl>,
-    /// True when the meta, applied to its context, is then called: it
-    /// stands for a function (`lang.md` 2.3).
+    /// How the meta reads the variables of its scope.
+    scope: Scope,
+    /// True when the meta, applied to its scope, is then called: it stands
+    /// for a function (`lang.md` 2.3).
     called: bool,
     /// The distinct variables that call is made with, which are none of
-    /// `levels`. A call with no argument is the call of a function of no
-    /// parameter.
+    /// the variables of the scope. A call with no argument is the call of a
+    /// function of no parameter.
     more: Vec<Lvl>,
+}
+
+/// How a meta reads the variables of its scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// As they were where it was made: each level stands for itself.
+    Own,
+    /// Given other values, each a distinct variable: the level of each, and
+    /// the level of the scope it stands for.
+    Given(BTreeMap<Lvl, Lvl>),
 }
 
 /// The pattern of a spine, or `None` when it is no pattern.
 ///
-/// A meta is a function of its context and is applied to it at once, so its
-/// spine is one call, or nothing when its context is empty. The elaborator
-/// never applies a meta to an empty context, so a call with no argument is
-/// the call of a function of no parameter, which the source wrote: `h()`
-/// with `h` unknown. It stays a pattern, as a call with more arguments
-/// would when they are distinct variables: its one solution is a function of
-/// no parameter. A call with no argument and its head are two values, so
-/// `?m()` is never solved as `?m`.
-///
-/// A meta that stands for a function may be called with variables too:
-/// `?R(state)` under the binder `state`. The variables of the two calls
-/// together are distinct, so the equation has one solution, the function of
-/// `state` (`lang.md` 2.3).
-fn pattern_of(cx: &Cx, spine: &Spine) -> Result<Option<Pattern>, CoreError> {
+/// A meta reads its scope with no elimination, or with the values of
+/// [`Elim::Scope`] first, which have to be distinct variables. A call
+/// after that is a call the source wrote, `h()` with `h` unknown: a call
+/// with no argument stays a pattern, as a call with more arguments does
+/// when they are distinct variables, none of the scope: its one solution
+/// is a function of them (`lang.md` 2.3). A call with no argument and its
+/// head are two values, so `?m()` is never solved as `?m`.
+fn pattern_of(cx: &Cx, meta: MetaId, spine: &Spine) -> Result<Option<Pattern>, CoreError> {
     let none: &[Value] = &[];
-    let (args, called, then): (&[Value], bool, &[Value]) = match spine.as_slice() {
-        [] => (none, false, none),
-        [Elim::App(args)] if args.is_empty() => (none, true, none),
-        [Elim::App(args)] => (args, false, none),
-        [Elim::App(args), Elim::App(then)] if !args.is_empty() => (args, true, then),
+    let (given, called, then): (Option<&[Value]>, bool, &[Value]) = match spine.as_slice() {
+        [] => (None, false, none),
+        [Elim::App(then)] => (None, true, then),
+        [Elim::Scope(args)] => (Some(args), false, none),
+        [Elim::Scope(args), Elim::App(then)] => (Some(args), true, then),
         _ => return Ok(None),
     };
-    let mut levels: Vec<Lvl> = Vec::with_capacity(args.len());
+    // The levels met so far, by level: a meta reads every local in scope,
+    // so a search of the list for each would be quadratic in the scope.
+    let mut seen: Vec<bool> = Vec::new();
+    let mut fresh = |level: Lvl| {
+        let at = level.0 as usize;
+        if seen.len() <= at {
+            seen.resize(at + 1, false);
+        }
+        match seen.get_mut(at) {
+            Some(slot) if !*slot => {
+                *slot = true;
+                true
+            }
+            _ => false,
+        }
+    };
+    let scope = match given {
+        None => Scope::Own,
+        Some(args) => {
+            let kept = cx.metas().kept(meta);
+            if kept.len() != args.len() {
+                return Ok(None);
+            }
+            let mut map = BTreeMap::new();
+            for (argument, place) in args.iter().zip(kept.iter()) {
+                let Some(level) = spine_variable(cx, argument)? else {
+                    return Ok(None);
+                };
+                if !fresh(level) {
+                    return Ok(None);
+                }
+                map.insert(level, *place);
+            }
+            Scope::Given(map)
+        }
+    };
+    let depth = cx.metas().depth(meta);
     let mut more: Vec<Lvl> = Vec::with_capacity(then.len());
-    for (argument, first) in args
-        .iter()
-        .map(|one| (one, true))
-        .chain(then.iter().map(|one| (one, false)))
-    {
+    for argument in then {
         let Some(level) = spine_variable(cx, argument)? else {
             return Ok(None);
         };
-        if levels.contains(&level) || more.contains(&level) {
+        // A variable the meta reads as its own is in its scope already.
+        if scope == Scope::Own && level.0 < depth.0 || !fresh(level) {
             return Ok(None);
         }
-        match first {
-            true => levels.push(level),
-            false => more.push(level),
-        }
+        more.push(level);
     }
     Ok(Some(Pattern {
-        levels,
+        scope,
         called,
         more,
     }))
 }
 
-/// The binders of the function a meta stands for once it is applied to the
-/// `binders` variables of its context, written under them: the telescope of
-/// the lambda its solution is. `None` when the type of the meta is not known
-/// to be a function of `count` binders there.
+/// The binders of the function a meta stands for, written in its scope:
+/// the telescope of the lambda its solution is. `None` when the type of the
+/// meta is not known to be a function of `count` binders.
 fn inner_telescope(
     cx: &mut Cx,
     meta: MetaId,
-    binders: usize,
     count: usize,
 ) -> Result<Option<TelescopeId>, CoreError> {
     let ty = cx.metas().ty(meta).cloned().ok_or(CoreError::BadId)?;
-    let Value::Pi(closure, _) = force(cx, ty)? else {
-        return Ok(None);
-    };
-    if cx.store().telescope_len(closure.telescope) as usize != binders {
-        return Ok(None);
-    }
-    let depth = Lvl(u32::try_from(binders).map_err(|_| CoreError::TooDeep)?);
-    let fresh: Vec<Value> = (0..depth.0).map(|level| Value::var(Lvl(level))).collect();
-    let result = close_body(cx, &closure, &fresh, 0)?;
-    let result = force(cx, result)?;
+    let result = force(cx, ty)?;
     let Value::Pi(inner, _) = &result else {
         return Ok(None);
     };
     if cx.store().telescope_len(inner.telescope) as usize != count {
         return Ok(None);
     }
+    let depth = cx.metas().depth(meta);
     let written = quote(cx, depth, &result, QuoteMode::Folded)?;
     Ok(match cx.store().term(written) {
         Some(Term::Pi(telescope, _, _)) => Some(telescope),
@@ -1175,38 +1468,14 @@ fn spine_variable(cx: &Cx, value: &Value) -> Result<Option<Lvl>, CoreError> {
     {
         return Ok(Some(*level));
     }
+    // A value a name stands for is the variable of the name (`lang.md` 4.2).
+    if let Some(level) = cx.named(value) {
+        return Ok(Some(level));
+    }
     match force(cx, value.clone())? {
         Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Ok(Some(level)),
         _ => Ok(None),
     }
-}
-
-/// The value a meta is solved with: its solution's body under one binder for
-/// each variable of its spine.
-///
-/// The binders are the telescope of the meta's type, which is a `Pi` over the
-/// context the meta was made in. A meta of an empty context takes no binder
-/// at all, and its solution is the body itself: a `Lam` of no binder would be
-/// a function of no parameter, which is another value than its result.
-fn solution_value(
-    cx: &mut Cx,
-    meta: MetaId,
-    binders: usize,
-    body: TermId,
-) -> Result<Value, CoreError> {
-    if binders == 0 {
-        return lus_core::eval::eval(cx, &lus_core::value::Env::empty(), body);
-    }
-    let ty = cx.metas().ty(meta).cloned().ok_or(CoreError::BadId)?;
-    let Value::Pi(closure, _) = force(cx, ty)? else {
-        // The elaborator makes a meta as a function of its context, so the
-        // type of one with a spine is a `Pi` of that many binders.
-        return Err(CoreError::Malformed);
-    };
-    if cx.store().telescope_len(closure.telescope) as usize != binders {
-        return Err(CoreError::Malformed);
-    }
-    Ok(Value::Lam(lus_core::value::Closure { body, ..closure }))
 }
 
 #[cfg(test)]
@@ -1257,90 +1526,101 @@ mod tests {
         );
     }
 
-    /// A spine with a binder but a type that is no `Pi` is a fault of the
-    /// compiler and not a panic.
+    /// A meta called with an argument whose type is no function waits: its
+    /// type says nothing of the binders its solution would have.
     #[test]
-    fn a_meta_whose_type_is_no_function_is_malformed() {
+    fn a_meta_whose_type_is_no_function_waits_when_called() {
         let mut p = Prelude::new(true);
         let mut cx = p.b.take_cx();
         let ty = Value::TypeCon(p.nat, Args::from(Vec::new()));
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let body = cx
-            .store_mut()
-            .add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
-        assert_eq!(
-            solution_value(&mut cx, meta, 1, body).err(),
-            Some(CoreError::Malformed)
-        );
+        let nowhere = BTreeMap::new();
+        let mut solver = Solver::new(&nowhere);
+        let at = ConvAt {
+            depth: Lvl(1),
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        let spine = Spine::one(Elim::App(Args::from([Value::var(Lvl(0))])));
+        let answer = solver.flex(&mut cx, at, (meta, &spine), &Value::var(Lvl(0)));
+        assert!(matches!(answer, Ok(None)), "{answer:?}");
+        assert!(!cx.metas().is_solved(meta));
     }
 
-    /// A spine that is not one call of distinct variables is no pattern.
+    /// A spine is a pattern when the meta reads its own scope, or when the
+    /// values it gives the scope are distinct variables, and a call after
+    /// that is made with distinct variables of no scope.
     #[test]
     fn a_spine_is_a_pattern_only_when_it_is_distinct_variables() {
         let mut p = Prelude::new(true);
         let nat_ty = p.nat_ty;
-        let x = p.b.binder(Mark::Many, "x", nat_ty);
-        let _ = x;
-        let cx = p.b.take_cx();
-        let variables = |levels: &[u32]| -> Spine {
-            let args: Vec<Value> = levels.iter().map(|&l| Value::var(Lvl(l))).collect();
-            Spine::from(vec![Elim::App(Args::from(args))])
+        let mut cx = p.b.take_cx();
+        let nat = eval(&cx, &Env::empty(), nat_ty).unwrap_or(Value::Integer(IntegerType::U64, 0));
+        let first = cx
+            .metas_mut()
+            .push_scope(None, Name(0), nat.clone(), Mark::Many, None);
+        let second = cx
+            .metas_mut()
+            .push_scope(Some(first), Name(0), nat.clone(), Mark::Many, None);
+        let scope = lus_core::meta::MetaScope {
+            node: Some(second),
+            depth: Lvl(2),
+            env: Env::empty().extend([Value::var(Lvl(0)), Value::var(Lvl(1))]),
+            defined: false,
         };
-        let pattern = |levels: &[u32], called: bool| Pattern {
-            levels: levels.iter().map(|&l| Lvl(l)).collect(),
+        let meta = cx
+            .metas_mut()
+            .fresh_in(nat, MetaMode::Erased, Origin::CHECKER, scope);
+        let args =
+            |levels: &[u32]| -> Args { levels.iter().map(|&l| Value::var(Lvl(l))).collect() };
+        let given = |pairs: &[(u32, u32)]| {
+            Scope::Given(pairs.iter().map(|&(l, p)| (Lvl(l), Lvl(p))).collect())
+        };
+        let pattern = |scope: Scope, called: bool, more: &[u32]| Pattern {
+            scope,
             called,
-            more: Vec::new(),
+            more: more.iter().map(|&l| Lvl(l)).collect(),
         };
+        let of = |cx: &Cx, elims: Vec<Elim>| pattern_of(cx, meta, &Spine::from(elims));
+        // Nothing applied: the meta reads its own scope.
+        assert_eq!(of(&cx, vec![]), Ok(Some(pattern(Scope::Own, false, &[]))));
+        // The values of its scope, distinct variables.
         assert_eq!(
-            pattern_of(&cx, &variables(&[0, 1])),
-            Ok(Some(pattern(&[0, 1], false)))
+            of(&cx, vec![Elim::Scope(args(&[1, 0]))]),
+            Ok(Some(pattern(given(&[(1, 0), (0, 1)]), false, &[])))
         );
         // The same variable twice is no pattern.
-        assert_eq!(pattern_of(&cx, &variables(&[0, 0])), Ok(None));
-        // Nothing applied at all is the pattern of no binder.
-        assert_eq!(
-            pattern_of(&cx, &Spine::new()),
-            Ok(Some(pattern(&[], false)))
-        );
+        assert_eq!(of(&cx, vec![Elim::Scope(args(&[0, 0]))]), Ok(None));
         // A call with no argument is a call, and not the meta alone.
         assert_eq!(
-            pattern_of(&cx, &variables(&[])),
-            Ok(Some(pattern(&[], true)))
+            of(&cx, vec![Elim::App(args(&[]))]),
+            Ok(Some(pattern(Scope::Own, true, &[])))
         );
-        // The same after the context.
-        let mut then_called = variables(&[1, 0]);
-        then_called.push(Elim::App(Args::from(Vec::new())));
+        // A call with a variable of no scope is the pattern of a function.
         assert_eq!(
-            pattern_of(&cx, &then_called),
-            Ok(Some(pattern(&[1, 0], true)))
+            of(&cx, vec![Elim::App(args(&[2]))]),
+            Ok(Some(pattern(Scope::Own, true, &[2])))
         );
-        // A call with other variables after the context is the pattern of
-        // a function of them.
-        let mut then_applied = variables(&[1, 0]);
-        then_applied.extend(variables(&[2]));
+        // A variable of its own scope given again is no pattern.
+        assert_eq!(of(&cx, vec![Elim::App(args(&[0]))]), Ok(None));
+        // The same after values of its scope.
         assert_eq!(
-            pattern_of(&cx, &then_applied),
-            Ok(Some(Pattern {
-                levels: vec![Lvl(1), Lvl(0)],
-                called: true,
-                more: vec![Lvl(2)],
-            }))
+            of(&cx, vec![Elim::Scope(args(&[1, 0])), Elim::App(args(&[2]))]),
+            Ok(Some(pattern(given(&[(1, 0), (0, 1)]), true, &[2])))
         );
-        // A variable of the context given again is no pattern.
-        let mut again = variables(&[1, 0]);
-        again.extend(variables(&[0]));
-        assert_eq!(pattern_of(&cx, &again), Ok(None));
-        // Two calls with no argument are no pattern.
-        let twice = Spine::from(vec![
-            Elim::App(Args::from(Vec::new())),
-            Elim::App(Args::from(Vec::new())),
-        ]);
-        assert_eq!(pattern_of(&cx, &twice), Ok(None));
+        assert_eq!(
+            of(&cx, vec![Elim::Scope(args(&[1, 0])), Elim::App(args(&[0]))]),
+            Ok(None)
+        );
+        // Two calls are no pattern.
+        assert_eq!(
+            of(&cx, vec![Elim::App(args(&[])), Elim::App(args(&[]))]),
+            Ok(None)
+        );
         // A projection on a meta is no pattern.
-        let projected = Spine::one(Elim::Proj(0, Name(0)));
-        assert_eq!(pattern_of(&cx, &projected), Ok(None));
+        assert_eq!(of(&cx, vec![Elim::Proj(0, Name(0))]), Ok(None));
         // An argument that is not a variable is no pattern.
-        let literal = Spine::one(Elim::App(Args::from([Value::Integer(IntegerType::U64, 1)])));
-        assert_eq!(pattern_of(&cx, &literal), Ok(None));
+        let literal = Args::from([Value::Integer(IntegerType::U64, 1)]);
+        assert_eq!(of(&cx, vec![Elim::App(literal)]), Ok(None));
     }
 }

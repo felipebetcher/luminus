@@ -44,8 +44,9 @@ use crate::llvm::memory::{At, Mem, Step, align_of, elem_addr, field_addr, splits
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
     RESULT_ADDRESS, VariantKind, ctype_extension, ctype_is_a_bit, ctype_text, direct_parameter,
-    no_code_across_c, result_types, results_text, returns_through_memory, scalar_types, scalars_of,
-    symbol_crossings, ty_text, variant_def, variant_kind,
+    no_code_across_c, result_types, results_defined, results_text, returns_through_memory,
+    scalar_types, scalars_defined, scalars_of, symbol_crossings, ty_text, variant_def,
+    variant_kind,
 };
 use crate::llvm::variant::{
     BYTE, WORD, defined, fields_of, integer_kind, make_operands, slots_of, vector_constant,
@@ -385,8 +386,9 @@ impl<'a> Func<'a> {
         };
         let mut out = String::from("define internal ");
         let _ = write!(out, "{} ", convention(function));
-        // A result that holds a byte is not said to be defined (`lang.md` 5).
-        if ret != "void" && !ret.contains(BYTE) {
+        // A result that holds a byte, or a slot of a variant that some
+        // constructor leaves alone, is not said to be defined (`lang.md` 5).
+        if ret != "void" && !ret.contains(BYTE) && results_defined(program, &function.results)? {
             out.push_str("noundef ");
         }
         if !self.through_memory {
@@ -410,12 +412,12 @@ impl<'a> Func<'a> {
                 Some(found) => found.as_str(),
                 None => "",
             };
-            for (kind, name) in self.typed(*value)? {
+            for (kind, name, attribute) in self.typed_defined(*value)? {
                 if written > 0 {
                     out.push_str(", ");
                 }
                 written += 1;
-                let _ = write!(out, "{kind}{}{fact} {name}", defined(kind));
+                let _ = write!(out, "{kind}{attribute}{fact} {name}");
             }
         }
         let _ = write!(
@@ -779,11 +781,8 @@ impl<'a> Func<'a> {
                 (*success, *failure),
                 *dec,
             ),
-            Op::AtomicAdd { at, by, order } => {
-                self.atomic_arith(out, inst, "add", *at, *by, *order)
-            }
-            Op::AtomicSub { at, by, order } => {
-                self.atomic_arith(out, inst, "sub", *at, *by, *order)
+            Op::AtomicRmw { op, at, by, order } => {
+                self.atomic_arith(out, inst, op.text(), *at, *by, *order)
             }
             Op::Fence { order } => {
                 self.no_result(inst, "fence")?;
@@ -1984,7 +1983,7 @@ impl<'a> Func<'a> {
             ret: results_text(self.program, &results)?,
             shape: String::new(),
             extension: "",
-            noundef: true,
+            noundef: results_defined(self.program, &results)?,
             target,
             args: self.argument_list(args)?,
         };
@@ -2065,7 +2064,7 @@ impl<'a> Func<'a> {
             ret: results_text(self.program, results)?,
             shape: String::new(),
             extension: "",
-            noundef: true,
+            noundef: results_defined(self.program, results)?,
             target: self.operand(code)?,
             args: self.argument_list(args)?,
         };
@@ -2617,7 +2616,7 @@ impl<'a> Func<'a> {
             ret: results_text(self.program, &callee.results)?,
             shape: String::new(),
             extension: "",
-            noundef: true,
+            noundef: results_defined(self.program, &callee.results)?,
             target: format!("@f.{}", callee.name),
             args: self.argument_list(args)?,
         };
@@ -2688,12 +2687,12 @@ impl<'a> Func<'a> {
         let mut out = String::new();
         let mut written = 0;
         for value in args {
-            for (kind, operand) in self.typed(*value)? {
+            for (kind, operand, attribute) in self.typed_defined(*value)? {
                 if written > 0 {
                     out.push_str(", ");
                 }
                 written += 1;
-                let _ = write!(out, "{kind}{} {operand}", defined(kind));
+                let _ = write!(out, "{kind}{attribute} {operand}");
             }
         }
         Ok(out)
@@ -3138,6 +3137,24 @@ impl<'a> Func<'a> {
             )));
         }
         Ok(kinds.into_iter().zip(operands).collect())
+    }
+
+    /// The same, with the attribute each scalar is passed with: ` noundef`
+    /// where it is always defined, and nothing for a byte or for a slot of a
+    /// variant that some constructor leaves alone (`lang.md` 5).
+    fn typed_defined(
+        &self,
+        value: ValueId,
+    ) -> Result<Vec<(&'static str, String, &'static str)>, EmitError> {
+        let defined_ones = scalars_defined(self.program, self.ty_of(value)?)?;
+        Ok(self
+            .typed(value)?
+            .into_iter()
+            .zip(defined_ones)
+            .map(|((kind, operand), always)| {
+                (kind, operand, if always { defined(kind) } else { "" })
+            })
+            .collect())
     }
 
     /// The number of a block of this function.

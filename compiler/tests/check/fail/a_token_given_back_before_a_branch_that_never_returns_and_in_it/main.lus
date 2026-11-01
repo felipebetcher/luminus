@@ -5,13 +5,13 @@
 // it has no constructor to build, so on the `.No` path the second `give_back`
 // finds none (lang.md 4.6). The marker is on that line.
 
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 
 extern Ticket: tracked Type;
 extern take: tracked function () -> (ticket: Ticket);
 extern give_back: tracked function (ticket: Ticket);
 
-bad = function (host: Host, a: u64, b: u64) -> Result((host: Host), Exited) {
+bad = function (done: List(Event), host: Host(done), a: u64, b: u64) -> Result((done: List(Event), host: Host(done)), Exited) {
     take();
     give_back();
     .Yes = lt(a, b) else {

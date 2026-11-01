@@ -81,9 +81,11 @@ Inductive Scalar :=
 (** A record is the chain of its fields in the order they are declared to
     [End']: each at its offset with its layout, or [Erased], with no bytes,
     where it is held at [0] or tracked. A type of several constructors is
-    the chain of their records, [Choice] to [Last]. A type in one word
-    holds the record of its empty constructor, [none], which no byte holds
-    and which [whole] reads, and the record of its full one, [held]. *)
+    the chain of their records, [Choice] to [Last]. [Tagged] is the tag
+    shape of [lang.md] 5: the tag is [tag] bytes at offset 0, and each
+    record starts at [start]. [Niche] is the niche shape: each record is at
+    offset 0, the constructor at [held] is its record, and the [j]-th other
+    is the number [low + j] in the [width] bytes at [at']. *)
 Inductive Layout :=
   | Scalar' (kind : Scalar) (size align : nat)
   | Array (element : Layout) (count : nat)
@@ -92,11 +94,11 @@ Inductive Layout :=
   | Field (offset : nat) (layout : Layout) (rest : Layout)
   | Erased (rest : Layout)
   | End'
-  | Tagged (ctors : Layout) (start size align : nat)
+  | Tagged (ctors : Layout) (tag start size align : nat)
   | Untagged (ctors : Layout) (size align : nat)
   | Choice (record rest : Layout)
   | Last (record : Layout)
-  | OneWord (empty full : nat) (none held : Layout).
+  | Niche (ctors : Layout) (held at' width low size align : nat).
 
 (** The size in bytes, padding included, and the alignment of a layout. *)
 Fixpoint size_of (layout : Layout) : nat :=
@@ -108,11 +110,11 @@ Fixpoint size_of (layout : Layout) : nat :=
   | Field _ _ _ => 0
   | Erased _ => 0
   | End' => 0
-  | Tagged _ _ size _ => size
+  | Tagged _ _ _ size _ => size
   | Untagged _ size _ => size
   | Choice _ _ => 0
   | Last _ => 0
-  | OneWord _ _ _ _ => 8
+  | Niche _ _ _ _ _ size _ => size
   end.
 
 Fixpoint align_of (layout : Layout) : nat :=
@@ -124,11 +126,11 @@ Fixpoint align_of (layout : Layout) : nat :=
   | Field _ _ _ => 1
   | Erased _ => 1
   | End' => 1
-  | Tagged _ _ _ align => align
+  | Tagged _ _ _ _ align => align
   | Untagged _ _ align => align
   | Choice _ _ => 1
   | Last _ => 1
-  | OneWord _ _ _ _ => 8
+  | Niche _ _ _ _ _ _ align => align
   end.
 
 (** * Contents *)
@@ -155,11 +157,11 @@ Fixpoint Rep (layout : Layout) : Type :=
   | Field _ layout rest => (Rep layout * Rep rest)%type
   | Erased rest => Rep rest
   | End' => unit
-  | Tagged ctors _ _ _ => Rep ctors
+  | Tagged ctors _ _ _ _ => Rep ctors
   | Untagged ctors _ _ => Rep ctors
   | Choice record rest => (Rep record + Rep rest)%type
   | Last record => Rep record
-  | OneWord _ _ _ held => option (Rep held)
+  | Niche ctors _ _ _ _ _ _ => Rep ctors
   end.
 
 (** Every cell is full, of a value [P] holds of. *)
@@ -180,13 +182,6 @@ Definition OnSide {A B} (P : A → Prop) (Q : B → Prop) (result : A + B) : Pro
   | inr reason => Q reason
   end.
 
-(** [P] of the value of a [.Some], and nothing of [.None]. *)
-Definition OnSome {A} (P : A → Prop) (option : option A) : Prop :=
-  match option with
-  | None => True
-  | Some value => P value
-  end.
-
 (** Every cell of every array of a value seen through a layout is full. *)
 Fixpoint FilledRep (layout : Layout) : Rep layout → Prop :=
   match layout return Rep layout → Prop with
@@ -197,12 +192,12 @@ Fixpoint FilledRep (layout : Layout) : Rep layout → Prop :=
   | Field _ layout rest => λ value, FilledRep layout value.1 ∧ FilledRep rest value.2
   | Erased rest => λ value, FilledRep rest value
   | End' => λ _, True
-  | Tagged ctors _ _ _ => λ value, FilledRep ctors value
+  | Tagged ctors _ _ _ _ => λ value, FilledRep ctors value
   | Untagged ctors _ _ => λ value, FilledRep ctors value
   | Choice record rest => λ value,
       OnSide (λ this, FilledRep record this) (λ other, FilledRep rest other) value
   | Last record => λ value, FilledRep record value
-  | OneWord _ _ _ held => λ value, OnSome (λ this, FilledRep held this) value
+  | Niche ctors _ _ _ _ _ _ => λ value, FilledRep ctors value
   end.
 
 (** One of two is yes. *)
@@ -222,11 +217,11 @@ Fixpoint has_array (layout : Layout) : bool :=
   | Field _ layout rest => either (has_array layout) (has_array rest)
   | Erased rest => has_array rest
   | End' => false
-  | Tagged ctors _ _ _ => has_array ctors
+  | Tagged ctors _ _ _ _ => has_array ctors
   | Untagged ctors _ _ => has_array ctors
   | Choice record rest => either (has_array record) (has_array rest)
   | Last record => has_array record
-  | OneWord _ _ _ held => has_array held
+  | Niche ctors _ _ _ _ _ _ => has_array ctors
   end.
 
 (** Neither of two is yes. *)
@@ -239,8 +234,7 @@ Lemma filled_rep_no_array layout (value : Rep layout) :
 Proof.
   revert value. induction layout; intros value none; simpl in *;
     try apply neither in none as [??]; try done; try by auto.
-  - by destruct value; simpl; auto.
-  - by destruct value; simpl; auto.
+  by destruct value; simpl; auto.
 Qed.
 
 (** * The bytes of a scalar *)
@@ -311,6 +305,32 @@ Fixpoint cells_bytes {T} (bytes : T → list (option byte)) (size : nat)
       end
   end.
 
+(** Whether [a] is at most [b]. *)
+Fixpoint at_most (a b : nat) : bool :=
+  match a with
+  | 0 => true
+  | S a1 =>
+      match b with
+      | 0 => false
+      | S b1 => at_most a1 b1
+      end
+  end.
+
+(** Whether two numbers are equal. *)
+Fixpoint equal (a b : nat) : bool :=
+  match a with
+  | 0 =>
+      match b with
+      | 0 => true
+      | S _ => false
+      end
+  | S a1 =>
+      match b with
+      | 0 => false
+      | S b1 => equal a1 b1
+      end
+  end.
+
 (** The place of the constructor that a value seen through a chain of
     constructors is, from 0: the number its tag holds. *)
 Fixpoint choice (layout : Layout) : Rep layout → nat :=
@@ -322,7 +342,7 @@ Fixpoint choice (layout : Layout) : Rep layout → nat :=
   | Field _ _ _ => λ _, 0
   | Erased _ => λ _, 0
   | End' => λ _, 0
-  | Tagged _ _ _ _ => λ _, 0
+  | Tagged _ _ _ _ _ => λ _, 0
   | Untagged _ _ _ => λ _, 0
   | Choice _ rest => λ value,
       match value with
@@ -330,7 +350,37 @@ Fixpoint choice (layout : Layout) : Rep layout → nat :=
       | inr other => S (choice rest other)
       end
   | Last _ => λ _, 0
-  | OneWord _ _ _ _ => λ _, 0
+  | Niche _ _ _ _ _ _ _ => λ _, 0
+  end.
+
+(** [pick(b, yes, no)] and [Pick(b, yes, no)]: [yes] where [b] is yes, and
+    [no] otherwise, of data and of facts. *)
+Definition pick {T} (b : bool) (yes no : T) : T :=
+  match b with
+  | true => yes
+  | false => no
+  end.
+
+Definition Pick (b : bool) (yes no : Prop) : Prop :=
+  match b with
+  | true => yes
+  | false => no
+  end.
+
+(** Whether a value seen through a chain of constructors is the constructor
+    at [held]: the one of the niche shape that has its record ([lang.md]
+    5). *)
+Definition is_held (ctors : Layout) (value : Rep ctors) (held : nat) : bool :=
+  equal (choice ctors value) held.
+
+(** The number of the niche shape for the constructor at [place], which is
+    not [held]: [low + j], where [j] is its place among the others
+    ([lang.md] 5). Its bytes are cut to the width of the niche, so it is
+    taken below [2^(8 width)]. *)
+Definition niche_number (place held low : nat) : nat :=
+  match at_most place held with
+  | true => low + place
+  | false => low + (place - 1)
   end.
 
 (** The bytes of a value seen through [layout] ([lang.md] 3.5). A link of a
@@ -349,8 +399,8 @@ Fixpoint serialize (layout : Layout) : Rep layout → nat → list (option byte)
         (serialize layout value.1 0 ++ serialize rest value.2 (offset + size_of layout))
   | Erased rest => λ value at', serialize rest value at'
   | End' => λ _ _, []
-  | Tagged ctors start size _ => λ value _,
-      fit size (fit start (contents (digits (choice ctors value) 8)) ++ serialize ctors value 0)
+  | Tagged ctors tag start size _ => λ value _,
+      fit size (fit start (contents (digits (choice ctors value) tag)) ++ serialize ctors value 0)
   | Untagged ctors size _ => λ value _, fit size (serialize ctors value 0)
   | Choice record rest => λ value _,
       match value with
@@ -358,11 +408,11 @@ Fixpoint serialize (layout : Layout) : Rep layout → nat → list (option byte)
       | inr other => serialize rest other 0
       end
   | Last record => λ value _, serialize record value 0
-  | OneWord _ _ _ held => λ value _,
-      match value with
-      | None => replicate 8 (Some (number_of 0))
-      | Some this => fit 8 (serialize held this 0)
-      end
+  | Niche ctors held spot width low size _ => λ value _,
+      fit size
+        (pick (is_held ctors value held) (serialize ctors value 0)
+          (replicate spot None ++
+            contents (digits (niche_number (choice ctors value) held low) width)))
   end.
 
 (** * Bytes that are a value *)
@@ -405,18 +455,20 @@ Fixpoint BoundedRep (layout : Layout) : Rep layout → Prop :=
   | Field _ layout rest => λ value, BoundedRep layout value.1 ∧ BoundedRep rest value.2
   | Erased rest => λ value, BoundedRep rest value
   | End' => λ _, True
-  | Tagged ctors _ _ _ => λ value, BoundedRep ctors value
+  | Tagged ctors _ _ _ _ => λ value, BoundedRep ctors value
   | Untagged ctors _ _ => λ value, BoundedRep ctors value
   | Choice record rest => λ value,
       OnSide (λ this, BoundedRep record this) (λ other, BoundedRep rest other) value
   | Last record => λ value, BoundedRep record value
-  | OneWord _ _ _ held => λ value, OnSome (λ this, BoundedRep held this) value
+  | Niche ctors _ _ _ _ _ _ => λ value, BoundedRep ctors value
   end.
 
 (** Whether the bytes of a value of a layout give all of the value: no
     field is held at 0 or tracked, no scalar is the address of code, no
     type of several constructors goes without a tag, and no array of cells
-    holds cells of no size ([lang.md] 3.5). *)
+    holds cells of no size ([lang.md] 3.5). At the niche shape every record
+    is read: a constructor of a number takes no byte, but a field of it may
+    be held at 0. *)
 Fixpoint whole (layout : Layout) : bool :=
   match layout with
   | Scalar' kind _ _ =>
@@ -440,18 +492,11 @@ Fixpoint whole (layout : Layout) : bool :=
   | Field _ layout rest => both (whole layout) (whole rest)
   | Erased _ => false
   | End' => true
-  | Tagged ctors _ _ _ => whole ctors
+  | Tagged ctors _ _ _ _ => whole ctors
   | Untagged _ _ _ => false
   | Choice record rest => both (whole record) (whole rest)
   | Last record => whole record
-  | OneWord _ _ none held => both (whole none) (whole held)
-  end.
-
-(** [P] of the value of a [.Some], or [none] of a [.None]. *)
-Definition OnOption {A} (none : Prop) (P : A → Prop) (option : option A) : Prop :=
-  match option with
-  | None => none
-  | Some value => P value
+  | Niche ctors _ _ _ _ _ _ => whole ctors
   end.
 
 (** The cells of an array read from [bytes], the first at [at'] and [size]
@@ -468,7 +513,8 @@ Fixpoint ReadCells {T} (P : T → nat → Prop) (size : nat) (cells : list (opti
   end.
 
 (** The bytes of a value seen through [layout] are those of [bytes] from
-    [at'] on. A byte the layout leaves free is any. *)
+    [at'] on. A byte the layout leaves free is any. A constructor of the
+    niche shape other than [held] is its number alone ([lang.md] 3.5). *)
 Fixpoint Reads (layout : Layout) : Rep layout → list (option byte) → nat → Prop :=
   match layout return Rep layout → list (option byte) → nat → Prop with
   | Scalar' kind size _ => λ value bytes at',
@@ -482,45 +528,20 @@ Fixpoint Reads (layout : Layout) : Rep layout → list (option byte) → nat →
       Reads layout value.1 bytes (at' + offset) ∧ Reads rest value.2 bytes at'
   | Erased rest => λ value bytes at', Reads rest value bytes at'
   | End' => λ _ _ _, True
-  | Tagged ctors start _ _ => λ value bytes at',
-      take 8 (drop at' bytes) = contents (digits (choice ctors value) 8) ∧
+  | Tagged ctors tag start _ _ => λ value bytes at',
+      take tag (drop at' bytes) = contents (digits (choice ctors value) tag) ∧
       Reads ctors value bytes (at' + start)
   | Untagged ctors _ _ => λ value bytes at', Reads ctors value bytes at'
   | Choice record rest => λ value bytes at',
       OnSide (λ this, Reads record this bytes at') (λ other, Reads rest other bytes at') value
   | Last record => λ value bytes at', Reads record value bytes at'
-  | OneWord _ _ _ held => λ value bytes at',
-      OnOption (take 8 (drop at' bytes) = replicate 8 (Some (number_of 0)))
-        (λ this, Reads held this bytes at') value
+  | Niche ctors held spot width low _ _ => λ value bytes at',
+      Pick (is_held ctors value held) (Reads ctors value bytes at')
+        (take width (drop (at' + spot) bytes) =
+          contents (digits (niche_number (choice ctors value) held low) width))
   end.
 
 (** * Bytes read back *)
-
-(** Whether [a] is at most [b]. *)
-Fixpoint at_most (a b : nat) : bool :=
-  match a with
-  | 0 => true
-  | S a1 =>
-      match b with
-      | 0 => false
-      | S b1 => at_most a1 b1
-      end
-  end.
-
-(** Whether two numbers are equal. *)
-Fixpoint equal (a b : nat) : bool :=
-  match a with
-  | 0 =>
-      match b with
-      | 0 => true
-      | S _ => false
-      end
-  | S a1 =>
-      match b with
-      | 0 => false
-      | S b1 => equal a1 b1
-      end
-  end.
 
 (** [test] of the value of each full cell. *)
 Fixpoint all_cells {T} (test : T → bool) (cells : list (option T)) : bool :=
@@ -543,11 +564,11 @@ Definition sized (layout : Layout) : bool :=
   | Field _ _ _ => false
   | Erased _ => false
   | End' => false
-  | Tagged _ _ _ _ => true
+  | Tagged _ _ _ _ _ => true
   | Untagged _ _ _ => true
   | Choice _ _ => false
   | Last _ => false
-  | OneWord _ _ _ _ => true
+  | Niche _ _ _ _ _ _ _ => true
   end.
 
 (** Whether the parts of [value] lie apart in [room] bytes. [from] is where
@@ -577,10 +598,10 @@ Fixpoint apart_in (layout : Layout) : Rep layout → nat → nat → bool :=
               (apart_in rest value.2 (offset + size_of part) room))))
   | Erased rest => λ value from room, apart_in rest value from room
   | End' => λ _ _ _, true
-  | Tagged ctors start size _ => λ value from room,
+  | Tagged ctors tag start size _ => λ value from room,
       both (equal from 0)
         (both (at_most size room)
-          (both (at_most 8 start)
+          (both (at_most tag start)
             (both (at_most start size) (apart_in ctors value 0 (size - start)))))
   | Untagged _ _ _ => λ _ _ _, false
   | Choice record rest => λ value from room,
@@ -590,13 +611,11 @@ Fixpoint apart_in (layout : Layout) : Rep layout → nat → nat → bool :=
          | inr other => apart_in rest other 0 room
          end)
   | Last record => λ value from room, both (equal from 0) (apart_in record value 0 room)
-  | OneWord _ _ _ held => λ value from room,
+  | Niche ctors held spot width _ size _ => λ value from room,
       both (equal from 0)
-        (both (at_most 8 room)
-          (match value with
-           | None => true
-           | Some this => apart_in held this 0 8
-           end))
+        (both (at_most size room)
+          (both (at_most (spot + width) size)
+            (pick (is_held ctors value held) (apart_in ctors value 0 size) true)))
   end.
 
 (** What [reads_serialize] asks of a layout and a value. *)
@@ -710,8 +729,7 @@ Qed.
 Lemma serialize_len layout (value : Rep layout) at' :
   sized layout = true → length (serialize layout value at') = size_of layout.
 Proof.
-  destruct layout; cbn -[fit replicate]; intros Hs; try done; try apply fit_len.
-  destruct value; [apply fit_len|]. by rewrite length_replicate.
+  destruct layout; cbn -[fit replicate]; intros Hs; try done; apply fit_len.
 Qed.
 
 Lemma both_andb a b : both a b = a && b.

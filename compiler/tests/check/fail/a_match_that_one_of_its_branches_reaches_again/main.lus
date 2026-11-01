@@ -1,0 +1,17 @@
+// `Below(n)` opens to a `match` stuck on `n`, and its branch `.Succ` calls
+// `Below` again, which opens to the same `match`. Each branch would be read
+// again for ever, so lang.md 2.4 refuses a `match` that one of its own
+// branches reaches again. The marker is on the field.
+
+Bad: Type;
+
+Below = function (n: Nat) -> Type {
+    match n {
+        .Zero { Bad }
+        .Succ(m) { self(m) }
+    }
+};
+
+Bad = type {
+    Bad(n: Nat, below: Below(n)),   //~ ERROR LUS5004
+};

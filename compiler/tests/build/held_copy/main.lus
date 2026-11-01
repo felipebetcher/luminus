@@ -6,7 +6,7 @@
 
 (Host, exit, Exited) = std.effects;
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     data: Array(u64, 5000) = [7; 5000];
     other: Array(u64, 5000) = data;
     exit(status = other[4999])

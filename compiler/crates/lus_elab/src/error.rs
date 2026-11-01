@@ -6,7 +6,7 @@
 
 use lus_core::conv::Step;
 use lus_core::error::CoreError;
-use lus_core::eval::{Unfolding, close_body, force_at_with};
+use lus_core::eval::{Unfolding, force_at_with};
 use lus_core::ids::{Lvl, MetaId, Name, Origin, TermId};
 use lus_core::print::{Hooks, InferredMarks, PrintOptions, print_open_pair};
 use lus_core::print::{print_open_term_hooked, print_open_term_in};
@@ -191,6 +191,15 @@ impl Ctx<'_> {
             let (left, right) = self.two_sides(&place.left, &place.right, &names, &place.under);
             (left, right, steps(&place.path))
         });
+        // A result whose trace is a `did` the body found stands nowhere its
+        // events are asked (`lang.md` 4.2).
+        let hidden = mismatch.found.as_ref().is_some_and(|place| {
+            let under = u32::try_from(place.under.len()).unwrap_or(u32::MAX);
+            let depth = Lvl(mismatch.at.depth().0.saturating_add(under));
+            let hides =
+                |value: &Value| crate::trace::hides_trace(self, value, depth).unwrap_or(false);
+            hides(&place.left) && !hides(&place.right)
+        });
         self.cx_mut().swap_defs(was);
         let mut diagnostic = Diagnostic::new(
             codes::TYPE_MISMATCH,
@@ -208,6 +217,17 @@ impl Ctx<'_> {
                     ("found".to_string(), Data::str(left)),
                 ]),
             );
+        }
+        if hidden {
+            diagnostic = diagnostic.with_note(
+                loc,
+                "the events this function does are found in its body and are no part of its type: \
+                 write the trace in its signature, as `puts` does, `host: Host(.Cons(.Put(bytes), done))`"
+                    .to_string(),
+            );
+        }
+        for note in &mismatch.notes {
+            diagnostic = diagnostic.with_note(loc, note.clone());
         }
         diagnostic
     }
@@ -310,32 +330,15 @@ impl Ctx<'_> {
         format!("?{number}")
     }
 
-    /// The type the hole itself has: the result of the metavariable's `Pi`
-    /// under the locals it is a function of, and not that `Pi`
-    /// (`lang.md` section 8). For `add(a, _)` in a function of six
-    /// parameters it is `Nat`, not a function type of six binders.
+    /// The type the hole itself has, written in the scope the metavariable
+    /// was made in, under the names of its locals (`lang.md` section 8). For
+    /// `add(a, _)` in a function of six parameters it is `Nat`.
     fn hole_type(&mut self, meta: MetaId) -> String {
         let Some(ty) = self.cx().metas().ty(meta).cloned() else {
             return "?".to_string();
         };
-        let Value::Pi(closure, _) = ty else {
-            // A metavariable made where no local was in scope is its type.
-            return self.show(&ty, &[]);
-        };
-        let count = self.cx().store().telescope_len(closure.telescope);
-        let names: Vec<Name> = self
-            .cx()
-            .store()
-            .telescope(closure.telescope)
-            .unwrap_or(&[])
-            .iter()
-            .map(|binder| binder.name)
-            .collect();
-        let values: Vec<Value> = (0..count).map(|at| Value::var(Lvl(at))).collect();
-        let Ok(result) = close_body(self.cx(), &closure, &values, 0) else {
-            return "?".to_string();
-        };
-        self.show(&result, &names)
+        let names = self.cx().metas().scope_names(meta);
+        self.show(&ty, &names)
     }
 
     /// What a form that takes its type from where it is used answers when the
@@ -411,14 +414,17 @@ impl Ctx<'_> {
     }
 
     /// A value as a term, forced as far as a glued call and quoted with every
-    /// call kept as it was written, under `scope`.
+    /// call kept as it was written, under `scope`. A value the checker named
+    /// is written out, since the source never wrote the name.
     fn written_term(&mut self, value: &Value, scope: &[Name]) -> Option<TermId> {
         let depth = Lvl(u32::try_from(scope.len()).unwrap_or(u32::MAX));
         let forced = match force_at_with(self.cx(), value.clone(), 0, Unfolding::No) {
             Ok(forced) => forced,
             Err(_) => value.clone(),
         };
-        quote(self.cx_mut(), depth, &forced, QuoteMode::Folded).ok()
+        self.cx_mut()
+            .without_names(|cx| quote(cx, depth, &forced, QuoteMode::Folded))
+            .ok()
     }
 
     /// The two sides of an equation, as the two texts an error shows.

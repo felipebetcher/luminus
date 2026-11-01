@@ -62,7 +62,7 @@ b0:
 }
 
 ; function only_full
-define internal fastcc noundef i64 @f.only_full(i64 noundef %v0.0, i64 noundef %v0.1, ptr noundef %v0.2, i64 noundef %v0.3) nounwind {
+define internal fastcc noundef i64 @f.only_full(i64 noundef %v0.0, i64 %v0.1, ptr %v0.2, i64 %v0.3) nounwind {
 b0:
   switch i64 %v0.0, label %b0.missing [
     i64 0, label %b0.arm0
@@ -116,7 +116,7 @@ b2:
   %v6.2 = load ptr, ptr %t.5, align 8
   %t.6 = getelementptr inbounds { i64, i64, ptr, i64 }, ptr %t.0, i32 0, i32 3
   %v6.3 = load i64, ptr %t.6, align 8
-  %v7 = call fastcc noundef i64 @f.only_full(i64 noundef %v6.0, i64 noundef %v6.1, ptr noundef %v6.2, i64 noundef %v6.3)
+  %v7 = call fastcc noundef i64 @f.only_full(i64 noundef %v6.0, i64 %v6.1, ptr %v6.2, i64 %v6.3)
   %v8 = call fastcc noundef ptr @f.same(ptr noundef %v1)
   ret void
 }

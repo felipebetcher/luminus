@@ -19,6 +19,6 @@ held = function (n: u64) -> u64 {
     apply_held(holder = (run = one, n))   //~ ERROR LUS6011
 };
 
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     exit(status = alone(n = 1) ^ held(n = 2))
 };

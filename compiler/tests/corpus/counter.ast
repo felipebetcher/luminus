@@ -102,10 +102,18 @@
   (function
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (ctor Nil)))))
     (result
       (tuple_type
-        (given host)))
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (hole)))))))
     (body
       (block
         (expr

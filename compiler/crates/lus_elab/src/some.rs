@@ -311,8 +311,28 @@ pub fn bare_former(
 
 /// The some-type of a type: the `type` it is, with its erased value
 /// parameters left out and every other one as the type has it. It is the
-/// type of the cell of a local of that type (`lang.md` 2.10). `None` when
-/// the type is no `type`, or leaves nothing out.
+/// type of the cell of a local of that type (`lang.md` 2.10). A parameter
+/// the layout of the type reads is written, so the cell has a size where it
+/// is made. `None` when the type is no `type`, or leaves nothing out.
+///
+/// # Cost
+///
+/// One [`lus_core::layout::laid`] of the type, and one more for each
+/// parameter it could leave out, each with a local pushed and taken off.
+/// Then one evaluation and one quotation of the type with its parameters
+/// left out, and [`close`].
+///
+/// # Invariants
+///
+/// The locals are as they were on return, an error included.
+///
+/// # Mirrors
+///
+/// None: the kernel checks the cell's type as the term written here.
+///
+/// # Called by
+///
+/// `crate::memory::cells`.
 pub fn of_type(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<Value>> {
     let Value::TypeCon(id, args) = ctx.force(ty)? else {
         return Ok(None);
@@ -332,12 +352,16 @@ pub fn of_type(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<Value>>
     if binders.len() != args.len() || !binders.iter().any(|binder| is_left_out(ctx, binder)) {
         return Ok(None);
     }
+    let left_out = left_out_of_cell(ctx, id, &binders, &args)?;
+    if !left_out.iter().any(|left| *left) {
+        return Ok(None);
+    }
     let here = ctx.locals_len();
     let made: Elab<TermId> = (|ctx: &mut Ctx| {
         let mut env = Env::empty();
         let mut given = Vec::with_capacity(binders.len());
-        for (binder, arg) in binders.iter().zip(args.iter()) {
-            let value = match is_left_out(ctx, binder) {
+        for ((binder, arg), left) in binders.iter().zip(args.iter()).zip(&left_out) {
+            let value = match *left {
                 true => {
                     let ty = ctx.eval_in(&env, binder.ty)?;
                     Value::var(ctx.push_bound(None, binder.name, ty, Some(Mark::Erased)))
@@ -353,6 +377,69 @@ pub fn of_type(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<Value>>
     ctx.truncate_locals(here);
     let term = made?;
     Ok(Some(ctx.eval(term)?))
+}
+
+/// Which parameters of a `type` the cell of a value of it leaves out: each
+/// erased value parameter but one its layout reads (`lang.md` 2.10). Such a
+/// parameter stands as a variable here, and the layout does not compute:
+/// the cell would have no size where it is made. A type whose layout does
+/// not compute at its own arguments leaves out every one it may.
+///
+/// # Cost
+///
+/// One [`lus_core::layout::laid`] of the type at its arguments, and one more
+/// for each parameter it may leave out, with that one a local.
+///
+/// # Invariants
+///
+/// The locals are as they were on return, an error included.
+///
+/// # Mirrors
+///
+/// None: the kernel checks the cell's type as the term written here.
+///
+/// # Called by
+///
+/// [`of_type`].
+fn left_out_of_cell(
+    ctx: &mut Ctx,
+    id: TypeConId,
+    binders: &[Binder],
+    args: &[Value],
+) -> Elab<Vec<bool>> {
+    let may: Vec<bool> = binders
+        .iter()
+        .map(|binder| is_left_out(ctx, binder))
+        .collect();
+    let laid = |ctx: &Ctx, given: Vec<Value>| -> Elab<bool> {
+        let types = ctx.types_in_scope();
+        let ty = Value::TypeCon(id, given.into());
+        let locals = lus_core::class::Locals::Types(&types);
+        Ok(lus_core::layout::laid(ctx.cx(), locals, &ty)?.is_some())
+    };
+    if !laid(ctx, args.to_vec())? {
+        return Ok(may);
+    }
+    let mut left_out = may.clone();
+    for (at, binder) in binders.iter().enumerate() {
+        if !may[at] {
+            continue;
+        }
+        let here = ctx.locals_len();
+        let read: Elab<bool> = (|ctx: &mut Ctx| {
+            let env = Env::empty().extend(args[..at].iter().cloned());
+            let ty = ctx.eval_in(&env, binder.ty)?;
+            let var = Value::var(ctx.push_bound(None, binder.name, ty, Some(Mark::Erased)));
+            let mut given = args.to_vec();
+            given[at] = var;
+            Ok(!laid(ctx, given)?)
+        })(ctx);
+        ctx.truncate_locals(here);
+        if read? {
+            left_out[at] = false;
+        }
+    }
+    Ok(left_out)
 }
 
 // ---- in ------------------------------------------------------------------------------

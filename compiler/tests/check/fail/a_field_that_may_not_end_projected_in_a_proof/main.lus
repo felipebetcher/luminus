@@ -1,0 +1,29 @@
+// `ops` holds `forge`, which may not end and would give an `Empty`. A
+// projection of that field in a proof is a mention of `forge`, and so is
+// `ops` given to a function there, which may project it: neither may stand
+// for a proof (lang.md 2.8). Where it runs, the same call is a call of
+// what may not end, as `forged` makes.
+
+Ops = * type { Ops(forge: function (x: u64) -> Empty) };
+
+forge = function (x: u64) -> Empty {
+    loop (x) unbounded {
+        self(x)
+    }
+};
+
+ops: Ops = .Ops(forge = forge);
+
+forged = function (O: const Ops, x: u64) -> Empty {
+    O.forge(x)
+};
+
+bad = function (x: u64) -> u64 {
+    no: Empty = ops.forge(x);   //~ ERROR LUS5003
+    x
+};
+
+also_bad = function (x: u64) -> u64 {
+    no: Empty = forged(ops, x);   //~ ERROR LUS5003
+    x
+};

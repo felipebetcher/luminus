@@ -1,0 +1,66 @@
+error[LUS1015]: an attribute that does not fit where it stands: `tagged` takes one argument, the width of the tag: `u8`, `u16`, `u32` or `u64`
+ --> compiler/tests/modules/fail/tagged_that_does_not_fit/main.lus:8:3
+  |
+8 | #[tagged]   //~ ERROR LUS1015
+  |   ^^^^^^
+  = attribute: tagged
+  = why: it has no argument
+
+error[LUS1015]: an attribute that does not fit where it stands: `u7` is no width of a tag: write `u8`, `u16`, `u32` or `u64`
+  --> compiler/tests/modules/fail/tagged_that_does_not_fit/main.lus:11:3
+   |
+11 | #[tagged(u7)]   //~ ERROR LUS1015
+   |   ^^^^^^^^^^
+   = attribute: tagged
+   = why: its argument is not `u8`, `u16`, `u32` or `u64`
+
+error[LUS1015]: an attribute that does not fit where it stands: `tagged` takes one argument, the width of the tag, and is given 2
+  --> compiler/tests/modules/fail/tagged_that_does_not_fit/main.lus:14:3
+   |
+14 | #[tagged(u8, u16)]   //~ ERROR LUS1015
+   |   ^^^^^^^^^^^^^^^
+   = attribute: tagged
+   = why: it has more than one argument
+
+error[LUS1015]: an attribute that does not fit where it stands: `tagged` stands only before the definition of a `type` that needs a tag, and this is a `type` of one constructor, which needs no tag
+  --> compiler/tests/modules/fail/tagged_that_does_not_fit/main.lus:17:3
+   |
+17 | #[tagged(u8)]   //~ ERROR LUS1015
+   |   ^^^^^^^^^^
+   = attribute: tagged
+   = why: it stands before a `type` of one constructor, which needs no tag
+
+error[LUS1015]: an attribute that does not fit where it stands: `tagged` stands only before the definition of a `type` that needs a tag, and this is a `0 type`
+  --> compiler/tests/modules/fail/tagged_that_does_not_fit/main.lus:20:3
+   |
+20 | #[tagged(u8)]   //~ ERROR LUS1015
+   |   ^^^^^^^^^^
+   = attribute: tagged
+   = why: it stands before a `0 type`
+
+error[LUS1015]: an attribute that does not fit where it stands: `tagged` stands only before the definition of a `type` that needs a tag, and this is a definition whose value is no `type`
+  --> compiler/tests/modules/fail/tagged_that_does_not_fit/main.lus:23:3
+   |
+23 | #[tagged(u8)]   //~ ERROR LUS1015
+   |   ^^^^^^^^^^
+   = attribute: tagged
+   = why: it stands before a definition whose value is no `type`
+
+error[LUS1015]: an attribute that does not fit where it stands: `tagged` is written twice
+  --> compiler/tests/modules/fail/tagged_that_does_not_fit/main.lus:26:15
+   |
+26 | #[tagged(u8), tagged(u16)]   //~ ERROR LUS1015
+   |               ^^^^^^^^^^^
+   = attribute: tagged
+   = why: it is written twice
+note: written here first
+  --> compiler/tests/modules/fail/tagged_that_does_not_fit/main.lus:26:3
+
+error[LUS1015]: an attribute that does not fit where it stands: `inline` stands only before a definition whose value is a `function` that runs, and this is a definition whose value is no function
+  --> compiler/tests/modules/fail/tagged_that_does_not_fit/main.lus:30:3
+   |
+30 | #[inline]   //~ ERROR LUS1015
+   |   ^^^^^^
+   = attribute: inline
+   = why: it stands before a definition whose value is no function
+8 errors

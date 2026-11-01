@@ -16,7 +16,7 @@
 vec = std.vec;
 trade = std.trade;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     open_heap();
     .Some(value = numbers) = vec.new(cap = 16, T = u64).made else {
         .None {

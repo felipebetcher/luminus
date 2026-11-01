@@ -18,11 +18,21 @@ use lus_core::store::Terms;
 
 /// `(P, level)` when `goal` is `Lt(depth(P), level)`, which computes to
 /// `Le(.Succ(depth(P)), level)`.
+///
+/// # Cost
+///
+/// Three [`crate::eval::whnf`] calls, one each on the goal, on its first
+/// argument and on the argument of `.Succ`; it clones two values. It does not
+/// walk a term.
+///
+/// # Called by
+///
+/// `crate::arith::prove_depth`.
 pub(crate) fn goal_on_depth<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     goal: &Value,
 ) -> Result<Option<(Value, Value)>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let (Some(le), Some(succ), Some(depth)) = (
         builtins.type_con(Known::PreludeLe),
         builtins.ctor(Known::PreludeNatCtorSucc),
@@ -60,6 +70,14 @@ pub(crate) fn goal_on_depth<S: Terms>(
 
 /// `Lt(bound, level)`, as it computes: `Le(.Succ(bound), level)`. `None`
 /// when the prelude does not define `Le` or `Nat`.
+///
+/// # Cost
+///
+/// Constant time: builds two values.
+///
+/// # Called by
+///
+/// `crate::arith::prove_depth`.
 pub(crate) fn below<S: Terms>(kernel: &Kernel<'_, S>, bound: Value, level: Value) -> Option<Value> {
     let builtins = kernel.signature.builtins();
     let (le, succ) = (
@@ -72,14 +90,31 @@ pub(crate) fn below<S: Terms>(kernel: &Kernel<'_, S>, bound: Value, level: Value
 
 /// The bounds the type `ty`, under the locals of `cx`, reaches by the rules
 /// of `lang.md` 3.6, in the order the type gives them, each with the context
-/// it stands in. A part of the type that nothing computes reaches `depth` of
-/// itself.
+/// it stands in. A part of the type that nothing computes reaches what a
+/// fact on its depth among `known` bounds it by, and `depth` of itself where
+/// none does.
+///
+/// # Cost
+///
+/// One [`Walk::read`] of `ty` under the rules of `depth`: it reads the formation
+/// of the type once, so a type with many fields reads each, and a `type` met again
+/// at other parameters is read again where it stands. Each bound it meets clones
+/// the context (shared, constant time) and the bound.
+///
+/// # Mirrors
+///
+/// [`lus_core::depth::reaches`], the depth bound of `lang.md` 3.6.
+///
+/// # Called by
+///
+/// `crate::arith::prove_depth`, `crate::arith::Translation::depth`.
 pub fn reaches<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
+    known: &[Value],
 ) -> Result<Vec<(Context, Value)>, Refusal> {
-    let mut walk = Walk::new(Judgment::Depth);
+    let mut walk = Walk::new(Judgment::Depth(known));
     walk.read(kernel, cx, ty)?;
     Ok(walk.bounds)
 }
