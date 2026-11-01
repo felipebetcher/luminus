@@ -196,9 +196,8 @@ pub fn fix_unproved(cx: &mut Cx, levels: &mut LevelGraph, term: TermId) -> Resul
         outer: None,
         defs: cx.save_defs(),
     };
-    let group = fix_group(cx, levels, &inner)?;
     let mut found = Found::default();
-    let _ = check_group(cx, levels, &group, false, &mut found)?;
+    check_fix(cx, levels, inner, &mut found)?;
     Ok(!found.unproved.is_empty())
 }
 
@@ -396,9 +395,8 @@ fn fix_locals(
     inner: &Inner,
     telescope: TelescopeId,
 ) -> Option<Locals> {
-    let outer = inner.outer.clone()?;
-    let name_type = type_of_at(cx, levels, &mut outer.clone(), inner.term, 0).ok()?;
-    let mut locals = outer;
+    let mut locals = inner.outer.clone()?;
+    let name_type = type_of_at(cx, levels, &mut locals, inner.term, 0).ok()?;
     open_telescope_into(cx, &mut locals, telescope)?;
     locals.push_bound(name_type);
     Some(locals)
@@ -1046,33 +1044,33 @@ impl<'a> Walk<'a> {
         self.group.members.get(member).map(|one| one.name)
     }
 
-    /// An occurrence of the self name that is not the head of a call.
-    fn not_a_value(&mut self, origin: Origin, member: usize, id: TermId) {
-        if !self.report {
-            return;
-        }
-        let mut error = CheckError::new(origin, self.code())
-            .with("occurrence", Datum::Term(id))
+    /// An error at the self name: the term it is in, shown under `key`, and
+    /// the name of the member.
+    fn at_name(
+        &self,
+        code: CheckCode,
+        key: &'static str,
+        origin: Origin,
+        member: usize,
+        id: TermId,
+    ) -> CheckError {
+        let error = CheckError::new(origin, code)
+            .with(key, Datum::Term(id))
             .under(self.depth().0);
-        if let Some(name) = self.name_of(member) {
-            error = error.with("name", Datum::Name(name));
+        match self.name_of(member) {
+            Some(name) => error.with("name", Datum::Name(name)),
+            None => error,
         }
-        let note = self.not_a_value_note();
-        self.errors.push(error.note(note));
     }
 
-    /// A call of the self name that does not carry every argument, which
-    /// leaves the name a value too.
-    fn short_call(&mut self, origin: Origin, member: usize, id: TermId) {
+    /// An occurrence of the self name that is not the head of a call, shown
+    /// as an `occurrence`; or, shown as a `call`, a call of it that does not
+    /// carry every argument, which leaves the name a value too.
+    fn not_a_value(&mut self, key: &'static str, origin: Origin, member: usize, id: TermId) {
         if !self.report {
             return;
         }
-        let mut error = CheckError::new(origin, self.code())
-            .with("call", Datum::Term(id))
-            .under(self.depth().0);
-        if let Some(name) = self.name_of(member) {
-            error = error.with("name", Datum::Name(name));
-        }
+        let error = self.at_name(self.code(), key, origin, member, id);
         let note = self.not_a_value_note();
         self.errors.push(error.note(note));
     }
@@ -1086,7 +1084,7 @@ impl<'a> Walk<'a> {
             self.full_call(id, origin, member, tail, Vec::new());
             return;
         }
-        self.not_a_value(origin, member, id);
+        self.not_a_value("occurrence", origin, member, id);
     }
 
     /// A call of the self name that carries every argument: in a loop it owes
@@ -1119,12 +1117,7 @@ impl<'a> Walk<'a> {
         if !self.report {
             return;
         }
-        let mut error = CheckError::new(origin, CheckCode::NotInTailPosition)
-            .with("call", Datum::Term(id))
-            .under(self.depth().0);
-        if let Some(name) = self.name_of(member) {
-            error = error.with("name", Datum::Name(name));
-        }
+        let mut error = self.at_name(CheckCode::NotInTailPosition, "call", origin, member, id);
         if self.lambdas > 0 {
             error = error.note(
                 "inside a lambda `self` is the loop, and a lambda body is never a tail \
@@ -1155,7 +1148,7 @@ impl<'a> Walk<'a> {
             }
             Term::Global(global) => {
                 if let Some(member) = self.group.globals.iter().position(|&o| o == global) {
-                    self.not_a_value(origin, member, id);
+                    self.not_a_value("occurrence", origin, member, id);
                 }
             }
             Term::App(fun, args) => self.app(id, origin, fun, args, tail, next)?,
@@ -1291,7 +1284,7 @@ impl<'a> Walk<'a> {
             Some(member) => {
                 let arity = self.group.members.get(member).map_or(0, |one| one.arity);
                 if args.len() as u64 != u64::from(arity) {
-                    self.short_call(origin, member, id);
+                    self.not_a_value("call", origin, member, id);
                 } else {
                     let mut recorded = Vec::with_capacity(args.len());
                     for &arg in &args {
