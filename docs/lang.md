@@ -5846,7 +5846,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   body waits on an argument that is no constructor, as `int_floor(x, 0)` and
   `length(items)` of variables do. The one exception is `bitwise`, which is
   never computed: it is an atom wherever its arguments are not all closed
-  numbers (3.2). An atom is the call as it was written. The arguments of an
+  numbers (3.2). Reading the head of a call of `bitwise` at a closed width
+  keeps it as written too, while one of its two numbers is not closed:
+  conversion unfolds it only where it compares it with a term of another
+  head, as it does a call of `to_bytes` (3.5). An atom is the call as it was
+  written. The arguments of an
   atom are not read: no unknown is made for what stands inside a call that
   is not interpreted.
 

@@ -1071,6 +1071,47 @@ fn a_power_of_two_at_a_closed_width_is_a_closed_number() {
 }
 
 #[test]
+fn bitwise_at_a_closed_width_over_an_open_operand_stays_the_call() {
+    // `bitwise` is never computed where its numbers are not all closed
+    // (`lang.md` 3.1). Reading the head of a call at the width of a machine
+    // word over a variable keeps the call, and unfolds nothing. On closed
+    // numbers it unfolds, and so it does at an open width, one step at a time.
+    let mut p = Prelude::new(true);
+    let binders = ["op", "w", "a", "b"].map(|name| p.b.binder(Mark::Many, name, p.nat_ty));
+    let ty = p.b.pi(&binders, p.nat_ty);
+    let zero = p.b.nat_lit(0);
+    let body = p.b.lam(&binders, zero);
+    let bitwise = p.b.define("bitwise", ty, body);
+    p.b.signature
+        .builtins_mut()
+        .set(Known::PreludeBitwise, Found::Global(bitwise));
+    let call = |p: &mut Prelude, args: [Option<u64>; 4]| {
+        let args = args.map(|arg| match arg {
+            Some(n) => p.b.nat_lit(n),
+            None => p.b.var(0),
+        });
+        p.call(bitwise, &args)
+    };
+    let open_operand = call(&mut p, [Some(0), Some(64), None, Some(5)]);
+    let closed = call(&mut p, [Some(0), Some(64), Some(3), Some(5)]);
+    let open_width = call(&mut p, [Some(0), None, Some(3), Some(5)]);
+
+    let cx = p.b.take_cx();
+    let forced = |term: TermId| {
+        let before = cx.forces();
+        let value = ok(force(&cx, ok(eval(&cx, &context(1), term))));
+        (value, cx.forces() - before)
+    };
+    let (kept, unfolded) = forced(open_operand);
+    assert!(matches!(kept, Value::Unfold(..)), "{kept:?}");
+    assert_eq!(unfolded, 0, "a call over an open operand was unfolded");
+    let (value, _) = forced(closed);
+    assert!(matches!(value, Value::Nat(_)), "{value:?}");
+    let (value, _) = forced(open_width);
+    assert!(matches!(value, Value::Nat(_)), "{value:?}");
+}
+
+#[test]
 fn an_evaluation_past_the_calls_allowed_is_cut_short() {
     let mut p = Prelude::new(true);
     let left = p.b.nat_lit(3);

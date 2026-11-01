@@ -3962,6 +3962,51 @@ pub fn force_keeping_lengths_with(
     force_loop(cx, value, depth, unfolding, false)
 }
 
+/// True for a glued call that reading a head keeps as it is written
+/// (`Unfolding::Yes`): a call of `to_bytes` (`lang.md` 3.5), and a call of
+/// `bitwise` at a closed width with an operand that is no closed number.
+/// `bitwise` is never computed where its arguments are not all closed
+/// numbers (`lang.md` 3.1), and unfolding it at a closed width only builds
+/// one level of bits for each unit of the width over operands that stay
+/// unknown. Conversion still unfolds both where it compares one with a term
+/// of another head (`Unfolding::All`).
+///
+/// # Cost
+///
+/// Constant but for `bitwise`: one [`number_of`] of each of its three
+/// numbers.
+fn read_as_written(
+    cx: &Cx,
+    head: &UnfoldHead,
+    spine: &Spine,
+    unfolding: Unfolding,
+    depth: u32,
+) -> Result<bool, CoreError> {
+    if unfolding != Unfolding::Yes {
+        return Ok(false);
+    }
+    let UnfoldHead::Global(id) = head else {
+        return Ok(false);
+    };
+    let builtins = cx.signature().builtins();
+    if builtins.global(Known::BytesToBytes) == Some(*id) {
+        return Ok(true);
+    }
+    if builtins.global(Known::PreludeBitwise) != Some(*id) {
+        return Ok(false);
+    }
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(false);
+    };
+    let [_, width, a, b] = &args[..] else {
+        return Ok(false);
+    };
+    if number_of(cx, width.clone(), depth)?.is_none() {
+        return Ok(false);
+    }
+    Ok(number_of(cx, a.clone(), depth)?.is_none() || number_of(cx, b.clone(), depth)?.is_none())
+}
+
 /// [`force_loop`] on a borrowed value: the value itself when forcing would
 /// give it back as it is, which is most of the time, and the forced copy
 /// otherwise. What is read to tell is what the first turn of the loop
@@ -3993,9 +4038,7 @@ pub fn force_borrowed<'a>(
                 UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, spine),
                 UnfoldHead::Global(_) | UnfoldHead::Local(_) => false,
             };
-            let written = unfolding == Unfolding::Yes
-                && matches!(head, UnfoldHead::Global(id)
-                    if cx.signature().builtins().global(Known::BytesToBytes) == Some(*id));
+            let written = read_as_written(cx, head, spine, unfolding, depth)?;
             waiting || written || unfolding == Unfolding::No
         }
         Value::Flex(meta, _) => cx.metas.lookup(*meta).is_none(),
@@ -4044,9 +4087,7 @@ fn force_loop(
                     UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
                     UnfoldHead::Global(_) | UnfoldHead::Local(_) => false,
                 };
-                let written = unfolding == Unfolding::Yes
-                    && matches!(&head, UnfoldHead::Global(id)
-                        if cx.signature().builtins().global(Known::BytesToBytes) == Some(*id));
+                let written = read_as_written(cx, &head, &spine, unfolding, step)?;
                 if waiting || written || unfolding == Unfolding::No {
                     return Ok(Value::Unfold(head, spine, work));
                 }
