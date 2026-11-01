@@ -105,7 +105,7 @@ fn a_token_that_is_not_objective_fails_the_hole() {
          \x20   share(held = held)\n\
          };\n",
     );
-    assert!(text.contains("holds: atomic.Token"), "{text}");
+    assert!(text.contains("holds: Token"), "{text}");
     assert!(text.contains("put it under `At`"), "{text}");
 }
 
@@ -118,8 +118,8 @@ fn the_error_says_where_the_token_stands() {
          \x20   share(held = held)\n\
          };\n",
     );
-    assert!(text.contains("type: atomic.Holds(v)"), "{text}");
-    assert!(text.contains("holds: atomic.Token"), "{text}");
+    assert!(text.contains("type: Holds(v)"), "{text}");
+    assert!(text.contains("holds: Token"), "{text}");
     assert!(text.contains("field: inner"), "{text}");
 }
 
@@ -132,7 +132,7 @@ fn a_fact_of_one_thread_fails_the_hole() {
          \x20   share(held = saw)\n\
          };\n",
     );
-    assert!(text.contains("holds: atomic.In(v)"), "{text}");
+    assert!(text.contains("holds: In(v)"), "{text}");
 }
 
 /// A type variable is not decided: the fact `Objective(P)` in scope answers

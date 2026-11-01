@@ -141,7 +141,7 @@ fn a_hole_of_an_order_of_parts_is_filled_from_a_hypothesis_in_scope() {
     let out = with_goal("PartLe(p, 1)");
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    assert_eq!(out.goals(), vec!["memory.PartLe(p, 1)"]);
+    assert_eq!(out.goals(), vec!["PartLe(p, 1)"]);
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn a_hole_over_parts_that_fails_shows_the_part_that_breaks_it() {
     // `PartLe(p, 1/2)` does not give `PartLt(p, 1/2)`: `p` is a half.
     let out = with_goal("PartLt(p, 1/2)");
     assert_eq!(out.only().code.to_string(), "LUS3001");
-    assert_eq!(out.field("goal"), "memory.PartLt(p, 1/2)");
+    assert_eq!(out.field("goal"), "PartLt(p, 1/2)");
     assert_eq!(out.field("counterexample"), "p = 1/2");
     assert_eq!(out.field("hypotheses"), "small");
 }

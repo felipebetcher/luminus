@@ -454,7 +454,7 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
          };\n",
     );
     assert!(
-        out.text.contains("the content holds a `memory.Heap`"),
+        out.text.contains("the content holds a `Heap`"),
         "{}",
         out.text
     );

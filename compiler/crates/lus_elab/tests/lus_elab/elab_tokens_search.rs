@@ -627,8 +627,7 @@ fn a_request_with_no_candidate_is_refused() {
          };\n",
     );
     assert!(
-        out.text
-            .contains("no `tokens.Token` is in scope for `token`"),
+        out.text.contains("no `Token` is in scope for `token`"),
         "{}",
         out.text
     );
@@ -685,7 +684,7 @@ fn a_build_with_a_field_that_nothing_answers_is_refused() {
     );
     assert!(
         out.text
-            .contains("for `other` of the `tokens.Pair` built for `pair`"),
+            .contains("for `other` of the `Pair` built for `pair`"),
         "{}",
         out.text
     );

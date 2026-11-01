@@ -451,7 +451,7 @@ fn the_address_of_a_local_that_ended_reads_nothing() {
          };\n",
     );
     assert!(
-        out.text.contains("no `memory.Access(p, _, _)` is in scope"),
+        out.text.contains("no `Access(p, _, _)` is in scope"),
         "{}",
         out.text
     );

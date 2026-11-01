@@ -131,9 +131,12 @@ fn a_bound_at_the_level_fails_the_hole() {
          \x20   keep(level = 2, held = held)\n\
          };\n",
     );
-    assert!(text.contains("type: invariant.Both(t)"), "{text}");
+    assert!(text.contains("type: Both(t)"), "{text}");
     assert!(text.contains("level: 2"), "{text}");
-    assert!(text.contains("reaches: trade.Trade(Nat, Nat, 2)"), "{text}");
+    assert!(
+        text.contains("reaches: std.trade.Trade(Nat, Nat, 2)"),
+        "{text}"
+    );
     assert!(text.contains("field: trade"), "{text}");
 }
 
@@ -205,7 +208,7 @@ fn a_family_is_decided_under_its_parameter() {
          \x20   make(P = function (n) { Mask(t, .At(n)) }, level = 3, token = token)\n\
          };\n",
     );
-    assert!(text.contains("reaches: invariant.Mask(t, At(n))"), "{text}");
+    assert!(text.contains("reaches: Mask(t, At(n))"), "{text}");
 }
 
 /// A `Mask` at `.Top` is above every level, and so is one whose bound is
@@ -219,7 +222,7 @@ fn a_mask_at_the_top_is_below_no_level() {
          \x20   keep(level = 9, held = held)\n\
          };\n",
     );
-    assert!(text.contains("reaches: invariant.Mask(t, Top)"), "{text}");
+    assert!(text.contains("reaches: Mask(t, Top)"), "{text}");
     fails(
         "LUS3006",
         "any = tracked function (t: ThreadId, b: Bound, held: (m: Mask(t, b))) -> (held: (m: Mask(t, b))) {\n\
@@ -293,7 +296,7 @@ fn a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there() 
              }};\n"
         ));
         assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
-        assert!(shown.contains("`trade.Trade(Nat, Nat, 9)`"), "{shown}");
+        assert!(shown.contains("`Trade(Nat, Nat, 9)`"), "{shown}");
         assert!(shown.contains("`other.m`"), "{shown}");
     }
     let (codes, shown) = held(
@@ -302,7 +305,7 @@ fn a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there() 
          };\n",
     );
     assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
-    assert!(shown.contains("`trade.Trade(Nat, Nat, 3)`"), "{shown}");
+    assert!(shown.contains("`Trade(Nat, Nat, 3)`"), "{shown}");
 }
 
 /// A reach that does not end stops at a limit, and the hole is not decided

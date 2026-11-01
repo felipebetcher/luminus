@@ -132,7 +132,7 @@ fn a_mask_in_a_field_is_refused() {
 #[test]
 fn a_mask_at_the_top_in_a_field_is_refused() {
     let shown = stored("Keeper = tracked type { pub Keeper(root: Mask(first, .Top)) };\n");
-    assert!(shown.contains("Mask(invariant.first, Top)"), "{shown}");
+    assert!(shown.contains("Mask(first, Top)"), "{shown}");
 }
 
 #[test]
@@ -167,10 +167,7 @@ fn a_mask_as_a_parameter_of_a_former_in_a_field_is_refused() {
          \x20   pub Keeper(inner: Box(Mask(thread, .At(.Zero)))),\n\
          };\n",
     );
-    assert!(
-        shown.contains("Box(invariant.Mask(thread, At(0)))"),
-        "{shown}"
-    );
+    assert!(shown.contains("Box(Mask(thread, At(0)))"), "{shown}");
     assert!(shown.contains("path: value"), "{shown}");
 }
 
@@ -213,10 +210,7 @@ fn a_state_with_a_mask_at_the_top_is_refused_at_spawn() {
          \x20   spawn(state)\n\
          };\n",
     );
-    assert!(
-        shown.contains("invariant.Mask(invariant.first, Top)"),
-        "{shown}"
-    );
+    assert!(shown.contains("Mask(first, Top)"), "{shown}");
 }
 
 #[test]
@@ -347,10 +341,7 @@ fn a_hole_of_no_mask_over_a_mask_is_refused() {
          \x20   _\n\
          };\n",
     );
-    assert!(
-        shown.contains("`invariant.Mask(t, At(1))` is a mask"),
-        "{shown}"
-    );
+    assert!(shown.contains("`Mask(t, At(1))` is a mask"), "{shown}");
 }
 
 #[test]

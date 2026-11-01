@@ -1483,8 +1483,8 @@ fn the_full_name_a_missing_type_asks_for_is_one_that_works() {
     assert!(out.codes().is_empty(), "{:?}", out.errors);
 }
 
-/// A type of another module is named by its module, and a program writes it
-/// by its path from the root (`lang.md` 2.9).
+/// A type of another module that the file does not bind is named by its
+/// whole path, as a program writes it from the root (`lang.md` 2.9).
 #[test]
 fn a_type_of_another_module_is_named_by_its_module() {
     let shade = [(
@@ -1494,7 +1494,7 @@ fn a_type_of_another_module_is_named_by_its_module() {
     let out = checked_with("x: std.shade.Shade = .Drak;\n", &shade);
     assert_eq!(out.codes(), vec!["LUS2024"], "{:?}", out.messages());
     assert!(
-        out.only().message.contains("`shade.Shade`"),
+        out.only().message.contains("`std.shade.Shade`"),
         "{}",
         out.only().message
     );

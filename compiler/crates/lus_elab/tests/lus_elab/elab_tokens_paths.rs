@@ -843,7 +843,7 @@ fn a_branch_that_leaves_a_token_the_first_used_up_is_refused() {
          };\n",
     );
     assert!(
-        out.text.contains("this branch leaves `token`, a `tokens.Token`, which the branch that ends at line 5 does not leave: `token` went to `take` at line 5"),
+        out.text.contains("this branch leaves `token`, a `Token`, which the branch that ends at line 5 does not leave: `token` went to `take` at line 5"),
         "{}",
         out.text
     );
@@ -866,7 +866,7 @@ fn a_branch_that_uses_up_a_token_the_first_leaves_is_refused() {
          };\n",
     );
     assert!(
-        out.text.contains("this branch does not leave `token`, a `tokens.Token`, which the branch that ends at line 5 leaves: `token` went to `take` at line 6"),
+        out.text.contains("this branch does not leave `token`, a `Token`, which the branch that ends at line 5 leaves: `token` went to `take` at line 6"),
         "{}",
         out.text
     );
@@ -890,7 +890,7 @@ fn a_branch_that_leaves_a_token_the_other_does_not_is_refused() {
     );
     assert!(
         out.text.contains(
-            "this branch does not leave `make().token`, a `tokens.Token`, which the branch that ends at line 5 leaves"
+            "this branch does not leave `make().token`, a `Token`, which the branch that ends at line 5 leaves"
         ),
         "{}",
         out.text

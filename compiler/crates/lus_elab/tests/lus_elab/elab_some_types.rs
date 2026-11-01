@@ -624,7 +624,7 @@ fn a_field_that_a_some_type_does_not_have_is_refused() {
     );
     assert!(
         out.text
-            .contains("this value has no field `nothing`: its type is `shelf.Shelf(T = u64)`"),
+            .contains("this value has no field `nothing`: its type is `Shelf(T = u64)`"),
         "{}",
         out.text
     );
@@ -721,7 +721,7 @@ fn a_value_of_another_former_is_not_packed() {
     );
     assert!(
         out.text
-            .contains("expected `shelf.Shelf(T = u64)`, found `shelf.Stack(items)`"),
+            .contains("expected `Shelf(T = u64)`, found `Stack(items)`"),
         "{}",
         out.text
     );
