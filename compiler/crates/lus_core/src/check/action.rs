@@ -522,8 +522,10 @@ fn projected(
     while let Some(Term::Const(_, computed)) = store.term(value) {
         value = computed;
     }
-    let fields = match store.term(value).ok_or(CoreError::BadId)? {
-        Term::Tuple(_, fields) => store.terms(fields).to_vec(),
+    // The arguments of a constructor are the parameters of its type, then
+    // its fields.
+    let held = match store.term(value).ok_or(CoreError::BadId)? {
+        Term::Tuple(_, fields) => store.terms(fields).get(field as usize),
         Term::App(head, args) => {
             let Some(Term::Ctor(ctor)) = store.term(head) else {
                 return Ok(None);
@@ -531,11 +533,11 @@ fn projected(
             let decl = signature.ctor(ctor).ok_or(CoreError::BadId)?;
             let owner = signature.type_con(decl.type_con).ok_or(CoreError::BadId)?;
             let params = store.telescope_len(owner.params) as usize;
-            store.terms(args).iter().skip(params).copied().collect()
+            store.terms(args).get(params.saturating_add(field as usize))
         }
         _ => return Ok(None),
     };
-    Ok(fields.get(field as usize).copied())
+    Ok(held.copied())
 }
 
 /// Whether a `Fix` is a loop that is an action by its type where it
@@ -695,13 +697,9 @@ fn typed_telescope(
     telescope: crate::ids::TelescopeId,
     rec: u32,
 ) -> Result<(Env, Env), CoreError> {
-    let binders = cx
-        .store()
-        .telescope(telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
+    let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
     let (mut inner, mut types) = (env.clone(), types.clone());
-    for binder in &binders {
+    for binder in binders {
         let ty = eval_at(cx, &types, binder.ty, rec)?;
         let var = Value::var(inner.level());
         inner = inner.push_typed(var.clone(), ty);
@@ -928,14 +926,10 @@ impl Scan<'_> {
             // of one, is read by its type (rule 6 of `lang.md` 1.3). The
             // default of a binder is not read, as below.
             Term::Lam(telescope, body) => {
-                let binders = self
-                    .cx
-                    .store()
-                    .telescope(telescope)
-                    .ok_or(CoreError::BadId)?
-                    .to_vec();
+                let cx = self.cx;
+                let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
                 let (inner, env) = (self.inner, self.env.clone());
-                let found = self.under_typed(&binders, body, next);
+                let found = self.under_typed(binders, body, next);
                 self.leave(inner, env);
                 return found;
             }
@@ -1004,22 +998,10 @@ impl Scan<'_> {
         rec: u32,
     ) -> Result<Option<NoTerm>, CoreError> {
         let origin = self.cx.store().origin(term).ok_or(CoreError::BadId)?;
-        match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
-            Term::Global(id) => {
-                let found = Some(NoTerm {
-                    origin,
-                    callee: Some(id),
-                });
-                if self.cx.signature().is_action(id) {
-                    return Ok(found);
-                }
-                let args = self.cx.store().terms(args).to_vec();
-                let code = code_given_written(self.cx, id, &self.env, &args, rec)?;
-                Ok(match code {
-                    Code::Closed => None,
-                    Code::Action | Code::Open => found,
-                })
-            }
+        let cx = self.cx;
+        let args = cx.store().terms(args);
+        match cx.store().term(fun).ok_or(CoreError::BadId)? {
+            Term::Global(id) => self.by_global(id, origin, args, rec),
             Term::Var(_) | Term::Proj(..) => {
                 let found = Some(NoTerm {
                     origin,
@@ -1028,19 +1010,7 @@ impl Scan<'_> {
                 // A field of an instance is the definition it holds there.
                 let callee = eval_at(self.cx, &self.env, fun, rec)?;
                 if let Some(id) = crate::eval::callee_global(self.cx, callee.clone(), rec)? {
-                    let found = Some(NoTerm {
-                        origin,
-                        callee: Some(id),
-                    });
-                    if self.cx.signature().is_action(id) {
-                        return Ok(found);
-                    }
-                    let args = self.cx.store().terms(args).to_vec();
-                    let code = code_given_written(self.cx, id, &self.env, &args, rec)?;
-                    return Ok(match code {
-                        Code::Closed => None,
-                        Code::Action | Code::Open => found,
-                    });
+                    return self.by_global(id, origin, args, rec);
                 }
                 // By the type of the callee, whatever holds it.
                 let callee = force_at(self.cx, callee, rec)?;
@@ -1054,6 +1024,30 @@ impl Scan<'_> {
             }
             _ => Ok(None),
         }
+    }
+
+    /// Whether a call of the global `id` on `args` is no term: it is an
+    /// action, or the code it gives for these arguments is not closed.
+    fn by_global(
+        &self,
+        id: GlobalId,
+        origin: Origin,
+        args: &[TermId],
+        rec: u32,
+    ) -> Result<Option<NoTerm>, CoreError> {
+        let found = Some(NoTerm {
+            origin,
+            callee: Some(id),
+        });
+        if self.cx.signature().is_action(id) {
+            return Ok(found);
+        }
+        Ok(
+            match code_given_written(self.cx, id, &self.env, args, rec)? {
+                Code::Closed => None,
+                Code::Action | Code::Open => found,
+            },
+        )
     }
 
     /// Whether a callee that is a path is a function value that is not
