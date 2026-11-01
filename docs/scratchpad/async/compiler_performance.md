@@ -158,13 +158,15 @@ Larger, not done:
   a structural hash of terms that ignores origins, for at most 1%. The
   earlier estimate counted failed decisions retried and work around the
   decision.
-- **Local clones and drops: not worth it.** The costly ones are
-  `Ctx::checkpoint` copying the unifier's `runtime` map (650k entries
-  over 25k checkpoints in `evented`, ~1%), whose cut by key is not exact
-  because a checkpoint spans `begin_definition`; and the kernel's
-  `class_of` cache, whose drop only moves where memory is freed. Freeing
-  and allocating are 12% and 13% of the time each, spread over every
-  value: that is the representation of values.
+- **Copies a checkpoint takes: done.** The unifier's announced metas,
+  the table bound in front, the deferred casts and the binders whose type
+  waits are shared with the checkpoint and copied on change: on
+  `evented`, 1.0% fewer instructions, 1.1% fewer allocations, peak 206 MB
+  down to 196 MB. What is left around a checkpoint (`go_back`,
+  `put_aside`/`put_back`, the locals' undo log dropped at
+  `begin_definition`, about 1% each) frees what was made, and freeing and
+  allocating are 12% and 13% of the time over every value: that is the
+  representation of values.
 - **Fewer elaborations of a statement.** A loop is elaborated to find its
   hidden states and again with them; a statement that needs a move or a
   part bound in front is undone and elaborated again. Every hole, class
