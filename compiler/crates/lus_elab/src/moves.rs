@@ -1567,7 +1567,14 @@ fn holds_every_piece(
                     piece(ctx, made, (Taken::Access, one), place, false, None),
                     Ok(Part::Found(..))
                 ),
-                false if lus_core::check::tokens::whole_by_type(ctx.cx(), ctx.depth(), &one.ty, 0)? => {
+                false
+                    if lus_core::check::tokens::whole_by_type(
+                        ctx.cx(),
+                        ctx.depth(),
+                        &one.ty,
+                        0,
+                    )? =>
+                {
                     crate::tokens::holds(ctx, &one.ty)?
                 }
                 false => match tokens.next() {
@@ -1663,7 +1670,10 @@ fn mend(
     // The shell states the erased entries the cells are typed at (`lang.md`
     // 2.10), whatever the content mended to.
     let stated = shell.as_ref().map(|(_, held, _)| held.clone());
-    let named: Vec<Value> = shell.as_ref().map(|(_, _, named)| named.clone()).unwrap_or_default();
+    let named: Vec<Value> = shell
+        .as_ref()
+        .map(|(_, _, named)| named.clone())
+        .unwrap_or_default();
     let mut names = named.iter();
     let pieces = match pieces_of(ctx, made, record, target.as_ref(), stated.as_ref())? {
         Ok(pieces) => pieces,
@@ -1678,7 +1688,9 @@ fn mend(
     for one in &pieces {
         let name = match one.cell {
             true => None,
-            false if lus_core::check::tokens::whole_by_type(ctx.cx(), ctx.depth(), &one.ty, 0)? => None,
+            false if lus_core::check::tokens::whole_by_type(ctx.cx(), ctx.depth(), &one.ty, 0)? => {
+                None
+            }
             false => names.next(),
         };
         if let Some((_, term)) = built.iter().find(|(field, _)| *field == one.field) {

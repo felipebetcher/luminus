@@ -3,7 +3,7 @@
 //! in tail position only, and the table of what may not end is closed under
 //! the rule of 2.8.
 
-use lus_core::ids::{CtorId, GlobalId, Mark, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Mark, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{FixKind, Unfold, Written};
 use lus_kernel::Why;
@@ -738,6 +738,93 @@ fn a_mention_of_what_may_not_end_in_an_erased_argument_is_refused() {
 #[test]
 fn a_mention_of_what_may_not_end_in_a_runtime_argument_passes() {
     erased_mention(false).0.accepted();
+}
+
+/// `spin: u64` a definition that may not end, `Inner = * type { inner(go:
+/// u64) }`, `Outer = * type { outer(held: Inner) }`, and
+/// `f = function (x: 0 R) -> u64 { 0; }`. With `nested`, `o: Outer =
+/// .outer(.inner(spin))` and `k: u64 = f(o)`; without, `k: u64 =
+/// f(.inner(spin))`, with `R` the record's type. A record written in a field
+/// of a record a definition is holds what its fields hold, and a record
+/// written anywhere else may be projected by what takes it: in an erased
+/// position each is a mention of `spin` (`lang.md` 2.8). Against `x: R`,
+/// where code runs.
+fn record_written(broken: bool, nested: bool) -> (Case, GlobalId) {
+    let mut fx = Fx::new();
+    let nat = fx.u64_ty();
+    let i = fx.many("i", nat);
+    let itself = fx.var(0);
+    let i_use = fx.var(1);
+    let body = fx.b.app(itself, &[i_use]);
+    let fix = fx.loop_fix("l", &[i], nat, body, Unfold::Opaque);
+    let zero = fx.u64_lit(0);
+    let value = fx.b.app(fix, &[zero]);
+    let nat = fx.u64_ty();
+    let spin = fx.define("spin", nat, value, false);
+
+    let inner = fx.b.declare_type_of("Inner", &[], &[], Some(Class::Many));
+    let nat = fx.u64_ty();
+    let go = fx.many("go", nat);
+    let made_inner = fx.b.declare_ctor(inner, "inner", &[go], &[]);
+    let outer = fx.b.declare_type_of("Outer", &[], &[], Some(Class::Many));
+    let inner_ty = fx.b.type_con(inner);
+    let held = fx.many("held", inner_ty);
+    let made_outer = fx.b.declare_ctor(outer, "outer", &[held], &[]);
+
+    // The kernel refuses at the mention: the name where the call writes the
+    // record, the record's name where a definition holds it.
+    let spin_use = fx.b.global(spin);
+    let spin_use = if nested { spin_use } else { fx.here(spin_use) };
+    let written = fx.ctor_app(made_inner, &[spin_use]);
+    let mut named = spin;
+    let (record_ty, given) = if nested {
+        let whole = fx.ctor_app(made_outer, &[written]);
+        let outer_ty = fx.b.type_con(outer);
+        let o = fx.define("o", outer_ty, whole, false);
+        named = o;
+        let o_use = fx.b.global(o);
+        (fx.b.type_con(outer), fx.here(o_use))
+    } else {
+        (fx.b.type_con(inner), written)
+    };
+
+    let mark = if broken { Mark::Erased } else { Mark::Many };
+    let x = fx.marked(mark, "x", record_ty);
+    let nat = fx.u64_ty();
+    let f_ty = fx.b.pi(&[x], nat);
+    let zero = fx.u64_lit(0);
+    let f_value = fx.b.lam(&[x], zero);
+    let f = fx.define("f", f_ty, f_value, false);
+
+    let call = fx.call(f, &[given]);
+    let nat = fx.u64_ty();
+    let k = fx.define("k", nat, call, false);
+    let mut info = fx.info();
+    set(&mut info.may_not_end, spin, true);
+    set(&mut info.may_not_end, k, true);
+    (fx.case(info, k), named)
+}
+
+#[test]
+fn a_record_written_in_a_field_of_a_named_one_in_an_erased_argument_is_refused() {
+    let (case, o) = record_written(true, true);
+    case.refused(Why::Ending(o));
+}
+
+#[test]
+fn a_record_written_in_a_field_of_a_named_one_in_a_runtime_argument_passes() {
+    record_written(false, true).0.accepted();
+}
+
+#[test]
+fn a_record_written_in_an_erased_argument_is_refused() {
+    let (case, spin) = record_written(true, false);
+    case.refused(Why::Ending(spin));
+}
+
+#[test]
+fn a_record_written_in_a_runtime_argument_passes() {
+    record_written(false, false).0.accepted();
 }
 
 // ---- a loop in a default or in a declared type ---------------------------------

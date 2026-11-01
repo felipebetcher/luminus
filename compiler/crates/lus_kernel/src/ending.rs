@@ -478,6 +478,16 @@ struct Facts {
     /// The fields that are globals the body projects off a record whose
     /// fields are known, each at the place of its projection.
     projected: Vec<(GlobalId, Origin)>,
+    /// The names in the fields of a constructor the body writes where the
+    /// record is not the value of the definition: what takes it may project
+    /// it, so each is a mention, but for a field only code that runs calls
+    /// in a definition that runs nothing (`lang.md` 2.8). Each with its
+    /// constructor and the number of its field.
+    fielded: Vec<(GlobalId, CtorId, usize, Origin)>,
+    /// The records written in a field the body projects off a record whose
+    /// fields are known, each at the place of its projection: what takes the
+    /// field may project it in turn (`lang.md` 2.8).
+    projected_records: Vec<(TermId, Origin)>,
     /// The place of the body, or the checker's place when there is none.
     origin: Origin,
     /// The body.
@@ -485,8 +495,12 @@ struct Facts {
 }
 
 /// Walks a body in pre-order, parts in the order they are written. A term met
-/// twice (the store may share one) is read once, which changes nothing of
-/// what is found.
+/// twice (the store may share one) in the same standing is read once, which
+/// changes nothing of what is found. The body, when it is a record, and a
+/// record written in a field of a held record are held: the names in their
+/// fields run nothing, and the definition's name stands for the record
+/// (`lang.md` 2.8). A record written anywhere else may be projected by what
+/// takes it, so the names in its fields are mentions.
 fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<Facts> {
     let mut facts = Facts {
         origin: store.origin(body)?,
@@ -494,11 +508,11 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
         ..Facts::default()
     };
     let mut seen_globals: FxSet<GlobalId> = FxSet::default();
-    let mut seen_terms: FxSet<TermId> = FxSet::default();
-    let mut stack = vec![body];
+    let mut seen_terms: FxSet<(TermId, bool)> = FxSet::default();
+    let mut stack = vec![(body, is_record(store, body))];
     let mut parts = Vec::new();
-    while let Some(at) = stack.pop() {
-        if !seen_terms.insert(at) {
+    while let Some((at, held)) = stack.pop() {
+        if !seen_terms.insert((at, held)) {
             continue;
         }
         let term = store.term(at)?;
@@ -524,21 +538,48 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
         {
             if let Some(Term::Global(id)) = store.term(held) {
                 facts.projected.push((id, origin));
+            } else if is_record(store, held) {
+                facts.projected_records.push((held, origin));
             }
             continue;
         }
         let global = |part: TermId| matches!(store.term(part), Some(Term::Global(_)));
         parts_into(store, signature, term, &mut parts)?;
+        // The parts that are records held as this one is.
+        let mut inner: Vec<TermId> = Vec::new();
         match term {
-            // A field that is the name of a definition is held, and runs
-            // nothing.
             Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
                 let args = store.terms(args);
+                if held {
+                    inner.extend(args.iter().copied().filter(|&arg| is_record(store, arg)));
+                } else if let Some(Term::Ctor(ctor)) = store.term(head) {
+                    // A name in a field is read with its field, and a
+                    // parameter of the type for its identity, as a type
+                    // former reads it.
+                    let params = ctor_params(store, signature, Some(ctor));
+                    for (place, &arg) in args.iter().enumerate() {
+                        if let Some(Term::Global(id)) = store.term(arg) {
+                            let origin = store.origin(arg)?;
+                            match place.checked_sub(params) {
+                                Some(field) => facts.fielded.push((id, ctor, field, origin)),
+                                None => facts.formed.push((id, origin)),
+                            }
+                        }
+                    }
+                }
                 parts.retain(|part| !(args.contains(&part.term) && global(part.term)));
             }
             Term::Tuple(_, fields) => {
                 let fields = store.terms(fields);
-                parts.retain(|part| !(fields.contains(&part.term) && global(part.term)));
+                if held {
+                    inner.extend(
+                        fields
+                            .iter()
+                            .copied()
+                            .filter(|&item| is_record(store, item)),
+                    );
+                    parts.retain(|part| !(fields.contains(&part.term) && global(part.term)));
+                }
             }
             // A type former reads the identity of a global it is given.
             Term::App(head, args) if forms_a_type(store, signature, head) => {
@@ -554,9 +595,43 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
             }
             _ => {}
         }
-        stack.extend(parts.iter().rev().map(|part| part.term));
+        stack.extend(
+            parts
+                .iter()
+                .rev()
+                .map(|part| (part.term, inner.contains(&part.term))),
+        );
     }
     Some(facts)
+}
+
+/// Whether the term is a record written in place: a constructor applied, or
+/// a tuple.
+fn is_record<S: Terms>(store: &S, term: TermId) -> bool {
+    match store.term(term) {
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_))),
+        Some(Term::Tuple(..)) => true,
+        _ => false,
+    }
+}
+
+/// How many parameters of its type a constructor is applied to before its
+/// fields; none for a tuple.
+fn ctor_params<S: Terms>(store: &S, signature: &Signature, ctor: Option<CtorId>) -> usize {
+    ctor.and_then(|ctor| signature.ctor(ctor))
+        .and_then(|decl| signature.type_con(decl.type_con))
+        .map_or(0, |owner| store.telescope_len(owner.params) as usize)
+}
+
+/// Whether the table of the fields only code that runs calls says yes of
+/// the field `field` of the constructor. A constructor or a field it does
+/// not reach is a no.
+fn code_only_at(table: &[Vec<bool>], ctor: CtorId, field: usize) -> bool {
+    table
+        .get(ctor.index() as usize)
+        .and_then(|fields| fields.get(field))
+        .copied()
+        .unwrap_or(false)
 }
 
 /// The term held at the field `field` of `base`, where `base` is, through
@@ -614,7 +689,8 @@ pub(crate) fn held_field<S: Terms>(
 
 /// Whether the global is, through the bodies of globals, a constructor or a
 /// tuple that holds in a field the name of a definition that may not end, or
-/// of another such record (`lang.md` 2.8). With `code_only`, the table of the
+/// another such record, named or written in the field (`lang.md` 2.8). With
+/// `code_only`, the table of the
 /// fields of each constructor that only code that runs calls, those fields
 /// are left out: where code has to end, nothing runs what they hold. Without
 /// it every field counts, as for the table of what may not end, since what
@@ -622,9 +698,10 @@ pub(crate) fn held_field<S: Terms>(
 ///
 /// # Cost
 ///
-/// Follows the bodies of globals to the record, then reads each field once,
-/// and each field that is a record again, at most `MAX_HELD` deep. Nothing
-/// is kept: every caller pays it for every global it asks about.
+/// Linear in the records it reaches and their fields: each global and each
+/// record written in place is read once, through a set of those read. It
+/// reaches no record more than `MAX_HELD` fields deep. Nothing is kept from
+/// one call to the next: every caller pays it for every global it asks about.
 ///
 /// # Invariants
 ///
@@ -644,66 +721,90 @@ pub(crate) fn holds_endless<S: Terms>(
     table: &[bool],
     code_only: Option<&[Vec<bool>]>,
     id: GlobalId,
-    rec: u32,
 ) -> bool {
-    if rec >= MAX_HELD {
-        return false;
-    }
-    let Some(mut at) = signature.global(id).and_then(|decl| decl.body) else {
-        return false;
-    };
-    for _ in 0..MAX_HELD {
-        // The terms the record holds, and its constructor, whose fields come
-        // after the parameters of its type.
+    let mut seen_globals: FxSet<GlobalId> = FxSet::default();
+    seen_globals.insert(id);
+    record_of(store, signature, id).is_some_and(|record| {
+        record_endless(store, signature, table, code_only, record, seen_globals)
+    })
+}
+
+/// Whether the record `record`, a constructor applied or a tuple, holds in a
+/// field the name of a definition that may not end, or another such record,
+/// named or written there, as [`holds_endless`] reads it. `seen_globals` are
+/// the globals already read.
+fn record_endless<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    table: &[bool],
+    code_only: Option<&[Vec<bool>]>,
+    record: TermId,
+    mut seen_globals: FxSet<GlobalId>,
+) -> bool {
+    // Each global and each record written in place is read once, so a record
+    // shared by many fields, or reached again through a cycle of globals,
+    // costs one read. The depth of a record is how many fields lead to it.
+    let mut seen_records: FxSet<TermId> = FxSet::default();
+    let mut stack: Vec<(TermId, u32)> = vec![(record, 0)];
+    while let Some((at, depth)) = stack.pop() {
+        if depth >= MAX_HELD || !seen_records.insert(at) {
+            continue;
+        }
         let (held, ctor): (&[TermId], _) = match store.term(at) {
-            Some(Term::Global(other)) => match signature.global(other).and_then(|decl| decl.body) {
-                Some(body) => {
-                    at = body;
-                    continue;
-                }
-                None => return false,
-            },
             Some(Term::App(head, args)) => match store.term(head) {
                 Some(Term::Ctor(ctor)) => (store.terms(args), Some(ctor)),
-                _ => return false,
+                _ => continue,
             },
             Some(Term::Tuple(_, fields)) => (store.terms(fields), None),
-            _ => return false,
+            _ => continue,
         };
-        let params = ctor
-            .and_then(|ctor| signature.ctor(ctor))
-            .and_then(|decl| signature.type_con(decl.type_con))
-            .map_or(0, |owner| store.telescope_len(owner.params) as usize);
-        return held.iter().enumerate().any(|(place, &term)| {
+        let params = ctor_params(store, signature, ctor);
+        let deeper = depth.saturating_add(1);
+        for (place, &term) in held.iter().enumerate() {
             // A field only code that runs calls runs nothing where code has
             // to end.
             let left_out = match (code_only, ctor) {
-                (Some(fields), Some(ctor)) => place.checked_sub(params).is_some_and(|field| {
-                    fields
-                        .get(ctor.index() as usize)
-                        .and_then(|answers| answers.get(field))
-                        .copied()
-                        .unwrap_or(false)
-                }),
+                (Some(fields), Some(ctor)) => place
+                    .checked_sub(params)
+                    .is_some_and(|field| code_only_at(fields, ctor, field)),
                 _ => false,
             };
-            match store.term(term) {
-                Some(Term::Global(other)) if !left_out => {
-                    entry(table, other)
-                        || holds_endless(
-                            store,
-                            signature,
-                            table,
-                            code_only,
-                            other,
-                            rec.saturating_add(1),
-                        )
-                }
-                _ => false,
+            if left_out {
+                continue;
             }
-        });
+            match store.term(term) {
+                Some(Term::Global(other)) => {
+                    if entry(table, other) {
+                        return true;
+                    }
+                    if seen_globals.insert(other)
+                        && let Some(record) = record_of(store, signature, other)
+                    {
+                        stack.push((record, deeper));
+                    }
+                }
+                // A record written in a field is held there as a named one
+                // is (`lang.md` 2.8).
+                _ if is_record(store, term) => stack.push((term, deeper)),
+                _ => {}
+            }
+        }
     }
     false
+}
+
+/// The record a global is, through the bodies of the globals it is an alias
+/// of: a constructor applied or a tuple.
+fn record_of<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Option<TermId> {
+    let mut at = signature.global(id)?.body?;
+    for _ in 0..MAX_HELD {
+        match store.term(at)? {
+            Term::Global(other) => at = signature.global(other)?.body?,
+            _ if is_record(store, at) => return Some(at),
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// Whether the head of a call is a type former: a `type`, or a global whose
@@ -765,7 +866,6 @@ fn endless<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
             &kernel.info.may_not_end,
             Some(&kernel.info.code_only),
             id,
-            0,
         )
 }
 
@@ -1219,28 +1319,67 @@ pub fn projection_in<S: Terms>(
     let Some(held) = held_field(kernel.store, kernel.signature, base, field) else {
         return Ok(false);
     };
-    if must_end(cx)
-        && let Some(Term::Global(id)) = kernel.store.term(held)
-        && endless(kernel, id)
-    {
-        return Err(kernel.refuse(at, Why::Ending(id)));
+    if must_end(cx) {
+        if let Some(Term::Global(id)) = kernel.store.term(held)
+            && endless(kernel, id)
+        {
+            return Err(kernel.refuse(at, Why::Ending(id)));
+        }
+        // A record written in the field is held there, and what takes it
+        // may project it.
+        if is_record(kernel.store, held)
+            && record_endless(
+                kernel.store,
+                kernel.signature,
+                &kernel.info.may_not_end,
+                Some(&kernel.info.code_only),
+                held,
+                FxSet::default(),
+            )
+        {
+            return Err(kernel.refuse(at, Why::Ending(kernel.global)));
+        }
     }
     Ok(matches!(kernel.store.term(base), Some(Term::Global(_))))
 }
 
-/// True when the global given as a field of a constructor may skip the
-/// check of a mention: a name held in a field runs nothing, the name of a
-/// definition that may not end included (`lang.md` 2.8).
+/// True when the global given as the argument at `place` of the
+/// constructor `head` may skip the check of a mention. Where code need not
+/// end, a name held in a field runs nothing, the name of a definition that
+/// may not end included. Where it has to end, what takes the record may
+/// project it, so only a field only code that runs calls holds a name that
+/// is no mention there, and a parameter of the type is read for its
+/// identity (`lang.md` 2.8, rule 6 of 1.3).
 ///
 /// # Cost
 ///
-/// One read of the table and one [`holds_endless`].
+/// Where code need not end, one read of the table and one [`holds_endless`];
+/// where it has to end, one read of the table of the fields only code that
+/// runs calls.
 ///
 /// # Called by
 ///
 /// `crate::typing::app_type`.
-pub fn held_name<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
-    endless(kernel, id)
+pub fn held_name<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    cx: &Context,
+    head: TermId,
+    place: usize,
+    id: GlobalId,
+) -> bool {
+    if !must_end(cx) {
+        return endless(kernel, id);
+    }
+    let Some(Term::Ctor(ctor)) = kernel.store.term(head) else {
+        return false;
+    };
+    // A parameter of the type is read for its identity, as a type former
+    // reads its arguments.
+    let params = ctor_params(kernel.store, kernel.signature, Some(ctor));
+    match place.checked_sub(params) {
+        Some(field) => code_only_at(&kernel.info.code_only, ctor, field),
+        None => held_argument(kernel, id),
+    }
 }
 
 /// True when the global given as an argument may skip the check of a
@@ -1263,7 +1402,6 @@ pub fn held_argument<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
             &kernel.info.may_not_end,
             None,
             id,
-            0,
         )
 }
 
@@ -1343,22 +1481,48 @@ fn check_entry<S: Terms>(
     // A definition that runs may run any field of a record it mentions. One
     // that is erased or tracked runs nothing, so a field only code that runs
     // calls holds nothing there (`lang.md` 2.8, rule 6 of 1.3).
-    let endless_in = |member: GlobalId| {
+    let code_only_in = |member: GlobalId| {
         let runs = !matches!(
             info.erased.get(member.index() as usize),
             Some(lus_core::check::Kind::Erased | lus_core::check::Kind::Tracked)
         );
-        let code_only = (!runs).then_some(info.code_only.as_slice());
-        move |id: GlobalId| {
-            entry(table, id)
-                || holds_endless(kernel.store, kernel.signature, table, code_only, id, 0)
-        }
+        (!runs).then_some(info.code_only.as_slice())
     };
-    let mut reason = own_reason(info, cycle, facts, &endless_in(id));
+    let endless_in = |code_only: Option<&[Vec<bool>]>, id: GlobalId| {
+        entry(table, id) || holds_endless(kernel.store, kernel.signature, table, code_only, id)
+    };
+    let record_in = |code_only: Option<&[Vec<bool>]>, record: TermId| {
+        record_endless(
+            kernel.store,
+            kernel.signature,
+            table,
+            code_only,
+            record,
+            FxSet::default(),
+        )
+    };
+    let mine = code_only_in(id);
+    let mut reason = own_reason(
+        info,
+        cycle,
+        facts,
+        mine,
+        &|given| endless_in(mine, given),
+        &|record| record_in(mine, record),
+    );
     if reason.is_none() {
         let theirs = cycle.iter().any(|member| {
+            let code_only = code_only_in(*member);
             cycles.facts(*member).is_some_and(|theirs| {
-                own_reason(info, cycle, theirs, &endless_in(*member)).is_some()
+                own_reason(
+                    info,
+                    cycle,
+                    theirs,
+                    code_only,
+                    &|given| endless_in(code_only, given),
+                    &|record| record_in(code_only, record),
+                )
+                .is_some()
             })
         });
         if theirs {
@@ -1384,7 +1548,9 @@ fn own_reason(
     info: &lus_core::check::CheckInfo,
     cycle: &[GlobalId],
     facts: &Facts,
+    code_only: Option<&[Vec<bool>]>,
     endless: &dyn Fn(GlobalId) -> bool,
+    record: &dyn Fn(TermId) -> bool,
 ) -> Option<Origin> {
     if let Some(origin) = facts.opaque {
         return Some(origin);
@@ -1405,10 +1571,30 @@ fn own_reason(
         .projected
         .iter()
         .find(|(field, _)| !cycle.contains(field) && endless(*field));
+    // A name in a field of a record the body writes is a mention, but for a
+    // field only code that runs calls in a definition that runs nothing.
+    let fielded = facts
+        .fielded
+        .iter()
+        .filter(|(given, ctor, field, _)| {
+            !cycle.contains(given)
+                && !code_only.is_some_and(|table| code_only_at(table, *ctor, *field))
+                && endless(*given)
+        })
+        .map(|(_, _, _, origin)| origin)
+        .next();
+    let projected_record = facts
+        .projected_records
+        .iter()
+        .find(|(held, _)| record(*held))
+        .map(|(_, origin)| origin);
     [mentioned, formed, projected]
         .into_iter()
         .flatten()
-        .map(|(_, origin)| *origin)
+        .map(|(_, origin)| origin)
+        .chain(fielded)
+        .chain(projected_record)
+        .copied()
         .min_by_key(|origin| origin.0)
 }
 

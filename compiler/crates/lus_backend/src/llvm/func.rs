@@ -2866,13 +2866,18 @@ impl<'a> Func<'a> {
     /// The same, with the attribute each scalar is passed with: ` noundef`
     /// where it is always defined, and nothing for a byte or for a slot of a
     /// variant that some constructor leaves alone (`lang.md` 5).
-    fn typed_defined(&self, value: ValueId) -> Result<Vec<(&'static str, String, &'static str)>, EmitError> {
+    fn typed_defined(
+        &self,
+        value: ValueId,
+    ) -> Result<Vec<(&'static str, String, &'static str)>, EmitError> {
         let defined_ones = scalars_defined(self.program, self.ty_of(value)?)?;
         Ok(self
             .typed(value)?
             .into_iter()
             .zip(defined_ones)
-            .map(|((kind, operand), always)| (kind, operand, if always { defined(kind) } else { "" }))
+            .map(|((kind, operand), always)| {
+                (kind, operand, if always { defined(kind) } else { "" })
+            })
             .collect())
     }
 
