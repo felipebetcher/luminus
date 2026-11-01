@@ -182,3 +182,52 @@ Larger, not done:
   recomputations, ~3%); keeping it is a fourth table beside the three
   kept formulas, and the rewind forgetting every formula is the larger
   half.
+
+## Where the memory of values goes, case by case
+
+Measured on `std/evented.lus` with a sampling allocator (one allocation in
+997, with its stack and its lifetime) and a time profile. A check makes
+58M allocations, 7.4 GB, while about 200 MB is live: half die before 100
+more allocations are made. Freeing a value (the walk of `drop` and
+`free`) is about 15% of the time, copying (`clone`) 6.5%, `malloc` 3.5%,
+`memmove` 3%. What allocates:
+
+| What | Allocations | Note |
+|---|--:|---|
+| runs of arguments (`eval_list`, `extend`) | 13% | 1 to 4 values of 48 bytes |
+| environment nodes (`cons`) | 8.5% | 112 bytes, one per variable pushed |
+| glued cells of calls (`Lazy::new` in `apply_at`) | 7% | 120 bytes; 3.44M made, 1.85M never copied nor read |
+| kernel values, environments, context | 17% | |
+| everything else | ~45% | hundreds of places, none above 1.5% |
+
+- **Tables hashed by id: done.** Fifteen tables hashed with SipHash; the
+  map from a value's identity to its level took 2% alone. With
+  `IdMap`/`IdSet` and a hasher that reads eight bytes to a word:
+  -4.6% instructions on `evented`, -4.8% on `ring`, -3.1% on `driver`.
+  Clippy refuses the standard tables.
+- **Runs behind a thin pointer: measured, not taken.** A `ThinRc` (one
+  word, the length in the allocation) makes a value 40 bytes and an
+  elimination 16: peak 187 MB to 178 MB and 9% fewer bytes, but +0.2%
+  instructions and +0.5% cycles, since every read of a length loads it.
+  Kept on `perf/thin-runs`.
+- **Glued cells: not taken yet.** Of the 1.12M cells forced, 705k are
+  read once; 416k are read again, 3.14M times in all, so the sharing a
+  cell gives is needed. A cell made only when a value is first copied or
+  read changes a value when it is copied, and the identity the caches key
+  on with it. A slot in the run of arguments, filled at the first read,
+  makes a cycle: the unfolding may hold the run itself (a constructor
+  that keeps the arguments), so the run would keep itself alive. A table
+  of unfoldings in `Cx`, keyed by the base and the run, has no cycle; it
+  needs every reader of an `Unfold` to go through it (about 45 places)
+  for an estimated 1% of instructions and 5.7% of allocations.
+- **A store with rewind for the kernel's values: to measure.** The kernel
+  checks one definition at a time and backtracks nowhere, so a store
+  truncated at the end of each definition frees what it made without a
+  walk. For the core it does not fit: the garbage is made inside an
+  operation, not in an attempt undone, and a rewind inside one would
+  leave the glued cells of older values pointing at what it cut.
+- **A summary of what a fact mentions, for deciding holes: to measure.**
+  A few bits per term saying which variables, globals and metas it
+  mentions answer "this fact cannot touch the goal" without reading it,
+  as Lean keeps flags in every expression. A false "maybe" only costs
+  reading the fact.
