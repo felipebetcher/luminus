@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `tokens.Token` is in scope for `token`
+error[LUS4018]: there is no access here: no `Token` is in scope for `token`
  --> main.lus:4:5
   |
 4 |     take();
   |     ^^^^^^
   = binder: token
-  = request: tokens.Token
+  = request: Token

@@ -1,10 +1,10 @@
-error[LUS2001]: type mismatch: expected `memory.Access(op, Rd(size = asked.size, tag = t))`, found `memory.Access(op, asked)`
+error[LUS2001]: type mismatch: expected `Access(op, Rd(size = asked.size, tag = t))`, found `Access(op, asked)`
   --> compiler/tests/elab/fail/a_token_named_after_a_write_has_its_type_before_it/main.lus:13:6
    |
 13 |     (access)    //~ ERROR LUS2001
    |      ^^^^^^
-   = expected: memory.Access(op, Rd(size = asked.size, tag = t))
-   = found: memory.Access(op, asked)
+   = expected: Access(op, Rd(size = asked.size, tag = t))
+   = found: Access(op, asked)
    = difference: at = argument 2, argument 1, argument 1, expected = t, found = asked.tag
 note: `access` went to the cut by field at line 12, and what the checker gives back is found where it is asked, not by this name: leave `access` out
   --> compiler/tests/elab/fail/a_token_named_after_a_write_has_its_type_before_it/main.lus:13:6

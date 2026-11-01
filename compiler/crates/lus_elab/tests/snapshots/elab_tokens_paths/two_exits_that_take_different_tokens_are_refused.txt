@@ -1,10 +1,10 @@
-error[LUS4023]: tokens differ where paths meet: this exit leaves `token`, a `tokens.Token`, which the exit at line 9 takes in the value of the loop: every exit takes the same tokens
+error[LUS4023]: tokens differ where paths meet: this exit leaves `token`, a `Token`, which the exit at line 9 takes in the value of the loop: every exit takes the same tokens
  --> main.lus:6:21
   |
 6 |             .Done { .No }
   |                     ^^^
   = token: token
-  = type: tokens.Token
+  = type: Token
   = takes: line 9
 note: this exit takes `token`
  --> main.lus:9:29

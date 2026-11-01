@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `tokens.Sealed` is in scope for `sealed`
+error[LUS4018]: there is no access here: no `Sealed` is in scope for `sealed`
  --> main.lus:4:5
   |
 4 |     take_sealed();
   |     ^^^^^^^^^^^^^
   = binder: sealed
-  = request: tokens.Sealed
+  = request: Sealed

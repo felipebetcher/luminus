@@ -1,7 +1,7 @@
-error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `Shape`: the length of `bytes.numbers(values)` is no number, so the place of each byte past it is not known, and the type asks a tag, read from closed numbers
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `Shape`: the length of `std.bytes.numbers(values)` is no number, so the place of each byte past it is not known, and the type asks a tag, read from closed numbers
   --> main.lus:10:13
    |
 10 |     shape = device.read(at = SHAPE).got;
    |             ^^^^^^^^^^^^^^^^^^^^^^^
    = type: Shape
-   = bytes: bytes.numbers(values)
+   = bytes: std.bytes.numbers(values)

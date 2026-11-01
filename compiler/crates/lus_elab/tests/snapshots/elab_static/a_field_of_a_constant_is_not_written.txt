@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `memory.Access(pair.ref.right.ref, _)` is in scope for `access`
+error[LUS4018]: there is no access here: no `Access(pair.ref.right.ref, _)` is in scope for `access`
   --> main.lus:10:5
    |
 10 |     mut at.deref = 0;
    |     ^^^^^^^^^^^^^^^^^
    = binder: access
-   = request: memory.Access(pair.ref.right.ref, _)
+   = request: Access(pair.ref.right.ref, _)

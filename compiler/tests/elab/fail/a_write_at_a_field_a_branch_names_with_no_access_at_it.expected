@@ -1,8 +1,8 @@
-error[LUS4018]: there is no access here: no `memory.Access(at.m.ref, _)` is in scope for `access`
+error[LUS4018]: there is no access here: no `Access(at.m.ref, _)` is in scope for `access`
   --> compiler/tests/elab/fail/a_write_at_a_field_a_branch_names_with_no_access_at_it/main.lus:13:14
    |
 13 |         .A { mut at.m = 1; }   //~ ERROR LUS4018
    |              ^^^^^^^^^^^^^
    = binder: access
-   = request: memory.Access(at.m.ref, _)
+   = request: Access(at.m.ref, _)
 1 error

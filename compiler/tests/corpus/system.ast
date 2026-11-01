@@ -5152,6 +5152,122 @@
                   (name length))
                 (arg
                   (name length_after))))))))))
+(extern getpeername
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder address
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name InternetAddress))
+                (arg
+                  (number 1)))))))
+      (binder address_access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name address))
+            (arg
+              (ctor Uninit)))))
+      (binder length
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u32)))))
+      (binder length_before
+        (type
+          (mark 0
+            (name u32))))
+      (binder length_access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name length))
+            (arg
+              (name length_before)))))
+      (result
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (hole))
+                    (arg
+                      (name done)))))))
+          (binder status
+            (type
+              (name i32)))
+          (binder after
+            (type
+              (mark 0
+                (call
+                  (name Array)
+                  (arg
+                    (name InternetAddress))
+                  (arg
+                    (number 1))))))
+          (binder address_access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name address))
+                (arg
+                  (name after)))))
+          (binder full
+            (type
+              (function
+                (binder zero
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (name status))
+                      (arg
+                        (number 0)))))
+                (result
+                  (call
+                    (name Filled)
+                    (arg
+                      (name after)))))))
+          (binder length_after
+            (type
+              (mark 0
+                (name u32))))
+          (binder length_access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name length))
+                (arg
+                  (name length_after))))))))))
 (extern recv
   (type
     (function
@@ -6732,6 +6848,121 @@
                     (name fail_closing)
                     (arg
                       (name file))))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))))))))
+(def (pub) connected
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder waits
+      (type
+        (name Waits)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file))
+          (arg
+            (name waits)))))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name address))
+            (field_pat
+              (name empty)))
+          (call
+            (name alloca)
+            (arg count
+              (number 1))
+            (arg T
+              (name InternetAddress))))
+        (let
+          (name length)
+          (type
+            (name u32))
+          (name address_size))
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (call
+            (name getpeername)
+            (arg descriptor
+              (path
+                (name file)
+                number))
+            (arg
+              (name address))
+            (arg length
+              (address_of
+                (name length)))))
+        (tail
+          (match
+            (binary ==
+              (name status)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (ctor Unit))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
                 (tail
                   (tuple
                     (arg result

@@ -2124,6 +2124,20 @@
                     (path
                       (name held)
                       buf)))))
+            (binder alloc
+              (type
+                (call
+                  (path
+                    (name A)
+                    Owned)
+                  (arg
+                    (name inst))
+                  (arg
+                    (path
+                      (name held)
+                      buf))
+                  (arg
+                    (number 1)))))
             (binder shell
               (type
                 (call
@@ -2131,7 +2145,16 @@
                   (arg
                     (name vector))
                   (arg
-                    (name held)))))
+                    (name held))
+                  (arg taken
+                    (call
+                      (path
+                        (name memory)
+                        Gave)
+                      (arg
+                        (name alloc))
+                      (arg
+                        (name Unit)))))))
             (binder left
               (type
                 (call
@@ -2250,21 +2273,7 @@
                                     (arg
                                       (path
                                         (name held)
-                                        len))))))))))))))
-            (binder alloc
-              (type
-                (call
-                  (path
-                    (name A)
-                    Owned)
-                  (arg
-                    (name inst))
-                  (arg
-                    (path
-                      (name held)
-                      buf))
-                  (arg
-                    (number 1)))))))))))
+                                        len))))))))))))))))))))
 (def (pub) lend
   (function
     (binder T

@@ -1251,6 +1251,255 @@
                         (tail
                           (call
                             (self_fn)))))))))))))))
+(def (pub) try_lock
+  (function
+    (binder P
+      (type
+        (mark tracked
+          (type))))
+    (binder flag
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (binder id
+      (type
+        (name Name)))
+    (binder name
+      (type
+        (name Name)))
+    (binder book
+      (type
+        (name Name)))
+    (binder tickets
+      (type
+        (name Nat)))
+    (binder level
+      (type
+        (name Nat)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder bound
+      (type
+        (name Bound)))
+    (binder shared
+      (type
+        (call
+          (name Invariant)
+          (arg
+            (name name))
+          (arg
+            (call
+              (name Inside)
+              (arg
+                (name P))
+              (arg
+                (name flag))
+              (arg
+                (name id))
+              (arg
+                (name book))
+              (arg
+                (name tickets))))
+          (arg
+            (ctor Atomic))
+          (arg
+            (name level)))))
+    (binder above
+      (type
+        (call
+          (name Below)
+          (arg
+            (name level))
+          (arg
+            (name bound)))))
+    (binder stake
+      (type
+        (call
+          (name Stake)
+          (arg
+            (name name))
+          (arg
+            (hole)))))
+    (binder seen
+      (type
+        (call
+          (name Seen)
+          (arg
+            (name flag))
+          (arg
+            (name id))
+          (arg
+            (hole)))))
+    (binder ticket
+      (type
+        (call
+          (name Tickets)
+          (arg
+            (name book))
+          (arg
+            (name tickets))
+          (arg
+            (number 1)))))
+    (binder mask
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (name bound)))))
+    (result
+      (tuple_type
+        (binder found
+          (type
+            (mark 0
+              (name u64))))
+        (binder ok
+          (type
+            (call
+              (name Dec)
+              (arg
+                (call
+                  (name Eq)
+                  (arg
+                    (name found))
+                  (arg
+                    (number 0)))))))
+        (binder got
+          (type
+            (match
+              (name ok)
+              (branch
+                (ctor Yes)
+                (block
+                  (tail
+                    (tuple_type
+                      (binder inner
+                        (type
+                          (name P)))
+                      (binder guard
+                        (type
+                          (call
+                            (name Guard)
+                            (arg
+                              (name flag))
+                            (arg
+                              (name id)))))))))
+              (branch
+                (ctor No)
+                (block
+                  (tail
+                    (tuple_type
+                      (binder ticket
+                        (type
+                          (call
+                            (name Tickets)
+                            (arg
+                              (name book))
+                            (arg
+                              (name tickets))
+                            (arg
+                              (number 1))))))))))))
+        (given stake)
+        (given seen)
+        (given mask)))
+    (body
+      (block
+        (expr
+          (call
+            (path
+              (name atomic)
+              in_none)))
+        (expr
+          (call
+            (path
+              (name atomic)
+              released_none)
+            (arg thread
+              (name thread))))
+        (let
+          (tuple
+            (field_pat inside
+              (tuple
+                (field_pat w
+                  (name last)))))
+          (call
+            (path
+              (name invariant)
+              open)
+            (arg handle
+              (name shared))
+            (arg above
+              (name above))))
+        (let
+          (tuple
+            (field_pat
+              (name found))
+            (field_pat
+              (name ok))
+            (field_pat saw
+              (name seen_here)))
+          (call
+            (path
+              (name atomic)
+              compare_exchange)
+            (arg at
+              (name flag))
+            (arg expected
+              (number 0))
+            (arg desired
+              (number 1))
+            (arg success
+              (ctor Acquire))
+            (arg failure
+              (ctor Acquire))))
+        (let
+          (tuple
+            (field_pat held
+              (name fresh))
+            (field_pat got
+              (name taken)))
+          (call
+            (name settle)
+            (arg
+              (name flag))
+            (arg
+              (name ok))
+            (arg id
+              (name id))
+            (arg thread
+              (name thread))
+            (arg last
+              (name last))
+            (arg saw
+              (name seen_here))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              close)
+            (arg handle
+              (name shared))
+            (arg inside
+              (tuple
+                (arg held
+                  (name fresh))))))
+        (expr
+          (call
+            (path
+              (name atomic)
+              at_elim)))
+        (tail
+          (tuple
+            (arg
+              (name ok))
+            (arg found
+              (name found))
+            (arg got
+              (name taken))))))))
 (def own_turn
   (mark tracked
     (function

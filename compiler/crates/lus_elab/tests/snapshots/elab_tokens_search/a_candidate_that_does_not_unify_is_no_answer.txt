@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `tokens.Stake(Succ(_))` is in scope for `stake`
+error[LUS4018]: there is no access here: no `Stake(Succ(_))` is in scope for `stake`
  --> main.lus:4:5
   |
 4 |     claim_next();
   |     ^^^^^^^^^^^^
   = binder: stake
-  = request: tokens.Stake(Succ(_))
+  = request: Stake(Succ(_))

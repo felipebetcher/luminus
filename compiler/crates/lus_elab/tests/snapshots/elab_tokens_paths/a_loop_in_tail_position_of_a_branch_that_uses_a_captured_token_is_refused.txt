@@ -1,9 +1,9 @@
-error[LUS4023]: tokens differ where paths meet: this exit does not leave `token`, a `tokens.Token`, as the loop found it: `token` went to `spend` at line 8: carry it as a state
+error[LUS4023]: tokens differ where paths meet: this exit does not leave `token`, a `Token`, as the loop found it: `token` went to `spend` at line 8: carry it as a state
  --> main.lus:8:29
   |
 8 |                     .Done { spend(x) }
   |                             ^^^^^^^^
   = token: token
-  = type: tokens.Token
+  = type: Token
   = went: `token` went to `spend` at line 8
   = fix: carry it as a state

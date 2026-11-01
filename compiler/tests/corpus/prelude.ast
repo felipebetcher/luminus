@@ -6699,6 +6699,9 @@
           (binder ctors
             (type
               (self_type)))
+          (binder tag
+            (type
+              (name Nat)))
           (binder start
             (type
               (name Nat)))
@@ -6732,20 +6735,29 @@
           (binder record
             (type
               (self_type)))))
-      (ctor_decl (pub) OneWord
+      (ctor_decl (pub) Niche
         (fields
-          (binder empty
-            (type
-              (name Nat)))
-          (binder full
-            (type
-              (name Nat)))
-          (binder none
+          (binder ctors
             (type
               (self_type)))
           (binder held
             (type
-              (self_type))))))))
+              (name Nat)))
+          (binder at
+            (type
+              (name Nat)))
+          (binder width
+            (type
+              (name Nat)))
+          (binder low
+            (type
+              (name Nat)))
+          (binder size
+            (type
+              (name Nat)))
+          (binder align
+            (type
+              (name Nat))))))))
 (extern (pub) layout
   (type
     (function
@@ -6852,6 +6864,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (name size))
                   (field_pat
                     (wildcard))))
@@ -6889,7 +6903,7 @@
                 (tail
                   (number 0))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
                     (wildcard))
@@ -6898,10 +6912,16 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name size))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
-                  (number 8))))))))))
+                  (name size))))))))))
 (def (pub) align_of
   (function
     (binder layout
@@ -6994,6 +7014,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (name align))))
               (block
                 (tail
@@ -7029,7 +7051,7 @@
                 (tail
                   (number 1))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
                     (wildcard))
@@ -7038,10 +7060,16 @@
                   (field_pat
                     (wildcard))
                   (field_pat
-                    (wildcard))))
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name align))))
               (block
                 (tail
-                  (number 8))))))))))
+                  (name align))))))))))
 (def (pub) NoSize
   (function
     (binder T
@@ -7341,6 +7369,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
@@ -7396,25 +7426,28 @@
                     (arg
                       (name record))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
+                    (name ctors))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
-                    (name held))))
+                    (wildcard))))
               (block
                 (tail
                   (call
-                    (name Option)
+                    (self_fn)
                     (arg
-                      (call
-                        (self_fn)
-                        (arg
-                          (name held))))))))))))))
+                      (name ctors))))))))))))
 (extern (pub) rep
   (type
     (mark 0
@@ -7655,50 +7688,6 @@
                     (name Q)
                     (arg
                       (name reason))))))))))))
-(def (pub) OnSome
-  (function
-    (binder A
-      (type
-        (type)))
-    (binder P
-      (type
-        (function
-          (binder value
-            (type
-              (name A)))
-          (result
-            (mark 0
-              (type))))))
-    (binder option
-      (type
-        (call
-          (name Option)
-          (arg
-            (name A)))))
-    (result
-      (mark 0
-        (type)))
-    (body
-      (block
-        (tail
-          (match
-            (name option)
-            (branch
-              (ctor None)
-              (block
-                (tail
-                  (name Unit))))
-            (branch
-              (ctor Some
-                (fields
-                  (field_pat
-                    (name value))))
-              (block
-                (tail
-                  (call
-                    (name P)
-                    (arg
-                      (name value))))))))))))
 (def (pub) FilledRep
   (function
     (binder layout
@@ -7846,6 +7835,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
@@ -7925,33 +7916,28 @@
                     (arg
                       (name value))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
+                    (name ctors))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
-                    (name held))))
+                    (wildcard))))
               (block
                 (tail
                   (call
-                    (name OnSome)
+                    (self_fn)
                     (arg
-                      (lambda
-                        (field_pat
-                          (name this))
-                        (body
-                          (block
-                            (tail
-                              (call
-                                (self_fn)
-                                (arg
-                                  (name held))
-                                (arg
-                                  (name this))))))))
+                      (name ctors))
                     (arg
                       (name value))))))))))))
 (def (pub) Filled
@@ -7994,7 +7980,8 @@
           (function
             (binder value
               (type
-                (name T)))
+                (mark 0
+                  (name T))))
             (result
               (call
                 (name Filled)
@@ -10074,6 +10061,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
@@ -10129,22 +10118,28 @@
                     (arg
                       (name record))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
+                    (name ctors))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
-                    (name held))))
+                    (wildcard))))
               (block
                 (tail
                   (call
                     (self_fn)
                     (arg
-                      (name held))))))))))))
+                      (name ctors))))))))))))
 (def (pub) filled_rep_no_array
   (function
     (binder layout
@@ -10310,6 +10305,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
@@ -10407,40 +10404,32 @@
                     (arg
                       (name none))))))
             (branch
-              (ctor OneWord
+              (ctor Niche
                 (fields
                   (field_pat
+                    (name ctors))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
-                    (name held))))
+                    (wildcard))))
               (block
                 (tail
-                  (match
-                    (name value)
-                    (branch
-                      (ctor None)
-                      (block
-                        (tail
-                          (ctor Unit))))
-                    (branch
-                      (ctor Some
-                        (fields
-                          (field_pat value
-                            (name this))))
-                      (block
-                        (tail
-                          (call
-                            (self_fn)
-                            (arg
-                              (name held))
-                            (arg
-                              (name this))
-                            (arg
-                              (name none))))))))))))))))
+                  (call
+                    (self_fn)
+                    (arg
+                      (name ctors))
+                    (arg
+                      (name value))
+                    (arg
+                      (name none))))))))))))
 (def (pub) filled_no_array
   (function
     (binder T
@@ -12511,6 +12500,157 @@
                                       (name inside))))))
                             (arg head
                               (name head))))))))))))))))
+(def (pub) mend_same
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder front
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name T)))))))
+    (binder a
+      (type
+        (call
+          (name Content)
+          (arg
+            (name T)))))
+    (binder b
+      (type
+        (call
+          (name Content)
+          (arg
+            (name T)))))
+    (binder tail
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name T)))))))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name append)
+            (arg
+              (name front))
+            (arg
+              (call
+                (ctor Cons)
+                (arg
+                  (name a))
+                (arg
+                  (name tail))))))
+        (arg
+          (call
+            (name append)
+            (arg
+              (name front))
+            (arg
+              (call
+                (ctor Cons)
+                (arg
+                  (name b))
+                (arg
+                  (name tail))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name same)
+            (branch
+              (ctor Refl)
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def (pub) updated_alike
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder a
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name T)))))))
+    (binder b
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name T)))))))
+    (binder i
+      (type
+        (name Nat)))
+    (binder value
+      (type
+        (call
+          (name Content)
+          (arg
+            (name T)))))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name update)
+            (arg
+              (name a))
+            (arg
+              (name i))
+            (arg
+              (name value))))
+        (arg
+          (call
+            (name update)
+            (arg
+              (name b))
+            (arg
+              (name i))
+            (arg
+              (name value))))))
+    (body
+      (block
+        (tail
+          (match
+            (name same)
+            (branch
+              (ctor Refl)
+              (block
+                (tail
+                  (ctor Refl))))))))))
 (def (pub) update_same
   (function
     (binder T

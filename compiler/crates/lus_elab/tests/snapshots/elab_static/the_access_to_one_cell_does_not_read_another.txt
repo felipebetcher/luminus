@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `memory.Access(right, _, _)` is in scope for `access`
+error[LUS4018]: there is no access here: no `Access(right, _, _)` is in scope for `access`
  --> main.lus:7:12
   |
 7 |     (got = right.deref, access)
   |            ^^^^^^^^^^^
   = binder: access
-  = request: memory.Access(right, _, _)
+  = request: Access(right, _, _)

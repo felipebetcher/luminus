@@ -81,6 +81,9 @@
     (binder heap
       (type
         (name Heap)))
+    (binder tasks
+      (type
+        (name u64)))
     (binder done
       (type
         (call

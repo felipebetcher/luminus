@@ -4,6 +4,6 @@ error[LUS4023]: tokens differ where paths meet: this branch leaves `slot` with t
 6 |         .Succ(rest) { fill(value = rest); }
   |                     ^^^^^^^^^^^^^^^^^^^^^^^
   = token: slot
-  = type: tokens.Slot(0, Uninit)
+  = type: Slot(0, Uninit)
   = content: rest
   = fix: give it in the value of the branch

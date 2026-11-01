@@ -49,6 +49,8 @@
   (machine #Asks))
 (def join_next#start
   (machine #start))
+(def join_next#after0
+  (machine #after0))
 (def join_next#step
   (machine #step))
 (def (pub) join_next
@@ -120,6 +122,8 @@
             (tuple
               (field_pat mask
                 (name ended))
+              (field_pat live
+                (name seated))
               (field_pat group
                 (name looked)))
             (call
@@ -127,20 +131,13 @@
                 (name driver)
                 ended_mask)
               (arg
+                (name at))
+              (arg F
                 (name F))
-              (arg head
-                (address_of
-                  (path
-                    (name at)
-                    head)))
               (arg n
                 (name n))
-              (arg at
-                (name at))
               (arg members
                 (name members))
-              (arg is
-                (ctor Refl))
               (arg group
                 (name group))))
           (let
@@ -162,10 +159,92 @@
                       (arg group
                         (name looked))))))))
           (let
+            (ctor No)
+            (binary ==
+              (name seated)
+              (number 0))
+            (else
+              (branch
+                (ctor Yes)
+                (block
+                  (tail
+                    (tuple
+                      (arg result
+                        (call
+                          (ctor Ok)
+                          (arg value
+                            (ctor Unit))))
+                      (arg group
+                        (name looked))))))))
+          (let
+            (tuple
+              (field_pat mask
+                (name after))
+              (field_pat group
+                (name armed)))
+            (call
+              (path
+                (name driver)
+                armed_mask)
+              (arg
+                (name at))
+              (arg F
+                (name F))
+              (arg n
+                (name n))
+              (arg members
+                (name members))
+              (arg group
+                (name looked))))
+          (let
+            (ctor Yes)
+            (binary ==
+              (name after)
+              (number 0))
+            (else
+              (branch
+                (ctor No)
+                (block
+                  (tail
+                    (tuple
+                      (arg result
+                        (call
+                          (ctor Ok)
+                          (arg value
+                            (ctor Unit))))
+                      (arg group
+                        (name armed))))))))
+          (let
+            (tuple
+              (field_pat ids
+                (name ids))
+              (field_pat kept
+                (name kept))
+              (field_pat loan
+                (name loan))
+              (field_pat lent
+                (name lent)))
+            (call
+              (path
+                (name driver)
+                lend_waiter)
+              (arg
+                (name at))
+              (arg F
+                (name F))
+              (arg n
+                (name n))
+              (arg members
+                (name members))
+              (arg group
+                (name armed))))
+          (let
             (ctor JoinNext
               (fields
                 (field_pat
-                  (name result))))
+                  (name result))
+                (field_pat loan
+                  (name back))))
             (await
               (call
                 (path
@@ -174,15 +253,53 @@
                 (arg head
                   (address_of
                     (path
-                      (name at)
+                      (path
+                        (name at)
+                        front)
                       head)))
                 (arg
-                  (name bound)))))
+                  (name bound))
+                (arg wg
+                  (path
+                    (name ids)
+                    wg))
+                (arg wid
+                  (path
+                    (name ids)
+                    wid))
+                (arg part
+                  (name kept))
+                (arg loan
+                  (name loan)))))
+          (let
+            (tuple
+              (field_pat group
+                (name again)))
+            (call
+              (path
+                (name driver)
+                unlend_waiter)
+              (arg
+                (name at))
+              (arg F
+                (name F))
+              (arg n
+                (name n))
+              (arg members
+                (name members))
+              (arg ids
+                (name ids))
+              (arg kept
+                (name kept))
+              (arg lent
+                (name lent))
+              (arg loan
+                (name back))))
           (tail
             (tuple
               (arg
                 (name result))
               (arg group
-                (name looked)))))))))
+                (name again)))))))))
 (def (pub) join_next#future
   (machine #future))

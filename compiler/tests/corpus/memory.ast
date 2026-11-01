@@ -863,6 +863,23 @@
       (result
         (mark 0
           (type))))))
+(extern (pub) Gave
+  (type
+    (function
+      (binder T
+        (type
+          (mark tracked
+            (type))))
+      (binder token
+        (type
+          (mark 0
+            (name T))))
+      (binder rest
+        (type
+          (type)))
+      (result
+        (mark 0
+          (type))))))
 (extern (pub) Shell
   (type
     (function
@@ -886,6 +903,11 @@
           (name Part))
         (default
           (number 1)))
+      (binder taken
+        (type
+          (type))
+        (default
+          (name Unit)))
       (result
         (mark tracked
           (type))))))

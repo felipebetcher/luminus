@@ -5,13 +5,13 @@ hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:28
   goal bytes.Valid(u16, bytes.to_bytes((low, high)))
   decided
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:31:5
-  goal bytes.Valid(memory.Ref(u64), bytes.to_bytes(at))
+  goal bytes.Valid(Ref(u64), bytes.to_bytes(at))
   decided
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:34:89
   goal bytes.Valid(Two, bytes.to_bytes(B(y)))
   decided
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:39:90
-  goal bytes.Valid(Option(memory.Ref(u64)), replicate(8, bytes.number(n = 0)))
+  goal bytes.Valid(Option(Ref(u64)), replicate(8, bytes.number(n = 0)))
   decided
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:41:107
   goal bytes.Valid(Option(Option(u8)), Cons(bytes.number(n = 255), Cons(Uninit, Nil)))

@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `memory.Access(bytes.bytes_of(at = word), _)` is in scope for `access`
+error[LUS4018]: there is no access here: no `Access(bytes.bytes_of(at = word), _)` is in scope for `access`
   --> main.lus:15:16
    |
 15 |     (values) = fill(at = raw);
    |                ^^^^^^^^^^^^^^
    = binder: access
-   = request: memory.Access(bytes.bytes_of(at = word), _)
+   = request: Access(bytes.bytes_of(at = word), _)

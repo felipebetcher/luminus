@@ -1,7 +1,7 @@
-error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `Option(memory.Ref(u64))`: the length of `bytes.numbers(values)` is no number, so the place of each byte past it is not known, and the type asks the niche of a type of the niche shape, read from closed numbers or the pieces of one address
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `Option(Ref(u64))`: the length of `std.bytes.numbers(values)` is no number, so the place of each byte past it is not known, and the type asks the niche of a type of the niche shape, read from closed numbers or the pieces of one address
  --> main.lus:9:12
   |
 9 |     link = device.read(at = LINK).got;
   |            ^^^^^^^^^^^^^^^^^^^^^^
-  = type: Option(memory.Ref(u64))
-  = bytes: bytes.numbers(values)
+  = type: Option(Ref(u64))
+  = bytes: std.bytes.numbers(values)

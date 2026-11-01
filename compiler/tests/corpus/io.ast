@@ -1436,6 +1436,10 @@
   (machine #Asks))
 (def write_all#start
   (machine #start))
+(def write_all#loop0
+  (machine #loop0))
+(def write_all#after0
+  (machine #after0))
 (def write_all#step
   (machine #step))
 (def (pub) write_all
@@ -2225,6 +2229,10 @@
   (machine #Asks))
 (def read_exact#start
   (machine #start))
+(def read_exact#loop0
+  (machine #loop0))
+(def read_exact#after0
+  (machine #after0))
 (def read_exact#step
   (machine #step))
 (def (pub) read_exact
@@ -3039,6 +3047,10 @@
   (machine #Asks))
 (def read_line#start
   (machine #start))
+(def read_line#loop0
+  (machine #loop0))
+(def read_line#after0
+  (machine #after0))
 (def read_line#step
   (machine #step))
 (def (pub) read_line
