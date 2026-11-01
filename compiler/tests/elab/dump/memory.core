@@ -54,8 +54,10 @@ extern Access erased : function (T: Type, at: Ref(T), content: Content(T), part:
 roles Access(T implicit, at positional, content positional, part defaulted)
 extern Frozen erased : function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type
 roles Frozen(T implicit, at positional, content positional)
-extern Shell erased : function (T: Type, at: Ref(T), content: Content(T), part: Part = 1) -> tracked Type
-roles Shell(T implicit, at positional, content positional, part defaulted)
+extern Gave : function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type
+roles Gave(T implicit, token positional, rest positional)
+extern Shell erased : function (T: Type, at: Ref(T), content: Content(T), part: Part = 1, taken: Type = Unit) -> tracked Type
+roles Shell(T implicit, at positional, content positional, part defaulted, taken defaulted)
 extern read : function (T: * Type, at: Ref(T), content: Content(T), part: Part, full: Full(T, content), access: Access(T, at, content, part)) -> (got: T, same: Eq(Content(T), Init(T, got), content), access'1: Access(T, at, content, part))
 roles read(T implicit, at named, content implicit, part implicit, full implicit, access found)
 extern move_out : function (T: 1 Type, at: Ref(T), content: Content(T), full: Full(T, content), access: Access(T, at, content, 1)) -> (got: T, same: Eq(Content(T), Init(T, got), content), access'1: Access(T, at, Uninit(T), 1))

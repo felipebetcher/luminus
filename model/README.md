@@ -208,7 +208,8 @@ read as "The form of a statement" says.
 ### `memory.lus`
 
 Names: `Ref` (a location), `Access` (`access`), `Frozen` (`frozen`),
-`Shell` (`shell`), `at_offset`, `Exposed` (`exposed`: the address is in
+`Shell` (`shell_named`), `Gave` (a type with no value, which only names
+in the `taken` of a shell), `at_offset`, `Exposed` (`exposed`: the address is in
 the set of the addresses the machine exposed, and its type has a size),
 `Alloc` (`alloc`), `heap_instance` (a `gname` that no ghost state is
 allocated at: malloc's formers do not read it). `Aligned` is `aligned`.
