@@ -1,16 +1,16 @@
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:16:5
-  goal Eq(0, length(Nil))
+  goal Eq(0, length([]))
   hypothesis small: Lt(nat(count), 4294967296)
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:16:5
   goal Le(0, nat(count))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:30:17
   goal Fits(Mul, 3, i)
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -21,7 +21,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:30:17
   goal Fits(Add, product, 1)
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -33,7 +33,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:31:9
   goal Lt(nat(i), nat(count))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -46,7 +46,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:31:9
   goal Lt(nat(i), nat(count))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -59,7 +59,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:31:9
   goal Eq(length(update(cells, nat(i), Uninit)), nat(count))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -75,7 +75,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:31:9
   goal Eq(length(cells), nat(count))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -91,7 +91,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:31:9
   goal Eq(content_at(update(cells, nat(i), Uninit), nat(i)), Uninit)
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -104,7 +104,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:32:16
   goal Fits(Add, i, 1)
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -117,7 +117,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:34:40
   goal Eq(sub(nat(count), nat(i)), Succ(sub(nat(count), nat(next))))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -127,12 +127,12 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
   hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
   hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
-  hypothesis grown: Eq(length(append(xs, Cons(value, Nil))), add(length(xs), length(Cons(value, Nil))))
+  hypothesis grown: Eq(length(append(xs, [value])), add(length(xs), length([value])))
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
   goal Eq(nat(next), length(snoc(xs, value)))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -142,13 +142,13 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
   hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
   hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
-  hypothesis grown: Eq(length(append(xs, Cons(value, Nil))), add(length(xs), length(Cons(value, Nil))))
+  hypothesis grown: Eq(length(append(xs, [value])), add(length(xs), length([value])))
   hypothesis filled: Eq(update(append(xs, replicate(sub(nat(count), nat(i)), Uninit)), length(xs), value), append(snoc(xs, value), replicate(sub(nat(count), nat(next)), Uninit)))
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
   goal Le(nat(next), nat(count))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -158,13 +158,13 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
   hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
   hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
-  hypothesis grown: Eq(length(append(xs, Cons(value, Nil))), add(length(xs), length(Cons(value, Nil))))
+  hypothesis grown: Eq(length(append(xs, [value])), add(length(xs), length([value])))
   hypothesis filled: Eq(update(append(xs, replicate(sub(nat(count), nat(i)), Uninit)), length(xs), value), append(snoc(xs, value), replicate(sub(nat(count), nat(next)), Uninit)))
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
   goal Eq(length(update(cells, nat(i), value)), nat(count))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -174,7 +174,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
   hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
   hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
-  hypothesis grown: Eq(length(append(xs, Cons(value, Nil))), add(length(xs), length(Cons(value, Nil))))
+  hypothesis grown: Eq(length(append(xs, [value])), add(length(xs), length([value])))
   hypothesis filled: Eq(update(append(xs, replicate(sub(nat(count), nat(i)), Uninit)), length(xs), value), append(snoc(xs, value), replicate(sub(nat(count), nat(next)), Uninit)))
   hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, nat(count)), values)
   hypothesis placed(access).not_null: Not(Eq(nat(std.memory.address(at = values)), 0))
@@ -183,7 +183,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
   goal Eq(update(cells, nat(i), value), append(snoc(xs, value), replicate(sub(nat(count), nat(next)), Uninit)))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
@@ -193,13 +193,13 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
   hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
   hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
-  hypothesis grown: Eq(length(append(xs, Cons(value, Nil))), add(length(xs), length(Cons(value, Nil))))
+  hypothesis grown: Eq(length(append(xs, [value])), add(length(xs), length([value])))
   hypothesis filled: Eq(update(append(xs, replicate(sub(nat(count), nat(i)), Uninit)), length(xs), value), append(snoc(xs, value), replicate(sub(nat(count), nat(next)), Uninit)))
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:16:5
-  goal Eq(replicate(nat(count), Uninit), append(Nil, replicate(sub(nat(count), 0), Uninit)))
+  goal Eq(replicate(nat(count), Uninit), append([], replicate(sub(nat(count), 0), Uninit)))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
   hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, nat(count)), values)
   hypothesis placed(access).not_null: Not(Eq(nat(std.memory.address(at = values)), 0))
@@ -208,9 +208,9 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
   goal Lt(sub(nat(count), nat(next)), sub(nat(count), nat(i)))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
-  hypothesis cells_ok: Eq(replicate(nat(count), Uninit), append(Nil, replicate(sub(nat(count), 0), Uninit)))
+  hypothesis cells_ok: Eq(replicate(nat(count), Uninit), append([], replicate(sub(nat(count), 0), Uninit)))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
   hypothesis cells_ok: Eq(cells, append(xs, replicate(sub(nat(count), nat(i)), Uninit)))
@@ -219,7 +219,7 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
   hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
   hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
-  hypothesis grown: Eq(length(append(xs, Cons(value, Nil))), add(length(xs), length(Cons(value, Nil))))
+  hypothesis grown: Eq(length(append(xs, [value])), add(length(xs), length([value])))
   hypothesis filled: Eq(update(append(xs, replicate(sub(nat(count), nat(i)), Uninit)), length(xs), value), append(snoc(xs, value), replicate(sub(nat(count), nat(next)), Uninit)))
   hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, nat(count)), values)
   hypothesis placed(access).not_null: Not(Eq(nat(std.memory.address(at = values)), 0))
@@ -228,9 +228,9 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:27:17
   goal Eq(length(cells), nat(count))
   hypothesis small: Lt(nat(count), 4294967296)
-  hypothesis xs_ok: Eq(0, length(Nil))
+  hypothesis xs_ok: Eq(0, length([]))
   hypothesis i_ok: Le(0, nat(count))
-  hypothesis cells_ok: Eq(replicate(nat(count), Uninit), append(Nil, replicate(sub(nat(count), 0), Uninit)))
+  hypothesis cells_ok: Eq(replicate(nat(count), Uninit), append([], replicate(sub(nat(count), 0), Uninit)))
   hypothesis xs_ok: Eq(nat(i), length(xs))
   hypothesis i_ok: Le(nat(i), nat(count))
   hypothesis cells_ok: Eq(cells, append(xs, replicate(sub(nat(count), nat(i)), Uninit)))

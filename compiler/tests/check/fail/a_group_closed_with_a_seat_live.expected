@@ -3,7 +3,7 @@ error[LUS2002]: cannot infer: cannot infer `empty`; write `empty = ...`
    |
 19 |     driver.close_group(at, F = F, n = 1, group = group)   //~ ERROR LUS2002
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = type: driver.AllFree(Cons(Some(value = args), Nil))
+   = type: driver.AllFree([Some(value = args)])
    = unknown: ?23
    = binder: empty
    = write: empty = ...

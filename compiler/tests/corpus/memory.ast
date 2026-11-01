@@ -1041,70 +1041,69 @@
           (call
             (name cong)
             (arg
-              (mark 0
-                (function
-                  (binder left
-                    (type
-                      (name Nat)))
-                  (result
-                    (name Above))
-                  (body
-                    (block
-                      (tail
-                        (match
-                          (name left)
-                          (branch
-                            (ctor Zero)
-                            (block
-                              (tail
-                                (call
-                                  (path
-                                    (name Above)
-                                    Last)
-                                  (arg
-                                    (call
-                                      (name sub)
-                                      (arg
-                                        (call
-                                          (name div)
-                                          (arg
-                                            (name top))
-                                          (arg
-                                            (name bottom))))
-                                      (arg
-                                        (number 2))))))))
-                          (branch
-                            (ctor Succ
-                              (fields
-                                (field_pat
-                                  (name r))))
-                            (block
-                              (tail
-                                (call
-                                  (path
-                                    (name Above)
-                                    More)
-                                  (arg
-                                    (call
-                                      (name sub)
-                                      (arg
-                                        (call
-                                          (name div)
-                                          (arg
-                                            (name top))
-                                          (arg
-                                            (name bottom))))
-                                      (arg
-                                        (number 1))))
-                                  (arg
-                                    (call
-                                      (name above_of)
-                                      (arg
-                                        (name less))
-                                      (arg
-                                        (name bottom))
-                                      (arg
-                                        (name left)))))))))))))))
+              (function
+                (binder left
+                  (type
+                    (name Nat)))
+                (result
+                  (name Above))
+                (body
+                  (block
+                    (tail
+                      (match
+                        (name left)
+                        (branch
+                          (ctor Zero)
+                          (block
+                            (tail
+                              (call
+                                (path
+                                  (name Above)
+                                  Last)
+                                (arg
+                                  (call
+                                    (name sub)
+                                    (arg
+                                      (call
+                                        (name div)
+                                        (arg
+                                          (name top))
+                                        (arg
+                                          (name bottom))))
+                                    (arg
+                                      (number 2))))))))
+                        (branch
+                          (ctor Succ
+                            (fields
+                              (field_pat
+                                (name r))))
+                          (block
+                            (tail
+                              (call
+                                (path
+                                  (name Above)
+                                  More)
+                                (arg
+                                  (call
+                                    (name sub)
+                                    (arg
+                                      (call
+                                        (name div)
+                                        (arg
+                                          (name top))
+                                        (arg
+                                          (name bottom))))
+                                    (arg
+                                      (number 1))))
+                                (arg
+                                  (call
+                                    (name above_of)
+                                    (arg
+                                      (name less))
+                                    (arg
+                                      (name bottom))
+                                    (arg
+                                      (name left))))))))))))))
             (arg
               (name none))))))))
 (def above_of_more
@@ -1187,70 +1186,69 @@
           (call
             (name cong)
             (arg
-              (mark 0
-                (function
-                  (binder left
-                    (type
-                      (name Nat)))
-                  (result
-                    (name Above))
-                  (body
-                    (block
-                      (tail
-                        (match
-                          (name left)
-                          (branch
-                            (ctor Zero)
-                            (block
-                              (tail
-                                (call
-                                  (path
-                                    (name Above)
-                                    Last)
-                                  (arg
-                                    (call
-                                      (name sub)
-                                      (arg
-                                        (call
-                                          (name div)
-                                          (arg
-                                            (name top))
-                                          (arg
-                                            (name bottom))))
-                                      (arg
-                                        (number 2))))))))
-                          (branch
-                            (ctor Succ
-                              (fields
-                                (field_pat
-                                  (name r))))
-                            (block
-                              (tail
-                                (call
-                                  (path
-                                    (name Above)
-                                    More)
-                                  (arg
-                                    (call
-                                      (name sub)
-                                      (arg
-                                        (call
-                                          (name div)
-                                          (arg
-                                            (name top))
-                                          (arg
-                                            (name bottom))))
-                                      (arg
-                                        (number 1))))
-                                  (arg
-                                    (call
-                                      (name above_of)
-                                      (arg
-                                        (name less))
-                                      (arg
-                                        (name bottom))
-                                      (arg
-                                        (name left)))))))))))))))
+              (function
+                (binder left
+                  (type
+                    (name Nat)))
+                (result
+                  (name Above))
+                (body
+                  (block
+                    (tail
+                      (match
+                        (name left)
+                        (branch
+                          (ctor Zero)
+                          (block
+                            (tail
+                              (call
+                                (path
+                                  (name Above)
+                                  Last)
+                                (arg
+                                  (call
+                                    (name sub)
+                                    (arg
+                                      (call
+                                        (name div)
+                                        (arg
+                                          (name top))
+                                        (arg
+                                          (name bottom))))
+                                    (arg
+                                      (number 2))))))))
+                        (branch
+                          (ctor Succ
+                            (fields
+                              (field_pat
+                                (name r))))
+                          (block
+                            (tail
+                              (call
+                                (path
+                                  (name Above)
+                                  More)
+                                (arg
+                                  (call
+                                    (name sub)
+                                    (arg
+                                      (call
+                                        (name div)
+                                        (arg
+                                          (name top))
+                                        (arg
+                                          (name bottom))))
+                                    (arg
+                                      (number 1))))
+                                (arg
+                                  (call
+                                    (name above_of)
+                                    (arg
+                                      (name less))
+                                    (arg
+                                      (name bottom))
+                                    (arg
+                                      (name left))))))))))))))
             (arg
               (name some))))))))
 (def fraction_whole
@@ -1307,65 +1305,64 @@
           (call
             (name cong)
             (arg
-              (mark 0
-                (function
-                  (binder left
-                    (type
-                      (name Nat)))
-                  (result
-                    (name Part))
-                  (body
-                    (block
-                      (tail
-                        (match
-                          (name left)
-                          (branch
-                            (ctor Zero)
-                            (block
-                              (tail
-                                (call
-                                  (path
-                                    (name Part)
-                                    Whole)
-                                  (arg
-                                    (call
-                                      (name sub)
-                                      (arg
-                                        (call
-                                          (name div)
-                                          (arg
-                                            (name top))
-                                          (arg
-                                            (name bottom))))
-                                      (arg
-                                        (number 1))))))))
-                          (branch
-                            (ctor Succ
-                              (fields
-                                (field_pat
-                                  (name r))))
-                            (block
-                              (tail
-                                (call
-                                  (path
-                                    (name Part)
-                                    Frac)
-                                  (arg
-                                    (call
-                                      (name div)
-                                      (arg
-                                        (name top))
-                                      (arg
-                                        (name bottom))))
-                                  (arg
-                                    (call
-                                      (name above_of)
-                                      (arg
-                                        (name bottom))
-                                      (arg
-                                        (name bottom))
-                                      (arg
-                                        (name left)))))))))))))))
+              (function
+                (binder left
+                  (type
+                    (name Nat)))
+                (result
+                  (name Part))
+                (body
+                  (block
+                    (tail
+                      (match
+                        (name left)
+                        (branch
+                          (ctor Zero)
+                          (block
+                            (tail
+                              (call
+                                (path
+                                  (name Part)
+                                  Whole)
+                                (arg
+                                  (call
+                                    (name sub)
+                                    (arg
+                                      (call
+                                        (name div)
+                                        (arg
+                                          (name top))
+                                        (arg
+                                          (name bottom))))
+                                    (arg
+                                      (number 1))))))))
+                        (branch
+                          (ctor Succ
+                            (fields
+                              (field_pat
+                                (name r))))
+                          (block
+                            (tail
+                              (call
+                                (path
+                                  (name Part)
+                                  Frac)
+                                (arg
+                                  (call
+                                    (name div)
+                                    (arg
+                                      (name top))
+                                    (arg
+                                      (name bottom))))
+                                (arg
+                                  (call
+                                    (name above_of)
+                                    (arg
+                                      (name bottom))
+                                    (arg
+                                      (name bottom))
+                                    (arg
+                                      (name left))))))))))))))
             (arg
               (name none))))))))
 (def fraction_frac
@@ -1435,65 +1432,64 @@
           (call
             (name cong)
             (arg
-              (mark 0
-                (function
-                  (binder left
-                    (type
-                      (name Nat)))
-                  (result
-                    (name Part))
-                  (body
-                    (block
-                      (tail
-                        (match
-                          (name left)
-                          (branch
-                            (ctor Zero)
-                            (block
-                              (tail
-                                (call
-                                  (path
-                                    (name Part)
-                                    Whole)
-                                  (arg
-                                    (call
-                                      (name sub)
-                                      (arg
-                                        (call
-                                          (name div)
-                                          (arg
-                                            (name top))
-                                          (arg
-                                            (name bottom))))
-                                      (arg
-                                        (number 1))))))))
-                          (branch
-                            (ctor Succ
-                              (fields
-                                (field_pat
-                                  (name r))))
-                            (block
-                              (tail
-                                (call
-                                  (path
-                                    (name Part)
-                                    Frac)
-                                  (arg
-                                    (call
-                                      (name div)
-                                      (arg
-                                        (name top))
-                                      (arg
-                                        (name bottom))))
-                                  (arg
-                                    (call
-                                      (name above_of)
-                                      (arg
-                                        (name bottom))
-                                      (arg
-                                        (name bottom))
-                                      (arg
-                                        (name left)))))))))))))))
+              (function
+                (binder left
+                  (type
+                    (name Nat)))
+                (result
+                  (name Part))
+                (body
+                  (block
+                    (tail
+                      (match
+                        (name left)
+                        (branch
+                          (ctor Zero)
+                          (block
+                            (tail
+                              (call
+                                (path
+                                  (name Part)
+                                  Whole)
+                                (arg
+                                  (call
+                                    (name sub)
+                                    (arg
+                                      (call
+                                        (name div)
+                                        (arg
+                                          (name top))
+                                        (arg
+                                          (name bottom))))
+                                    (arg
+                                      (number 1))))))))
+                        (branch
+                          (ctor Succ
+                            (fields
+                              (field_pat
+                                (name r))))
+                          (block
+                            (tail
+                              (call
+                                (path
+                                  (name Part)
+                                  Frac)
+                                (arg
+                                  (call
+                                    (name div)
+                                    (arg
+                                      (name top))
+                                    (arg
+                                      (name bottom))))
+                                (arg
+                                  (call
+                                    (name above_of)
+                                    (arg
+                                      (name bottom))
+                                    (arg
+                                      (name bottom))
+                                    (arg
+                                      (name left))))))))))))))
             (arg
               (name some))))))))
 (def above_of_cross

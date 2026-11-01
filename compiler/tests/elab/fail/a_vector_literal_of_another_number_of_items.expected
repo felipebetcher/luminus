@@ -1,4 +1,4 @@
-error[LUS2001]: type mismatch: a `simd.u32x4` has 4 lanes, and this vector literal has 3 items: write one item per lane
+error[LUS2001]: type mismatch: a `u32x4` has 4 lanes, and this vector literal has 3 items: write one item per lane
  --> compiler/tests/elab/fail/a_vector_literal_of_another_number_of_items/main.lus:7:16
   |
 7 |     v: u32x4 = [1, 2, 3];   //~ ERROR LUS2001
@@ -6,7 +6,7 @@ error[LUS2001]: type mismatch: a `simd.u32x4` has 4 lanes, and this vector liter
   = lanes: 4
   = items: 3
 
-error[LUS2001]: type mismatch: a `simd.u8x16` has 16 lanes, and this vector literal has 17 items: write one item per lane
+error[LUS2001]: type mismatch: a `u8x16` has 16 lanes, and this vector literal has 17 items: write one item per lane
   --> compiler/tests/elab/fail/a_vector_literal_of_another_number_of_items/main.lus:12:16
    |
 12 |     v: u8x16 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];   //~ ERROR LUS2001
@@ -14,7 +14,7 @@ error[LUS2001]: type mismatch: a `simd.u8x16` has 16 lanes, and this vector lite
    = lanes: 16
    = items: 17
 
-error[LUS2001]: type mismatch: `[e; n]` builds no vector: `splat(x = e)` gives a `simd.u32x4` whose every lane is `e`
+error[LUS2001]: type mismatch: `[e; n]` builds no vector: `splat(x = e)` gives a `u32x4` whose every lane is `e`
   --> compiler/tests/elab/fail/a_vector_literal_of_another_number_of_items/main.lus:17:16
    |
 17 |     v: u32x4 = [1; 4];   //~ ERROR LUS2001

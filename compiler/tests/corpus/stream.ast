@@ -1,6 +1,8 @@
 (let
   (tuple
     (field_pat
+      (name Event))
+    (field_pat
       (name Host)))
   (path
     (name std)
@@ -27,7 +29,11 @@
     (field_pat
       (name Wrote))
     (field_pat
-      (name Descriptor)))
+      (name Descriptor))
+    (field_pat
+      (name Waits))
+    (field_pat
+      (name May)))
   (path
     (name std)
     system))
@@ -51,24 +57,47 @@
                 (binder stream
                   (type
                     (name T)))
+                (binder waits
+                  (type
+                    (name Waits)))
                 (result
                   (mark tracked
                     (type))))))
           (binder read
             (type
               (function
+                (binder done
+                  (type
+                    (call
+                      (name List)
+                      (arg
+                        (name Event)))))
                 (binder host
                   (type
-                    (name Host)))
+                    (call
+                      (name Host)
+                      (arg
+                        (name done)))))
                 (binder stream
                   (type
                     (name T)))
+                (binder waits
+                  (type
+                    (name Waits)))
                 (binder open
                   (type
                     (call
                       (name Open)
                       (arg
-                        (name stream)))))
+                        (name stream))
+                      (arg
+                        (name waits)))))
+                (binder may
+                  (type
+                    (call
+                      (name May)
+                      (arg
+                        (name waits)))))
                 (binder n
                   (type
                     (name Nat)))
@@ -122,8 +151,19 @@
                         (name before)))))
                 (result
                   (tuple_type
-                    (given host)
+                    (binder host
+                      (type
+                        (call
+                          (name Host)
+                          (arg
+                            (call
+                              (name append)
+                              (arg
+                                (hole))
+                              (arg
+                                (name done)))))))
                     (given open)
+                    (given may)
                     (binder fresh
                       (type
                         (call
@@ -197,18 +237,38 @@
           (binder write
             (type
               (function
+                (binder done
+                  (type
+                    (call
+                      (name List)
+                      (arg
+                        (name Event)))))
                 (binder host
                   (type
-                    (name Host)))
+                    (call
+                      (name Host)
+                      (arg
+                        (name done)))))
                 (binder stream
                   (type
                     (name T)))
+                (binder waits
+                  (type
+                    (name Waits)))
                 (binder open
                   (type
                     (call
                       (name Open)
                       (arg
-                        (name stream)))))
+                        (name stream))
+                      (arg
+                        (name waits)))))
+                (binder may
+                  (type
+                    (call
+                      (name May)
+                      (arg
+                        (name waits)))))
                 (binder n
                   (type
                     (name Nat)))
@@ -267,8 +327,19 @@
                         (name cells)))))
                 (result
                   (tuple_type
-                    (given host)
+                    (binder host
+                      (type
+                        (call
+                          (name Host)
+                          (arg
+                            (call
+                              (name append)
+                              (arg
+                                (hole))
+                              (arg
+                                (name done)))))))
                     (given open)
+                    (given may)
                     (given access)
                     (binder result
                       (type
@@ -284,22 +355,53 @@
           (binder flush
             (type
               (function
+                (binder done
+                  (type
+                    (call
+                      (name List)
+                      (arg
+                        (name Event)))))
                 (binder host
                   (type
-                    (name Host)))
+                    (call
+                      (name Host)
+                      (arg
+                        (name done)))))
                 (binder stream
                   (type
                     (name T)))
+                (binder waits
+                  (type
+                    (name Waits)))
                 (binder open
                   (type
                     (call
                       (name Open)
                       (arg
-                        (name stream)))))
+                        (name stream))
+                      (arg
+                        (name waits)))))
+                (binder may
+                  (type
+                    (call
+                      (name May)
+                      (arg
+                        (name waits)))))
                 (result
                   (tuple_type
-                    (given host)
+                    (binder host
+                      (type
+                        (call
+                          (name Host)
+                          (arg
+                            (call
+                              (name append)
+                              (arg
+                                (hole))
+                              (arg
+                                (name done)))))))
                     (given open)
+                    (given may)
                     (binder result
                       (type
                         (call
@@ -310,12 +412,24 @@
                             (name Error)))))))))))))))
 (def flush_descriptor
   (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (name done)))))
     (binder stream
       (type
         (name Descriptor)))
+    (binder waits
+      (type
+        (name Waits)))
     (binder open
       (type
         (call
@@ -323,11 +437,30 @@
             (name system)
             Open)
           (arg
-            (name stream)))))
+            (name stream))
+          (arg
+            (name waits)))))
+    (binder may
+      (type
+        (call
+          (name May)
+          (arg
+            (name waits)))))
     (result
       (tuple_type
-        (given host)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
         (given open)
+        (given may)
         (binder result
           (type
             (call
@@ -424,7 +557,10 @@
       (params
         (binder stream
           (type
-            (name Memory))))
+            (name Memory)))
+        (binder waits
+          (type
+            (name Waits))))
       (ctor_decl Held
         (fields
           (binder places
@@ -600,7 +736,9 @@
               (call
                 (name Held)
                 (arg
-                  (name stream)))))))
+                  (name stream))
+                (arg
+                  (ctor Never)))))))
       (body
         (block
           (tail
@@ -613,12 +751,17 @@
       (binder stream
         (type
           (name Memory)))
+      (binder waits
+        (type
+          (name Waits)))
       (binder open
         (type
           (call
             (name Held)
             (arg
-              (name stream)))))
+              (name stream))
+            (arg
+              (name waits)))))
       (result
         (tuple_type
           (binder places
@@ -844,18 +987,38 @@
                                   (name head))))))))))))))))))
 (def read_memory
   (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (name done)))))
     (binder stream
       (type
         (name Memory)))
+    (binder waits
+      (type
+        (name Waits)))
     (binder open
       (type
         (call
           (name Held)
           (arg
-            (name stream)))))
+            (name stream))
+          (arg
+            (name waits)))))
+    (binder may
+      (type
+        (call
+          (name May)
+          (arg
+            (name waits)))))
     (binder n
       (type
         (name Nat)))
@@ -909,8 +1072,19 @@
             (name before)))))
     (result
       (tuple_type
-        (given host)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
         (given open)
+        (given may)
         (binder fresh
           (type
             (call
@@ -1019,7 +1193,7 @@
             (arg b
               (name size))))
         (let
-          (name done)
+          (name read)
           (type
             (tuple_type
               (binder got
@@ -1194,12 +1368,12 @@
         (let
           (name fresh)
           (path
-            (name done)
+            (name read)
             got))
         (let
           (name long)
           (path
-            (name done)
+            (name read)
             long))
         (write
           (path
@@ -1259,22 +1433,42 @@
               (name fresh))
             (arg access
               (path
-                (name done)
+                (name read)
                 access))))))))
 (def write_memory
   (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (name done)))))
     (binder stream
       (type
         (name Memory)))
+    (binder waits
+      (type
+        (name Waits)))
     (binder open
       (type
         (call
           (name Held)
           (arg
-            (name stream)))))
+            (name stream))
+          (arg
+            (name waits)))))
+    (binder may
+      (type
+        (call
+          (name May)
+          (arg
+            (name waits)))))
     (binder n
       (type
         (name Nat)))
@@ -1333,8 +1527,19 @@
             (name cells)))))
     (result
       (tuple_type
-        (given host)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
         (given open)
+        (given may)
         (given access)
         (binder result
           (type
@@ -1423,7 +1628,7 @@
                             (arg open
                               (ctor Held))))))))))))
         (let
-          (name done)
+          (name stored)
           (type
             (tuple_type
               (binder now
@@ -1554,26 +1759,57 @@
                 (ctor Held)
                 (arg data
                   (path
-                    (name done)
+                    (name stored)
                     stored))))))))))
 (def flush_memory
   (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (name done)))))
     (binder stream
       (type
         (name Memory)))
+    (binder waits
+      (type
+        (name Waits)))
     (binder open
       (type
         (call
           (name Held)
           (arg
-            (name stream)))))
+            (name stream))
+          (arg
+            (name waits)))))
+    (binder may
+      (type
+        (call
+          (name May)
+          (arg
+            (name waits)))))
     (result
       (tuple_type
-        (given host)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
         (given open)
+        (given may)
         (binder result
           (type
             (call
@@ -1607,9 +1843,18 @@
       (name flush_memory))))
 (def (pub) write_all
   (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (name done)))))
     (binder T
       (type
         (mark *
@@ -1624,6 +1869,10 @@
     (binder stream
       (type
         (name T)))
+    (binder waits
+      (type
+        (const
+          (name Waits))))
     (binder open
       (type
         (call
@@ -1631,7 +1880,15 @@
             (name S)
             Open)
           (arg
-            (name stream)))))
+            (name stream))
+          (arg
+            (name waits)))))
+    (binder may
+      (type
+        (call
+          (name May)
+          (arg
+            (name waits)))))
     (binder n
       (type
         (name Nat)))
@@ -1690,8 +1947,19 @@
             (name cells)))))
     (result
       (tuple_type
-        (given host)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
         (given open)
+        (given may)
         (given access)
         (binder written
           (type
@@ -1733,7 +2001,7 @@
       (block
         (tail
           (loop
-            (loop_state done
+            (loop_state sent
               (type
                 (name usize))
               (number 0))
@@ -1745,18 +2013,36 @@
                     (call
                       (name nat)
                       (arg
-                        (name done))))
+                        (name sent))))
                   (arg
                     (call
                       (name nat)
                       (arg
                         (name count)))))))
+            (loop_state ran
+              (type
+                (call
+                  (name List)
+                  (arg
+                    (name Event))))
+              (ctor Nil))
+            (loop_state host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (name append)
+                      (arg
+                        (name ran))
+                      (arg
+                        (name done)))))))
             (body
               (block
                 (let
                   (ctor Yes)
                   (binary <
-                    (name done)
+                    (name sent)
                     (name count))
                   (else
                     (branch
@@ -1765,7 +2051,7 @@
                         (tail
                           (tuple
                             (arg written
-                              (name done))
+                              (name sent))
                             (arg result
                               (call
                                 (ctor Ok)
@@ -1775,7 +2061,7 @@
                   (name rest)
                   (binary -
                     (name count)
-                    (name done)))
+                    (name sent)))
                 (let
                   (tuple
                     (field_pat
@@ -1785,7 +2071,7 @@
                     (arg at
                       (name buffer))
                     (arg from
-                      (name done))
+                      (name sent))
                     (arg count
                       (name rest))))
                 (let
@@ -1801,7 +2087,9 @@
                     (arg buffer
                       (name piece))
                     (arg count
-                      (name rest))))
+                      (name rest))
+                    (arg waits
+                      (name waits))))
                 (tail
                   (match
                     (name wrote)
@@ -1814,7 +2102,7 @@
                         (tail
                           (tuple
                             (arg written
-                              (name done))
+                              (name sent))
                             (arg result
                               (call
                                 (ctor Error)
@@ -1840,7 +2128,7 @@
                                 (tail
                                   (tuple
                                     (arg written
-                                      (name done))
+                                      (name sent))
                                     (arg result
                                       (call
                                         (ctor Error)
@@ -1852,9 +2140,9 @@
                                 (tail
                                   (call
                                     (self_fn)
-                                    (arg done
+                                    (arg sent
                                       (binary +
-                                        (name done)
+                                        (name sent)
                                         (name written)))))))))))))))))))))
 (def (pub) Failure
   (type_def
@@ -1870,9 +2158,18 @@
             (name Error)))))))
 (def (pub) copy
   (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (name done)))))
     (binder A
       (type
         (mark *
@@ -1887,6 +2184,10 @@
     (binder reader
       (type
         (name A)))
+    (binder reader_waits
+      (type
+        (const
+          (name Waits))))
     (binder reader_open
       (type
         (call
@@ -1894,7 +2195,15 @@
             (name R)
             Open)
           (arg
-            (name reader)))))
+            (name reader))
+          (arg
+            (name reader_waits)))))
+    (binder reader_may
+      (type
+        (call
+          (name May)
+          (arg
+            (name reader_waits)))))
     (binder B
       (type
         (mark *
@@ -1909,6 +2218,10 @@
     (binder writer
       (type
         (name B)))
+    (binder writer_waits
+      (type
+        (const
+          (name Waits))))
     (binder writer_open
       (type
         (call
@@ -1916,7 +2229,15 @@
             (name W)
             Open)
           (arg
-            (name writer)))))
+            (name writer))
+          (arg
+            (name writer_waits)))))
+    (binder writer_may
+      (type
+        (call
+          (name May)
+          (arg
+            (name writer_waits)))))
     (binder n
       (type
         (name Nat)))
@@ -1973,9 +2294,21 @@
         (name u64)))
     (result
       (tuple_type
-        (given host)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
         (given reader_open)
+        (given reader_may)
         (given writer_open)
+        (given writer_may)
         (binder after
           (type
             (mark 0
@@ -2071,6 +2404,24 @@
                     (name buffer))
                   (arg
                     (name now)))))
+            (loop_state ran
+              (type
+                (call
+                  (name List)
+                  (arg
+                    (name Event))))
+              (ctor Nil))
+            (loop_state host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (name append)
+                      (arg
+                        (name ran))
+                      (arg
+                        (name done)))))))
             (body
               (block
                 (let
@@ -2128,7 +2479,9 @@
                     (arg buffer
                       (name piece))
                     (arg size
-                      (name asked))))
+                      (name asked))
+                    (arg waits
+                      (name reader_waits))))
                 (tail
                   (match
                     (name got)
@@ -2190,7 +2543,9 @@
                             (arg
                               (name count))
                             (arg S
-                              (name W))))
+                              (name W))
+                            (arg waits
+                              (name writer_waits))))
                         (tail
                           (match
                             (name sent)

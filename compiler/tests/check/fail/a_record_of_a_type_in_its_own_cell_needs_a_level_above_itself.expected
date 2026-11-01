@@ -13,11 +13,11 @@ note: `Holder` needs a level at least this high
 note: `probe` needs a level at least this high
   --> compiler/tests/check/fail/a_record_of_a_type_in_its_own_cell_needs_a_level_above_itself/main.lus:11:5
 note: `Access` needs a level at least this high
-  --> std/memory.lus:218:68
+  --> std/memory.lus:669:68
 note: `Rep` needs a level at least this high
-  --> std/prelude.lus:1531:43
+  --> std/prelude.lus:2065:43
 note: `Rep` needs a level at least this high
-  --> std/prelude.lus:1531:30
+  --> std/prelude.lus:2065:30
 note: `probe` needs a level at least this high
   --> compiler/tests/check/fail/a_record_of_a_type_in_its_own_cell_needs_a_level_above_itself/main.lus:11:32
 1 error

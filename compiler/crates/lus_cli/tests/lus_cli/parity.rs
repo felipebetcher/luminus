@@ -1012,7 +1012,7 @@ fn every_mnemonic_of_the_goldens_is_in_the_table() {
         ("addq", Class::Arithmetic),
         ("cmpq", Class::Compare),
         ("je", Class::Branch),
-        ("jbe", Class::Branch),
+        ("jae", Class::Branch),
     ];
     for (mnemonic, class) in expected {
         assert!(seen.contains(mnemonic), "no `{mnemonic}` in the goldens");

@@ -1,8 +1,8 @@
-error[LUS3007]: `Objective` fails: the content holds `Host(Nil)`: put it under `At`
+error[LUS3007]: `Objective` fails: the content holds `Host([])`: put it under `At`
   --> main.lus:10:40
    |
 10 | pub probe = function () -> Unit { need(_, P = Host(.Nil)) };
    |                                        ^
-   = type: Host(Nil)
-   = holds: Host(Nil)
+   = type: Host([])
+   = holds: Host([])
    = objective: no

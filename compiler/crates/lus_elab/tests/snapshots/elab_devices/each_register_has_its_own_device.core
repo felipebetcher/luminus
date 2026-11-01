@@ -5,5 +5,5 @@ extern UART1 : Ref(Pair)
 extern unit : Unit
 main : function (host: Host(Nil(Event))) -> (_: 0 List(Event), host'1: Host(_))
 roles main(host found)
-main = function (host: Host(Nil(Event))) { { may: Blocking = Blocking; { the device of `UART0`: Device(u64, UART0, 1) = the device of `UART0`; { the device of `UART1`: Device(Pair, UART1, 1) = the device of `UART1`; { device.write(at = UART0, value = 7): (device: Device(u64, UART0, 1)) = write(u64, UART0, 1, the device of `UART0`, 7); (Nil(Event), host); }; }; }; }; }
+main = function (host: Host(Nil(Event))) { { may: Blocking = Blocking; { the device of `UART0`: Device(u64, UART0, 1) = the device of `UART0`; { the device of `UART1`: Device(Pair, UART1, 1) = the device of `UART1`; { device.write(at = UART0, value = 7): (device: Device(u64, UART0, 1)) = write(u64, UART0, 1, the device of `UART0`, 7); ([], host); }; }; }; }; }
 roles Pair.Pair(x named, y named)

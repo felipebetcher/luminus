@@ -288,6 +288,6 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis placed(at#.slots.ref.m#Sleep.ref.reply).inside: Lt(add(nat(memory.address(at = at#.slots.ref.m#Sleep.ref.reply.ref)), memory.size(driver.SleepReply(driver.op_of(Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No))), Bound(until = system.after(now, duration = short), shielded = No)))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:99:33
-  goal Eq(length(Cons(3, Cons(9, Cons(4, Cons(1, Nil))))), 4)
+  goal Eq(length([3, 9, 4, 1]), 4)
   hypothesis the hypothesis of the branch `.Some(value = (rt = here))` at line 96: Eq(driver.open(D = inline).made, Some(value = (here)))
   decided
