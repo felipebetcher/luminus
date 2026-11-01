@@ -456,9 +456,10 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     pub(crate) scopes: typing::Scopes,
     /// The facts of the locals of the global at hand, as lambdas asked.
     pub(crate) local_facts: typing::LocalFacts,
-    /// The class [`class::class_of`] found last, with the type and the
-    /// context it was asked of. The values it holds keep their addresses.
-    pub(crate) last_class: Option<(value::Value, typing::Context, class::Class4)>,
+    /// The classes [`class::class_of`] found last, each with the type and
+    /// the context it was asked of, the latest used first. The values they
+    /// hold keep their addresses.
+    pub(crate) last_classes: Vec<(value::Value, typing::Context, class::Class4)>,
     /// What evaluation learned of each term of the store it met: which
     /// variables it names, whether it makes a closure, and the value of one
     /// whose value is the same under any environment. Terms never change,
@@ -505,7 +506,7 @@ struct Kept {
     goals: BTreeSet<lus_core::ids::DecidedId>,
     scopes: typing::Scopes,
     local_facts: typing::LocalFacts,
-    last_class: Option<(value::Value, typing::Context, class::Class4)>,
+    last_classes: Vec<(value::Value, typing::Context, class::Class4)>,
     terms: fx::FxMap<TermId, eval::TermFacts>,
 }
 
@@ -536,7 +537,7 @@ impl Kept {
             goals: BTreeSet::new(),
             scopes: typing::Scopes::default(),
             local_facts: typing::LocalFacts::default(),
-            last_class: None,
+            last_classes: Vec::new(),
             terms: fx::FxMap::default(),
         }
     }
@@ -595,7 +596,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             goals: kept.goals,
             scopes: kept.scopes,
             local_facts: kept.local_facts,
-            last_class: kept.last_class,
+            last_classes: kept.last_classes,
             terms: kept.terms,
         }
     }
@@ -626,7 +627,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             goals: self.goals,
             scopes: self.scopes,
             local_facts: self.local_facts,
-            last_class: self.last_class,
+            last_classes: self.last_classes,
             terms: self.terms,
         }
     }

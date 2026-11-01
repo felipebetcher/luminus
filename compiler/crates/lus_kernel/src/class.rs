@@ -502,11 +502,17 @@ pub fn check_written<S: Terms>(
     }
 }
 
+/// How many answers [`class_of`] keeps. On `std/`, a type and its context
+/// asked within the last sixteen answers are a fifth of the calls; the
+/// last answer alone is a twentieth.
+const CLASSES_KEPT: usize = 16;
+
 /// The class of the type `ty`, whose variables are the locals of `cx`
 /// (`lang.md` 1.3, rule 2). The class of a type reads the types of the
-/// locals and nothing else of `cx`, so the last answer is kept with the type
-/// and the context it was found for: a call asks it of the type of an
-/// argument to count the argument, and again to read the value given.
+/// locals and nothing else of `cx`, so the last answers are kept with the
+/// type and the context each was found for: a call asks it of the type of
+/// an argument to count the argument, and again to read the value given,
+/// with other types asked in between.
 ///
 /// # Cost
 ///
@@ -517,15 +523,15 @@ pub fn check_written<S: Terms>(
 /// of the arguments the formula names. A `match` that does not reduce is read
 /// branch by branch, and a branch that holds the same `match` again is read a
 /// second time. A call of a definition declared to give a `0 Type` or a `*
-/// Type` is not unfolded. The last answer is kept by the identity of the type
-/// and of the list of locals, so asking again for the same type in the same
-/// locals is constant, but asking for two types in turn reads each one every
-/// time.
+/// Type` is not unfolded. The last [`CLASSES_KEPT`] answers are kept by the
+/// identity of the type and of the list of locals, so asking again for a
+/// type asked lately in the same locals is a scan of those that compares
+/// addresses.
 ///
 /// # Invariants
 ///
-/// Reads the types of the locals of `cx` and nothing else of it. Keeps one
-/// answer in `kernel.last_class`, and replaces it on every miss.
+/// Reads the types of the locals of `cx` and nothing else of it. Keeps its
+/// answers in `kernel.last_classes`, the latest used first.
 ///
 /// # Mirrors
 ///
@@ -542,14 +548,20 @@ pub fn class_of<S: Terms>(
     cx: &Context,
     ty: &Value,
 ) -> Result<Class4, Refusal> {
-    if let Some((was, under, class)) = &kernel.last_class
-        && was.same(ty)
-        && under.same_locals(cx)
+    let kept = &mut kernel.last_classes;
+    if let Some(at) = kept
+        .iter()
+        .position(|(was, under, _)| was.same(ty) && under.same_locals(cx))
     {
-        return Ok(*class);
+        let found = kept.remove(at);
+        let class = found.2;
+        kept.insert(0, found);
+        return Ok(class);
     }
     let class = Walk::new(kernel, false).class_of(cx, ty)?;
-    kernel.last_class = Some((ty.clone(), cx.clone(), class));
+    let kept = &mut kernel.last_classes;
+    kept.truncate(CLASSES_KEPT - 1);
+    kept.insert(0, (ty.clone(), cx.clone(), class));
     Ok(class)
 }
 
