@@ -98,7 +98,10 @@ impl Walk<'_> {
             return Ok(None);
         }
         let next = rec.saturating_add(1);
-        let store = self.cx.store();
+        // A copy of the reference, so that what the store holds is read while
+        // the walk records levels.
+        let cx = self.cx;
+        let store = cx.store();
         let node = store.term(ty).ok_or(CoreError::BadId)?;
         Ok(match node {
             // A `Type` that mentions `Type` lives one level up.
@@ -110,8 +113,8 @@ impl Walk<'_> {
             Term::TypeCon(id) => Some(self.former_level(id)?),
             Term::Global(id) => self.result_level(id, 0)?,
             Term::App(head, args) => {
-                let args = store.terms(args).to_vec();
-                self.arguments(head, &args, origin, next)?;
+                let args = store.terms(args);
+                self.arguments(head, args, origin, next)?;
                 match store.term(head) {
                     Some(Term::TypeCon(id)) => Some(self.former_level(id)?),
                     Some(Term::Global(id)) => self.result_level(id, args.len())?,
@@ -119,12 +122,12 @@ impl Walk<'_> {
                 }
             }
             Term::TupleTy(telescope, _) => {
-                let binders = store.telescope(telescope).ok_or(CoreError::BadId)?.to_vec();
-                Some(self.above(&binders, None, origin, next)?)
+                let binders = store.telescope(telescope).ok_or(CoreError::BadId)?;
+                Some(self.above(binders, None, origin, next)?)
             }
             Term::Pi(telescope, result, _) => {
-                let binders = store.telescope(telescope).ok_or(CoreError::BadId)?.to_vec();
-                Some(self.above(&binders, Some(result), origin, next)?)
+                let binders = store.telescope(telescope).ok_or(CoreError::BadId)?;
+                Some(self.above(binders, Some(result), origin, next)?)
             }
             _ => None,
         })
@@ -139,8 +142,7 @@ impl Walk<'_> {
         rec: u32,
     ) -> Result<LevelId, CoreError> {
         let upper = self.levels.fresh();
-        let parts = binders.iter().map(|binder| binder.ty).chain(result);
-        for part in parts.collect::<Vec<TermId>>() {
+        for part in binders.iter().map(|binder| binder.ty).chain(result) {
             if let Some(level) = self.level(part, origin, rec)? {
                 self.levels.add_le(level, upper, origin)?;
             }
@@ -158,27 +160,30 @@ impl Walk<'_> {
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let store = self.cx.store();
-        let signature = self.cx.signature();
-        let binders: Vec<Binder> = match store.term(head) {
+        let cx = self.cx;
+        let store = cx.store();
+        let signature = cx.signature();
+        // The binders the arguments meet, in order: a type's parameters and
+        // then its indices, or the telescope of a global's function type.
+        let (first, then): (&[Binder], &[Binder]) = match store.term(head) {
             Some(Term::TypeCon(id)) => {
                 let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
                 let params = store.telescope(decl.params).ok_or(CoreError::BadId)?;
                 let indices = store.telescope(decl.indices).ok_or(CoreError::BadId)?;
-                params.iter().chain(indices.iter()).copied().collect()
+                (params, indices)
             }
             Some(Term::Global(id)) => {
                 let decl = signature.global(id).ok_or(CoreError::BadId)?;
                 match store.term(decl.ty) {
                     Some(Term::Pi(telescope, _, _)) => {
-                        store.telescope(telescope).ok_or(CoreError::BadId)?.to_vec()
+                        (store.telescope(telescope).ok_or(CoreError::BadId)?, &[])
                     }
-                    _ => Vec::new(),
+                    _ => (&[], &[]),
                 }
             }
-            _ => Vec::new(),
+            _ => (&[], &[]),
         };
-        for (binder, &arg) in binders.iter().zip(args) {
+        for (binder, &arg) in first.iter().chain(then).zip(args) {
             let declared = match store.term(binder.ty) {
                 Some(Term::Sort(level, _)) => Some(level),
                 _ => None,
