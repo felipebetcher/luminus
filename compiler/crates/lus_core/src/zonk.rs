@@ -81,7 +81,7 @@ pub fn zonk(cx: &mut Cx, depth: Lvl, term: TermId) -> Result<TermId, CoreError> 
 ///
 /// # Called by
 ///
-/// [`zonk`], [`zonk_telescope_at`], [`zonk_terms_at`], [`solution_of`],
+/// [`zonk`], [`zonk_telescope`], [`zonk_terms_at`], [`solution_of`],
 /// [`zonk_decided`].
 pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId, CoreError> {
     if rec >= MAX_DEPTH {
@@ -178,9 +178,10 @@ fn zonk_decided(cx: &mut Cx, id: DecidedId, rec: u32) -> Result<DecidedId, CoreE
 ///
 /// # Cost
 ///
-/// One [`zonk_telescope_at`]: clones the binders once and calls [`zonk_at`]
-/// once for the type of each binder and once for each default, each walking
-/// that term whole. Adds a telescope to the store only when a binder changed.
+/// Clones the binders once and calls [`zonk_at`] once for the type of each
+/// binder and once for each default, each walking that term whole. Linear in
+/// the total size of the types and defaults of the telescope. Adds a
+/// telescope to the store only when a binder changed.
 ///
 /// # Called by
 ///
@@ -189,27 +190,6 @@ pub fn zonk_telescope(
     cx: &mut Cx,
     depth: Lvl,
     telescope: TelescopeId,
-) -> Result<TelescopeId, CoreError> {
-    zonk_telescope_at(cx, depth, telescope, 0)
-}
-
-/// The same, counting from a depth a caller already reached.
-///
-/// # Cost
-///
-/// Clones the vector of binders, then one [`zonk_at`] per binder type and per
-/// default, each a walk of that whole term. Linear in the total size of the
-/// types and defaults of the telescope. Adds a telescope only when a binder
-/// changed.
-///
-/// # Called by
-///
-/// [`zonk_telescope`].
-pub fn zonk_telescope_at(
-    cx: &mut Cx,
-    depth: Lvl,
-    telescope: TelescopeId,
-    rec: u32,
 ) -> Result<TelescopeId, CoreError> {
     let written = cx
         .store()
@@ -220,9 +200,9 @@ pub fn zonk_telescope_at(
     let mut changed = false;
     let mut level = depth;
     for binder in &written {
-        let ty = zonk_at(cx, level, binder.ty, rec)?;
+        let ty = zonk_at(cx, level, binder.ty, 0)?;
         let default = match binder.default {
-            Some(default) => Some(zonk_at(cx, level, default, rec)?),
+            Some(default) => Some(zonk_at(cx, level, default, 0)?),
             None => None,
         };
         changed |= ty != binder.ty || default != binder.default;
