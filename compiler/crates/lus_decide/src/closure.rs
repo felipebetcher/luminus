@@ -20,7 +20,9 @@
 //! nodes the caller named, and an `explain` that walks to the nearest common
 //! ancestor. Nothing here is trusted: what it produces is read again as a term.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
+
+use lus_core::ids::IdHash;
 
 // ---- the table ---------------------------------------------------------------
 
@@ -138,9 +140,9 @@ type Signature = (u32, u32, bool);
 pub struct Closure {
     /// What each node stands for, by node number.
     shapes: Vec<Shape>,
-    /// The hash-consing table. A `BTreeMap`, so that nothing that comes out of
-    /// the closure depends on the order of a hash.
-    interned: BTreeMap<Shape, u32>,
+    /// The hash-consing table. It is only looked up, never walked, so no
+    /// order of a hash comes out of the closure.
+    interned: HashMap<Shape, u32, IdHash>,
     /// The union-find: the parent of each node, a root being its own parent.
     parent: Vec<u32>,
     /// How many nodes each class holds, read at the representative.
@@ -152,7 +154,7 @@ pub struct Closure {
     /// congruence is taken at that step, every one whose `arg` is.
     uses: Vec<Vec<u32>>,
     /// The application that owns each signature.
-    signature: BTreeMap<Signature, u32>,
+    signature: HashMap<Signature, u32, IdHash>,
     /// The signature each application was last filed under, so that the stale
     /// key goes when the class of a part changes.
     sig_of: Vec<Option<Signature>>,
