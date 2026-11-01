@@ -51,8 +51,8 @@ pub(crate) mod scope;
 use lus_core::thin::ThinRc;
 use scope::Wanted;
 pub(crate) use scope::{
-    Defs, FactKept, FieldsKept, Kept, Tries, holds_a_fact, is_goal_form, keep_fact, keep_fields,
-    kept_fact, kept_fields,
+    Defs, FactKept, FieldsKept, Kept, Tries, holds_a_fact, holds_no_unknown, is_goal_form,
+    keep_fact, keep_fields, kept_fact, kept_fields,
 };
 
 /// How many builds one request nests (`lang.md` 4.6). More is LUS9006.

@@ -168,6 +168,11 @@ pub(crate) struct Kept {
     fact: Option<Rc<FactKept>>,
     /// The hypotheses on the paths from it, under the binders of a hole.
     fields: Option<Rc<FieldsKept>>,
+    /// How many solutions had been taken back when its type and its value
+    /// were found to hold no unknown. A solution given stays, so they hold
+    /// none while that count stays; going back to a checkpoint takes back
+    /// what was kept after it, with the solutions given after it.
+    known: Option<u64>,
 }
 
 /// A local that is a hypothesis (`lang.md` 3.1), as a hole reads it: its
@@ -925,6 +930,47 @@ fn still_so(ctx: &mut Ctx, at: usize, fact: bool, kept: &Walked) -> bool {
             .all(|(one, other)| one.type_con == other.type_con && same(&one.at, &other.at))
 }
 
+/// Whether the type of a local of a copy of the scope, and its value when it
+/// is defined, hold no unknown. `at` is the place of the local, and an
+/// answer that they hold none is kept with the local of the scope that
+/// stands there when it is the same one: no later solution changes it.
+/// [`is_goal_form`] keeps that answer too, where it found it.
+///
+/// # Cost
+///
+/// A lookup of the answer kept with the local; otherwise one
+/// [`crate::equal_types::is_known`] of the type and one of the value, each a
+/// walk.
+///
+/// # Called by
+///
+/// [`crate::hypotheses::ScopeRead::of`],
+/// `crate::hypotheses::rebound_hold_no_unknown`.
+pub(crate) fn holds_no_unknown(ctx: &mut Ctx, at: usize, local: &Local) -> bool {
+    let taken_back = ctx.cx().metas().taken_back();
+    let here = ctx
+        .local(at)
+        .is_some_and(|here| here.pushed() == local.pushed());
+    if here
+        && ctx
+            .kept(at)
+            .is_some_and(|kept| kept.known == Some(taken_back))
+    {
+        return true;
+    }
+    let known =
+        |ctx: &mut Ctx, value: &Value| crate::equal_types::is_known(ctx, value).unwrap_or(false);
+    let none = known(ctx, &local.ty)
+        && match &local.kind {
+            LocalKind::Defined(value) => known(ctx, value),
+            _ => true,
+        };
+    if none && here {
+        ctx.keep(at, local.pushed(), |kept| kept.known = Some(taken_back));
+    }
+    none
+}
+
 /// Whether the type of a local of a copy of the scope is a goal form
 /// (`lang.md` 3.1). `at` is the place of the local, and the answer is kept
 /// with the local of the scope that stands there when it is the same one,
@@ -1028,9 +1074,20 @@ fn kept_answer(
         && value.is_none_or(|value| crate::equal_types::is_known(ctx, value).unwrap_or(false))
     {
         let kept = GoalRead { is, under: now };
-        ctx.keep(at, local.pushed(), |slot| match asked {
-            Asked::Goal => slot.goal = Some(kept),
-            Asked::Fact => slot.field = Some(kept),
+        // A local that is no definition has a type alone to hold an
+        // unknown, and it holds none.
+        let known = match local.kind {
+            LocalKind::Defined(_) => None,
+            _ => Some(now.taken_back),
+        };
+        ctx.keep(at, local.pushed(), |slot| {
+            match asked {
+                Asked::Goal => slot.goal = Some(kept),
+                Asked::Fact => slot.field = Some(kept),
+            }
+            if known.is_some() {
+                slot.known = known;
+            }
         });
     }
     is
