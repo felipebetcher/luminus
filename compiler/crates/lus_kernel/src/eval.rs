@@ -683,10 +683,46 @@ fn eval_taken_apart<S: Terms>(
     term: TermId,
 ) -> Result<Value, Refusal> {
     let value = eval(kernel, env, term)?;
-    if matches!(kernel.store.term(term), Some(Term::Var(_))) && reducible(kernel, &value) {
-        return whnf(kernel, &value);
+    // A call of a function the checker runs is its own value form, read as
+    // what it computes where its form is asked (`lang.md` 2.15).
+    let checker_runs = matches!(
+        value.kind(),
+        ValueKind::Global(id, _) if kernel.signature.runs_in_checker(*id)
+    );
+    if matches!(kernel.store.term(term), Some(Term::Var(_)))
+        && !checker_runs
+        && reducible(kernel, &value)
+    {
+        let normal = whnf(kernel, &value)?;
+        // A lambda is code, and two runs of its body are not compared: a
+        // call in it that is no term gives a new value at each run (rule 6
+        // of `lang.md` 1.3). A record that holds one is read through the
+        // call that made it, where its form is asked.
+        if !holds_a_lambda(&normal) {
+            return Ok(normal);
+        }
     }
     Ok(value)
+}
+
+/// True when a constructor or a tuple holds a lambda among its fields.
+///
+/// # Cost
+///
+/// One look at each field: the fields are not walked.
+///
+/// # Called by
+///
+/// [`eval_taken_apart`].
+fn holds_a_lambda(value: &Value) -> bool {
+    let fields = match value.kind() {
+        ValueKind::Ctor(_, args) => args.as_slice(),
+        ValueKind::Tuple(fields) => fields.as_slice(),
+        _ => return false,
+    };
+    fields
+        .iter()
+        .any(|field| matches!(field.kind(), ValueKind::Lam(..)))
 }
 
 /// A built-in form of memory under `env` (`lang.md` 2.10, 2.11). A form
