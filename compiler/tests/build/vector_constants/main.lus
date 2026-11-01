@@ -39,7 +39,7 @@ mixed = function (y: u32) -> u32 {
     x
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     wrong = match top() == 15 { .Yes { 0 } .No { 1 } }
         | match at(i = 2, v = computed) == 3 { .Yes { 0 } .No { 2 } }
         | match at(i = 1, v = computed) == 8 { .Yes { 0 } .No { 4 } }

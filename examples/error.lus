@@ -70,7 +70,7 @@ finite = function (x: f64) -> Dec(Finite(.Double, bits_of(x))) {
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     words: Array(u64, 3) = [4613937818241073152, 4611686018427387904, 4591870180066957722];
     (x = a) = from_bits(bits = words[0], precision = .Double);
     (x = b) = from_bits(bits = words[1], precision = .Double);

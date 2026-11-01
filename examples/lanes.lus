@@ -265,7 +265,7 @@ moved = function (x: u32, y: u32) -> u64 {
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     (y = y) = spread(x = 7);
     (sum = sum) = doubled(x = 3);
     unsigned: Array(u32, 2) = [6, 10];
