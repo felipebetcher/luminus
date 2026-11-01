@@ -695,7 +695,7 @@ impl<'a> Collector<'a> {
         if self.defined_twice((stmt, None), name) {
             return;
         }
-        self.bind(stmt, at, name, is_pub, Head::Module(target));
+        self.bind(at, name, is_pub, Head::Module(target));
     }
 
     /// `(a, b = c, pub d) = std.m;`: each entry takes the field it names and
@@ -710,7 +710,7 @@ impl<'a> Collector<'a> {
             match self.session.member(target, field_name.sym) {
                 Ok(head) => {
                     if !self.defined_twice(site, bound) {
-                        self.bind(stmt, at, bound, field.is_pub, head);
+                        self.bind(at, bound, field.is_pub, head);
                     }
                 }
                 Err(MemberError::Unknown) => {
@@ -839,12 +839,11 @@ impl<'a> Collector<'a> {
     }
 
     /// Binds a name of the file to an item of another module or to a module.
-    fn bind(&mut self, stmt: StmtId, at: u32, name: Ident, is_pub: bool, target: Head) {
+    fn bind(&mut self, at: u32, name: Ident, is_pub: bool, target: Head) {
         self.out.bound.push(Bound {
             name,
             is_pub,
             target,
-            definition: stmt,
             in_scope_after: at,
         });
         self.slots.insert(

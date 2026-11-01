@@ -125,7 +125,7 @@ fn fields(
         ctx.push_bound(
             Some(field.name.sym),
             made.binder.name,
-            made.value.clone(),
+            made.entry.ty.clone(),
             Some(mark),
         );
         binders.push(made.binder);

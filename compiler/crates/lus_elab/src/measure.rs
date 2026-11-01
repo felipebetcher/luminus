@@ -22,39 +22,26 @@ use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::expr::global_type;
 
-/// The fuel a measure asks for: the type the measure lives in, the order it
-/// goes down in, the measure itself, the function that gives an `Acc` of every
-/// value, and the type of the fuel binder.
+/// The fuel a measure asks for: the measure itself and the type of the fuel
+/// binder.
 pub struct Built {
-    /// The type of the measure: `Nat`.
-    pub ty: TermId,
-    /// The order the measure goes down in: `Lt`.
-    pub less: TermId,
     /// The measure, under the binders it is written with.
     pub value: TermId,
-    /// Every value of the type is accessible: `wf_nat`.
-    pub all: TermId,
-    /// The type of the fuel: `Acc(ty, less, value)`.
+    /// The type of the fuel: `Acc(Nat, Lt, value)`.
     pub fuel: TermId,
 }
 
 /// The fuel of one `Nat` measure that is already a term where the caller
-/// stands: `Acc(Nat, Lt, value)` under `wf_nat`. It is what a measure the
-/// checker is asked for gets, whose value is an unknown until one of the
-/// candidates of `lang.md` 2.14 is taken.
+/// stands: `Acc(Nat, Lt, value)` under `wf_nat`, which must be in the run.
+/// It is what a measure the checker is asked for gets, whose value is an
+/// unknown until one of the candidates of `lang.md` 2.14 is taken.
 pub fn one(ctx: &mut Ctx, value: TermId, loc: Loc, origin: Origin) -> Elab<Built> {
     let nat = nat_type(ctx, loc)?;
     let ty = ctx.add(Term::TypeCon(nat), origin);
     let less = ctx.add(Term::Global(lt(ctx, loc)?), origin);
-    let all = ctx.add(Term::Global(wf_nat(ctx, loc)?), origin);
+    wf_nat(ctx, loc)?;
     let fuel = accessible(ctx, ty, less, value, loc, origin)?;
-    Ok(Built {
-        ty,
-        less,
-        value,
-        all,
-        fuel,
-    })
+    Ok(Built { value, fuel })
 }
 
 /// `Nat` of the prelude as a value, the type every measure the checker tries

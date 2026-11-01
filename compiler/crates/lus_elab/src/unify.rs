@@ -1239,7 +1239,7 @@ impl<'a> Solver<'a> {
         };
         let renamed = match rename(cx, meta, at.depth, &pattern.scope, &pattern.more, value) {
             Ok(renamed) => renamed,
-            Err(RenameError::Blocked(_)) => return Ok(false),
+            Err(RenameError::Blocked) => return Ok(false),
             Err(RenameError::Core(error)) => return Err(error),
         };
         // `?m()` is `v` when `?m` is the function of no parameter whose body
@@ -1325,7 +1325,7 @@ pub(crate) fn written_in_scope(
 ) -> Result<Option<(Value, TermId)>, CoreError> {
     let term = match rename(cx, meta, depth, &Scope::Own, &[], value) {
         Ok(term) => term,
-        Err(RenameError::Blocked(_)) => return Ok(None),
+        Err(RenameError::Blocked) => return Ok(None),
         Err(RenameError::Core(error)) => return Err(error),
     };
     let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env.clone();

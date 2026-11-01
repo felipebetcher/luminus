@@ -609,7 +609,12 @@ fn binders_and_result(
         pending = pending.or(made.pending.take());
         let name = made.binder.name;
         let mark = made.mark();
-        let level = ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
+        let level = ctx.push_bound(
+            Some(binder.name.sym),
+            name,
+            made.entry.ty.clone(),
+            Some(mark),
+        );
         // A key is no variable of the program in the binders after it and
         // in the result either (`lang.md` 2.15).
         if made.binder.key {
@@ -618,7 +623,7 @@ fn binders_and_result(
         locals.push(SignatureLocal {
             sym: Some(binder.name.sym),
             name,
-            ty: made.value.clone(),
+            ty: made.entry.ty.clone(),
             mark,
         });
         binders.push(made.binder);
@@ -796,8 +801,6 @@ pub fn is_class_form(ast: &Ast, mark: AstMark, inner: ExprId) -> bool {
 pub struct MadeBinder {
     /// The binder. Its role is given once the class of the callee is known.
     pub binder: Binder,
-    /// Its type, as a value.
-    pub value: Value,
     /// What its role is read from.
     pub entry: Entry,
     /// The error its default gave, which waits for the role: a default on a
@@ -887,7 +890,6 @@ pub fn elab_binder_waiting(
     };
     Ok(MadeBinder {
         binder,
-        value: value.clone(),
         entry: Entry {
             class: roles::effective(written_mark, class),
             default_at,
@@ -1056,7 +1058,6 @@ fn given_binder(ctx: &mut Ctx, written: &AstBinder, within: Option<LevelId>) -> 
             key: false,
             default: None,
         },
-        value: value.clone(),
         entry: Entry {
             class: roles::effective(written_mark, class),
             default_at: None,

@@ -94,9 +94,8 @@ pub struct Bound {
     pub is_pub: bool,
     /// What the name stands for: an item of another module, or a module.
     pub target: Head,
-    /// The top-level statement that binds it.
-    pub definition: StmtId,
-    /// The index of that statement: the name is in scope after it.
+    /// The index of the top-level statement that binds it: the name is in
+    /// scope after it.
     pub in_scope_after: u32,
 }
 
