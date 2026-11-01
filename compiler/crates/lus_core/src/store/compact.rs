@@ -2,15 +2,13 @@
 //! made and nothing reads is dropped, and what its roots reach is written
 //! again from the mark the definition began at.
 
-use std::collections::HashMap;
-
 use num_bigint::BigUint;
 
 use super::{Evidence, StoreMark, TermStore};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, NatId, Origin};
-use crate::ids::{TelescopeId, TermId};
+use crate::ids::{IdMap, TelescopeId, TermId};
 use crate::term::{
     Binder, BranchData, DecidedData, FixData, Form, InPlace, LetData, MatchData, Range, Term,
 };
@@ -39,9 +37,9 @@ pub struct Tail {
     evidence: Vec<Evidence>,
     forms: Vec<Form>,
     nats: Vec<BigUint>,
-    moved_terms: HashMap<u32, TermId>,
-    moved_telescopes: HashMap<u32, TelescopeId>,
-    moved_decided: HashMap<u32, DecidedId>,
+    moved_terms: IdMap<u32, TermId>,
+    moved_telescopes: IdMap<u32, TelescopeId>,
+    moved_decided: IdMap<u32, DecidedId>,
 }
 
 /// The entry of `list` for the id `at`, read past `from`.
@@ -105,9 +103,9 @@ impl TermStore {
             evidence: self.evidence.split_off(mark.evidence),
             forms: self.forms.split_off(mark.forms),
             nats: self.nats.split_off(mark.nats),
-            moved_terms: HashMap::new(),
-            moved_telescopes: HashMap::new(),
-            moved_decided: HashMap::new(),
+            moved_terms: IdMap::default(),
+            moved_telescopes: IdMap::default(),
+            moved_decided: IdMap::default(),
         };
         self.hashes.truncate(mark.terms);
         tail

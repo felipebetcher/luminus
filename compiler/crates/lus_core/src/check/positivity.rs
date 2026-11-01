@@ -26,7 +26,6 @@
 //! former is checked before anything that mentions it.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -38,7 +37,7 @@ use crate::eval::{
     Cx, OpenBinder, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope,
 };
 use crate::ids::{
-    CtorId, FixId, GlobalId, IdHash, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId,
+    CtorId, FixId, GlobalId, IdMap, IdSet, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId,
 };
 use crate::library::Known;
 use crate::term::{Binder, MatchData, Term};
@@ -400,18 +399,18 @@ struct Read {
     /// What was found, by the part, the number of the stack of definitions
     /// it was read inside, and whether the parameters of a constructor were
     /// skipped.
-    found: HashMap<(Shared, u32, bool), Option<Hit>, IdHash>,
+    found: IdMap<(Shared, u32, bool), Option<Hit>>,
     /// The number of each stack of definitions the walk has stood inside,
     /// by the stack under it and the definition on top. The empty stack is
     /// `0`.
-    stacks: HashMap<(u32, Opened), u32, IdHash>,
+    stacks: IdMap<(u32, Opened), u32>,
     /// The number of the stack the walk stands inside at each depth, the
     /// innermost last.
     path: Vec<u32>,
     /// What [`Run::may_hold`] said of each global it was asked about.
-    holds: HashMap<GlobalId, bool, IdHash>,
+    holds: IdMap<GlobalId, bool>,
     /// What [`Run::names_of`] read in the body of each global.
-    names: HashMap<GlobalId, (bool, Vec<GlobalId>), IdHash>,
+    names: IdMap<GlobalId, (bool, Vec<GlobalId>)>,
 }
 
 impl Read {
@@ -1072,7 +1071,7 @@ impl Run<'_> {
         if let Some(&known) = self.read.borrow().holds.get(&id) {
             return Ok(known);
         }
-        let mut seen: HashSet<GlobalId, IdHash> = HashSet::default();
+        let mut seen: IdSet<GlobalId> = IdSet::default();
         seen.insert(id);
         let mut todo = vec![id];
         let mut found = false;
@@ -1099,7 +1098,7 @@ impl Run<'_> {
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
         let mut names_one = false;
         let mut named = Vec::new();
-        let mut seen: HashSet<TermId, IdHash> = HashSet::default();
+        let mut seen: IdSet<TermId> = IdSet::default();
         let mut todo: Vec<TermId> = decl.body.into_iter().collect();
         if self.strict.is_some() {
             todo.push(decl.ty);

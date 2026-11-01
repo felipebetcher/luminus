@@ -44,7 +44,7 @@
 //! that may not end, a function that needs a cell.
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::children::{Child, children, push_children};
@@ -52,7 +52,7 @@ use crate::class::{ClassFormula, Locals, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, Cx, force, open_telescope, reduce_builtin};
 use crate::ids::{
-    Class, CtorId, FixId, GlobalId, IdHash, Lvl, MatchId, MetaId, Name, TelescopeId, TermId,
+    Class, CtorId, FixId, GlobalId, IdSet, Lvl, MatchId, MetaId, Name, TelescopeId, TermId,
     TypeConId,
 };
 use crate::library::Known;
@@ -2343,7 +2343,7 @@ fn free_reads(cx: &Cx, roots: Vec<(TermId, u32)>, depth: Lvl) -> Result<Reads, S
         }
     };
     let mut todo = roots;
-    let mut seen: HashSet<(TermId, u32), IdHash> = HashSet::default();
+    let mut seen: IdSet<(TermId, u32)> = IdSet::default();
     let mut parts = Parts::default();
     while let Some((term, under)) = todo.pop() {
         if !seen.insert((term, under)) {
@@ -2797,7 +2797,7 @@ fn free_variables(cx: &Cx, roots: Vec<(TermId, u32)>, depth: Lvl) -> Result<BTre
     let mut todo = roots;
     // Only asked whether a part was read, never walked in order, so a hash
     // of the ids serves where an ordered set paid for a search per node.
-    let mut seen: HashSet<(TermId, u32), IdHash> = HashSet::default();
+    let mut seen: IdSet<(TermId, u32)> = IdSet::default();
     let mut parts = Parts::default();
     while let Some((term, under)) = todo.pop() {
         if !seen.insert((term, under)) {

@@ -1,6 +1,5 @@
 //! The interner: every name of a run becomes a small number.
 
-use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 /// One interned text. The index into the interner is the number minus one.
@@ -12,8 +11,10 @@ pub struct Symbol(NonZeroU32);
 pub struct Interner {
     texts: Vec<Box<str>>,
     /// From the text to its symbol. It is never iterated, so no output of the
-    /// compiler can depend on the order of a hash map.
-    symbols: HashMap<Box<str>, Symbol>,
+    /// compiler can depend on the order of a hash map. The texts are the
+    /// source's, so the table keeps the standard hasher.
+    #[allow(clippy::disallowed_types)]
+    symbols: std::collections::HashMap<Box<str>, Symbol>,
 }
 
 impl Interner {

@@ -46,7 +46,7 @@
 //! anything. A metavariable that is still unsolved therefore stands for a
 //! number nobody knows yet, which is an atom like any other.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::arith::certificate::{Certificate, EndAt, FactRef};
 use crate::arith::linear::{BigInt, Linear, Unknown, gcd};
@@ -58,7 +58,7 @@ use crate::eval::{
     Cx, Decisions, Unfolding, apply_at, close_body, force_at, force_at_with, global_value,
     open_telescope,
 };
-use crate::ids::{GlobalId, Lvl, TermId};
+use crate::ids::{GlobalId, IdMap, Lvl, TermId};
 use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -701,7 +701,7 @@ struct Translation<'a> {
     narrowed: Vec<(usize, Option<Width>)>,
     /// The first unknown of each kind and each list of arguments, by the
     /// identities of the arguments. The values are those `named` keeps.
-    by_identity: HashMap<(Kind, Vec<Identity>), usize>,
+    by_identity: IdMap<(Kind, Vec<Identity>), usize>,
 }
 
 impl<'a> Translation<'a> {
@@ -721,7 +721,7 @@ impl<'a> Translation<'a> {
             levels,
             marks: Vec::new(),
             narrowed: Vec::new(),
-            by_identity: HashMap::new(),
+            by_identity: IdMap::default(),
         }
     }
 

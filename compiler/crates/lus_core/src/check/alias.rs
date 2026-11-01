@@ -29,11 +29,9 @@
 //! it cannot tell, the answer is no: a function that calls itself, or one of
 //! a cycle of calls, says nothing of the parameters the cycle goes through.
 
-use std::collections::HashMap;
-
 use crate::count;
 use crate::error::MAX_DEPTH;
-use crate::ids::{Class, FixId, GlobalId, Ix, LetId, MatchId, TermId};
+use crate::ids::{Class, FixId, GlobalId, IdMap, Ix, LetId, MatchId, TermId};
 use crate::library::Known;
 use crate::signature::{Builtins, GlobalKind, Signature};
 use crate::store::TermStore;
@@ -62,7 +60,7 @@ pub struct Told {
 /// [`Table::told`] returns, every entry it made holds its final answer.
 #[derive(Default, Debug)]
 pub struct Table {
-    found: HashMap<(GlobalId, u32), Option<Summary>>,
+    found: IdMap<(GlobalId, u32), Option<Summary>>,
 }
 
 impl Table {

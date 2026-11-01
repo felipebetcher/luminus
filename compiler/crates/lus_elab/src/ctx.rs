@@ -15,7 +15,7 @@ use lus_core::class::{Class4, Locals as ClassLocals};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, close_body, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
-use lus_core::ids::{LevelId, MetaId, Name, TelescopeId, TermId};
+use lus_core::ids::{IdMap, LevelId, MetaId, Name, TelescopeId, TermId};
 use lus_core::level::{LevelGraph, LevelMark};
 use lus_core::library::Known;
 use lus_core::meta::{MetaMark, MetaMode, MetaScope, ScopeId};
@@ -847,7 +847,7 @@ enum LocalsUndo {
 #[derive(Default)]
 pub(crate) struct MovedNames {
     list: Vec<((Lvl, u64, usize, u64), Value)>,
-    index: std::collections::HashMap<(Lvl, u64, usize, u64), usize>,
+    index: IdMap<(Lvl, u64, usize, u64), usize>,
 }
 
 impl MovedNames {

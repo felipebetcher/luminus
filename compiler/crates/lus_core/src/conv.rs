@@ -44,7 +44,6 @@
 //! attempt, and the work is at most twice the work of comparing the unfolded
 //! forms. This is the scheme of smalltt.
 
-use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::children::branch_fields;
@@ -55,7 +54,8 @@ use crate::eval::{
 };
 use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{
-    CtorId, DecidedId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId, TermId,
+    CtorId, DecidedId, FixId, IdMap, IdSet, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin,
+    TelescopeId, TermId,
 };
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -222,7 +222,7 @@ impl FlexHandler for NoSolving {
 #[derive(Default)]
 pub struct Apart {
     under: Option<ApartUnder>,
-    pairs: HashSet<(TermId, TermId, Lvl)>,
+    pairs: IdSet<(TermId, TermId, Lvl)>,
 }
 
 /// What a pair kept in [`Apart`] was compared under.
@@ -406,7 +406,7 @@ pub fn convert_at(
         under: Vec::new(),
         pending: Vec::new(),
         asked: 0,
-        apart: HashMap::new(),
+        apart: IdMap::default(),
     };
     let answer = run.values(At::of(at, rec), left, right)?;
     if answer.is_equal() {
@@ -496,7 +496,7 @@ struct Conversion<'a> {
     asked: u64,
     /// The pairs of shared calls this run found different, each with what it
     /// found (`Seen`).
-    apart: HashMap<Pair, Seen>,
+    apart: IdMap<Pair, Seen>,
 }
 
 /// Two shared values compared at one depth, in one mode.

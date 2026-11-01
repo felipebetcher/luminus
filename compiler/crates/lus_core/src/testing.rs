@@ -5,13 +5,11 @@
 //! It holds a store, a signature and a table of names, gives every term it
 //! makes the checker origin, and prints with the names it interned.
 
-use std::collections::HashMap;
-
 use num_bigint::BigUint;
 
 use crate::count;
 use crate::eval::Cx;
-use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark};
+use crate::ids::{Class, CtorId, FixId, GlobalId, IdMap, Ix, LetId, LevelId, Mark};
 use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
 use crate::integer::IntegerType;
 use crate::level::LevelGraph;
@@ -45,7 +43,7 @@ pub struct Builder {
     /// What the builder declared.
     pub signature: Signature,
     texts: Vec<String>,
-    names: HashMap<String, Name>,
+    names: IdMap<String, Name>,
     levels: u32,
 }
 
