@@ -669,14 +669,6 @@ impl Order {
         )
     }
 
-    /// True when a write at this order releases: `Writes` of `lang.md` 4.10.
-    pub fn releases(self) -> bool {
-        matches!(
-            self,
-            Order::Release | Order::AcquireRelease | Order::Sequential | Order::SequentialCell
-        )
-    }
-
     /// True for an order of a load, and of the read of a compare and exchange
     /// that found another value: one that releases nothing.
     pub fn of_a_read(self) -> bool {

@@ -112,12 +112,6 @@ impl Reach {
         context || closures
     }
 
-    /// True when no variable is mentioned. False says nothing: an
-    /// environment may hold a variable that nothing reads.
-    pub fn mentions_none(self) -> bool {
-        self.context == 0 && self.closures.is_none()
-    }
-
     /// One past the highest variable of a context that may be mentioned: a
     /// depth above every such variable.
     ///

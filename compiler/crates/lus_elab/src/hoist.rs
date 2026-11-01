@@ -85,19 +85,9 @@ pub fn point(
 /// there is in code where it stands, as the call a statement binds itself
 /// is: what it gives is the value of the block. So it is not bound in front,
 /// and the cells that end before the value is given end before the call
-/// (`lang.md` 2.10, 2.14).
-pub fn tail_point(
-    ctx: &mut Ctx,
-    tail: ExprId,
-    expected: Option<&Value>,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
-    tail_point_with(ctx, tail, (expected, Root::Expected), body)
-}
-
-/// The same where what `body` makes is not the value of the tail alone: the
-/// type of what it makes, and the type of the value, which an operator of
-/// two literals that is the value takes.
+/// (`lang.md` 2.10, 2.14). What `body` makes need not be the value of the
+/// tail alone: `made` is the type of what it makes, and `value` the type of
+/// the value, which an operator of two literals that is the value takes.
 pub fn tail_point_of(
     ctx: &mut Ctx,
     tail: ExprId,
@@ -107,7 +97,7 @@ pub fn tail_point_of(
     tail_point_with(ctx, tail, (made, Root::Given(value)), body)
 }
 
-/// [`tail_point`] and [`tail_point_of`].
+/// [`tail_point_of`], and the same where what `body` makes is the value.
 fn tail_point_with(
     ctx: &mut Ctx,
     tail: ExprId,

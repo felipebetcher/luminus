@@ -287,25 +287,16 @@ pub fn elaborate_each<'s>(session: &'s Session, left: &mut Left<'_, 's>) -> Elab
 }
 
 /// Elaborates every module of a session, each statement starting from the
-/// fuels another run of the same sources found for it. A run that finds no
+/// fuels another run of the same sources found for it, with the context set
+/// up by `prepare` first, as [`elaborate_with`] does. A run that finds no
 /// more has nothing to take back, and makes what a run that took its
 /// attempts back made.
 ///
 /// # Cost
 ///
-/// One clone of the fuels given, and then as [`elaborate_with`]: a run that
-/// starts from the fuels another run found has no recursion to take back, so
-/// each statement is elaborated once.
-pub fn elaborate_from<'s>(session: &'s Session, fuels: &Fuels) -> Elaboration<'s> {
-    elaborate_all(session, fuels.clone(), |_| {}, &mut |_, _, _| {})
-}
-
-/// [`elaborate_from`], with the context set up by `prepare` first, as
-/// [`elaborate_with`] does.
-///
-/// # Cost
-///
-/// As [`elaborate_from`], with the context set up by `prepare` first.
+/// One clone of the fuels given, `prepare`, and then as [`elaborate_with`]:
+/// a run that starts from the fuels another run found has no recursion to
+/// take back, so each statement is elaborated once.
 pub fn elaborate_from_with<'s>(
     session: &'s Session,
     fuels: &Fuels,

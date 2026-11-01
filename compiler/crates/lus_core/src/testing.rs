@@ -847,11 +847,6 @@ impl Builder {
         FixId::new(index)
     }
 
-    /// An empty run, for a field that a test does not fill.
-    pub fn no_terms() -> Range<TermId> {
-        Range::empty()
-    }
-
     // ---- levels ------------------------------------------------------------
 
     /// A level graph that holds every level this builder has handed out, in

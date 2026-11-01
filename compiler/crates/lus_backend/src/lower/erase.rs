@@ -547,18 +547,6 @@ pub fn mark_of(class: Class) -> Mark {
     }
 }
 
-/// Whether a binder of a telescope exists at runtime: its class at the
-/// instance is `1` or `*`, and its type, evaluated in the scope, has a size.
-/// A binder held `tracked` does not (`lang.md` 5).
-pub fn binder_exists(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    scope: &Scope,
-    binder: &Binder,
-) -> Result<bool, LowerError> {
-    Ok(binder_presence(cx, levels, scope, binder)?.exists())
-}
-
 /// What a binder of a telescope is at runtime, its type read in the scope.
 pub fn binder_presence(
     cx: &mut Cx,
@@ -875,19 +863,6 @@ pub fn call_presences(
             Ok(opened.iter().map(|field| field.presence).collect())
         }
     }
-}
-
-/// Whether a `Let` exists at runtime, its type read in the scope: see
-/// [`let_presence`]. When it does not, its value is not lowered.
-pub fn let_exists(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    info: &CheckInfo,
-    scope: &Scope,
-    id: LetId,
-    ty: &Value,
-) -> Result<bool, LowerError> {
-    Ok(let_presence(cx, levels, info, scope, id, ty)?.1.exists())
 }
 
 /// The class of a `Let` and what it is at runtime, from the class of its
