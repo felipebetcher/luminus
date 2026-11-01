@@ -242,7 +242,7 @@ impl Locals {
 /// The type of a term, under the binders it stands in.
 ///
 /// It writes the types it has to build into the store, and index unification
-/// inside [`enter_branch`] records level edges, which is why it takes the
+/// inside [`enter_branch_at`] records level edges, which is why it takes the
 /// context and the level graph to change.
 ///
 /// # Cost
@@ -1847,21 +1847,9 @@ pub fn held_at(
 /// (`lang.md` 1.3, rule 2). The callee's type and the arguments stand under
 /// the binders of `locals`.
 ///
-/// # Cost
-///
-/// One [`callee_binders_at`] at depth 0: see it.
-pub fn callee_binders(
-    cx: &Cx,
-    locals: &Locals,
-    callee_type: &Value,
-    args: &[Value],
-) -> Result<Vec<Class>, CoreError> {
-    callee_binders_at(cx, locals, callee_type, args, 0)
-}
-
-/// The same, counting from a depth a caller already reached: the type of a
-/// callee that stands under binders was found at that depth, and forcing it
-/// here is one step more and not a walk of its own.
+/// It counts from a depth a caller already reached: the type of a callee
+/// that stands under binders was found at that depth, and forcing it here is
+/// one step more and not a walk of its own.
 ///
 /// # Cost
 ///
@@ -1871,7 +1859,7 @@ pub fn callee_binders(
 ///
 /// # Called by
 ///
-/// [`callee_binders`], `crate::check::closed::Walk::app`.
+/// `crate::check::closed::Walk::app`.
 pub fn callee_binders_at(
     cx: &Cx,
     locals: &Locals,
@@ -1895,7 +1883,7 @@ pub fn callee_binders_at(
 
 // ---- branches ---------------------------------------------------------------
 
-/// What [`enter_branch`] pushed, so that [`leave_branch`] takes back exactly
+/// What [`enter_branch_at`] pushed, so that [`leave_branch`] takes back exactly
 /// that.
 ///
 /// # Invariants
@@ -1956,21 +1944,8 @@ pub struct Entered {
 /// definition (`lang.md` 2.6), so a caller types it where the
 /// `match` itself stands.
 ///
-/// # Cost
-///
-/// One [`enter_branch_at`] at depth 0: see it.
-pub fn enter_branch(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    locals: &mut Locals,
-    data: MatchData,
-    branch: BranchData,
-) -> Result<Entered, CoreError> {
-    enter_branch_at(cx, levels, locals, data, branch, 0)
-}
-
-/// The same, counting from a depth a caller already reached. A pass that types
-/// the branches of a `match` it met deep inside a term uses this, so that one
+/// It counts from a depth a caller already reached. A pass that types the
+/// branches of a `match` it met deep inside a term uses this, so that one
 /// count bounds the whole stack.
 ///
 /// # Cost

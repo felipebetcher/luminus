@@ -10,7 +10,7 @@
 //! is `0`, a `u64` declared `* Type` is `*`, a `Heap` declared `1 Type` is
 //! `1`, and a variable of bare `Type` is not known and counts as `1`.
 
-use lus_core::check::typing::{Entered, Locals, callee_binders, enter_branch, enter_branch_at};
+use lus_core::check::typing::{Entered, Locals, callee_binders_at, enter_branch_at};
 use lus_core::check::typing::{class_above, class_at, field_type, leave_branch, type_of};
 use lus_core::check::usage::check_body;
 use lus_core::check::{CheckCode, CheckInfo};
@@ -174,19 +174,9 @@ impl Run {
         entered
     }
 
-    /// The same, whatever the answer, through the entry that starts the count.
+    /// The same, whatever the answer, with the count starting at zero.
     fn try_enter(&mut self, term: TermId, at: usize) -> Result<Entered, CoreError> {
-        let (data, branches) = self.parts(term);
-        let Some(branch) = branches.get(at).copied() else {
-            panic!("the match has no branch there");
-        };
-        enter_branch(
-            &mut self.cx,
-            &mut self.levels,
-            &mut self.locals,
-            data,
-            branch,
-        )
+        self.try_enter_at(term, at, 0)
     }
 
     /// The same, from a depth a caller already reached.
@@ -2297,7 +2287,7 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     let ty = run.ty(pick);
     let at = |run: &Run, first: &Value| {
         let args = [first.clone(), any.clone(), any.clone(), any.clone()];
-        ok(callee_binders(&run.cx, &run.locals, &ty, &args))
+        ok(callee_binders_at(&run.cx, &run.locals, &ty, &args, 0))
     };
     assert_eq!(
         at(&run, &num),
@@ -2322,11 +2312,12 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     // `add` takes two `Nat`, which are of class `0`.
     let ty = run.ty(add);
     assert_eq!(
-        ok(callee_binders(
+        ok(callee_binders_at(
             &run.cx,
             &run.locals,
             &ty,
-            &[any.clone(), any.clone()]
+            &[any.clone(), any.clone()],
+            0
         )),
         vec![Class::Zero, Class::Zero]
     );
@@ -2337,7 +2328,7 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     let ty = run.ty(vcons);
     let args = [num.clone(), any.clone(), any.clone(), any.clone()];
     assert_eq!(
-        ok(callee_binders(&run.cx, &run.locals, &ty, &args)),
+        ok(callee_binders_at(&run.cx, &run.locals, &ty, &args, 0)),
         vec![Class::Zero, Class::Zero, Class::Many, Class::Many]
     );
 
@@ -2345,12 +2336,12 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     // wrong number of arguments is an arity error.
     let ty = run.ty(zero);
     assert_eq!(
-        callee_binders(&run.cx, &run.locals, &ty, &[]).err(),
+        callee_binders_at(&run.cx, &run.locals, &ty, &[], 0).err(),
         Some(CoreError::Malformed)
     );
     let ty = run.ty(pick);
     assert_eq!(
-        callee_binders(&run.cx, &run.locals, &ty, &[num]).err(),
+        callee_binders_at(&run.cx, &run.locals, &ty, &[num], 0).err(),
         Some(CoreError::Arity)
     );
 }
