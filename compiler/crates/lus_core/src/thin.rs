@@ -104,6 +104,11 @@ impl<T, H> ThinRc<T, H> {
     }
 
     /// The run of `items`, moved in, under `head`.
+    ///
+    /// # Cost
+    ///
+    /// One allocation and one copy of the items; the vector's buffer is
+    /// freed.
     pub fn from_vec(head: H, mut items: Vec<T>) -> Self {
         let len = items.len();
         let ptr = Self::allocate(head, len);
@@ -120,6 +125,10 @@ impl<T, H> ThinRc<T, H> {
     }
 
     /// The run of `items`, moved in, under `head`.
+    ///
+    /// # Cost
+    ///
+    /// One allocation and one copy of the items.
     pub fn from_array<const N: usize>(head: H, items: [T; N]) -> Self {
         let ptr = Self::allocate(head, N);
         let items = ManuallyDrop::new(items);
@@ -135,6 +144,11 @@ impl<T, H> ThinRc<T, H> {
     /// The run of what `items` yields, under `head`. An iterator that says
     /// how many it yields is written straight into the allocation; any other
     /// is collected first.
+    ///
+    /// # Cost
+    ///
+    /// One allocation and one pass over the items; an iterator that does not
+    /// say how many it yields costs a vector besides, as [`Self::from_vec`].
     pub fn from_iter_with<I: IntoIterator<Item = T>>(head: H, items: I) -> Self {
         let items = items.into_iter();
         match items.size_hint() {
