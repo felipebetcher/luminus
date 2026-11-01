@@ -63,21 +63,13 @@ use crate::operator;
 /// statement and the value for a definition. `expected` is the type the point
 /// is checked against, when the place has one, because a binding in front of
 /// it does not change that type.
-///
-/// `names` is the expression the point stands for and the name the source
-/// bound it to, when the whole value of a binding is one operator: `lang.md`
-/// 2.12 writes `mid = lower + (upper - lower) / 2;` as bindings whose last one
-/// is `(mid, e3) = add_exact(lower, t2);`, so the value of that operator is
-/// the binding of the source and there is no second one. Every other operator
-/// keeps the name its extern gives the field.
 pub fn point(
     ctx: &mut Ctx,
     roots: &[ExprId],
-    names: Option<(ExprId, Ident)>,
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
-    point_of(ctx, roots, (names, Root::Expected), None, expected, body)
+    point_of(ctx, roots, (None, Root::Expected), None, expected, body)
 }
 
 /// The same for an expression in tail position: the last expression of a
@@ -94,16 +86,6 @@ pub fn tail_point_of(
     (made, value): (Option<&Value>, &Value),
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
-    tail_point_with(ctx, tail, (made, Root::Given(value)), body)
-}
-
-/// [`tail_point_of`], and the same where what `body` makes is the value.
-fn tail_point_with(
-    ctx: &mut Ctx,
-    tail: ExprId,
-    (expected, root): (Option<&Value>, Root<'_>),
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
     let mut own = tail;
     for _ in 0..lus_core::error::MAX_DEPTH {
         match ctx.expr(own) {
@@ -114,7 +96,14 @@ fn tail_point_with(
             _ => break,
         }
     }
-    point_of(ctx, &[tail], (None, root), Some(own), expected, body)
+    point_of(
+        ctx,
+        &[tail],
+        (None, Root::Given(value)),
+        Some(own),
+        made,
+        body,
+    )
 }
 
 /// What gives the type of the value of a point, which an arithmetic operator
@@ -135,6 +124,13 @@ pub enum Root<'a> {
 /// The same for a statement. `own` is the value the statement binds itself,
 /// the whole value of `x = e;` or of `e;`: a call of an action there is the
 /// binding of the source, so it stays where it is (`lang.md` 2.7).
+///
+/// `names` is the expression the point stands for and the name the source
+/// bound it to, when the whole value of a binding is one operator: `lang.md`
+/// 2.12 writes `mid = lower + (upper - lower) / 2;` as bindings whose last one
+/// is `(mid, e3) = add_exact(lower, t2);`, so the value of that operator is
+/// the binding of the source and there is no second one. Every other operator
+/// keeps the name its extern gives the field.
 pub fn point_of(
     ctx: &mut Ctx,
     roots: &[ExprId],

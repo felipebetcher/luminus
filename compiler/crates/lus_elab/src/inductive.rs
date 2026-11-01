@@ -84,14 +84,10 @@ struct Made {
 }
 
 /// `type Self(params) { ctors }`: the type former, its constructors, and the
-/// `Lam` over the parameters that the expression stands for.
-pub fn infer_type_def(ctx: &mut Ctx, expr: ExprId, id: TypeDefId) -> Elab<(TermId, Value)> {
-    infer_type_def_of_class(ctx, expr, id, None)
-}
-
-/// The same, with the class written before `type`, which the type declares
-/// (`lang.md` 2.4). `expr` is the whole expression, the mark included, which
-/// is what a top-level definition's value is.
+/// `Lam` over the parameters that the expression stands for, with the class
+/// written before `type`, which the type declares (`lang.md` 2.4). `expr` is
+/// the whole expression, the mark included, which is what a top-level
+/// definition's value is.
 pub fn infer_type_def_of_class(
     ctx: &mut Ctx,
     expr: ExprId,

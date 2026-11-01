@@ -251,11 +251,13 @@ fn path_base(ctx: &mut Ctx, base: ExprId) -> Elab<(TermId, Value)> {
         let (term, _) = ctx.local_use(at, origin)?;
         return Ok((term, ty));
     }
+    // A path on a module is a name and no field, which `expr.rs` settles
+    // (`lang.md` 2.9).
     if let Expr::Path {
         base: inner,
         field: name,
     } = ctx.expr(base)
-        && !names_a_module(ctx, inner)?
+        && names::module_of(ctx, inner)?.is_none()
     {
         return read_path(ctx, base, inner, name, Read::Base);
     }
@@ -265,14 +267,6 @@ fn path_base(ctx: &mut Ctx, base: ExprId) -> Elab<(TermId, Value)> {
     let made = infer(ctx, base)?;
     crate::tokens::not_used_whole(ctx, used, made.0);
     Ok(made)
-}
-
-/// Whether an expression names a module: a name bound to one, a path from a
-/// root such as `std.vec`, or a field of a module that is itself a module
-/// (`lang.md` 2.9). A path on one is a name and no field, which `expr.rs`
-/// settles.
-fn names_a_module(ctx: &mut Ctx, base: ExprId) -> Elab<bool> {
-    Ok(names::module_of(ctx, base)?.is_some())
 }
 
 /// The field of that name, or LUS2011 with the fields the type does have.

@@ -131,19 +131,10 @@ fn erased_head(ast: &Ast, ty: ExprId) -> bool {
     }
 }
 
-/// A function type, or a function with a body.
-pub fn infer_function(
-    ctx: &mut Ctx,
-    expr: ExprId,
-    id: FunctionId,
-    self_as: SelfAs,
-) -> Elab<(TermId, Value)> {
-    infer_function_of_class(ctx, expr, id, self_as, PiClass::Computed)
-}
-
-/// The same, with the class written before `function`: `0 function` is
-/// `PiClass::Zero` (`lang.md` 2.5). `expr` is the whole expression, the mark
-/// included, which is what a top-level definition's value is.
+/// A function type, or a function with a body, with the class written
+/// before `function`: `0 function` is `PiClass::Zero` (`lang.md` 2.5).
+/// `expr` is the whole expression, the mark included, which is what a
+/// top-level definition's value is.
 pub fn infer_function_of_class(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -166,7 +157,7 @@ pub fn infer_function_of_class(
     // (`lang.md` 2.14).
     if recursive && ctx.is_fuelled(expr) {
         let local = self_as == SelfAs::Local;
-        return crate::loops::function_with_fuel(ctx, expr, id, local, written);
+        return crate::loops::function_with_fuel(ctx, expr, id, local, written, None);
     }
     if recursive && self_as == SelfAs::Local {
         return fix::infer_fix(ctx, expr, id, written);

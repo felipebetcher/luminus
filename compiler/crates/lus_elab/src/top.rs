@@ -1524,7 +1524,7 @@ fn value_of_definition(
     // The value is a statement of its own: what its point binds in front is
     // bound by its retry (`lang.md` 2.2, 2.7).
     let term = crate::moves::statement(ctx, goal.as_ref(), &mut |ctx| {
-        crate::hoist::point(ctx, &[value], None, goal.as_ref(), &mut body)
+        crate::hoist::point(ctx, &[value], goal.as_ref(), &mut body)
     })?;
     let Some(ty) = found else {
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
@@ -1560,7 +1560,7 @@ fn elaborate_value(
         let fuelled =
             ctx.is_fuelled(value) && ctx.function(id).is_some_and(|data| data.body.is_some());
         let (term, ty) = match fuelled {
-            true => crate::loops::function_with_fuel_named(ctx, value, id, false, class, forward)?,
+            true => crate::loops::function_with_fuel(ctx, value, id, false, class, forward)?,
             false => function::infer_function_of_class(ctx, value, id, SelfAs::Definition, class)?,
         };
         if let Some(expected) = expected {

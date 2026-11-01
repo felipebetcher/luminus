@@ -3162,14 +3162,15 @@ impl<'s> Ctx<'s> {
         &self.requests
     }
 
-    /// Lets every request that waits see the locals from `from` on: what a
-    /// move of the checker brings into scope after the request was made is
-    /// a candidate for it (`lang.md` 4.6).
+    /// Lets every request that waits see the locals from those in scope now
+    /// on: what a move of the checker brings into scope after the request
+    /// was made is a candidate for it (`lang.md` 4.6).
     ///
     /// # Cost
     ///
     /// Linear in the requests that wait.
-    pub fn requests_see_from(&mut self, from: usize) {
+    pub fn requests_see_from_here(&mut self) {
+        let from = self.locals.len();
         for request in &mut self.requests {
             if request.after.is_none() {
                 request.after = Some(from);
@@ -4012,10 +4013,6 @@ impl<'s> Ctx<'s> {
     /// `crate::expr::check_form`, `crate::expr::infer`,
     /// `crate::memory::filled_proof`, `crate::memory::full_in_hand`.
     pub fn hole(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
-        self.hole_written(ty, origin)
-    }
-
-    fn hole_written(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
         self.hole_asked_by(ty, origin, None)
     }
 
@@ -4441,10 +4438,6 @@ impl<'s> Ctx<'s> {
     /// `crate::memory::full_in_hand`, `crate::moves::proved`,
     /// `crate::moves::same_cell`.
     pub fn ask_quietly(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
-        self.ask_quietly_written(goal, origin)
-    }
-
-    fn ask_quietly_written(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
         self.ask_as(goal, origin, true)
     }
 
@@ -4569,10 +4562,6 @@ impl<'s> Ctx<'s> {
     ///
     /// `crate::cases::scrutinee_term`, `crate::tokens::same_argument`.
     pub fn decide_holes_in(&mut self, value: &Value) -> Elab<bool> {
-        self.decide_holes_in_written(value)
-    }
-
-    fn decide_holes_in_written(&mut self, value: &Value) -> Elab<bool> {
         let depth = self.depth();
         let metas = crate::unify::mentioned_metas(&mut self.cx, depth, value)?;
         let mut decided = false;
