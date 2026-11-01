@@ -1585,7 +1585,7 @@ impl Walk<'_> {
         length: &Value,
         rec: u32,
     ) -> Result<Option<Laid>, CoreError> {
-        let Some(count) = number_of(cx, length.clone(), rec)? else {
+        let Some(count) = number_of(cx, length, rec)? else {
             return Ok(None);
         };
         Ok(self

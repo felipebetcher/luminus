@@ -280,7 +280,7 @@ impl Rules for Size<'_> {
         length: &Value,
         rec: u32,
     ) -> Result<Option<NoSize>, CoreError> {
-        let count = crate::eval::number_of(walk.cx, length.clone(), rec)?;
+        let count = crate::eval::number_of(walk.cx, length, rec)?;
         Ok(count
             .is_some_and(|count| count == BigUint::ZERO)
             .then_some(NoSize::Yes))

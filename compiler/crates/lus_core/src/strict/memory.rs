@@ -517,7 +517,7 @@ impl Run<'_, '_> {
             Value::Rigid(Head::Var(level), _) if !is_symbol(level) => {
                 Err(Stop::Stuck(Stuck::Var(level)))
             }
-            other => match eval::number_of(self.cx, other, 0)? {
+            other => match eval::number_of(self.cx, &other, 0)? {
                 Some(number) => usize::try_from(number).map_err(|_| Stop::CutShort(Limit::Cells)),
                 None => Err(Stop::Stuck(Stuck::Extern(id))),
             },
@@ -627,7 +627,7 @@ impl Run<'_, '_> {
             return Err(Stop::Core(CoreError::Malformed));
         };
         let (elem, length) = (parts.0.clone(), parts.1.clone());
-        let length = eval::number_of(self.cx, length, 0)?.ok_or(CoreError::Malformed)?;
+        let length = eval::number_of(self.cx, &length, 0)?.ok_or(CoreError::Malformed)?;
         let length = usize::try_from(length).map_err(|_| Stop::CutShort(Limit::Cells))?;
         Ok((elem, length))
     }
@@ -1350,7 +1350,7 @@ impl Run<'_, '_> {
         let (elem, count) = (self.argument(args, 0)?, self.argument(args, 1)?);
         // An `i` that is not below the length does not meet the `inside`
         // `index` owes: no address past the end is given (`lang.md` 2.10).
-        if let Some(length) = eval::number_of(self.cx, count.clone(), 0)?
+        if let Some(length) = eval::number_of(self.cx, &count, 0)?
             && BigUint::from(element) >= length
         {
             return Err(Stop::Stuck(Stuck::Owes(id)));

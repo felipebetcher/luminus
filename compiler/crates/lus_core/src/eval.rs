@@ -11,6 +11,7 @@
 //! borrow checker then says, with no interior mutability and no way to panic,
 //! that evaluation reads and quoting alone writes.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -385,6 +386,8 @@ struct Kept {
 struct Knowns {
     version: Option<u32>,
     by_global: Vec<Option<Known>>,
+    /// The same, of the globals a rule of [`builtin_call`] is about.
+    ruled: Vec<Option<Known>>,
 }
 
 /// What evaluation reads: the terms, the top level, the metavariables, and the
@@ -518,24 +521,59 @@ impl Cx {
     ///
     /// # Called by
     ///
-    /// [`builtin_call`], [`force_borrowed`].
+    /// [`owes_what_fails`].
     pub fn known_of(&self, id: GlobalId) -> Option<Known> {
+        self.knowns()
+            .by_global
+            .get(id.index() as usize)
+            .copied()
+            .flatten()
+    }
+
+    /// The name of the table a global is, when a rule of [`builtin_call`] is
+    /// about it: what [`Cx::known_of`] says, kept apart for those, so that a
+    /// call of any other global is left as it is at one look.
+    ///
+    /// # Cost
+    ///
+    /// As [`Cx::known_of`].
+    ///
+    /// # Called by
+    ///
+    /// [`builtin_call`], [`force_borrowed`].
+    pub(crate) fn ruled_of(&self, id: GlobalId) -> Option<Known> {
+        self.knowns()
+            .ruled
+            .get(id.index() as usize)
+            .copied()
+            .flatten()
+    }
+
+    /// The tables of [`Cx::known_of`] and [`Cx::ruled_of`], built again when
+    /// the builtins changed.
+    fn knowns(&self) -> std::cell::RefMut<'_, Knowns> {
         let builtins = self.signature.builtins();
         let mut knowns = self.knowns.borrow_mut();
         if knowns.version != Some(builtins.version()) {
-            knowns.by_global.clear();
+            let Knowns {
+                by_global, ruled, ..
+            } = &mut *knowns;
+            by_global.clear();
+            ruled.clear();
             for known in Known::ALL.iter().copied().rev() {
                 if let Some(global) = builtins.global(known) {
                     let at = global.index() as usize;
-                    if knowns.by_global.len() <= at {
-                        knowns.by_global.resize(at.saturating_add(1), None);
+                    if by_global.len() <= at {
+                        by_global.resize(at.saturating_add(1), None);
+                        ruled.resize(at.saturating_add(1), None);
                     }
-                    knowns.by_global[at] = Some(known);
+                    by_global[at] = Some(known);
+                    ruled[at] = has_rule(known).then_some(known);
                 }
             }
             knowns.version = Some(builtins.version());
         }
-        knowns.by_global.get(id.index() as usize).copied().flatten()
+        knowns
     }
 
     /// Says which module the definition being checked is in, and gives the
@@ -1692,7 +1730,7 @@ fn ctor_value(cx: &Cx, id: CtorId, args: Args, depth: u32) -> Result<Value, Core
     }
     if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id)
         && let [only] = args.as_ref()
-        && let Some(value) = closed_number(cx, only.clone(), depth)?
+        && let Some(value) = closed_number(cx, Cow::Borrowed(only), depth)?
     {
         return Ok(Value::Nat(nat::add(&value, &BigUint::from(1u32))));
     }
@@ -1714,8 +1752,10 @@ fn ctor_value(cx: &Cx, id: CtorId, args: Args, depth: u32) -> Result<Value, Core
 ///
 /// `lus_kernel::eval::closed_number` checks this again: the closed number a
 /// value reads as (`lang.md` 2.11).
-fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, CoreError> {
+fn closed_number(cx: &Cx, value: Cow<'_, Value>, depth: u32) -> Result<Option<BigUint>, CoreError> {
     let mut layers = BigUint::ZERO;
+    // The value is read where it is, and a layer is copied only to go down
+    // into it: most values asked are no number, and the first look says so.
     let mut current = value;
     let mut step = depth;
     loop {
@@ -1727,44 +1767,46 @@ fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, C
         // value, which would be a number already had it been closed: the
         // walk stops there, and does not go down every name of the chain
         // (`lang.md` 4.2).
-        if let Value::Rigid(Head::Var(level), spine) = &current
+        if let Value::Rigid(Head::Var(level), spine) = current.as_ref()
             && spine.is_empty()
             && cx.is_name(*level)
         {
             return Ok(None);
         }
         let builtins = cx.signature.builtins();
-        match force_at_with(cx, current, step, Unfolding::No)? {
-            Value::Nat(number) => return Ok(Some(nat::add(&number, &layers))),
+        let forced = force_borrowed(cx, &current, step, Unfolding::No, true)?;
+        let next = match forced.as_ref() {
+            Value::Nat(number) => return Ok(Some(nat::add(number, &layers))),
             Value::Ctor(id, args)
-                if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
+                if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
             {
                 return Ok(Some(layers));
             }
-            Value::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id) => {
+            Value::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) => {
                 match args.as_ref() {
                     [only] => {
                         layers = nat::add(&layers, &BigUint::from(1u32));
-                        current = only.clone();
+                        only.clone()
                     }
                     _ => return Ok(None),
                 }
             }
             // A constant takes no argument, so unfolding it runs no call.
-            glued @ Value::Unfold(UnfoldHead::Global(_), _, _) if glued_constant(&glued) => {
-                current = force_at(cx, glued, step)?;
+            glued @ Value::Unfold(UnfoldHead::Global(_), _, _) if glued_constant(glued) => {
+                force_at(cx, glued.clone(), step)?
             }
             Value::Unfold(UnfoldHead::Global(id), spine, _) => {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(None);
                 };
-                return Ok(match builtin_call(cx, id, args, step)? {
+                return Ok(match builtin_call(cx, *id, args, step)? {
                     Some(Value::Nat(number)) => Some(nat::add(&number, &layers)),
                     _ => None,
                 });
             }
             _ => return Ok(None),
-        }
+        };
+        current = Cow::Owned(next);
     }
 }
 
@@ -1778,15 +1820,15 @@ fn glued_constant(value: &Value) -> bool {
 ///
 /// # Cost
 ///
-/// One [`force_at`] and one [`closed_number`], which forces layer by layer
+/// One [`force_borrowed`] and one [`closed_number`], which forces layer by layer
 /// through `succ` and reads a call of a builtin on numbers: linear in the
 /// `succ` layers it meets, and in the bits of the numbers it adds.
 ///
 /// # Called by
 ///
 /// [`repeat_of`], [`cells_of`], [`builtin_call`].
-pub(crate) fn number_of(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, CoreError> {
-    let forced = force_at(cx, value, depth)?;
+pub(crate) fn number_of(cx: &Cx, value: &Value, depth: u32) -> Result<Option<BigUint>, CoreError> {
+    let forced = force_borrowed(cx, value, depth, Unfolding::Yes, true)?;
     closed_number(cx, forced, depth)
 }
 
@@ -1796,7 +1838,9 @@ pub(crate) fn number_of(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigU
 ///
 /// # Cost
 ///
-/// One [`force_at_with`] without unfolding and one [`number_of`] of the count.
+/// One [`force_borrowed`] without unfolding, which copies nothing when the
+/// value is no variable, unknown or stuck call, and one [`number_of`] of the
+/// count.
 /// It reads the call as it is written: no cell is built, however long the
 /// repeat.
 ///
@@ -1811,18 +1855,25 @@ pub fn repeat_of(
     let Some(replicate) = cx.signature.builtins().global(Known::PreludeReplicate) else {
         return Ok(None);
     };
-    let Value::Unfold(UnfoldHead::Global(id), spine, _) =
-        force_at_with(cx, value.clone(), depth, Unfolding::No)?
-    else {
+    // Forcing without unfolding leaves a glued call, and every value that is
+    // no variable, unknown or stuck call, as it is: those are read here.
+    match value {
+        Value::Unfold(UnfoldHead::Global(id), ..) if *id != replicate => return Ok(None),
+        Value::Unfold(UnfoldHead::Local(_), ..) | Value::Flex(..) | Value::Rigid(..) => {}
+        Value::Unfold(..) => {}
+        _ => return Ok(None),
+    }
+    let forced = force_borrowed(cx, value, depth, Unfolding::No, true)?;
+    let Value::Unfold(UnfoldHead::Global(id), spine, _) = forced.as_ref() else {
         return Ok(None);
     };
     let [Elim::App(args)] = spine.as_slice() else {
         return Ok(None);
     };
-    let (true, [elem, count, item]) = (id == replicate, args.as_ref()) else {
+    let (true, [elem, count, item]) = (*id == replicate, args.as_ref()) else {
         return Ok(None);
     };
-    Ok(number_of(cx, count.clone(), depth)?.map(|count| (elem.clone(), count, item.clone())))
+    Ok(number_of(cx, count, depth)?.map(|count| (elem.clone(), count, item.clone())))
 }
 
 /// A list read as it is written: a repeat of a closed count, with the
@@ -1865,7 +1916,7 @@ impl Cells {
 /// # Cost
 ///
 /// Walks the chain of `update` calls from the outermost write down to the
-/// repeat: one [`repeat_of`] and one [`force_at_with`] per write, one
+/// repeat: one [`repeat_of`] and one [`force_borrowed`] per write, one
 /// [`number_of`] per index, and one unit of the work budget per write. Linear
 /// in the number of writes over the repeat. It never builds a cell.
 ///
@@ -1882,7 +1933,9 @@ pub fn cells_of(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Cells>, Cor
         }));
     };
     let mut writes = Vec::new();
-    let mut current = value.clone();
+    // Most values asked are no list of cells, and the first look says so: the
+    // value is read where it is and copied only to go down a write.
+    let mut current = Cow::Borrowed(value);
     loop {
         if let Some((_, count, item)) = repeat_of(cx, &current, depth)? {
             return Ok(Some(Cells {
@@ -1891,23 +1944,23 @@ pub fn cells_of(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Cells>, Cor
                 writes,
             }));
         }
-        let Value::Unfold(UnfoldHead::Global(id), spine, _) =
-            force_at_with(cx, current, depth, Unfolding::No)?
-        else {
+        let forced = force_borrowed(cx, &current, depth, Unfolding::No, true)?;
+        let Value::Unfold(UnfoldHead::Global(id), spine, _) = forced.as_ref() else {
             return Ok(None);
         };
         let [Elim::App(args)] = spine.as_slice() else {
             return Ok(None);
         };
-        let (true, [_, under, index, content]) = (id == update, args.as_ref()) else {
+        let (true, [_, under, index, content]) = (*id == update, args.as_ref()) else {
             return Ok(None);
         };
-        let Some(index) = number_of(cx, index.clone(), depth)? else {
+        let Some(index) = number_of(cx, index, depth)? else {
             return Ok(None);
         };
         cx.spend()?;
         writes.push((index, content.clone()));
-        current = under.clone();
+        let under = under.clone();
+        current = Cow::Owned(under);
     }
 }
 
@@ -2536,6 +2589,41 @@ pub fn reduce_builtin(
     builtin_call(cx, id, args, depth)
 }
 
+/// True for the globals a rule of [`builtin_call`] is about: those it reads
+/// by name, and the externs of `machine.lus` and `floats.lus` it computes
+/// (`lang.md` 2.11, 2.15). A rule added there is added here.
+fn has_rule(known: Known) -> bool {
+    matches!(
+        known,
+        Known::PreludeLayoutOf
+            | Known::PreludeRep
+            | Known::PreludeAdd
+            | Known::PreludeSub
+            | Known::PreludeMul
+            | Known::PreludeDiv
+            | Known::PreludeRem
+            | Known::PreludeHalf
+            | Known::PreludePow2
+            | Known::PreludeLength
+            | Known::PreludeContentAt
+            | Known::PreludeContents
+            | Known::BytesLowByte
+            | Known::MachineNat
+            | Known::MachineInt
+            | Known::FloatsBitsOf
+    ) || matches!(
+        Builtins::computed_of(known),
+        Some(
+            Computed::Operation(_)
+                | Computed::Wrapping(_)
+                | Computed::Checked(_)
+                | Computed::Conversion(_)
+                | Computed::Named(_)
+                | Computed::Float(_)
+        )
+    )
+}
+
 /// The rules of `lang.md` 2.11 for the globals the checker knows: on closed
 /// numbers they compute in binary.
 ///
@@ -2556,14 +2644,18 @@ fn builtin_call(
     depth: u32,
 ) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature.builtins();
-    let known = cx.known_of(id);
-    if known == Some(Known::PreludeLayoutOf) {
+    // A global no rule is about is left as it is called, and that is most
+    // of the calls of a global the checker knows by name.
+    let Some(known) = cx.ruled_of(id) else {
+        return Ok(None);
+    };
+    if known == Known::PreludeLayoutOf {
         let [of] = args else {
             return Ok(None);
         };
         return crate::layout::value(cx, of, depth);
     }
-    if known == Some(Known::PreludeRep) {
+    if known == Known::PreludeRep {
         let [of, value] = args else {
             return Ok(None);
         };
@@ -2573,54 +2665,54 @@ fn builtin_call(
         let [left, right] = args else {
             return Ok(None);
         };
-        let Some(left) = number_of(cx, left.clone(), depth)? else {
+        let Some(left) = number_of(cx, left, depth)? else {
             return Ok(None);
         };
-        Ok(number_of(cx, right.clone(), depth)?.map(|right| (left, right)))
+        Ok(number_of(cx, right, depth)?.map(|right| (left, right)))
     };
-    if known == Some(Known::PreludeAdd) {
+    if known == Known::PreludeAdd {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::add(&left, &right))));
     }
-    if known == Some(Known::PreludeSub) {
+    if known == Known::PreludeSub {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::sub(&left, &right))));
     }
     // `mul`, `div` and `rem` compute in binary on closed numbers as well
     // (`lang.md` 2.11). Their bodies count in unary: `rem(13389, 65536)`
     // would run one call for each unit of `13389`. Both divisions are
     // total, `div(a, 0)` is `0` and `rem(a, 0)` is `a`.
-    if known == Some(Known::PreludeMul) {
+    if known == Known::PreludeMul {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(left * right)));
     }
-    if known == Some(Known::PreludeDiv) {
+    if known == Known::PreludeDiv {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::div(&left, &right))));
     }
-    if known == Some(Known::PreludeRem) {
+    if known == Known::PreludeRem {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::rem(&left, &right))));
     }
-    if known == Some(Known::PreludeHalf) {
+    if known == Known::PreludeHalf {
         let [only] = args else {
             return Ok(None);
         };
-        return Ok(number_of(cx, only.clone(), depth)?.map(|value| Value::Nat(nat::half(&value))));
+        return Ok(number_of(cx, only, depth)?.map(|value| Value::Nat(nat::half(&value))));
     }
-    if known == Some(Known::PreludePow2) {
+    if known == Known::PreludePow2 {
         let [only] = args else {
             return Ok(None);
         };
-        return Ok(number_of(cx, only.clone(), depth)?
+        return Ok(number_of(cx, only, depth)?
             .and_then(|width| nat::pow2(&width))
             .map(Value::Nat));
     }
     // A repeat of a closed count, and writes at closed indices over one,
     // are kept as the calls, and `length`, `content_at` and `contents` read
     // them as their bodies would, without one cell (`lang.md` 2.11).
-    if known == Some(Known::PreludeLength) {
+    if known == Known::PreludeLength {
         let [_, items] = args else {
             return Ok(None);
         };
         return Ok(cells_of(cx, items, depth)?.map(|cells| Value::Nat(cells.count)));
     }
-    if known == Some(Known::PreludeContentAt) {
+    if known == Known::PreludeContentAt {
         let ([elem, cells, index], Some(uninit)) =
             (args, builtins.ctor(Known::PreludeContentCtorUninit))
         else {
@@ -2629,7 +2721,7 @@ fn builtin_call(
         let Some(cells) = cells_of(cx, cells, depth)? else {
             return Ok(None);
         };
-        let Some(index) = number_of(cx, index.clone(), depth)? else {
+        let Some(index) = number_of(cx, index, depth)? else {
             return Ok(None);
         };
         return Ok(Some(match cells.at(&index) {
@@ -2637,7 +2729,7 @@ fn builtin_call(
             None => Value::Ctor(uninit, Args::from([elem.clone()])),
         }));
     }
-    if known == Some(Known::PreludeContents) {
+    if known == Known::PreludeContents {
         let ([elem, items], Some(content), Some(init), Some(replicate)) = (
             args,
             builtins.type_con(Known::PreludeContent),
@@ -2659,7 +2751,7 @@ fn builtin_call(
     // of its type come before it, and it carries them itself.
     // The lowest byte of a closed number is the `u8` of it modulo 256
     // (`lang.md` 3.5).
-    if known == Some(Known::BytesLowByte) {
+    if known == Known::BytesLowByte {
         let [of] = args else {
             return Ok(None);
         };
@@ -2694,16 +2786,16 @@ fn builtin_call(
         };
         return Ok(Some(Value::Integer(ty, low)));
     }
-    if known == Some(Known::MachineNat) || known == Some(Known::MachineInt) {
+    if known == Known::MachineNat || known == Known::MachineInt {
         let Some(last) = args.last() else {
             return Ok(None);
         };
-        let forced = force_at(cx, last.clone(), depth)?;
+        let forced = force_borrowed(cx, last, depth, Unfolding::Yes, true)?;
         let Some((ty, bits)) = literal_of(&forced) else {
             return Ok(None);
         };
         let (negative, magnitude) = ty.number_of(bits);
-        if known == Some(Known::MachineNat) {
+        if known == Known::MachineNat {
             return Ok(match ty.sign {
                 crate::integer::Sign::Unsigned => Some(Value::Nat(BigUint::from(magnitude))),
                 crate::integer::Sign::Signed => None,
@@ -2725,14 +2817,14 @@ fn builtin_call(
         return Ok(Some(Value::Ctor(ctor, Args::from([field]))));
     }
     // `bits_of` of a float literal is its bits as a `Nat` (`lang.md` 2.11).
-    if known == Some(Known::FloatsBitsOf) {
+    if known == Known::FloatsBitsOf {
         let [_, x] = args else {
             return Ok(None);
         };
         return Ok(crate::float::literal_at(cx, x, depth)?
             .map(|(_, bits)| Value::Nat(BigUint::from(bits))));
     }
-    machine_call(cx, id, args, depth)
+    machine_call(cx, id, known, args, depth)
 }
 
 // ---- the equations of the machine externs ----------------------------------
@@ -2755,10 +2847,11 @@ fn builtin_call(
 fn machine_call(
     cx: &Cx,
     id: GlobalId,
+    known: Known,
     args: &[Value],
     depth: u32,
 ) -> Result<Option<Value>, CoreError> {
-    match cx.known_of(id).and_then(Builtins::computed_of) {
+    match Builtins::computed_of(known) {
         Some(Computed::Operation(operation)) => operation_call(cx, id, operation, args, depth),
         Some(Computed::Wrapping(form)) => wrapping_call(cx, id, form, args, depth),
         Some(Computed::Checked(form)) => checked_call(cx, id, form, args, depth),
@@ -2861,7 +2954,9 @@ fn float_call(
             let Some(precision) = crate::float::precision_at(cx, key, depth)? else {
                 return Ok(None);
             };
-            let Some((ty, bits)) = literal_of(&force_at(cx, n.clone(), depth)?) else {
+            let Some((ty, bits)) =
+                literal_of(&*force_borrowed(cx, n, depth, Unfolding::Yes, true)?)
+            else {
                 return Ok(None);
             };
             let value = crate::float::from_integer(number(ty, bits), precision);
@@ -2971,8 +3066,8 @@ fn two_literals(
     let (Some(a), Some(b)) = (args.get(2), args.get(3)) else {
         return Ok(None);
     };
-    let a = force_at(cx, a.clone(), depth)?;
-    let b = force_at(cx, b.clone(), depth)?;
+    let a = force_borrowed(cx, a, depth, Unfolding::Yes, true)?;
+    let b = force_borrowed(cx, b, depth, Unfolding::Yes, true)?;
     let (Some((ty, a_bits)), Some((other, b_bits))) = (literal_of(&a), literal_of(&b)) else {
         return Ok(None);
     };
@@ -3192,7 +3287,7 @@ fn named_literals(
     let mut found: Option<IntegerType> = None;
     let mut operands = Vec::with_capacity(written.len());
     for operand in written {
-        let operand = force_at(cx, operand.clone(), depth)?;
+        let operand = force_borrowed(cx, operand, depth, Unfolding::Yes, true)?;
         let Some((ty, bits)) = literal_of(&operand) else {
             return Ok(None);
         };
@@ -3315,7 +3410,7 @@ fn converted(
         return Ok(None);
     };
     let target = IntegerType { sign, width };
-    let x = force_at(cx, x.clone(), depth)?;
+    let x = force_borrowed(cx, x, depth, Unfolding::Yes, true)?;
     let Some((source, bits)) = literal_of(&x) else {
         return Ok(None);
     };
@@ -3375,7 +3470,7 @@ fn conversion_call(
             let Some(x) = args.get(4) else {
                 return Ok(None);
             };
-            let x = force_at(cx, x.clone(), depth)?;
+            let x = force_borrowed(cx, x, depth, Unfolding::Yes, true)?;
             let Some((source, bits)) = literal_of(&x) else {
                 return Ok(None);
             };
@@ -4080,10 +4175,10 @@ fn read_as_written(
     let [_, width, a, b] = &args[..] else {
         return Ok(false);
     };
-    if number_of(cx, width.clone(), depth)?.is_none() {
+    if number_of(cx, width, depth)?.is_none() {
         return Ok(false);
     }
-    Ok(number_of(cx, a.clone(), depth)?.is_none() || number_of(cx, b.clone(), depth)?.is_none())
+    Ok(number_of(cx, a, depth)?.is_none() || number_of(cx, b, depth)?.is_none())
 }
 
 /// [`force_loop`] on a borrowed value: the value itself when forcing would
@@ -4095,46 +4190,75 @@ fn read_as_written(
 ///
 /// Constant when the value needs no forcing, which is most of the time: one
 /// look at the head, and the value is returned borrowed, with no clone. When
-/// it does, one [`force_loop`] on a clone, as [`force_at_with`] says.
+/// it does, the first step is taken on the value where it is, and then one
+/// [`force_loop`] on what it gave, as [`force_at_with`] says.
 ///
 /// # Called by
 ///
-/// `crate::conv::Conversion::values`.
+/// `crate::conv::Conversion::values`, [`number_of`], [`repeat_of`],
+/// [`cells_of`], [`builtin_call`].
 pub fn force_borrowed<'a>(
     cx: &Cx,
     value: &'a Value,
     depth: u32,
     unfolding: Unfolding,
     through_lengths: bool,
-) -> Result<std::borrow::Cow<'a, Value>, CoreError> {
+) -> Result<Cow<'a, Value>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
-    let forced = match value {
-        Value::Unfold(UnfoldHead::Local(_), _, _) => false,
-        Value::Unfold(head, spine, _) => {
+    // The first turn of `force_loop`, read in place: where it would give the
+    // value back, the value is given back borrowed, and otherwise only what
+    // it steps to is made and forced further. The value itself is never
+    // copied.
+    let step = depth.saturating_add(1);
+    let next = match value {
+        Value::Unfold(UnfoldHead::Local(level), spine, work) => {
+            let found = local_value(cx, *level, work, step)?;
+            apply_spine(cx, found, spine.clone(), step)?
+        }
+        Value::Unfold(..) if unfolding == Unfolding::No => return Ok(Cow::Borrowed(value)),
+        Value::Unfold(head, spine, work) => {
             let waiting = match head {
                 UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, spine),
                 UnfoldHead::Global(_) | UnfoldHead::Local(_) => false,
             };
-            let written = read_as_written(cx, head, spine, unfolding, depth)?;
-            waiting || written || unfolding == Unfolding::No
+            if waiting || read_as_written(cx, head, spine, unfolding, step)? {
+                return Ok(Cow::Borrowed(value));
+            }
+            match work.peek(cx) {
+                Some(unfolded) => unfolded,
+                None => {
+                    cx.count_force();
+                    work.get(cx, step)?
+                }
+            }
         }
-        Value::Flex(meta, _) => cx.metas.lookup(*meta).is_none(),
-        Value::Rigid(Head::Var(level), _) => cx.def_or_name(*level).is_none(),
-        Value::Rigid(Head::Global(id), spine) => {
-            cx.known_of(*id).is_none() || !matches!(spine.first(), Some(Elim::App(_)))
-        }
-        Value::Rigid(Head::Form(form), _) => {
-            !(through_lengths && matches!(&**form, FormValue::Sized(..)))
-        }
-        _ => true,
+        Value::Flex(meta, spine) => match solved(cx, *meta, spine, step)? {
+            Some(solution) => solution,
+            None => return Ok(Cow::Borrowed(value)),
+        },
+        Value::Rigid(Head::Var(level), spine) => match cx.def_or_name(*level).cloned() {
+            Some(defined) => apply_spine(cx, defined, spine.clone(), step)?,
+            None => return Ok(Cow::Borrowed(value)),
+        },
+        Value::Rigid(Head::Global(id), spine) => match numbers_now(cx, *id, spine, step)? {
+            Some((computed, rest)) => apply_spine(cx, computed, rest, step)?,
+            None => return Ok(Cow::Borrowed(value)),
+        },
+        Value::Rigid(Head::Form(form), spine) if through_lengths => match &**form {
+            FormValue::Sized(list, _) => apply_spine(cx, list.clone(), spine.clone(), step)?,
+            _ => return Ok(Cow::Borrowed(value)),
+        },
+        _ => return Ok(Cow::Borrowed(value)),
     };
-    if forced {
-        return Ok(std::borrow::Cow::Borrowed(value));
-    }
-    let forced = force_loop(cx, value.clone(), depth, unfolding, through_lengths)?;
-    Ok(std::borrow::Cow::Owned(forced))
+    Ok(Cow::Owned(force_loop(
+        cx,
+        next,
+        step,
+        unfolding,
+        through_lengths,
+    )?))
 }
 
 fn force_loop(
@@ -4172,10 +4296,13 @@ fn force_loop(
                 }
                 // A value that was unfolded once keeps its answer, so only the
                 // first time is work and only that is counted.
-                if work.peek(cx).is_none() {
-                    cx.count_force();
-                }
-                current = work.get(cx, step)?;
+                current = match work.peek(cx) {
+                    Some(value) => value,
+                    None => {
+                        cx.count_force();
+                        work.get(cx, step)?
+                    }
+                };
             }
             Value::Flex(meta, spine) => match solved(cx, meta, &spine, step)? {
                 Some(value) => current = value,
