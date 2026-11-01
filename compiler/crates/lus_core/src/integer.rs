@@ -57,20 +57,6 @@ impl Width {
     pub fn bytes(self) -> u32 {
         self.bits() / 8
     }
-
-    /// The name of its constructor in `machine.lus`.
-    ///
-    /// # Cost
-    ///
-    /// Constant time.
-    pub fn name(self) -> &'static str {
-        match self {
-            Width::W8 => "W8",
-            Width::W16 => "W16",
-            Width::W32 => "W32",
-            Width::W64 => "W64",
-        }
-    }
 }
 
 /// One integer type: `Integer(sign, width)` at closed keys.
