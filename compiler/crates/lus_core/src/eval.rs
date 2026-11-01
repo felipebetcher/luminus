@@ -4124,10 +4124,13 @@ fn force_loop(
                 }
                 // A value that was unfolded once keeps its answer, so only the
                 // first time is work and only that is counted.
-                if work.peek(cx).is_none() {
-                    cx.count_force();
-                }
-                current = work.get(cx, step)?;
+                current = match work.peek(cx) {
+                    Some(value) => value,
+                    None => {
+                        cx.count_force();
+                        work.get(cx, step)?
+                    }
+                };
             }
             Value::Flex(meta, spine) => match solved(cx, meta, &spine, step)? {
                 Some(value) => current = value,
@@ -4238,12 +4241,12 @@ pub fn solved(
     spine: &Spine,
     depth: u32,
 ) -> Result<Option<Value>, CoreError> {
-    let Some(solution) = cx.metas.lookup(meta).cloned() else {
+    let Some(solution) = cx.metas.lookup(meta) else {
         return Ok(None);
     };
     let (value, rest) = match spine.as_slice() {
         [Elim::Scope(args), rest @ ..] => (substitute(cx, meta, args, depth)?, rest),
-        all => (solution, all),
+        all => (solution.clone(), all),
     };
     if rest.is_empty() {
         return Ok(Some(value));
