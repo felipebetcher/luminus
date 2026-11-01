@@ -290,11 +290,14 @@ impl Errors {
 
     /// Keeps an error made from a place and a message.
     fn at(&mut self, pos: Pos, message: impl Into<String>) {
-        self.push(TextError {
-            line: pos.line,
-            column: pos.column,
-            message: message.into(),
-        });
+        self.push(error(pos, message));
+    }
+
+    /// Keeps an error made from a place and a message, and gives `None` for
+    /// what could not be read.
+    fn none<T>(&mut self, pos: Pos, message: impl Into<String>) -> Option<T> {
+        self.at(pos, message);
+        None
     }
 
     /// The errors, sorted, or `None` when there are none.
@@ -638,6 +641,26 @@ impl Line {
         }
     }
 
+    /// Reads a value, `v12`.
+    fn value(&mut self) -> Result<Tagged, TextError> {
+        self.tagged('v', "a value")
+    }
+
+    /// Reads the word `want`, which has to be there.
+    fn expect_word(&mut self, want: &str) -> Result<(), TextError> {
+        if self.eat_word(want) {
+            return Ok(());
+        }
+        Err(self.error(format!("`{want}` was expected here")))
+    }
+
+    /// Reads the name of an operation of a kind, `what`.
+    fn op_name<T>(&mut self, of_text: fn(&str) -> Option<T>, what: &str) -> Result<T, TextError> {
+        let at = self.pos();
+        let name = self.word()?;
+        of_text(&name).ok_or_else(|| error(at, format!("`{name}` is no {what}")))
+    }
+
     /// Reads a word of the shape `v12`, `b3` or `s0`.
     fn tagged(&mut self, tag: char, what: &str) -> Result<Tagged, TextError> {
         let pos = self.pos();
@@ -738,11 +761,10 @@ enum RawTy {
         lo: u64,
         hi: u64,
     },
-    /// An array: what it holds under every bracket, and the count of each
-    /// bracket from the outside in.
+    /// An array: what it holds, and how many.
     Array {
         of: Box<RawTy>,
-        counts: Vec<u64>,
+        count: u64,
     },
 }
 
@@ -1250,10 +1272,7 @@ fn read_variant(line: &mut Line) -> Result<RawVariant, TextError> {
     let pos = line.pos();
     let marked = |line: &Line, mark: &str| {
         matches!(line.peek(), Some(Tok::Word(word)) if word == mark)
-            && matches!(
-                line.tokens.get(line.at + 1).map(|token| &token.tok),
-                Some(Tok::Word(_))
-            )
+            && matches!(line.peek_next(), Some(Tok::Word(_)))
     };
     let niche = if marked(line, "niche") {
         line.at += 1;
@@ -1661,7 +1680,7 @@ fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
                 line.punct("]")?;
                 RawTy::Array {
                     of: Box::new(ty),
-                    counts: vec![count],
+                    count,
                 }
             }
             false => RawTy::Unaligned(Box::new(ty)),
@@ -1711,7 +1730,7 @@ fn read_head(line: &mut Line) -> Result<RawFunction, TextError> {
 
 /// `v0: ptr noalias nonnull deref 64`, or `v1: i64 pow2`
 fn read_param(line: &mut Line) -> Result<RawParam, TextError> {
-    let value = line.tagged('v', "a value")?;
+    let value = line.value()?;
     line.punct(":")?;
     let ty = read_ty(line)?;
     let mut facts = ParamFacts::default();
@@ -1779,10 +1798,7 @@ fn is_label(line: &Line) -> bool {
     if digits_after(word, 'b').is_none() {
         return false;
     }
-    matches!(
-        line.tokens.get(line.at + 1).map(|token| &token.tok),
-        Some(Tok::Punct("("))
-    )
+    matches!(line.peek_next(), Some(Tok::Punct("(")))
 }
 
 /// True when the line ends a block.
@@ -1796,7 +1812,7 @@ fn read_label(line: &mut Line, function: &mut RawFunction) -> Result<(), TextErr
     let pos = line.pos();
     let label = line.tagged('b', "a block")?;
     let params = line.list("(", ")", |line| {
-        let value = line.tagged('v', "a value")?;
+        let value = line.value()?;
         line.punct(":")?;
         let ty = read_ty(line)?;
         Ok((value, ty))
@@ -1833,7 +1849,7 @@ fn read_inst_line(line: &mut Line, function: &mut RawFunction) -> Result<(), Tex
     let mut results = Vec::new();
     if starts_results(line) {
         loop {
-            results.push(line.tagged('v', "a value")?);
+            results.push(line.value()?);
             if !line.eat_punct(",") {
                 break;
             }
@@ -1861,7 +1877,7 @@ fn starts_results(line: &Line) -> bool {
         return false;
     }
     matches!(
-        line.tokens.get(line.at + 1).map(|token| &token.tok),
+        line.peek_next(),
         Some(Tok::Punct("=")) | Some(Tok::Punct(","))
     )
 }
@@ -1896,38 +1912,29 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             _ => Ok(RawOp::ConstI64(line.u64()?)),
         },
         "int" => {
-            let at = line.pos();
-            let name = line.word()?;
-            let op = IntOp::of_text(&name)
-                .ok_or_else(|| error(at, format!("`{name}` is no operation on integers")))?;
+            let op = line.op_name(IntOp::of_text, "operation on integers")?;
             let ty = read_int_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             line.punct(",")?;
-            let b = line.tagged('v', "a value")?;
+            let b = line.value()?;
             Ok(RawOp::Int { op, ty, a, b })
         }
         "unary" => {
-            let at = line.pos();
-            let name = line.word()?;
-            let op = UnaryOp::of_text(&name)
-                .ok_or_else(|| error(at, format!("`{name}` is no operation on one integer")))?;
+            let op = line.op_name(UnaryOp::of_text, "operation on one integer")?;
             let ty = read_int_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             Ok(RawOp::IntUnary { op, ty, a })
         }
         "wide" => {
-            let at = line.pos();
-            let name = line.word()?;
-            let op = WideOp::of_text(&name)
-                .ok_or_else(|| error(at, format!("`{name}` is no operation in two words")))?;
+            let op = line.op_name(WideOp::of_text, "operation in two words")?;
             let ty = read_int_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             line.punct(",")?;
-            let b = line.tagged('v', "a value")?;
+            let b = line.value()?;
             let carry = match op.carries() {
                 true => {
                     line.punct(",")?;
-                    Some(line.tagged('v', "a value")?)
+                    Some(line.value()?)
                 }
                 false => None,
             };
@@ -1940,15 +1947,12 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             })
         }
         "checked" => {
-            let at = line.pos();
-            let name = line.word()?;
-            let op = CheckedOp::of_text(&name)
-                .ok_or_else(|| error(at, format!("`{name}` is no checked operation")))?;
+            let op = line.op_name(CheckedOp::of_text, "checked operation")?;
             let signed = line.eat_word("signed");
             let ty = read_int_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             line.punct(",")?;
-            let b = line.tagged('v', "a value")?;
+            let b = line.value()?;
             line.punct(":")?;
             Ok(RawOp::IntChecked {
                 op,
@@ -1960,14 +1964,11 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             })
         }
         "compare" => {
-            let at = line.pos();
-            let name = line.word()?;
-            let op = Compare::of_text(&name)
-                .ok_or_else(|| error(at, format!("`{name}` is no comparison")))?;
+            let op = line.op_name(Compare::of_text, "comparison")?;
             let ty = read_int_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             line.punct(",")?;
-            let b = line.tagged('v', "a value")?;
+            let b = line.value()?;
             line.punct(":")?;
             Ok(RawOp::IntCompare {
                 op,
@@ -1981,9 +1982,7 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             let checked = line.eat_word("checked");
             let from_signed = line.eat_word("signed");
             let from = read_int_ty(line)?;
-            if !line.eat_word("to") {
-                return Err(line.error("`to` was expected here"));
-            }
+            line.expect_word("to")?;
             let at = line.pos();
             let to_signed = line.eat_word("signed");
             if to_signed && !checked {
@@ -1993,7 +1992,7 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
                 ));
             }
             let to = read_int_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             if !checked {
                 return Ok(RawOp::Convert {
                     from,
@@ -2014,36 +2013,28 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         }
         "bitcast" => {
             let from = read_scalar_ty(line)?;
-            if !line.eat_word("to") {
-                return Err(line.error("`to` was expected here"));
-            }
+            line.expect_word("to")?;
             let to = read_scalar_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             Ok(RawOp::Bitcast { from, to, a })
         }
         "sign" => {
-            let at = line.pos();
-            let name = line.word()?;
-            let op = SignOp::of_text(&name)
-                .ok_or_else(|| error(at, format!("`{name}` is no change of a sign")))?;
+            let op = line.op_name(SignOp::of_text, "change of a sign")?;
             let ty = read_float_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             let b = match op.binary() {
                 true => {
                     line.punct(",")?;
-                    Some(line.tagged('v', "a value")?)
+                    Some(line.value()?)
                 }
                 false => None,
             };
             Ok(RawOp::FloatSign { op, ty, a, b })
         }
         "ftest" => {
-            let at = line.pos();
-            let name = line.word()?;
-            let test = FloatTest::of_text(&name)
-                .ok_or_else(|| error(at, format!("`{name}` is no test of a float")))?;
+            let test = line.op_name(FloatTest::of_text, "test of a float")?;
             let ty = read_float_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             line.punct(":")?;
             Ok(RawOp::FloatTest {
                 test,
@@ -2053,14 +2044,11 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             })
         }
         "fcompare" => {
-            let at = line.pos();
-            let name = line.word()?;
-            let op = FloatCompare::of_text(&name)
-                .ok_or_else(|| error(at, format!("`{name}` is no comparison of floats")))?;
+            let op = line.op_name(FloatCompare::of_text, "comparison of floats")?;
             let ty = read_float_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             line.punct(",")?;
-            let b = line.tagged('v', "a value")?;
+            let b = line.value()?;
             line.punct(":")?;
             Ok(RawOp::FloatCompare {
                 op,
@@ -2073,11 +2061,9 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "fptoint" => {
             let signed = line.eat_word("signed");
             let from = read_float_ty(line)?;
-            if !line.eat_word("to") {
-                return Err(line.error("`to` was expected here"));
-            }
+            line.expect_word("to")?;
             let to = read_int_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             Ok(RawOp::FloatToInt {
                 from,
                 to,
@@ -2088,11 +2074,9 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "inttofp" => {
             let signed = line.eat_word("signed");
             let from = read_int_ty(line)?;
-            if !line.eat_word("to") {
-                return Err(line.error("`to` was expected here"));
-            }
+            line.expect_word("to")?;
             let to = read_float_ty(line)?;
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             Ok(RawOp::IntToFloat {
                 from,
                 signed,
@@ -2111,9 +2095,9 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "code" => Ok(RawOp::ConstCode(line.named()?)),
         "sizeof" => Ok(RawOp::SizeOf(read_ty(line)?)),
         "equal" => {
-            let a = line.tagged('v', "a value")?;
+            let a = line.value()?;
             line.punct(",")?;
-            let b = line.tagged('v', "a value")?;
+            let b = line.value()?;
             line.punct(":")?;
             let dec = line.named()?;
             Ok(RawOp::Equal { a, b, dec })
@@ -2122,7 +2106,7 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             let variant = line.named()?;
             line.punct(".")?;
             let ctor = line.named()?;
-            let fields = line.list("(", ")", |line| line.tagged('v', "a value"))?;
+            let fields = line.list("(", ")", |line| line.value())?;
             Ok(RawOp::Make {
                 variant,
                 ctor,
@@ -2130,7 +2114,7 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             })
         }
         "fieldaddr" => {
-            let base = line.tagged('v', "a value")?;
+            let base = line.value()?;
             line.punct(",")?;
             let of = read_ty(line)?;
             line.punct(",")?;
@@ -2142,11 +2126,11 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         }
         "elemaddr" => {
             let in_bounds = line.eat_word("inbounds");
-            let base = line.tagged('v', "a value")?;
+            let base = line.value()?;
             line.punct(",")?;
             let of = read_ty(line)?;
             line.punct(",")?;
-            let index = line.tagged('v', "a value")?;
+            let index = line.value()?;
             Ok(RawOp::ElemAddr {
                 base,
                 of,
@@ -2157,7 +2141,7 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "load" => {
             let volatile = line.eat_word("volatile");
             let unaligned = line.eat_word("unaligned");
-            let from = line.tagged('v', "a value")?;
+            let from = line.value()?;
             line.punct(":")?;
             Ok(RawOp::Load {
                 from,
@@ -2169,11 +2153,11 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "store" => {
             let volatile = line.eat_word("volatile");
             let unaligned = line.eat_word("unaligned");
-            let to = line.tagged('v', "a value")?;
+            let to = line.value()?;
             line.punct(",")?;
             Ok(RawOp::Store {
                 to,
-                value: line.tagged('v', "a value")?,
+                value: line.value()?,
                 volatile,
                 unaligned,
             })
@@ -2181,28 +2165,28 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "atomicload" => {
             let order = read_order(line)?;
             Ok(RawOp::AtomicLoad {
-                from: line.tagged('v', "a value")?,
+                from: line.value()?,
                 order,
             })
         }
         "atomicstore" => {
             let order = read_order(line)?;
-            let to = line.tagged('v', "a value")?;
+            let to = line.value()?;
             line.punct(",")?;
             Ok(RawOp::AtomicStore {
                 to,
-                value: line.tagged('v', "a value")?,
+                value: line.value()?,
                 order,
             })
         }
         "atomicexchange" => {
             let success = read_order(line)?;
             let failure = read_order(line)?;
-            let at = line.tagged('v', "a value")?;
+            let at = line.value()?;
             line.punct(",")?;
-            let expected = line.tagged('v', "a value")?;
+            let expected = line.value()?;
             line.punct(",")?;
-            let desired = line.tagged('v', "a value")?;
+            let desired = line.value()?;
             line.punct(":")?;
             Ok(RawOp::AtomicExchange {
                 at,
@@ -2218,49 +2202,49 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "atomicor" => read_atomic_arith(line, Rmw::Or),
         "atomicand" => read_atomic_arith(line, Rmw::And),
         "fence" => Ok(RawOp::Fence(read_order(line)?)),
-        "byteof" => Ok(RawOp::ByteOf(line.tagged('v', "a value")?)),
-        "numberof" => Ok(RawOp::NumberOf(line.tagged('v', "a value")?)),
-        "freeze" => Ok(RawOp::Freeze(line.tagged('v', "a value")?)),
-        "address" => Ok(RawOp::Address(line.tagged('v', "a value")?)),
+        "byteof" => Ok(RawOp::ByteOf(line.value()?)),
+        "numberof" => Ok(RawOp::NumberOf(line.value()?)),
+        "freeze" => Ok(RawOp::Freeze(line.value()?)),
+        "address" => Ok(RawOp::Address(line.value()?)),
         "offset" => {
-            let base = line.tagged('v', "a value")?;
+            let base = line.value()?;
             line.punct(",")?;
             Ok(RawOp::Offset {
                 base,
-                by: line.tagged('v', "a value")?,
+                by: line.value()?,
             })
         }
-        "expose" => Ok(RawOp::Expose(line.tagged('v', "a value")?)),
-        "fromexposed" => Ok(RawOp::FromExposed(line.tagged('v', "a value")?)),
+        "expose" => Ok(RawOp::Expose(line.value()?)),
+        "fromexposed" => Ok(RawOp::FromExposed(line.value()?)),
         "threadcreate" => {
-            let handle = line.tagged('v', "a value")?;
+            let handle = line.value()?;
             line.punct(",")?;
             let entry = line.named()?;
             line.punct(",")?;
             Ok(RawOp::ThreadCreate {
                 handle,
                 entry,
-                arg: line.tagged('v', "a value")?,
+                arg: line.value()?,
             })
         }
-        "threadjoin" => Ok(RawOp::ThreadJoin(line.tagged('v', "a value")?)),
+        "threadjoin" => Ok(RawOp::ThreadJoin(line.value()?)),
         "slot" => Ok(RawOp::Slot(read_ty(line)?)),
         "alloca" => {
             let of = read_ty(line)?;
             line.punct(",")?;
             Ok(RawOp::Alloca {
                 of,
-                count: line.tagged('v', "a value")?,
+                count: line.value()?,
             })
         }
         "call" => {
             let func = line.named()?;
-            let args = line.list("(", ")", |line| line.tagged('v', "a value"))?;
+            let args = line.list("(", ")", |line| line.value())?;
             Ok(RawOp::Call { func, args })
         }
         "callcode" => {
-            let code = line.tagged('v', "a value")?;
-            let args = line.list("(", ")", |line| line.tagged('v', "a value"))?;
+            let code = line.value()?;
+            let args = line.list("(", ")", |line| line.value())?;
             line.punct(":")?;
             let params = line.list("(", ")", read_ty)?;
             line.punct("->")?;
@@ -2276,7 +2260,7 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             let symbol = line.named()?;
             let args = line.list("(", ")", read_carg)?;
             let into = match line.eat_word("into") {
-                true => Some(line.tagged('v', "a value")?),
+                true => Some(line.value()?),
                 false => None,
             };
             Ok(RawOp::CallSymbol { symbol, args, into })
@@ -2334,12 +2318,12 @@ fn read_order(line: &mut Line) -> Result<Order, TextError> {
 /// and the operand.
 fn read_atomic_arith(line: &mut Line, op: Rmw) -> Result<RawOp, TextError> {
     let order = read_order(line)?;
-    let at = line.tagged('v', "a value")?;
+    let at = line.value()?;
     line.punct(",")?;
     Ok(RawOp::AtomicArith {
         op,
         at,
-        by: line.tagged('v', "a value")?,
+        by: line.value()?,
         order,
     })
 }
@@ -2350,7 +2334,7 @@ fn read_carg(line: &mut Line) -> Result<RawCArg, TextError> {
     if let Some(Tok::Word(word)) = line.peek()
         && digits_after(word, 'v').is_some()
     {
-        return Ok(RawCArg::Leaf(line.tagged('v', "a value")?));
+        return Ok(RawCArg::Leaf(line.value()?));
     }
     // A layout may be called `at`: it is followed by its leaves, and a
     // block by a value.
@@ -2358,10 +2342,10 @@ fn read_carg(line: &mut Line) -> Result<RawCArg, TextError> {
         && digits_after(next, 'v').is_some()
         && line.eat_word("at")
     {
-        return Ok(RawCArg::Block(line.tagged('v', "a value")?));
+        return Ok(RawCArg::Block(line.value()?));
     }
     let layout = read_ty(line)?;
-    let leaves = line.list("{", "}", |line| line.tagged('v', "a value"))?;
+    let leaves = line.list("{", "}", |line| line.value())?;
     Ok(RawCArg::Struct(layout, leaves))
 }
 
@@ -2371,11 +2355,11 @@ fn read_end(line: &mut Line) -> Result<RawEnd, TextError> {
     match word.as_str() {
         "jump" => {
             let to = line.tagged('b', "a block")?;
-            let args = line.list("(", ")", |line| line.tagged('v', "a value"))?;
+            let args = line.list("(", ")", |line| line.value())?;
             Ok(RawEnd::Jump { to, args })
         }
         "switch" => {
-            let on = line.tagged('v', "a value")?;
+            let on = line.value()?;
             let arms = line.list("{", "}", |line| {
                 let arm = match line.peek() {
                     Some(Tok::Number(_)) => RawArm::Number(line.u32()?),
@@ -2390,7 +2374,7 @@ fn read_end(line: &mut Line) -> Result<RawEnd, TextError> {
             let mut results = Vec::new();
             if !line.done() {
                 loop {
-                    results.push(line.tagged('v', "a value")?);
+                    results.push(line.value()?);
                     if !line.eat_punct(",") {
                         break;
                     }
@@ -2400,7 +2384,7 @@ fn read_end(line: &mut Line) -> Result<RawEnd, TextError> {
         }
         "tailcall" => {
             let func = line.named()?;
-            let args = line.list("(", ")", |line| line.tagged('v', "a value"))?;
+            let args = line.list("(", ")", |line| line.value())?;
             Ok(RawEnd::TailCall { func, args })
         }
         "unreachable" => Ok(RawEnd::Unreachable),
@@ -2557,55 +2541,35 @@ fn find<T: Copy>(
 ) -> Option<T> {
     match from.get(&name.name) {
         Some(id) => Some(*id),
-        None => {
-            errors.at(name.pos, format!("no {what} is named `{}`", name.name));
-            None
-        }
+        None => errors.none(name.pos, format!("no {what} is named `{}`", name.name)),
+    }
+}
+
+/// Why a C type stands where only the types of the runtime IR may.
+fn c_only(ty: &RawTy) -> &'static str {
+    match ty {
+        RawTy::Int => "`int` is a C type, and only a symbol may name it",
+        RawTy::ConstPtr => "`const ptr` is a C type, and only a symbol may name it",
+        _ => "a signed integer is a C type, and only a symbol may name it",
     }
 }
 
 /// A type: a scalar, or the name of a variant.
 fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
     match &at.ty {
-        RawTy::Array { .. } | RawTy::Unaligned(_) => {
-            errors.at(
-                at.pos,
-                "an array is a place in memory, and no value has it as its type",
-            );
-            None
-        }
+        RawTy::Array { .. } | RawTy::Unaligned(_) => errors.none(
+            at.pos,
+            "an array is a place in memory, and no value has it as its type",
+        ),
         RawTy::Scalar(ty) => Some(*ty),
-        RawTy::Bounded { .. } => {
-            errors.at(
-                at.pos,
-                "a bound is on a place in memory, and no value has it in its type",
-            );
-            None
-        }
-        RawTy::Int => {
-            errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
-            None
-        }
-        RawTy::ConstPtr => {
-            errors.at(
-                at.pos,
-                "`const ptr` is a C type, and only a symbol may name it",
-            );
-            None
-        }
-        RawTy::Signed(_) => {
-            errors.at(
-                at.pos,
-                "a signed integer is a C type, and only a symbol may name it",
-            );
-            None
-        }
+        RawTy::Bounded { .. } => errors.none(
+            at.pos,
+            "a bound is on a place in memory, and no value has it in its type",
+        ),
+        RawTy::Int | RawTy::ConstPtr | RawTy::Signed(_) => errors.none(at.pos, c_only(&at.ty)),
         RawTy::Named(name) => match names.variants.get(name) {
             Some(id) => Some(Ty::Variant(*id)),
-            None => {
-                errors.at(at.pos, format!("no type is named `{name}`"));
-                None
-            }
+            None => errors.none(at.pos, format!("no type is named `{name}`")),
         },
     }
 }
@@ -2613,49 +2577,21 @@ fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
 /// What a place in memory holds: a struct by its name, a leaf, or an array of
 /// either.
 fn resolve_lay(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Lay> {
-    match &at.ty {
-        RawTy::Array { of, counts } => {
-            let inner = RawTyAt {
-                ty: (**of).clone(),
-                pos: at.pos,
-            };
-            let mut lay = resolve_lay(&inner, names, errors)?;
-            for count in counts.iter().rev() {
-                lay = Lay::array(lay, *count);
-            }
-            Some(lay)
-        }
-        RawTy::Unaligned(of) => {
-            let inner = RawTyAt {
-                ty: (**of).clone(),
-                pos: at.pos,
-            };
-            Some(Lay::unaligned(resolve_lay(&inner, names, errors)?))
-        }
+    lay_of(&at.ty, at.pos, names, errors)
+}
+
+/// [`resolve_lay`] of a type written at `pos`.
+fn lay_of(ty: &RawTy, pos: Pos, names: &Names, errors: &mut Errors) -> Option<Lay> {
+    match ty {
+        RawTy::Array { of, count } => Some(Lay::array(lay_of(of, pos, names, errors)?, *count)),
+        RawTy::Unaligned(of) => Some(Lay::unaligned(lay_of(of, pos, names, errors)?)),
         RawTy::Scalar(ty) => Some(Lay::Leaf(*ty)),
         RawTy::Bounded { of, lo, hi } => Some(Lay::Bounded {
             of: *of,
             lo: u128::from(*lo),
             hi: u128::from(*hi),
         }),
-        RawTy::Int => {
-            errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
-            None
-        }
-        RawTy::ConstPtr => {
-            errors.at(
-                at.pos,
-                "`const ptr` is a C type, and only a symbol may name it",
-            );
-            None
-        }
-        RawTy::Signed(_) => {
-            errors.at(
-                at.pos,
-                "a signed integer is a C type, and only a symbol may name it",
-            );
-            None
-        }
+        RawTy::Int | RawTy::ConstPtr | RawTy::Signed(_) => errors.none(pos, c_only(ty)),
         RawTy::Named(name) => {
             if let Some(id) = names.layouts.get(name) {
                 return Some(Lay::Struct(*id));
@@ -2663,8 +2599,7 @@ fn resolve_lay(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Lay> 
             if let Some(id) = names.variants.get(name) {
                 return Some(Lay::Leaf(Ty::Variant(*id)));
             }
-            errors.at(at.pos, format!("no layout is named `{name}`"));
-            None
+            errors.none(pos, format!("no layout is named `{name}`"))
         }
     }
 }
@@ -2674,36 +2609,24 @@ fn resolve_layout_id(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option
     match &at.ty {
         RawTy::Named(name) => match names.layouts.get(name) {
             Some(id) => Some(*id),
-            None => {
-                errors.at(at.pos, format!("no struct layout is named `{name}`"));
-                None
-            }
+            None => errors.none(at.pos, format!("no struct layout is named `{name}`")),
         },
-        _ => {
-            errors.at(at.pos, "a struct layout was expected here");
-            None
-        }
+        _ => errors.none(at.pos, "a struct layout was expected here"),
     }
 }
 
 /// A C type: a struct by value, C's `int`, or a leaf.
 fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CType> {
     match &at.ty {
-        RawTy::Array { .. } | RawTy::Unaligned(_) => {
-            errors.at(
-                at.pos,
-                "C passes no array by value; an array crosses inside a struct",
-            );
-            None
-        }
+        RawTy::Array { .. } | RawTy::Unaligned(_) => errors.none(
+            at.pos,
+            "C passes no array by value; an array crosses inside a struct",
+        ),
         RawTy::Scalar(ty) => Some(CType::Leaf(*ty)),
-        RawTy::Bounded { .. } => {
-            errors.at(
-                at.pos,
-                "a bound is on a place in memory, and C passes no bound",
-            );
-            None
-        }
+        RawTy::Bounded { .. } => errors.none(
+            at.pos,
+            "a bound is on a place in memory, and C passes no bound",
+        ),
         RawTy::Int => Some(CType::Int),
         RawTy::ConstPtr => Some(CType::ConstPtr),
         RawTy::Signed(ty) => Some(CType::Signed(*ty)),
@@ -2985,14 +2908,11 @@ fn resolve_datum(
             }
             Datum::Data(DataId::new(id.number))
         }
-        RawDatum::Code(name) => match find(&names.functions, name, "function", errors) {
-            Some(func) => Datum::Code(func),
-            None => Datum::Null,
-        },
-        RawDatum::Declared(name) => match find(&names.declared, name, "declared value", errors) {
-            Some(id) => Datum::Declared(id),
-            None => Datum::Null,
-        },
+        RawDatum::Code(name) => {
+            find(&names.functions, name, "function", errors).map_or(Datum::Null, Datum::Code)
+        }
+        RawDatum::Declared(name) => find(&names.declared, name, "declared value", errors)
+            .map_or(Datum::Null, Datum::Declared),
         RawDatum::Field { base, of, field } => {
             let base = Box::new(resolve_datum(base, raw, names, program, errors));
             match resolve_layout_id(of, names, errors) {
