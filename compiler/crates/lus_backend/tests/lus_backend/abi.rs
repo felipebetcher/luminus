@@ -21,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use lus_backend::abi::{AbiError, Pass, classify, crossing};
+use lus_backend::abi::{AbiError, Pass, crossing, crossings};
 use lus_backend::layout::{Layouts, Target};
 use lus_backend::llvm::ty::symbol_declaration;
 use lus_backend::llvm::{EmitError, EmitOptions, emit};
@@ -1479,7 +1479,7 @@ fn every_prototype_is_written_once_and_is_called() {
 /// How a symbol of the program above crosses on one target.
 fn abi_of(program: &Program, target: Target, name: &str) -> Vec<Pass> {
     let found = layouts(program, target);
-    match classify(program, &found, target, symbol_named(program, name)) {
+    match crossings(program, &found, target, symbol_named(program, name)).map(|found| found.abi) {
         Ok(abi) => abi.params,
         Err(error) => panic!("`{name}` does not cross: {error}"),
     }

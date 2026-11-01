@@ -48,8 +48,11 @@
 //! `tests/abi.rs` compares every answer of this module with the `declare` line
 //! `clang -S -emit-llvm` writes for the same C prototype, on both triples.
 
-use crate::layout::{Layouts, Target};
-use crate::rir::{CType, Lay, LayoutId, LeavesError, MOST_LEAVES, Program, Symbol, Ty, VariantId};
+use crate::layout::{Layouts, Target, VariantLayout};
+use crate::rir::{
+    CType, Lay, LayoutId, LeavesError, MOST_LEAVES, Program, StructDef, Symbol, Ty, VariantDef,
+    VariantId,
+};
 
 /// How many integer registers the C ABI of x86-64 hands arguments in.
 const INTEGER_REGISTERS: u8 = 6;
@@ -195,21 +198,12 @@ pub struct Crossings {
     pub result: Option<Crossing>,
 }
 
-/// How each parameter and the result of one C function cross, on one target.
+/// How each parameter and the result of one C function cross, on one target,
+/// with what each of them holds: the emitter needs the words and the leaves
+/// to write the call.
 ///
 /// This is what the emitter follows. A type that cannot cross is an
 /// [`AbiError`] and never a panic.
-pub fn classify(
-    program: &Program,
-    layouts: &Layouts,
-    target: Target,
-    symbol: &Symbol,
-) -> Result<SymbolAbi, AbiError> {
-    Ok(crossings(program, layouts, target, symbol)?.abi)
-}
-
-/// [`classify`], with what each parameter and the result hold kept as well:
-/// the emitter needs the words and the leaves to write the call.
 pub fn crossings(
     program: &Program,
     layouts: &Layouts,
@@ -224,14 +218,15 @@ pub fn crossings(
         }
         found
     };
-    let result = match symbol.result {
-        None => None,
-        Some(ctype) => Some(through_memory(crossing(program, layouts, ctype)?)),
-    };
-    let mut params = Vec::with_capacity(symbol.params.len());
-    for ctype in &symbol.params {
-        params.push(through_memory(crossing(program, layouts, *ctype)?));
-    }
+    let result = symbol
+        .result
+        .map(|ctype| crossing(program, layouts, ctype).map(through_memory))
+        .transpose()?;
+    let mut params = symbol
+        .params
+        .iter()
+        .map(|ctype| crossing(program, layouts, *ctype).map(through_memory))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut passes: Vec<Pass> = params.iter().map(|found| found.pass).collect();
     if target == Target::X8664Linux {
         count_registers(
@@ -290,10 +285,9 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
         CType::Int => Ok(direct(4)),
         CType::ConstPtr => Ok(direct(8)),
         CType::Leaf(Ty::Variant(id)) => {
-            let def = program
-                .variant(id)
-                .ok_or_else(|| AbiError::Broken(format!("no variant has the id {}", id.index())))?;
-            let size = variant_size(layouts, id, &def.name)?;
+            let def = variant_def(program, id)?;
+            let laid = variant_layout(layouts, id, &def.name)?;
+            let size = laid.size;
             // A niche is its address, and C sees a pointer that may be null.
             if def.niche().is_some() || def.ctors.iter().all(|ctor| ctor.fields.is_empty()) {
                 // A variant with no field is the word its tag is.
@@ -303,20 +297,19 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
                 offset: 0,
                 ty: Ty::Variant(id),
             }];
-            let align = layouts.of_variant(id).map_or(8, |found| found.align);
-            aggregate(program, layouts, ctype, &def.name, (size, align), leaves)
+            aggregate(
+                program,
+                layouts,
+                ctype,
+                &def.name,
+                (size, laid.align),
+                leaves,
+            )
         }
         // Every other leaf is one scalar, of the size the target gives it.
-        CType::Leaf(ty) | CType::Signed(ty) => match layouts.of_ty(ty) {
-            Some(found) => Ok(direct(found.size)),
-            None => Err(AbiError::Broken(format!(
-                "the type {ty:?} has no size on the target"
-            ))),
-        },
+        CType::Leaf(ty) | CType::Signed(ty) => scalar_size(layouts, ty).map(direct),
         CType::Struct(id) => {
-            let def = program
-                .layout(id)
-                .ok_or_else(|| AbiError::Broken(format!("no layout has the id {}", id.index())))?;
+            let def = layout_def(program, id)?;
             let whole = layouts.of_layout(id).ok_or_else(|| {
                 AbiError::Broken(format!("the struct `{}` has no layout", def.name))
             })?;
@@ -380,22 +373,17 @@ fn aggregate(
     if count > 2 {
         return Ok(Crossing {
             pass: Pass::Memory { size },
-            size,
             align,
-            words: Vec::new(),
-            all_pointers: false,
-            on_stack: false,
-            misaligned: false,
             leaves,
+            ..direct(size)
         });
     }
     // The words are only read when the struct crosses in registers, so the
     // walk over the scalars runs for those alone.
     let parts = scalar_parts(program, layouts, ctype)?;
-    let mut words = Vec::with_capacity(count as usize);
-    for index in 0..count {
-        words.push(word_at(&parts, index.saturating_mul(8), size));
-    }
+    let words = (0..count)
+        .map(|index| word_at(&parts, index.saturating_mul(8), size))
+        .collect();
     let all_pointers = !parts.is_empty() && parts.iter().all(|part| part.pointer);
     // Every scalar is as aligned as it is large.
     let misaligned = parts
@@ -432,10 +420,11 @@ fn word_at(parts: &[Piece], at: u64, size: u64) -> Word {
             let more = parts
                 .iter()
                 .any(|other| other.offset < end && other.offset.saturating_add(other.size) > own);
-            match more {
-                true => Word::of_bytes(size.saturating_sub(at)),
-                false => Word::of_bytes(part.size),
-            }
+            Word::of_bytes(if more {
+                size.saturating_sub(at)
+            } else {
+                part.size
+            })
         }
         None => Word::of_bytes(size.saturating_sub(at)),
     }
@@ -452,22 +441,37 @@ pub fn block_type(size: u64) -> String {
     format!("[{} x i64]", words_in(size))
 }
 
-/// The size of a variant in memory.
-fn variant_size(layouts: &Layouts, id: VariantId, name: &str) -> Result<u64, AbiError> {
+/// The variant of an id.
+fn variant_def(program: &Program, id: VariantId) -> Result<&VariantDef, AbiError> {
+    program
+        .variant(id)
+        .ok_or_else(|| AbiError::Broken(format!("no variant has the id {}", id.index())))
+}
+
+/// How a variant is laid out.
+fn variant_layout<'a>(
+    layouts: &'a Layouts,
+    id: VariantId,
+    name: &str,
+) -> Result<&'a VariantLayout, AbiError> {
     layouts
         .of_variant(id)
-        .map(|found| found.size)
         .ok_or_else(|| AbiError::Broken(format!("the variant `{name}` has no layout")))
 }
 
-/// One thing the walk over the leaves of a struct still has to take apart.
-enum Part {
-    /// One leaf at a byte offset.
-    Leaf(Ty, u64),
-    /// One struct at a byte offset.
-    Struct(LayoutId, u64),
-    /// One array at a byte offset.
-    Array(Lay, u64, u64),
+/// The struct of an id.
+fn layout_def(program: &Program, id: LayoutId) -> Result<&StructDef, AbiError> {
+    program
+        .layout(id)
+        .ok_or_else(|| AbiError::Broken(format!("no layout has the id {}", id.index())))
+}
+
+/// The size of one scalar on the target.
+fn scalar_size(layouts: &Layouts, ty: Ty) -> Result<u64, AbiError> {
+    layouts
+        .of_ty(ty)
+        .map(|found| found.size)
+        .ok_or_else(|| AbiError::Broken(format!("the type {ty:?} has no size on the target")))
 }
 
 /// The elements of an array at a byte offset, each with the byte it sits at,
@@ -512,42 +516,46 @@ fn leaf_places(
     id: LayoutId,
 ) -> Result<Vec<LeafPlace>, AbiError> {
     let mut found = Vec::new();
-    let mut stack = vec![Part::Struct(id, 0)];
+    let mut stack = vec![Scalar::Struct(id, 0, true)];
     while let Some(part) = stack.pop() {
         match part {
-            Part::Leaf(ty, offset) => {
+            Scalar::Leaf(ty, offset, _) => {
                 if found.len() as u64 >= MOST_LEAVES {
                     return Err(too_many());
                 }
                 found.push(LeafPlace { offset, ty });
             }
-            Part::Struct(id, offset) => {
-                let mut kids = Vec::new();
-                for (field, at) in struct_fields(program, layouts, id, offset)? {
-                    kids.push(part_of(field, at));
-                }
-                // The stack takes the last field first, so the fields come out
-                // in the order they are declared.
-                stack.extend(kids.into_iter().rev());
+            Scalar::Struct(id, offset, kept) => {
+                push_fields(
+                    &mut stack,
+                    struct_fields(program, layouts, id, offset)?,
+                    kept,
+                );
             }
-            Part::Array(of, count, offset) => {
-                let kids = array_elements(layouts, &of, count, offset)?;
-                stack.extend(kids.into_iter().rev().map(|(lay, at)| part_of(lay, at)));
+            Scalar::Array(of, count, offset, kept) => {
+                push_fields(
+                    &mut stack,
+                    array_elements(layouts, &of, count, offset)?,
+                    kept,
+                );
             }
+            // Only the walk over the scalars takes a variant apart.
+            Scalar::Tag(..) => {}
         }
     }
     Ok(found)
 }
 
-/// A field of a struct, as a part of the walk over the leaves.
-fn part_of(field: Lay, at: u64) -> Part {
-    match field {
-        Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => Part::Leaf(ty, at),
-        Lay::Struct(id) => Part::Struct(id, at),
-        Lay::Array { of, count } => Part::Array(*of, count, at),
-        // The same bytes, wherever they sit.
-        Lay::Unaligned(of) => part_of(*of, at),
-    }
+/// Puts the fields of a struct or an array on the stack of a walk. The stack
+/// takes the last field first, so the fields come out in the order they are
+/// declared.
+fn push_fields(stack: &mut Vec<Scalar>, fields: Vec<(Lay, u64)>, kept: bool) {
+    stack.extend(
+        fields
+            .into_iter()
+            .rev()
+            .map(|(field, at)| scalar_of(field, at, kept)),
+    );
 }
 
 /// A field of a struct, as a part of the walk over the scalars.
@@ -556,6 +564,7 @@ fn scalar_of(field: Lay, at: u64, kept: bool) -> Scalar {
         Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => Scalar::Leaf(ty, at, kept),
         Lay::Struct(id) => Scalar::Struct(id, at, kept),
         Lay::Array { of, count } => Scalar::Array(*of, count, at, kept),
+        // The same bytes, wherever they sit.
         Lay::Unaligned(of) => scalar_of(*of, at, kept),
     }
 }
@@ -574,9 +583,7 @@ fn struct_fields(
     id: LayoutId,
     base: u64,
 ) -> Result<Vec<(Lay, u64)>, AbiError> {
-    let def = program
-        .layout(id)
-        .ok_or_else(|| AbiError::Broken(format!("no layout has the id {}", id.index())))?;
+    let def = layout_def(program, id)?;
     let layout = layouts
         .of_struct(id)
         .ok_or_else(|| AbiError::Broken(format!("the struct `{}` has no layout", def.name)))?;
@@ -678,12 +685,7 @@ fn scalar_parts(
             // A code address never reaches here: `no_code_across_c` refuses a
             // symbol that holds one. It is an address all the same.
             Scalar::Leaf(ty, offset, kept) => {
-                let size = layouts
-                    .of_ty(ty)
-                    .ok_or_else(|| {
-                        AbiError::Broken(format!("the type {ty:?} has no size on the target"))
-                    })?
-                    .size;
+                let size = scalar_size(layouts, ty)?;
                 found.push(Piece {
                     offset,
                     size,
@@ -692,18 +694,17 @@ fn scalar_parts(
                 });
             }
             Scalar::Struct(id, offset, kept) => {
-                let mut kids = Vec::new();
-                for (field, at) in struct_fields(program, layouts, id, offset)? {
-                    kids.push(scalar_of(field, at, kept));
-                }
-                stack.extend(kids.into_iter().rev());
+                push_fields(
+                    &mut stack,
+                    struct_fields(program, layouts, id, offset)?,
+                    kept,
+                );
             }
             Scalar::Array(of, count, offset, kept) => {
-                let kids = array_elements(layouts, &of, count, offset)?;
-                stack.extend(
-                    kids.into_iter()
-                        .rev()
-                        .map(|(lay, at)| scalar_of(lay, at, kept)),
+                push_fields(
+                    &mut stack,
+                    array_elements(layouts, &of, count, offset)?,
+                    kept,
                 );
             }
         }
@@ -721,12 +722,8 @@ fn variant_parts(
     base: u64,
     kept: bool,
 ) -> Result<Vec<Scalar>, AbiError> {
-    let def = program
-        .variant(id)
-        .ok_or_else(|| AbiError::Broken(format!("no variant has the id {}", id.index())))?;
-    let layout = layouts
-        .of_variant(id)
-        .ok_or_else(|| AbiError::Broken(format!("the variant `{}` has no layout", def.name)))?;
+    let def = variant_def(program, id)?;
+    let layout = variant_layout(layouts, id, &def.name)?;
     // A niche has no tag: it is the one address.
     if layout.niche.is_some() {
         return Ok(vec![Scalar::Leaf(Ty::Ptr, base, kept)]);
@@ -850,15 +847,8 @@ fn literal(words: &[Word]) -> String {
     match words {
         [only] => only.text(),
         many => {
-            let mut out = String::from("{ ");
-            for (index, word) in many.iter().enumerate() {
-                if index > 0 {
-                    out.push_str(", ");
-                }
-                out.push_str(&word.text());
-            }
-            out.push_str(" }");
-            out
+            let texts: Vec<String> = many.iter().map(|word| word.text()).collect();
+            format!("{{ {} }}", texts.join(", "))
         }
     }
 }
@@ -1180,7 +1170,7 @@ mod tests {
 
     /// How a symbol crosses on one target.
     fn abi(target: Target, symbol: &Symbol) -> SymbolAbi {
-        match classify(&program(), &layouts(target), target, symbol) {
+        match crossings(&program(), &layouts(target), target, symbol).map(|found| found.abi) {
             Ok(found) => found,
             Err(error) => panic!("`{}` does not cross: {error}", symbol.name),
         }
