@@ -154,7 +154,7 @@ pub fn read_whole(
 /// in. The base is a path, so the chain of fields from the local at its root
 /// says which record to look in.
 fn opened_field(ctx: &Ctx, base: TermId, field: u32) -> Option<OpenedField> {
-    let (root, chain) = chain_of(ctx, base, 0)?;
+    let (root, chain) = crate::tokens::chain_of(ctx, base, 0)?;
     let mut opened = ctx.opened_record(root)?;
     for step in &chain {
         let at = usize::try_from(*step).ok()?;
@@ -165,24 +165,6 @@ fn opened_field(ctx: &Ctx, base: TermId, field: u32) -> Option<OpenedField> {
     }
     let at = usize::try_from(field).ok()?;
     opened.fields.get(at).cloned()
-}
-
-/// The local a path starts at and the fields it goes through, the one nearest
-/// the root first. Anything that is no variable and no projection of one
-/// starts no path.
-fn chain_of(ctx: &Ctx, term: TermId, depth: u32) -> Option<(Lvl, Vec<u32>)> {
-    if depth >= MAX_PATH {
-        return None;
-    }
-    match ctx.cx().store().term(term) {
-        Some(Term::Var(ix)) => Some((Lvl::of_index(ctx.depth(), ix)?, Vec::new())),
-        Some(Term::Proj(base, number, _)) => {
-            let (root, mut chain) = chain_of(ctx, base, depth.saturating_add(1))?;
-            chain.push(number);
-            Some((root, chain))
-        }
-        _ => None,
-    }
 }
 
 /// One step down a path: the projection of a field and its value. A field
@@ -339,7 +321,7 @@ fn head_of(ctx: &mut Ctx, base: Ident, origin: Origin) -> Elab<(TermId, Value, V
 
 /// The local a path term starts at.
 fn root_of(ctx: &Ctx, term: TermId) -> Elab<Lvl> {
-    let Some((root, _)) = chain_of(ctx, term, 0) else {
+    let Some((root, _)) = crate::tokens::chain_of(ctx, term, 0) else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     Ok(root)

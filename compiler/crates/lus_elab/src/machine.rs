@@ -748,7 +748,7 @@ fn solved(ctx: &mut Ctx, level: Lvl) -> Elab<Option<TermId>> {
     };
     let depth = ctx.depth();
     let whole = quote(ctx.cx_mut(), depth, &value, QuoteMode::Folded)?;
-    if free_levels(ctx.cx(), whole, depth.0)?
+    if free_levels(ctx.cx(), whole, depth.0, true)?
         .iter()
         .any(|named| *named >= level.0)
     {
@@ -3097,7 +3097,7 @@ fn frame_cells_of(
             if stmts.contains_key(stmt) {
                 continue;
             }
-            if free_levels(cx, ty, *level)?
+            if free_levels(cx, ty, *level, true)?
                 .iter()
                 .any(|named| *named >= reached)
             {
@@ -3254,7 +3254,7 @@ fn build_parts<'s>(
     let name_text = item_name(ctx, function);
     let (keys, data_params) = all_params.split_at(key_count);
     let by_args = frame_cells.iter().any(|cell| {
-        free_levels(ctx.cx(), cell.ty, cell.depth)
+        free_levels(ctx.cx(), cell.ty, cell.depth, true)
             .is_ok_and(|named| named.iter().any(|level| *level as usize >= key_count))
     });
     let mut lowering = Lowering {
@@ -3663,11 +3663,14 @@ fn zonk_seen(ctx: &mut Ctx, seen: Seen) -> Elab<Seen> {
     })
 }
 
-/// The levels of the plain function a term names, under `depth` binders.
-/// The levels below `depth` a term names, as [`free_levels`], but for the
-/// proof in a `Sized`: the list it sizes is read, and its length proof is
-/// not.
-fn levels_held(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreError> {
+/// The levels below `depth` a term names. Without `sized_proofs`, the proof
+/// in a `Sized` is not read: the list it sizes is.
+fn free_levels(
+    cx: &Cx,
+    term: TermId,
+    depth: u32,
+    sized_proofs: bool,
+) -> Result<BTreeSet<u32>, CoreError> {
     let mut found = BTreeSet::new();
     let mut todo = vec![(term, 0u32)];
     while let Some((term, inside)) = todo.pop() {
@@ -3680,30 +3683,11 @@ fn levels_held(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreE
             }
             continue;
         }
-        if let Term::Form(form) = node
+        if !sized_proofs
+            && let Term::Form(form) = node
             && let Some(lus_core::term::Form::Sized(list, _)) = cx.store().form(form)
         {
             todo.push((list, inside));
-            continue;
-        }
-        for child in children(cx.store(), cx.signature(), node)? {
-            todo.push((child.term, inside.saturating_add(child.binders)));
-        }
-    }
-    Ok(found)
-}
-
-fn free_levels(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreError> {
-    let mut found = BTreeSet::new();
-    let mut todo = vec![(term, 0u32)];
-    while let Some((term, inside)) = todo.pop() {
-        let node = cx.store().term(term).ok_or(CoreError::BadId)?;
-        if let Term::Var(Ix(ix)) = node {
-            if ix >= inside
-                && let Some(level) = depth.checked_sub((ix - inside).saturating_add(1))
-            {
-                found.insert(level);
-            }
             continue;
         }
         for child in children(cx.store(), cx.signature(), node)? {
@@ -7037,7 +7021,7 @@ impl Lowering<'_, '_, '_, '_> {
                     break;
                 };
                 let whole = matches!(self.ctx.cx().store().term(value), Some(Term::Var(_)));
-                for named in free_levels(self.ctx.cx(), value, *level)? {
+                for named in free_levels(self.ctx.cx(), value, *level, true)? {
                     let token = seen
                         .locals
                         .get(&named)
@@ -7183,7 +7167,7 @@ impl Lowering<'_, '_, '_, '_> {
         // that answers it takes it, after the scope was noted: the reply
         // gives it back, and the state does not keep it (`lang.md` 4.11).
         let into_request = match (child, want) {
-            (None, Some(want)) => self.named_in_value(&seen, want, want_level)?,
+            (None, Some(want)) => self.through_values(&seen, want, want_level, false)?,
             _ => BTreeSet::new(),
         };
         // The tokens nothing used yet: the code after finds them by type.
@@ -7201,7 +7185,7 @@ impl Lowering<'_, '_, '_, '_> {
             }
             // What holds the access of the cell of a local, as `placed`
             // gives it back, is of that cell.
-            let names = self.through_values(&seen, local.ty, *root)?;
+            let names = self.through_values(&seen, local.ty, *root, true)?;
             if names.iter().any(|named| seen.cells.contains(named)) {
                 continue;
             }
@@ -7225,7 +7209,7 @@ impl Lowering<'_, '_, '_, '_> {
         }
         // What the request names, through the transparent bindings it reads.
         let named_by_request = match (child, want) {
-            (None, Some(want)) => self.through_values(&seen, want, want_level)?,
+            (None, Some(want)) => self.through_values(&seen, want, want_level, true)?,
             _ => BTreeSet::new(),
         };
         for level in named_by_request {
@@ -7334,7 +7318,7 @@ impl Lowering<'_, '_, '_, '_> {
                 let mut todo = vec![(args, level)];
                 let mut read = BTreeSet::new();
                 'names: while let Some((term, depth)) = todo.pop() {
-                    for at in free_levels(self.ctx.cx(), term, depth)? {
+                    for at in free_levels(self.ctx.cx(), term, depth, true)? {
                         if named(&at) {
                             through.insert(at, at);
                             continue;
@@ -7401,7 +7385,7 @@ impl Lowering<'_, '_, '_, '_> {
             {
                 continue;
             }
-            let names = self.through_values(&seen, local.ty, *level)?;
+            let names = self.through_values(&seen, local.ty, *level, true)?;
             if names.is_empty()
                 || !names
                     .iter()
@@ -7486,7 +7470,7 @@ impl Lowering<'_, '_, '_, '_> {
             if seen.places.contains(&field.level) {
                 continue;
             }
-            let names = self.through_values(&seen, value, field.level)?;
+            let names = self.through_values(&seen, value, field.level, true)?;
             if !names
                 .iter()
                 .all(|named| *named < keys || kept.contains_key(named))
@@ -7574,7 +7558,7 @@ impl Lowering<'_, '_, '_, '_> {
         }
         while let (Some(term), Some(depth), Some(owner)) = (todo.pop(), depths.pop(), owners.pop())
         {
-            for level in self.through_values(seen, term, depth)? {
+            for level in self.through_values(seen, term, depth, true)? {
                 if kept.contains_key(&level)
                     || seen.cells.contains(&level)
                     || level < keys
@@ -8261,37 +8245,22 @@ impl Lowering<'_, '_, '_, '_> {
         (held != Held::Erased).then_some(held)
     }
 
-    /// The locals a value holds, through the transparent bindings it reads:
-    /// as [`Lowering::through_values`], but not the proof that a list given
-    /// for an array is as long as it, which nothing computes on and which
-    /// may name the whole scope.
-    fn named_in_value(&self, seen: &Seen, term: TermId, depth: u32) -> Elab<BTreeSet<u32>> {
+    /// The locals a value holds, through the transparent bindings it reads.
+    /// Without `sized_proofs`, not the proof that a list given for an array
+    /// is as long as it, which nothing computes on and which may name the
+    /// whole scope.
+    fn through_values(
+        &self,
+        seen: &Seen,
+        term: TermId,
+        depth: u32,
+        sized_proofs: bool,
+    ) -> Elab<BTreeSet<u32>> {
         let mut out = BTreeSet::new();
         let mut todo = vec![(term, depth)];
         let mut read = BTreeSet::new();
         while let Some((term, depth)) = todo.pop() {
-            for level in levels_held(self.ctx.cx(), term, depth)? {
-                match seen.locals.get(&level).and_then(|local| local.value) {
-                    Some(value) => {
-                        if read.insert(level) {
-                            todo.push((value, level));
-                        }
-                    }
-                    None => {
-                        out.insert(level);
-                    }
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    fn through_values(&self, seen: &Seen, term: TermId, depth: u32) -> Elab<BTreeSet<u32>> {
-        let mut out = BTreeSet::new();
-        let mut todo = vec![(term, depth)];
-        let mut read = BTreeSet::new();
-        while let Some((term, depth)) = todo.pop() {
-            for level in free_levels(self.ctx.cx(), term, depth)? {
+            for level in free_levels(self.ctx.cx(), term, depth, sized_proofs)? {
                 match seen.locals.get(&level).and_then(|local| local.value) {
                     Some(value) => {
                         if read.insert(level) {
@@ -8909,7 +8878,7 @@ impl Lowering<'_, '_, '_, '_> {
         }
         let keys = u32::try_from(self.keys.len()).unwrap_or(u32::MAX);
         keys > 0
-            && free_levels(self.ctx.cx(), ty, depth)
+            && free_levels(self.ctx.cx(), ty, depth, true)
                 .is_ok_and(|levels| levels.iter().any(|level| *level < keys))
     }
 
@@ -10514,7 +10483,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// that names a value held in the program is at the some-type of its
     /// cell, and its read packs what it names (`lang.md` 2.10).
     fn names_erased_only(&self, ty: TermId, depth: u32, held: &BTreeSet<u32>) -> Elab<bool> {
-        let named = free_levels(self.ctx.cx(), ty, depth)?;
+        let named = free_levels(self.ctx.cx(), ty, depth, true)?;
         Ok(!named.is_empty() && named.is_disjoint(held))
     }
 

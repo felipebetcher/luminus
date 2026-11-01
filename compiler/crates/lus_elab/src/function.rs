@@ -238,9 +238,15 @@ pub fn infer_function_of_class(
     // first thread, its `Blocking`, then the access to each cell of static
     // memory, then the `Device` of each declared value (`lang.md` 4.2).
     let mut statics = |ctx: &mut Ctx| match is_main {
-        true => crate::statics::under_accesses(ctx, origin, &mut |ctx| {
-            crate::devices::under_devices(ctx, origin, &mut |ctx| check(ctx, body, &result_ty))
-        }),
+        true => {
+            let signature = ctx.cx().signature();
+            let held: Vec<GlobalId> = signature
+                .statics()
+                .map(|(_, cell)| cell.access)
+                .chain(signature.devices().map(|(_, device)| device))
+                .collect();
+            under_globals(ctx, &held, origin, &mut |ctx| check(ctx, body, &result_ty))
+        }
         false => check(ctx, body, &result_ty),
     };
     let mut held = |ctx: &mut Ctx| match blocking {
@@ -313,6 +319,35 @@ fn takes_host_at_start(ctx: &Ctx, locals: &[SignatureLocal]) -> Elab<bool> {
         return Ok(false);
     }
     Ok(matches!(ctx.force(done)?, Value::Ctor(ctor, _) if ctor == nil))
+}
+
+/// `body` with each of `globals` in scope, with no name (`lang.md` 4.2):
+/// one binding for each around it, the first outermost, which the search
+/// finds by its type.
+fn under_globals(
+    ctx: &mut Ctx,
+    globals: &[GlobalId],
+    origin: Origin,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let outer = ctx.locals_len();
+    let mut bound = Vec::with_capacity(globals.len());
+    for &global in globals {
+        let Some(decl) = ctx.cx().signature().global(global).copied() else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let ty = ctx.eval_in(&Env::empty(), decl.ty)?;
+        ctx.push_bound(None, decl.name, ty, None);
+        bound.push((global, decl));
+    }
+    let body = body(ctx);
+    ctx.truncate_locals(outer);
+    let mut body = body?;
+    for (global, decl) in bound.into_iter().rev() {
+        let value = ctx.add(Term::Global(global), origin);
+        body = crate::memory::binding(ctx, decl.name, decl.ty, Written::None, value, body, origin);
+    }
+    Ok(body)
 }
 
 /// The body of `main`, with a token of the first thread in scope from its
@@ -1296,7 +1331,7 @@ fn elab_default(ctx: &mut Ctx, default: ExprId, ty: &Value) -> Elab<TermId> {
 }
 
 /// Whether an expression has no type of its own (`lang.md` 2.3).
-fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
+pub(crate) fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
     match ctx.expr(expr) {
         Expr::Number(_)
         | Expr::Negative(_)

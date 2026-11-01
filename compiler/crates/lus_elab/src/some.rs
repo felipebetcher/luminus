@@ -79,11 +79,12 @@ pub fn inner(ctx: &Ctx, ty: &Value, base: &Value) -> Elab<Option<Inner>> {
     };
     let mut env = closure.env.clone();
     for (at, binder) in left.iter().enumerate() {
-        let value = lus_core::eval::project(ctx.cx(), base.clone(), count(at), binder.name)?;
+        let value =
+            lus_core::eval::project(ctx.cx(), base.clone(), crate::path::count(at), binder.name)?;
         env = env.push(value);
     }
     Ok(Some(Inner {
-        number: count(left.len()),
+        number: crate::path::count(left.len()),
         name: last.name,
         ty: ctx.eval_in(&env, last.ty)?,
     }))
@@ -572,9 +573,4 @@ pub fn constructor(
     pack(ctx, expected, origin, &mut |ctx, ty| {
         crate::inductive::check_constructor(ctx, expr, ctor, args, ty)
     })
-}
-
-/// A place in a list as the core counts it.
-fn count(at: usize) -> u32 {
-    u32::try_from(at).unwrap_or(u32::MAX)
 }

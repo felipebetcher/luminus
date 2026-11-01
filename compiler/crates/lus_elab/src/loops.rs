@@ -21,7 +21,7 @@
 //! what [`open_binders`] does.
 
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, LevelId, Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_core::ids::{LevelId, Lvl, Mark, MetaId, Name, Origin, TermId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
     Binder, BranchData, FixData, FixKind, MatchData, PiClass, SortClass, Term, Unfold, Written,
@@ -2636,7 +2636,7 @@ fn open_fuel(
     let motive = motive?;
 
     let ctor = measure::acc_ctor(ctx, plan.loc)?;
-    let fields = field_binders(ctx, ctor)?;
+    let fields = crate::matching::field_binders(ctx, ctor)?;
     let mut env = Env::empty().extend(params.iter().cloned());
     let mut names = Vec::with_capacity(fields.len());
     let mut whole: Vec<Value> = params.iter().cloned().collect();
@@ -2682,18 +2682,6 @@ fn open_fuel(
         place: None,
     });
     Ok(ctx.add(Term::Match(id), plan.origin))
-}
-
-/// The binders of the fields of a constructor, under the parameters of its
-/// type.
-fn field_binders(ctx: &Ctx, ctor: CtorId) -> Elab<Vec<Binder>> {
-    let Some(decl) = ctx.cx().signature().ctor(ctor) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let Some(binders) = ctx.cx().store().telescope(decl.fields) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    Ok(binders.to_vec())
 }
 
 /// What the `Fix` of a plan is entered with.

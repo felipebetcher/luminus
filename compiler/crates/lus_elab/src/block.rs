@@ -2800,26 +2800,12 @@ fn constant_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId,
 }
 
 fn written_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId, Value)> {
-    if !takes_the_target_type(ctx, value) {
+    if !crate::function::takes_its_type(ctx, value) {
         return infer(ctx, value);
     }
     let (_, ty) = infer(ctx, target)?;
     let term = check(ctx, value, &ty)?;
     Ok((term, ty))
-}
-
-/// Whether an expression has no type of its own, so a write gives it the
-/// type of the target (`lang.md` 2.3).
-fn takes_the_target_type(ctx: &Ctx, expr: ExprId) -> bool {
-    match ctx.expr(expr) {
-        Expr::Number(_)
-        | Expr::Negative(_)
-        | Expr::Ctor(_)
-        | Expr::Tuple(_)
-        | Expr::Lambda { .. } => true,
-        Expr::Call { head, .. } => matches!(ctx.expr(head), Expr::Ctor(_)),
-        _ => false,
-    }
 }
 
 /// The head and the steps of the path a write names.

@@ -7,10 +7,10 @@
 //! a program reaches, bound around the body of `main` and nowhere else.
 
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Name, Origin, TermId};
+use lus_core::ids::{Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind, StaticCell};
-use lus_core::term::{Term, Unfold, Written};
+use lus_core::term::{Term, Unfold};
 use lus_core::value::{Env, Former, Value};
 use lus_core::zonk::zonk;
 
@@ -158,57 +158,4 @@ pub(crate) fn whole_part(ctx: &mut Ctx, former: Former) -> Elab<Value> {
         .ok_or_else(bad)?;
     // The default of the part mentions no binder before it.
     ctx.eval_in(&Env::empty(), default)
-}
-
-/// The body of `main` with the access to every cell of static memory in
-/// scope from its first statement, with no name (`lang.md` 4.2): one binding
-/// for each around the body, which the search finds by its type.
-///
-/// # Cost
-///
-/// Walks every cell of static memory the program has, not only the ones `body`
-/// names: it evaluates the type of each access with [`Ctx::eval_in`], pushes a
-/// local for each, and then wraps the term `body` gives in one `Let` for each,
-/// innermost last. Linear in the number of cells, once for each call;
-/// [`crate::function::infer_function_of_class`] calls it once for `main`. It runs
-/// `body` once.
-///
-/// # Invariants
-///
-/// The locals it pushes are dropped before it returns, on an error as on
-/// success, so the context is as it was. The accesses are bound in the order the
-/// signature lists the cells.
-///
-/// # Called by
-///
-/// [`crate::function::infer_function_of_class`].
-pub fn under_accesses(
-    ctx: &mut Ctx,
-    origin: Origin,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
-    let cells: Vec<GlobalId> = ctx
-        .cx()
-        .signature()
-        .statics()
-        .map(|(_, cell)| cell.access)
-        .collect();
-    let outer = ctx.locals_len();
-    let mut bound = Vec::with_capacity(cells.len());
-    for access in cells {
-        let Some(decl) = ctx.cx().signature().global(access).copied() else {
-            return Err(ElabError::Core(CoreError::BadId));
-        };
-        let ty = ctx.eval_in(&Env::empty(), decl.ty)?;
-        ctx.push_bound(None, decl.name, ty, None);
-        bound.push((access, decl));
-    }
-    let body = body(ctx);
-    ctx.truncate_locals(outer);
-    let mut body = body?;
-    for (access, decl) in bound.into_iter().rev() {
-        let value = ctx.add(Term::Global(access), origin);
-        body = crate::memory::binding(ctx, decl.name, decl.ty, Written::None, value, body, origin);
-    }
-    Ok(body)
 }
