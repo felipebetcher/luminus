@@ -385,6 +385,22 @@ impl TermStore {
             .filter(|slot| **slot == Some(id))
     }
 
+    /// Takes every node from `from` on out of the leaves and of the sharing
+    /// table, so that no add gives one of them out again.
+    fn unshare_from(&mut self, from: usize) {
+        for at in from..self.terms.len() {
+            let id = TermId::new(count(at));
+            if let Some(slot) = self.leaf_of(id) {
+                *slot = None;
+                continue;
+            }
+            let hash = stored_hash(&self.hashes, id);
+            if let Ok(entry) = self.shared.find_entry(hash, |found| *found == id) {
+                entry.remove();
+            }
+        }
+    }
+
     /// Whether an add may give out the node under `id`.
     fn is_shared(&mut self, id: TermId) -> bool {
         if self.leaf_of(id).is_some() {
@@ -786,17 +802,7 @@ impl TermStore {
     pub fn rewind(&mut self, mark: StoreMark) {
         self.cut_to(mark);
         self.rewind_overwrites(mark);
-        for at in mark.terms..self.terms.len() {
-            let id = TermId::new(count(at));
-            if let Some(slot) = self.leaf_of(id) {
-                *slot = None;
-                continue;
-            }
-            let hash = stored_hash(&self.hashes, id);
-            if let Ok(entry) = self.shared.find_entry(hash, |found| *found == id) {
-                entry.remove();
-            }
-        }
+        self.unshare_from(mark.terms);
         self.terms.truncate(mark.terms);
         self.origins.truncate(mark.terms);
         self.hashes.truncate(mark.terms);
