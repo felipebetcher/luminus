@@ -323,10 +323,12 @@ pub fn translate_kept(
     *kept = run.kept();
     run.read_hypotheses(cx, hypotheses, hypotheses.len())?;
     let first = count(run.facts.len())?;
-    let Some(read) = run.read_prop(cx, goal)? else {
+    let Some(mut read) = run.read_prop(cx, goal)? else {
         return Ok(Err(NotInFragment::Goal(why_not(cx, &run.builtins, goal)?)));
     };
-    run.assert(cx, &read.negated())?;
+    // The problem holds the negated goal.
+    read.negated = !read.negated;
+    run.assert(cx, &read)?;
     let last = count(run.facts.len())?;
     run.state_built_in()?;
     let mut translated = run.finish()?;
@@ -340,22 +342,8 @@ pub fn translate_kept(
 /// that they contradict each other (`lang.md` 3.1).
 ///
 /// Everything else is as [`translate`] reads it, so the facts are numbered as
-/// they would be under any goal, without the facts of a negated one.
-///
-/// # Cost
-///
-/// [`translate_empty_kept`] with nothing kept: every hypothesis is read.
-pub fn translate_empty(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    hypotheses: &[(TermId, Value)],
-) -> Result<Translated, CoreError> {
-    translate_empty_kept(cx, levels, depth, hypotheses, (&mut Kept::default(), 0))
-}
-
-/// [`translate_empty`], going on from a kept reading of the first
-/// hypotheses as [`translate_kept`] does.
+/// they would be under any goal, without the facts of a negated one. It goes
+/// on from a kept reading of the first hypotheses as [`translate_kept`] does.
 ///
 /// # Cost
 ///
@@ -365,7 +353,7 @@ pub fn translate_empty(
 ///
 /// # Called by
 ///
-/// [`translate_empty`], `lus_elab::holes::translate_goal`.
+/// `lus_elab::holes::translate_goal`.
 pub fn translate_empty_kept(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -579,17 +567,6 @@ enum Prop {
     PartLt(Value, Value),
     /// `Eq(Part, p, q)`.
     PartEq(Value, Value),
-}
-
-impl Read {
-    /// The proposition with the `Not` put on or taken off. This is what makes
-    /// the problem hold the negated goal.
-    fn negated(&self) -> Read {
-        Read {
-            prop: self.prop.clone(),
-            negated: !self.negated,
-        }
-    }
 }
 
 // ---- the run ----------------------------------------------------------------
@@ -2265,33 +2242,7 @@ fn one_step(cx: &Cx, value: &Value) -> Result<Option<Value>, CoreError> {
     // where conversion reduces it (`lang.md` 3.1): a call of one that is
     // left is stuck, or a `bitwise`, and is the atom it was written as.
     let builtins = cx.signature().builtins();
-    let named = [
-        builtins.global(Known::PreludeAdd),
-        builtins.global(Known::PreludeSub),
-        builtins.global(Known::PreludeHalf),
-        builtins.global(Known::PreludePow2),
-        builtins.global(Known::PreludeMul),
-        builtins.global(Known::PreludeDiv),
-        builtins.global(Known::PreludeRem),
-        builtins.global(Known::PreludeBitwise),
-        builtins.global(Known::PreludeLength),
-        builtins.global(Known::MemorySize),
-        builtins.global(Known::MemoryAlign),
-        builtins.global(Known::MachineNat),
-        builtins.global(Known::MachineNatOp),
-        builtins.global(Known::MachineInt),
-        builtins.global(Known::MachineIntOp),
-        builtins.global(Known::PreludeIntDiff),
-        builtins.global(Known::PreludeIntNeg),
-        builtins.global(Known::PreludeIntAdd),
-        builtins.global(Known::PreludeIntSub),
-        builtins.global(Known::PreludeIntMul),
-        builtins.global(Known::PreludeIntDiv),
-        builtins.global(Known::PreludeIntRem),
-        builtins.global(Known::PreludeIntFloor),
-        builtins.global(Known::PreludeIntMod),
-    ];
-    if named.contains(&Some(*id)) {
+    if named_in_the_table(builtins, *id) || builtins.global(Known::PreludeLength) == Some(*id) {
         return Ok(None);
     }
     Ok(Some(force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?))
@@ -2999,7 +2950,8 @@ mod tests {
         let mut cx = Cx::default();
         let mut levels = LevelGraph::new();
         let hypotheses = [(TermId::new(0), Value::Integer(IntegerType::U64, 1))];
-        let translated = translate_empty(&mut cx, &mut levels, Lvl(0), &hypotheses);
+        let none = (&mut Kept::default(), 0);
+        let translated = translate_empty_kept(&mut cx, &mut levels, Lvl(0), &hypotheses, none);
         let Ok(translated) = translated else {
             panic!("the reading failed: {translated:?}");
         };
