@@ -702,6 +702,10 @@ impl Cx {
     /// Gives the binding glued to its value by `glue`, the cell of that
     /// value, the constructor `value` while a branch on it is typed. A value
     /// that read the binding reads the constructor there (`lang.md` 2.6).
+    ///
+    /// # Cost
+    ///
+    /// As [`Cx::push_def`], and one write to the definition it pushed.
     pub fn push_glued_def(&mut self, level: Lvl, value: Value, glue: usize) {
         self.push_def(level, value);
         if let Some(def) = self.defs.last_mut() {
@@ -721,6 +725,12 @@ impl Cx {
 
     /// What the binding at `level` glued by `glue` is defined as, the
     /// innermost definition first.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the stack of definitions from the innermost: linear in the number
+    /// in force, at worst. It counts a look at the stack, and one read when it
+    /// finds one, as [`Cx::def`] does.
     pub fn glued_def(&self, level: Lvl, glue: usize) -> Option<&Value> {
         self.ask_defs();
         let found = self
@@ -734,6 +744,11 @@ impl Cx {
 
     /// The level of each binding a branch defined, the value it was bound to
     /// and the constructor the branch takes it to be, the innermost first.
+    ///
+    /// # Cost
+    ///
+    /// Lazy: each step of the iterator looks at one definition, so a walk to the
+    /// end is linear in the number in force.
     pub fn bound_values(&self) -> impl Iterator<Item = (Lvl, &Value, &Value)> {
         self.defs.iter().rev().filter_map(|def| {
             def.bound
@@ -747,6 +762,11 @@ impl Cx {
     /// its value puts these in force. Each one kept has the number it was
     /// pushed with, so a cached value is read under these only where every
     /// definition below it is the same.
+    ///
+    /// # Cost
+    ///
+    /// One pass over the definitions in force, and a clone of each kept: linear
+    /// in their number.
     pub fn defs_as_values(&self) -> SavedDefs {
         self.ask_defs();
         SavedDefs {
@@ -3086,6 +3106,12 @@ fn float_call(
 
 /// The name of the field of the float `from_bits` gives, which a float
 /// literal projects: `x` of `from_bits(p, n).x` (`lang.md` 2.11).
+///
+/// # Cost
+///
+/// One [`crate::float::precision_at`] of the precision, which forces it, one
+/// result type of `from_bits` at two arguments, and one lookup of a
+/// telescope.
 pub fn from_bits_field(cx: &Cx, precision: &Value) -> Result<Option<Name>, CoreError> {
     let Some(from_bits) = cx.signature.builtins().global(Known::FloatsFromBits) else {
         return Ok(None);

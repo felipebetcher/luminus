@@ -767,6 +767,11 @@ fn eval_form<S: Terms>(
 
 /// A constructor applied to `args`, with `zero` read as `Nat(0)` and `succ`
 /// of a literal as the next literal (`lang.md` 2.11). Each of those is a step.
+///
+/// # Cost
+///
+/// Constant: a few lookups in the builtins, and one step counted where a
+/// number is made.
 pub(crate) fn make_ctor<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: CtorId,
@@ -2229,6 +2234,11 @@ pub(crate) fn unfold_once<S: Terms>(
 
 /// What [`unfold_once`] gives, for a value a walk passes through: the step
 /// the value kept, or one taken now and not kept.
+///
+/// # Cost
+///
+/// One lookup of the step the value kept; otherwise that of the step taken,
+/// which [`unfold_once`] says.
 pub(crate) fn step_through<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,

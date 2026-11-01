@@ -2293,6 +2293,10 @@ fn open_branch(
 
 /// The cell of the value the binding at `level` is glued to, which a
 /// definition of the binding is made for.
+///
+/// # Cost
+///
+/// One lookup of the environment at `level`: logarithmic in its length.
 pub fn glue_of(env: &Env, level: Lvl) -> Option<usize> {
     match env.at_level(level)? {
         Value::Unfold(UnfoldHead::Local(own), _, value) if *own == level => Some(value.address()),

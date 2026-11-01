@@ -873,6 +873,10 @@ fn vector_rep<S: Terms>(
 /// `count(lanes)` of `simd.lus` where `lanes` computes to one of the
 /// constructors of `Lanes`, `.X2` to `.X64`: 2 to 64, each twice the one
 /// before.
+///
+/// # Cost
+///
+/// One [`whnf`] of `lanes`, then a look at each of the six constructors.
 pub(crate) fn lane_count<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     lanes: &Value,

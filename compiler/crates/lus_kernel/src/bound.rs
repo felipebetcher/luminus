@@ -38,6 +38,12 @@ pub(crate) struct Bound {
 /// `None` where it holds no such part. Only what conversion compares by its
 /// parts is read: a closure is compared by its body, which conversion reads
 /// in its turn.
+///
+/// # Cost
+///
+/// One walk of the parts of `value` that conversion compares by their parts,
+/// stopping at closures, with one comparison of each part against each
+/// binding a branch refines.
 pub(crate) fn read<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -187,6 +193,10 @@ fn is_value<S: Terms>(
 /// so: its problem is the one the checker read, where a binding is its value
 /// and the hypothesis of the branch says which constructor it is (`lang.md`
 /// 2.6, 3.1).
+///
+/// # Cost
+///
+/// That of `run`, and two writes of a flag.
 pub(crate) fn as_they_are<S: Terms, T>(
     kernel: &mut Kernel<'_, S>,
     run: impl FnOnce(&mut Kernel<'_, S>) -> T,

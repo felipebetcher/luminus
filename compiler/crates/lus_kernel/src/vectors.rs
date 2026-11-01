@@ -36,6 +36,10 @@ pub(crate) struct VectorCall<'a> {
 impl<'a> VectorCall<'a> {
     /// The parts of `value` when it is the field 0 of a call of `splat` or
     /// of `insert`.
+    ///
+    /// # Cost
+    ///
+    /// Constant: a look at the head and the spine.
     pub(crate) fn read(value: &'a Value, splat: GlobalId, insert: GlobalId) -> Option<Self> {
         let ValueKind::Global(head, spine) = value.kind() else {
             return None;
@@ -95,6 +99,11 @@ fn makers(builtins: &Builtins) -> Option<(GlobalId, GlobalId)> {
 /// of value form, or the field 0 of one. `None` when it is no such value.
 /// The chain of `insert`s is walked in a loop, so a literal of 64 lanes
 /// costs no stack.
+///
+/// # Cost
+///
+/// One [`whnf`] for each call of the chain, `insert` down to `splat`, with a
+/// look at its keys, its item and its index: linear in the number of lanes.
 pub fn constant<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -160,6 +169,10 @@ pub fn is_value<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<b
 
 /// True when `value` is a call of `splat` or `insert` of value form, the
 /// call itself: its field 0 is a vector constant.
+///
+/// # Cost
+///
+/// That of [`constant`].
 pub fn is_value_call<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<bool, Refusal> {
     let ValueKind::Global(_, spine) = value.kind() else {
         return Ok(false);
@@ -173,6 +186,11 @@ pub fn is_value_call<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Res
 /// True when the term `at` is a vector constant as it is written: a call of
 /// `splat` or `insert` of value form, or the field 0 of one. The keys are
 /// constructors, written the same at every call of the chain.
+///
+/// # Cost
+///
+/// A look at each term of the chain, `insert` down to `splat`: linear in the
+/// number of lanes written. Nothing is evaluated.
 pub fn is_value_term<S: Terms>(kernel: &Kernel<'_, S>, at: TermId) -> bool {
     let store = kernel.store;
     let builtins = kernel.signature.builtins();

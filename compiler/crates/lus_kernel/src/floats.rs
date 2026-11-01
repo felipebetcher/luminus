@@ -639,6 +639,11 @@ mod arithmetic {
     }
 
     /// The bits an operation of arithmetic gives of these operands.
+    ///
+    /// # Cost
+    ///
+    /// One rounding of the exact result, on integers of a few hundred bits at
+    /// most: constant for each precision.
     pub fn outcome(op: FloatOp, precision: Precision, operands: &[u128]) -> Option<u128> {
         let format = Format::of(precision);
         let flip = |b: u128| b ^ (1u128 << (format.exponent + format.fraction));

@@ -46,6 +46,10 @@ impl Lanes {
     ];
 
     /// The number of lanes, `count(lanes)` of `simd.lus`.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn count(self) -> u32 {
         match self {
             Lanes::X2 => 2,
@@ -58,6 +62,10 @@ impl Lanes {
     }
 
     /// The name of its constructor in `simd.lus`.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn name(self) -> &'static str {
         match self {
             Lanes::X2 => "X2",
@@ -102,6 +110,11 @@ pub enum Vector {
 
 /// Reads a type as a vector type. The type is forced, and so are its width
 /// and its count.
+///
+/// # Cost
+///
+/// One [`force_at`] of the type, then one of its width and one of its count;
+/// the cost of each is that of forcing the value.
 pub fn vector_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Vector, CoreError> {
     let builtins = *cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
@@ -126,6 +139,10 @@ pub fn vector_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Vector, CoreError> {
 
 /// A key of `Vector` read as a count of lanes: the value is forced, and
 /// `None` when it is not one of the six constructors of `Lanes`.
+///
+/// # Cost
+///
+/// One [`force_at`] of the value, then a look at each of the six constructors.
 pub fn lanes_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Lanes>, CoreError> {
     let builtins = *cx.signature().builtins();
     let Value::Ctor(ctor, args) = force_at(cx, value.clone(), rec)? else {
@@ -166,6 +183,11 @@ struct Link<T> {
 /// `insert` of the same keys, a `usize` literal below the count and such an
 /// item into one, or the vector field of either. Neither call has a rule, so
 /// each stands as its own value, as `from_bits` of an integer literal does.
+///
+/// # Cost
+///
+/// One [`force_at`] for each call of the chain, `insert` down to `splat`, and
+/// a look at its keys and its item: linear in the number of lanes written.
 pub fn literal_call(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
     let mut value = force_at(cx, value.clone(), rec)?;
     let mut outer = true;
@@ -247,6 +269,11 @@ fn link_of_value(
 /// constructor, each item an integer literal of the lane type and each index
 /// a `usize` literal below the count. The outermost term may be the call
 /// itself. Lane `i` is the item of the outermost call that writes it.
+///
+/// # Cost
+///
+/// One look at each term of the chain, `insert` down to `splat`, then one
+/// write of each item: linear in the number of lanes.
 pub fn literal_term(cx: &Cx, term: TermId) -> Option<Literal> {
     let mut links = Vec::new();
     let mut at = term;

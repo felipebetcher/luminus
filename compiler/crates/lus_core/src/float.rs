@@ -473,6 +473,10 @@ pub fn from_integer(number: i128, precision: Precision) -> u64 {
 /// default environment. `None` for any other operation and where the result
 /// is a NaN: which NaN is the target's, so no literal stands for it
 /// (`lang.md` 2.11).
+///
+/// # Cost
+///
+/// Constant: one operation on the floats of Rust.
 pub fn arithmetic(op: FloatOp, precision: Precision, operands: &[u64]) -> Option<u64> {
     match precision {
         Precision::Single => {

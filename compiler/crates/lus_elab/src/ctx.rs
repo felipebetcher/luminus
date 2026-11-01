@@ -1871,6 +1871,11 @@ impl<'s> Ctx<'s> {
 
     /// Says that the core binds the innermost local too, so its value moved
     /// into it (`lang.md` 4.6).
+    ///
+    /// # Cost
+    ///
+    /// Constant: it changes the innermost local in place and counts one edit of
+    /// the scope.
     pub fn mark_moved_in(&mut self) {
         self.scope_edits += 1;
         if let Some(local) = self.locals.last_mut() {
@@ -4094,6 +4099,12 @@ impl<'s> Ctx<'s> {
     /// Runs `run` with every binding a branch refined read as its value:
     /// a hole reads it so, with the hypothesis of the branch that says which
     /// constructor it is (`lang.md` 2.6, 3.1).
+    ///
+    /// # Cost
+    ///
+    /// That of `run`. Where a branch defined a binding whose value computes to no
+    /// constructor, one [`lus_core::eval::Cx::defs_as_values`] and two swaps of
+    /// the definitions in force.
     pub(crate) fn bindings_as_values<T>(&mut self, run: impl FnOnce(&mut Ctx) -> T) -> T {
         if !self.cx.has_bound_values() {
             return run(self);
@@ -5099,6 +5110,11 @@ impl<'s> Ctx<'s> {
     /// Hands `named` to the cast put off whose unknown is `value`, to be
     /// made equal to it once the cast is in. False when `value` stands for
     /// no cast that waits.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::force`] of the value, and one of the unknown of each cast that
+    /// waits: linear in their number.
     pub fn name_by_cast(&mut self, value: &Value, named: NamedBy) -> Elab<bool> {
         let Value::Flex(meta, _) = self.force(value)? else {
             return Ok(false);
