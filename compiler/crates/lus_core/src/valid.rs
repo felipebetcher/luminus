@@ -990,7 +990,7 @@ impl Walk<'_> {
         }
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let params = cx.store().telescope_len(decl.params) as usize;
-        let ctors = decl.ctors.clone();
+        let ctors = &decl.ctors;
         let Some(given) = args.get(..params) else {
             return self.open(whole);
         };
@@ -1000,9 +1000,9 @@ impl Walk<'_> {
         let env = Env::empty().extend(given.iter().cloned());
         self.formers.push(id);
         let mut records = Vec::with_capacity(ctors.len());
-        for ctor in &ctors {
+        for ctor in ctors {
             let fields = crate::layout::ctor_fields(cx, *ctor)?;
-            match self.fields(cx, &fields, env.clone(), rec)? {
+            match self.fields(cx, fields, env.clone(), rec)? {
                 Ok(laid) => records.push(laid),
                 Err(fails) => {
                     self.formers.pop();
@@ -1656,7 +1656,7 @@ impl Judge<'_> {
                 let params = self.cx.store().telescope_len(decl.params) as usize;
                 let ctors = decl.ctors.clone();
                 let number = ctors.iter().position(|known| known == ctor);
-                let fields = crate::layout::ctor_fields(self.cx, *ctor)?;
+                let fields = crate::layout::ctor_fields(self.cx, *ctor)?.to_vec();
                 if let Some(number) = number
                     && let Some(given) = args.get(..params)
                     && let Some(values) = values.get(params..)

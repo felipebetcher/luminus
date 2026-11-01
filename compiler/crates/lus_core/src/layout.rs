@@ -780,10 +780,7 @@ fn record_fields(
     let (binders, env) = match forced {
         Value::TupleTy(closure, _) => {
             let binders = cx.store().telescope(closure.telescope);
-            (
-                binders.ok_or(CoreError::BadId)?.to_vec(),
-                closure.env.clone(),
-            )
+            (binders.ok_or(CoreError::BadId)?, closure.env.clone())
         }
         Value::TypeCon(id, args) => {
             let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
@@ -974,7 +971,7 @@ pub(crate) fn decided(
 ) -> Result<bool, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let params = cx.store().telescope_len(decl.params) as usize;
-    let ctors = decl.ctors.clone();
+    let ctors = &decl.ctors;
     let Some(given) = args.get(..params) else {
         return Ok(false);
     };
@@ -983,7 +980,7 @@ pub(crate) fn decided(
         first = first.max(highest(arg, rec)?);
     }
     let none = BTreeMap::new();
-    for &ctor in &ctors {
+    for &ctor in ctors {
         let binders = ctor_fields(cx, ctor)?;
         let mut env = Env::empty().extend(given.iter().cloned());
         for (at, binder) in binders.iter().enumerate() {
@@ -997,7 +994,7 @@ pub(crate) fn decided(
     }
     let mut next = first;
     let mut results: Vec<Vec<Value>> = Vec::with_capacity(ctors.len());
-    for &ctor in &ctors {
+    for &ctor in ctors {
         let decl = *cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
         let mut env = Env::empty().extend(given.iter().cloned());
         for _ in 0..cx.store().telescope_len(decl.fields) {
@@ -1607,7 +1604,7 @@ impl Walk<'_> {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let params = cx.store().telescope_len(decl.params) as usize;
         let indices = cx.store().telescope_len(decl.indices) as usize;
-        let ctors = decl.ctors.clone();
+        let ctors = &decl.ctors;
         if args.len() != params.saturating_add(indices) {
             return Ok(None);
         }
@@ -1648,9 +1645,9 @@ impl Walk<'_> {
         let env = Env::empty().extend(given.iter().cloned());
         self.formers.push((id, given.to_vec()));
         let mut records = Vec::with_capacity(ctors.len());
-        for ctor in &ctors {
+        for ctor in ctors {
             let fields = ctor_fields(cx, *ctor)?;
-            match self.record(cx, &fields, env.clone(), rec, true)? {
+            match self.record(cx, fields, env.clone(), rec, true)? {
                 Some(record) => records.push(record),
                 None => {
                     self.formers.pop();
@@ -1920,18 +1917,16 @@ fn niche_shape(records: &[Laid], among: &BigUint) -> Option<Laid> {
 ///
 /// # Cost
 ///
-/// Copies the fields of the constructor: linear in their number.
+/// Two lookups, and the fields are borrowed.
 ///
 /// # Called by
 ///
 /// [`Walk::former`], `crate::valid::Walk::former`.
-pub(crate) fn ctor_fields(cx: &Cx, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
-    let fields = cx
-        .signature()
+pub(crate) fn ctor_fields(cx: &Cx, ctor: CtorId) -> Result<&[Binder], CoreError> {
+    cx.signature()
         .ctor(ctor)
         .and_then(|decl| cx.store().telescope(decl.fields))
-        .ok_or(CoreError::BadId)?;
-    Ok(fields.to_vec())
+        .ok_or(CoreError::BadId)
 }
 
 /// The values each field of a record holds by the fields held at `0` beside

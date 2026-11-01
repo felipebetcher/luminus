@@ -166,14 +166,15 @@ pub fn known_of(
         return Ok(None);
     };
     let binders = cx.store().telescope(closure.telescope);
-    let binders = binders.ok_or(CoreError::BadId)?.to_vec();
-    let [binder] = binders.as_slice() else {
+    let [binder] = binders.ok_or(CoreError::BadId)? else {
         return Ok(None);
     };
     let of = eval_at(cx, &closure.env, binder.ty, rec)?;
     let fresh = Value::var(depth);
     let result = crate::eval::close_body(cx, &closure, std::slice::from_ref(&fresh), rec)?;
-    let Some((said, value)) = filled_of(cx, &result, rec)? else {
+    // The type the fact names is the one of its binder: it is compared
+    // where the fact is read.
+    let Some((_, value)) = filled_of(cx, &result, rec)? else {
         return Ok(None);
     };
     let is_binder = matches!(
@@ -183,9 +184,6 @@ pub fn known_of(
     if !is_binder {
         return Ok(None);
     }
-    // The type the fact names is the one of its binder: it is compared
-    // where the fact is read.
-    let _ = said;
     Ok(Some(Known::Every(of, proof.clone())))
 }
 
@@ -576,10 +574,7 @@ pub fn in_hand(
         let (binders, env) = match force_at(cx, ty.clone(), rec)? {
             Value::TupleTy(closure, _) => {
                 let binders = cx.store().telescope(closure.telescope);
-                (
-                    binders.ok_or(CoreError::BadId)?.to_vec(),
-                    closure.env.clone(),
-                )
+                (binders.ok_or(CoreError::BadId)?, closure.env.clone())
             }
             Value::TypeCon(id, args) => {
                 let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -591,8 +586,7 @@ pub fn in_hand(
                     .signature()
                     .ctor(*ctor)
                     .and_then(|decl| cx.store().telescope(decl.fields))
-                    .ok_or(CoreError::BadId)?
-                    .to_vec();
+                    .ok_or(CoreError::BadId)?;
                 let Some(given) = args.get(..params) else {
                     return Ok(false);
                 };
@@ -668,7 +662,7 @@ pub fn in_hand_typed(
     let (binders, env, parts) = match (force_at(cx, value.clone(), rec)?, shape) {
         (Value::Tuple(_, fields), Value::TupleTy(closure, _)) => {
             let binders = cx.store().telescope(closure.telescope);
-            let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+            let binders = binders.ok_or(CoreError::BadId)?;
             (binders, closure.env.clone(), fields.to_vec())
         }
         (Value::Ctor(id, args), Value::TypeCon(former, given)) => {
@@ -679,7 +673,7 @@ pub fn in_hand_typed(
             let declared = cx.signature().type_con(former).ok_or(CoreError::BadId)?;
             let params = cx.store().telescope_len(declared.params) as usize;
             let binders = cx.store().telescope(decl.fields);
-            let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+            let binders = binders.ok_or(CoreError::BadId)?;
             let (Some(given), Some(fields)) = (given.get(..params), args.get(params..)) else {
                 return Ok(false);
             };

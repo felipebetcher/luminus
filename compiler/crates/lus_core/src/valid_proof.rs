@@ -689,7 +689,7 @@ impl Build<'_> {
                     return Ok(None);
                 };
                 (
-                    ctor_fields(self.cx, ctor)?,
+                    ctor_fields(self.cx, ctor)?.to_vec(),
                     Env::empty().extend(given.iter().cloned()),
                     Some((ctor, given.to_vec())),
                 )
@@ -783,7 +783,7 @@ impl Build<'_> {
         value: Option<&Value>,
         whole_at: usize,
     ) -> Result<Option<TermId>, CoreError> {
-        let binders = ctor_fields(self.cx, ctor)?;
+        let binders = ctor_fields(self.cx, ctor)?.to_vec();
         let mut env = Env::empty().extend(params.iter().cloned());
         let mut args = Vec::with_capacity(params.len() + binders.len());
         for param in params {
