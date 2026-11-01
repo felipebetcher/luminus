@@ -36,21 +36,6 @@ pub enum Order {
 }
 
 impl Order {
-    /// The name of its constructor.
-    ///
-    /// # Cost
-    ///
-    /// Constant: one match.
-    pub fn name(self) -> &'static str {
-        match self {
-            Order::Relaxed => "Relaxed",
-            Order::Acquire => "Acquire",
-            Order::Release => "Release",
-            Order::AcquireRelease => "AcquireRelease",
-            Order::Sequential => "Sequential",
-        }
-    }
-
     /// The constructor as a program writes it.
     ///
     /// # Cost
@@ -466,15 +451,11 @@ impl Walk<'_> {
         else {
             return Ok(Vec::new());
         };
-        let binders = self
-            .cx
-            .store()
-            .telescope(telescope)
-            .ok_or(CoreError::BadId)?
-            .to_vec();
+        let cx = self.cx;
+        let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
         let mut scope = Scope::default();
         let mut given = values.iter();
-        for binder in &binders {
+        for binder in binders {
             let var = Value::var(scope.here.level());
             let here = match binder.key {
                 true => given.next().cloned().ok_or(CoreError::Malformed)?,
