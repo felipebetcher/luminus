@@ -58,7 +58,7 @@ use crate::eval::{
     Cx, Decisions, Unfolding, apply_at, close_body, force_at, force_at_with, global_value,
     open_telescope,
 };
-use crate::ids::{GlobalId, Lvl, TermId};
+use crate::ids::{GlobalId, IdHash, Lvl, TermId};
 use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -701,7 +701,7 @@ struct Translation<'a> {
     narrowed: Vec<(usize, Option<Width>)>,
     /// The first unknown of each kind and each list of arguments, by the
     /// identities of the arguments. The values are those `named` keeps.
-    by_identity: HashMap<(Kind, Vec<Identity>), usize>,
+    by_identity: HashMap<(Kind, Vec<Identity>), usize, IdHash>,
 }
 
 impl<'a> Translation<'a> {
@@ -721,7 +721,7 @@ impl<'a> Translation<'a> {
             levels,
             marks: Vec::new(),
             narrowed: Vec::new(),
-            by_identity: HashMap::new(),
+            by_identity: HashMap::default(),
         }
     }
 
@@ -1696,15 +1696,16 @@ impl<'a> Translation<'a> {
         kind: Kind,
         args: &[Value],
     ) -> Result<Option<usize>, CoreError> {
-        if let Some(mut key) = identities(args) {
-            if let Some(at) = self.by_identity.get(&(kind, key.clone())) {
+        if let Some(key) = identities(args) {
+            let mut key = (kind, key);
+            if let Some(at) = self.by_identity.get(&key) {
                 return Ok(Some(*at));
             }
             // A product does not depend on the order of its two parts
             // (`lang.md` 3.1).
             if kind == Kind::Product {
-                key.reverse();
-                if let Some(at) = self.by_identity.get(&(kind, key)) {
+                key.1.reverse();
+                if let Some(at) = self.by_identity.get(&key) {
                     return Ok(Some(*at));
                 }
             }

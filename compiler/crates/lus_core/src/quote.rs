@@ -1378,10 +1378,6 @@ fn closed_telescope<S: Sink>(
     Ok(sink.telescope(cx, &out))
 }
 
-/// A local function, built again over a fresh variable for each of its binders
-/// and one for itself. Its telescope and its result are not under the
-/// function; its body is, after the binders, and there the function is index
-/// zero.
 /// What a binding with no definition names, written back out: the binding
 /// with its name as its body, `{ name = call; name }`. It is a binding of
 /// its own, so a term read back names a value of its own too, and never the
@@ -1419,6 +1415,10 @@ fn quote_bound<V: Vars, S: Sink>(
     Ok(sink.term(cx, Term::Let(made)))
 }
 
+/// A local function, built again over a fresh variable for each of its binders
+/// and one for itself. Its telescope and its result are not under the
+/// function; its body is, after the binders, and there the function is index
+/// zero.
 #[allow(clippy::too_many_arguments)]
 fn quote_fix<V: Vars, S: Sink>(
     cx: &mut Cx,

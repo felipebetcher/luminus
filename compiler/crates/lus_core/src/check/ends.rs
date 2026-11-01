@@ -30,7 +30,7 @@ use std::collections::{BTreeSet, HashSet};
 use crate::children::{children, running_parts};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
-use crate::ids::{CtorId, GlobalId, Lvl, Origin, TelescopeId, TermId, TypeConId};
+use crate::ids::{CtorId, GlobalId, IdHash, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::{PiClass, Term, Unfold, Written};
@@ -275,7 +275,7 @@ fn walk(
         rec,
         fields,
         held,
-        &mut HashSet::new(),
+        &mut HashSet::default(),
     )
 }
 
@@ -292,7 +292,7 @@ fn walk_in(
     rec: u32,
     fields: Fields,
     held: bool,
-    seen: &mut HashSet<(TermId, bool)>,
+    seen: &mut HashSet<(TermId, bool), IdHash>,
 ) -> Result<Option<Origin>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
