@@ -354,21 +354,19 @@ pub fn type_of_at(
             let Value::Pi(closure, _) = force_at(cx, callee, next)? else {
                 return Err(CoreError::Malformed);
             };
-            let terms = cx.store().terms(args).to_vec();
+            let terms = cx.store().terms(args);
             if cx.store().telescope_len(closure.telescope) as usize != terms.len() {
                 return Err(CoreError::Arity);
             }
-            let env = locals.env().clone();
             let mut values = Vec::with_capacity(terms.len());
-            for argument in terms {
-                values.push(eval_at(cx, &env, argument, next)?);
+            for &argument in terms {
+                values.push(eval_at(cx, locals.env(), argument, next)?);
             }
             close_body(cx, &closure, &values, next)
         }
         Term::Let(id) => {
             let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
-            let env = locals.env().clone();
-            let ty = eval_at(cx, &env, data.ty, next)?;
+            let ty = eval_at(cx, locals.env(), data.ty, next)?;
             let here = locals.len();
             let bound = (ty, data.written, data.value);
             let made = push_let(cx, locals, bound, next)
@@ -379,16 +377,12 @@ pub fn type_of_at(
         }
         // A tuple carries the term of its type, so that its type is read off
         // it and the usage pass finds the class of each field (`lang.md` 2.13).
-        Term::Tuple(ty, _) => {
-            let env = locals.env().clone();
-            eval_at(cx, &env, ty, next)
-        }
+        Term::Tuple(ty, _) => eval_at(cx, locals.env(), ty, next),
         Term::Proj(base, field, _) => {
             let base_type = type_of_at(cx, levels, locals, base, next)?;
             // The type of a field stands on the fields before it, so the base
             // is needed and not only its type.
-            let env = locals.env().clone();
-            let value = eval_at(cx, &env, base, next)?;
+            let value = eval_at(cx, locals.env(), base, next)?;
             let (_, ty) = field_type_at(cx, &value, &base_type, field, next)?;
             Ok(ty)
         }
@@ -402,25 +396,23 @@ pub fn type_of_at(
                     return Err(CoreError::Malformed);
                 }
             }
-            let env = locals.env().clone();
-            let scrutinee = eval_at(cx, &env, data.scrutinee, next)?;
-            eval_at(cx, &env.push(scrutinee), data.motive, next)
+            let scrutinee = eval_at(cx, locals.env(), data.scrutinee, next)?;
+            eval_at(cx, &locals.env().push(scrutinee), data.motive, next)
         }
         Term::Fix(id) => {
             let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-            let env = locals.env().clone();
             // A `loop` of no state is called where it is written
             // (`lang.md` 2.14), so it is a value of its result type. A local
             // function of no parameter is a function like any other, called
             // with `()` (`lang.md` 2.3).
             if data.kind == FixKind::Loop && cx.store().telescope_len(data.telescope) == 0 {
-                return eval_at(cx, &env, data.result, next);
+                return eval_at(cx, locals.env(), data.result, next);
             }
             let pi = cx.store_mut().add(
                 Term::Pi(data.telescope, data.result, PiClass::Computed),
                 Origin::CHECKER,
             );
-            eval_at(cx, &env, pi, next)
+            eval_at(cx, locals.env(), pi, next)
         }
         // A `Nat` literal has the type the checker knows by name (`lang.md`
         // 2.11). A builtin the signature never got is a declaration the core
@@ -515,8 +507,7 @@ fn sized_type(
     let ([_, long, count], true) = (sides.as_ref(), id == eq) else {
         return Err(CoreError::Malformed);
     };
-    let env = locals.env().clone();
-    let items = eval_at(cx, &env, list, rec)?;
+    let items = eval_at(cx, locals.env(), list, rec)?;
     let head = global_value(cx, length)?;
     let measured = apply(cx, head, Args::from([cell, items]))?;
     if !same(cx, levels, locals.depth(), &measured, long, rec)? {
@@ -556,8 +547,7 @@ pub fn push_let(
         }
         return Ok(level);
     }
-    let env = locals.env().clone();
-    let value = eval_at(cx, &env, value, rec)?;
+    let value = eval_at(cx, locals.env(), value, rec)?;
     Ok(locals.push_defined(ty, value))
 }
 
@@ -611,8 +601,7 @@ fn lam_result(
         .ok_or(CoreError::BadId)?
         .to_vec();
     for binder in &binders {
-        let env = locals.env().clone();
-        let ty = eval_at(cx, &env, binder.ty, rec)?;
+        let ty = eval_at(cx, locals.env(), binder.ty, rec)?;
         // A binder declared `1` or `*` that is no key is a variable of the
         // program: a function it holds is not known (`lang.md` 2.15).
         let held = class_at(cx, locals, binder.written, &ty)?;
@@ -741,8 +730,7 @@ fn type_value(
     if !matches!(force_at(cx, sort, rec)?, Value::Sort(..)) {
         return Err(CoreError::Malformed);
     }
-    let env = locals.env().clone();
-    eval_at(cx, &env, ty, rec)
+    eval_at(cx, locals.env(), ty, rec)
 }
 
 /// The class of a type that stands under the binders of `locals`, with a
@@ -866,8 +854,7 @@ fn is_content_of_array(
     if !same(cx, levels, depth, found, &cells, rec)? {
         return Ok(false);
     }
-    let env = locals.env().clone();
-    let value = eval_at(cx, &env, term, rec)?;
+    let value = eval_at(cx, locals.env(), term, rec)?;
     has_length(cx, levels, locals, &value, &cell, &parts.1, rec)
 }
 
@@ -1139,8 +1126,7 @@ fn array_literal(
         Term::Repeat(_, item, count) => {
             of_type(cx, levels, locals, item, &elem, rec)?;
             is_nat(cx, levels, locals, count, rec)?;
-            let env = locals.env().clone();
-            eval_at(cx, &env, count, rec)?
+            eval_at(cx, locals.env(), count, rec)?
         }
         _ => return Ok(None),
     };
@@ -1652,11 +1638,11 @@ pub fn field_type(
 ///
 /// # Cost
 ///
-/// Forces the type of the base once, copies the binders of its record (linear
-/// in the number of fields), and projects the value of every field before the
-/// one asked for to build the environment its type stands in. So one call is
-/// linear in the number of the field plus the width of the record, and a path
-/// of `k` fields costs `k` such calls.
+/// Forces the type of the base once and projects the value of every field
+/// before the one asked for to build the environment its type stands in, on
+/// top of the parameters of the type. So one call is linear in the number of
+/// the field plus the parameters, and a path of `k` fields costs `k` such
+/// calls.
 ///
 /// # Called by
 ///
@@ -1681,9 +1667,8 @@ pub fn field_type_at(
             let binders = cx
                 .store()
                 .telescope(closure.telescope)
-                .ok_or(CoreError::BadId)?
-                .to_vec();
-            field_under(cx, closure.env.clone(), &binders, base, field, next)
+                .ok_or(CoreError::BadId)?;
+            field_under(cx, closure.env.clone(), binders, base, field, next)
         }
         Value::TypeCon(id, args) => {
             let (only, params_id) = {
@@ -1700,16 +1685,12 @@ pub fn field_type_at(
             if !decl.result_indices.is_empty() {
                 return Err(CoreError::Malformed);
             }
-            let binders = cx
-                .store()
-                .telescope(decl.fields)
-                .ok_or(CoreError::BadId)?
-                .to_vec();
+            let binders = cx.store().telescope(decl.fields).ok_or(CoreError::BadId)?;
             // The fields of the constructor stand under the parameters of the
             // type, which the scrutinee's type holds first.
-            let given = args.get(..params).ok_or(CoreError::Malformed)?.to_vec();
-            let env = Env::empty().extend(given);
-            field_under(cx, env, &binders, base, field, next)
+            let given = args.get(..params).ok_or(CoreError::Malformed)?;
+            let env = Env::empty().extend(given.iter().cloned());
+            field_under(cx, env, binders, base, field, next)
         }
         // A field of anything else is a term that cannot be.
         _ => Err(CoreError::Malformed),
@@ -2173,11 +2154,10 @@ fn open_branch(
     // The same question typing the `match` asks, so that neither entry point
     // takes a scrutinee the other refuses.
     let forced = check_scrutinee(cx, data, &written, rec)?;
-    let env = locals.env().clone();
     // The value the scrutinee has where the `match` stands: a binding is
     // read through to the value it was bound to, which the hypothesis of
     // the branch speaks of (`lang.md` 2.6).
-    let scrutinee = see_through_local(cx, eval_at(cx, &env, data.scrutinee, rec)?, rec)?;
+    let scrutinee = see_through_local(cx, eval_at(cx, locals.env(), data.scrutinee, rec)?, rec)?;
     // The scrutinee is a path (`lang.md` 2.10), and only a bare variable that
     // nothing has defined learns what the branch says it is.
     let variable = match &scrutinee {
@@ -2444,8 +2424,7 @@ fn read_hypotheses(
         if !matches!(force_at(cx, sort, rec)?, Value::Sort(..)) {
             return Err(CoreError::Malformed);
         }
-        let env = locals.env().clone();
-        let ty = eval_at(cx, &env, binder.ty, rec)?;
+        let ty = eval_at(cx, locals.env(), binder.ty, rec)?;
         let Value::TypeCon(id, args) = force_at(cx, ty.clone(), rec)? else {
             return Err(CoreError::Malformed);
         };
@@ -2621,17 +2600,15 @@ pub fn typed_against(
             Some((callee, cx.store().terms(args).to_vec(), false))
         }
         Term::Tuple(ty, fields) => {
-            let env = locals.env().clone();
-            let ty = eval_at(cx, &env, ty, next)?;
+            let ty = eval_at(cx, locals.env(), ty, next)?;
             Some((ty, cx.store().terms(fields).to_vec(), true))
         }
         _ => None,
     };
     if let Some((ty, args, tuple)) = parts {
-        let env = locals.env().clone();
         let mut values = Vec::with_capacity(args.len());
         for arg in &args {
-            values.push(eval_at(cx, &env, *arg, next)?);
+            values.push(eval_at(cx, locals.env(), *arg, next)?);
         }
         let closure = match force_at(cx, ty, next)? {
             Value::Pi(closure, _) if !tuple => closure,
@@ -2700,23 +2677,14 @@ fn ctor_branch(
     if applied.len() < arity {
         return Err(CoreError::Malformed);
     }
-    let params: Vec<Value> = applied.iter().take(arity).cloned().collect();
-    let indices: Vec<Value> = applied.iter().skip(arity).cloned().collect();
-    let written = cx.store().terms(decl.result_indices).to_vec();
-    let index_binders = cx
-        .store()
-        .telescope(indices_id)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
+    let (params, indices) = applied.split_at(arity);
+    let written = cx.store().terms(decl.result_indices);
+    let index_binders = cx.store().telescope(indices_id).ok_or(CoreError::BadId)?;
     if written.len() != indices.len() || index_binders.len() != indices.len() {
         return Err(CoreError::Malformed);
     }
 
-    let binders = cx
-        .store()
-        .telescope(decl.fields)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
+    let binders = cx.store().telescope(decl.fields).ok_or(CoreError::BadId)?;
     // The body of a constructor's branch stands under the fields the
     // constructor declares, which is what evaluation and quoting count too, so
     // the names are for printing only: a term the checker made may give fewer,
@@ -2725,9 +2693,10 @@ fn ctor_branch(
     if cx.store().names(branch.names).len() > binders.len() {
         return Err(CoreError::Malformed);
     }
-    let mut env = Env::empty().extend(params.iter().cloned());
+    let base = Env::empty().extend(params.iter().cloned());
+    let mut env = base.clone();
     let mut fields = Vec::with_capacity(binders.len());
-    for binder in &binders {
+    for binder in binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
         let class = held_at(cx, locals, subject.holder, binder.written, &ty)?;
         let level = locals.push_bound(ty);
@@ -2741,10 +2710,10 @@ fn ctor_branch(
     // The type of an index is read at the indices before it, where the
     // telescope of the type former puts it: the scrutinee's side at the
     // scrutinee's indices, the constructor's side at its own.
-    let mut scrutinee_env = Env::empty().extend(params.iter().cloned());
-    let mut ctor_env = scrutinee_env.clone();
+    let mut scrutinee_env = base.clone();
+    let mut ctor_env = base;
     let mut queue: VecDeque<Equation> = VecDeque::with_capacity(written.len());
-    for ((term, index), binder) in written.iter().zip(indices.iter()).zip(&index_binders) {
+    for ((term, index), binder) in written.iter().zip(indices).zip(index_binders) {
         let ctor_side = eval_at(cx, &env, *term, rec)?;
         let scrutinee_ty = eval_at(cx, &scrutinee_env, binder.ty, rec)?;
         let ctor_ty = eval_at(cx, &ctor_env, binder.ty, rec)?;
@@ -2797,7 +2766,7 @@ fn ctor_branch(
         }
     }
 
-    let mut whole = params;
+    let mut whole = params.to_vec();
     whole.extend(fields);
     Ok(Taken::Whole(Value::Ctor(ctor, Args::from(whole))))
 }
@@ -2820,7 +2789,7 @@ fn split(cx: &Cx, equation: &Equation, rec: u32) -> Result<Option<Vec<Equation>>
                 return Ok(None);
             };
             let params = cx.store().telescope_len(owner.params) as usize;
-            let Some(binders) = cx.store().telescope(decl.fields).map(<[Binder]>::to_vec) else {
+            let Some(binders) = cx.store().telescope(decl.fields) else {
                 return Ok(None);
             };
             let whole = params.saturating_add(binders.len());
@@ -2837,7 +2806,7 @@ fn split(cx: &Cx, equation: &Equation, rec: u32) -> Result<Option<Vec<Equation>>
                 Env::empty().extend(mine.iter().take(params).cloned()),
                 Env::empty().extend(theirs.iter().take(params).cloned()),
             );
-            let binders = (binders.as_slice(), binders.as_slice());
+            let binders = (binders, binders);
             Ok(Some(pairs_of(
                 cx,
                 envs,
@@ -2862,8 +2831,7 @@ fn split(cx: &Cx, equation: &Equation, rec: u32) -> Result<Option<Vec<Equation>>
                 return Ok(None);
             }
             let envs = (left.env.clone(), right.env.clone());
-            let binders = (left_binders.to_vec(), right_binders.to_vec());
-            let binders = (binders.0.as_slice(), binders.1.as_slice());
+            let binders = (left_binders, right_binders);
             Ok(Some(pairs_of(cx, envs, binders, (mine, theirs), rec)?))
         }
         (Value::Nat(number), Value::Ctor(id, args))
@@ -2938,8 +2906,7 @@ fn tuple_branch(
     let binders = cx
         .store()
         .telescope(closure.telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
+        .ok_or(CoreError::BadId)?;
     // For the branch of a tuple the names are the count (`lang.md` 2.13): quoting
     // reads the body under that many binders. So they have to agree with the
     // telescope, or the body would stand in a shifted context.
@@ -2948,7 +2915,7 @@ fn tuple_branch(
     }
     let mut env = closure.env.clone();
     let mut fields = Vec::with_capacity(binders.len());
-    for binder in &binders {
+    for binder in binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
         let class = held_at(cx, locals, subject.holder, binder.written, &ty)?;
         let level = locals.push_bound(ty);
