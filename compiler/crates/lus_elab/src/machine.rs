@@ -399,8 +399,7 @@ pub fn prepare<'s>(
     let Some(src) = ctx.module_ast() else {
         return Err(never(ctx, function, "an async function in no module"));
     };
-    let root = function;
-    let built = build_part(ctx, key, function, (src, root), part, number);
+    let built = build_part(ctx, key, function, src, part, number);
     let Some((tree, number, defs)) = built? else {
         return Err(never(
             ctx,
@@ -408,8 +407,8 @@ pub fn prepare<'s>(
             "a tree of an async function that was not built",
         ));
     };
-    match defs.get(&part) {
-        Some((ty, value)) => Ok((tree, number, *ty, *value)),
+    match defs {
+        Some((ty, value)) => Ok((tree, number, ty, value)),
         None => Err(never(
             ctx,
             function,
@@ -425,10 +424,10 @@ fn build_part<'s>(
     ctx: &mut Ctx<'s>,
     key: (ModuleId, ExprId),
     function: ExprId,
-    (src, root): (&'s Ast, ExprId),
+    src: &'s Ast,
     part: Part,
     number: u32,
-) -> Elab<Option<(&'s Ast, u32, BTreeMap<Part, (Option<ExprId>, ExprId)>)>> {
+) -> Elab<Option<(&'s Ast, u32, Option<(Option<ExprId>, ExprId)>)>> {
     Ok(match part {
         Part::Of(MachinePart::Plain) => {
             if ctx
@@ -436,12 +435,12 @@ fn build_part<'s>(
                 .get(&key)
                 .is_none_or(|known| known.plain.is_none())
             {
-                let made = build_plain(ctx, function, (src, root), number.saturating_add(2))?;
+                let made = build_plain(ctx, function, src, number.saturating_add(2))?;
                 if let Some(known) = ctx.machines_mut().get_mut(&key) {
                     known.plain = Some(made);
                 }
             }
-            plain_of(ctx, key)
+            built_part(ctx, key, part)
         }
         _ => {
             // A part that failed and left no type is the cause of what the
@@ -467,7 +466,7 @@ fn build_part<'s>(
                 .get(&key)
                 .is_none_or(|known| known.parts.is_none())
             {
-                let made = build_parts(ctx, key, function, (src, root), number.saturating_add(3));
+                let made = build_parts(ctx, key, function, src, number.saturating_add(3));
                 let made = match made {
                     Ok(made) => made,
                     Err(error) => {
@@ -481,31 +480,25 @@ fn build_part<'s>(
                     known.parts = Some(made);
                 }
             }
-            parts_of(ctx, key)
+            built_part(ctx, key, part)
         }
     })
 }
 
-/// The tree of the plain function of a machine, with its number and its
-/// definitions.
+/// The tree of the plain function of a machine, or of its other parts,
+/// with its number and the declared type and value of `part`.
 #[allow(clippy::type_complexity)]
-fn plain_of<'s>(
+fn built_part<'s>(
     ctx: &Ctx<'s>,
     key: (ModuleId, ExprId),
-) -> Option<(&'s Ast, u32, BTreeMap<Part, (Option<ExprId>, ExprId)>)> {
-    let built = ctx.machines().get(&key)?.plain.as_ref()?;
-    Some((built.tree, built.number, built.defs.clone()))
-}
-
-/// The tree of the other parts of a machine, with its number and its
-/// definitions.
-#[allow(clippy::type_complexity)]
-fn parts_of<'s>(
-    ctx: &Ctx<'s>,
-    key: (ModuleId, ExprId),
-) -> Option<(&'s Ast, u32, BTreeMap<Part, (Option<ExprId>, ExprId)>)> {
-    let built = ctx.machines().get(&key)?.parts.as_ref()?;
-    Some((built.tree, built.number, built.defs.clone()))
+    part: Part,
+) -> Option<(&'s Ast, u32, Option<(Option<ExprId>, ExprId)>)> {
+    let machine = ctx.machines().get(&key)?;
+    let built = match part {
+        Part::Of(MachinePart::Plain) => machine.plain.as_ref()?,
+        _ => machine.parts.as_ref()?,
+    };
+    Some((built.tree, built.number, built.defs.get(&part).copied()))
 }
 
 /// `await` where it is elaborated (`lang.md` 2.5). In the plain function of
@@ -522,7 +515,7 @@ fn parts_of<'s>(
 /// # Called by
 ///
 /// `crate::expr::infer`.
-pub fn await_here(ctx: &mut Ctx, expr: ExprId, request: ExprId) -> Elab<(TermId, Value)> {
+pub fn await_here(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
     let found = ctx.lowered().and_then(|(tree, _)| {
         ctx.machines().iter().find_map(|(key, machine)| {
             let plain = machine.plain.as_ref()?;
@@ -536,9 +529,8 @@ pub fn await_here(ctx: &mut Ctx, expr: ExprId, request: ExprId) -> Elab<(TermId,
         let name = ctx
             .definition()
             .map(|definition| ctx.text(definition.sym).to_string());
-        return Err(outside_async(ctx, ctx.expr_loc(expr), name.as_deref()));
+        return Err(outside_async(ctx.expr_loc(expr), name.as_deref()));
     };
-    let _ = request;
     let seen = see(ctx)?;
     if let Some(machine) = ctx.machines_mut().get_mut(&key) {
         machine.seen.insert(at, seen);
@@ -893,8 +885,7 @@ fn given(ctx: &Ctx, ty: &Value) -> Elab<bool> {
 
 /// LUS0005 for an `async` that stands before no definition of the top
 /// level, or a limit of the machine.
-fn not_here(ctx: &Ctx, loc: lus_diag::span::Loc, why: &str) -> ElabError {
-    let _ = ctx;
+fn not_here(loc: lus_diag::span::Loc, why: &str) -> ElabError {
     ElabError::of(
         Diagnostic::new(codes::STATEMENT_NOT_ALLOWED, loc, why.to_string())
             .with_data("place", Data::str(why)),
@@ -913,8 +904,7 @@ fn no_stop(loc: lus_diag::span::Loc, message: String, why: &str, fix: String) ->
 
 /// LUS2043 for an `await` outside an async body: in the definition `name`,
 /// which is no async function, or in none.
-fn outside_async(ctx: &Ctx, loc: lus_diag::span::Loc, name: Option<&str>) -> ElabError {
-    let _ = ctx;
+fn outside_async(loc: lus_diag::span::Loc, name: Option<&str>) -> ElabError {
     let (message, fix) = match name {
         Some(name) => (
             format!("`await` outside an async function: `{name}` is not `async`"),
@@ -1855,14 +1845,12 @@ fn function_of(ctx: &Ctx, src: &Ast, function: ExprId) -> Elab<(FunctionData, Ex
     };
     let Some(data) = data else {
         return Err(not_here(
-            ctx,
             ctx.expr_loc(function),
             "`async` stands before `function`",
         ));
     };
     let (Some(body), Some(result)) = (data.body, data.result) else {
         return Err(not_here(
-            ctx,
             ctx.expr_loc(function),
             "an async function has a body and a result type",
         ));
@@ -2145,15 +2133,14 @@ fn mask_type(tree: &mut Gen) -> ExprId {
 fn build_plain<'s>(
     ctx: &mut Ctx<'s>,
     function: ExprId,
-    (src, root): (&'s Ast, ExprId),
+    src: &'s Ast,
     number: u32,
 ) -> Elab<Built<'s>> {
-    let (data, body, result) = function_of(ctx, src, root)?;
+    let (data, body, result) = function_of(ctx, src, function)?;
     let awaits = lus_syntax::ast::async_awaits(src, body);
     if awaits.len() > MACHINE_LIMIT {
         return Err(not_here(
-            ctx,
-            ctx.expr_loc(root),
+            ctx.expr_loc(function),
             "an async function stops at 256 `await`s at most",
         ));
     }
@@ -2210,7 +2197,7 @@ fn build_plain<'s>(
         .ok_or_else(|| never(ctx, function, "an async function with no name"))?;
     let futures = future_awaits(ctx, src, data.params, body);
     let interner = &ctx.session().interner;
-    let mut tree = Gen::new(src, interner, src.expr_span(root), fallback);
+    let mut tree = Gen::new(src, interner, src.expr_span(function), fallback);
     tree.futures = futures;
     let numbers = awaits
         .iter()
@@ -3126,10 +3113,10 @@ fn build_parts<'s>(
     ctx: &mut Ctx<'s>,
     key: (ModuleId, ExprId),
     function: ExprId,
-    (src, root): (&'s Ast, ExprId),
+    src: &'s Ast,
     number: u32,
 ) -> Elab<Built<'s>> {
-    let (data, body, result) = function_of(ctx, src, root)?;
+    let (data, body, result) = function_of(ctx, src, function)?;
     let awaits = lus_syntax::ast::async_awaits(src, body);
     let seen: BTreeMap<usize, Seen> = ctx
         .machines()
@@ -3250,7 +3237,7 @@ fn build_parts<'s>(
     let interner = &ctx.session().interner;
     let fallback = item_sym(ctx, function)
         .ok_or_else(|| never(ctx, function, "an async function with no name"))?;
-    let mut tree = Gen::new(src, interner, src.expr_span(root), fallback);
+    let mut tree = Gen::new(src, interner, src.expr_span(function), fallback);
     let name_text = item_name(ctx, function);
     let (keys, data_params) = all_params.split_at(key_count);
     let by_args = frame_cells.iter().any(|cell| {
@@ -3912,19 +3899,14 @@ impl Lowering<'_, '_, '_, '_> {
         Ok((pat, body))
     }
 
-    /// `.Refl = held#.field;`: an equation of what is held, matched.
-    fn held_refl(&mut self, field: &str) -> StmtId {
-        let refl = self.tree.pat_ctor("Refl", &[]);
-        let held = self.tree.name("held#");
-        let value = self.tree.field(held, field);
-        self.tree.let_stmt(refl, None, value, None)
-    }
-
     /// `.Refl = held#.f#i;` for each parameter kept equal to its argument,
     /// in the order of the parameters.
     fn held_refls(&mut self, values: &[Option<Symbol>], out: &mut Vec<StmtId>) {
         for name in self.held_names(values) {
-            out.push(self.held_refl(&name));
+            let refl = self.tree.pat_ctor("Refl", &[]);
+            let held = self.tree.name("held#");
+            let value = self.tree.field(held, &name);
+            out.push(self.tree.let_stmt(refl, None, value, None));
         }
     }
 
@@ -4897,9 +4879,8 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// The same, for a request of the kind `kind`.
     fn ask_kind(&mut self, kind: &str, request: ExprId, out: &mut Vec<StmtId>) -> Elab<ExprId> {
-        let kind = kind.to_string();
         let ask = self.tree.path(&["std", "driver", "ask"]);
-        let mail = self.mail_address(&kind);
+        let mail = self.mail_address(kind);
         // A bare name of the entry's own name fills it by that name
         // (`lang.md` 2.13): a local `want` is given as `want`.
         let named = match *self.tree.out.tree().expr(request) {
@@ -4915,8 +4896,8 @@ impl Lowering<'_, '_, '_, '_> {
         let asking = self.tree.pat_named(ASKING);
         let pat = self.tree.pat_tuple(&[(Some(access_sym), asking)]);
         out.push(self.tree.let_stmt(pat, None, call, None));
-        let kind_value = self.tree.ctor(&kind);
-        let mail = self.mail_address(&kind);
+        let kind_value = self.tree.ctor(kind);
+        let mail = self.mail_address(kind);
         let asking = self.tree.name(ASKING);
         let list = [
             self.tree.arg(Some("kind"), kind_value),
@@ -5270,7 +5251,7 @@ impl Lowering<'_, '_, '_, '_> {
         let result = self.step_result(&names);
         let mut out = Vec::new();
         self.open_cells(&stop, &mut out);
-        let by = self.bind_kept(&stop, &mut out)?;
+        let by = self.bind_kept_but(&stop, &BTreeSet::new(), &mut out)?;
         // The child's arguments are the values the parent passed.
         if stop.args.is_some() {
             out.push(self.refl(&format!("fg#{at}")));
@@ -5771,14 +5752,9 @@ impl Lowering<'_, '_, '_, '_> {
     /// stop bound again by the name the program reads it by, from the binder
     /// of the field, which stays; a local whose cell is in the frame bound
     /// to that cell; each kept definition taken apart, and each linked local
-    /// bound to its definition. Gives the binder each kept local is read by,
-    /// by its level.
-    fn bind_kept(&mut self, stop: &Stop, out: &mut Vec<StmtId>) -> Elab<BTreeMap<u32, Symbol>> {
-        self.bind_kept_but(stop, &BTreeSet::new(), out)
-    }
-
-    /// [`Lowering::bind_kept`], with no name of `but` bound: the part binds
-    /// it to another value.
+    /// bound to its definition. No name of `but` is bound: the part binds it
+    /// to another value. Gives the binder each kept local is read by, by its
+    /// level.
     fn bind_kept_but(
         &mut self,
         stop: &Stop,
@@ -6371,14 +6347,7 @@ impl Lowering<'_, '_, '_, '_> {
         self.asks_at_value(names, at, state)
     }
 
-    /// `name#Asks(at, state, args# = args#)`, with the address of the frame
-    /// given.
-    fn asks_at(&mut self, names: &PartNames, at: ExprId, state: &str) -> ExprId {
-        let state = self.tree.name(state);
-        self.asks_at_value(names, at, state)
-    }
-
-    /// The same, with the state given.
+    /// [`Lowering::asks_of`], with the address of the frame given.
     fn asks_at_value(&mut self, names: &PartNames, at: ExprId, state: ExprId) -> ExprId {
         let args = self.tree.name("args#");
         let list = vec![
@@ -8662,7 +8631,6 @@ impl Lowering<'_, '_, '_, '_> {
                 }
             }
         }
-        let mut next = 0;
         for at in 0..self.numbers.len() {
             let name = self.tree.sym(&format!("Await{}", at + 1));
             let Some((_, stop)) = stops.iter().find(|(number, _)| *number == at) else {
@@ -8688,10 +8656,8 @@ impl Lowering<'_, '_, '_, '_> {
             if self.in_state.contains(&at) {
                 fields.insert(0, self.stop_mail_binder(at)?);
             }
-            next += 1;
             ctors.push((name, fields));
         }
-        let _ = next;
         // A frame that holds nothing used once is copied as its bytes are; a
         // type with no field in the program would be of class `0` unmarked.
         // The state that holds the frame is used once where it is.
@@ -9411,7 +9377,8 @@ impl Lowering<'_, '_, '_, '_> {
         let fresh_ty = {
             let eq = self.tree.name("Eq");
             let frame = self.tree.name(FRAME_AT);
-            let asked = self.asks_at(names, frame, "state");
+            let state = self.tree.name("state");
+            let asked = self.asks_at_value(names, frame, state);
             let none = self.tree.ctor("None");
             let list = [self.tree.arg(None, asked), self.tree.arg(None, none)];
             self.tree.call(eq, &list)
@@ -10029,7 +9996,7 @@ impl Lowering<'_, '_, '_, '_> {
     fn frame_ref(&mut self, names: &PartNames) -> ExprId {
         let former = self.tree.path(&["std", "driver", "Frame"]);
         let state = self.state_at(names);
-        let children = self.children_at(names, "args#");
+        let children = self.children_at(names);
         let list = [self.tree.arg(None, state), self.tree.arg(None, children)];
         let frame = self.tree.call(former, &list);
         let head = self.tree.path(&["std", "memory", "Ref"]);
@@ -10896,8 +10863,8 @@ impl Lowering<'_, '_, '_, '_> {
     }
 
     /// `name#Children(args)`: the record of the slots, at those arguments.
-    fn children_at(&mut self, names: &PartNames, args: &str) -> ExprId {
-        let args = self.tree.name(args);
+    fn children_at(&mut self, names: &PartNames) -> ExprId {
+        let args = self.tree.name("args#");
         let arg = self.tree.arg(None, args);
         let found = self.keys_in_args();
         self.keyed(names.children, vec![arg], found)
@@ -11078,8 +11045,7 @@ impl Lowering<'_, '_, '_, '_> {
 /// # Called by
 ///
 /// `crate::expr::infer`.
-pub fn type_of_core(ctx: &mut Ctx, term: TermId, value: &Value) -> Elab<Value> {
-    let _ = value;
+pub fn type_of_core(ctx: &mut Ctx, term: TermId) -> Elab<Value> {
     let mut locals = ctx.scope_locals();
     let (cx, levels) = ctx.core_mut();
     Ok(lus_core::check::typing::type_of(

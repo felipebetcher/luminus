@@ -888,11 +888,11 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
                     .to_string(),
             )))
         }
-        Expr::Await(request) => crate::machine::await_here(ctx, expr, request),
+        Expr::Await(_) => crate::machine::await_here(ctx, expr),
         Expr::Core(number) => {
             let term = crate::machine::core_here(ctx, expr, number)?;
-            let value = ctx.eval(term)?;
-            let ty = crate::machine::type_of_core(ctx, term, &value)?;
+            ctx.eval(term)?;
+            let ty = crate::machine::type_of_core(ctx, term)?;
             Ok((term, ty))
         }
         // Only the step of an async function writes one, as the value of a

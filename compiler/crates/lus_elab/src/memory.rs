@@ -1300,7 +1300,7 @@ fn ends(
         None => ask_end(ctx, cell, &at, None, (&text, loc, origin))?,
     };
     if !is_uninit(ctx, &held)? && crate::roles::class_here(ctx, &cell.ty)? != Class4::Many {
-        return Err(cannot_die(ctx, loc, &text, &cell.ty, "dropped"));
+        return Err(cannot_die(ctx, loc, &text, &cell.ty));
     }
     let frame = cell_field(ctx, cell.cell, CELL_FRAME, origin)?;
     crate::tokens::used(ctx, frame, loc);
@@ -1495,14 +1495,14 @@ pub(crate) fn held_value(ctx: &Ctx, content: &Value) -> Elab<Option<Value>> {
 }
 
 /// LUS4006: a cell that holds a value used once would drop it.
-fn cannot_die(ctx: &mut Ctx, loc: Loc, text: &str, ty: &Value, how: &str) -> ElabError {
+fn cannot_die(ctx: &mut Ctx, loc: Loc, text: &str, ty: &Value) -> ElabError {
     let names = ctx.names();
     let shown = ctx.show(ty, &names);
     ElabError::of(
         Diagnostic::new(
             codes::CELL_CANNOT_DIE,
             loc,
-            format!("`{text}` holds a `{shown}`: it cannot be {how}"),
+            format!("`{text}` holds a `{shown}`: it cannot be dropped"),
         )
         .with_data("cell", Data::str(text))
         .with_data("type", Data::str(shown)),
@@ -2948,8 +2948,7 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             .builtins()
             .ctor(Known::PreludeFullCtorFull)
     {
-        let (cell, content) = (cell.clone(), content.clone());
-        let _ = content;
+        let cell = cell.clone();
         let filled = filled_proof(ctx, &cell, &value, text, origin)?;
         let filled = ctx.eval(filled)?;
         let proof = Value::Ctor(full_of, Rc::from(vec![cell, value, filled]));
@@ -3792,7 +3791,7 @@ pub fn write_statement(
             };
             if full && !copies {
                 let loc = ctx.expr_loc(target);
-                return Err(cannot_die(ctx, loc, &place.text, &place.cell, "dropped"));
+                return Err(cannot_die(ctx, loc, &place.text, &place.cell));
             }
             if empty {
                 return write.write(ctx, rest);
@@ -5253,10 +5252,10 @@ pub fn same_address(
     let goal = Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()]));
     let names = ctx.names();
     let question = (goal.clone(), held.clone());
-    let failed = match ctx.ask_quietly(&goal, origin) {
+    match ctx.ask_quietly(&goal, origin) {
         Ok(Asked::Proved(proof)) => return Ok(Same::Proved(proof)),
         Ok(Asked::Waits(_)) => return Ok(Same::Waits),
-        Ok(Asked::Refuted(failed)) => failed,
+        Ok(Asked::Refuted(_)) => {}
         // A limit kept the question from being decided: the candidate is
         // in doubt, and another proved at the address answers whatever is
         // known of it (`lang.md` 4.6). Where none does, the limit is the
@@ -5271,14 +5270,13 @@ pub fn same_address(
             })));
         }
         Err(error) => return Err(error),
-    };
+    }
     if let Some(not) = builtins.global(Known::PreludeNot) {
         let apart = applied(ctx, not, vec![goal])?;
         if let Asked::Proved(_) = ctx.ask_quietly(&apart, origin)? {
             return Ok(Same::Apart);
         }
     }
-    let _ = failed;
     // The doubt is an error only where no other candidate answers, and
     // most often one does: its counterexample is asked where errors are
     // built in full.
