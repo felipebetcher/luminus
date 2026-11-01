@@ -18,8 +18,8 @@
 //! error can be read as the line it would stand on.
 
 use lus_core::check::CheckInfo;
-use lus_core::check::usage::{ErasedKind, UsageError, check_body, check_global};
-use lus_core::check::{CheckCode, Datum, Kind};
+use lus_core::check::usage::{check_body, check_global};
+use lus_core::check::{CheckCode, CheckError, Datum, Kind};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::Cx;
 use lus_core::ids::{Class, CtorId, FixId, GlobalId, Ix, Mark, Name, Origin, TermId, TypeConId};
@@ -454,7 +454,7 @@ impl Run {
     }
 
     /// What the pass refuses in one body, or a test that fails saying why.
-    fn errors(&mut self, body: TermId) -> Vec<UsageError> {
+    fn errors(&mut self, body: TermId) -> Vec<CheckError> {
         match check_body(&mut self.cx, &mut self.levels, &mut self.info, body) {
             Ok(errors) => errors,
             Err(error) => panic!("the core said: {error}"),
@@ -484,25 +484,24 @@ impl Run {
 }
 
 /// The one error a test expects, or a failure that shows what came instead.
-fn only(errors: &[UsageError]) -> &UsageError {
+fn only(errors: &[CheckError]) -> &CheckError {
     match errors {
         [one] => one,
         other => panic!("expected one error, got {}: {other:#?}", other.len()),
     }
 }
 
-/// Asserts the code, the place, the kind and the path of one error.
-fn refused(error: &UsageError, code: CheckCode, origin: u32, kind: Option<ErasedKind>) {
-    assert_eq!(error.error.code, code);
-    assert_eq!(error.error.origin, Origin(origin));
-    assert_eq!(error.kind, kind);
+/// Asserts the code and the place of one error.
+fn refused(error: &CheckError, code: CheckCode, origin: u32) {
+    assert_eq!(error.code, code);
+    assert_eq!(error.origin, Origin(origin));
 }
 
 /// What an error shows under one key.
-fn shows<'a>(error: &'a UsageError, key: &str) -> &'a Datum {
-    match error.error.data.iter().find(|(found, _)| *found == key) {
+fn shows<'a>(error: &'a CheckError, key: &str) -> &'a Datum {
+    match error.data.iter().find(|(found, _)| *found == key) {
         Some((_, datum)) => datum,
-        None => panic!("the error shows no `{key}`: {:#?}", error.error.data),
+        None => panic!("the error shows no `{key}`: {:#?}", error.data),
     }
 }
 
@@ -530,12 +529,12 @@ fn an_owned_name_used_twice_is_refused_at_the_second_use() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 3, None);
+    refused(error, CheckCode::Usage, 3);
     let path = run.path("h", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(2), "first use")]);
+    assert_eq!(error.related, vec![(Origin(2), "first use")]);
 }
 
 /// The walk counts the body of a `Let` before its value, so the two uses are
@@ -556,11 +555,11 @@ fn a_use_in_the_value_of_a_binding_is_the_first_of_the_two() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 61, None);
+    refused(error, CheckCode::Usage, 61);
     let path = run.path("h", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
+    assert_eq!(error.related, vec![(Origin(60), "first use")]);
 }
 
 #[test]
@@ -574,7 +573,7 @@ fn an_owned_name_that_nothing_uses_is_refused_at_its_binder() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 10, None);
+    refused(error, CheckCode::Usage, 10);
     let path = run.path("spare", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
@@ -598,10 +597,10 @@ fn an_argument_counts_at_the_class_of_its_binder_at_the_instance() {
     };
     assert_eq!(passed(|s| s.heap), Vec::new());
     let errors = passed(|s| s.unit_ty);
-    refused(only(&errors), CheckCode::Usage, 10, None);
+    refused(only(&errors), CheckCode::Usage, 10);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
     let errors = passed(|s| s.num);
-    refused(only(&errors), CheckCode::Usage, 2, None);
+    refused(only(&errors), CheckCode::Usage, 2);
     assert_eq!(
         shows(only(&errors), "count"),
         &Datum::Text("more than once")
@@ -620,7 +619,7 @@ fn an_owned_name_at_an_erased_parameter_is_not_used_at_all() {
     let body = s.b.lam(&[h, x], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    refused(only(&errors), CheckCode::Usage, 10, None);
+    refused(only(&errors), CheckCode::Usage, 10);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
 }
 
@@ -637,9 +636,9 @@ fn a_copyable_value_written_one_is_used_exactly_once() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 3, None);
+    refused(error, CheckCode::Usage, 3);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
-    assert_eq!(error.error.related, vec![(Origin(2), "first use")]);
+    assert_eq!(error.related, vec![(Origin(2), "first use")]);
 }
 
 /// `x: T` has the class the sort of `T` says (`lang.md` 1.3, rule 2): under
@@ -668,7 +667,7 @@ fn a_variable_of_a_type_variable_counts_at_the_class_of_its_sort() {
     assert_eq!(used_twice(SortClass::Many), Vec::new());
     for class in [SortClass::Any, SortClass::One] {
         let errors = used_twice(class);
-        refused(only(&errors), CheckCode::Usage, 3, None);
+        refused(only(&errors), CheckCode::Usage, 3);
     }
     // Under `0 Type` the value is erased, and `pass` takes it at the class
     // of `T`, which is `0` too: nothing is used.
@@ -707,7 +706,7 @@ fn an_owned_field_that_no_path_reaches_is_refused_at_the_binder() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 10, None);
+    refused(error, CheckCode::Usage, 10);
     let path = run.path("t", &["spare"]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
@@ -747,11 +746,11 @@ fn a_field_moved_out_and_then_the_whole_record_is_the_path_twice() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 3, None);
+    refused(error, CheckCode::Usage, 3);
     let path = run.path("b", &["heap"]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(2), "first use")]);
+    assert_eq!(error.related, vec![(Origin(2), "first use")]);
 }
 
 // ---- bindings ----------------------------------------------------------------
@@ -772,7 +771,7 @@ fn an_owned_binding_that_nothing_uses_is_refused_at_the_binding() {
     let body = s.b.lam(&[h, x], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    refused(only(&errors), CheckCode::Usage, 4, None);
+    refused(only(&errors), CheckCode::Usage, 4);
     let path = run.path("unused", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
@@ -808,7 +807,7 @@ fn a_binding_counts_its_value_by_its_class() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     // `h` is only in the value of `m`, which is erased, so it is never used.
-    refused(only(&errors), CheckCode::Usage, 10, None);
+    refused(only(&errors), CheckCode::Usage, 10);
     let path = run.path("h", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     // `m` is the first `Let` written and `n` the second.
@@ -846,12 +845,12 @@ fn an_owned_binding_used_twice_is_refused_and_its_value_is_counted_once() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 4, None);
+    refused(error, CheckCode::Usage, 4);
     let path = run.path("held", &[]);
     assert_eq!(shows(error, "path"), &path);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(3), "first use")]);
+    assert_eq!(error.related, vec![(Origin(3), "first use")]);
     assert_eq!(run.let_mark(0), Some(Mark::One));
 }
 
@@ -891,7 +890,7 @@ fn a_path_bound_to_a_copyable_name_is_used_at_the_class_of_the_binder() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, None);
+    refused(error, CheckCode::Usage, 2);
     let path = run.path("z", &[]);
     assert_eq!(shows(error, "path"), &path);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
@@ -929,7 +928,7 @@ fn a_path_bound_to_a_name_written_one_is_one_use_of_the_path() {
     assert_eq!(errors, Vec::new());
     let (errors, path) = bound(Written::Once, Written::Once);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 3, None);
+    refused(error, CheckCode::Usage, 3);
     assert_eq!(shows(error, "path"), &path);
 }
 
@@ -993,11 +992,11 @@ fn branches_that_disagree_on_an_owned_name_are_refused_where_it_is_not_used() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 21, None);
+    refused(error, CheckCode::Usage, 21);
     let path = run.path("h", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
-    assert_eq!(error.error.related, vec![(Origin(2), "used here")]);
+    assert_eq!(error.related, vec![(Origin(2), "used here")]);
 }
 
 #[test]
@@ -1040,7 +1039,7 @@ fn an_underscore_catch_all_on_an_owned_scrutinee_never_uses_it() {
     let body = s.b.lam(&[opt], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    refused(only(&errors), CheckCode::Usage, 10, None);
+    refused(only(&errors), CheckCode::Usage, 10);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
 }
 
@@ -1092,7 +1091,7 @@ fn a_catch_all_with_a_name_is_a_use_of_the_scrutinee() {
     let error = only(&errors);
     // `other` is an `Opt`, owned, and used twice. Its value, the scrutinee,
     // is read once where the catch-all stands (`lang.md` 2.6).
-    refused(error, CheckCode::Usage, 4, None);
+    refused(error, CheckCode::Usage, 4);
     let path = run.path("other", &[]);
     assert_eq!(shows(error, "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
@@ -1141,7 +1140,7 @@ fn the_fields_of_a_branch_come_in_at_the_class_of_the_instance() {
     let (errors, _) = dropped(|s| s.num);
     assert_eq!(errors, Vec::new());
     let (errors, path) = dropped(|s| s.heap);
-    refused(only(&errors), CheckCode::Usage, 30, None);
+    refused(only(&errors), CheckCode::Usage, 30);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
 }
@@ -1181,7 +1180,7 @@ fn a_field_that_a_branch_binds_and_drops_is_refused_at_the_match() {
     let error = only(&errors);
     // The field `value` of the `some` branch is owned and nothing uses it, so
     // the error stands at the `match` that binds it.
-    refused(error, CheckCode::Usage, 30, None);
+    refused(error, CheckCode::Usage, 30);
     let path = run.path("value", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
@@ -1251,10 +1250,10 @@ fn an_owned_field_of_a_binding_used_twice_is_refused_at_the_second_use() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 5, None);
+    refused(error, CheckCode::Usage, 5);
     let path = run.path("f", &[]);
     assert_eq!(shows(error, "path"), &path);
-    assert_eq!(error.error.related, vec![(Origin(4), "first use")]);
+    assert_eq!(error.related, vec![(Origin(4), "first use")]);
     assert_eq!(run.let_mark(0), Some(Mark::One));
 }
 
@@ -1292,7 +1291,7 @@ fn a_match_on_a_binding_that_drops_an_owned_field_is_refused_at_the_match() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 30, None);
+    refused(error, CheckCode::Usage, 30);
     let path = run.path("f", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
@@ -1354,7 +1353,7 @@ fn a_tuple_field_that_a_pattern_binding_drops_is_refused_at_the_binding() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 30, None);
+    refused(error, CheckCode::Usage, 30);
     let path = run.path("b", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
@@ -1498,11 +1497,11 @@ fn a_branch_control_never_gets_past_still_gives_up_a_double_use() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 61, None);
+    refused(error, CheckCode::Usage, 61);
     let path = run.path("w", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
+    assert_eq!(error.related, vec![(Origin(60), "first use")]);
 }
 
 #[test]
@@ -1588,7 +1587,7 @@ fn a_neutral_branch_that_reads_an_erased_binder_is_the_third_kind() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 60, Some(ErasedKind::ErasedPath));
+    refused(error, CheckCode::Usage, 60);
     let path = run.path("x", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
@@ -1639,12 +1638,7 @@ fn a_runtime_match_on_an_erased_value_in_a_neutral_branch_is_the_first_kind() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(
-        error,
-        CheckCode::RuntimeMatchOnErased,
-        35,
-        Some(ErasedKind::MatchOnErased),
-    );
+    refused(error, CheckCode::RuntimeMatchOnErased, 35);
     let path = run.path("e", &[]);
     assert_eq!(shows(only(&errors), "value"), &path);
 }
@@ -1678,12 +1672,7 @@ fn a_runtime_mention_of_an_erased_definition_in_a_neutral_branch_is_the_second_k
     }
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(
-        error,
-        CheckCode::ErasedDefinitionAtRuntime,
-        70,
-        Some(ErasedKind::ErasedDefinition),
-    );
+    refused(error, CheckCode::ErasedDefinitionAtRuntime, 70);
     assert_eq!(shows(error, "definition"), &Datum::Global(lemma));
 }
 
@@ -1766,12 +1755,12 @@ fn a_binding_a_neutral_branch_uses_twice_is_refused_at_the_second_use() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 61, None);
+    refused(error, CheckCode::Usage, 61);
     let path = run.path("y", &["heap"]);
     assert_eq!(shows(error, "path"), &path);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
+    assert_eq!(error.related, vec![(Origin(60), "first use")]);
     // The `gone` of the neutral block is the first `Let`: an `Empty`, of
     // class `0`, whose value may not end and so runs (`lang.md` 2.8). `y` is
     // the second, a `Box`.
@@ -1792,12 +1781,12 @@ fn a_parameter_a_neutral_branch_uses_twice_is_refused_at_the_second_use() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 61, None);
+    refused(error, CheckCode::Usage, 61);
     let path = run.path("y", &["heap"]);
     assert_eq!(shows(error, "path"), &path);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
+    assert_eq!(error.related, vec![(Origin(60), "first use")]);
 }
 
 /// In a neutral block an owned binding nothing reads is excused, as a
@@ -1826,10 +1815,10 @@ fn owned_bindings_nothing_reads_in_a_neutral_block_still_run_their_values() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 62, None);
+    refused(error, CheckCode::Usage, 62);
     let path = run.path("w", &[]);
     assert_eq!(shows(error, "path"), &path);
-    assert_eq!(error.error.related, vec![(Origin(61), "first use")]);
+    assert_eq!(error.related, vec![(Origin(61), "first use")]);
     // `b` is the first `Let` written, `a` the second, and both are owned.
     assert_eq!(run.let_mark(0), Some(Mark::One));
     assert_eq!(run.let_mark(1), Some(Mark::One));
@@ -1839,14 +1828,14 @@ fn owned_bindings_nothing_reads_in_a_neutral_block_still_run_their_values() {
 
 /// What LUS4004 shows: the variable, and the function that captures it when
 /// the source wrote one.
-fn captured(run: &mut Run, error: &UsageError, name: &str, by: Option<u32>) {
+fn captured(run: &mut Run, error: &CheckError, name: &str, by: Option<u32>) {
     assert_eq!(shows(error, "variable"), &run.path(name, &[]));
     let related: Vec<(Origin, &str)> = by
         .map(|at| (Origin(at), "the function that captures it"))
         .into_iter()
         .collect();
-    assert_eq!(error.error.related, related);
-    assert_eq!(error.error.notes.len(), 1);
+    assert_eq!(error.related, related);
+    assert_eq!(error.notes.len(), 1);
 }
 
 /// `function (h: Heap, x: u64) { run_many(function (y) { h }, x) }`: the
@@ -1867,7 +1856,7 @@ fn a_lambda_that_mentions_an_owned_name_outside_it_is_refused() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2);
     captured(&mut run, error, "h", None);
 }
 
@@ -1893,7 +1882,7 @@ fn a_lambda_that_mentions_a_copyable_name_outside_it_is_refused() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2);
     captured(&mut run, error, "x", Some(50));
 }
 
@@ -1912,7 +1901,7 @@ fn a_lambda_passed_where_it_runs_once_still_captures_nothing() {
     let body = s.b.lam(&[h, x], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    refused(only(&errors), CheckCode::CapturesARuntimeVariable, 2, None);
+    refused(only(&errors), CheckCode::CapturesARuntimeVariable, 2);
 }
 
 /// A lambda may mention a variable outside it in an erased position: a `0`
@@ -1958,7 +1947,7 @@ fn a_capture_through_two_lambdas_is_reported_once() {
     let body = s.b.lam(&[h, x], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    refused(only(&errors), CheckCode::CapturesARuntimeVariable, 2, None);
+    refused(only(&errors), CheckCode::CapturesARuntimeVariable, 2);
 }
 
 /// A local function holds nothing either, and one that calls itself is
@@ -1990,7 +1979,7 @@ fn a_local_function_that_mentions_a_name_outside_it_is_refused() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2);
     captured(&mut run, error, "h", Some(40));
 }
 
@@ -2019,7 +2008,7 @@ fn a_lambda_bound_to_a_name_is_refused_for_its_capture_alone() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2);
     captured(&mut run, error, "h", None);
     assert_eq!(run.let_mark(0), Some(Mark::Many));
 }
@@ -2082,7 +2071,7 @@ fn a_loop_that_reads_an_owned_name_outside_it_uses_it_many_times() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, None);
+    refused(error, CheckCode::Usage, 2);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
 }
 
@@ -2117,7 +2106,7 @@ fn a_capture_in_the_body_of_a_loop_is_reported_once_and_counted_once() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2);
     captured(&mut run, error, "h", Some(50));
 }
 
@@ -2151,7 +2140,7 @@ fn a_capture_in_the_body_of_a_loop_and_a_use_after_it_are_two_uses() {
     let body = s.b.lam(&[h, x], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    let codes: Vec<CheckCode> = errors.iter().map(|found| found.error.code).collect();
+    let codes: Vec<CheckCode> = errors.iter().map(|found| found.code).collect();
     assert_eq!(
         codes,
         vec![CheckCode::CapturesARuntimeVariable, CheckCode::Usage],
@@ -2159,7 +2148,7 @@ fn a_capture_in_the_body_of_a_loop_and_a_use_after_it_are_two_uses() {
     );
     let usage = errors
         .iter()
-        .find(|found| found.error.code == CheckCode::Usage)
+        .find(|found| found.code == CheckCode::Usage)
         .unwrap_or_else(|| panic!("no usage error: {errors:#?}"));
     assert_eq!(shows(usage, "count"), &Datum::Text("more than once"));
 }
@@ -2196,7 +2185,7 @@ fn a_capture_through_a_loop_inside_a_lambda_is_reported_once() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2);
     captured(&mut run, error, "h", Some(50));
 }
 
@@ -2242,7 +2231,7 @@ fn a_local_function_that_mentions_the_state_of_a_loop_is_refused() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2);
     captured(&mut run, error, "i", Some(60));
 }
 
@@ -2272,7 +2261,7 @@ fn a_lambda_that_mentions_a_variable_of_a_type_variable_is_refused() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2);
     captured(&mut run, error, "x", Some(50));
 }
 
@@ -2300,14 +2289,9 @@ fn a_zero_function_used_as_a_value_at_runtime_has_no_address() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(
-        error,
-        CheckCode::ErasedDefinitionAtRuntime,
-        2,
-        Some(ErasedKind::ErasedDefinition),
-    );
+    refused(error, CheckCode::ErasedDefinitionAtRuntime, 2);
     assert_eq!(shows(error, "definition"), &Datum::Global(proof));
-    assert_eq!(error.error.notes.len(), 1);
+    assert_eq!(error.notes.len(), 1);
 }
 
 /// A call of it is nothing, and runtime code may make it when its sizes
@@ -2433,12 +2417,12 @@ fn a_runtime_match_on_an_owned_value_with_no_tag_is_refused() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::RuntimeMatchOnErased, 35, None);
+    refused(error, CheckCode::RuntimeMatchOnErased, 35);
     let path = run.path("v", &[]);
     assert_eq!(shows(error, "value"), &path);
     assert_eq!(shows(error, "class"), &Datum::Mark(Mark::One));
     assert_eq!(shows(error, "type"), &Datum::TypeCon(tagged.v));
-    assert_eq!(error.error.notes.len(), 1);
+    assert_eq!(error.notes.len(), 1);
 }
 
 /// Where its index leaves one constructor, the same value is taken apart with
@@ -2552,7 +2536,7 @@ fn a_tuple_field_counts_at_the_class_the_earlier_fields_give_it() {
     };
     assert_eq!(tupled(|s| s.heap), Vec::new());
     let errors = tupled(|s| s.unit_ty);
-    refused(only(&errors), CheckCode::Usage, 10, None);
+    refused(only(&errors), CheckCode::Usage, 10);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
 }
 
@@ -2595,7 +2579,7 @@ fn a_tuple_inside_the_result_counts_its_fields_at_their_classes() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, None);
+    refused(error, CheckCode::Usage, 2);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
 }
 
@@ -2614,7 +2598,7 @@ fn an_owned_name_in_an_erased_field_of_a_tuple_is_not_used() {
     let body = s.b.lam(&[h, x], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    refused(only(&errors), CheckCode::Usage, 10, None);
+    refused(only(&errors), CheckCode::Usage, 10);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
 }
 
@@ -2652,12 +2636,7 @@ fn a_runtime_match_on_an_erased_value_of_two_constructors_is_the_first_kind() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(
-        error,
-        CheckCode::RuntimeMatchOnErased,
-        30,
-        Some(ErasedKind::MatchOnErased),
-    );
+    refused(error, CheckCode::RuntimeMatchOnErased, 30);
     let path = run.path("d", &[]);
     assert_eq!(shows(only(&errors), "value"), &path);
     let two = run.s.two;
@@ -2706,7 +2685,7 @@ fn a_runtime_match_on_an_erased_tuple_binds_its_fields_as_ghosts() {
     assert_eq!(errors, Vec::new());
     let (errors, path) = matched(true);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 4, Some(ErasedKind::ErasedPath));
+    refused(error, CheckCode::Usage, 4);
     assert_eq!(shows(error, "path"), &path);
 }
 
@@ -2792,7 +2771,7 @@ fn a_runtime_match_on_an_owned_value_of_one_empty_constructor_uses_it() {
     assert_eq!(errors, Vec::new());
     let (errors, path) = matched(true);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 4, None);
+    refused(error, CheckCode::Usage, 4);
     assert_eq!(shows(error, "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
 }
@@ -2838,7 +2817,7 @@ fn a_runtime_match_on_an_erased_record_binds_its_fields_as_ghosts() {
     assert_eq!(errors, Vec::new());
     let (errors, path) = matched(true);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 4, Some(ErasedKind::ErasedPath));
+    refused(error, CheckCode::Usage, 4);
     assert_eq!(shows(error, "path"), &path);
 }
 
@@ -2869,12 +2848,7 @@ fn a_runtime_match_on_an_erased_value_with_a_catch_all_is_the_first_kind() {
     let body = s.b.lam(&[d, x], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    refused(
-        only(&errors),
-        CheckCode::RuntimeMatchOnErased,
-        30,
-        Some(ErasedKind::MatchOnErased),
-    );
+    refused(only(&errors), CheckCode::RuntimeMatchOnErased, 30);
 }
 
 #[test]
@@ -2895,12 +2869,7 @@ fn a_runtime_mention_of_an_erased_definition_is_the_second_kind() {
     }
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(
-        error,
-        CheckCode::ErasedDefinitionAtRuntime,
-        2,
-        Some(ErasedKind::ErasedDefinition),
-    );
+    refused(error, CheckCode::ErasedDefinitionAtRuntime, 2);
     assert_eq!(shows(error, "definition"), &Datum::Global(lemma));
 }
 
@@ -2914,7 +2883,7 @@ fn a_runtime_use_of_an_erased_path_is_the_third_kind() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, Some(ErasedKind::ErasedPath));
+    refused(error, CheckCode::Usage, 2);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
     assert_eq!(shows(error, "count"), &Datum::Text("once"));
 }
@@ -2951,12 +2920,7 @@ fn something_that_may_not_end_in_an_erased_argument_is_refused() {
     let body = s.b.lam(&[x], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    refused(
-        only(&errors),
-        CheckCode::MayNotEndInErasedPosition,
-        40,
-        None,
-    );
+    refused(only(&errors), CheckCode::MayNotEndInErasedPosition, 40);
 }
 
 /// `gone: Empty = drain_one(h, n)`: `Empty` is of class `0`, so the binding
@@ -2990,7 +2954,7 @@ fn a_binding_of_class_zero_runs_its_value_only_when_it_may_not_end() {
     assert_eq!(errors, Vec::new());
     assert_eq!(mark, Some(Mark::One));
     let (errors, mark) = drained(false);
-    refused(only(&errors), CheckCode::Usage, 10, None);
+    refused(only(&errors), CheckCode::Usage, 10);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
     assert_eq!(mark, Some(Mark::Erased));
 }
@@ -3037,7 +3001,7 @@ fn a_binding_written_zero_whose_value_may_not_end_drops_an_owned_value() {
     };
     let (errors, path, mark) = lost(true);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 50, None);
+    refused(error, CheckCode::Usage, 50);
     assert_eq!(shows(error, "path"), &path);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
@@ -3205,7 +3169,7 @@ fn a_loop_that_drops_an_owned_state_on_an_exit_names_the_exit() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 20, None);
+    refused(error, CheckCode::Usage, 20);
     let path = run.path("s", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
@@ -3353,7 +3317,7 @@ fn a_state_written_zero_counts_nothing_of_its_first_value() {
     let fix = Builder::fix_id(0);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    refused(only(&errors), CheckCode::Usage, 10, None);
+    refused(only(&errors), CheckCode::Usage, 10);
     let path = run.path("h", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
@@ -3412,12 +3376,7 @@ fn a_loop_reports_what_may_not_end_in_its_result_once() {
     let body = s.b.lam(&[x, d], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    refused(
-        only(&errors),
-        CheckCode::MayNotEndInErasedPosition,
-        41,
-        None,
-    );
+    refused(only(&errors), CheckCode::MayNotEndInErasedPosition, 41);
 }
 
 /// The walk counts the body of a loop before its first values, and here too
@@ -3476,11 +3435,11 @@ fn a_use_in_the_first_value_of_a_loop_is_the_first_of_the_two() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 61, None);
+    refused(error, CheckCode::Usage, 61);
     let path = run.path("h", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
+    assert_eq!(error.related, vec![(Origin(60), "first use")]);
     assert_eq!(run.loop_marks(fix), vec![Mark::One]);
 }
 
@@ -3545,7 +3504,7 @@ fn an_owned_state_dropped_on_the_way_around_keeps_its_error_beside_the_one_on_it
             .find(|error| shows(error, "path") == path)
             .unwrap_or_else(|| panic!("no error on {path:?}: {errors:#?}"))
     };
-    refused(of(&state_path), CheckCode::Usage, 22, None);
+    refused(of(&state_path), CheckCode::Usage, 22);
     assert_eq!(shows(of(&state_path), "count"), &Datum::Text("0 times"));
     assert_eq!(
         shows(of(&held_path), "count"),
@@ -3620,11 +3579,11 @@ fn an_owned_state_whose_first_value_is_a_binding_uses_the_binding_once() {
             .find(|error| shows(error, "path") == path)
             .unwrap_or_else(|| panic!("no error on {path:?}: {errors:#?}"))
     };
-    refused(of(&state_path), CheckCode::Usage, 22, None);
+    refused(of(&state_path), CheckCode::Usage, 22);
     assert_eq!(shows(of(&state_path), "count"), &Datum::Text("0 times"));
     // One branch uses `spare` and the other does not, which is the error of
     // `lang.md` 1.1 whatever else the loop does.
-    assert_eq!(of(&spare_path).error.code, CheckCode::Usage);
+    assert_eq!(of(&spare_path).code, CheckCode::Usage);
     assert_eq!(run.loop_marks(fix), vec![Mark::One]);
     assert_eq!(run.let_mark(0), Some(Mark::One));
 }
@@ -3764,7 +3723,7 @@ fn owned_states_are_refused_where_they_are_not_used() {
             .find(|error| shows(error, "path") == path)
             .unwrap_or_else(|| panic!("no error on {path:?}: {errors:#?}"))
     };
-    refused(of(&a_path), CheckCode::Usage, 22, None);
+    refused(of(&a_path), CheckCode::Usage, 22);
     assert_eq!(shows(of(&a_path), "count"), &Datum::Text("0 times"));
     assert_eq!(
         shows(of(&start_path), "count"),
@@ -3955,7 +3914,7 @@ fn a_runtime_read_of_an_erased_field_is_still_refused() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 20, Some(ErasedKind::ErasedPath));
+    refused(error, CheckCode::Usage, 20);
     let path = run.path("r", &["spec"]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
@@ -3979,7 +3938,7 @@ fn cells() -> Memory {
 }
 
 /// What the pass refuses in one body of the memory fixture.
-fn cell_errors(mut m: Memory, body: TermId) -> Vec<UsageError> {
+fn cell_errors(mut m: Memory, body: TermId) -> Vec<CheckError> {
     let mut levels = m.b.level_graph();
     let mut cx = m.b.take_cx();
     let mut info = CheckInfo::default();
@@ -4012,7 +3971,7 @@ fn an_element_repeated_is_used_many_times() {
     let body = m.b.lam(&[h], body);
     let errors = cell_errors(m, body);
     let error = only(&errors);
-    assert_eq!(error.error.code, CheckCode::Usage);
+    assert_eq!(error.code, CheckCode::Usage);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
 }
 
@@ -4033,7 +3992,7 @@ fn a_list_uses_each_element_once() {
 
 /// What the pass refuses in a definition of the type `ty` whose body is
 /// `body`, and the tables it wrote. The builder keeps its names.
-fn defined(t: &mut Tokens, ty: TermId, body: TermId) -> (Vec<UsageError>, CheckInfo) {
+fn defined(t: &mut Tokens, ty: TermId, body: TermId) -> (Vec<CheckError>, CheckInfo) {
     let id = t.b.define("subject", ty, body);
     let mut levels = t.b.level_graph();
     let mut cx = t.b.take_cx();
@@ -4085,11 +4044,11 @@ fn a_token_used_twice_is_refused_at_the_second_use() {
     let body = t.b.lam(&[heap], body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 3, None);
+    refused(error, CheckCode::Usage, 3);
     assert_eq!(shows(error, "path"), &token_path(&mut t, "heap", &[]));
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(2), "first use")]);
+    assert_eq!(error.related, vec![(Origin(2), "first use")]);
 }
 
 #[test]
@@ -4103,7 +4062,7 @@ fn a_token_dropped_is_refused_at_its_binder() {
     let body = t.b.lam(&[heap, x], body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 1, None);
+    refused(error, CheckCode::Usage, 1);
     assert_eq!(shows(error, "path"), &token_path(&mut t, "heap", &[]));
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
@@ -4142,7 +4101,7 @@ fn branches_that_disagree_on_a_token_are_refused() {
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
     // The error stands at the branch that does not use the token.
-    refused(error, CheckCode::Usage, 4, None);
+    refused(error, CheckCode::Usage, 4);
     assert_eq!(shows(error, "path"), &token_path(&mut t, "heap", &[]));
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
 }
@@ -4179,10 +4138,10 @@ fn a_token_where_a_value_has_to_exist_is_refused() {
     let body = t.b.lam(&[thread], body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, Some(ErasedKind::ErasedPath));
+    refused(error, CheckCode::Usage, 2);
     assert_eq!(shows(error, "path"), &token_path(&mut t, "thread", &[]));
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
-    assert_eq!(error.error.notes.len(), 1);
+    assert_eq!(error.notes.len(), 1);
 }
 
 /// The other way round is a use like any other: a value in the program given
@@ -4217,7 +4176,7 @@ fn an_erased_variable_in_a_tracked_position_is_refused() {
     let body = t.b.lam(&[heap], body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, Some(ErasedKind::ErasedPath));
+    refused(error, CheckCode::Usage, 2);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
     assert_eq!(shows(error, "count"), &Datum::Text("once"));
 }
@@ -4280,7 +4239,7 @@ fn a_token_taken_out_of_a_value_and_dropped_is_refused() {
     let body = t.b.lam(&[entry], body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 10, None);
+    refused(error, CheckCode::Usage, 10);
     assert_eq!(shows(error, "path"), &token_path(&mut t, "access", &[]));
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
@@ -4318,7 +4277,7 @@ fn a_value_held_tracked_holds_its_bytes_at_zero_and_its_token_tracked() {
     let body = t.b.lam(&[entry], body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 3, Some(ErasedKind::ErasedPath));
+    refused(error, CheckCode::Usage, 3);
     assert_eq!(shows(error, "path"), &token_path(&mut t, "at", &[]));
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
 }
@@ -4452,7 +4411,7 @@ fn the_tail_of_a_list_of_tokens_held_tracked_is_not_dropped() {
     let body = t.b.lam(&binders, body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 32, None);
+    refused(error, CheckCode::Usage, 32);
     assert_eq!(shows(error, "path"), &token_path(&mut t, "tail", &[]));
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
 }
@@ -4473,7 +4432,7 @@ fn a_list_of_tokens_with_no_mark_is_specification_data() {
     let body = t.b.lam(&binders, body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, Some(ErasedKind::ErasedPath));
+    refused(error, CheckCode::Usage, 2);
     assert_eq!(shows(error, "path"), &token_path(&mut t, "head", &[]));
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
 }
@@ -4495,7 +4454,7 @@ fn a_match_on_a_value_held_tracked_with_two_constructors_is_refused_where_it_run
     let body = t.b.lam(&binders, body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::RuntimeMatchOnErased, 32, None);
+    refused(error, CheckCode::RuntimeMatchOnErased, 32);
     assert_eq!(shows(error, "value"), &token_path(&mut t, "nodes", &[]));
     assert_eq!(shows(error, "class"), &Datum::Mark(Mark::Tracked));
     assert_eq!(shows(error, "type"), &Datum::TypeCon(t.list));
@@ -4595,7 +4554,7 @@ fn an_argument_of_a_constructor_is_counted_where_the_value_is_built() {
     let body = t.b.lam(&[heap, at], body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, Some(ErasedKind::ErasedPath));
+    refused(error, CheckCode::Usage, 2);
     assert_eq!(shows(error, "path"), &token_path(&mut t, "at", &[]));
 }
 
@@ -4648,7 +4607,7 @@ fn a_binding_of_a_token_that_nothing_uses_is_refused() {
     let body = t.b.lam(&[heap, x], body);
     let (errors, info) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 5, None);
+    refused(error, CheckCode::Usage, 5);
     assert_eq!(shows(error, "path"), &token_path(&mut t, "other", &[]));
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
     assert_eq!(info.let_marks, vec![Mark::Tracked]);
@@ -4680,7 +4639,7 @@ fn a_lambda_that_captures_a_token_is_refused() {
     let body = t.b.lam(&[heap, x], body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2);
     assert_eq!(shows(error, "variable"), &token_path(&mut t, "heap", &[]));
 }
 
@@ -4791,7 +4750,7 @@ fn a_many_field_of_the_result_of_a_tracked_function_is_held_at_zero() {
     let body = t.b.lam(&[k], body);
     let (errors, _) = defined(&mut t, ty, body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 4, Some(ErasedKind::ErasedPath));
+    refused(error, CheckCode::Usage, 4);
     assert_eq!(shows(error, "path"), &token_path(&mut t, "got", &["n"]));
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
 }

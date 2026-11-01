@@ -2192,7 +2192,7 @@ fn usage_of(make_body: impl FnOnce(&mut WithEq) -> TermId) -> Vec<CheckCode> {
     let mut run = Run::of(w.p);
     let mut info = CheckInfo::default();
     let errors = ok(check_body(&mut run.cx, &mut run.levels, &mut info, lam));
-    errors.iter().map(|error| error.error.code).collect()
+    errors.iter().map(|error| error.code).collect()
 }
 
 #[test]

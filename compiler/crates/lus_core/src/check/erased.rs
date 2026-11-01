@@ -40,7 +40,7 @@ use super::function_type::{Reading, Step};
 use super::nosize::{SizeReason, is_hypothesis};
 use super::order;
 use super::typing::Locals;
-use super::usage::{UsageError, captures_in_erased, check_global};
+use super::usage::{DEFINITION, captures_in_erased, check_global};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use crate::class::{self, Class4, class_of, known_class_of};
 use crate::error::{CoreError, MAX_DEPTH};
@@ -259,7 +259,7 @@ pub fn check_group(
     }
     // What the count of each member refused. Every member has its kind by
     // its type by now, so each is counted once.
-    let mut refused: Vec<Vec<UsageError>> = Vec::with_capacity(members.len());
+    let mut refused: Vec<Vec<CheckError>> = Vec::with_capacity(members.len());
     for member in &members {
         refused.push(match member.body {
             Some(_) if !erased_global(info, member.id) => {
@@ -286,9 +286,7 @@ pub fn check_group(
         // capture of a fact that is not objective.
         if erased_global(info, member.id) {
             let mut own = member.own.clone();
-            for one in refused.get(at).ok_or(CoreError::BadId)? {
-                own.push(one.error.clone());
-            }
+            own.extend(refused.get(at).ok_or(CoreError::BadId)?.iter().cloned());
             own.extend(action_in_erased(cx, member.id)?);
             reported.push((member.id, own));
             continue;
@@ -360,19 +358,20 @@ fn with_cause(
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     causes: &[(GlobalId, Cause)],
-    found: &UsageError,
+    found: &CheckError,
     no_size: &NoSize<'_>,
 ) -> Result<CheckError, CoreError> {
-    let mut error = found.error.clone();
+    let mut error = found.clone();
     if error.code != CheckCode::ErasedDefinitionAtRuntime {
         return Ok(error);
     }
     // A definition is erased by its type alone, so its type, or the
     // declaration of a size it handles, is the whole reason.
-    let Some(id) = found
-        .erased_definition()
-        .filter(|&id| erased_global(info, id))
-    else {
+    let named = error.data.iter().find_map(|(key, datum)| match datum {
+        Datum::Global(id) if *key == DEFINITION => Some(*id),
+        _ => None,
+    });
+    let Some(id) = named.filter(|&id| erased_global(info, id)) else {
         return Ok(error);
     };
     if let Some(cause) = cause_of(cx, levels, causes, id, no_size)?
