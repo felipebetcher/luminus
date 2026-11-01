@@ -9497,11 +9497,16 @@ operation takes the right of its value and gives it back. `Stream` of
 ```
 pub Stream = * type (T: * Type) {
     pub Stream(
-        Open: function (stream: T) -> tracked Type,
-        read: function (host: Host, stream: T, open: Open(stream), ...) -> (host, open, ...),
-        write: function (host: Host, stream: T, open: Open(stream), ...) -> (host, open, ...),
-        flush: function (host: Host, stream: T, open: Open(stream))
-            -> (host, open, result: Result(Unit, Error)),
+        Open: function (stream: T, waits: Waits) -> tracked Type,
+        read: function (done: List(Event), host: Host(done), stream: T, waits: Waits,
+            open: Open(stream, waits), may: May(waits), ...)
+            -> (host: Host(append(_, done)), open, may, ...),
+        write: function (done: List(Event), host: Host(done), stream: T, waits: Waits,
+            open: Open(stream, waits), may: May(waits), ...)
+            -> (host: Host(append(_, done)), open, may, ...),
+        flush: function (done: List(Event), host: Host(done), stream: T, waits: Waits,
+            open: Open(stream, waits), may: May(waits))
+            -> (host: Host(append(_, done)), open, may, result: Result(Unit, Error)),
     ),
 };
 
@@ -9513,8 +9518,11 @@ pub of_file: Stream(Descriptor) = .Stream(
 ```
 
 `Open` is erased, and found from the type of `read`: for `of_file` it is
-`system.Open`, by unification of `Open(stream)` with the `Open(file)` of
-`read_bytes`. Two function types are the same up to the names of their
+`system.Open`, by unification of `Open(stream, waits)` with the `Open(file,
+waits)` of `read_bytes`. A right says how its operations wait, as an
+`Open` of `system.lus` does (section 6), and each operation asks what that
+mode asks, `May(waits)`, and adds its events to the trace of the `Host`
+(section 4.2). Two function types are the same up to the names of their
 binders, so `read_bytes` is the field as it is. A value of `T` is copied,
 as a `Descriptor` is, and its token is found at a call by that value:
 `S.read(stream = input, buffer = cells.ref, size = 64)`, with `S: const
@@ -13316,7 +13324,11 @@ three instances: `of_file`, whose `read` and `write` are `read_bytes` and
 and `of_memory`, over an array the program owns. The types of `read` and
 `write` are those of `read_bytes` and `write_bytes`, with the handle and
 its token in the place of `file` and `open`, so what they give is stated
-once, in the trait. `flush` sends the bytes a stream keeps; none of the
+once, in the trait. The trait is generic in the mode of waiting: a file
+and a socket are used at the mode they were opened at. `write_all` and
+`copy` take the mode of each stream as a key, as they take the instance:
+a loop holds what the mode asks, which has a layout only where the mode
+is known (section 5). `flush` sends the bytes a stream keeps; none of the
 three keeps any, and theirs gives `.Ok`. A stream is not closed through
 the trait: a file is closed by `close_descriptor`, and an array is given
 back by `release`.
@@ -13326,8 +13338,10 @@ A `Memory` is the size of an array, its address, and the address of a
 bytes, and `end`, where a write puts them. `hold` makes its `Held`, the
 right to use it, of the access to the `Span`, with `start` at most `end`
 and `end` at most the size, and of the whole access to the array, every
-cell full; `release` gives them back. A read takes the bytes from `start`
-on, up to `end` and as many as the buffer holds, and none where `start` is
+cell full; `release` gives them back. A `Held` is at `.Never`, the mode
+of a regular file: its operations wait on no other party. A read takes
+the bytes from `start` on, up to `end` and as many as the buffer holds,
+and none where `start` is
 `end`: the end of the stream. A write puts what fits from `end` on, and
 where nothing fits it is `.NoSpaceLeft`. Nothing moves the bytes back to
 the front.

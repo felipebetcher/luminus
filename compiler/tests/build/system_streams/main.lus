@@ -5,7 +5,7 @@
 // each copy take several turns. Last, a write to an array that is full
 // (lang.md 6).
 
-(Host, puts) = std.effects;
+(Event, Host, Blocking, puts) = std.effects;
 system = std.system;
 stream = std.stream;
 (Descriptor, Open) = std.system;
@@ -14,7 +14,7 @@ stream = std.stream;
 greeting: Array(u8, 14) = [104, 101, 108, 108, 111, 44, 32, 115, 116, 114, 101, 97, 109, 10];
 
 // Says whether a copy moved the fourteen bytes and ended well.
-report = function (host: Host, moved: u64, result: Result(Unit, stream.Failure)) -> (host) {
+report = function (done: List(Event), host: Host(done), moved: u64, result: Result(Unit, stream.Failure)) -> (host: Host(append(_, done))) {
     match result {
         .Ok {
             match moved == 14 {
@@ -32,7 +32,8 @@ report = function (host: Host, moved: u64, result: Result(Unit, stream.Failure))
 };
 
 // The greeting, copied into the file `file`.
-to_file = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+to_file = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
+    -> (host: Host(append(_, done)), may, open) {
     text = greeting;
     places: stream.Span = .Span(start = 0, end = 14);
     source: stream.Memory = .Memory(size = 14, data = text.ref, span = places.ref);
@@ -52,7 +53,8 @@ to_file = function (host: Host, file: Descriptor, open: Open(file)) -> (host, op
 };
 
 // What the file holds, copied into an array, and its first and last bytes.
-from_file = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+from_file = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
+    -> (host: Host(append(_, done)), may, open) {
     cells: Array(u8, 32) = [0; 32];
     places: stream.Span = .Span(start = 0, end = 0);
     sink: stream.Memory = .Memory(size = 32, data = cells.ref, span = places.ref);
@@ -85,7 +87,8 @@ from_file = function (host: Host, file: Descriptor, open: Open(file)) -> (host, 
 };
 
 // The greeting, sent through `client`.
-send_greeting = function (host: Host, client: Descriptor, open: Open(client)) -> (host, open) {
+send_greeting = function (done: List(Event), host: Host(done), may: Blocking, client: Descriptor, open: Open(client, .Blocking))
+    -> (host: Host(append(_, done)), may, open) {
     text = greeting;
     places: stream.Span = .Span(start = 0, end = 14);
     source: stream.Memory = .Memory(size = 14, data = text.ref, span = places.ref);
@@ -107,12 +110,14 @@ send_greeting = function (host: Host, client: Descriptor, open: Open(client)) ->
 // What comes to `server`: five bytes, then the rest, once `client` has
 // closed.
 receive_greeting = function (
-    host: Host,
+    done: List(Event),
+    host: Host(done),
+    may: Blocking,
     server: Descriptor,
-    server_open: Open(server),
+    server_open: Open(server, .Blocking),
     client: Descriptor,
-    client_open: Open(client),
-) -> (host, server_open) {
+    client_open: Open(client, .Blocking),
+) -> (host: Host(append(_, done)), may, server_open) {
     cells: Array(u8, 32) = [0; 32];
     places: stream.Span = .Span(start = 0, end = 0);
     sink: stream.Memory = .Memory(size = 32, data = cells.ref, span = places.ref);
@@ -153,7 +158,7 @@ receive_greeting = function (
 };
 
 // Fourteen bytes into eight cells: eight go, and the rest is `.NoSpaceLeft`.
-overflow = function (host: Host) -> (host) {
+overflow = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     text = greeting;
     cells: Array(u8, 8) = [0; 8];
     places: stream.Span = .Span(start = 0, end = 0);
@@ -178,7 +183,7 @@ overflow = function (host: Host) -> (host) {
     };
 };
 
-main = function (host: Host) -> (host) {
+run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Host(append(_, done)), may) {
     made = system.open_file(
         path = "streamed.txt",
         purpose = .Writing,
@@ -202,7 +207,7 @@ main = function (host: Host) -> (host) {
     from_file(file = back);
     system.close_descriptor(file = back);
     at: system.Endpoint = .Endpoint(address = system.loopback, port = 0);
-    .Ok(value = .Opened(file = listener)) = system.listen_tcp(at, backlog = 1).result else {
+    .Ok(value = .Opened(file = listener)) = system.listen_tcp(at, backlog = 1, mode = .Blocking).result else {
         .Error { puts(text = "cannot listen"); }
     };
     .Ok(value = bound) = system.local_endpoint(socket = listener).result else {
@@ -217,7 +222,7 @@ main = function (host: Host) -> (host) {
             system.close_descriptor(file = listener);
         }
     };
-    .Ok(value = .Accepted(file = server)) = system.accept_connection(listener).result else {
+    .Ok(value = .Accepted(file = server)) = system.accept_connection(listener, mode = .Blocking).result else {
         .Error {
             puts(text = "cannot accept");
             system.close_descriptor(file = client);
@@ -229,4 +234,8 @@ main = function (host: Host) -> (host) {
     system.close_descriptor(file = server);
     system.close_descriptor(file = listener);
     overflow();
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    run();
 };
