@@ -260,7 +260,15 @@ fn walk(
     rec: u32,
     fields: Fields,
 ) -> Result<Option<Origin>, CoreError> {
-    walk_in(store, signature, info, term, rec, fields, &mut HashSet::new())
+    walk_in(
+        store,
+        signature,
+        info,
+        term,
+        rec,
+        fields,
+        &mut HashSet::new(),
+    )
 }
 
 /// [`walk`], with the terms already walked. A hit ends the whole walk, so a
@@ -351,7 +359,8 @@ fn walk_in(
         // mention (`lang.md` 3.1), as any type the body holds.
         Term::Decided(id) => {
             let data = store.decided(id).ok_or(CoreError::BadId)?;
-            let parts = std::iter::once(data.goal).chain(store.terms(data.hypotheses).iter().copied());
+            let parts =
+                std::iter::once(data.goal).chain(store.terms(data.hypotheses).iter().copied());
             for part in parts {
                 if let Some(origin) = walk_in(store, signature, info, part, next, fields, seen)? {
                     return Ok(Some(origin));

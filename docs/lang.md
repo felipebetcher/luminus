@@ -3293,23 +3293,48 @@ checker does both, where a field or the whole is asked (section 4.6):
   a token at that cell, `Access(at.slot.frame.state.ref, .Init(s), T =
   F.State(args))`, names it so. An address grants nothing; the token
   says which type the cell has, and only a move or a view makes one.
-- `Shell(at, content, part)` is what is left of the access to the record at
-  `at` when its fields are taken: its erased fields and its padding. `content`
-  is the content the record had where it was cut. It is a token of
-  `memory.lus`, of class `tracked`. Only the cut makes one and only the mend
-  takes one, and both are built in.
+- `Shell(at, content, part, taken)` is what is left of the access to the
+  record at `at` when its fields are taken: its erased fields and its
+  padding. `content` is the content the record had where it was cut, and
+  `taken` the `tracked` fields that came out of the cut whose type is not
+  all there is of them (below), in the order of the declaration, each with
+  its type: a `List(Piece)` of `memory.lus`, whose `.Piece(T, token)` is
+  erased, and `.Nil`, the default, where none came out, as from an empty
+  cell. It is a token of `memory.lus`, of
+  class `tracked`. Only the cut makes one and only the mend takes one, and
+  both are built in.
+- The cut gives what it gives for each field in the order of the
+  declaration, and the shell last, whose `taken` names the tokens it gave
+  before it. A token that comes out of a cut is new, as each value a pattern
+  binds is: no shell names a token that another cut gave, or that the
+  program made.
 - Mending takes the shell, the access to each field and the `tracked` fields
   that came out. It compares the fields with the content of the shell. A field
   in the program is compared by the content of its access. A `tracked` field
   is a request at the type that the content of the shell gives it, answered by
-  conversion and then by 3.2 (section 4.6). Where each field holds what the
-  content of the shell has, the mend gives back the content of the shell, at
-  any part: after its reads, `get` of `vec.lus` gives `read` back as
-  `Access(vector, held)`.
+  conversion and then by 3.2 (section 4.6), and the token that answers holds
+  what the content of the shell has there only where it is **the one the
+  shell names**: the token of its place in `taken`, by conversion, or any
+  token of its type where its **type is all there is of it**: a type of an
+  `extern` former none of whose arguments is a `tracked Type`, such as
+  `Access`, `Alloc`, `Shell` or `Stake`, which has no constructor to tell two
+  apart, a declared type of one constructor with no field, such as `Open`
+  of `system.lus`, whose one value is that constructor, or a tuple of such
+  types. A type a later
+  instance fills in, `A.Owned` of an allocator `A`, is neither. Any other
+  token of the type holds what it is: a `.Pending` given back where the
+  cut gave out a `.Read` of the same type holds `.Pending`, and so does a
+  token that a call gave back for the one the cut gave out. Where each field
+  holds what the content of the shell has, the mend gives back the content of
+  the shell, at any part: after its reads, `get` of `vec.lus` gives `read`
+  back as `Access(vector, held)`. The search of 4.6 offers the token the
+  shell names first.
 - Otherwise mending asks part 1 (LUS4019), and is a use of the whole. It gives
   any content whose fields are what the cells hold: each field in the program
   is the content of the access to that field, and each `tracked` field is
-  found (section 4.6). Where a content is asked, it is that one, compared
+  found (section 4.6) and is, in the content, the field of the content of the
+  shell where the token is the one the shell names, and the token
+  otherwise. Where a content is asked, it is that one, compared
   field by field, by conversion and then by 3.2: a content that no constructor
   writes, a variable `held`, is given when its fields are those. Where none is
   asked, it is the constructor applied to the contents of the fields as they
@@ -3326,7 +3351,9 @@ checker does both, where a field or the whole is asked (section 4.6):
   `.Init(v)` with an unknown anywhere in `v` is not known: the statement
   fixes the unknown only where it runs, after the mend.
 - So below part 1 mending gives back the content of the shell and no other:
-  the erased fields of a shared record are not chosen again.
+  the erased fields of a shared record are not chosen again, and each
+  `tracked` field is the one the shell names, or the mend is LUS4019, "the
+  shell of `p` gave out another `Answer` at `answer`".
 - An access whose content is `.Uninit` is cut into accesses whose contents are
   `.Uninit`, and mended from them. So a record is built in its cell field by
   field. An empty cell holds no token: no `tracked` field comes out of such a
@@ -11388,7 +11415,12 @@ the read is written back over its operation with the buffer's access at
 that content, `before` and `full` with it. `Laid(asked, now)` of
 `driver.lus` says that the read `now` in the mail is the read `asked` so:
 the same, or one with the same descriptor, buffer and size whose buffer is
-at another content. The reply is to the request asked,
+at another content. A join and a wait for the next member of a group are
+the request asked but for their token, the `Promised` or the loan that the
+look at the end word or at the group's `waiter` took and gave back: a token
+a call gives back is not the token the request held (2.10), so the request
+in the mail holds the one given back. `JoinLaid(asked, now)` and
+`JoinNextLaid(asked, now)` say so. The reply is to the request asked,
 built from the tokens of the one in the mail, and is written over the mail
 when it comes.
 
@@ -12564,7 +12596,7 @@ the compiler's.
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `append_same`, `append_nil_front`, `append_cons_front`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
-| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
+| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Piece`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Str`, `Event`, `Host`, whose index is the trace, `puts`, `fork_host`, `join_host`, `Aside`, `set_aside`, `take_back`, `put_back`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
 | `io.lus` | async functions over the requests of `driver.lus`: `read_exact`, `write_all` and `read_line`, which return their progress, and `Short`, why a loop ended before its count (below) |

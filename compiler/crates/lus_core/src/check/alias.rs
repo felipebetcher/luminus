@@ -739,14 +739,17 @@ impl Walk<'_> {
         let Some(binders) = self.store.telescope(telescope) else {
             return Abs::Mixed;
         };
-        let Some((record, false)) = binders
-            .first()
-            .and_then(|shell| token_address(self.store, &self.builtins, shell.ty))
-        else {
+        // The shell is the last field of a cut, under the binders of the
+        // pieces before it (`lang.md` 2.10).
+        let Some((shell, pieces)) = binders.split_last() else {
             return Abs::Mixed;
         };
-        let mut fields = vec![Abs::Tok];
-        for (place, binder) in binders.iter().enumerate().skip(1) {
+        let Some((record, false)) = token_address(self.store, &self.builtins, shell.ty) else {
+            return Abs::Mixed;
+        };
+        let under = pieces.len();
+        let mut fields = Vec::with_capacity(binders.len());
+        for (place, binder) in pieces.iter().enumerate() {
             let of_record = token_address(self.store, &self.builtins, binder.ty)
                 .and_then(|(at, _)| match self.store.term(at)? {
                     Term::Form(id) => match self.store.form(id)? {
@@ -755,9 +758,12 @@ impl Walk<'_> {
                     },
                     _ => None,
                 })
-                .is_some_and(|base| same_address(self.store, base, record, count(place), 0));
+                .is_some_and(|base| {
+                    same_address(self.store, record, base, count(under - place), 0)
+                });
             fields.push(if of_record { Abs::Tok } else { Abs::Mixed });
         }
+        fields.push(Abs::Tok);
         Abs::Agg(fields)
     }
 

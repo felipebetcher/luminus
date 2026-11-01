@@ -254,6 +254,9 @@ struct Names {
     content: TypeConId,
     uninit: CtorId,
     init: CtorId,
+    /// `Gave` of `memory.lus` and `Unit`, which name the tokens a cut gave
+    /// out in its shell; `None` in a signature with neither.
+    gave: Option<(GlobalId, TypeConId)>,
 }
 
 impl Names {
@@ -276,6 +279,9 @@ impl Names {
             init: builtins
                 .ctor(Known::PreludeContentCtorInit)
                 .ok_or(CoreError::BadId)?,
+            gave: builtins
+                .global(Known::MemoryGave)
+                .zip(builtins.type_con(Known::PreludeUnit)),
         })
     }
 }
@@ -347,41 +353,179 @@ pub fn pointee(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError
     Ok(arguments(cx, ty, former, 1, rec)?.and_then(|args| args.first().cloned()))
 }
 
-/// The four arguments of an `Access` or of a `Shell`: the type of the cell,
-/// its address, its content and the part.
+/// The arguments of an `Access` or of a `Shell`: the type of the cell, its
+/// address, its content and the part, and for a shell the tokens its cut
+/// gave out (`lang.md` 2.10).
 #[derive(Clone)]
 struct Token {
     ty: Value,
     at: Value,
     content: Value,
     part: Value,
+    /// The `taken` of a shell; `None` for an access.
+    taken: Option<Value>,
 }
 
 /// The parts of a type that is `former` applied to a type, an address, a
-/// content and a part. Anything else is a form built wrong.
+/// content and a part, and for a shell what its cut gave out. Anything else
+/// is a form built wrong.
 fn token(cx: &Cx, ty: &Value, former: GlobalId, rec: u32) -> Result<Token, CoreError> {
-    let args = arguments(cx, ty, former, 4, rec)?.ok_or(CoreError::Malformed)?;
-    match args.as_ref() {
-        [ty, at, content, part] => Ok(Token {
-            ty: ty.clone(),
-            at: at.clone(),
-            content: content.clone(),
-            part: part.clone(),
-        }),
-        _ => Err(CoreError::Malformed),
+    let forced = force_at(cx, ty.clone(), rec)?;
+    let args = Former::from(former)
+        .arguments(&forced)
+        .ok_or(CoreError::Malformed)?;
+    let (ty, at, content, part, taken) = match args.as_ref() {
+        [ty, at, content, part] => (ty, at, content, part, None),
+        [ty, at, content, part, taken] => (ty, at, content, part, Some(taken.clone())),
+        _ => return Err(CoreError::Malformed),
+    };
+    Ok(Token {
+        ty: ty.clone(),
+        at: at.clone(),
+        content: content.clone(),
+        part: part.clone(),
+        taken,
+    })
+}
+
+/// The tokens a shell names, in order: its `taken` written out as
+/// `Gave(T, token, rest)` down to `Unit` (`lang.md` 2.10). `None` where it
+/// is not written out, so it names none.
+///
+/// # Cost
+///
+/// One force of each link of the chain: linear in the number of tokens, at
+/// most [`MAX_DEPTH`].
+///
+/// # Called by
+///
+/// `At::mend`, `lus_elab::moves::mend`.
+pub fn shell_taken(cx: &Cx, taken: &Value, rec: u32) -> Result<Option<Vec<Value>>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(gave), Some(unit)) = (
+        builtins.global(Known::MemoryGave),
+        builtins.type_con(Known::PreludeUnit),
+    ) else {
+        return Ok(None);
+    };
+    let mut tokens = Vec::new();
+    let mut chain = taken.clone();
+    for _ in 0..MAX_DEPTH {
+        let forced = force_at(cx, chain, rec)?;
+        if let Value::TypeCon(id, _) = &forced
+            && *id == unit
+        {
+            return Ok(Some(tokens));
+        }
+        let Some(args) = Former::Global(gave).arguments(&forced) else {
+            return Ok(None);
+        };
+        let [_, token, rest] = args.as_ref() else {
+            return Err(CoreError::Malformed);
+        };
+        tokens.push(token.clone());
+        chain = rest.clone();
     }
+    Err(CoreError::TooDeep)
+}
+
+/// Whether any token of this type is the one a content names, its type
+/// being all there is of it (`lang.md` 2.10): a type of an `extern` former
+/// none of whose arguments is a `tracked Type`, which has no constructor to
+/// tell two apart, a declared type of one constructor with no field, whose
+/// one value is that constructor, or a tuple of such types. A variable, a
+/// projection of one, and anything else a later instance fills in is none
+/// of these. `depth` is where the type stands: a tuple's fields are read
+/// under variables past it.
+///
+/// # Cost
+///
+/// One force of the type and a look at the binders of the former's type,
+/// or at the constructors of the declared type.
+///
+/// # Called by
+///
+/// `At::mend`, `At::cut_tuple`, `lus_elab::moves::holds_every_piece`.
+pub fn whole_by_type(cx: &Cx, depth: Lvl, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let (id, spine) = match force_at(cx, ty.clone(), rec)? {
+        Value::TupleTy(closure, _) => {
+            let binders = cx
+                .store()
+                .telescope(closure.telescope)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            let mut env = closure.env.clone();
+            let mut level = depth;
+            for binder in &binders {
+                let field = eval_at(cx, &env, binder.ty, rec)?;
+                if !whole_by_type(cx, level, &field, rec.saturating_add(1))? {
+                    return Ok(false);
+                }
+                env = env.push(Value::var(level));
+                level = Lvl(level.0.saturating_add(1));
+            }
+            return Ok(true);
+        }
+        Value::Rigid(Head::Global(id), spine) => (id, spine),
+        Value::TypeCon(type_con, _) => {
+            let Some(decl) = cx.signature().type_con(type_con) else {
+                return Ok(false);
+            };
+            let [ctor] = decl.ctors.as_slice() else {
+                return Ok(false);
+            };
+            let Some(ctor) = cx.signature().ctor(*ctor) else {
+                return Ok(false);
+            };
+            return Ok(cx
+                .store()
+                .telescope(ctor.fields)
+                .is_some_and(|fields| fields.is_empty()));
+        }
+        _ => return Ok(false),
+    };
+    if !spine.iter().all(|elim| matches!(elim, Elim::App(_))) {
+        return Ok(false);
+    }
+    let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
+    if decl.kind != GlobalKind::Extern {
+        return Ok(false);
+    }
+    let store = cx.store();
+    let Some(Term::Pi(telescope, _, _)) = store.term(decl.ty) else {
+        return Ok(spine.is_empty());
+    };
+    let binders = store.telescope(telescope).ok_or(CoreError::BadId)?;
+    Ok(binders.iter().all(|binder| {
+        !matches!(
+            store.term(binder.ty),
+            Some(Term::Sort(_, SortClass::Tracked))
+        )
+    }))
 }
 
 impl Token {
-    /// The type of the token of that former.
+    /// The type of the token of that former: an access takes no `taken`.
     fn ty(&self, cx: &Cx, former: GlobalId, rec: u32) -> Result<Value, CoreError> {
-        let args = vec![
+        let mut args = vec![
             self.ty.clone(),
             self.at.clone(),
             self.content.clone(),
             self.part.clone(),
         ];
+        args.extend(self.taken.clone());
         applied(cx, former, args, rec)
+    }
+
+    /// The same token as an access: what a shell is mended into.
+    fn access(self) -> Token {
+        Token {
+            taken: None,
+            ..self
+        }
     }
 }
 
@@ -916,8 +1060,15 @@ enum Piece {
         /// How many entries the type of the cell leaves out.
         left_out: usize,
     },
-    /// A token the content holds, by its type.
-    Token { field: usize, name: Name, ty: Value },
+    /// A token the content holds: its type, its value in that content, and
+    /// its value in the content that states the record, where it is full.
+    Token {
+        field: usize,
+        name: Name,
+        ty: Value,
+        value: Value,
+        stated: Option<Value>,
+    },
 }
 
 /// Where a judgment stands.
@@ -1236,6 +1387,11 @@ impl At<'_> {
                 // by the shell.
                 (Class::Tracked, Some(full)) => {
                     let ty = full.field(field)?.ty.clone();
+                    let value = full.field(field)?.value.clone();
+                    let stated = match &fixed {
+                        Some(fixed) => Some(fixed.field(field)?.value.clone()),
+                        None => None,
+                    };
                     let ty = match at_one {
                         true => ty,
                         false => match self.scaled(&ty, &whole.part)? {
@@ -1245,7 +1401,13 @@ impl At<'_> {
                             }
                         },
                     };
-                    pieces.push(Piece::Token { field, name, ty });
+                    pieces.push(Piece::Token {
+                        field,
+                        name,
+                        ty,
+                        value,
+                        stated,
+                    });
                 }
                 _ => {}
             }
@@ -1320,6 +1482,7 @@ impl At<'_> {
                     at: at.clone(),
                     content: self.content(ty, held.as_ref()),
                     part: part.clone(),
+                    taken: None,
                 }
                 .ty(self.cx, self.names.access, self.rec)
             }
@@ -1673,13 +1836,100 @@ impl At<'_> {
             Ok(pieces) => pieces,
             Err(refused) => return Ok(Err(refused)),
         };
-        let shell = whole.ty(self.cx, self.names.shell, self.rec)?;
-        let mut fields = vec![(NO_NAME, shell)];
+        let mut fields = Vec::with_capacity(pieces.len());
         for piece in &pieces {
             let (Piece::Cell { name, .. } | Piece::Token { name, .. }) = piece;
-            fields.push((*name, self.piece_type(piece, &whole.part)?));
+            let token = matches!(piece, Piece::Token { .. });
+            fields.push((*name, self.piece_type(piece, &whole.part)?, token));
         }
-        self.tokens(fields).map(Ok)
+        self.cut_tuple(fields, &whole).map(Ok)
+    }
+
+    /// The tuple a cut gives (`lang.md` 2.10): what it gives for each field,
+    /// in order, then the shell, whose `taken` names the tokens among them
+    /// by the binders that hold them, each with its type. No piece names
+    /// another. The types are values the closure holds after the pieces'
+    /// own: the type of each piece, then the four arguments the shell has
+    /// of the access, then `Unit`.
+    fn cut_tuple(
+        &mut self,
+        fields: Vec<(Name, Value, bool)>,
+        whole: &Token,
+    ) -> Result<Value, CoreError> {
+        let (gave, unit) = self.names.gave.ok_or(CoreError::BadId)?;
+        let k = fields.len();
+        let mut held: Vec<Value> = fields.iter().map(|(_, ty, _)| ty.clone()).collect();
+        held.extend([
+            whole.ty.clone(),
+            whole.at.clone(),
+            whole.content.clone(),
+            whole.part.clone(),
+            Value::TypeCon(unit, Rc::from(Vec::new())),
+        ]);
+        let n = held.len();
+        let add = |cx: &mut Cx, term| cx.store_mut().add(term, Origin::CHECKER);
+        // Under the binders before it, the type of piece `i` is the value
+        // `i` places past the first, which is always this index.
+        let own = add(self.cx, Term::Var(Ix(count(n).saturating_sub(1))));
+        let mut binders: Vec<Binder> = Vec::with_capacity(k + 1);
+        for (name, field, _) in &fields {
+            let written = match self.class(field)? {
+                Class4::Tracked => Written::None,
+                _ => Written::Tracked,
+            };
+            binders.push(Binder::new(*name, own, written, false));
+        }
+        // Under the `k` pieces, a value `p` of the closure and the piece `j`.
+        let value_at = |p: usize| Ix(count(n + k).saturating_sub(1).saturating_sub(count(p)));
+        let piece_at = |j: usize| Ix(count(k).saturating_sub(1).saturating_sub(count(j)));
+        let mut named = Vec::new();
+        for (j, (_, ty, token)) in fields.iter().enumerate() {
+            // A token whose type is all there is of it needs no name.
+            if *token && !self.whole_by_type(ty)? {
+                named.push(j);
+            }
+        }
+        // `Gave(T, token, rest)` from the last token to the first, on `Unit`.
+        let mut taken = add(self.cx, Term::Var(value_at(k + 4)));
+        for j in named.into_iter().rev() {
+            let ty = add(self.cx, Term::Var(value_at(j)));
+            let made = add(self.cx, Term::Var(piece_at(j)));
+            let head = add(self.cx, Term::Global(gave));
+            let args = self.cx.store_mut().add_terms(&[ty, made, taken]);
+            taken = add(self.cx, Term::App(head, args));
+        }
+        let mut args = Vec::with_capacity(5);
+        for p in k..k + 4 {
+            args.push(add(self.cx, Term::Var(value_at(p))));
+        }
+        args.push(taken);
+        let head = add(self.cx, Term::Global(self.names.shell));
+        let args = self.cx.store_mut().add_terms(&args);
+        let shell = add(self.cx, Term::App(head, args));
+        binders.push(Binder::new(NO_NAME, shell, Written::None, false));
+        let telescope = self.cx.store_mut().add_telescope(&binders);
+        let body = add(self.cx, Term::TupleTy(telescope, None));
+        Ok(Value::TupleTy(
+            Closure {
+                env: Env::empty().extend(held),
+                telescope,
+                body,
+            },
+            None,
+        ))
+    }
+
+    /// The tokens a shell names, in order; see [`shell_taken`].
+    fn taken(&self, taken: Option<&Value>) -> Result<Option<Vec<Value>>, CoreError> {
+        match taken {
+            Some(taken) => shell_taken(self.cx, taken, self.rec),
+            None => Ok(Some(Vec::new())),
+        }
+    }
+
+    /// See [`whole_by_type`].
+    fn whole_by_type(&self, ty: &Value) -> Result<bool, CoreError> {
+        whole_by_type(self.cx, self.depth(), ty, self.rec)
     }
 
     /// `Mend(content, shell, fields)`: the access to the record, holding
@@ -1716,7 +1966,7 @@ impl At<'_> {
         }
         let whole = Token {
             content: self.value(content)?,
-            ..shell.clone()
+            ..shell.clone().access()
         };
         // The erased fields of a record are chosen again by its whole
         // access only: below part 1 the shell gives its content back.
@@ -1730,10 +1980,40 @@ impl At<'_> {
         if pieces.len() != fields.len() {
             return Err(CoreError::Malformed);
         }
+        let named = self.taken(shell.taken.as_ref())?.unwrap_or_default();
+        let mut tokens = named.iter();
         for (piece, given) in pieces.iter().zip(fields) {
             let found = self.type_of(*given)?;
             if let Some(refused) = self.fits(piece, &found, &whole.part)? {
                 return Ok(Err(refused));
+            }
+            // A token holds what the content of the shell has there only
+            // where it is the one the shell names; any other holds what it
+            // is, and the content gives the field that token (`lang.md`
+            // 2.10).
+            if let Piece::Token {
+                field,
+                ty,
+                value,
+                stated,
+                ..
+            } = piece
+            {
+                let given = self.value(*given)?;
+                let is_named = match self.whole_by_type(ty)? {
+                    true => true,
+                    false => match tokens.next() {
+                        Some(token) => self.same(&given, token)?,
+                        None => false,
+                    },
+                };
+                let as_stated = match (is_named, stated) {
+                    (true, Some(stated)) => self.same(value, stated)?,
+                    _ => false,
+                };
+                if !as_stated && !self.same(value, &given)? {
+                    return Ok(Err(Refused::AnotherToken(count(*field))));
+                }
             }
         }
         whole.ty(self.cx, self.names.access, self.rec).map(Ok)

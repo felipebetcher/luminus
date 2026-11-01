@@ -703,7 +703,8 @@ const ADDRESSES: &str = "pub extern Ref: function (T: Type) -> * Type;\n\
      pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };\n\
      pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)\n\
      \x20   -> tracked Type;\n\
-     pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)\n\
+     pub extern Gave: function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type;\n\
+     pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1, taken: Type = Unit)\n\
      \x20   -> tracked Type;\n\
      pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)\n\
      \x20   -> (access: Access(at, value));\n\

@@ -3781,6 +3781,112 @@ pub laid_read = tracked function (
     }
 };
 
+// A join that waits holds in its mail the `Promised` that the last look at
+// the end word gave back: the look takes the token and gives one back that
+// is not the token the request held, as a call does (lang.md 2.10). So the
+// join `now` in the mail is the join `asked` but for that token: the reply
+// is to `asked`. It is erased.
+pub JoinLaid = 0 type (asked: JoinOp, now: JoinOp) {
+    pub Asked(op: JoinOp): Self(op, op),
+    pub Join(
+        Done: function (m: Name, w: View) -> 0 Type,
+        head: Ref(Header),
+        place: Ref(Header),
+        here: Eq(place, head),
+        key: u64,
+        given: Promised(Done, head),
+        held: Promised(Done, head),
+    ): Self(
+        .Join(place, key, Done = Done, head = head, here = here, held = given),
+        .Join(place, key, Done = Done, head = head, here = here, held = held),
+    ),
+};
+
+// The join asked, from the one in the mail: the same, with the token it was
+// asked with.
+pub laid_join = function (
+    asked: 0 JoinOp,
+    Done: function (m: Name, w: View) -> 0 Type,
+    head: 0 Ref(Header),
+    place: 0 Ref(Header),
+    here: Eq(place, head),
+    key: 0 u64,
+    held: 0 Promised(Done, head),
+    laid: JoinLaid(asked, .Join(place, key, Done = Done, head = head, here = here, held = held)),
+) -> (given: 0 Promised(Done, head), was: Eq(asked, .Join(place, key, Done = Done, head = head, here = here, held = given))) {
+    match laid {
+        .Asked { (.Refl, given = held) }
+        .Join(given = g) { (.Refl, given = g) }
+    }
+};
+
+// The join `now` in the mail, lying again with the `Promised` the last look
+// gave back.
+pub join_again = function (
+    asked: 0 JoinOp,
+    Done: function (m: Name, w: View) -> 0 Type,
+    head: 0 Ref(Header),
+    place: 0 Ref(Header),
+    here: Eq(place, head),
+    key: 0 u64,
+    held: 0 Promised(Done, head),
+    laid: JoinLaid(asked, .Join(place, key, Done = Done, head = head, here = here, held = held)),
+    back: 0 Promised(Done, head),
+) -> JoinLaid(asked, .Join(place, key, Done = Done, head = head, here = here, held = back)) {
+    (was, given = given) = laid_join(laid);
+    .Refl = was;
+    .Join(given = given, held = back)
+};
+
+// The same of a wait for the next member of a group, whose loan the look at
+// the group's `waiter` takes and gives back.
+pub JoinNextLaid = 0 type (asked: JoinNextOp, now: JoinNextOp) {
+    pub Asked(op: JoinNextOp): Self(op, op),
+    pub JoinNext(
+        group: Ref(GroupHead),
+        wg: Name,
+        wid: Name,
+        part: Part,
+        given: WaiterLoan(group, wg, wid, part),
+        loan: WaiterLoan(group, wg, wid, part),
+    ): Self(
+        .JoinNext(group, wg = wg, wid = wid, part = part, loan = given),
+        .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan),
+    ),
+};
+
+pub laid_join_next = function (
+    asked: 0 JoinNextOp,
+    group: 0 Ref(GroupHead),
+    wg: Name,
+    wid: Name,
+    part: Part,
+    loan: 0 WaiterLoan(group, wg, wid, part),
+    laid: JoinNextLaid(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan)),
+) -> (given: 0 WaiterLoan(group, wg, wid, part), was: Eq(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = given))) {
+    match laid {
+        .Asked { (.Refl, given = loan) }
+        .JoinNext(given = g) { (.Refl, given = g) }
+    }
+};
+
+// The wait `now` in the mail, lying again with the loan the last look gave
+// back.
+pub join_next_again = function (
+    asked: 0 JoinNextOp,
+    group: 0 Ref(GroupHead),
+    wg: Name,
+    wid: Name,
+    part: Part,
+    loan: 0 WaiterLoan(group, wg, wid, part),
+    laid: JoinNextLaid(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan)),
+    back: 0 WaiterLoan(group, wg, wid, part),
+) -> JoinNextLaid(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = back)) {
+    (was, given = given) = laid_join_next(laid);
+    .Refl = was;
+    .JoinNext(given = given, loan = back)
+};
+
 // The reply written into the empty mail of its kind, over the request it
 // answers.
 pub reply_in = function (kind: const OpKind, op: 0 OpOf(kind), bound: 0 Bound, box: Ref(MailOf(kind)), reply: ReplyOf(kind, op, bound), empty: Access(box, .Uninit))

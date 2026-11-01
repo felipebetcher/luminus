@@ -2218,7 +2218,8 @@ impl<'a> Walk<'a> {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
                 };
-                let [_, at, _, _] = &args[..] else {
+                // An access has four arguments and a shell five.
+                let [_, at, _, _, ..] = &args[..] else {
                     return Ok(false);
                 };
                 inside_static(self.cx, at, rec)
@@ -2323,7 +2324,7 @@ impl<'a> Walk<'a> {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(None);
                 };
-                let [cell_ty, at, content, _] = &args[..] else {
+                let [cell_ty, at, content, _, ..] = &args[..] else {
                     return Ok(None);
                 };
                 let Some(cell) = static_cell_of(self.cx, at, rec)? else {

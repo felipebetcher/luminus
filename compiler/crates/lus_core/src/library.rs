@@ -727,6 +727,10 @@ table! {
     /// mend takes one.
     MemoryShell: "memory" "Shell" Global;
     ///
+    /// `Gave` of `memory.lus`, the tokens a cut gave out as the `taken` of
+    /// a `Shell` names them, a type that nothing has (`lang.md` 2.10).
+    MemoryGave: "memory" "Gave" Global;
+    ///
     /// `read` of `memory.lus`, a read at a type of class `*`: what `p.deref`
     /// stands for where a value is expected (`lang.md` 2.10).
     MemoryRead: "memory" "read" Global;

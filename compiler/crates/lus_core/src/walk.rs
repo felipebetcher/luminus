@@ -1230,7 +1230,15 @@ fn opened_in(
         return Ok(());
     }
     for child in crate::children::children(cx.store(), cx.signature(), node)?.iter() {
-        opened_in(cx, child.term, binders.saturating_add(child.binders), depth, outer, order, rec.saturating_add(1))?;
+        opened_in(
+            cx,
+            child.term,
+            binders.saturating_add(child.binders),
+            depth,
+            outer,
+            order,
+            rec.saturating_add(1),
+        )?;
     }
     Ok(())
 }

@@ -224,17 +224,30 @@ pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Par
 // reads (lang.md 4.6). `freeze` and `thaw` below make one and read through one.
 pub extern Frozen: function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type;
 
-// Shell(at, content, part) is what is left of the access to a record when the
-// accesses to its fields are taken: its erased fields and its padding. The cut
-// of a record by field gives it beside the accesses to the fields, and the mend
-// takes it back with them (lang.md 2.10). Where each field holds what the
-// content of the shell has, the mend gives back that content, at any part.
-// Otherwise it asks part 1 and is a use of the whole: the constructor applied
-// to the fields as they are then. So the erased fields of a record that is
-// shared are not chosen again. The cut and the mend are built into the checker,
-// and nothing declared here makes a shell or takes one.
-pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
-    -> tracked Type;
+// The tokens a cut gave out, as a shell names them: `Gave(T, token, rest)`
+// names `token`, of type `T`, then those of `rest`, and `Unit` none. A type
+// that nothing has: it only names (lang.md 2.10).
+pub extern Gave: function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type;
+
+// Shell(at, content, part, taken) is what is left of the access to a record
+// when the accesses to its fields are taken: its erased fields and its
+// padding. The cut of a record by field gives it after the accesses to the
+// fields and the tokens of its content, and `taken` names those tokens, in
+// the order of their fields, `.Nil` where none came out. The mend takes it back
+// with them (lang.md 2.10). Where each field holds what the content of the
+// shell has, a token by being the one `taken` names, the mend gives back that
+// content, at any part. Otherwise it asks part 1 and is a use of the whole:
+// the constructor applied to the fields as they are then. So the erased
+// fields of a record that is shared are not chosen again. The cut and the
+// mend are built into the checker, and nothing declared here makes a shell or
+// takes one.
+pub extern Shell: function (
+    T: Type,
+    at: Ref(T),
+    content: Content(T),
+    part: Part = 1,
+    taken: Type = Unit,
+) -> tracked Type;
 
 // ---- Reads and writes ------------------------------------------------------
 // `p.deref` and `p.f` where a value is expected are calls of `read` or of

@@ -1629,7 +1629,8 @@ A type has these laws, and every lemma below holds of every `type`:
 | `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
 | `retype(at, U)` | `retype l`: `l` itself (`std/memory.v`) |
 | `Access(at, content, part)` | `access T l c q`: the three facts of the address `l` (`placed_at T l`: `aligned T l`, `0 < addr l`, `addr l + ty_size T < 2^64`), and the part `q` of the cells at `l` with the words the content says, of the tokens the content holds, of the marks `content_fill T c`, and of the towers `content_ghost T c` |
-| `Shell(at, content, part)` | `shell Ts l c q`: the three facts of the address of the record; where the record keeps a level, on each cell of the record the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values; and the part `q` of the cells of padding |
+| `Shell(at, content, part, taken)` | `shell_named Ts l c q taken`, which is `shell Ts l c q` at every `taken` (`shell_named_erased`): `taken` names the tokens the cut gave out, for the checker, and is erased. `shell Ts l c q`: the three facts of the address of the record; where the record keeps a level, on each cell of the record the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values; and the part `q` of the cells of padding |
+| `Gave(T, token, rest)` | no value: a type that only names, in the `taken` of a shell |
 | `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
 | `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
 | `Heap` | `True`. The allocator of the machine keeps nothing. |
@@ -1884,6 +1885,7 @@ use.
 | the tokens of a record, at its cut | `accesses_token`, `accesses_whole_token`, `accesses_erased` | `builtin.v` | |
 | the mend, where each field holds what it was cut with | `record_cut_mend`, `record_uninit_cut_mend`, right to left | `builtin.v` | |
 | the mend at part 1 | `record_mend_whole`, `record_uninit_mend_whole` | `builtin.v` | |
+| the mend that takes a token of an `extern` former that the cut did not give, as the one the content names | `token_one_value`, `whole_token_one_value` | `builtin.v` | |
 | the cut of a variant in a cell, at its constructor | `variant_cut_mend`, left to right | `variant_cells.v` | |
 | the mend of a variant, to the content of its shell | `variant_cut_mend`, right to left | `variant_cells.v` | |
 | the mend of a variant at part 1 | `variant_mend_whole`, `variant_uninit_mend_whole` | `variant_cells.v` | |

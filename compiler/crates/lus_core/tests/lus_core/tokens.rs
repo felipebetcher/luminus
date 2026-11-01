@@ -25,7 +25,7 @@ use lus_core::class::{self, Class4, class_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Visible;
@@ -76,6 +76,14 @@ struct World {
     tagged: TypeConId,
     /// `extern Thread: 1 Type`, a resource.
     thread: GlobalId,
+    /// `Holder = type { Holder(n: u64, t: Swap) }`, with `Swap = tracked
+    /// type { Left; Right; }`: a token of a type of two values.
+    swap: TypeConId,
+    holder: TypeConId,
+    holder_of: CtorId,
+    /// `Boxed = type (T: tracked Type) { Boxed(n: u64, t: T) }`: a token of
+    /// a type a parameter fills in.
+    boxed: TypeConId,
     /// `extern halve: tracked function (T: Type, at: Ref(T), content:
     /// Content(T), access: Access(at, content)) -> (left: Access(at,
     /// content, 1/2), right: Access(at, content, 1/2))`.
@@ -202,6 +210,24 @@ impl World {
         let sight = c.b.written(Written::None, "sight", sight_ty);
         c.b.declare_ctor(seer, "Seer", &[n, sight], &[]);
 
+        let swap = c.b.declare_type_of("Swap", &[], &[], Some(Class::Tracked));
+        c.b.declare_ctor(swap, "Left", &[], &[]);
+        c.b.declare_ctor(swap, "Right", &[], &[]);
+        let swap_ty = c.b.type_con(swap);
+        let holder = c.b.declare_type("Holder", &[], &[]);
+        let n = c.b.written(Written::None, "n", u64_ty);
+        let t = c.b.written(Written::None, "t", swap_ty);
+        let holder_of = c.b.declare_ctor(holder, "Holder", &[n, t], &[]);
+
+        let tracked = c.b.sort_of(SortClass::Tracked);
+        let param = c.b.erased("T", tracked);
+        let boxed = c.b.declare_type("Boxed", &[param], &[]);
+        let n = c.b.written(Written::None, "n", u64_ty);
+        // Under the parameter and `n`.
+        let t_ty = c.b.var(1);
+        let t = c.b.written(Written::None, "t", t_ty);
+        c.b.declare_ctor(boxed, "Boxed", &[n, t], &[]);
+
         let tagged = c.b.declare_type("Tagged", &[], &[]);
         let item = c.b.written(Written::None, "item", u64_ty);
         let tag = c.b.written(Written::Ghost, "tag", u64_ty);
@@ -286,6 +312,10 @@ impl World {
             seer,
             tagged,
             thread,
+            swap,
+            holder,
+            holder_of,
+            boxed,
             halve,
             discard,
             conjure,
@@ -1023,15 +1053,15 @@ fn cut_point(w: &mut World, body: &mut Body, part: fn(&mut World) -> TermId) {
     w.bind(body, "pieces", cut);
     let (p, old, part_term) = (w.v(body, "p"), w.v(body, "old"), part(w));
     let held = w.c.init_of(point, old);
-    let expected = w.c.shell_of(point, p, held, part_term);
-    let shell = w.field(body, "pieces", 0);
+    let expected = w.c.shell_of(point, p, held, part_term, w.c.unit_ty);
+    let shell = w.field(body, "pieces", 2);
     w.has_type(body, shell, expected);
     for (field, name) in [(0, "x"), (1, "y")] {
         let (p, old, part_term) = (w.v(body, "p"), w.v(body, "old"), part(w));
         let at = w.c.b.field_ref(p, field, name);
         let value = w.c.b.proj(old, field, name);
         let expected = w.holds(u64_ty, at, value, part_term);
-        let piece = w.field(body, "pieces", field + 1);
+        let piece = w.field(body, "pieces", field);
         w.has_type(body, piece, expected);
     }
 }
@@ -1058,7 +1088,7 @@ fn a_record_is_cut_one_field_is_written_and_it_is_mended_to_the_new_constructor(
     let (at, x) = (w.c.b.field_ref(p, 0, "x"), w.c.b.proj(old, 0, "x"));
     let (held, piece, nine) = (
         w.c.init_of(u64_ty, x),
-        w.field(&body, "pieces", 1),
+        w.field(&body, "pieces", 0),
         w.c.b.u64_lit(9),
     );
     // Over a content of class `*` a write is `forget` then `write`
@@ -1073,9 +1103,9 @@ fn a_record_is_cut_one_field_is_written_and_it_is_mended_to_the_new_constructor(
     let moved = after(&mut w, &body);
     let (content, shell, x, y) = (
         w.c.init_of(point, moved),
-        w.field(&body, "pieces", 0),
-        w.field(&body, "wrote", 0),
         w.field(&body, "pieces", 2),
+        w.field(&body, "wrote", 0),
+        w.field(&body, "pieces", 1),
     );
     let mend = w.c.b.mend(content, shell, &[x, y]);
     let (p, moved, one) = (w.v(&body, "p"), after(&mut w, &body), w.c.b.whole());
@@ -1120,7 +1150,7 @@ fn peek_x(part: fn(&mut World) -> TermId) -> (World, GlobalId) {
         w.c.init_of(u64_ty, x),
         part(&mut w),
         w.c.full_proof(u64_ty, x),
-        w.field(&body, "pieces", 1),
+        w.field(&body, "pieces", 0),
     );
     let read =
         w.c.call(w.c.read, &[u64_ty, at, held, at_part, full, piece]);
@@ -1128,9 +1158,9 @@ fn peek_x(part: fn(&mut World) -> TermId) -> (World, GlobalId) {
     let old = w.v(&body, "old");
     let (content, shell, x, y) = (
         w.c.init_of(point, old),
-        w.field(&body, "pieces", 0),
-        w.field(&body, "got", 2),
         w.field(&body, "pieces", 2),
+        w.field(&body, "got", 2),
+        w.field(&body, "pieces", 1),
     );
     let mend = w.c.b.mend(content, shell, &[x, y]);
     let (p, old, at_part) = (w.v(&body, "p"), w.v(&body, "old"), part(&mut w));
@@ -1205,7 +1235,7 @@ fn half_a_point_with_another_x(w: &mut World, body: &mut Body) {
     w.bind(body, "fresh", fresh);
     let (p, old, half) = (w.v(body, "p"), w.v(body, "old"), w.c.b.part(1, 2));
     let (at, x) = (w.c.b.field_ref(p, 0, "x"), w.c.b.proj(old, 0, "x"));
-    let (held, piece) = (w.c.init_of(u64_ty, x), w.field(body, "pieces", 1));
+    let (held, piece) = (w.c.init_of(u64_ty, x), w.field(body, "pieces", 0));
     let spare = w.c.call(w.discard, &[u64_ty, at, held, half, piece]);
     w.bind(body, "spare", spare);
 }
@@ -1250,9 +1280,9 @@ fn a_mend_below_part_one_to_another_content_than_the_shell_has_is_refused() {
     let moved = w.point_at(nine, y);
     let (content, shell, x, y) = (
         w.c.init_of(point, moved),
-        w.field(&body, "pieces", 0),
-        w.field(&body, "fresh", 0),
         w.field(&body, "pieces", 2),
+        w.field(&body, "fresh", 0),
+        w.field(&body, "pieces", 1),
     );
     let mend = w.c.b.mend(content, shell, &[x, y]);
     refused_mend(w, body, mend, Refused::NotWhole);
@@ -1268,9 +1298,9 @@ fn a_mend_with_a_field_that_holds_another_content_is_refused() {
     let old = w.v(&body, "old");
     let (content, shell, x, y) = (
         w.c.init_of(point, old),
-        w.field(&body, "pieces", 0),
-        w.field(&body, "fresh", 0),
         w.field(&body, "pieces", 2),
+        w.field(&body, "fresh", 0),
+        w.field(&body, "pieces", 1),
     );
     let mend = w.c.b.mend(content, shell, &[x, y]);
     refused_mend(w, body, mend, Refused::AnotherContent(0));
@@ -1287,7 +1317,7 @@ fn a_mend_with_a_field_at_another_part_than_the_shell_is_refused() {
     // The access to `x` is split, and one half stands for the field.
     let (p, old) = (w.v(&body, "p"), w.v(&body, "old"));
     let (at, x) = (w.c.b.field_ref(p, 0, "x"), w.c.b.proj(old, 0, "x"));
-    let (held, piece) = (w.c.init_of(u64_ty, x), w.field(&body, "pieces", 1));
+    let (held, piece) = (w.c.init_of(u64_ty, x), w.field(&body, "pieces", 0));
     let halves = w.c.call(w.halve, &[u64_ty, at, held, piece]);
     w.bind(&mut body, "halves", halves);
     let (p, old, half) = (w.v(&body, "p"), w.v(&body, "old"), w.c.b.part(1, 2));
@@ -1298,9 +1328,9 @@ fn a_mend_with_a_field_at_another_part_than_the_shell_is_refused() {
     let old = w.v(&body, "old");
     let (content, shell, x, y) = (
         w.c.init_of(point, old),
-        w.field(&body, "pieces", 0),
-        w.field(&body, "halves", 0),
         w.field(&body, "pieces", 2),
+        w.field(&body, "halves", 0),
+        w.field(&body, "pieces", 1),
     );
     let mend = w.c.b.mend(content, shell, &[x, y]);
     assert_eq!(w.refused(&body, mend), Refused::AnotherPart(0));
@@ -1356,12 +1386,12 @@ fn a_slab_grown(w: &mut World, body: &mut Body, told: fn(&mut World, &Body) -> T
         w.data_of(cap, data),
     );
     let expected = w.holds(cell, at, both, one);
-    let piece = w.field(body, "pieces", 2);
+    let piece = w.field(body, "pieces", 1);
     w.has_type(body, piece, expected);
     // mut s.cap = wide;
     let (s, old) = (w.v(body, "s"), w.v(body, "old"));
     let (at, cap) = (w.c.b.field_ref(s, 0, "cap"), w.c.b.proj(old, 0, "cap"));
-    let (held, piece) = (w.c.init_of(u64_ty, cap), w.field(body, "pieces", 1));
+    let (held, piece) = (w.c.init_of(u64_ty, cap), w.field(body, "pieces", 0));
     // Over a content of class `*` a write is `forget` then `write`
     // (`lang.md` 2.10).
     let forgot = w.c.call(w.c.forget, &[u64_ty, at, held, piece]);
@@ -1381,7 +1411,7 @@ fn a_slab_grown(w: &mut World, body: &mut Body, told: fn(&mut World, &Body) -> T
         w.c.b.field_ref(s, 1, "data"),
         w.data_cell(),
         w.data_of(cap, data),
-        w.field(body, "pieces", 2),
+        w.field(body, "pieces", 1),
     );
     let held = w.c.init_of(cell, both);
     let forgot = w.c.call(w.c.forget, &[cell, at, held, piece]);
@@ -1414,7 +1444,7 @@ fn mend_slab(w: &mut World, body: &Body) -> TermId {
     let after = w.slab_at(wide, fresh);
     let (content, shell, cap, data) = (
         w.c.init_of(slab, after),
-        w.field(body, "pieces", 0),
+        w.field(body, "pieces", 2),
         w.field(body, "capped", 0),
         w.field(body, "filled", 0),
     );
@@ -1527,15 +1557,15 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     w.bind(&mut body, "pieces", cut);
     let (b, held, one) = (w.v(&body, "b"), w.v(&body, "held"), w.c.b.whole());
     let content = w.c.init_of(some, held);
-    let expected = w.c.shell_of(some, b, content, one);
-    let shell = w.field(&body, "pieces", 0);
+    let expected = w.c.shell_of(some, b, content, one, w.c.unit_ty);
+    let shell = w.field(&body, "pieces", 2);
     w.has_type(&body, shell, expected);
     let (b, held, one) = (w.v(&body, "b"), w.v(&body, "held"), w.c.b.whole());
     let len_at = w.c.b.field_ref(b, 0, "len");
     let value = w.c.b.proj(held, 1, "self");
     let len = w.c.b.proj(value, 0, "len");
     let expected = w.holds(u64_ty, len_at, len, one);
-    let piece = w.field(&body, "pieces", 1);
+    let piece = w.field(&body, "pieces", 0);
     w.has_type(&body, piece, expected);
     // The cell of `base` is at the `n` the access states, and no some-type
     // (`lang.md` 2.10): it holds the block the content has.
@@ -1548,10 +1578,10 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let (b, base, one) = (w.v(&body, "b"), old(&mut w, &body), w.c.b.whole());
     let base_at = w.c.b.field_ref(b, 1, "base");
     let expected = w.holds(cell, base_at, base, one);
-    let piece = w.field(&body, "pieces", 2);
+    let piece = w.field(&body, "pieces", 1);
     w.has_type(&body, piece, expected);
     // mut b.base = fresh: a block of that length.
-    let (base, piece) = (old(&mut w, &body), w.field(&body, "pieces", 2));
+    let (base, piece) = (old(&mut w, &body), w.field(&body, "pieces", 1));
     let held = w.c.init_of(cell, base);
     // Over a content of class `*` a write is `forget` then `write`
     // (`lang.md` 2.10).
@@ -1567,8 +1597,8 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let changed = after(&mut w, &body);
     let (content, shell, len, base) = (
         w.c.init_of(some, changed),
+        w.field(&body, "pieces", 2),
         w.field(&body, "pieces", 0),
-        w.field(&body, "pieces", 1),
         w.field(&body, "wrote", 0),
     );
     let mend = w.c.b.mend(content, shell, &[len, base]);
@@ -1607,7 +1637,7 @@ fn the_cell_of_a_field_that_is_a_record_is_cut_again() {
     let (o, old, one) = (w.v(&body, "o"), w.v(&body, "old"), w.c.b.whole());
     let (to, end) = (w.c.b.field_ref(o, 1, "to"), w.c.b.proj(old, 1, "to"));
     let expected = w.holds(point, to, end, one);
-    let piece = w.field(&body, "ends", 2);
+    let piece = w.field(&body, "ends", 1);
     w.has_type(&body, piece, expected);
     let cut = w.c.b.cut(piece);
     w.bind(&mut body, "pieces", cut);
@@ -1615,7 +1645,7 @@ fn the_cell_of_a_field_that_is_a_record_is_cut_again() {
     let (to, end) = (w.c.b.field_ref(o, 1, "to"), w.c.b.proj(old, 1, "to"));
     let (y, height) = (w.c.b.field_ref(to, 1, "y"), w.c.b.proj(end, 1, "y"));
     let expected = w.holds(u64_ty, y, height, one);
-    let piece = w.field(&body, "pieces", 2);
+    let piece = w.field(&body, "pieces", 1);
     w.has_type(&body, piece, expected);
     let _ = line;
 }
@@ -1643,19 +1673,19 @@ fn an_uninit_record_is_filled_field_by_field() {
     w.bind(&mut body, "pieces", cut);
     // An empty record is cut into empty fields, and its shell says so.
     let (p, empty, one) = (w.v(&body, "p"), w.c.uninit_of(point), w.c.b.whole());
-    let expected = w.c.shell_of(point, p, empty, one);
-    let shell = w.field(&body, "pieces", 0);
+    let expected = w.c.shell_of(point, p, empty, one, w.c.unit_ty);
+    let shell = w.field(&body, "pieces", 2);
     w.has_type(&body, shell, expected);
     for (field, name, value) in [(0, "x", 3), (1, "y", 4)] {
         let (p, empty, one) = (w.v(&body, "p"), w.c.uninit_of(u64_ty), w.c.b.whole());
         let at = w.c.b.field_ref(p, field, name);
         let expected = w.c.access_of(u64_ty, at, empty, one);
-        let piece = w.field(&body, "pieces", field + 1);
+        let piece = w.field(&body, "pieces", field);
         w.has_type(&body, piece, expected);
         // mut p.x = 3;
         let (p, piece, value) = (
             w.v(&body, "p"),
-            w.field(&body, "pieces", field + 1),
+            w.field(&body, "pieces", field),
             w.c.b.u64_lit(value),
         );
         let at = w.c.b.field_ref(p, field, name);
@@ -1665,9 +1695,9 @@ fn an_uninit_record_is_filled_field_by_field() {
     // Empty fields mend to the empty record they were cut from.
     let (content, shell, x, y) = (
         w.c.uninit_of(point),
+        w.field(&body, "pieces", 2),
         w.field(&body, "pieces", 0),
         w.field(&body, "pieces", 1),
-        w.field(&body, "pieces", 2),
     );
     let empty_again = w.c.b.mend(content, shell, &[x, y]);
     let access = w.v(&body, "access");
@@ -1678,7 +1708,7 @@ fn an_uninit_record_is_filled_field_by_field() {
     let value = w.point_at(three, four);
     let (content, shell, x, y) = (
         w.c.init_of(point, value),
-        w.field(&body, "pieces", 0),
+        w.field(&body, "pieces", 2),
         w.field(&body, "x", 0),
         w.field(&body, "y", 0),
     );
@@ -1710,10 +1740,7 @@ fn a_record_whose_fields_are_forgotten_is_mended_empty() {
             w.c.b.field_ref(p, field, name),
             w.c.b.proj(old, field, name),
         );
-        let (held, piece) = (
-            w.c.init_of(u64_ty, value),
-            w.field(&body, "pieces", field + 1),
-        );
+        let (held, piece) = (w.c.init_of(u64_ty, value), w.field(&body, "pieces", field));
         let forgot = w.c.call(w.c.forget, &[u64_ty, at, held, piece]);
         w.bind(&mut body, name, forgot);
     }
@@ -1721,7 +1748,7 @@ fn a_record_whose_fields_are_forgotten_is_mended_empty() {
     // gives the record the content its fields have now.
     let (content, shell, x, y) = (
         w.c.uninit_of(point),
-        w.field(&body, "pieces", 0),
+        w.field(&body, "pieces", 2),
         w.field(&body, "x", 0),
         w.field(&body, "y", 0),
     );
@@ -1765,6 +1792,154 @@ fn a_cut_of_a_content_that_is_not_known_is_refused() {
     checked.refuses(blind, Refused::ContentNotKnown);
 }
 
+// ---- the token a shell names ---------------------------------------------------------
+
+/// `h: Ref(Holder)`, `old: 0 Holder`, `access: Access(Holder, h, .Init(old),
+/// 1)`, `other: Swap`, a token the cut did not give, and the cut, whose
+/// pieces are the access to `n`, the token of `t` and the shell.
+fn cut_holder(w: &mut World, body: &mut Body) {
+    let holder = w.ty(w.holder);
+    let at = w.c.ref_of(holder);
+    w.param(body, Written::None, "h", at);
+    w.param(body, Written::Ghost, "old", holder);
+    let (h, old, one) = (w.v(body, "h"), w.v(body, "old"), w.c.b.whole());
+    let access = w.holds(holder, h, old, one);
+    w.param(body, Written::None, "access", access);
+    let swap = w.ty(w.swap);
+    w.param(body, Written::None, "other", swap);
+    let access = w.v(body, "access");
+    let cut = w.c.b.cut(access);
+    w.bind(body, "pieces", cut);
+}
+
+/// `.Holder(old.n, t)`.
+fn holder_with(w: &mut World, body: &Body, t: TermId) -> TermId {
+    let old = w.v(body, "old");
+    let n = w.c.b.proj(old, 0, "n");
+    let head = w.c.b.ctor(w.holder_of);
+    w.c.b.app(head, &[n, t])
+}
+
+#[test]
+fn a_token_the_cut_did_not_give_does_not_hold_what_the_shell_names() {
+    let mut w = World::new();
+    let holder = w.ty(w.holder);
+    let mut body = Body::default();
+    cut_holder(&mut w, &mut body);
+    // The content of the shell, with another token of the type of `t`: the
+    // swap of `lang.md` 2.10, which gave two of one token.
+    let old = w.v(&body, "old");
+    let (content, shell, n, other) = (
+        w.c.init_of(holder, old),
+        w.field(&body, "pieces", 2),
+        w.field(&body, "pieces", 0),
+        w.v(&body, "other"),
+    );
+    let swapped = w.c.b.mend(content, shell, &[n, other]);
+    assert_eq!(w.refused(&body, swapped), Refused::AnotherToken(1));
+    // At part 1 the mend gives the content that names that token.
+    let other = w.v(&body, "other");
+    let moved = holder_with(&mut w, &body, other);
+    let (content, shell, n, other) = (
+        w.c.init_of(holder, moved),
+        w.field(&body, "pieces", 2),
+        w.field(&body, "pieces", 0),
+        w.v(&body, "other"),
+    );
+    let renamed = w.c.b.mend(content, shell, &[n, other]);
+    let (h, other, one) = (w.v(&body, "h"), w.v(&body, "other"), w.c.b.whole());
+    let moved = holder_with(&mut w, &body, other);
+    let expected = w.holds(holder, h, moved, one);
+    w.has_type(&body, renamed, expected);
+    // The token the cut gave gives the content of the shell back.
+    let old = w.v(&body, "old");
+    let (content, shell, n, t) = (
+        w.c.init_of(holder, old),
+        w.field(&body, "pieces", 2),
+        w.field(&body, "pieces", 0),
+        w.field(&body, "pieces", 1),
+    );
+    let mend = w.c.b.mend(content, shell, &[n, t]);
+    let (h, old, one) = (w.v(&body, "h"), w.v(&body, "old"), w.c.b.whole());
+    let expected = w.holds(holder, h, old, one);
+    w.has_type(&body, mend, expected);
+}
+
+#[test]
+fn a_token_of_an_earlier_cut_of_the_cell_is_not_the_one_a_later_shell_names() {
+    let mut w = World::new();
+    let holder = w.ty(w.holder);
+    let mut body = Body::default();
+    cut_holder(&mut w, &mut body);
+    // The cell is mended at part 1 to hold `other` in `t`, and cut again.
+    let other = w.v(&body, "other");
+    let moved = holder_with(&mut w, &body, other);
+    let (content, shell, n, other) = (
+        w.c.init_of(holder, moved),
+        w.field(&body, "pieces", 2),
+        w.field(&body, "pieces", 0),
+        w.v(&body, "other"),
+    );
+    let mend = w.c.b.mend(content, shell, &[n, other]);
+    w.bind(&mut body, "whole", mend);
+    let whole = w.v(&body, "whole");
+    let cut = w.c.b.cut(whole);
+    w.bind(&mut body, "again", cut);
+    // The token of the first cut stands where the second gave `other`.
+    let other = w.v(&body, "other");
+    let moved = holder_with(&mut w, &body, other);
+    let (content, shell, n, stale) = (
+        w.c.init_of(holder, moved),
+        w.field(&body, "again", 2),
+        w.field(&body, "again", 0),
+        w.field(&body, "pieces", 1),
+    );
+    let mend = w.c.b.mend(content, shell, &[n, stale]);
+    assert_eq!(w.refused(&body, mend), Refused::AnotherToken(1));
+}
+
+#[test]
+fn a_token_of_a_type_a_parameter_fills_in_is_known_by_the_shell_alone() {
+    let mut w = World::new();
+    let mut body = Body::default();
+    let tracked = w.c.b.sort_of(SortClass::Tracked);
+    w.param(&mut body, Written::Ghost, "T", tracked);
+    let boxed_of = |w: &mut World, body: &Body| {
+        let head = w.ty(w.boxed);
+        let t = w.v(body, "T");
+        w.c.b.app(head, &[t])
+    };
+    let boxed = boxed_of(&mut w, &body);
+    let at = w.c.ref_of(boxed);
+    w.param(&mut body, Written::None, "b", at);
+    let boxed = boxed_of(&mut w, &body);
+    w.param(&mut body, Written::Ghost, "old", boxed);
+    let (b, old, one, boxed) = (
+        w.v(&body, "b"),
+        w.v(&body, "old"),
+        w.c.b.whole(),
+        boxed_of(&mut w, &body),
+    );
+    let access = w.holds(boxed, b, old, one);
+    w.param(&mut body, Written::None, "access", access);
+    let t = w.v(&body, "T");
+    w.param(&mut body, Written::None, "other", t);
+    let access = w.v(&body, "access");
+    let cut = w.c.b.cut(access);
+    w.bind(&mut body, "pieces", cut);
+    // Any `T` a later instance fills in may have two values: a token of it
+    // the cut did not give holds what it is.
+    let (old, boxed) = (w.v(&body, "old"), boxed_of(&mut w, &body));
+    let (content, shell, n, other) = (
+        w.c.init_of(boxed, old),
+        w.field(&body, "pieces", 2),
+        w.field(&body, "pieces", 0),
+        w.v(&body, "other"),
+    );
+    let mend = w.c.b.mend(content, shell, &[n, other]);
+    assert_eq!(w.refused(&body, mend), Refused::AnotherToken(1));
+}
+
 /// `o: Ref(R)`, `old: 0 R` and `access: Access(R, o, .Init(old), part)`.
 fn a_record(w: &mut World, body: &mut Body, record: TypeConId, part: TermId) {
     let record = w.ty(record);
@@ -1802,14 +1977,14 @@ fn a_token_the_content_holds_comes_out_at_the_cut_and_goes_back_at_the_mend() {
     // At part 1 the token comes out as itself.
     let one = w.c.b.whole();
     let expected = owned(&mut w, &body, one);
-    let token = w.field(&body, "pieces", 2);
+    let token = w.field(&body, "pieces", 1);
     w.has_type(&body, token, expected);
     let old = w.v(&body, "old");
     let (content, shell, at, held) = (
         w.c.init_of(owner, old),
+        w.field(&body, "pieces", 2),
         w.field(&body, "pieces", 0),
         w.field(&body, "pieces", 1),
-        w.field(&body, "pieces", 2),
     );
     let mend = w.c.b.mend(content, shell, &[at, held]);
     w.bind(&mut body, "whole", mend);
@@ -1839,7 +2014,7 @@ fn below_part_one_a_token_comes_out_at_its_part_scaled() {
     let (third, one) = (w.c.b.part(1, 3), w.c.b.whole());
     let scaled = w.c.call(w.c.part_of, &[third, one]);
     let expected = owned(&mut w, &body, scaled);
-    let token = w.field(&body, "pieces", 2);
+    let token = w.field(&body, "pieces", 1);
     w.has_type(&body, token, expected);
     // The fixture declares `part_of` with no body, so the product stands as
     // it is written; the definition of `memory.lus` computes it.
@@ -1862,7 +2037,7 @@ fn below_a_part_that_is_no_literal_a_token_comes_out_at_the_product() {
     let access = w.v(&body, "access");
     let cut = w.c.b.cut(access);
     w.bind(&mut body, "pieces", cut);
-    let token = w.field(&body, "pieces", 2);
+    let token = w.field(&body, "pieces", 1);
     let shown = w.shown_type(&body, token);
     // `q` is the fifth name back from where the token stands.
     assert!(shown.ends_with(", part_of(#4, 1))"), "{shown}");
@@ -1913,7 +2088,7 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
     let access = w.v(&body, "access");
     let cut = w.c.b.cut(access);
     w.bind(&mut body, "pieces", cut);
-    let (token, expected) = (w.field(&body, "pieces", 2), w.c.b.global(w.prophecy));
+    let (token, expected) = (w.field(&body, "pieces", 1), w.c.b.global(w.prophecy));
     w.has_type(&body, token, expected);
 }
 
@@ -1970,9 +2145,9 @@ fn a_tracked_function_makes_no_cell_and_cuts_and_mends() {
     let old = w.v(&body, "old");
     let (content, shell, x, y) = (
         w.c.init_of(point, old),
+        w.field(&body, "pieces", 2),
         w.field(&body, "pieces", 0),
         w.field(&body, "pieces", 1),
-        w.field(&body, "pieces", 2),
     );
     let mend = w.c.b.mend(content, shell, &[x, y]);
     w.bind(&mut body, "whole", mend);
@@ -2218,7 +2393,7 @@ fn a_type_splits_when_every_token_it_holds_has_a_part() {
     let alloc = w.c.call(w.c.alloc, &[u64_ty, at, heap, one]);
     // A shell has a part and holds no token (`lang.md` 3.7).
     let (at, empty, half) = (w.c.b.var(0), w.c.uninit_of(u64_ty), w.c.b.part(1, 2));
-    let shell = w.c.shell_of(u64_ty, at, empty, half);
+    let shell = w.c.shell_of(u64_ty, at, empty, half, w.c.unit_ty);
     let address = w.c.ref_of(u64_ty);
     let x = w.c.b.written(Written::None, "x", u64_ty);
     let function = w.c.b.pi(&[x], token);

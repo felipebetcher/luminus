@@ -90,6 +90,8 @@ poller = std.poller;
 LaidOf = function (kind: OpKind, asked: OpOf(kind), now: OpOf(kind)) -> 0 Type {
     match kind {
         .Read { Laid(asked, now) }
+        .Join { driver.JoinLaid(asked, now) }
+        .JoinNext { driver.JoinNextLaid(asked, now) }
         _ { Eq(asked, now) }
     }
 };
@@ -494,14 +496,14 @@ try_now = function (
                                             (tried)
                                         }
                                         .Error {
-                                            (tried = .Waiting(now = asked, laid = .Refl))
+                                            (tried = .Waiting(now = .Join(place, key, Done = Done, head = head, here = here, held = back), laid = driver.join_again(.Asked, back = back)))
                                         }
                                     }
                                 }
                             }
                         }
                         .None {
-                            (tried = .Waiting(now = asked, laid = .Refl))
+                            (tried = .Waiting(now = .Join(place, key, Done = Done, head = head, here = here, held = back), laid = driver.join_again(.Asked, back = back)))
                         }
                     }
                 }
@@ -522,7 +524,7 @@ try_now = function (
                             (tried)
                         }
                     };
-                    (tried = .Waiting(now = asked, laid = .Refl))
+                    (tried = .Waiting(now = asked, laid = .Asked))
                 }
             }
         }
@@ -601,13 +603,14 @@ retry = function (
             limit = box.bound;
             match box.op.ref {
                 .Join(Done = Done, head = head, here = here) {
-                    .Refl = laid;
+                    (was) = driver.laid_join(laid);
+                    .Refl = was;
                     place = box.op.place;
                     key = box.op.key;
                     (result = found, held = back) = join_once(place, expected = mine, mine, other = 0, here = here, was_open = two_up(mine, low));
                     match found {
                         .None {
-                            (tried = .Waiting(now = now, laid = laid))
+                            (tried = .Waiting(now = .Join(place, key, Done = Done, head = head, here = here, held = back), laid = driver.join_again(laid, back = back)))
                         }
                         .Some(value = joined) {
                             match joined {
@@ -628,7 +631,7 @@ retry = function (
                                             (tried)
                                         }
                                         .Error {
-                                            (tried = .Waiting(now = now, laid = laid))
+                                            (tried = .Waiting(now = .Join(place, key, Done = Done, head = head, here = here, held = back), laid = driver.join_again(laid, back = back)))
                                         }
                                     }
                                 }
@@ -643,7 +646,8 @@ retry = function (
         .JoinNext {
             match box.op.ref {
                 .JoinNext {
-                    .Refl = laid;
+                    (was) = driver.laid_join_next(laid);
+                    .Refl = was;
                     memory.forget(at = box.op.group.ref);
                     memory.forget(at = box.bound.ref);
                     (tried) = replied(box, reply = .JoinNext(result = .Ok(value = .Unit)), kind = .JoinNext, asked = asked, bound = bound);
@@ -778,7 +782,8 @@ give_up = function (
             limit = box.bound;
             match box.op.ref {
                 .Join(Done = Done, head = head, here = here) {
-                    .Refl = laid;
+                    (was) = driver.laid_join(laid);
+                    .Refl = was;
                     .Ok(value = reason) = gave_up(shielded = limit.shielded, until = limit.until, why) else {
                         .Error {
                             (tried = .Waiting(now = now, laid = laid))
@@ -807,7 +812,8 @@ give_up = function (
         .JoinNext {
             match box.op.ref {
                 .JoinNext {
-                    .Refl = laid;
+                    (was) = driver.laid_join_next(laid);
+                    .Refl = was;
                     memory.forget(at = box.op.group.ref);
                     memory.forget(at = box.bound.ref);
                     (tried) = replied(box, reply = .JoinNext(result = .Error(reason = why)), kind = .JoinNext, asked = asked, bound = bound);
@@ -2209,11 +2215,21 @@ submit_parked = function (
             match box.op.ref {
                 .JoinNext(wg = wg, wid = wid, part = part) {
                     until = box.bound.until;
-                    (parked) = driver.park_waiter(head = box.op.group, key = mine, wg = wg, wid = wid, part = part);
+                    group = box.op.group;
+                    (parked, loan = lent) = driver.park_waiter(head = group, key = mine, wg = wg, wid = wid, part = part);
                     match parked == 1 {
-                        .Yes { (counts, tried = .Waiting(laid = laid), until, group = on_group, flight = 0) }
+                        .Yes {
+                            (
+                                counts,
+                                tried = .Waiting(now = .JoinNext(group, wg = wg, wid = wid, part = part, loan = lent), laid = driver.join_next_again(laid, back = lent)),
+                                until,
+                                group = on_group,
+                                flight = 0,
+                            )
+                        }
                         .No {
-                            .Refl = laid;
+                            (was) = driver.laid_join_next(laid);
+                            .Refl = was;
                             memory.forget(at = box.op.group.ref);
                             memory.forget(at = box.bound.ref);
                             (tried) = replied(box, reply = .JoinNext(result = .Ok(value = .Unit)), kind = .JoinNext, asked = asked, bound = bound);
@@ -2536,7 +2552,8 @@ perform = function (
             .No = again else { .Yes { .Ok(value = (counts, tasks, tried = .Waiting(laid = laid))) } };
             match box.op.ref {
                 .JoinNext {
-                    .Refl = laid;
+                    (was) = driver.laid_join_next(laid);
+                    .Refl = was;
                     (tasks = counted, live) = live_tasks(tasks);
                     match live == 0 {
                         .Yes {

@@ -1193,9 +1193,6 @@ fn cut(
     let place = address_text(ctx, &record.at);
     let parts = (&record.cell, &record.at, &record.part);
     let mut labels = Vec::new();
-    if record.content.is_some() {
-        labels.push(format!("the shell of {place}"));
-    }
     match (
         pieces_of(ctx, made, parts, record.content.as_ref(), None)?,
         &record.content,
@@ -1216,6 +1213,11 @@ fn cut(
             ));
         }
         (Err(_), _) => return Err(made.error()),
+    }
+    // The shell comes last: its type names the tokens before it (`lang.md`
+    // 2.10).
+    if record.content.is_some() {
+        labels.push(format!("the shell of {place}"));
     }
     let form = Form::Cut(term);
     let Ok(cut_ty) = form_judged(ctx, form)? else {
@@ -1380,6 +1382,7 @@ fn piece(
     (taken, piece): (Taken, &CutPiece),
     place: &str,
     empty: bool,
+    named: Option<&Value>,
 ) -> Elab<Part> {
     let Some(former) = taken.former(ctx) else {
         return Err(made.error());
@@ -1388,6 +1391,13 @@ fn piece(
     let field = ctx.text_of(piece.name);
     let text = format!("{place}.{field}");
     if !piece.cell {
+        // The token the shell names is the one the field holds as the
+        // content of the shell has it (`lang.md` 2.10).
+        if let Some(named) = named
+            && let Some(path) = named_token(ctx, named, origin)?
+        {
+            return Ok(Part::Found(path, path));
+        }
         return Ok(
             match crate::tokens::meet(ctx, &text, &piece.ty, &[], origin)? {
                 crate::tokens::Met::Found(term) => Part::Found(term, term),
@@ -1501,7 +1511,7 @@ fn not_held(
             let Some(shell) = ctx.cx().signature().builtins().global(Known::MemoryShell) else {
                 return Err(made.error());
             };
-            token_at(ctx, (Former::Global(shell), 4), at)?.map(|(inner, _)| Mended::Access {
+            token_at(ctx, (Former::Global(shell), 5), at)?.map(|(inner, _)| Mended::Access {
                 shell: Token::of(&inner),
                 asked: None,
                 params: Vec::new(),
@@ -1524,18 +1534,46 @@ fn not_held(
     }))
 }
 
+/// The unused token in scope that is `named`, a token a shell names, by
+/// conversion: the path to it.
+fn named_token(ctx: &mut Ctx, named: &Value, origin: Origin) -> Elab<Option<TermId>> {
+    for token in crate::tokens::unused(ctx)? {
+        let (path, _, _) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+        let value = ctx.eval(path)?;
+        if crate::call::converts_as_is(ctx, &value, named)? {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
 /// Whether every piece of a mend of an access to this content is in scope
 /// as it stands: each field holds what the content has there (`lang.md`
-/// 2.10). Nothing is taken.
-fn holds_every_piece(ctx: &mut Ctx, made: &Move, pieces: &[CutPiece], place: &str) -> Elab<bool> {
+/// 2.10). A token does where any token of its type is, if its type is all
+/// there is of it, and otherwise where it is the one the shell names, in
+/// `named` by the order of such tokens. Nothing is taken.
+fn holds_every_piece(
+    ctx: &mut Ctx,
+    made: &Move,
+    pieces: &[CutPiece],
+    place: &str,
+    named: &[Value],
+) -> Elab<bool> {
     ctx.probe(|ctx| {
+        let mut tokens = named.iter();
         for one in pieces {
             let found = match one.cell {
                 true => matches!(
-                    piece(ctx, made, (Taken::Access, one), place, false),
+                    piece(ctx, made, (Taken::Access, one), place, false, None),
                     Ok(Part::Found(..))
                 ),
-                false => crate::tokens::holds(ctx, &one.ty)?,
+                false if lus_core::check::tokens::whole_by_type(ctx.cx(), ctx.depth(), &one.ty, 0)? => {
+                    crate::tokens::holds(ctx, &one.ty)?
+                }
+                false => match tokens.next() {
+                    Some(name) => named_token(ctx, name, made.at)?.is_some(),
+                    None => false,
+                },
             };
             if !found {
                 return Ok(false);
@@ -1571,13 +1609,14 @@ fn mend(
             };
             let (shell_term, _, shell_ty) =
                 crate::tokens::at_path(ctx, shell.root, &shell.steps, origin)?;
-            let Some(args) = arguments_of(ctx, &shell_ty, shell_former, 4)? else {
+            let Some(args) = arguments_of(ctx, &shell_ty, shell_former, 5)? else {
                 return Err(made.error());
             };
-            let [cell, at, held, part] = args.as_slice() else {
+            let [cell, at, held, part, taken] = args.as_slice() else {
                 return Err(made.error());
             };
-            let shell = Some((shell_term, held.clone()));
+            let named = lus_core::check::tokens::shell_taken(ctx.cx(), taken, 0)?;
+            let shell = Some((shell_term, held.clone(), named.unwrap_or_default()));
             (Taken::Access, shell, cell.clone(), at.clone(), part.clone())
         }
         Mended::Device { at } => {
@@ -1591,7 +1630,7 @@ fn mend(
         }
     };
     let place = address_text(ctx, &at);
-    let ctor = match record_ctor(ctx, &cell, shell.as_ref().map(|(_, held)| held))? {
+    let ctor = match record_ctor(ctx, &cell, shell.as_ref().map(|(_, held, _)| held))? {
         None => return Err(made.error()),
         Some(Some((_, false))) => {
             return Err(not_visible(ctx, made, (taken, &cell), &at, "whole"));
@@ -1603,10 +1642,10 @@ fn mend(
     // took, by the number of their field.
     let mut built: Vec<(u32, TermId)> = Vec::new();
     let mut target = None;
-    if let (Some((_, held)), Mended::Access { asked, params, .. }) = (&shell, mended) {
+    if let (Some((_, held, named)), Mended::Access { asked, params, .. }) = (&shell, mended) {
         let found = match asked {
             Some(asked) => Ok((at_cell_type(ctx, &cell, asked)?, Vec::new())),
-            None => mended_content(ctx, made, (record, ctor), held, (&place, params))?,
+            None => mended_content(ctx, made, (record, ctor), (held, named), (&place, params))?,
         };
         let content = match found {
             Ok((content, tokens)) => {
@@ -1623,7 +1662,9 @@ fn mend(
     }
     // The shell states the erased entries the cells are typed at (`lang.md`
     // 2.10), whatever the content mended to.
-    let stated = shell.as_ref().map(|(_, held)| held.clone());
+    let stated = shell.as_ref().map(|(_, held, _)| held.clone());
+    let named: Vec<Value> = shell.as_ref().map(|(_, _, named)| named.clone()).unwrap_or_default();
+    let mut names = named.iter();
     let pieces = match pieces_of(ctx, made, record, target.as_ref(), stated.as_ref())? {
         Ok(pieces) => pieces,
         Err(_) => return Err(made.error()),
@@ -1632,14 +1673,19 @@ fn mend(
         Some(target) => is_uninit(ctx, target)?,
         None => false,
     };
-    let mut parts: Vec<TermId> = shell.iter().map(|(term, _)| *term).collect();
+    let mut parts: Vec<TermId> = shell.iter().map(|(term, _, _)| *term).collect();
     let mut taken_paths = parts.clone();
     for one in &pieces {
+        let name = match one.cell {
+            true => None,
+            false if lus_core::check::tokens::whole_by_type(ctx.cx(), ctx.depth(), &one.ty, 0)? => None,
+            false => names.next(),
+        };
         if let Some((_, term)) = built.iter().find(|(field, _)| *field == one.field) {
             parts.push(*term);
             continue;
         }
-        match piece(ctx, made, (taken, one), &place, empty)? {
+        match piece(ctx, made, (taken, one), &place, empty, name)? {
             Part::Found(term, path) => {
                 parts.push(term);
                 taken_paths.push(path);
@@ -1727,7 +1773,7 @@ fn mended_content(
     ctx: &mut Ctx,
     made: &Move,
     (record, ctor): ((&Value, &Value, &Value), Option<CtorId>),
-    held: &Value,
+    (held, named): (&Value, &[Value]),
     (place, params): (&str, &[Option<Value>]),
 ) -> Elab<Content> {
     let (cell, _, part) = record;
@@ -1739,7 +1785,7 @@ fn mended_content(
     }
     let as_cut = !others
         && match pieces_of(ctx, made, record, Some(held), Some(held))? {
-            Ok(pieces) => holds_every_piece(ctx, made, &pieces, place)?,
+            Ok(pieces) => holds_every_piece(ctx, made, &pieces, place, named)?,
             Err(_) => false,
         };
     if as_cut {
@@ -2722,7 +2768,7 @@ fn frozen_again(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId>
             }
             pieces.push((token.root, token.fields()));
             match builtins.global(Known::MemoryShell) {
-                Some(shell) if let Some(args) = arguments_of(ctx, &token.ty, shell, 4)? => {
+                Some(shell) if let Some(args) = arguments_of(ctx, &token.ty, shell, 5)? => {
                     let depth = match args.get(1) {
                         Some(at) => field_depth(ctx, at)?,
                         None => 0,
@@ -2832,14 +2878,15 @@ fn mended_first(
 /// part is a variable: the part a `thaw` gave is one.
 fn part_variable(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Lvl>> {
     let builtins = *ctx.cx().signature().builtins();
-    for former in [
-        builtins.global(Known::MemoryAccess),
-        builtins.global(Known::MemoryShell),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let Some(args) = arguments_of(ctx, ty, former, 4)? else {
+    // An access has four arguments, and a shell five.
+    for (former, arity) in [
+        (builtins.global(Known::MemoryAccess), 4),
+        (builtins.global(Known::MemoryShell), 5),
+    ] {
+        let Some(former) = former else {
+            continue;
+        };
+        let Some(args) = arguments_of(ctx, ty, former, arity)? else {
             continue;
         };
         let Some(part) = args.get(3) else {
@@ -4735,7 +4782,7 @@ fn record_cut_at(
                 return Ok(None);
             };
             for token in crate::tokens::unused(ctx)? {
-                let Some(args) = arguments_of(ctx, &token.ty, shell, 4)? else {
+                let Some(args) = arguments_of(ctx, &token.ty, shell, 5)? else {
                     continue;
                 };
                 let Some(address) = args.get(1) else {
@@ -5623,11 +5670,12 @@ fn cell_over_bytes(
         return Ok(None);
     };
     for token in held {
-        for former in [Some(access), builtins.global(Known::MemoryShell)]
-            .into_iter()
-            .flatten()
-        {
-            let Some(args) = arguments_of(ctx, &token.ty, former, 4)? else {
+        // An access has four arguments, and a shell five.
+        for (former, arity) in [(Some(access), 4), (builtins.global(Known::MemoryShell), 5)] {
+            let Some(former) = former else {
+                continue;
+            };
+            let Some(args) = arguments_of(ctx, &token.ty, former, arity)? else {
                 continue;
             };
             let Some(address) = args.get(1) else {

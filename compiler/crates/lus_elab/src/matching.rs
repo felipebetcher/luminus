@@ -2466,12 +2466,12 @@ fn stated_in_branch(
         crate::tokens::at_path(ctx, placed.token.root, &placed.token.steps, origin)?;
     let args = match crate::memory::arguments_of(ctx, &ty, access, 4)? {
         Some(args) => Some(args),
-        None => crate::memory::arguments_of(ctx, &ty, shell, 4)?,
+        None => crate::memory::arguments_of(ctx, &ty, shell, 5)?,
     };
     let Some(args) = args else {
         return body(ctx);
     };
-    let [cell, _, content, _] = args.as_slice() else {
+    let [cell, _, content, _, ..] = args.as_slice() else {
         return body(ctx);
     };
     if let Some(Some(_)) = lus_core::check::tokens::stated_arm(ctx.cx(), cell, content, 0)? {

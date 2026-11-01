@@ -61,10 +61,13 @@ mask_of = function (interest: Interest) -> u32 {
 // reply written over it, in its mail.
 
 // How a request lies in its mail while it waits: a read as `driver.Laid`
-// says, and any other request as it was asked.
+// says, a join with the token its last look gave back, as `driver.JoinLaid`
+// and `driver.JoinNextLaid` say, and any other request as it was asked.
 LaidOf = function (kind: OpKind, asked: OpOf(kind), now: OpOf(kind)) -> 0 Type {
     match kind {
         .Read { Laid(asked, now) }
+        .Join { driver.JoinLaid(asked, now) }
+        .JoinNext { driver.JoinNextLaid(asked, now) }
         _ { Eq(asked, now) }
     }
 };
@@ -537,14 +540,14 @@ try_now = function (
                                             (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                                         }
                                         .Error {
-                                            (tried = .Waiting(now = asked, laid = .Refl))
+                                            (tried = .Waiting(now = .Join(place, key, Done = Done, head = head, here = here, held = back), laid = driver.join_again(.Asked, back = back)))
                                         }
                                     }
                                 }
                             }
                         }
                         .None {
-                            (tried = .Waiting(now = asked, laid = .Refl))
+                            (tried = .Waiting(now = .Join(place, key, Done = Done, head = head, here = here, held = back), laid = driver.join_again(.Asked, back = back)))
                         }
                     }
                 }
@@ -563,7 +566,7 @@ try_now = function (
                             (tried = replied(box, reply = .JoinNext(result = .Error(reason = .Cancelled)), kind = .JoinNext, asked = asked, now = asked, bound = bound, laid = .Refl).tried)
                         }
                     };
-                    (tried = .Waiting(now = asked, laid = .Refl))
+                    (tried = .Waiting(now = asked, laid = .Asked))
                 }
             }
         }
@@ -790,7 +793,7 @@ retry = function (
                     (result = found, held = back) = join_once(place, expected = mine, mine, other = 0, here = here, was_open = two_up(mine, low));
                     match found {
                         .None {
-                            (tried = .Waiting(now = now, laid = laid))
+                            (tried = .Waiting(now = .Join(place, key, Done = Done, head = head, here = here, held = back), laid = driver.join_again(laid, back = back)))
                         }
                         .Some(value = joined) {
                             match joined {
@@ -798,7 +801,7 @@ retry = function (
                                     memory.forget(at = box.op.place.ref);
                                     memory.forget(at = box.op.key.ref);
                                     memory.forget(at = box.bound.ref);
-                                    (tried = replied(box, reply = .Join(key, result = .Ok(value = met), held = back), kind = .Join, asked = asked, now = now, bound = bound, laid = laid).tried)
+                                    (tried = replied(box, reply = .Join(key, result = .Ok(value = met), held = back), kind = .Join, asked = asked, bound = bound, laid = driver.laid_join(laid).was).tried)
                                 }
                                 .Error(reason = why) {
                                     match gave_up(shielded = bound.shielded, until = bound.until, why) {
@@ -806,10 +809,10 @@ retry = function (
                                             memory.forget(at = box.op.place.ref);
                                             memory.forget(at = box.op.key.ref);
                                             memory.forget(at = box.bound.ref);
-                                            (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, now = now, bound = bound, laid = laid).tried)
+                                            (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, bound = bound, laid = driver.laid_join(laid).was).tried)
                                         }
                                         .Error {
-                                            (tried = .Waiting(now = now, laid = laid))
+                                            (tried = .Waiting(now = .Join(place, key, Done = Done, head = head, here = here, held = back), laid = driver.join_again(laid, back = back)))
                                         }
                                     }
                                 }
@@ -826,7 +829,7 @@ retry = function (
                 .JoinNext {
                     memory.forget(at = box.op.group.ref);
                     memory.forget(at = box.bound.ref);
-                    (tried = replied(box, reply = .JoinNext(result = .Ok(value = .Unit)), kind = .JoinNext, asked = asked, now = now, bound = bound, laid = laid).tried)
+                    (tried = replied(box, reply = .JoinNext(result = .Ok(value = .Unit)), kind = .JoinNext, asked = asked, bound = bound, laid = driver.laid_join_next(laid).was).tried)
                 }
             }
         }
@@ -966,17 +969,17 @@ give_up = function (
                             match joined {
                                 .Ok(value = met) {
                                     memory.forget(at = box.bound.ref);
-                                    (tried = replied(box, reply = .Join(key, result = .Ok(value = met), held = back), kind = .Join, asked = asked, now = now, bound = bound, laid = laid).tried)
+                                    (tried = replied(box, reply = .Join(key, result = .Ok(value = met), held = back), kind = .Join, asked = asked, bound = bound, laid = driver.laid_join(laid).was).tried)
                                 }
                                 .Error {
                                     memory.forget(at = box.bound.ref);
-                                    (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, now = now, bound = bound, laid = laid).tried)
+                                    (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, bound = bound, laid = driver.laid_join(laid).was).tried)
                                 }
                             }
                         }
                         .None {
                             memory.forget(at = box.bound.ref);
-                            (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, now = now, bound = bound, laid = laid).tried)
+                            (tried = replied(box, reply = .Join(key, result = .Error(reason), held = back), kind = .Join, asked = asked, bound = bound, laid = driver.laid_join(laid).was).tried)
                         }
                     }
                 }
@@ -987,7 +990,7 @@ give_up = function (
                 .JoinNext {
                     memory.forget(at = box.op.group.ref);
                     memory.forget(at = box.bound.ref);
-                    (tried = replied(box, reply = .JoinNext(result = .Error(reason = why)), kind = .JoinNext, asked = asked, now = now, bound = bound, laid = laid).tried)
+                    (tried = replied(box, reply = .JoinNext(result = .Error(reason = why)), kind = .JoinNext, asked = asked, bound = bound, laid = driver.laid_join_next(laid).was).tried)
                 }
             }
         }
@@ -2232,7 +2235,7 @@ perform = function (
                         .JoinNext {
                             memory.forget(at = box.op.group.ref);
                             memory.forget(at = box.bound.ref);
-                            .Ok(value = (tasks = counted, tried = replied(box, reply = .JoinNext(result = .Ok(value = .Unit)), kind = .JoinNext, asked = asked, now = now, bound = bound, laid = laid).tried))
+                            .Ok(value = (tasks = counted, tried = replied(box, reply = .JoinNext(result = .Ok(value = .Unit)), kind = .JoinNext, asked = asked, bound = bound, laid = driver.laid_join_next(laid).was).tried))
                         }
                     }
                 }
@@ -2401,13 +2404,21 @@ arm_parked = function (
         .JoinNext {
             match box.op.ref {
                 .JoinNext(wg = wg, wid = wid, part = part) {
-                    (parked) = driver.park_waiter(head = box.op.group, key = mine, wg = wg, wid = wid, part = part);
+                    group = box.op.group;
+                    (parked, loan = lent) = driver.park_waiter(head = group, key = mine, wg = wg, wid = wid, part = part);
                     match parked == 1 {
-                        .Yes { (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_group) }
+                        .Yes {
+                            (
+                                tasks,
+                                tried = .Waiting(now = .JoinNext(group, wg = wg, wid = wid, part = part, loan = lent), laid = driver.join_next_again(laid, back = lent)),
+                                until = bound.until,
+                                group = on_group,
+                            )
+                        }
                         .No {
                             memory.forget(at = box.op.group.ref);
                             memory.forget(at = box.bound.ref);
-                            (tasks, tried = replied(box, reply = .JoinNext(result = .Ok(value = .Unit)), kind = .JoinNext, asked = asked, now = now, bound = bound, laid = laid).tried, until = never, group = 0)
+                            (tasks, tried = replied(box, reply = .JoinNext(result = .Ok(value = .Unit)), kind = .JoinNext, asked = asked, bound = bound, laid = driver.laid_join_next(laid).was).tried, until = never, group = 0)
                         }
                     }
                 }

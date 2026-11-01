@@ -81,7 +81,8 @@ pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };
 pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
 pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
     -> tracked Type;
-pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
+pub extern Gave: function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type;
+pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1, taken: Type = Unit)
     -> tracked Type;
 pub extern read: function (
     T: * Type,

@@ -478,7 +478,10 @@ Rest = function (
         len_cell: Access(vector.len.ref, held.len),
         cap_cell: Access(vector.cap.ref, held.cap),
         buf_cell: Access(vector.buf.ref, held.buf),
-        shell: Shell(vector, held),
+        alloc: A.Owned(inst, held.buf, 1),
+        // The shell names the token of `A` the cut gave out, which its type
+        // does not fix (lang.md 2.10); the access to the block it fixes.
+        shell: Shell(vector, held, taken = memory.Gave(alloc, Unit)),
         left: Access(
             at_offset(held.buf, 0, count = index),
             take(index, append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))])),
@@ -490,7 +493,6 @@ Rest = function (
                 append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]),
             ),
         ),
-        alloc: A.Owned(inst, held.buf, 1),
     )
 };
 

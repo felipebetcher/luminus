@@ -1505,8 +1505,10 @@ pub struct Cells {
     /// `extern Access: function (T: Type, at: Ref(T), content: Content(T),
     /// part: Part) -> tracked Type`.
     pub access: GlobalId,
-    /// `extern Shell`, of the type of `Access`.
+    /// `extern Shell`, of the type of `Access` and `taken: Type`.
     pub shell: GlobalId,
+    /// `extern Gave: function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type`.
+    pub gave: GlobalId,
     /// `extern Region: 0 Type`, applied to nothing.
     pub region_ty: TermId,
     /// `extern heap: Region`.
@@ -1592,6 +1594,19 @@ impl Cells {
             b.app(head, &[ty])
         };
 
+        // extern Gave: function (T: tracked Type, token: 0 T, rest: Type) -> 0 Type;
+        let gave = {
+            let tracked = b.sort_of(SortClass::Tracked);
+            let t = b.erased("T", tracked);
+            let token_ty = b.var(0);
+            let token = b.erased("token", token_ty);
+            let sort = b.sort();
+            let rest = b.erased("rest", sort);
+            let zero = b.sort_of(SortClass::Zero);
+            let ty = b.pi(&[t, token, rest], zero);
+            b.declare("Gave", ty)
+        };
+
         // Full = 0 type (T: Type, content: Content(T)) {
         //     Full(value: T): Self(.Init(value)),
         // };
@@ -1666,7 +1681,24 @@ impl Cells {
             b.declare(name, ty)
         };
         let access = token(&mut b, "Access");
-        let shell = token(&mut b, "Shell");
+        // Shell takes what its cut gave out too (`lang.md` 2.10).
+        let shell = {
+            let mut t = Binders::new();
+            let sort = b.sort();
+            t.bind(&mut b, "T", sort);
+            let cell = t.var(&mut b, "T");
+            let at = ref_of(&mut b, cell);
+            t.bind(&mut b, "at", at);
+            let cell = t.var(&mut b, "T");
+            let held = content_of(&mut b, cell);
+            t.bind(&mut b, "content", held);
+            t.bind(&mut b, "part", part_ty);
+            let sort = b.sort();
+            t.bind(&mut b, "taken", sort);
+            let tracked = b.sort_of(SortClass::Tracked);
+            let ty = b.pi(&t.binders, tracked);
+            b.declare("Shell", ty)
+        };
         let access_of = |b: &mut Builder, parts: [TermId; 4]| {
             let head = b.global(access);
             b.app(head, &parts)
@@ -1856,6 +1888,7 @@ impl Cells {
         builtins.set(Known::MemoryPartOf, Found::Global(part_of));
         builtins.set(Known::MemoryAccess, Found::Global(access));
         builtins.set(Known::MemoryShell, Found::Global(shell));
+        builtins.set(Known::MemoryGave, Found::Global(gave));
         builtins.set(Known::MemoryAlloc, Found::Global(alloc));
         builtins.set(Known::MemoryFrozen, Found::Global(frozen));
         builtins.set(Known::MemoryRead, Found::Global(read));
@@ -1897,6 +1930,7 @@ impl Cells {
             part_of,
             access,
             shell,
+            gave,
             region_ty,
             heap,
             alloc,
@@ -1944,8 +1978,25 @@ impl Cells {
     }
 
     /// `Shell(ty, at, content, part)`.
-    pub fn shell_of(&mut self, ty: TermId, at: TermId, content: TermId, part: TermId) -> TermId {
-        self.call(self.shell, &[ty, at, content, part])
+    pub fn shell_of(
+        &mut self,
+        ty: TermId,
+        at: TermId,
+        content: TermId,
+        part: TermId,
+        taken: TermId,
+    ) -> TermId {
+        self.call(self.shell, &[ty, at, content, part, taken])
+    }
+
+    /// `taken` of a shell: `Gave(T, token, ..)` for each pair, in order, on
+    /// `Unit`, which is `Unit` alone for none (`lang.md` 2.10).
+    pub fn taken(&mut self, pieces: &[(TermId, TermId)]) -> TermId {
+        let mut chain = self.unit_ty;
+        for (ty, token) in pieces.iter().rev() {
+            chain = self.call(self.gave, &[*ty, *token, chain]);
+        }
+        chain
     }
 
     /// `Full(ty, content)`, the type.

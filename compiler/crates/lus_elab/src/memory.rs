@@ -2118,10 +2118,10 @@ fn through_shell(
         return Err(ElabError::Core(CoreError::BadId));
     };
     for token in crate::tokens::unused(ctx)? {
-        let Some(args) = arguments_of(ctx, &token.ty, shell, 4)? else {
+        let Some(args) = arguments_of(ctx, &token.ty, shell, 5)? else {
             continue;
         };
-        let [_, address, content, _] = args.as_slice() else {
+        let [_, address, content, _, _] = args.as_slice() else {
             continue;
         };
         if !crate::call::converts_as_is(ctx, address, at)? {
@@ -2205,7 +2205,8 @@ pub(crate) fn stated_constructor(
     variant: &Value,
 ) -> Elab<Option<lus_core::ids::CtorId>> {
     let builtins = *ctx.cx().signature().builtins();
-    for known in [Known::MemoryAccess, Known::MemoryShell] {
+    // An access has four arguments, and a shell five.
+    for (known, arity) in [(Known::MemoryAccess, 4), (Known::MemoryShell, 5)] {
         let Some(former) = builtins.global(known) else {
             continue;
         };
@@ -2213,7 +2214,7 @@ pub(crate) fn stated_constructor(
         else {
             continue;
         };
-        let Some(args) = arguments_of(ctx, &held, former, 4)? else {
+        let Some(args) = arguments_of(ctx, &held, former, arity)? else {
             continue;
         };
         let Some(content) = args.get(2) else {
@@ -6128,7 +6129,7 @@ pub fn pieces(
     for token in held {
         let Some(found) = crate::moves::at_record(ctx, &token.ty)? else {
             if let Some(shell) = builtins.global(Known::MemoryShell)
-                && let Some(found) = arguments_of(ctx, &token.ty, shell, 4)?
+                && let Some(found) = arguments_of(ctx, &token.ty, shell, 5)?
                 && let Some(address) = found.get(1)
             {
                 shells.push((ctx.force(address)?, token));
@@ -6726,8 +6727,9 @@ fn stated_view(
             | Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _)
                 if *id == access || *id == shell =>
             {
+                // An access has four arguments, and a shell five.
                 match spine.as_slice() {
-                    [Elim::App(args)] if args.len() == 4 => args.clone(),
+                    [Elim::App(args)] if args.len() == 4 || args.len() == 5 => args.clone(),
                     _ => continue,
                 }
             }

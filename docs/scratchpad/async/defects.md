@@ -2733,9 +2733,22 @@ descriptor (`watch_words`), and `set_at` wrote nothing past its end. A
 task that waited on a descriptor numbered 4,096 or more was never woken: a
 server with 10,000 connections hung once its descriptors passed 4,095.
 
-## 78. Open: a mend answers a token of the record by its type alone
+## 78. Fixed: a mend answers a token of the record by its type alone
 
-Not fixed. lang.md 2.10 gives back the content of the shell where each
+Fixed: the shell names the tokens its cut gave out whose type is not all
+there is of them (`Shell(.., taken)`, `taken` a chain of `memory.Gave`),
+and the mend takes a token as the one the content of the shell holds only
+where it is that one, by conversion, or where its type fixes it: an
+`extern` former with no `tracked Type` argument, a declared type of one
+constructor with no field, or a tuple of such types (lang.md 2.10). Any
+other token of the type holds what it is: the mend at part 1 gives the
+content that names it, and the mend below part 1 refuses it. Core and
+kernel each check it; their term tests take the swap of a token of two
+values, a stale token of an earlier cut, and a token of a type a parameter
+fills in. In std, `Rest` of `vec.lus` names the allocator's token in its
+shell, and a waiting `Join` and `JoinNext` lie with the token their look
+gave back (`driver.JoinLaid`, `driver.JoinNextLaid`).
+What it was: Not fixed then. lang.md 2.10 gives back the content of the shell where each
 field holds what it has there, and a `tracked` field is answered by a
 token of the type the shell gives it, not by the token the shell names.
 Core and kernel check a token piece of a mend by its type. A tracked type
