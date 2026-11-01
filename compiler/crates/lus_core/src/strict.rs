@@ -137,21 +137,6 @@ impl From<CoreError> for Stop {
     }
 }
 
-/// The value form a strict evaluation gave, as a term, and how many steps it
-/// took.
-///
-/// # Invariants
-///
-/// `term` stands under the binders of the [`Scope`] it was made in, and
-/// `steps` is at most the `limit` of that scope.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Normal {
-    /// The value form, under the binders of the scope.
-    pub term: TermId,
-    /// How many steps the evaluation took.
-    pub steps: u64,
-}
-
 /// Where a strict evaluation stands: the environment of its scope, the types
 /// of the variables of that scope, and which globals may not end.
 ///
@@ -202,7 +187,7 @@ pub struct Scope<'a> {
 ///
 /// # Called by
 ///
-/// [`normalize`], `lus_elab::constant::run`,
+/// `lus_elab::constant::run`,
 /// `lus_backend::lower::body::Lowering::closed_form`.
 pub fn evaluate(cx: &Cx, scope: &Scope<'_>, term: TermId) -> Result<(Value, u64), Stop> {
     let mut apart = Run::new(cx, scope, Fields::Apart);
@@ -229,7 +214,7 @@ pub fn evaluate(cx: &Cx, scope: &Scope<'_>, term: TermId) -> Result<(Value, u64)
 ///
 /// # Called by
 ///
-/// [`normalize`], `lus_elab::constant::settle_one`,
+/// `lus_elab::constant::settle_one`,
 /// `lus_elab::constant::check_key`,
 /// `lus_backend::lower::body::Lowering::closed_form`.
 pub fn write_back(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<TermId, Stop> {
@@ -277,25 +262,6 @@ pub fn holds_acting_lambda(cx: &Cx, value: &Value, rec: u32) -> Result<bool, Cor
         }
         _ => Ok(false),
     }
-}
-
-/// Runs `term` strictly in the scope and writes its value form back as a
-/// term under the binders of the scope (`lang.md` 2.15).
-///
-/// # Cost
-///
-/// One [`evaluate`], then one [`write_back`] of its value: the cost of the run
-/// plus the size of the value form it gave.
-///
-/// # Called by
-///
-/// Only the tests: `lus_elab::constant::run`, `lus_elab::constant::settle_one`
-/// and `lus_backend::lower::body::Lowering::closed_form` call [`evaluate`] and
-/// [`write_back`] apart, since they keep the value in between.
-pub fn normalize(cx: &mut Cx, scope: &Scope<'_>, term: TermId) -> Result<Normal, Stop> {
-    let (value, steps) = evaluate(cx, scope, term)?;
-    let term = write_back(cx, Lvl(scope.env.len()), &value)?;
-    Ok(Normal { term, steps })
 }
 
 // ---- the variables of a run -------------------------------------------------
