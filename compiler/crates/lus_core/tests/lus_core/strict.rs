@@ -551,7 +551,9 @@ impl At {
         strict::evaluate(cx, &scope, term)
     }
 
-    fn written(&self, cx: &mut Cx, term: TermId) -> Result<strict::Normal, Stop> {
+    /// Runs `term` and writes its value form back: the term, and the steps
+    /// the run took.
+    fn written(&self, cx: &mut Cx, term: TermId) -> Result<(TermId, u64), Stop> {
         let spin = |id| self.spin.contains(&id);
         let env = self.env.clone();
         let types = self.types.clone();
@@ -561,7 +563,8 @@ impl At {
             may_not_end: &spin,
             limit: self.limit,
         };
-        strict::normalize(cx, &scope, term)
+        let (value, steps) = strict::evaluate(cx, &scope, term)?;
+        Ok((strict::write_back(cx, Lvl(env.len()), &value)?, steps))
     }
 }
 
@@ -630,13 +633,13 @@ fn an_erased_fuel_is_made_only_when_the_value_written_back_holds_it() {
     let fuel_ty = fx.fuel_type();
     let mut cx = fx.b.take_cx();
     let at = At::of(&cx, &[fuel_ty]);
-    let normal = match at.written(&mut cx, term) {
+    let (written, steps) = match at.written(&mut cx, term) {
         Ok(normal) => normal,
         Err(stop) => panic!("the run stopped: {stop:?}"),
     };
-    assert_eq!(normal.steps, 7 * 3 + 3);
+    assert_eq!(steps, 7 * 3 + 3);
     assert_eq!(
-        fx.b.print_in(&cx, normal.term),
+        fx.b.print_in(&cx, written),
         "(6, #0.below(3).below(2).below(1))"
     );
 }
@@ -917,11 +920,11 @@ fn a_function_that_captures_a_computed_value_is_a_value_form() {
     let mut fx = fx;
     let mut cx = fx.b.take_cx();
     let at = At::of(&cx, &[word]);
-    let normal = match at.written(&mut cx, call) {
-        Ok(normal) => normal,
+    let written = match at.written(&mut cx, call) {
+        Ok((written, _)) => written,
         Err(stop) => panic!("the run stopped: {stop:?}"),
     };
-    assert_eq!(fx.b.print_in(&cx, normal.term), "function (y: u64) { 5; }");
+    assert_eq!(fx.b.print_in(&cx, written), "function (y: u64) { 5; }");
 }
 
 #[test]
@@ -1118,7 +1121,7 @@ fn a_rule_that_gives_a_decision_writes_back_its_proof() {
     let mut fx = fx;
     let mut cx = fx.b.take_cx();
     let mut show = |term| match At::closed().written(&mut cx, term) {
-        Ok(normal) => normal.term,
+        Ok((written, _)) => written,
         Err(stop) => panic!("the run stopped: {stop:?}"),
     };
     let (less, same, over) = (show(less), show(same), show(over));
