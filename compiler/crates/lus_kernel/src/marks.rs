@@ -261,6 +261,16 @@ pub fn times(left: Class, right: Class) -> Class {
     }
 }
 
+/// The class a value built at the scale `scale` is held at (`lang.md` 2.4):
+/// its fields are held as the fields of a value of that class are.
+pub(crate) fn built_at(scale: Class) -> Class {
+    match scale {
+        Class::Tracked => Class::Tracked,
+        Class::Zero => Class::Zero,
+        Class::One | Class::Many => Class::One,
+    }
+}
+
 /// The later of two places. Places are numbered in source order, and the
 /// checker's own place is the first of all.
 fn later(left: Origin, right: Origin) -> Origin {
@@ -921,16 +931,6 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         }
     }
 
-    /// The class a value built at the scale `scale` is held at (`lang.md`
-    /// 2.4): its fields are held as the fields of a value of that class are.
-    fn built_at(scale: Class) -> Class {
-        match scale {
-            Class::Tracked => Class::Tracked,
-            Class::Zero => Class::Zero,
-            Class::One | Class::Many => Class::One,
-        }
-    }
-
     // ---- a global ---------------------------------------------------------
 
     /// A definition is erased, is tracked or runs by its type (`lang.md`
@@ -1074,12 +1074,23 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// The uses in `term` at the scale `scale`. An erased position is not
     /// walked: it uses nothing and nothing in it runs.
     fn count(&mut self, scope: &Scope, term: TermId, scale: Class) -> Result<Flow, Refusal> {
+        self.count_as(scope, term, scale, Stands::Inside)
+    }
+
+    /// [`Self::count`] of a term that stands as `stands` says, as it is.
+    fn count_as(
+        &mut self,
+        scope: &Scope,
+        term: TermId,
+        scale: Class,
+        stands: Stands,
+    ) -> Result<Flow, Refusal> {
         if scale == Class::Zero {
             return Ok(Flow::empty());
         }
         let at = self.origin(term);
         enter(self.kernel, at)?;
-        let flow = self.count_term(scope, term, scale, at, Stands::Inside);
+        let flow = self.count_term(scope, term, scale, at, stands);
         leave(self.kernel);
         flow
     }
@@ -1093,18 +1104,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         stands: Stands,
     ) -> Result<Flow, Refusal> {
         match stands {
-            Stands::Inside => self.count(scope, term, scale),
             Stands::Erased => self.count_tail(scope, term, scale),
-            Stands::Result => {
-                if scale == Class::Zero {
-                    return Ok(Flow::empty());
-                }
-                let at = self.origin(term);
-                enter(self.kernel, at)?;
-                let flow = self.count_term(scope, term, scale, at, Stands::Result);
-                leave(self.kernel);
-                flow
-            }
+            Stands::Inside | Stands::Result => self.count_as(scope, term, scale, stands),
         }
     }
 
@@ -1130,14 +1131,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(_))) => true,
             _ => return self.count(scope, term, scale),
         };
-        if scale == Class::Zero || value {
+        if value {
             return Ok(Flow::empty());
         }
-        let at = self.origin(term);
-        enter(self.kernel, at)?;
-        let flow = self.count_term(scope, term, scale, at, Stands::Erased);
-        leave(self.kernel);
-        flow
+        self.count_as(scope, term, scale, Stands::Erased)
     }
 
     /// The counts of `term`, which stands as `stands` says.
@@ -1197,12 +1194,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // an item of class `1` is used `n` times, whatever `n`, and `0`
             // or more than one use of it is refused (`lang.md` 2.10, 1.1).
             Term::Repeat(elem, item, _) => {
-                if scale != Class::Zero {
-                    let ty = eval(self.kernel, scope.typing.env(), elem)?;
-                    let class = class::class_of(self.kernel, &scope.typing, &ty)?.counted();
-                    if matches!(class, Class::One | Class::Tracked) {
-                        return Err(self.refuse(at, Why::Marks));
-                    }
+                let ty = eval(self.kernel, scope.typing.env(), elem)?;
+                let class = class::class_of(self.kernel, &scope.typing, &ty)?.counted();
+                if matches!(class, Class::One | Class::Tracked) {
+                    return Err(self.refuse(at, Why::Marks));
                 }
                 self.count(scope, item, scale)
             }
@@ -1210,9 +1205,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // move and are counted there (`lang.md` 2.15). It is closed, so
             // it uses nothing of the scope, and what runs is the value form.
             Term::Const(written, form) => {
-                if scale != Class::Zero {
-                    self.count(scope, written, Class::One)?;
-                }
+                self.count(scope, written, Class::One)?;
                 self.count(scope, form, scale)
             }
             // A float literal uses nothing (`lang.md` 2.11).
@@ -1360,7 +1353,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 // its result, and leaves the function: the caller holds a
                 // field at its class, and in the program the field counts
                 // once there, as a result does (`lang.md` 1.2).
-                let built = Holder::Built(Self::built_at(scale));
+                let built = Holder::Built(built_at(scale));
                 let classes = self.telescope_classes(scope, telescope, fields, built, at)?;
                 let mut flow = Flow::empty();
                 for (&field, &class) in fields.iter().zip(&classes) {
@@ -1470,9 +1463,6 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 self.telescope_classes(scope, &telescope, &args, Holder::Function(kind), at)?
             }
         };
-        if classes.len() != args.len() {
-            return Err(self.refuse(at, Why::Arity));
-        }
         let mut flow = match store.term(fun) {
             Some(Term::Global(id)) => {
                 let fun_at = self.origin(fun);
@@ -1525,7 +1515,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         }
         for (binder, &arg) in fields.iter().zip(args.iter().skip(params)) {
             let ty = eval(self.kernel, &Env::new().extend(&values), binder.ty)?;
-            let built = Holder::Built(Self::built_at(scale));
+            let built = Holder::Built(built_at(scale));
             classes.push(self.held_by(&scope.typing, built, binder, &ty)?);
             values.push(eval(self.kernel, scope.typing.env(), arg)?);
         }
