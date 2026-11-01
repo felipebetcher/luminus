@@ -1617,7 +1617,9 @@ fn the_proof_term_of_a_decided_hole_mentions_nothing() {
     let spin = declare(&mut p, "spin");
     let id = declare(&mut p, "uses");
     let proof = p.b.global(spin);
-    let certificate = p.b.store.add_evidence(lus_core::store::Evidence::Term(proof));
+    let certificate =
+        p.b.store
+            .add_evidence(lus_core::store::Evidence::Term(proof));
     let decided = p.b.store.add_decided(lus_core::term::DecidedData {
         goal: p.nat_ty,
         hypotheses: lus_core::term::Range::empty(),
