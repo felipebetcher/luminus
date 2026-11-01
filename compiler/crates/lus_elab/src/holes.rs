@@ -361,6 +361,43 @@ pub struct Decide<'a, 'r> {
     /// ([`Decide::rings`]): what is read of those facts is kept with that
     /// scope alone, and never for the holes after it.
     ringed: Cell<bool>,
+    /// The closures over equations this decision has read, each with the
+    /// list it read (see [`Decide::kept_closure`]). One stage of a decision
+    /// reads a closure for each ring, for each ring again after the steps
+    /// of the contents, and for the whole scope, in each of two readings,
+    /// so the list stays short; it is emptied with each hole and each stage.
+    begun: RefCell<Vec<Begun<'r>>>,
+    /// The paths the type of each fact names, by the depth it is written at
+    /// and its proof term, read by [`Decide::rings`] in this stage of a
+    /// decision: one proof term proves one type under the same binders.
+    named: RefCell<NamedPaths>,
+}
+
+/// The paths the type of a fact names, by the depth it is written at and
+/// its proof term.
+type NamedPaths = BTreeMap<(Lvl, TermId), Rc<BTreeSet<Path>>>;
+
+/// An equation of the scope as a closure reads it: its proof term, then its
+/// type and its two sides.
+type Equation<'r> = (TermId, (Value<'r>, Value<'r>, Value<'r>));
+
+/// A closure one decision read, over the equations of one list in its order.
+///
+/// The closure reads the equations one after the other, and what it makes
+/// of each depends on the binders, the definitions in force, the reading and
+/// what the equations before it made, and nothing else. Within one stage of
+/// a decision the binders and the definitions do not change, so a closure
+/// over a longer list that starts with this one is this one with the rest
+/// read in. A proof term is known by its id alone, and one id may stand for
+/// another type where the binders differ, which is why the list is emptied
+/// wherever they change.
+struct Begun<'r> {
+    at_nat: bool,
+    folded: bool,
+    depth: Lvl,
+    /// The proof term of each equation read, in order.
+    equations: Vec<TermId>,
+    read: Rc<Read<'r>>,
 }
 
 /// The binders of a goal with their types, as the first stage of its
@@ -546,6 +583,8 @@ impl<'a, 'r> Decide<'a, 'r> {
             binders: RefCell::new(None),
             ringed: Cell::new(false),
             measures: Vec::new(),
+            begun: RefCell::new(Vec::new()),
+            named: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -775,8 +814,10 @@ impl<'r> Decide<'_, 'r> {
         }
         let made = self.run(cx, levels, closed, parts, site, shown);
         // What the binders of this hole are written as says nothing of the
-        // next one.
+        // next one, nor do the closures read under its definitions.
         self.by_origin.borrow_mut().clear();
+        self.begun.borrow_mut().clear();
+        self.named.borrow_mut().clear();
         cx.truncate_defs(held);
         made
     }
@@ -1411,6 +1452,10 @@ impl<'r> Decide<'_, 'r> {
                 return Ok((None, hole));
             }
         }
+        // The scope may be one prepared for another goal, whose binders are
+        // read apart from those the goal alone was decided under.
+        self.begun.borrow_mut().clear();
+        self.named.borrow_mut().clear();
         let (mut scope, prepared) = self.prepared_scope(cx, parts, site, binders)?;
         self.under_the_parameters(cx, &mut scope)?;
         *self.by_origin.borrow_mut() = self.origins(cx, parts, site);
@@ -1587,11 +1632,11 @@ impl<'r> Decide<'_, 'r> {
     ///
     /// # Cost
     ///
-    /// One quote and one walk of the goal, of each definition in force, and
-    /// of the type of each fact of the scope, written with the names in
-    /// force; one count of the paths of every fact and one sort of the facts
-    /// by their weight; then one pass over the facts for each step of the
-    /// chains.
+    /// One quote and one walk of the goal, of each definition in force, and of
+    /// the type of each fact of the scope this stage of the decision has not
+    /// read yet, written with the names in force; one count of the paths of
+    /// every fact and one sort of the facts by their weight; then one pass over
+    /// the facts for each step of the chains.
     ///
     /// # Invariants
     ///
@@ -1643,8 +1688,19 @@ impl<'r> Decide<'_, 'r> {
         }
         let mut of_facts = Vec::with_capacity(scope.held);
         for fact in scope.facts.iter().take(scope.held) {
-            let written = quote(cx, depth, &fact.ty, QuoteMode::Folded)?;
-            of_facts.push(canonical(paths_named(cx, depth, written)?));
+            let kept = self.named.borrow().get(&(depth, fact.term)).cloned();
+            let named = match kept {
+                Some(named) => named,
+                None => {
+                    let written = quote(cx, depth, &fact.ty, QuoteMode::Folded)?;
+                    let named = Rc::new(paths_named(cx, depth, written)?);
+                    self.named
+                        .borrow_mut()
+                        .insert((depth, fact.term), Rc::clone(&named));
+                    named
+                }
+            };
+            of_facts.push(canonical(named.as_ref().clone()));
         }
         let meet = |(level, fields): &Path, (other, along): &Path| {
             level == other && (fields.starts_with(along) || along.starts_with(fields))
@@ -1724,6 +1780,9 @@ impl<'r> Decide<'_, 'r> {
             ..scope.clone()
         };
         ringed.read_again();
+        // What a ring fails with is never read: the goal is decided under
+        // the whole scope then, and that answer is the one written out.
+        ringed.unexplained.set(true);
         ringed
     }
 
@@ -5089,9 +5148,27 @@ impl<'r> Decide<'_, 'r> {
         self.kept_closure(cx, levels, scope, false, terms)
     }
 
-    /// The closure of [`Decide::closure_of`], read once for the scope and
-    /// copied for each goal: the facts of a scope do not change while its
-    /// goals are decided.
+    /// The closure over every equality in scope, with the proof term of each
+    /// one (`lang.md` 3.2), read into the table it is given, read once for
+    /// the scope and copied for each goal: the facts of a scope do not change
+    /// while its goals are decided.
+    ///
+    /// For a goal of 3.2, `at_nat`, it is read under every binder of the
+    /// goal, with the parameters of a function type among the equalities.
+    /// For the atoms of a goal of 3.1 it is read under the names in scope at
+    /// the hole, from the equalities of that scope alone: what it proves is
+    /// a hypothesis the decided hole holds.
+    ///
+    /// A scope read for the first time starts from the closure this decision
+    /// read over the longest list of equations its own list starts with (see
+    /// [`Begun`]): the facts the goal reaches, then those with what the steps
+    /// gave, then the whole scope often share their first equations, and the
+    /// closure over them is read once. The closure is the one read from
+    /// nothing, with the same limits noted: the level graph and the count of
+    /// tries it reads on are those of the whole decision, as they would be
+    /// for a closure read from nothing in its place. The build with debug
+    /// assertions reads one closure in eight from nothing again and
+    /// compares.
     fn kept_closure(
         &self,
         cx: &mut Cx<'r>,
@@ -5114,42 +5191,107 @@ impl<'r> Decide<'_, 'r> {
             }
             return Ok(read.run.clone());
         }
+        let equations = self.equations_of(cx, scope, at_nat)?;
+        let listed: Vec<TermId> = equations.iter().map(|(term, _)| *term).collect();
+        let (depth, folded) = (closure_depth(scope, at_nat), terms.is_folded());
+        let begun = self
+            .begun
+            .borrow()
+            .iter()
+            .filter(|begun| {
+                begun.at_nat == at_nat
+                    && begun.folded == folded
+                    && begun.depth == depth
+                    && listed.starts_with(&begun.equations)
+            })
+            .max_by_key(|begun| begun.equations.len())
+            .map(|begun| (Rc::clone(&begun.read), begun.equations.len()));
         let outer = scope.noting.replace(Some(Vec::new()));
-        let made = self.closure_of(cx, levels, scope, at_nat, terms);
+        let given = cfg!(debug_assertions).then(|| terms.clone());
+        let (mut run, from) = match &begun {
+            Some((read, from)) => {
+                for said in &read.notes {
+                    scope.note(said.clone());
+                }
+                (read.run.clone(), *from)
+            }
+            None => (self.empty_run(cx, scope, depth, terms), 0),
+        };
+        let made = self.read_equations(cx, levels, scope, &mut run, equations.get(from..));
         let notes = scope.noting.replace(outer).unwrap_or_default();
-        let run = made?;
+        made?;
+        debug_assert!(
+            begun.is_none()
+                || !self.tries.tried()
+                || given.is_none_or(|given| {
+                    self.closure_again_is(cx, levels, scope, given, (&equations, &run, &notes))
+                }),
+            "a closure read on from a shorter list is not the one read from nothing"
+        );
         let read = Rc::new(Read {
             run: run.clone(),
             notes,
         });
         if let Some(slot) = slots.borrow_mut().get_mut(reading) {
-            *slot = Some(read);
+            *slot = Some(Rc::clone(&read));
+        }
+        if from < listed.len() || begun.is_none() {
+            self.begun.borrow_mut().push(Begun {
+                at_nat,
+                folded,
+                depth,
+                equations: listed,
+                read,
+            });
         }
         Ok(run)
     }
 
-    /// The closure over every equality in scope, with the proof term of each
-    /// one (`lang.md` 3.2), read into the table it is given.
-    ///
-    /// For a goal of 3.2, `at_nat`, it is read under every binder of the
-    /// goal, with the parameters of a function type among the equalities.
-    /// For the atoms of a goal of 3.1 it is read under the names in scope at
-    /// the hole, from the equalities of that scope alone: what it proves is
-    /// a hypothesis the decided hole holds.
-    fn closure_of(
+    /// Whether the closure over `equations` read from nothing is `run`, with
+    /// the limits `notes` noted: the same nodes, the same classes, and
+    /// reasons that print the same, since a proof of a field the reading
+    /// builds is a node of its own each time. The work it spends is given
+    /// back, as [`Decide::steps_again_are`] gives it; a reading cut short by
+    /// the work left proves nothing either way.
+    fn closure_again_is(
         &self,
         cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         scope: &Scope<'r>,
-        at_nat: bool,
         terms: Terms<'r>,
-    ) -> Result<Run<'r>, CoreError> {
-        let builtins = *cx.signature().builtins();
-        let (depth, read) = match at_nat {
-            true => (scope.depth, scope.facts.len()),
-            false => (scope.arity, scope.held),
-        };
-        let mut run = Run {
+        (equations, run, notes): (&[Equation<'r>], &Run<'r>, &[String]),
+    ) -> bool {
+        let (left, tries) = (cx.work_left(), self.tries.count());
+        let outer = scope.noting.replace(Some(Vec::new()));
+        let mut again = self.empty_run(cx, scope, run.depth, terms);
+        let made = self.read_equations(cx, levels, scope, &mut again, Some(equations));
+        let noted = scope.noting.replace(outer).unwrap_or_default();
+        let cut = made.is_err() || cx.work_left() == 0;
+        let names = |name: Name| name.0.to_string();
+        let text =
+            |term: &TermId| lus_core::print::print_term(cx.store(), cx.signature(), &names, *term);
+        let (was, now) = (&run.reasons.hypotheses, &again.reasons.hypotheses);
+        let reasons = was.len() == now.len() && was.iter().map(text).eq(now.iter().map(text));
+        cx.set_work(left);
+        self.tries.go_back(tries);
+        let (mut one, mut two) = (again.closure, run.closure.clone());
+        let nodes = one.count() == two.count()
+            && (0..one.count()).all(|node| {
+                let node = lus_decide::closure::Node(node);
+                one.shape(node) == two.shape(node) && one.class(node) == two.class(node)
+            });
+        cut || (nodes
+            && one.refused() == two.refused()
+            && reasons
+            && again.too_deep == run.too_deep
+            && again.fault.is_some() == run.fault.is_some()
+            && noted == notes)
+    }
+
+    /// A closure with nothing read into it yet, under `depth` binders of the
+    /// scope.
+    fn empty_run(&self, cx: &Cx<'r>, scope: &Scope<'r>, depth: Lvl, terms: Terms<'r>) -> Run<'r> {
+        Run {
             closure: Closure::new(),
             terms,
             reasons: Reasons::new(),
@@ -5158,37 +5300,61 @@ impl<'r> Decide<'_, 'r> {
             too_deep: false,
             fault: None,
             tries: self.tries.clone(),
+        }
+    }
+
+    /// The facts [`Decide::kept_closure`] reads, in their order: each
+    /// equation with its proof term and its sides.
+    fn equations_of(
+        &self,
+        cx: &mut Cx<'r>,
+        scope: &Scope<'r>,
+        at_nat: bool,
+    ) -> Result<Vec<Equation<'r>>, CoreError> {
+        let builtins = *cx.signature().builtins();
+        let read = match at_nat {
+            true => scope.facts.len(),
+            false => scope.held,
         };
+        let mut equations = Vec::new();
         for fact in scope.facts.iter().take(read) {
-            let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
+            let Some(sides) = sides_of_equation(cx, &fact.ty)? else {
                 continue;
             };
             // An equation between two `Nat` terms is read as two inequalities
             // (`lang.md` 3.1), so a goal of arithmetic needs nothing of the
             // closure for it. A goal of 3.2 does: it may hold the two sides
             // of a congruence step.
-            if !at_nat && is_nat(cx, &builtins, &ty)? {
+            if !at_nat && is_nat(cx, &builtins, &sides.0)? {
                 continue;
             }
+            equations.push((fact.term, sides));
+        }
+        Ok(equations)
+    }
+
+    /// Reads equations into a closure, in their order.
+    fn read_equations(
+        &self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        scope: &Scope<'r>,
+        run: &mut Run<'r>,
+        equations: Option<&[Equation<'r>]>,
+    ) -> Result<(), CoreError> {
+        for (term, (ty, left, right)) in equations.unwrap_or_default() {
             let (Some(one), Some(two)) = (
-                self.curried(cx, levels, scope, &mut run, &left)?,
-                self.curried(cx, levels, scope, &mut run, &right)?,
+                self.curried(cx, levels, scope, run, left)?,
+                self.curried(cx, levels, scope, run, right)?,
             ) else {
                 continue;
             };
             let at = u32::try_from(run.reasons.hypotheses.len()).unwrap_or(u32::MAX);
-            run.reasons.hypotheses.push(fact.term);
+            run.reasons.hypotheses.push(*term);
             run.closure.merge(one, two, Reason::Hypothesis(at));
-            self.fields_of_an_equation(
-                cx,
-                levels,
-                scope,
-                &mut run,
-                (&ty, &left, &right),
-                fact.term,
-            )?;
+            self.fields_of_an_equation(cx, levels, scope, run, (ty, left, right), *term)?;
         }
-        Ok(run)
+        Ok(())
     }
 
     /// What an equation says of the fields of its two sides, where one side
@@ -6544,6 +6710,16 @@ fn unnamed_facts<'r>(translated: &Translated<'r>) -> Vec<u32> {
         .collect()
 }
 
+/// How many binders a closure of the scope is read under: every binder of
+/// the goal for a goal of 3.2, `at_nat`, and the names in scope at the hole
+/// for the atoms of a goal of 3.1.
+fn closure_depth(scope: &Scope, at_nat: bool) -> Lvl {
+    match at_nat {
+        true => scope.depth,
+        false => scope.arity,
+    }
+}
+
 /// The first `depth` binders of the scope of a goal as the typing pass reads
 /// them, which is what the closure needs to find the type of a term
 /// (`lang.md` 3.2).
@@ -7112,7 +7288,7 @@ fn is_closed_value<'r>(cx: &mut Cx<'r>, value: &Value<'r>) -> Result<bool, CoreE
 /// # Called by
 ///
 /// [`Decide::literal_equations`],
-/// [`Decide::closure_of`], [`typed_sort`],
+/// [`Decide::kept_closure`], [`typed_sort`],
 /// [`shape_of`], `crate::measure_search::states`.
 pub(crate) fn is_nat<'r>(
     cx: &mut Cx<'r>,
