@@ -62,7 +62,7 @@
 use std::rc::Rc;
 
 use super::action::{binds_a_new_value, call_in_erased};
-use super::atomic::{self, Binder, Call, Function, FunctionAt, Runs, Seen, Taken, is_opened};
+use super::atomic::{self, Call, Function, FunctionAt, Runs, Seen, Taken, is_opened};
 use super::chosen::{chosen, holds_chosen, in_the_program, on_no_definition};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{
@@ -1638,17 +1638,14 @@ impl<'a> Walk<'a> {
         if !self.watches() {
             return Ok(());
         }
-        let mut binders = Vec::new();
+        let mut taken = None;
         for at in here..self.locals.len() {
-            let Some(ty) = self.locals.ty(Lvl(count(at))).cloned() else {
+            let Some(ty) = self.locals.ty(Lvl(count(at))) else {
                 continue;
             };
-            if is_opened(self.cx, &ty, rec)? {
+            if is_opened(self.cx, ty, rec)? && taken.is_none() {
                 let origin = self.slots.get(at).map(|slot| slot.origin);
-                binders.push(Binder {
-                    ty,
-                    origin: origin.unwrap_or(self.standing),
-                });
+                taken = Some(origin.unwrap_or(self.standing));
             }
         }
         let gives = match result {
@@ -1660,8 +1657,8 @@ impl<'a> Walk<'a> {
             }
             _ => None,
         };
-        self.seen.any = self.seen.any || !binders.is_empty() || gives.is_some();
-        self.seen.functions.insert(at, Function { binders, gives });
+        self.seen.any = self.seen.any || taken.is_some() || gives.is_some();
+        self.seen.functions.insert(at, Function { taken, gives });
         Ok(())
     }
 

@@ -137,20 +137,11 @@ pub struct Taken {
     pub branches: bool,
 }
 
-/// An `Opened` a binder of a function brings in.
-#[derive(Clone, Debug)]
-pub struct Binder {
-    /// Its type.
-    pub ty: Value,
-    /// Where the binder stands.
-    pub origin: Origin,
-}
-
 /// A function that runs, as the walk of usage saw it.
 #[derive(Clone, Debug, Default)]
 pub struct Function {
-    /// The `Opened` its binders bring in.
-    pub binders: Vec<Binder>,
+    /// Where its first binder that brings in an `Opened` stands.
+    pub taken: Option<Origin>,
     /// Where the function stands, when its result gives an `Opened`.
     pub gives: Option<Origin>,
 }
@@ -215,26 +206,33 @@ pub struct Seen {
 /// `crate::check::usage::Walk::see_call`, `crate::check::usage::Walk::opened_in`,
 /// `crate::check::usage::Walk::see_function`.
 pub fn is_opened(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-    let builtins = *cx.signature().builtins();
-    let Some(opened) = builtins.global(Known::InvariantOpened) else {
-        return Ok(false);
-    };
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
-        return Ok(false);
-    };
-    let [Elim::App(args)] = spine.as_slice() else {
-        return Ok(false);
-    };
-    let Some(kind) = args.get(1).filter(|_| id == opened) else {
-        return Ok(false);
-    };
-    Ok(match force_at(cx, kind.clone(), rec)? {
-        Value::Ctor(ctor, _) => {
+    let builtins = cx.signature().builtins();
+    Ok(match kind_of(cx, ty, rec)? {
+        None => false,
+        Some(Value::Ctor(ctor, _)) => {
             Some(ctor) == builtins.ctor(Known::InvariantKindCtorAtomic)
                 || Some(ctor) == builtins.ctor(Known::InvariantKindCtorSequential)
         }
-        _ => true,
+        Some(_) => true,
     })
+}
+
+/// The kind of a type that is an `Opened` applied, forced: `kind` of
+/// `Opened(inv, kind)`. `None` for any other type.
+fn kind_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+    let Some(opened) = cx.signature().builtins().global(Known::InvariantOpened) else {
+        return Ok(None);
+    };
+    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+        return Ok(None);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let Some(kind) = args.get(1).filter(|_| id == opened) else {
+        return Ok(None);
+    };
+    force_at(cx, kind.clone(), rec).map(Some)
 }
 
 /// Follows the body of one definition in the order it runs, and gives every
@@ -338,22 +336,17 @@ impl Follow<'_> {
             }
             Term::Match(id) => self.match_on(id, open, next),
             Term::App(fun, args) => {
-                let args = self.cx.store().terms(args).to_vec();
                 // A loop is a `Fix` applied where it is written (`lang.md`
                 // 2.14): its first values run, and then the loop.
                 if matches!(self.cx.store().term(fun), Some(Term::Fix(_))) {
-                    for arg in args {
-                        self.term(arg, open, next)?;
-                    }
+                    self.each(args, open, next)?;
                     return self.term(fun, open, next);
                 }
                 let seen = self.seen;
                 let Some(call) = seen.calls.get(&term) else {
                     return Ok(());
                 };
-                for arg in args {
-                    self.term(arg, open, next)?;
-                }
+                self.each(args, open, next)?;
                 self.call(call, open, next)
             }
             Term::Fix(id) => self.fix(id, open, next),
@@ -391,7 +384,7 @@ impl Follow<'_> {
     /// after it.
     fn call(&mut self, call: &Call, open: &mut Held, rec: u32) -> Result<(), CoreError> {
         let passes = !call.takes.is_empty() || !call.gives.is_empty();
-        let before = open.open.first().cloned();
+        let before = open.open.first().map(|held| (held.origin, held.what));
         for (ty, depth) in &call.takes {
             self.close(ty, *depth, &mut open.open, rec)?;
         }
@@ -432,7 +425,8 @@ impl Follow<'_> {
         if open.refused {
             return Ok(());
         }
-        for held in open.open.clone() {
+        let mut refused = None;
+        for held in &open.open {
             let Some(cells) = self.cells_of(&held.ty, rec)? else {
                 continue;
             };
@@ -444,15 +438,18 @@ impl Follow<'_> {
                 },
             };
             if let Some(statement) = statement {
-                open.refused = true;
-                self.errors.push(
+                refused = Some(
                     CheckError::new(call.origin, CheckCode::NotOfSequentialInvariant)
                         .with("statement", Datum::Text(statement))
                         .at(held.origin, held.what)
                         .note(SEQUENTIAL_RULE),
                 );
-                return Ok(());
+                break;
             }
+        }
+        if let Some(error) = refused {
+            open.refused = true;
+            self.errors.push(error);
         }
         Ok(())
     }
@@ -460,25 +457,13 @@ impl Follow<'_> {
     /// The `cells` of the type of an `Opened` whose kind is written
     /// `.Sequential(cells)`.
     fn cells_of(&mut self, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
-        let builtins = *self.cx.signature().builtins();
-        let Value::Rigid(Head::Global(id), spine) = force_at(self.cx, ty.clone(), rec)? else {
-            return Ok(None);
-        };
-        let [Elim::App(args)] = spine.as_slice() else {
-            return Ok(None);
-        };
-        let Some(kind) = args
-            .get(1)
-            .filter(|_| Some(id) == builtins.global(Known::InvariantOpened))
-        else {
-            return Ok(None);
-        };
-        Ok(match force_at(self.cx, kind.clone(), rec)? {
-            Value::Ctor(ctor, fields)
-                if Some(ctor) == builtins.ctor(Known::InvariantKindCtorSequential) =>
-            {
-                fields.last().cloned()
-            }
+        let sequential = self
+            .cx
+            .signature()
+            .builtins()
+            .ctor(Known::InvariantKindCtorSequential);
+        Ok(match kind_of(self.cx, ty, rec)? {
+            Some(Value::Ctor(ctor, fields)) if Some(ctor) == sequential => fields.last().cloned(),
             _ => None,
         })
     }
@@ -516,7 +501,7 @@ impl Follow<'_> {
 
     /// A call that runs and takes or gives an `Opened`. It is refused under
     /// the `Opened` that was held before it, or else where it stands.
-    fn passed(&mut self, open: &mut Held, before: Option<Open>, call: &Call) {
+    fn passed(&mut self, open: &mut Held, before: Option<(Origin, &'static str)>, call: &Call) {
         if open.refused {
             return;
         }
@@ -524,7 +509,7 @@ impl Follow<'_> {
         let error = CheckError::new(call.origin, CheckCode::MoreThanOneInstruction)
             .with("statement", Datum::Text(CALL_THAT_PASSES));
         let error = match before {
-            Some(held) => error.at(held.origin, held.what),
+            Some((origin, what)) => error.at(origin, what),
             None if call.gives.is_empty() => error,
             None => error.at(call.origin, OPENED_HERE),
         };
@@ -547,22 +532,15 @@ impl Follow<'_> {
             mode: ConvMode::Full,
             origin: Origin::CHECKER,
         };
-        let mut found = None;
-        for (position, held) in open.iter().enumerate().rev() {
-            let same = convert_at(self.cx, self.levels, at, &held.ty, ty, &mut NoSolving, rec)?;
+        for position in (0..open.len()).rev() {
+            let held = &open[position].ty;
+            let same = convert_at(self.cx, self.levels, at, held, ty, &mut NoSolving, rec)?;
             if same.is_equal() {
-                found = Some(position);
-                break;
-            }
-        }
-        match found {
-            Some(position) => {
                 open.remove(position);
-            }
-            None => {
-                open.pop();
+                return Ok(());
             }
         }
+        open.pop();
         Ok(())
     }
 
@@ -663,11 +641,11 @@ impl Follow<'_> {
         let Some(function) = seen.functions.get(&at) else {
             return Ok(());
         };
-        if let Some(binder) = function.binders.first() {
+        if let Some(origin) = function.taken {
             self.errors.push(
-                CheckError::new(binder.origin, CheckCode::MoreThanOneInstruction)
+                CheckError::new(origin, CheckCode::MoreThanOneInstruction)
                     .with("statement", Datum::Text(FUNCTION_THAT_TAKES))
-                    .at(binder.origin, TAKEN_HERE)
+                    .at(origin, TAKEN_HERE)
                     .note(RULE),
             );
             return Ok(());
