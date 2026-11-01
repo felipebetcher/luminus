@@ -12,8 +12,10 @@
 //! the compiler panic.
 
 mod compact;
+mod summary;
 
 pub use compact::Tail;
+use summary::Summary;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -150,12 +152,14 @@ pub struct StoreStamp {
 ///
 /// # Invariants
 ///
-/// `terms`, `origins` and `hashes` have one entry for each node and `TermId`
-/// indexes them. `shared` and `leaves` hold the ids of the live nodes an
-/// [`TermStore::add`] may give back, each in one place only. A node made by
-/// [`TermStore::add_apart`], or one that holds a side list or a vector of its own,
-/// is in neither, but for a call or a list the checker made, which `shared`
-/// finds by the terms it holds; only a node in neither may be overwritten. The side lists only
+/// `terms`, `origins`, `hashes` and `summaries` have one entry for each node
+/// and `TermId` indexes them. A summary is never more precise than what an
+/// overwrite may make of the node and the nodes below it. `shared` and
+/// `leaves` hold the ids of the live nodes an [`TermStore::add`] may give
+/// back, each in one place only. A node made by [`TermStore::add_apart`], or
+/// one that holds a side list or a vector of its own, is in neither, but for
+/// a call or a list the checker made, which `shared` finds by the terms it
+/// holds; only a node in neither may be overwritten. The side lists only
 /// grow between marks, and runs are valid until a rewind goes below them.
 ///
 /// `rewrites` only goes up. `zonked` and `named` are valid while it stays the
@@ -178,6 +182,11 @@ pub struct TermStore {
     /// The hash of each node, one for each node, so that the table grows
     /// and the store goes back without hashing a node again.
     hashes: Vec<u64>,
+    /// What each node and everything below it holds, one for each node,
+    /// made when the node is added from its children's. A node made apart
+    /// may be overwritten, so its summary, and that of every node above it,
+    /// says nothing.
+    summaries: Vec<Summary>,
     /// The live leaves the checker made, by their kind and their number:
     /// most adds are one of them, and a slot read here is a small array
     /// that stays in the cache where the table is not. They are not in
@@ -290,7 +299,8 @@ impl TermStore {
     /// no hash. A call or a list the checker made hashes and compares its terms
     /// too, so it is linear in their number. Any other node that holds a side
     /// list or a vector of its own is pushed with no probe and is never shared.
-    /// It does not walk the children: they were added first.
+    /// It does not walk the children: they were added first. A node pushed
+    /// also gets its summary, one read of each child's.
     ///
     /// # Called by
     ///
@@ -300,7 +310,7 @@ impl TermStore {
             if let Some(&Some(id)) = self.leaves[kind].get(at) {
                 return id;
             }
-            let id = self.add_apart(term, origin);
+            let id = self.push(term, origin, 0);
             let slots = &mut self.leaves[kind];
             if slots.len() <= at {
                 slots.resize(at + 1, None);
@@ -312,28 +322,32 @@ impl TermStore {
             return self.add_listed(term, origin, hash);
         }
         if holds_a_new_part(term) {
-            return self.add_apart(term, origin);
+            return self.push(term, origin, 0);
         }
         let hash = node_hash(term, origin);
-        let TermStore {
-            terms,
-            origins,
-            shared,
-            hashes,
-            ..
-        } = self;
         let equal = |id: &TermId| {
             let at = id.index() as usize;
-            terms.get(at) == Some(&term) && origins.get(at) == Some(&origin)
+            self.terms.get(at) == Some(&term) && self.origins.get(at) == Some(&origin)
         };
-        if let Some(&id) = shared.find(hash, equal) {
+        if let Some(&id) = self.shared.find(hash, equal) {
             return id;
         }
-        let id = TermId::new(count(terms.len()));
-        terms.push(term);
-        origins.push(origin);
-        hashes.push(hash);
-        shared.insert_unique(hash, id, |id| stored_hash(hashes, *id));
+        let id = self.push(term, origin, hash);
+        let hashes = &self.hashes;
+        self.shared
+            .insert_unique(hash, id, |id| stored_hash(hashes, *id));
+        id
+    }
+
+    /// Pushes a node no add has given out yet, with its hash and what it
+    /// holds.
+    fn push(&mut self, term: Term, origin: Origin, hash: u64) -> TermId {
+        let summary = self.summarize(term);
+        let id = TermId::new(count(self.terms.len()));
+        self.terms.push(term);
+        self.origins.push(origin);
+        self.hashes.push(hash);
+        self.summaries.push(summary);
         id
     }
 
@@ -376,33 +390,34 @@ impl TermStore {
     /// it meets under the hash with this one: linear in the terms of the
     /// list, expected.
     fn add_listed(&mut self, term: Term, origin: Origin, hash: u64) -> TermId {
-        let TermStore {
-            terms,
-            origins,
-            shared,
-            hashes,
-            term_lists,
-            ..
-        } = self;
-        let equal = |id: &TermId| {
-            let at = id.index() as usize;
-            let same = match (terms.get(at), term) {
-                (Some(Term::App(head, args)), Term::App(other, others))
-                | (Some(Term::List(head, args)), Term::List(other, others)) => {
-                    *head == other && slice(term_lists, *args) == slice(term_lists, others)
-                }
-                _ => false,
+        let found = {
+            let TermStore {
+                terms,
+                origins,
+                shared,
+                term_lists,
+                ..
+            } = &*self;
+            let equal = |id: &TermId| {
+                let at = id.index() as usize;
+                let same = match (terms.get(at), term) {
+                    (Some(Term::App(head, args)), Term::App(other, others))
+                    | (Some(Term::List(head, args)), Term::List(other, others)) => {
+                        *head == other && slice(term_lists, *args) == slice(term_lists, others)
+                    }
+                    _ => false,
+                };
+                same && origins.get(at) == Some(&origin)
             };
-            same && origins.get(at) == Some(&origin)
+            shared.find(hash, equal).copied()
         };
-        if let Some(&id) = shared.find(hash, equal) {
+        if let Some(id) = found {
             return id;
         }
-        let id = TermId::new(count(terms.len()));
-        terms.push(term);
-        origins.push(origin);
-        hashes.push(hash);
-        shared.insert_unique(hash, id, |id| stored_hash(hashes, *id));
+        let id = self.push(term, origin, hash);
+        let hashes = &self.hashes;
+        self.shared
+            .insert_unique(hash, id, |id| stored_hash(hashes, *id));
         id
     }
 
@@ -412,7 +427,9 @@ impl TermStore {
     ///
     /// # Cost
     ///
-    /// Constant time: three pushes. Nothing is hashed and the table is not touched.
+    /// Constant time: four pushes. Nothing is hashed and the table is not touched.
+    /// Its summary says nothing, and so does the summary of every node added
+    /// above it.
     ///
     /// # Called by
     ///
@@ -423,6 +440,8 @@ impl TermStore {
         self.origins.push(origin);
         // The table never holds this node, so its hash is never read.
         self.hashes.push(0);
+        // What is written over it later is not known here.
+        self.summaries.push(Summary::TOP);
         id
     }
 
@@ -430,7 +449,8 @@ impl TermStore {
     /// out, so that every term that holds the id reads the new one. False,
     /// with nothing changed, when the store does not hold the id or an add
     /// may have given it out twice: only a node made by
-    /// [`TermStore::add_apart`] is written.
+    /// [`TermStore::add_apart`], or one that holds a side list or a vector of
+    /// its own, is written.
     ///
     /// # Cost
     ///
@@ -438,7 +458,8 @@ impl TermStore {
     /// log of overwrites. It also empties the table of what each `match` names, so
     /// it costs the number of entries that table holds, and every `match` read
     /// before is read again. Each call bumps `rewrites`, so every value computed from
-    /// the terms is dropped.
+    /// the terms is dropped. A node not made apart has its summary, and that of
+    /// every node added after it, made unknown: linear in those nodes.
     ///
     /// # Called by
     ///
@@ -450,6 +471,13 @@ impl TermStore {
         let at = id.index() as usize;
         match (self.terms.get_mut(at), self.origins.get_mut(at)) {
             (Some(node), Some(from)) => {
+                // A node above this one was added after it and read what it
+                // held; a node made apart says nothing already.
+                if let Some(above) = self.summaries.get_mut(at..)
+                    && above.first() != Some(&Summary::TOP)
+                {
+                    above.fill(Summary::TOP);
+                }
                 self.overwritten.push((id, *node, *from));
                 *node = term;
                 *from = origin;
@@ -914,6 +942,7 @@ impl TermStore {
         self.terms.truncate(mark.terms);
         self.origins.truncate(mark.terms);
         self.hashes.truncate(mark.terms);
+        self.summaries.truncate(mark.terms);
         self.binders.truncate(mark.binders);
         self.telescopes.truncate(mark.telescopes);
         self.term_lists.truncate(mark.term_lists);

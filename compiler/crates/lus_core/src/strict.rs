@@ -2787,11 +2787,12 @@ pub fn decided_reads<'r>(cx: &Cx<'r>, term: TermId) -> Result<Option<Vec<bool>>,
 ///
 /// # Cost
 ///
-/// One walk of the term, as [`free_variables`] does: the size of the term as a
-/// graph, with a part shared under the same binders read once. Nothing is kept
-/// between calls, so a caller that calls it for each variable of a context on
-/// that variable's type walks each type once, and one that calls it for each
-/// hole walks the goal of each hole.
+/// One walk of the term, as [`free_variables`] does: the size of the term as
+/// a graph, with a part shared under the same binders read once, and a part
+/// whose summary in the store names its variables exactly read in one step.
+/// Nothing else is kept between calls, so a caller that calls it for each
+/// variable of a context on that variable's type walks each type once, and
+/// one that calls it for each hole walks the goal of each hole.
 ///
 /// # Called by
 ///
@@ -2811,13 +2812,27 @@ pub fn variables_named<'r>(
 
 /// The variables that the terms `roots` name, each with how many binders it
 /// stands under, by their index where the roots stand, under `depth`
-/// binders. The walk keeps its own list, and a part shared under the same
-/// binders is read once. A meta names each level of its scope a solution
-/// may name, which is below `depth` or bound by the roots (`lang.md` 2.3).
+/// binders. The walk keeps its own list, a part shared under the same
+/// binders is read once, and a part whose summary in the store names its
+/// variables exactly is read off the summary. A meta names each level of
+/// its scope a solution may name, which is below `depth` or bound by the
+/// roots (`lang.md` 2.3).
 fn free_variables<'r>(
     cx: &Cx<'r>,
     roots: Vec<(TermId, u32)>,
     depth: Lvl,
+) -> Result<BTreeSet<u32>, Stop> {
+    free_variables_by(cx, roots, depth, true)
+}
+
+/// The same, reading the summaries of the store or not: the build with
+/// debug assertions walks each part a summary answered for again and
+/// compares.
+fn free_variables_by<'r>(
+    cx: &Cx<'r>,
+    roots: Vec<(TermId, u32)>,
+    depth: Lvl,
+    summaries: bool,
 ) -> Result<BTreeSet<u32>, Stop> {
     let mut found = BTreeSet::new();
     let note = |ix: u32, under: u32, found: &mut BTreeSet<u32>| {
@@ -2838,6 +2853,24 @@ fn free_variables<'r>(
     let mut seen: IdSet<(TermId, u32)> = IdSet::default();
     let mut parts = Parts::default();
     while let Some((term, under)) = todo.pop() {
+        // The summary of a node that names its variables exactly answers
+        // for the whole node.
+        if summaries && let Some(bits) = cx.store().exact_variables(term) {
+            debug_assert!(
+                {
+                    let walked = free_variables_by(cx, vec![(term, 0)], depth, false);
+                    let named: BTreeSet<u32> = (0..32).filter(|ix| bits & (1 << ix) != 0).collect();
+                    walked.is_err() || walked.ok() == Some(named)
+                },
+                "the summary of a term names other variables than the term"
+            );
+            let mut bits = bits.checked_shr(under).unwrap_or(0);
+            while bits != 0 {
+                found.insert(bits.trailing_zeros());
+                bits &= bits - 1;
+            }
+            continue;
+        }
         if !seen.insert((term, under)) {
             continue;
         }
