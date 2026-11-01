@@ -726,6 +726,7 @@ mod tests {
     use lus_core::signature::GlobalKind;
     use lus_core::term::Unfold;
     use lus_core::testing::Prelude;
+    use lus_core::thin::ThinRc;
     use lus_core::value::{Env, Spine};
 
     /// The value, or a test that fails saying what the core said.
@@ -904,7 +905,7 @@ mod tests {
         let at = |level: u32| {
             Value::TypeCon(
                 vec,
-                std::rc::Rc::from(vec![u64_value.clone(), Value::var(Lvl(level))]),
+                ThinRc::from(vec![u64_value.clone(), Value::var(Lvl(level))]),
             )
         };
         let items = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(1)));

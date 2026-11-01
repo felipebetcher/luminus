@@ -5,14 +5,13 @@
 //! cells, `[a, b]` is `contents([a, b])` and `[e; n]` is `[.Init(e); n]`, at
 //! any depth of a record, a tuple or a literal written out.
 
-use std::rc::Rc;
-
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, eval_at, force_at, force_at_with, global_value};
 use crate::ids::{CtorId, GlobalId, TypeConId};
 use crate::library::Known;
 use crate::term::{Binder, Term};
+use crate::thin::ThinRc;
 use crate::value::{Args, Closure, Elim, Env, Head, UnfoldHead, Value};
 
 /// The value of the constant `id` as a type reads it: `value`, its value
@@ -115,8 +114,8 @@ fn named_cells(
             return Ok(None);
         }
         let item = named(cx, elem, item, depth)?.unwrap_or_else(|| item.clone());
-        let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
-        let full = Value::Ctor(init, Rc::from(vec![elem.clone(), item]));
+        let cell = Value::TypeCon(content, ThinRc::from(vec![elem.clone()]));
+        let full = Value::Ctor(init, ThinRc::from(vec![elem.clone(), item]));
         let head = global_value(cx, replicate)?;
         let args = Args::from([cell, count.clone(), full]);
         return Ok(Some(apply_at(cx, head, args, depth)?));
@@ -176,7 +175,7 @@ fn named_items(cx: &Cx, elem: &Value, list: &Value, depth: u32) -> Result<Value,
         }
     };
     Ok(heads.into_iter().rev().fold(end, |tail, (of, head)| {
-        Value::Ctor(cons, Rc::from(vec![of, head, tail]))
+        Value::Ctor(cons, ThinRc::from(vec![of, head, tail]))
     }))
 }
 
@@ -222,7 +221,7 @@ fn named_record(
     };
     let mut all = head.to_vec();
     all.extend(named);
-    Ok(Some(Value::Ctor(ctor, Rc::from(all))))
+    Ok(Some(Value::Ctor(ctor, ThinRc::from(all))))
 }
 
 /// The binders of the fields of the constructor `ctor`.
@@ -254,7 +253,7 @@ fn named_tuple(
         return Ok(None);
     }
     let named = named_fields(cx, &binders, closure.env.clone(), &fields, depth)?;
-    Ok(named.map(|fields| Value::Tuple(stated, Rc::from(fields))))
+    Ok(named.map(|fields| Value::Tuple(stated, ThinRc::from(fields))))
 }
 
 /// The fields of a value written out, each named at its type, or `None`

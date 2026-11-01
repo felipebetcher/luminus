@@ -39,6 +39,7 @@ use crate::expr::{check, infer};
 use crate::holes::Asked;
 use crate::hypotheses::Anonymous;
 use crate::tokens::Request;
+use lus_core::thin::ThinRc;
 
 /// Whether the library declares `Ref`: an address is then a value, and the
 /// right to use it a token (`lang.md` 2.10).
@@ -161,8 +162,8 @@ pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<(Value, 
     ) else {
         return Ok(None);
     };
-    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
-    let cells = Value::TypeCon(list, Rc::from(vec![cell]));
+    let cell = Value::TypeCon(content, ThinRc::from(vec![parts.0.clone()]));
+    let cells = Value::TypeCon(list, ThinRc::from(vec![cell]));
     Ok(Some((cells, parts.1.clone())))
 }
 
@@ -193,8 +194,8 @@ pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Opti
     ) else {
         return Ok(None);
     };
-    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
-    Ok(Some(Value::TypeCon(list, Rc::from(vec![cell]))))
+    let cell = Value::TypeCon(content, ThinRc::from(vec![parts.0.clone()]));
+    Ok(Some(Value::TypeCon(list, ThinRc::from(vec![cell]))))
 }
 
 /// What a list given where an `Array(T, n)` is asked answers about its
@@ -262,8 +263,11 @@ pub fn has_the_length(
     if crate::call::converts_as_is(ctx, &long, len)? {
         return Ok(Length::Held);
     }
-    let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-    let goal = Value::TypeCon(eq, Rc::from(vec![nat.clone(), long.clone(), len.clone()]));
+    let nat = Value::TypeCon(nat, ThinRc::from(Vec::new()));
+    let goal = Value::TypeCon(
+        eq,
+        ThinRc::from(vec![nat.clone(), long.clone(), len.clone()]),
+    );
     Ok(match ctx.ask(&goal, origin)? {
         Asked::Proved(proof) => Length::Proved(proof),
         // The error states the length as it was read, which is what the
@@ -271,7 +275,7 @@ pub fn has_the_length(
         // length owed, the steps knew more than the goal did, so the error
         // states the length of the goal that failed, not one that holds.
         Asked::Refuted(error) => {
-            let read_goal = Value::TypeCon(eq, Rc::from(vec![nat, read.clone(), len.clone()]));
+            let read_goal = Value::TypeCon(eq, ThinRc::from(vec![nat, read.clone(), len.clone()]));
             match ctx.ask(&read_goal, origin)? {
                 Asked::Refuted(shown) => Length::Owed(read, shown),
                 Asked::Proved(_) => Length::Owed(long, error),
@@ -345,10 +349,10 @@ pub fn sized_meta(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<(Ter
     let was = ctx.set_erased(ErasedAs::Argument);
     let made: Elab<_> = (|ctx: &mut Ctx| {
         let (list, list_value) = ctx.fresh_meta(ty, origin)?;
-        let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+        let cell = Value::TypeCon(content, ThinRc::from(vec![parts.0.clone()]));
         let long = applied(ctx, length, vec![cell, list_value.clone()])?;
-        let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-        let fact = Value::TypeCon(eq, Rc::from(vec![nat, long, parts.1.clone()]));
+        let nat = Value::TypeCon(nat, ThinRc::from(Vec::new()));
+        let fact = Value::TypeCon(eq, ThinRc::from(vec![nat, long, parts.1.clone()]));
         let (proof, proof_value) = ctx.fresh_meta(&fact, origin)?;
         Ok((list, list_value, proof, proof_value, fact))
     })(ctx);
@@ -424,13 +428,13 @@ pub fn left_out_with_length(
         }
         return Ok(term);
     }
-    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+    let cell = Value::TypeCon(content, ThinRc::from(vec![parts.0.clone()]));
     let long = applied(ctx, length, vec![cell, value.clone()])?;
     if crate::call::converts_as_is(ctx, &long, &parts.1)? {
         return Ok(term);
     }
-    let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-    let fact = Value::TypeCon(eq, Rc::from(vec![nat, long, parts.1.clone()]));
+    let nat = Value::TypeCon(nat, ThinRc::from(Vec::new()));
+    let fact = Value::TypeCon(eq, ThinRc::from(vec![nat, long, parts.1.clone()]));
     let was = ctx.set_erased(ErasedAs::Argument);
     let made = ctx.fresh_meta(&fact, origin);
     ctx.set_position(was);
@@ -513,7 +517,7 @@ pub(crate) fn opened_back(
             .builtins()
             .type_con(Known::PreludeContent);
         let content = content.ok_or(ElabError::Core(CoreError::BadId))?;
-        let ty = Value::TypeCon(content, Rc::from(vec![opened.cell.clone()]));
+        let ty = Value::TypeCon(content, ThinRc::from(vec![opened.cell.clone()]));
         let mut terms = Vec::with_capacity(4);
         for part in [&ty, &opened.held, &opened.now, &opened.proof] {
             terms.push(ctx.quote(part)?);
@@ -1280,7 +1284,7 @@ fn ends(
             .builtins()
             .ctor(Known::PreludeContentCtorUninit)
             .ok_or(ElabError::Core(CoreError::BadId))?;
-        let empty = Value::Ctor(uninit, Rc::from(vec![cell.ty.clone()]));
+        let empty = Value::Ctor(uninit, ThinRc::from(vec![cell.ty.clone()]));
         let checkpoint = ctx.checkpoint();
         match ask_end(ctx, cell, &at, Some(empty), (&text, loc, origin)) {
             Ok(asked) => found = Some(asked),
@@ -1307,7 +1311,7 @@ fn ends(
     let form = ctx.cx_mut().store_mut().add_form(Form::End(frame, node));
     let end = ctx.add(Term::Form(form), origin);
     let (unit, _) = crate::block::unit_of(ctx, loc)?;
-    let unit_ty = Value::TypeCon(unit, Rc::from(Vec::new()));
+    let unit_ty = Value::TypeCon(unit, ThinRc::from(Vec::new()));
     let unit_term = ctx.quote(&unit_ty)?;
     let hidden = ctx.no_name();
     ctx.push_bound(None, hidden, unit_ty, None);
@@ -1350,7 +1354,7 @@ fn ask_end(
         let held = match &content_asked {
             Some(asked) => asked.clone(),
             None => {
-                let held = Value::TypeCon(content, Rc::from(vec![cell.ty.clone()]));
+                let held = Value::TypeCon(content, ThinRc::from(vec![cell.ty.clone()]));
                 ctx.fresh_meta(&held, origin)?.1
             }
         };
@@ -2074,9 +2078,9 @@ pub(crate) fn place_of_match(
     // Otherwise the move that brings an access out of a token around it, as
     // for any request (`lang.md` 4.6).
     let (_, value) = ctx.fresh_meta(cell, origin)?;
-    let part_ty = Value::TypeCon(part_ty, std::rc::Rc::from(Vec::new()));
+    let part_ty = Value::TypeCon(part_ty, ThinRc::from(Vec::new()));
     let (_, part) = ctx.fresh_meta(&part_ty, origin)?;
-    let content = Value::Ctor(init, std::rc::Rc::from(vec![cell.clone(), value]));
+    let content = Value::Ctor(init, ThinRc::from(vec![cell.clone(), value]));
     let asked = applied(ctx, access, vec![cell.clone(), at.clone(), content, part])?;
     let loc = ctx.loc(origin);
     let names = ctx.names();
@@ -2808,9 +2812,9 @@ fn known_at_index(
     };
     // trans(Content(T), .Init(got), content, .Init(v), same, steps)
     let elem = known.elem.clone();
-    let content_ty = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
-    let read = Value::Ctor(init, Rc::from(vec![elem.clone(), Value::var(got)]));
-    let value = Value::Ctor(init, Rc::from(vec![elem, known.value.clone()]));
+    let content_ty = Value::TypeCon(content, ThinRc::from(vec![elem.clone()]));
+    let read = Value::Ctor(init, ThinRc::from(vec![elem.clone(), Value::var(got)]));
+    let value = Value::Ctor(init, ThinRc::from(vec![elem, known.value.clone()]));
     let mut terms = Vec::with_capacity(6);
     for part in [&content_ty, &read, &known.held, &value] {
         terms.push(ctx.quote(part)?);
@@ -2820,7 +2824,7 @@ fn known_at_index(
     let head = ctx.add(Term::Global(trans), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let joined = ctx.add(Term::App(head, range), origin);
-    let joined_ty = Value::TypeCon(eq, Rc::from(vec![content_ty, read, value]));
+    let joined_ty = Value::TypeCon(eq, ThinRc::from(vec![content_ty, read, value]));
     let ty = ctx.quote(&joined_ty)?;
     let here = ctx.locals_len();
     let defs = ctx.cx().def_count();
@@ -2953,7 +2957,7 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
         let _ = content;
         let filled = filled_proof(ctx, &cell, &value, text, origin)?;
         let filled = ctx.eval(filled)?;
-        let proof = Value::Ctor(full_of, Rc::from(vec![cell, value, filled]));
+        let proof = Value::Ctor(full_of, ThinRc::from(vec![cell, value, filled]));
         return ctx.unify(origin, &proof, &unknown);
     }
     let content = match ctx.force(&goal)? {
@@ -3230,7 +3234,7 @@ fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin, wait: bool) -> Elab
     let Some(all) = owed(ctx, &all_goal)? else {
         return Ok(None);
     };
-    let cell = Value::TypeCon(content_type, Rc::from(vec![elem.clone()]));
+    let cell = Value::TypeCon(content_type, ThinRc::from(vec![elem.clone()]));
     let count = applied(ctx, length, vec![cell, cells.clone()])?;
     let inside_goal = applied(ctx, lt, vec![at.clone(), count])?;
     let Some(inside) = owed(ctx, &inside_goal)? else {
@@ -3272,7 +3276,7 @@ pub(crate) fn opening(
     ) else {
         return Ok(None);
     };
-    let goal = Value::TypeCon(full, Rc::from(vec![cell.clone(), content.clone()]));
+    let goal = Value::TypeCon(full, ThinRc::from(vec![cell.clone(), content.clone()]));
     // A fact in scope that the content is full says it as it stands
     // (`lang.md` 4.6).
     let depth = ctx.depth();
@@ -3464,8 +3468,8 @@ fn side_not_full(
         builtins.type_con(Known::PreludeNat),
         builtins.global(Known::PreludeNot),
     ) {
-        let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-        let same = Value::TypeCon(eq, Rc::from(vec![nat, left.clone(), right.clone()]));
+        let nat = Value::TypeCon(nat, ThinRc::from(Vec::new()));
+        let same = Value::TypeCon(eq, ThinRc::from(vec![nat, left.clone(), right.clone()]));
         let other = match holds {
             true => applied(ctx, not, vec![same])?,
             false => same,
@@ -3949,7 +3953,7 @@ impl Write {
             return Err(ElabError::Core(CoreError::Malformed));
         };
         let elem = self.cell.clone();
-        let nat_ty = Value::TypeCon(nat, Rc::from(Vec::new()));
+        let nat_ty = Value::TypeCon(nat, ThinRc::from(Vec::new()));
         let nat_term = ctx.quote(&nat_i)?;
         let entries = [self.at_entry(ctx)?, ("i", Entry::Term(nat_term, nat_ty))];
         let name = (origin, "forget_at", self.text.as_str());
@@ -3962,15 +3966,15 @@ impl Write {
                 let Some((value, _)) = wrote.argument(ctx, "value") else {
                     return Err(ElabError::Core(CoreError::Malformed));
                 };
-                let written = Value::Ctor(init, Rc::from(vec![elem.clone(), value]));
-                let forgotten = Value::Ctor(uninit, Rc::from(vec![elem.clone()]));
+                let written = Value::Ctor(init, ThinRc::from(vec![elem.clone(), value]));
+                let forgotten = Value::Ctor(uninit, ThinRc::from(vec![elem.clone()]));
                 let folded = applied(
                     ctx,
                     update,
                     vec![elem.clone(), cells.clone(), nat_i.clone(), written.clone()],
                 )?;
                 let folded = sized_update(ctx, &array, (&cells, &nat_i, &written), folded)?;
-                let to = Value::Ctor(init, Rc::from(vec![array.clone(), folded]));
+                let to = Value::Ctor(init, ThinRc::from(vec![array.clone(), folded]));
                 let mut terms = Vec::with_capacity(5);
                 for part in [&elem, &cells, &nat_i, &forgotten, &written] {
                     terms.push(ctx.quote(part)?);
@@ -4025,8 +4029,8 @@ fn sized_update(
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let (elem, count) = (parts.0.clone(), parts.1.clone());
-    let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
-    let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+    let cell = Value::TypeCon(content, ThinRc::from(vec![elem.clone()]));
+    let nat = Value::TypeCon(nat, ThinRc::from(Vec::new()));
     let long = applied(ctx, length, vec![cell.clone(), folded.clone()])?;
     let short = applied(ctx, length, vec![cell, cells.clone()])?;
     let first = applied(
@@ -4121,7 +4125,7 @@ fn index_nat(
     };
     let mut args: Vec<Value> = keys
         .into_iter()
-        .map(|ctor| Value::Ctor(ctor, Rc::from(Vec::new())))
+        .map(|ctor| Value::Ctor(ctor, ThinRc::from(Vec::new())))
         .collect();
     args.push(index.clone());
     applied(ctx, nat, args)
@@ -5151,7 +5155,7 @@ fn runs_apart(
         ((&other_start, &other_count), &start),
     ] {
         let end = applied(ctx, add, vec![start.clone(), count.clone()])?;
-        let before = Value::TypeCon(le, Rc::from(vec![end, next.clone()]));
+        let before = Value::TypeCon(le, ThinRc::from(vec![end, next.clone()]));
         if let Asked::Proved(_) = ctx.ask_quietly(&before, origin)? {
             return Ok(Some(true));
         }
@@ -5251,7 +5255,10 @@ pub fn same_address(
     }
     let asked_inside = crate::address::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
     let held_inside = crate::address::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
-    let goal = Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()]));
+    let goal = Value::TypeCon(
+        eq,
+        ThinRc::from(vec![ty.clone(), held.clone(), asked.clone()]),
+    );
     let names = ctx.names();
     let question = (goal.clone(), held.clone());
     let failed = match ctx.ask_quietly(&goal, origin) {
@@ -5321,13 +5328,13 @@ fn counterexample(
             );
             let (inner, inner_held, inner_asked) = match numbers {
                 (Some(held), Some(asked), Some(nat)) => {
-                    (Value::TypeCon(nat, Rc::from(Vec::new())), held, asked)
+                    (Value::TypeCon(nat, ThinRc::from(Vec::new())), held, asked)
                 }
                 _ => (inner, inner_held, inner_asked),
             };
             let goal = Value::TypeCon(
                 eq,
-                Rc::from(vec![inner, inner_held.clone(), inner_asked.clone()]),
+                ThinRc::from(vec![inner, inner_held.clone(), inner_asked.clone()]),
             );
             match ctx.ask(&goal, origin) {
                 Ok(Asked::Refuted(failed)) => {
@@ -5667,7 +5674,7 @@ pub fn same_by_proof(
         Some((list, from, to)) => (vec![list, from, to], true),
         None => (vec![ty.clone(), held.clone(), asked.clone()], false),
     };
-    let goal = Value::TypeCon(eq, Rc::from(goal));
+    let goal = Value::TypeCon(eq, ThinRc::from(goal));
     Ok(match ctx.ask_quietly(&goal, origin)? {
         Asked::Proved(proof) if cells => Rest4::Cast(Along::Cells(proof)),
         Asked::Proved(proof) => Rest4::Cast(Along::Argument(proof)),
@@ -5707,8 +5714,8 @@ pub(crate) fn cells_of_contents(
     let (Some(from), Some(to)) = (held_value(ctx, from)?, held_value(ctx, to)?) else {
         return Ok(None);
     };
-    let held = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
-    let list = Value::TypeCon(list, Rc::from(vec![held]));
+    let held = Value::TypeCon(content, ThinRc::from(vec![parts.0.clone()]));
+    let list = Value::TypeCon(list, ThinRc::from(vec![held]));
     Ok(Some((list, from, to)))
 }
 
@@ -5847,8 +5854,8 @@ pub(crate) fn empty_cells(ctx: &mut Ctx, elem: &Value, count: &Value) -> Elab<Va
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
-    let empty = Value::Ctor(uninit, Rc::from(vec![elem.clone()]));
+    let cell = Value::TypeCon(content, ThinRc::from(vec![elem.clone()]));
+    let empty = Value::Ctor(uninit, ThinRc::from(vec![elem.clone()]));
     applied(ctx, replicate, vec![cell, count.clone(), empty])
 }
 
@@ -6651,7 +6658,7 @@ pub fn view(
     ) else {
         return Ok(None);
     };
-    let content = Value::Ctor(uninit, std::rc::Rc::from(vec![pointed.clone()]));
+    let content = Value::Ctor(uninit, ThinRc::from(vec![pointed.clone()]));
     let asked = applied(ctx, access, vec![pointed.clone(), address, content, part])?;
     let checkpoint = ctx.checkpoint();
     let request = crate::tokens::request_here(ctx, "the address", &asked, &[], origin)?;

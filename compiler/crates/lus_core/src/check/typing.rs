@@ -48,6 +48,7 @@ use crate::quote::{QuoteMode, quote_at};
 use crate::term::{
     Binder, BranchData, FixKind, MatchData, PiClass, Role, SortClass, Term, Written,
 };
+use crate::thin::ThinRc;
 use crate::value::{Args, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 
 // ---- the context ------------------------------------------------------------
@@ -503,7 +504,7 @@ fn sized_type(
             (cell.clone(), elem.clone())
         }
         Value::Array(parts) => (
-            Value::TypeCon(content, Rc::from(vec![parts.0.clone()])),
+            Value::TypeCon(content, ThinRc::from(vec![parts.0.clone()])),
             parts.0.clone(),
         ),
         _ => return Err(CoreError::Malformed),
@@ -861,8 +862,8 @@ fn is_content_of_array(
         return Ok(false);
     };
     let depth = locals.depth();
-    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
-    let cells = Value::TypeCon(list, Rc::from(vec![cell.clone()]));
+    let cell = Value::TypeCon(content, ThinRc::from(vec![parts.0.clone()]));
+    let cells = Value::TypeCon(list, ThinRc::from(vec![cell.clone()]));
     if !same(cx, levels, depth, found, &cells, rec)? {
         return Ok(false);
     }
@@ -1085,8 +1086,8 @@ fn is_array_as_content(
     ) else {
         return Ok(false);
     };
-    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
-    let cells = Value::TypeCon(list, Rc::from(vec![cell]));
+    let cell = Value::TypeCon(content, ThinRc::from(vec![parts.0.clone()]));
+    let cells = Value::TypeCon(list, ThinRc::from(vec![cell]));
     same(cx, levels, depth, expected, &cells, rec)
 }
 

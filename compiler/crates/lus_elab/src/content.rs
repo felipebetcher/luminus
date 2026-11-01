@@ -6,8 +6,6 @@
 //! a `List(Content(T))` is asked is `contents` of it: [`coercion`] says
 //! which, and the two terms are built here.
 
-use std::rc::Rc;
-
 use lus_core::error::CoreError;
 use lus_core::eval::Unfolding;
 use lus_core::ids::{GlobalId, Name, Origin, TermId};
@@ -17,6 +15,7 @@ use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
+use lus_core::thin::ThinRc;
 
 /// The name of a binder the checker made, which the printer writes `_`.
 pub const HIDDEN: Name = Name(0);
@@ -216,7 +215,7 @@ fn named(ctx: &mut Ctx, way: Way, ty: &Value, value: &Value, depth: u32) -> Elab
                 return Ok(None);
             }
             let fields = named_fields(ctx, way, &binders, closure.env.clone(), &fields, deeper)?;
-            Ok(fields.map(|fields| Value::Tuple(stated, Rc::from(fields))))
+            Ok(fields.map(|fields| Value::Tuple(stated, ThinRc::from(fields))))
         }
         _ => Ok(None),
     }
@@ -291,8 +290,8 @@ fn named_cells(ctx: &mut Ctx, elem: &Value, value: &Value, depth: u32) -> Elab<O
         let init = builtin(builtins.ctor(Known::PreludeContentCtorInit))?;
         let replicate = builtin(builtins.global(Known::PreludeReplicate))?;
         let item = named(ctx, Way::Named, elem, item, depth)?.unwrap_or_else(|| item.clone());
-        let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
-        let full = Value::Ctor(init, Rc::from(vec![elem.clone(), item]));
+        let cell = Value::TypeCon(content, ThinRc::from(vec![elem.clone()]));
+        let full = Value::Ctor(init, ThinRc::from(vec![elem.clone(), item]));
         let args = [cell, count.clone(), full];
         let list = apply(ctx, replicate, &args)?;
         // A count that is no number leaves the length to a proof, which the
@@ -369,7 +368,7 @@ fn named_items(ctx: &mut Ctx, way: Way, elem: &Value, list: &Value, depth: u32) 
     };
     let cons = builtin(builtins.ctor(Known::PreludeListCtorCons))?;
     Ok(heads.into_iter().rev().fold(end, |tail, (of, head)| {
-        Value::Ctor(cons, Rc::from(vec![of, head, tail]))
+        Value::Ctor(cons, ThinRc::from(vec![of, head, tail]))
     }))
 }
 
@@ -416,7 +415,7 @@ fn named_record(
     };
     let mut all = head.to_vec();
     all.extend(named);
-    Ok(Some(Value::Ctor(ctor, Rc::from(all))))
+    Ok(Some(Value::Ctor(ctor, ThinRc::from(all))))
 }
 
 /// The fields of a value written out, each named at its type, or `None`

@@ -21,7 +21,6 @@
 //! path, and a catch-all names the same value and does not compute it again.
 
 use std::collections::VecDeque;
-use std::rc::Rc;
 
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert_at};
@@ -52,6 +51,7 @@ use crate::expr::check;
 use crate::hoist;
 use crate::hypotheses::Anonymous;
 use crate::pattern;
+use lus_core::thin::ThinRc;
 
 /// How deep a chain of projections a scrutinee may be, and how deep the walk
 /// that abstracts it goes. The parser stops far below this, so nothing real
@@ -1787,7 +1787,7 @@ fn same_constructor(ctx: &mut Ctx, equation: &OpenEquation) -> Elab<Option<Vec<O
             } else {
                 (inner.clone(), before)
             };
-            let ty = Value::TypeCon(nat, Rc::from(Vec::new()));
+            let ty = Value::TypeCon(nat, ThinRc::from(Vec::new()));
             Ok(Some(vec![OpenEquation {
                 scrutinee: left,
                 scrutinee_ty: ty.clone(),
@@ -2570,9 +2570,9 @@ fn stated_in_branch(
     if let Some(Some(_)) = lus_core::check::tokens::stated_arm(ctx.cx(), cell, content, 0)? {
         return body(ctx);
     }
-    let to = Value::Ctor(init, Rc::from(vec![cell.clone(), applied.clone()]));
-    let held = Value::TypeCon(content_ty, Rc::from(vec![cell.clone()]));
-    let goal = Value::TypeCon(eq, Rc::from(vec![held, content.clone(), to.clone()]));
+    let to = Value::Ctor(init, ThinRc::from(vec![cell.clone(), applied.clone()]));
+    let held = Value::TypeCon(content_ty, ThinRc::from(vec![cell.clone()]));
+    let goal = Value::TypeCon(eq, ThinRc::from(vec![held, content.clone(), to.clone()]));
     let crate::holes::Asked::Proved(proof) = ctx.ask_quietly(&goal, origin)? else {
         return body(ctx);
     };
@@ -2666,7 +2666,7 @@ fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc, refined: bool) -> Elab<V
     let mut binders = Vec::with_capacity(owed.len());
     for one in owed {
         let args = vec![one.ty.clone(), one.left.clone(), one.right.clone()];
-        let ty = Value::TypeCon(eq, Rc::from(args));
+        let ty = Value::TypeCon(eq, ThinRc::from(args));
         let (term, ty) = match one.written {
             Some((path, depth)) if !has_a_term_of_its_own(ctx, &one.left)? => {
                 let by = ctx.depth().0.checked_sub(depth.0).ok_or(CoreError::BadId)?;
@@ -2676,7 +2676,7 @@ fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc, refined: bool) -> Elab<V
                 let parts = ctx.cx_mut().store_mut().add_terms(&parts);
                 let term = ctx.add(Term::App(head, parts), Origin::CHECKER);
                 let args = vec![one.ty.clone(), one.right.clone(), one.right.clone()];
-                (term, Value::TypeCon(eq, Rc::from(args)))
+                (term, Value::TypeCon(eq, ThinRc::from(args)))
             }
             _ => (ctx.quote(&ty)?, ty),
         };
@@ -3615,7 +3615,7 @@ fn tuple_branch(
         keep_left_out(ctx, shape, &opened.left)?;
         left_out_under_as(ctx, &opened.left, as_name);
         let ty = shape.subject.ty.clone();
-        let fields: Rc<[Value]> = opened.values.clone().into();
+        let fields: ThinRc<Value> = opened.values.clone().into();
         let applied = Value::Tuple(Lazy::ready(ty), fields);
         let computed = fields_of_the_value(ctx, shape, None, &opened.values)?;
         let refines = refines_the_name(ctx, shape);

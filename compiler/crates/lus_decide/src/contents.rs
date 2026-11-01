@@ -45,6 +45,7 @@ use crate::closure::{Closure, Node, Reason};
 use crate::omega::{Decision, decide};
 use crate::proof::{Reasons, Terms, computed, curry, proof, refl_at, refl_of};
 use crate::{app, apply};
+use lus_core::thin::ThinRc;
 
 /// The most splits on an undecided equality one question may take
 /// (`lang.md` 3.1). Past it the answer is [`Reach::Limit`].
@@ -2526,10 +2527,10 @@ struct DecisionBranch {
 impl DecisionBranch {
     /// `Eq(Dec(P), scrutinee, .C(field))`: the hypothesis of the branch.
     fn equation(&self, scrutinee: &Value, field: Value) -> Value {
-        let taken = Value::Ctor(self.ctor, Rc::from(vec![self.of.clone(), field]));
+        let taken = Value::Ctor(self.ctor, ThinRc::from(vec![self.of.clone(), field]));
         Value::TypeCon(
             self.eq,
-            Rc::from(vec![self.decision.clone(), scrutinee.clone(), taken]),
+            ThinRc::from(vec![self.decision.clone(), scrutinee.clone(), taken]),
         )
     }
 }

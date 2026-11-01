@@ -1640,7 +1640,7 @@ mod tests {
     use crate::ids::Lvl;
     use crate::integer::IntegerType;
     use crate::meta::MetaMode;
-    use std::rc::Rc;
+    use crate::value::Args;
 
     /// An unknown applied to one argument, which is a value with a shared
     /// part, and the context it was made in.
@@ -1648,7 +1648,7 @@ mod tests {
         let mut cx = Cx::default();
         let ty = Value::Integer(IntegerType::U64, 0);
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let args: Rc<[Value]> = Rc::from([Value::Integer(IntegerType::U64, 1)]);
+        let args: Args = Args::from([Value::Integer(IntegerType::U64, 1)]);
         (cx, Value::Flex(meta, Spine::one(Elim::App(args))))
     }
 
@@ -1685,7 +1685,7 @@ mod tests {
         let given =
             crate::meta::solve_with_value(&mut cx, solved, Value::Integer(IntegerType::U64, 2));
         assert!(given.is_ok());
-        let args: Rc<[Value]> = Rc::from([Value::Flex(solved, Spine::new())]);
+        let args: Args = Args::from([Value::Flex(solved, Spine::new())]);
         let value = Value::Ctor(crate::ids::CtorId::new(0), args);
         let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
@@ -1736,7 +1736,7 @@ mod tests {
         let Value::Flex(meta, _) = value else {
             return;
         };
-        let args: Rc<[Value]> = Rc::from([value]);
+        let args: Args = Args::from([value]);
         let value = Value::Ctor(crate::ids::CtorId::new(0), args);
         let before = cx.store().mark();
         let found = unsolved_metas(&mut cx, Lvl(0), &value);

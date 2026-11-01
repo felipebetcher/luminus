@@ -29,6 +29,7 @@ use crate::nat::BigUint;
 use crate::signature::GlobalKind;
 use crate::simd::{Vector, vector_at};
 use crate::term::{Binder, Written};
+use crate::thin::ThinRc;
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// What the bits of a scalar are, as `Scalar` of the prelude names them.
@@ -744,9 +745,9 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
     };
     let byte = crate::eval::global_value(cx, byte)?;
     let list = |bytes: Vec<Value>| {
-        let nil = Value::Ctor(nil, Rc::from([byte.clone()]));
+        let nil = Value::Ctor(nil, ThinRc::from([byte.clone()]));
         bytes.into_iter().rev().fold(nil, |tail, head| {
-            Value::Ctor(cons, Rc::from([byte.clone(), head, tail]))
+            Value::Ctor(cons, ThinRc::from([byte.clone(), head, tail]))
         })
     };
     Ok(match (declared(cx, *id), args) {
@@ -912,7 +913,7 @@ impl Reps {
     }
 
     fn global(id: GlobalId, args: Vec<Value>) -> Value {
-        Value::Rigid(Head::Global(id), Spine::one(Elim::App(Rc::from(args))))
+        Value::Rigid(Head::Global(id), Spine::one(Elim::App(ThinRc::from(args))))
     }
 
     /// A call of a definition, which unfolds where it is forced.
@@ -922,7 +923,7 @@ impl Reps {
     }
 
     fn ctor(&self, ctor: CtorId, args: Vec<Value>) -> Value {
-        Value::Ctor(ctor, Rc::from(args))
+        Value::Ctor(ctor, ThinRc::from(args))
     }
 
     /// The call `rep(of, value)`, which computes where it is forced.
@@ -956,7 +957,7 @@ impl Reps {
                 let of = self.of(cx, &writer.fields(fields.get(at..).unwrap_or(&[])))?;
                 chain = Value::Tuple(
                     crate::value::Lazy::ready(of),
-                    Rc::from(vec![self.call(ty, value), chain]),
+                    ThinRc::from(vec![self.call(ty, value), chain]),
                 );
             }
         }
@@ -2139,7 +2140,7 @@ impl Writer {
     }
 
     fn ctor(&self, ctor: CtorId, args: Vec<Value>) -> Value {
-        Value::Ctor(ctor, Rc::from(args))
+        Value::Ctor(ctor, ThinRc::from(args))
     }
 
     fn number(&self, n: &BigUint) -> Value {
@@ -2150,7 +2151,7 @@ impl Writer {
     fn call(&self, of: &Value) -> Value {
         Value::Rigid(
             Head::Global(self.layout),
-            Spine::one(Elim::App(Rc::from([of.clone()]))),
+            Spine::one(Elim::App(ThinRc::from([of.clone()]))),
         )
     }
 

@@ -99,6 +99,7 @@ use lus_diag::span::Loc;
 use crate::ctx::{Ctx, HoleSite};
 use crate::hypotheses::{fresh_env, value_of};
 use crate::unify::HoleSolver;
+use lus_core::thin::ThinRc;
 
 /// Which decision procedure of `lang.md` section 3 owns a goal, which is what
 /// its error code is.
@@ -2780,7 +2781,7 @@ impl Decide<'_> {
         } else {
             return Ok(None);
         };
-        let of = Value::TypeCon(list, Rc::from(vec![elem.clone()]));
+        let of = Value::TypeCon(list, ThinRc::from(vec![elem.clone()]));
         let Ok(inner) = self.equality_proof(cx, levels, scope, (&of, &from, &to), parts)? else {
             return Ok(None);
         };

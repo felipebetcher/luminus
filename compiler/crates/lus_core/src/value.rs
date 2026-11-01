@@ -11,7 +11,8 @@
 //! reading a variable walks one cell per binder above it, so a body with `n`
 //! locals pays `n` per read. Here a read is `O(log n)`.
 //!
-//! **Lists of values are `Rc<[Value]>`**, so a clone of a value is one step.
+//! **Lists of values are a shared [`ThinRc`]**, so a clone of a value is one
+//! step, and a list is one word in the value that holds it.
 //! With a `Vec` the clone of a constructor copied every field and the field's
 //! fields, and a unary `add` was quadratic.
 //!
@@ -32,6 +33,7 @@ use crate::integer::IntegerType;
 use crate::meta::ScopeId;
 use crate::nat::BigUint;
 use crate::term::{PiClass, SortClass};
+use crate::thin::ThinRc;
 
 /// What a term evaluates to. A value is in weak head normal form only after
 /// `force`: `Unfold`, a solved `Flex` and a defined variable are
@@ -58,13 +60,13 @@ pub enum Value {
     TupleTy(Closure, Option<Class>),
     /// A tuple: the type it was written with, and every field. The type is
     /// evaluated only if someone quotes the tuple; conversion ignores it.
-    Tuple(Lazy, Rc<[Value]>),
+    Tuple(Lazy, ThinRc<Value>),
     /// An inductive type former applied to its parameters and then its
     /// indices. It may hold fewer than it takes.
-    TypeCon(TypeConId, Rc<[Value]>),
+    TypeCon(TypeConId, ThinRc<Value>),
     /// A constructor applied to the parameters of its type and then its
     /// fields. It may hold fewer than it takes, and never more.
-    Ctor(CtorId, Rc<[Value]>),
+    Ctor(CtorId, ThinRc<Value>),
     /// A closed natural number, in binary (`lang.md` 2.11).
     Nat(BigUint),
     /// A literal of an integer type: the type and the bits (`lang.md` 2.11).
@@ -235,10 +237,10 @@ pub enum FormValue {
     Cut(Value),
     /// The mend of an access to a record: its content, then the shell and
     /// what stands for each field.
-    Mend(Value, Rc<[Value]>),
+    Mend(Value, ThinRc<Value>),
     /// An empty cell at the other type: the access, then the some-type and
     /// the values of the parameters it leaves out.
-    Empty(Value, Rc<[Value]>),
+    Empty(Value, ThinRc<Value>),
     /// The bytes of a string literal.
     Bytes(StrId),
     /// The fact `Frozen` of a string literal.
@@ -315,7 +317,7 @@ pub enum UnfoldHead {
 
 /// The arguments of one call. They are shared, so putting them on a spine and
 /// keeping them for a glued call costs a pointer copy.
-pub type Args = Rc<[Value]>;
+pub type Args = ThinRc<Value>;
 
 /// A former of tokens the checker knows by name: a declared one, a global
 /// with no body such as `Access`, or a `type` such as `Device` (`lang.md`
@@ -447,7 +449,7 @@ enum Run {
     None,
     One(Elim),
     /// Two or more, up to [`LONG`] when made by pushes.
-    Many(Rc<[Elim]>),
+    Many(ThinRc<Elim>),
     /// More than [`LONG`]: the spine it extends and one elimination after it.
     Long(Rc<Long>),
 }
@@ -464,14 +466,14 @@ struct Long {
     /// How many eliminations the whole holds.
     len: usize,
     /// The eliminations in one run, made the first time they are read so.
-    flat: OnceCell<Rc<[Elim]>>,
+    flat: OnceCell<ThinRc<Elim>>,
 }
 
 impl Long {
     /// The eliminations in one run: the run of the nearest spine below that
     /// has one, then each elimination pushed after it. It walks the chain in
     /// a loop, since one may be as long as a record is deep.
-    fn run(&self) -> Rc<[Elim]> {
+    fn run(&self) -> ThinRc<Elim> {
         let mut pushed = vec![&self.last];
         let mut below = &self.rest;
         let base: &[Elim] = loop {
@@ -654,7 +656,7 @@ impl From<Vec<Elim>> for Spine {
         Spine(match elims.len() {
             0 => Run::None,
             1 => elims.pop().map_or(Run::None, Run::One),
-            _ => Run::Many(Rc::from(elims)),
+            _ => Run::Many(ThinRc::from(elims)),
         })
     }
 }
@@ -690,7 +692,7 @@ impl IntoIterator for Spine {
 
     fn into_iter(self) -> Elims {
         let run = match self.0 {
-            Run::Long(long) => Run::Many(Rc::clone(long.flat.get_or_init(|| long.run()))),
+            Run::Long(long) => Run::Many(ThinRc::clone(long.flat.get_or_init(|| long.run()))),
             run => run,
         };
         Elims { run, at: 0 }
@@ -1085,7 +1087,7 @@ impl Env {
         if values.is_empty() {
             return self.clone();
         }
-        self.cons(Held::Many(Rc::clone(values)))
+        self.cons(Held::Many(ThinRc::clone(values)))
     }
 
     /// The shared run of `len` values whose outermost is at index `first`,
@@ -1102,7 +1104,9 @@ impl Env {
     pub(crate) fn run_at(&self, first: Ix, len: usize) -> Option<Args> {
         let (node, back) = self.slot(first)?;
         match &node.held {
-            Held::Many(run) if run.len() == len && back as usize + 1 == len => Some(Rc::clone(run)),
+            Held::Many(run) if run.len() == len && back as usize + 1 == len => {
+                Some(ThinRc::clone(run))
+            }
             _ => None,
         }
     }
@@ -1218,7 +1222,7 @@ impl Spares {
         if values.is_empty() {
             return env.clone();
         }
-        let node = env.node(Held::Many(Rc::clone(values)));
+        let node = env.node(Held::Many(ThinRc::clone(values)));
         let kept = self.kept.get();
         let spare = kept
             .checked_sub(1)

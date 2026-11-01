@@ -72,7 +72,6 @@
 //! token first.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use super::typing::{Locals, class_above, type_of_at, typed_against};
 use super::{CheckCode, CheckError, Datum};
@@ -89,6 +88,7 @@ use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
 use crate::strict;
 use crate::term::{Binder, CELL_FRAME, Form, SortClass, Term, Written};
+use crate::thin::ThinRc;
 use crate::value::{Args, Closure, Elim, Env, FormValue, Former, Head, Lazy, Value};
 
 /// The name of a field the checker made, which the source never writes.
@@ -549,7 +549,7 @@ pub fn whole(cx: &Cx) -> Result<Value, CoreError> {
         .ok_or(CoreError::BadId)?;
     Ok(Value::Ctor(
         whole,
-        Rc::from(vec![Value::Nat(BigUint::ZERO)]),
+        ThinRc::from(vec![Value::Nat(BigUint::ZERO)]),
     ))
 }
 
@@ -1188,7 +1188,7 @@ impl At<'_> {
                     made.push(self.named_field(binder.written, &field_ty, field, next)?);
                     env = env.push(field.clone());
                 }
-                Ok(Value::Ctor(ctor, Rc::from(made)))
+                Ok(Value::Ctor(ctor, ThinRc::from(made)))
             }
             Value::TupleTy(closure, _) => {
                 let Value::Tuple(written_ty, fields) = force_at(self.cx, value.clone(), next)?
@@ -1200,7 +1200,7 @@ impl At<'_> {
                 for (binder, field) in opened.iter().zip(fields.iter()) {
                     made.push(self.named_field(binder.written, &binder.ty, field, next)?);
                 }
-                Ok(Value::Tuple(written_ty, Rc::from(made)))
+                Ok(Value::Tuple(written_ty, ThinRc::from(made)))
             }
             _ => Ok(value),
         }
@@ -1252,7 +1252,7 @@ impl At<'_> {
         let mut list = end;
         for (of, head) in read.into_iter().rev() {
             let head = self.named(elem, head, rec)?;
-            list = Value::Ctor(cons, Rc::from(vec![of, head, list]));
+            list = Value::Ctor(cons, ThinRc::from(vec![of, head, list]));
         }
         Ok(list)
     }
@@ -1260,8 +1260,11 @@ impl At<'_> {
     /// `.Uninit` or `.Init(value)` at the type of a cell.
     fn content(&self, ty: &Value, value: Option<&Value>) -> Value {
         match value {
-            Some(value) => Value::Ctor(self.names.init, Rc::from(vec![ty.clone(), value.clone()])),
-            None => Value::Ctor(self.names.uninit, Rc::from(vec![ty.clone()])),
+            Some(value) => Value::Ctor(
+                self.names.init,
+                ThinRc::from(vec![ty.clone(), value.clone()]),
+            ),
+            None => Value::Ctor(self.names.uninit, ThinRc::from(vec![ty.clone()])),
         }
     }
 
@@ -1475,7 +1478,7 @@ impl At<'_> {
                 // leaves out and of the field.
                 let held = holds.as_ref().map(|parts| match parts.as_slice() {
                     [only] => only.clone(),
-                    _ => Value::Tuple(Lazy::ready(ty.clone()), Rc::from(parts.clone())),
+                    _ => Value::Tuple(Lazy::ready(ty.clone()), ThinRc::from(parts.clone())),
                 });
                 Token {
                     ty: ty.clone(),
@@ -1793,7 +1796,7 @@ impl At<'_> {
             }
             Held::Full(value) => {
                 values.push(value);
-                let packed = Value::Tuple(Lazy::ready(other.clone()), Rc::from(values));
+                let packed = Value::Tuple(Lazy::ready(other.clone()), ThinRc::from(values));
                 self.content(&other, Some(&packed))
             }
             Held::Empty | Held::Stuck => self.content(&other, None),
@@ -1864,7 +1867,7 @@ impl At<'_> {
             whole.at.clone(),
             whole.content.clone(),
             whole.part.clone(),
-            Value::TypeCon(unit, Rc::from(Vec::new())),
+            Value::TypeCon(unit, ThinRc::from(Vec::new())),
         ]);
         let n = held.len();
         let add = |cx: &mut Cx, term| cx.store_mut().add(term, Origin::CHECKER);
@@ -1954,7 +1957,7 @@ impl At<'_> {
         }
         // The content is one of the cell the shell is of.
         let found = self.type_of(content)?;
-        let held = Value::TypeCon(self.names.content, Rc::from(vec![shell.ty.clone()]));
+        let held = Value::TypeCon(self.names.content, ThinRc::from(vec![shell.ty.clone()]));
         if !self.same(&found, &held)? {
             return Err(CoreError::Malformed);
         }
@@ -2760,7 +2763,10 @@ pub(crate) struct OwnedHead {
 impl OwnedHead {
     /// The token at these arguments.
     fn with_args(&self, args: Vec<Value>) -> Value {
-        let spine = vec![Elim::Proj(self.field, self.name), Elim::App(Rc::from(args))];
+        let spine = vec![
+            Elim::Proj(self.field, self.name),
+            Elim::App(ThinRc::from(args)),
+        ];
         Value::Rigid(Head::Var(self.level), spine.into())
     }
 }

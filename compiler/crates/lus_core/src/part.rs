@@ -10,7 +10,6 @@ use crate::arith::rational::Rational;
 use crate::error::CoreError;
 use crate::eval::{Cx, force_at, number_of};
 use crate::ids::{Origin, TermId};
-use std::rc::Rc;
 
 use num_bigint::BigInt;
 
@@ -19,6 +18,7 @@ use crate::nat::BigUint;
 use crate::signature::Builtins;
 use crate::store::TermStore;
 use crate::term::Term;
+use crate::thin::ThinRc;
 use crate::value::Value;
 
 /// The terms of the continued fraction of `top / bottom`, both above zero:
@@ -123,7 +123,7 @@ pub fn value_of(builtins: &Builtins, top: &BigUint, bottom: &BigUint) -> Option<
     let terms = spelling(top, bottom)?;
     let one = BigUint::from(1u32);
     let two = BigUint::from(2u32);
-    let apply = |ctor, fields: Vec<Value>| Value::Ctor(ctor, Rc::from(fields));
+    let apply = |ctor, fields: Vec<Value>| Value::Ctor(ctor, ThinRc::from(fields));
     let (first, rest) = terms.split_first()?;
     let Some((final_term, middle)) = rest.split_last() else {
         return Some(apply(whole, vec![Value::Nat(first - &one)]));
