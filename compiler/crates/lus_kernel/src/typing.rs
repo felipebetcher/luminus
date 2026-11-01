@@ -207,6 +207,47 @@ impl Entries {
         }
     }
 
+    /// The first `len` entries, shared with these: the chunks before the cut
+    /// are the same chunks, and the entries of a chunk cut in two become
+    /// links, as pushes would have made them.
+    ///
+    /// # Cost
+    ///
+    /// A copy of the list of `len / 8` chunks and at most seven links when
+    /// the cut falls in the chunks; at most seven steps along the links when
+    /// it falls after them.
+    fn first(&self, len: usize) -> Self {
+        if len >= self.len {
+            return self.clone();
+        }
+        if len >= self.chunked() {
+            let mut tail = self.tail.clone();
+            for _ in len..self.len {
+                tail = tail.and_then(|link| link.before.clone());
+            }
+            return Entries {
+                chunks: Rc::clone(&self.chunks),
+                tail,
+                len,
+            };
+        }
+        let full = len / CHUNK;
+        let mut first = Entries {
+            chunks: Rc::new(self.chunks.get(..full).unwrap_or_default().to_vec()),
+            tail: None,
+            len: full.saturating_mul(CHUNK),
+        };
+        let cut = self
+            .chunks
+            .get(full)
+            .map(|chunk| chunk.as_slice())
+            .unwrap_or_default();
+        for entry in cut.iter().take(len % CHUNK) {
+            first = first.pushed(entry.clone());
+        }
+        first
+    }
+
     /// The entries after the chunks, the first first. There are fewer than
     /// [`CHUNK`], so they are gathered in place.
     fn tail_entries(&self) -> impl Iterator<Item = &Entry> {
@@ -499,9 +540,9 @@ impl Context {
     /// Reads two entries for each local of the shorter context, so linear in
     /// the depth on every call, and copies an entry only where the two differ;
     /// the first copy also copies the list of `depth / 8` chunks.
-    /// `crate::matching::refine` calls it once for each branch of a `match`,
-    /// after it has rebuilt every local of the context, so a `match` of `b`
-    /// branches under `d` locals costs `b` times `d` here.
+    /// `crate::matching::refine` calls it once for each branch of a `match`
+    /// that changes a local, so a `match` of `b` branches under `d` locals
+    /// costs `b` times `d` here.
     ///
     /// # Called by
     ///
@@ -549,7 +590,9 @@ impl Context {
     pub(crate) fn with_refined(&self, levels: impl IntoIterator<Item = Lvl>) -> Self {
         let mut cx = self.clone();
         for lvl in levels {
-            if let Some(entry) = cx.entries.get_mut(lvl.0 as usize) {
+            if !cx.refined(lvl)
+                && let Some(entry) = cx.entries.get_mut(lvl.0 as usize)
+            {
                 entry.refined = true;
             }
         }
@@ -665,25 +708,48 @@ impl Context {
         }
     }
 
-    /// A context with no local that stands where this one does: at the same
-    /// position, and inside the body of a tracked function when this one
-    /// is. A context read again under new definitions starts from it, so
-    /// that a branch of a tracked function is still the body of one
-    /// (`lang.md` 2.5).
+    /// The first `len` locals of this context, shared with it, at its
+    /// position and inside the body of a tracked function when this one is,
+    /// with no function about to be typed: what pushing those locals again
+    /// on a context with none gives, with what each entry says of its local
+    /// kept.
     ///
     /// # Cost
     ///
-    /// Constant time: a context with no local.
+    /// [`Entries::first`] and one [`Env::first`]: `len / 8` links at most,
+    /// and a logarithm of the depth.
     ///
     /// # Called by
     ///
     /// `crate::matching::refine`.
-    pub(crate) fn emptied(&self) -> Self {
+    pub(crate) fn first_locals(&self, len: Lvl) -> Self {
         Context {
+            entries: self.entries.first(len.0 as usize),
+            env: self.env.first(len.0),
             position: self.position,
             tracked_function: self.tracked_function,
-            ..Context::default()
+            opens: None,
+            asked: None,
         }
+    }
+
+    /// This context with the local at `lvl` no longer held `tracked`.
+    ///
+    /// # Cost
+    ///
+    /// Nothing where it is not; otherwise one edit, as
+    /// [`Context::with_refined`] makes one.
+    ///
+    /// # Called by
+    ///
+    /// `crate::matching::refine`.
+    pub(crate) fn untracked(mut self, lvl: Lvl) -> Self {
+        if self.tracked_at(lvl)
+            && let Some(entry) = self.entries.get_mut(lvl.0 as usize)
+        {
+            entry.tracked = false;
+        }
+        self
     }
 
     /// The same locals, with the kind of function type that the function
