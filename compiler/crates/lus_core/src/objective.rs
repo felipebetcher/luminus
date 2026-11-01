@@ -75,6 +75,17 @@ pub struct Part {
     pub path: Vec<Name>,
 }
 
+impl Part {
+    /// A part of the type where `walk` stands.
+    pub(crate) fn at<R: Rules>(walk: &Walk<'_, R>, ty: Value) -> Part {
+        Part {
+            ty,
+            under: walk.under(),
+            path: walk.path(),
+        }
+    }
+}
+
 /// Whether the type `ty`, which stands under `locals`, is objective.
 ///
 /// `known` holds the type of each fact of the form `Objective(P)` in scope,
@@ -106,16 +117,16 @@ pub fn objective(
     ty: &Value,
     known: &[Value],
 ) -> Result<Objective, CoreError> {
-    let mut walk = Walk::new(
+    judge(
         cx,
         levels,
         locals,
+        ty,
         Judge {
             known,
             held_at_zero: false,
         },
-    );
-    walk.judge(ty.clone(), 0)
+    )
 }
 
 /// Whether a value of the type `ty`, captured by a lambda, is objective
@@ -144,16 +155,16 @@ pub fn objective_captured(
     ty: &Value,
     known: &[Value],
 ) -> Result<Objective, CoreError> {
-    let mut walk = Walk::new(
+    judge(
         cx,
         levels,
         locals,
+        ty,
         Judge {
             known,
             held_at_zero: true,
         },
-    );
-    walk.judge(ty.clone(), 0)
+    )
 }
 
 /// The `P` of a type that is `Objective(P)`, which is what a fact in scope
@@ -206,20 +217,22 @@ pub fn capturable_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, Cor
     }
 }
 
+/// One walk of `ty` under the rules of `Objective`.
+fn judge(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: Locals<'_>,
+    ty: &Value,
+    rules: Judge<'_>,
+) -> Result<Objective, CoreError> {
+    Walk::new(cx, levels, locals, rules).judge(ty.clone(), 0)
+}
+
 /// The rules of `Objective`: the type of each fact of its form in scope.
 struct Judge<'k> {
     known: &'k [Value],
     /// Whether the value is held at `0`, as what a lambda captures is.
     held_at_zero: bool,
-}
-
-/// A part of the type where the walk stands.
-fn part(walk: &Walk<'_, Judge<'_>>, ty: Value) -> Part {
-    Part {
-        ty,
-        under: walk.under(),
-        path: walk.path(),
-    }
 }
 
 impl Rules for Judge<'_> {
@@ -269,18 +282,18 @@ impl Rules for Judge<'_> {
         };
         match by_name {
             Some(true) => return Ok(Objective::Yes),
-            Some(false) => return Ok(Objective::No(part(walk, whole))),
+            Some(false) => return Ok(Objective::No(Part::at(walk, whole))),
             None => {}
         }
         if signature.global(id).ok_or(CoreError::BadId)?.body.is_some() {
-            return Ok(Objective::Open(part(walk, whole)));
+            return Ok(Objective::Open(Part::at(walk, whole)));
         }
         // Any other declared type: bytes and a fact are of no thread, and a
         // token or a value used once is taken to be of one.
         Ok(match walk.class(&whole)? {
             Class4::Zero | Class4::Many => Objective::Yes,
-            Class4::Tracked | Class4::One => Objective::No(part(walk, whole)),
-            Class4::Unknown => Objective::Open(part(walk, whole)),
+            Class4::Tracked | Class4::One => Objective::No(Part::at(walk, whole)),
+            Class4::Unknown => Objective::Open(Part::at(walk, whole)),
         })
     }
 
@@ -291,6 +304,6 @@ impl Rules for Judge<'_> {
     }
 
     fn leaf(walk: &mut Walk<'_, Self>, whole: Value, _: u32) -> Result<Objective, CoreError> {
-        Ok(Objective::Open(part(walk, whole)))
+        Ok(Objective::Open(Part::at(walk, whole)))
     }
 }

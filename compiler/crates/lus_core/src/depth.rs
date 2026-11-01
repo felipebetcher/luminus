@@ -430,19 +430,10 @@ struct Mentions<'k> {
     open: bool,
 }
 
-/// A part of the type where the walk stands.
-fn part(walk: &Walk<'_, Mentions<'_>>, ty: Value) -> Part {
-    Part {
-        ty,
-        under: walk.under(),
-        path: walk.path(),
-    }
-}
-
 /// A part that nothing computes.
 fn unread(walk: &Walk<'_, Mentions<'_>>, ty: Value) -> NoMask {
     match walk.rules.open {
-        true => NoMask::Open(part(walk, ty)),
+        true => NoMask::Open(Part::at(walk, ty)),
         false => NoMask::Yes,
     }
 }
@@ -501,7 +492,7 @@ impl Rules for Mentions<'_> {
             builtins.global(Known::EffectsBlocking),
         ];
         if never.contains(&Some(id)) {
-            return Ok(NoMask::No(part(walk, whole)));
+            return Ok(NoMask::No(Part::at(walk, whole)));
         }
         // A `Trade` is used as a function is called: `Give` is what its use
         // takes and `Get` what it gives. An `Invariant` is a fact, and its
