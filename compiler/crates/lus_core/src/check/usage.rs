@@ -30,9 +30,9 @@
 //! (`Cx::hold_in_program`), since a function value one of them holds is not
 //! known.
 //!
-//! Three of the errors mean "this only works erased" (`lang.md` 1.2). They
-//! carry an [`ErasedKind`], because they are dropped when the whole
-//! definition is found to be erased and reported when it is not.
+//! Three of the errors mean "this only works erased" (`lang.md` 1.2):
+//! LUS4001, LUS4002 and LUS4003. A definition found to be erased is not
+//! counted (`check::erased`), so they stand only against one that runs.
 //!
 //! A lambda or a local function captures erased variables only (`lang.md`
 //! 2.5): a runtime mention in its body of a variable of class `1` or `*`
@@ -87,54 +87,9 @@ use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
 use crate::term::{Range, Term, Written};
 use crate::value::{Elim, Env, Head, Value};
 
-/// The three errors of a use that only an erased definition could make
-/// (`lang.md` 1.2).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum ErasedKind {
-    /// A runtime `match` on an erased value outside rule 5 of `lang.md`
-    /// 1.3. Reported as LUS4003.
-    MatchOnErased,
-    /// A runtime mention of an erased definition, or of a `0 function`
-    /// as a value. Reported as LUS4002.
-    ErasedDefinition,
-    /// A runtime use of a path of class `0`. Reported as LUS4001.
-    ErasedPath,
-}
-
-/// One thing the pass refuses, with whether it is of an erased kind.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct UsageError {
-    /// What is refused.
-    pub error: CheckError,
-    /// Which erased kind it is, or `None` for any other error.
-    pub kind: Option<ErasedKind>,
-}
-
-impl UsageError {
-    /// The name this error is about when it is a mention of an erased
-    /// definition, whose cause the error shows (`lang.md` 1.2).
-    ///
-    /// # Cost
-    ///
-    /// One scan of the data of the error, linear in the few entries it shows.
-    ///
-    /// # Called by
-    ///
-    /// `crate::check::erased::with_cause`.
-    pub fn erased_definition(&self) -> Option<GlobalId> {
-        if self.kind != Some(ErasedKind::ErasedDefinition) {
-            return None;
-        }
-        self.error.data.iter().find_map(|(key, datum)| match datum {
-            Datum::Global(id) if *key == DEFINITION => Some(*id),
-            _ => None,
-        })
-    }
-}
-
 /// The key under which a mention of an erased definition shows the name it
 /// mentions (`lang.md` section 8, LUS4002).
-const DEFINITION: &str = "definition";
+pub(crate) const DEFINITION: &str = "definition";
 
 /// What LUS4002 says of a `0 function` used as a value (`lang.md` 2.2).
 const NO_ADDRESS: &str = "a `0 function` produces no code, so it has no address to be a value \
@@ -245,7 +200,7 @@ pub fn check_body(
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     body: TermId,
-) -> Result<Vec<UsageError>, CoreError> {
+) -> Result<Vec<CheckError>, CoreError> {
     check_typed(cx, levels, info, body, (None, false))
 }
 
@@ -275,7 +230,7 @@ pub fn check_global(
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     id: GlobalId,
-) -> Result<Vec<UsageError>, CoreError> {
+) -> Result<Vec<CheckError>, CoreError> {
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
     // The body sees the constructors of its own module and the exported
     // ones (`lang.md` 2.9).
@@ -302,7 +257,7 @@ fn check_declared(
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     (ty, checker): (TermId, bool),
-) -> Result<Vec<UsageError>, CoreError> {
+) -> Result<Vec<CheckError>, CoreError> {
     let Some(Term::Pi(telescope, result, class)) = cx.store().term(ty) else {
         return Ok(Vec::new());
     };
@@ -339,7 +294,7 @@ pub fn captures_in_erased(
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     id: GlobalId,
-) -> Result<Vec<UsageError>, CoreError> {
+) -> Result<Vec<CheckError>, CoreError> {
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
     let Some(body) = decl.body else {
         return Ok(Vec::new());
@@ -367,7 +322,7 @@ fn check_typed(
     info: &mut CheckInfo,
     body: TermId,
     (declared, checker): (Option<TermId>, bool),
-) -> Result<Vec<UsageError>, CoreError> {
+) -> Result<Vec<CheckError>, CoreError> {
     let mut walk = Walk::new(cx, levels, info);
     walk.checker = checker;
     walk.definition = matches!(walk.cx.store().term(body), Some(Term::Lam(..)));
@@ -384,9 +339,7 @@ fn check_typed(
     // their binders; none is left in scope when it is done.
     cx.leave_program(Lvl(0));
     counted?;
-    for error in atomic::check(cx, levels, &seen, body)? {
-        errors.push(UsageError { error, kind: None });
-    }
+    errors.extend(atomic::check(cx, levels, &seen, body)?);
     Ok(errors)
 }
 
@@ -486,7 +439,7 @@ struct Walk<'a> {
     /// to where the walk stands.
     apart: Vec<Vec<Tree>>,
     /// What the walk refuses, in the order it found it.
-    errors: Vec<UsageError>,
+    errors: Vec<CheckError>,
     /// The nearest place the source wrote around where the walk stands. An
     /// error about a term the checker wrote again points here.
     standing: Origin,
@@ -682,11 +635,6 @@ impl<'a> Walk<'a> {
         } else {
             origin
         }
-    }
-
-    /// Keeps an error.
-    fn push_error(&mut self, error: UsageError) {
-        self.errors.push(error);
     }
 
     // ---- the walk ----------------------------------------------------------
@@ -932,10 +880,7 @@ impl<'a> Walk<'a> {
                 true => self.standing,
                 false => origin,
             };
-            self.push_error(UsageError {
-                error: refused.error(at),
-                kind: None,
-            });
+            self.errors.push(refused.error(at));
         }
         Ok(())
     }
@@ -951,10 +896,8 @@ impl<'a> Walk<'a> {
             true => self.standing,
             false => origin,
         };
-        self.push_error(UsageError {
-            error: CheckError::new(at, CheckCode::ActionNotInCode).note(NO_CODE_HERE),
-            kind: None,
-        });
+        self.errors
+            .push(CheckError::new(at, CheckCode::ActionNotInCode).note(NO_CODE_HERE));
     }
 
     /// The type of the cell a binding makes, when its value is the cell of
@@ -1017,7 +960,7 @@ impl<'a> Walk<'a> {
             .with("mark", Datum::Mark(Mark::Tracked))
             .with("count", Datum::Text(Count::One.text()))
             .note(note);
-        self.push_error(UsageError { error, kind: None });
+        self.errors.push(error);
     }
 
     /// A term at scale `0`: nothing is counted, and it is only read for what
@@ -1059,10 +1002,8 @@ impl<'a> Walk<'a> {
                 true => fallback,
                 false => origin,
             };
-            self.push_error(UsageError {
-                error: CheckError::new(at, CheckCode::MayNotEndInErasedPosition),
-                kind: None,
-            });
+            self.errors
+                .push(CheckError::new(at, CheckCode::MayNotEndInErasedPosition));
         }
         // An erased lambda captures no fact that is not objective either
         // (`lang.md` 2.5).
@@ -1082,10 +1023,7 @@ impl<'a> Walk<'a> {
             if let Some(id) = found.callee {
                 error = error.with(DEFINITION, Datum::Global(id));
             }
-            self.push_error(UsageError {
-                error: error.note(CODE_ONLY),
-                kind: None,
-            });
+            self.errors.push(error.note(CODE_ONLY));
         }
         Ok(())
     }
@@ -1174,10 +1112,7 @@ impl<'a> Walk<'a> {
                         .with("mark", Datum::Mark(Mark::Tracked))
                         .with("count", Datum::Text(Count::One.text()))
                         .note(NOT_IN_PROGRAM);
-                    self.push_error(UsageError {
-                        error,
-                        kind: Some(ErasedKind::ErasedPath),
-                    });
+                    self.errors.push(error);
                 }
                 // A path the checker wrote, as the token a call found, is
                 // used where the nearest place of the source stands.
@@ -1265,11 +1200,10 @@ impl<'a> Walk<'a> {
         if scale == Class::Zero || !erased_global(self.info, id) {
             return;
         }
-        self.push_error(UsageError {
-            error: CheckError::new(origin, CheckCode::ErasedDefinitionAtRuntime)
+        self.errors.push(
+            CheckError::new(origin, CheckCode::ErasedDefinitionAtRuntime)
                 .with(DEFINITION, Datum::Global(id)),
-            kind: Some(ErasedKind::ErasedDefinition),
-        });
+        );
     }
 
     /// A `0 function` that stands as a value in a runtime position: it has
@@ -1286,12 +1220,11 @@ impl<'a> Walk<'a> {
         {
             return Ok(());
         }
-        self.push_error(UsageError {
-            error: CheckError::new(origin, CheckCode::ErasedDefinitionAtRuntime)
+        self.errors.push(
+            CheckError::new(origin, CheckCode::ErasedDefinitionAtRuntime)
                 .with(DEFINITION, Datum::Global(id))
                 .note(NO_ADDRESS),
-            kind: Some(ErasedKind::ErasedDefinition),
-        });
+        );
         Ok(())
     }
 
@@ -1727,12 +1660,11 @@ impl<'a> Walk<'a> {
         if matches!(force_at(self.cx, ty, 0)?, Value::Pi(_, PiClass::Tracked)) {
             return Ok(());
         }
-        self.push_error(UsageError {
-            error: CheckError::new(origin, CheckCode::ActionNotInCode)
+        self.errors.push(
+            CheckError::new(origin, CheckCode::ActionNotInCode)
                 .with(DEFINITION, Datum::Global(id))
                 .note(NO_CODE_HERE),
-            kind: None,
-        });
+        );
         Ok(())
     }
 
@@ -1952,13 +1884,12 @@ impl<'a> Walk<'a> {
             }
         }
         if let Some(dropped) = dropped {
-            self.push_error(UsageError {
-                error: CheckError::new(origin, CheckCode::Usage)
+            self.errors.push(
+                CheckError::new(origin, CheckCode::Usage)
                     .with("path", Datum::Path(data.name, Vec::new()))
                     .with("mark", Datum::Mark(mark_of(dropped)))
                     .with("count", Datum::Text(Count::Zero.text())),
-                kind: None,
-            });
+            );
         }
         Ok(flow)
     }
@@ -2381,7 +2312,7 @@ impl<'a> Walk<'a> {
                     .with("cell", Datum::Global(cell))
                     .with("path", Datum::Path(slot.name, leaf.names.clone()))
                     .met_after(scope);
-                self.push_error(UsageError { error, kind: None });
+                self.errors.push(error);
                 continue;
             }
             let limit = match left {
@@ -2423,10 +2354,7 @@ impl<'a> Walk<'a> {
                     error = error.with("future", Datum::Text("yes"));
                 }
             }
-            self.push_error(UsageError {
-                error,
-                kind: erased_path.then_some(ErasedKind::ErasedPath),
-            });
+            self.errors.push(error);
         }
     }
 
@@ -2662,9 +2590,10 @@ impl<'a> Walk<'a> {
                 false => at,
             };
             // A lambda inside this one reported the mention already.
-            let seen = self.errors.iter().any(|found| {
-                found.error.code == CheckCode::CapturesAFact && found.error.origin == stands
-            });
+            let seen = self
+                .errors
+                .iter()
+                .any(|found| found.code == CheckCode::CapturesAFact && found.origin == stands);
             if seen {
                 continue;
             }
@@ -2685,7 +2614,7 @@ impl<'a> Walk<'a> {
             if !origin.is_checker() && origin != stands {
                 error = error.at(origin, CAPTURED_BY);
             }
-            self.push_error(UsageError { error, kind: None });
+            self.errors.push(error);
         }
         Ok(())
     }
@@ -3094,10 +3023,8 @@ impl<'a> Walk<'a> {
                 true => fallback,
                 false => origin,
             };
-            self.push_error(UsageError {
-                error: CheckError::new(at, CheckCode::MayNotEndInErasedPosition),
-                kind: None,
-            });
+            self.errors
+                .push(CheckError::new(at, CheckCode::MayNotEndInErasedPosition));
         }
         Ok(())
     }
@@ -3160,31 +3087,22 @@ impl<'a> Walk<'a> {
             // A lambda inside another one reported this use already, and the
             // outer one meets it again as its own.
             let seen = self.errors.iter().any(|found| {
-                found.error.code == CheckCode::CapturesARuntimeVariable
-                    && found.error.origin == stands
+                found.code == CheckCode::CapturesARuntimeVariable && found.origin == stands
             });
             if !seen {
                 // A variable of a class not known is in the program and may
                 // hold a fact (`lang.md` 2.5): where it runs in the lambda,
                 // the capture of a variable of the program is the one error.
                 self.errors.retain(|found| {
-                    let fact = found.error.code == CheckCode::CapturesAFact
-                        && found.error.origin == stands;
-                    !fact
-                        || !found
-                            .error
-                            .data
-                            .contains(&("variable", Datum::Name(slot.name)))
+                    let fact = found.code == CheckCode::CapturesAFact && found.origin == stands;
+                    !fact || !found.data.contains(&("variable", Datum::Name(slot.name)))
                 });
                 let mut error = CheckError::new(stands, CheckCode::CapturesARuntimeVariable)
                     .with("variable", Datum::Path(slot.name, names));
                 if !origin.is_checker() {
                     error = error.at(origin, CAPTURED_BY);
                 }
-                self.push_error(UsageError {
-                    error: error.note(PASS_AS_STATE),
-                    kind: None,
-                });
+                self.errors.push(error.note(PASS_AS_STATE));
             }
             *tree = Tree::new();
             captured.push((at, stands));
@@ -3248,10 +3166,8 @@ impl<'a> Walk<'a> {
                 .ok_or(CoreError::BadId)?;
             if let Some(what) = chosen(self.cx, binder, &ty, past, rec)? {
                 let stands = self.binder_origin(binder.ty, origin);
-                self.push_error(UsageError {
-                    error: on_no_definition(stands, binder, what).under(count(at)),
-                    kind: None,
-                });
+                self.errors
+                    .push(on_no_definition(stands, binder, what).under(count(at)));
             }
         }
         Ok(())
@@ -3313,10 +3229,8 @@ impl<'a> Walk<'a> {
         };
         let inner = self.origin_of(held.binder_type());
         let depth = count(self.locals.len());
-        self.push_error(UsageError {
-            error: in_the_program(at, written, &held, inner).under(depth),
-            kind: None,
-        });
+        self.errors
+            .push(in_the_program(at, written, &held, inner).under(depth));
         Ok(())
     }
 
@@ -3630,10 +3544,7 @@ impl<'a> Walk<'a> {
                 Some(id) => error.with("type", Datum::TypeCon(id)),
                 None => error.with("type", Datum::Text("a tuple")),
             };
-            self.push_error(UsageError {
-                error: error.note(note),
-                kind: None,
-            });
+            self.errors.push(error.note(note));
         }
         // A `match` on a key, or on a path on one, is decided in each copy
         // and compiles to the branch taken (`lang.md` 2.15).
@@ -3658,10 +3569,7 @@ impl<'a> Walk<'a> {
                 Some(id) => error.with("type", Datum::TypeCon(id)),
                 None => error.with("type", Datum::Text("a tuple")),
             };
-            self.push_error(UsageError {
-                error,
-                kind: Some(ErasedKind::MatchOnErased),
-            });
+            self.errors.push(error);
         }
         let written = self.cx.store().branches(data.branches).to_vec();
         if count(written.len()) != data.branches.len() {
