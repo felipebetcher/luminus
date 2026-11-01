@@ -1411,12 +1411,15 @@ stands, a constructor `.name`, a number, a lambda, a tuple, a `match` or a
 unknown. Implicit arguments written by name are checked before the other
 arguments, so in `cast(value = content, Family = function (x) { Vec(x) },
 eq = same)` the family is known when the type of `content` is compared with
-`Family(from)`. A lambda for a tracked function type whose type still holds
-an unknown after the other arguments is checked after the tokens of its call
-are found (section 4.6): its tokens are its binders, and a token that the
-call finds may be what fixes their types. In `atomic.at_step(Q = Guards(...),
-step = function () { ... })` the `kept` that is found fixes `P`, and the body
-of `step` then finds its tokens in `held: P`.
+`Family(from)`. A lambda for a tracked function type is checked after the
+tokens of its call are found (section 4.6) when its type still holds an
+unknown after the other arguments, and when it is the last argument in the
+order arguments are checked, the implicit ones written by name and then the
+others in the order of the declaration, with no argument held back to the
+end. Its tokens are its binders, and a token that the call finds may be
+what fixes their types. In `atomic.at_step(Q = Guards(...), step = function
+() { ... })` the `kept` that is found fixes `P`, and the body of `step` then
+finds its tokens in `held: P`.
 
 **Unification.** Unification is higher-order pattern unification: an
 unknown applied to distinct bound variables is solved, and any other
