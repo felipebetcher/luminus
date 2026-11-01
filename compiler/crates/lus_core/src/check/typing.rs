@@ -179,13 +179,13 @@ impl Locals {
         // The environment keeps the type too: a call through the variable
         // is read by it (rule 6 of `lang.md` 1.3).
         let env = self.env.push_typed(Value::var(level), ty.clone());
+        let env_before = std::mem::replace(&mut self.env, env);
         self.entries.push(Entry {
             ty,
             value: None,
-            env_before: self.env.clone(),
+            env_before,
             stamp: next_stamp(),
         });
-        self.env = env;
         level
     }
 
@@ -204,14 +204,19 @@ impl Locals {
     /// `crate::check::usage::Walk::push_binding`, [`push_let`].
     pub fn push_defined(&mut self, ty: Value, value: Value) -> Lvl {
         let level = self.depth();
+        let glued = Value::Unfold(
+            UnfoldHead::Local(level),
+            Spine::new(),
+            Lazy::ready(value.clone()),
+        );
+        let env = self.env.push(glued);
+        let env_before = std::mem::replace(&mut self.env, env);
         self.entries.push(Entry {
             ty,
-            value: Some(value.clone()),
-            env_before: self.env.clone(),
+            value: Some(value),
+            env_before,
             stamp: next_stamp(),
         });
-        let glued = Value::Unfold(UnfoldHead::Local(level), Spine::new(), Lazy::ready(value));
-        self.env = self.env.push(glued);
         level
     }
 
@@ -221,7 +226,7 @@ impl Locals {
     /// # Cost
     ///
     /// Linear in the number of binders dropped; the environment is restored in
-    /// one pointer copy.
+    /// one move.
     ///
     /// # Called by
     ///
@@ -230,10 +235,10 @@ impl Locals {
         if self.entries.len() <= len {
             return;
         }
-        if let Some(entry) = self.entries.get(len) {
-            self.env = entry.env_before.clone();
+        self.entries.truncate(len.saturating_add(1));
+        if let Some(entry) = self.entries.pop() {
+            self.env = entry.env_before;
         }
-        self.entries.truncate(len);
     }
 }
 
