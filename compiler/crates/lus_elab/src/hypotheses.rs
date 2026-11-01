@@ -39,7 +39,7 @@ use lus_core::term::Term;
 use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
 use lus_diag::span::Loc;
 
-use crate::ctx::{Ctx, HoleSite, Local, LocalKind, SelfFunction};
+use crate::ctx::{Ctx, HoleSite, Local, LocalKind, OpenedField, SelfFunction};
 use crate::holes::decides_a_hole;
 use crate::path::{Field, fields_of};
 
@@ -273,11 +273,15 @@ impl InScope {
 /// hypotheses of `first` speak of its names: it is worked out the first time a
 /// goal asks and is the same for every goal after. A read is stale once a
 /// local, a record a rebind opened, a token used, a definition in force or a
-/// solution changes.
+/// solution changes; `settled` says that no solution changes it, as far as
+/// the locals it read go.
 pub struct ScopeRead {
     /// The hypotheses that every goal reads, and the limits their reading
     /// met.
     first: InScope,
+    /// Whether the type and the value of each local it read hold no
+    /// unknown: a later solution changes nothing it read of them.
+    settled: bool,
     /// Each local the checker states a fact of, in scope order.
     stated: Vec<Stated>,
     /// For each of the two kinds of stated fact a goal may leave out, how
@@ -329,7 +333,10 @@ impl ScopeRead {
     ///   `could_hold_a_fact` looks at up to `MAX_BEYOND` (256) more fields.
     ///
     /// The facts the checker states of a token are only gathered here; they are
-    /// read when a goal asks, by [`ScopeRead::for_goal`].
+    /// read when a goal asks, by [`ScopeRead::for_goal`]. Each local read, and
+    /// each local a rebind put a field of it in, is walked once for an unknown
+    /// in its type and its value ([`crate::tokens::holds_no_unknown`]), and
+    /// looked up after.
     /// [`crate::equal_types::is_known`] walks the type of each record whose
     /// fields it keeps, so such a local costs a walk of its type besides.
     /// `crate::ctx::Ctx::read_scope` keeps one read and reuses it while nothing
@@ -342,6 +349,7 @@ impl ScopeRead {
     pub fn of(ctx: &mut Ctx, site: &HoleSite) -> ScopeRead {
         let mut found = InScope::default();
         let mut stated = Vec::new();
+        let mut settled = true;
         let defs = crate::tokens::Defs::in_force(ctx);
         for at in 0..site.locals.len() {
             let Some(local) = site.locals.get(at).cloned() else {
@@ -358,6 +366,16 @@ impl ScopeRead {
             if let Some(Anonymous::Refined(_)) = local.anonymous {
                 continue;
             }
+            // Any other local with no name is one the checker made, such as
+            // the tuple of an operator or the scrutinee of a `match`, and
+            // what it holds is in scope by other names already: it is not
+            // read.
+            if local.anonymous.is_none() && local.name == ctx.no_name() {
+                continue;
+            }
+            settled = settled
+                && crate::tokens::holds_no_unknown(ctx, at, &local)
+                && rebound_hold_no_unknown(ctx, site, local.level);
             // A fact with no name is a hypothesis as a named one is, listed by
             // where it comes from (`lang.md` 3.1). It is read only when it is a
             // goal form: a record with no name has no path a reader could follow
@@ -407,12 +425,6 @@ impl ScopeRead {
                 let root = Root::of(true, at, &local, &defs);
                 let at = (term, &value, &local.ty);
                 gather(ctx, site, &mut found, at, text, root);
-                continue;
-            }
-            // Any other local with no name is one the checker made, such as the
-            // tuple of an operator or the scrutinee of a `match`, and what it
-            // holds is in scope by other names already.
-            if local.name == ctx.no_name() {
                 continue;
             }
             let text = ctx.text_of(local.name);
@@ -499,9 +511,16 @@ impl ScopeRead {
         }
         ScopeRead {
             first: found,
+            settled,
             stated,
             spoken: [Cell::new(None), Cell::new(None)],
         }
+    }
+
+    /// Whether the type and the value of each local the read read hold no
+    /// unknown.
+    pub(crate) fn settled(&self) -> bool {
+        self.settled
     }
 
     /// What a goal reads of the scope: the hypotheses, then each stated
@@ -794,6 +813,42 @@ fn facts_of_a_statement(ctx: &mut Ctx, site: &HoleSite, out: &mut InScope, local
             Root::field(0),
         );
     }
+}
+
+/// Whether the locals that a rebind put the fields of the record at `level`
+/// in, and those that the fields of theirs were put in, hold no unknown: a
+/// path from the record reads them in place of its fields (`lang.md` 2.10).
+fn rebound_hold_no_unknown(ctx: &mut Ctx, site: &HoleSite, level: Lvl) -> bool {
+    let Some(opened) = ctx.opened_record(level).cloned() else {
+        return true;
+    };
+    let mut todo = vec![opened];
+    while let Some(opened) = todo.pop() {
+        for field in opened.fields {
+            match field {
+                OpenedField::Original => {}
+                OpenedField::Nested(inner) => todo.push(inner),
+                OpenedField::Rebound(level) => {
+                    let place = site
+                        .locals
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find(|(_, local)| local.kind.binds() && local.level == level);
+                    let Some((at, local)) = place else {
+                        return false;
+                    };
+                    if !crate::tokens::holds_no_unknown(ctx, at, local) {
+                        return false;
+                    }
+                    if let Some(inner) = ctx.opened_record(level).cloned() {
+                        todo.push(inner);
+                    }
+                }
+            }
+        }
+    }
+    true
 }
 
 /// The term and the value of a local as a path stands on it. A local that

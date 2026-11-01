@@ -1165,9 +1165,11 @@ struct Read {
 /// # Invariants
 ///
 /// Two keys are equal only when the read of the site, the names of the binders,
-/// the count of solutions and the budget are all the same. A scope prepared
-/// under one key is used for a goal that has an equal one, while the store
-/// stands as it was when the scope was last kept.
+/// the count of solutions and the budget are all the same. A site whose read
+/// holds no unknown has no count of solutions in its key: its scope reads the
+/// same whatever is solved. A scope prepared under one key is used for a goal
+/// that has an equal one, while the store stands as it was when the scope was
+/// last kept.
 ///
 /// # Called by
 ///
@@ -1176,7 +1178,7 @@ struct Read {
 pub(crate) struct ScopeKey {
     read: (u64, [bool; 2]),
     names: Vec<Name>,
-    changes: u64,
+    changes: Option<u64>,
     budget: u64,
 }
 
@@ -1988,9 +1990,11 @@ impl Decide<'_> {
 
     /// What a scope is known by: the read of the site, the binders of the
     /// goal, and what the decision reads under it, which is the solutions
-    /// and its own budget. The store it reads is stamped apart, in
-    /// [`Prepared`]. A scope under a definition of the caller's, past those
-    /// of the site, is known by none.
+    /// and its own budget. The solutions are not read where the read of the
+    /// site holds no unknown: the binders and the hypotheses of the scope
+    /// are written from what it read, and hold none either. The store it
+    /// reads is stamped apart, in [`Prepared`]. A scope under a definition
+    /// of the caller's, past those of the site, is known by none.
     fn scope_key(&self, cx: &Cx, parts: &Parts, site: Option<&HoleSite>) -> Option<ScopeKey> {
         let site = site?;
         if usize::try_from(cx.def_count()).ok() != Some(site.defs_at.len()) {
@@ -1999,7 +2003,7 @@ impl Decide<'_> {
         Some(ScopeKey {
             read: site.read?,
             names: parts.names.clone(),
-            changes: cx.metas().changes(),
+            changes: (!site.settled).then(|| cx.metas().changes()),
             budget: self.budget,
         })
     }

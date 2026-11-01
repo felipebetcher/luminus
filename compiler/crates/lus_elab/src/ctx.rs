@@ -695,6 +695,9 @@ pub struct HoleSite {
     /// facts the checker states of a token the goal read. Two sites with
     /// the same one hold the same hypotheses, term for term.
     pub read: Option<(u64, [bool; 2])>,
+    /// Whether that read stands whatever is solved later: no local it
+    /// read, no definition in force and no name in force holds an unknown.
+    pub settled: bool,
 }
 
 /// The type of a local written as the binder at one place, with the counts
@@ -706,8 +709,9 @@ type BinderType = (usize, TermId, Option<(u64, u64)>);
 type HoleStamp = (usize, u64, u64, u32);
 
 /// Everything the read of a scope is read from (see [`Ctx::site_here`]),
-/// but the store, which [`KeptRead`] stamps apart. Two reads at one stamp,
-/// with the store standing as it was, read the same scope.
+/// but the store and the solutions, which [`KeptRead`] stamps apart. Two
+/// reads at one stamp, with the store standing as it was and the solutions
+/// the read could see as they were, read the same scope.
 #[derive(Clone, PartialEq, Eq)]
 struct ReadStamp {
     /// The place of the site, which the terms of the read carry.
@@ -725,8 +729,6 @@ struct ReadStamp {
     stood_for: Vec<Lvl>,
     /// The innermost local definition in force.
     def: Option<lus_core::eval::DefStamp>,
-    /// How many times a solution changed.
-    changes: u64,
 }
 
 /// The last read of a scope, with what it was read from.
@@ -735,6 +737,10 @@ struct KeptRead {
     /// The store once the read was made: a rewind or an overwrite that
     /// leaves it standing changed no node the read holds or read.
     store: lus_core::store::StoreStamp,
+    /// How many times a solution had changed when it was read, where what
+    /// it read holds an unknown; `None` where it holds none, and no later
+    /// solution changes what it read.
+    changes: Option<u64>,
     /// The number of the read.
     id: u64,
     read: Rc<ScopeRead>,
@@ -4274,6 +4280,7 @@ impl<'s> Ctx<'s> {
             limits: Vec::new(),
             uses: self.token_uses.clone(),
             read: None,
+            settled: false,
         };
         if decides {
             self.read_site(&mut site, goal);
@@ -4284,12 +4291,13 @@ impl<'s> Ctx<'s> {
     /// Reads into a site what a goal made there may read: the hypotheses,
     /// and what the branches of a `match` taught (`lang.md` 3.1).
     fn read_site(&mut self, site: &mut HoleSite, goal: Option<&Value>) {
-        let (defs_at, read, id) = self.read_scope(site);
+        let (defs_at, read, id, settled) = self.read_scope(site);
         let (found, goal_reads) = read.for_goal(self, site, goal);
         site.defs_at = defs_at;
         site.hypotheses = found.hypotheses;
         site.limits = found.notes;
         site.read = Some((id, goal_reads));
+        site.settled = settled;
         debug_assert!(
             !self.tried() || self.read_again_is(site, goal),
             "the scope read for an earlier goal is not the scope here"
@@ -4301,8 +4309,10 @@ impl<'s> Ctx<'s> {
     /// again only when something it was read from changed: a local, a
     /// record a rebind opened, a token used, a definition in force, a
     /// solution, a node of the store it read or wrote, or the binders and
-    /// the place of the site.
-    fn read_scope(&mut self, site: &HoleSite) -> (Vec<(Lvl, Value)>, Rc<ScopeRead>, u64) {
+    /// the place of the site. A solution changes nothing a read reads where
+    /// no local it read, no definition in force and no name in force holds
+    /// an unknown, and the last answer says so.
+    fn read_scope(&mut self, site: &HoleSite) -> (Vec<(Lvl, Value)>, Rc<ScopeRead>, u64, bool) {
         let stamp = ReadStamp {
             origin: site.origin,
             binders: site.binders.clone(),
@@ -4313,31 +4323,56 @@ impl<'s> Ctx<'s> {
             uses: self.token_uses.clone(),
             stood_for: self.stood_for.clone(),
             def: self.cx.innermost_def(),
-            changes: self.cx.metas().changes(),
         };
+        let changes = self.cx.metas().changes();
         let store = self.cx.store();
-        if let Some(kept) = self
-            .scope_read
-            .as_ref()
-            .filter(|kept| kept.stamp == stamp && store.stands(kept.store))
-        {
-            return (kept.defs_at.clone(), Rc::clone(&kept.read), kept.id);
+        if let Some(kept) = self.scope_read.as_ref().filter(|kept| {
+            kept.stamp == stamp
+                && store.stands(kept.store)
+                && kept.changes.is_none_or(|kept| kept == changes)
+        }) {
+            let settled = kept.changes.is_none();
+            return (
+                kept.defs_at.clone(),
+                Rc::clone(&kept.read),
+                kept.id,
+                settled,
+            );
         }
         self.counts.sites += 1;
         let defs_at = crate::hypotheses::refinements(self, site);
         let read = Rc::new(ScopeRead::of(self, site));
         self.scope_reads += 1;
         let id = self.scope_reads;
+        let settled = read.settled() && self.settled();
         // A read the limit of work cut short is not the scope, and is read
         // again by whoever asks.
         self.scope_read = (self.cx.work_left() > 0).then(|| KeptRead {
             stamp,
             store: self.cx.store().stamp(),
+            changes: (!settled).then_some(changes),
             id,
             read: Rc::clone(&read),
             defs_at: defs_at.clone(),
         });
-        (defs_at, read, id)
+        (defs_at, read, id, settled)
+    }
+
+    /// Whether what the read of the scope of a site reads besides its
+    /// locals holds no unknown: the definitions in force and the names in
+    /// force (`lang.md` 2.6, 4.2). [`ScopeRead::of`] says it of the locals it
+    /// reads.
+    ///
+    /// # Cost
+    ///
+    /// A look at each level in scope for its name, and a walk of each
+    /// definition and each name in force.
+    fn settled(&mut self) -> bool {
+        let depth = self.depth;
+        let mut read: Vec<Value> = self.cx.defs_below(depth).into_values().collect();
+        read.extend((0..depth.0).filter_map(|level| self.cx.name_of(Lvl(level)).cloned()));
+        read.iter()
+            .all(|value| crate::equal_types::is_known(self, value).unwrap_or(false))
     }
 
     /// Whether reading the scope of a site again gives what it holds: the
