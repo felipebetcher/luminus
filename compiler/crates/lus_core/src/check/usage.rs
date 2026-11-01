@@ -3243,7 +3243,7 @@ impl<'a> Walk<'a> {
                 .ty(Lvl(count(at)))
                 .cloned()
                 .ok_or(CoreError::BadId)?;
-            if let Some(what) = chosen(self.cx, binder, &ty, past, rec)? {
+            if let Some(what) = chosen(self.cx, binder, ty, past, rec)? {
                 let stands = self.binder_origin(binder.ty, origin);
                 self.push_error(UsageError {
                     error: on_no_definition(stands, binder, what).under(count(at)),
