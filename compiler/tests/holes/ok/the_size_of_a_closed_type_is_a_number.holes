@@ -26,10 +26,10 @@ hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:41:4
   goal Eq(align(Shape), 8)
   decided
 hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:42:40
-  goal Eq(size(Colour), 8)
+  goal Eq(size(Colour), 1)
   decided
 hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:43:42
-  goal Eq(align(Colour), 8)
+  goal Eq(align(Colour), 1)
   decided
 hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:44:34
   goal Eq(size(Hue), 0)
