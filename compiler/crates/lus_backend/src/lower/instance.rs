@@ -659,11 +659,15 @@ fn host_at(cx: &Cx, ty: &Value, host: GlobalId) -> Result<Option<Value>, CoreErr
 fn groups(cx: &Cx) -> Result<Vec<u32>, CoreError> {
     let count = cx.signature().global_count() as usize;
     let mut edges = Vec::with_capacity(count);
+    // The global each term was last seen from, plus one: one table for
+    // every body, never cleared.
+    let mut seen = vec![0u32; cx.store().term_count() as usize];
     for index in 0..count {
-        let id = GlobalId::new(u32::try_from(index).map_err(|_| CoreError::TooDeep)?);
+        let stamp = u32::try_from(index + 1).map_err(|_| CoreError::TooDeep)?;
+        let id = GlobalId::new(stamp - 1);
         let body = cx.signature().global(id).ok_or(CoreError::BadId)?.body;
         edges.push(match body {
-            Some(body) => mentions(cx.store(), body)?,
+            Some(body) => mentions(cx.store(), body, &mut seen, stamp)?,
             None => Vec::new(),
         });
     }
@@ -679,19 +683,24 @@ fn groups(cx: &Cx) -> Result<Vec<u32>, CoreError> {
     Ok(out)
 }
 
-/// The globals a term mentions, each once, in order of their ids.
-fn mentions(store: &TermStore, root: TermId) -> Result<Vec<usize>, CoreError> {
-    let mut seen = vec![false; store.term_count() as usize];
+/// The globals a term mentions, each once, in order of their ids. A term
+/// is walked once: `seen` holds `stamp` for each one walked already.
+fn mentions(
+    store: &TermStore,
+    root: TermId,
+    seen: &mut [u32],
+    stamp: u32,
+) -> Result<Vec<usize>, CoreError> {
     let mut todo = vec![root];
     let mut out = Vec::new();
     while let Some(id) = todo.pop() {
         let Some(slot) = seen.get_mut(id.index() as usize) else {
             return Err(CoreError::BadId);
         };
-        if *slot {
+        if *slot == stamp {
             continue;
         }
-        *slot = true;
+        *slot = stamp;
         let term = store.term(id).ok_or(CoreError::BadId)?;
         if let Term::Global(global) = term {
             out.push(global.index() as usize);
