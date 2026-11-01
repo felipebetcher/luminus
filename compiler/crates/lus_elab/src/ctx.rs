@@ -782,11 +782,14 @@ pub struct Definition {
 }
 
 /// Where one `Origin` points: the place in the source, and the definition that
-/// was being elaborated, which is what a universe cycle names (LUS2006).
+/// was being elaborated, which is what a universe cycle names (LUS2006). A
+/// site made for a node of a tree holds the node's key, which a rewind that
+/// drops the site drops from `origin_of` too.
 #[derive(Clone, Copy, Debug)]
 struct OriginSite {
     loc: Loc,
     definition: Option<u32>,
+    key: Option<(u32, u8, u32)>,
 }
 
 /// A renaming from the context into the binders of a metavariable: which
@@ -2042,6 +2045,9 @@ impl<'s> Ctx<'s> {
             return *found;
         }
         let made = self.new_origin(span);
+        if let Some(site) = self.origins.last_mut() {
+            site.key = Some(key);
+        }
         self.origin_of.insert(key, made);
         made
     }
@@ -2051,6 +2057,7 @@ impl<'s> Ctx<'s> {
         self.origins.push(OriginSite {
             loc,
             definition: self.definition,
+            key: None,
         });
         // Zero is the origin of the checker, so the first site is number one.
         Origin(u32::try_from(self.origins.len()).unwrap_or(u32::MAX))
@@ -5406,20 +5413,17 @@ impl<'s> Ctx<'s> {
     ///
     /// # Cost
     ///
-    /// A scan of the whole table of origins by expression: linear in all the
-    /// origins made in the run, on every call.
+    /// Constant: the site of the origin holds the key of its node.
     ///
     /// # Called by
     ///
     /// `crate::top::unproved`, `crate::top::made_unproved`.
     pub fn written_at(&self, origin: Origin) -> Option<SourceExpr> {
-        self.origin_of
-            .iter()
-            .find(|((_, kind, _), found)| *kind == 0 && **found == origin)
-            .map(|((module, _, expr), _)| SourceExpr {
-                module: *module,
-                expr: *expr,
-            })
+        let at = usize::try_from(origin.0.checked_sub(1)?).ok()?;
+        match self.origins.get(at)?.key? {
+            (module, 0, expr) => Some(SourceExpr { module, expr }),
+            _ => None,
+        }
     }
 
     /// The expression of the tree being elaborated, the module's or one the
@@ -5901,11 +5905,11 @@ impl<'s> Ctx<'s> {
     /// # Cost
     ///
     /// One [`Ctx::go_back`]: it cuts every table back to its length and puts
-    /// back the copies, and also takes the signature mutably (the caches of the
-    /// core are emptied again), tells evaluation about every variable of the
-    /// program (a square of their number), and, when terms or origins were
-    /// dropped, filters the table of binder types and the table of origins by
-    /// expression: linear in each whole table.
+    /// back the copies, rewinds the signature where it changed (the caches
+    /// of the core are then emptied again), tells evaluation about every
+    /// variable of the program (a square of their number), drops the key of
+    /// each origin dropped, and, when terms were dropped, filters the table
+    /// of binder types: linear in the whole table.
     ///
     /// # Called by
     ///
@@ -6068,11 +6072,12 @@ impl<'s> Ctx<'s> {
         self.scope_types.replace(ScopeTypes::default());
         self.tell_program();
         // Origin `n` is the site at `n - 1`, so the ones kept are those up to
-        // the number of sites there were.
-        if self.origins.len() > origins {
-            self.origins.truncate(origins);
-            let kept = u32::try_from(origins).unwrap_or(u32::MAX);
-            self.origin_of.retain(|_, origin| origin.0 <= kept);
+        // the number of sites there were. A node's origin is made once, with
+        // its site, so the keys to drop are those of the sites dropped.
+        for site in self.origins.drain(origins.min(self.origins.len())..) {
+            if let Some(key) = site.key {
+                self.origin_of.remove(&key);
+            }
         }
         self.definitions.truncate(definitions);
         self.definition = definition;
