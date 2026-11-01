@@ -651,14 +651,15 @@ fn in_front(
     ctx.set_in_front(block, None);
     ctx.truncate_locals(locals);
     let rest = made?;
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: crate::content::HIDDEN,
-        ty: ty_term,
-        written: Written::None,
-        value: term,
-        body: rest,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+    Ok(crate::memory::binding(
+        ctx,
+        crate::content::HIDDEN,
+        ty_term,
+        Written::None,
+        term,
+        rest,
+        origin,
+    ))
 }
 
 /// Marks each field of a `match`'s tuple that every branch left the same,
@@ -869,14 +870,15 @@ pub fn read_in_front(
     ctx.set_in_front(expr, None);
     ctx.truncate_locals(locals);
     let inner = made?;
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: crate::content::HIDDEN,
-        ty: ty_term,
-        written: Written::None,
-        value: term,
-        body: inner,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+    Ok(crate::memory::binding(
+        ctx,
+        crate::content::HIDDEN,
+        ty_term,
+        Written::None,
+        term,
+        inner,
+        origin,
+    ))
 }
 
 /// A block in front of its statement, elaborated as the one branch of a
@@ -2134,14 +2136,15 @@ pub(crate) fn exited_end(
                 stated,
                 origin,
             )?;
-            let id = ctx.cx_mut().store_mut().add_let(LetData {
-                name: crate::content::HIDDEN,
+            return Ok(Some(crate::memory::binding(
+                ctx,
+                crate::content::HIDDEN,
                 ty,
-                written: Written::None,
-                value: term,
+                Written::None,
+                term,
                 body,
-            });
-            return Ok(Some(ctx.add(Term::Let(id), origin)));
+                origin,
+            )));
         }
         Some(Term::App(..) | Term::Tuple(..)) => {
             let lets = lets_of(ctx, term)?;
@@ -2569,7 +2572,7 @@ fn one_statement(
             if ty_declares_a_constant(ctx, stmt) {
                 ctx.mark_constant(written_value);
                 let body = statements(ctx, block, rest, tail, expected)?;
-                return Ok(binding_term(
+                return Ok(crate::memory::binding(
                     ctx, text, ty, written, scrutinee, body, origin,
                 ));
             }
@@ -2580,7 +2583,7 @@ fn one_statement(
             let body = crate::memory::with_cells(ctx, first, &nodes, block, origin, &mut |ctx| {
                 statements(ctx, block, rest, tail, expected)
             })?;
-            Ok(binding_term(
+            Ok(crate::memory::binding(
                 ctx, text, ty, written, scrutinee, body, origin,
             ))
         }
@@ -2681,7 +2684,7 @@ fn one_statement(
                 ctx.mark_constant(made);
             }
             let body = statements(ctx, block, rest, tail, expected)?;
-            Ok(binding_term(
+            Ok(crate::memory::binding(
                 ctx,
                 text,
                 ty,
@@ -3003,7 +3006,7 @@ fn fact_of_statement(
     let at = ctx.expr_loc(expr);
     ctx.set_anonymous(Anonymous::Statement(at));
     let body = rest(ctx)?;
-    Ok(binding_term(
+    Ok(crate::memory::binding(
         ctx,
         name,
         ty_term,
@@ -3019,26 +3022,6 @@ fn fact_of_statement(
 /// `e;` (`lang.md` 2.7).
 fn is_fact(ctx: &Ctx, ty: &Value) -> bool {
     decides_a_hole(ctx.cx(), ty, 0).is_some()
-}
-
-/// One binding around the rest of the block.
-fn binding_term(
-    ctx: &mut Ctx,
-    name: Name,
-    ty: TermId,
-    written: Written,
-    value: TermId,
-    body: TermId,
-    origin: Origin,
-) -> TermId {
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name,
-        ty,
-        written,
-        value,
-        body,
-    });
-    ctx.add(Term::Let(id), origin)
 }
 
 /// The value of a binding, its type and the mark written on it: with a

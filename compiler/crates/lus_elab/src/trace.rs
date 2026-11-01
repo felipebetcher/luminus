@@ -965,14 +965,15 @@ fn given_back(
         let tuple_ty = ctx.quote(want_result)?;
         let range = ctx.cx_mut().store_mut().add_terms(&terms);
         let tuple = ctx.add(Term::Tuple(tuple_ty, range), origin);
-        let bound = ctx.cx_mut().store_mut().add_let(lus_core::term::LetData {
+        Ok(Some(crate::memory::binding(
+            ctx,
             name,
-            ty: result_ty,
-            written: lus_core::term::Written::None,
-            value: call,
-            body: tuple,
-        });
-        Ok(Some(ctx.add(Term::Let(bound), origin)))
+            result_ty,
+            lus_core::term::Written::None,
+            call,
+            tuple,
+            origin,
+        )))
     })(ctx);
     ctx.truncate_locals(here);
     made

@@ -14,7 +14,7 @@
 use lus_core::error::CoreError;
 use lus_core::eval::{OpenBinder, open_telescope, project};
 use lus_core::ids::{CtorId, Ix, Name, Origin, TermId, TypeConId};
-use lus_core::term::{LetData, Term, Written};
+use lus_core::term::{Term, Written};
 use lus_core::value::{Args, Closure, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -434,14 +434,15 @@ fn projection(
     // Inside the binding the value is the innermost variable.
     let bound = ctx.add(Term::Var(Ix(0)), origin);
     let body = ctx.add(Term::Proj(bound, field.number, field.name), origin);
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
+    Ok(crate::memory::binding(
+        ctx,
         name,
         ty,
-        written: Written::None,
-        value: base,
+        Written::None,
+        base,
         body,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+        origin,
+    ))
 }
 
 /// Whether a term is a variable, a top-level name, or a path on one. It is

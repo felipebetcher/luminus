@@ -43,7 +43,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::integer::{Operation, keys_at};
 use lus_core::library::Known;
-use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
+use lus_core::term::{Binder, BranchData, MatchData, Term, Written};
 use lus_core::value::{Closure, Lazy, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -909,14 +909,15 @@ fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
     };
     // The scrutinee of a `match` is always a path, so the call is bound first
     // whatever takes it apart.
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: binding.name,
-        ty: binding.ty,
-        written: Written::None,
-        value: binding.value,
+    Ok(crate::memory::binding(
+        ctx,
+        binding.name,
+        binding.ty,
+        Written::None,
+        binding.value,
         body,
-    });
-    Ok(ctx.add(Term::Let(id), binding.origin))
+        binding.origin,
+    ))
 }
 
 /// One call of an action: the call is elaborated where the statement
@@ -1357,12 +1358,8 @@ pub fn literal_quotient(
     let bound = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
     let body = ctx.add(Term::Proj(bound, 0, first.name), origin);
     let hidden = ctx.no_name();
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: hidden,
-        ty,
-        written: Written::None,
-        value: applied.term,
-        body,
-    });
-    Ok((ctx.add(Term::Let(id), origin), value_ty))
+    Ok((
+        crate::memory::binding(ctx, hidden, ty, Written::None, applied.term, body, origin),
+        value_ty,
+    ))
 }
