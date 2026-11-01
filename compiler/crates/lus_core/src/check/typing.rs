@@ -2694,18 +2694,7 @@ fn ctor_branch(
         return Err(CoreError::Malformed);
     }
     let base = Env::empty().extend(params.iter().cloned());
-    let mut env = base.clone();
-    let mut fields = Vec::with_capacity(binders.len());
-    for binder in binders {
-        let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let class = held_at(cx, locals, subject.holder, binder.written, &ty)?;
-        let level = locals.push_bound(ty);
-        entered.fields.push((level, class));
-        entered.marks.push(binder.written);
-        let value = Value::var(level);
-        env = env.push(value.clone());
-        fields.push(value);
-    }
+    let (env, fields) = bind_fields(cx, locals, subject, binders, base.clone(), entered, rec)?;
 
     // The type of an index is read at the indices before it, where the
     // telescope of the type former puts it: the scrutinee's side at the
@@ -2889,6 +2878,32 @@ fn pairs_of(
     Ok(pairs)
 }
 
+/// Brings the fields of a branch into scope, each held in the class the
+/// scrutinee's type gives it and typed under `env` and the fields before it.
+/// It gives `env` with every field on it, and the fields as variables.
+fn bind_fields(
+    cx: &Cx,
+    locals: &mut Locals,
+    subject: &Subject,
+    binders: &[Binder],
+    mut env: Env,
+    entered: &mut Entered,
+    rec: u32,
+) -> Result<(Env, Vec<Value>), CoreError> {
+    let mut fields = Vec::with_capacity(binders.len());
+    for binder in binders {
+        let ty = eval_at(cx, &env, binder.ty, rec)?;
+        let class = held_at(cx, locals, subject.holder, binder.written, &ty)?;
+        let level = locals.push_bound(ty);
+        entered.fields.push((level, class));
+        entered.marks.push(binder.written);
+        let value = Value::var(level);
+        env = env.push(value.clone());
+        fields.push(value);
+    }
+    Ok((env, fields))
+}
+
 /// The one branch of a tuple: every field comes into scope, and the scrutinee
 /// is the tuple of them. A tuple type has no index, so there is nothing to
 /// unify.
@@ -2913,18 +2928,8 @@ fn tuple_branch(
     if cx.store().names(branch.names).len() != binders.len() {
         return Err(CoreError::Malformed);
     }
-    let mut env = closure.env.clone();
-    let mut fields = Vec::with_capacity(binders.len());
-    for binder in binders {
-        let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let class = held_at(cx, locals, subject.holder, binder.written, &ty)?;
-        let level = locals.push_bound(ty);
-        entered.fields.push((level, class));
-        entered.marks.push(binder.written);
-        let value = Value::var(level);
-        env = env.push(value.clone());
-        fields.push(value);
-    }
+    let env = closure.env.clone();
+    let (_, fields) = bind_fields(cx, locals, subject, binders, env, entered, rec)?;
     // The type the tuple carries is the one typing found, as the elaborator
     // wrote it and not the forced form (`lang.md` 2.6).
     Ok(Value::Tuple(
