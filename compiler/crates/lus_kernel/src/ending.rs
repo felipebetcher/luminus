@@ -545,6 +545,13 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
         }
         let global = |part: TermId| matches!(store.term(part), Some(Term::Global(_)));
         parts_into(store, signature, term, &mut parts)?;
+        // A decided hole mentions what its goal and its hypotheses mention,
+        // and nothing else (`lang.md` 3.1): the proof term after them is not
+        // read.
+        if let Term::Decided(id) = term {
+            let hypotheses = store.terms(store.decided(id)?.hypotheses).len();
+            parts.truncate(hypotheses.saturating_add(1));
+        }
         // The parts that are records held as this one is.
         let mut inner: Vec<TermId> = Vec::new();
         match term {
