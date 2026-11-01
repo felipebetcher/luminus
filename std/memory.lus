@@ -256,7 +256,7 @@ pub part_bottom_pos = function (p: Part) -> Lt(0, part_bottom(p)) {
 above_of_last = function (less: Nat, top: Nat, bottom: Nat, none: Eq(rem(top, bottom), 0))
     -> Eq(above_of(.Succ(less), top, bottom), Above.Last(sub(div(top, bottom), 2))) {
     cong(
-        0 function (left: Nat) -> Above {
+        function (left: Nat) -> Above {
             match left {
                 .Zero { Above.Last(sub(div(top, bottom), 2)) }
                 .Succ(r) { Above.More(sub(div(top, bottom), 1), above_of(less, bottom, left)) }
@@ -269,7 +269,7 @@ above_of_last = function (less: Nat, top: Nat, bottom: Nat, none: Eq(rem(top, bo
 above_of_more = function (less: Nat, top: Nat, bottom: Nat, r: Nat, some: Eq(rem(top, bottom), .Succ(r)))
     -> Eq(above_of(.Succ(less), top, bottom), Above.More(sub(div(top, bottom), 1), above_of(less, bottom, .Succ(r)))) {
     cong(
-        0 function (left: Nat) -> Above {
+        function (left: Nat) -> Above {
             match left {
                 .Zero { Above.Last(sub(div(top, bottom), 2)) }
                 .Succ(r) { Above.More(sub(div(top, bottom), 1), above_of(less, bottom, left)) }
@@ -282,7 +282,7 @@ above_of_more = function (less: Nat, top: Nat, bottom: Nat, r: Nat, some: Eq(rem
 fraction_whole = function (top: Nat, bottom: Nat, none: Eq(rem(top, bottom), 0))
     -> Eq(part_fraction(top, bottom), Part.Whole(sub(div(top, bottom), 1))) {
     cong(
-        0 function (left: Nat) -> Part {
+        function (left: Nat) -> Part {
             match left {
                 .Zero { Part.Whole(sub(div(top, bottom), 1)) }
                 .Succ(r) { Part.Frac(div(top, bottom), above_of(bottom, bottom, left)) }
@@ -295,7 +295,7 @@ fraction_whole = function (top: Nat, bottom: Nat, none: Eq(rem(top, bottom), 0))
 fraction_frac = function (top: Nat, bottom: Nat, r: Nat, some: Eq(rem(top, bottom), .Succ(r)))
     -> Eq(part_fraction(top, bottom), Part.Frac(div(top, bottom), above_of(bottom, bottom, .Succ(r)))) {
     cong(
-        0 function (left: Nat) -> Part {
+        function (left: Nat) -> Part {
             match left {
                 .Zero { Part.Whole(sub(div(top, bottom), 1)) }
                 .Succ(r) { Part.Frac(div(top, bottom), above_of(bottom, bottom, left)) }
