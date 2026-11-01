@@ -4602,6 +4602,38 @@ impl<'s> Ctx<'s> {
         )
     }
 
+    /// The solver of the holes of the definition, with the budget, the
+    /// reporting and the reads of the run, and the core, the levels and the
+    /// unifier it works on beside it.
+    fn decider(&mut self) -> (Decide<'_>, &mut Cx, &mut LevelGraph, &mut Unifier) {
+        let Ctx {
+            cx,
+            levels,
+            unifier,
+            hole_sites,
+            tries,
+            found_holes,
+            hole_budget,
+            reports_holes,
+            hole_reads,
+            texts,
+            session,
+            module,
+            items,
+            types,
+            meta_base,
+            ..
+        } = self;
+        let holes = Decide::new(hole_sites, found_holes, texts, *meta_base, tries.clone())
+            .naming(crate::print::ModulePrefixes::of(
+                session, *module, items, types,
+            ))
+            .within(*hole_budget)
+            .reporting(*reports_holes)
+            .keeping(hole_reads);
+        (holes, cx, levels, unifier)
+    }
+
     fn decide_hole_turns(&mut self, meta: MetaId, rec: u32) -> Elab<bool> {
         loop {
             if self.cx.metas().is_solved(meta)
@@ -4609,37 +4641,14 @@ impl<'s> Ctx<'s> {
             {
                 return Ok(false);
             }
-            let base = self.meta_base;
             let found = self.found_holes.len();
             let measures = self.searched_measures();
             // The hole is read under the binders of its own site, as it is
             // at the end of the definition: what this scope defines is put
             // away meanwhile.
             let here = self.put_aside();
-            let Ctx {
-                cx,
-                levels,
-                hole_sites,
-                tries,
-                found_holes,
-                hole_budget,
-                reports_holes,
-                hole_reads,
-                texts,
-                session,
-                module,
-                items,
-                types,
-                ..
-            } = self;
-            let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-                .naming(crate::print::ModulePrefixes::of(
-                    session, *module, items, types,
-                ))
-                .within(*hole_budget)
-                .reporting(*reports_holes)
-                .keeping(hole_reads)
-                .searching(measures);
+            let (holes, cx, levels, _) = self.decider();
+            let mut holes = holes.searching(measures);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
             self.put_back(here);
             if solved? {
@@ -4739,32 +4748,10 @@ impl<'s> Ctx<'s> {
         // branches define and which of its variables run are named by
         // levels of their own, and are put away meanwhile.
         let here = self.put_aside();
-        let base = self.meta_base;
         let measures = self.searched_measures();
-        let Ctx {
-            cx,
-            levels,
-            hole_sites,
-            tries,
-            found_holes,
-            hole_budget,
-            reports_holes,
-            hole_reads,
-            texts,
-            session,
-            module,
-            items,
-            types,
-            ..
-        } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
+        let (holes, cx, levels, _) = self.decider();
+        let mut holes = holes
             .quiet(quiet)
-            .keeping(hole_reads)
             .staged(stages)
             .reading_on(binders)
             .searching(measures);
@@ -5470,30 +5457,7 @@ impl<'s> Ctx<'s> {
     ///
     /// `crate::measure_search::choose`.
     pub fn attempt_sites(&mut self, sites: &[usize]) -> Elab<Option<FoundHole>> {
-        let base = self.meta_base;
-        let Ctx {
-            cx,
-            levels,
-            hole_sites,
-            tries,
-            found_holes,
-            hole_budget,
-            reports_holes,
-            hole_reads,
-            texts,
-            session,
-            module,
-            items,
-            types,
-            ..
-        } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
-            .keeping(hole_reads);
+        let (mut holes, cx, levels, _) = self.decider();
         Ok(holes.attempt(cx, levels, sites)?)
     }
 
@@ -5556,32 +5520,8 @@ impl<'s> Ctx<'s> {
     /// is left.
     fn decide_holes(&mut self) -> Elab<()> {
         self.holes_decided = true;
-        let base = self.meta_base;
         let first_hole = self.found_holes.len();
-        let Ctx {
-            cx,
-            levels,
-            unifier,
-            hole_sites,
-            tries,
-            found_holes,
-            hole_budget,
-            reports_holes,
-            hole_reads,
-            texts,
-            session,
-            module,
-            items,
-            types,
-            ..
-        } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
-            .keeping(hole_reads);
+        let (mut holes, cx, levels, unifier) = self.decider();
         let ended = unifier.decide(cx, levels, &mut AtEnd(&mut holes));
         // A hole that was not decided leaves its metavariable unsolved, so the
         // unifier answers `Unsolved` for the very hole that has a better error
@@ -5661,31 +5601,8 @@ impl<'s> Ctx<'s> {
             .iter()
             .filter_map(|(_, at)| self.hole_sites.get(*at).and_then(|site| site.meta))
             .collect();
-        let base = self.meta_base;
         let first_hole = self.found_holes.len();
-        let Ctx {
-            cx,
-            levels,
-            hole_sites,
-            tries,
-            found_holes,
-            hole_budget,
-            reports_holes,
-            hole_reads,
-            texts,
-            session,
-            module,
-            items,
-            types,
-            ..
-        } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
-            .keeping(hole_reads);
+        let (mut holes, cx, levels, _) = self.decider();
         // The error may leave a `match` branch with what it defined still in
         // force. The casts are decided as at the end of the definition, with
         // no such definition: what a branch says holds in it alone
