@@ -1606,3 +1606,28 @@ fn a_field_stands_under_the_parameters_of_its_type() {
     let (g, t) = former_with(&mut p, param, plain, field);
     assert_eq!(former(&p, g, t), Ok(()));
 }
+
+/// A decided hole mentions what its goal and its hypotheses mention, and
+/// nothing else (`lang.md` 3.1): the proof term the checker wrote behind it
+/// is not read for the table, so a definition that runs, whose hole's proof
+/// names one that may not end, ends.
+#[test]
+fn the_proof_term_of_a_decided_hole_mentions_nothing() {
+    let mut p = Prelude::new(false);
+    let spin = declare(&mut p, "spin");
+    let id = declare(&mut p, "uses");
+    let proof = p.b.global(spin);
+    let certificate = p.b.store.add_evidence(lus_core::store::Evidence::Term(proof));
+    let decided = p.b.store.add_decided(lus_core::term::DecidedData {
+        goal: p.nat_ty,
+        hypotheses: lus_core::term::Range::empty(),
+        certificate: Some(certificate),
+    });
+    let body = p.b.add(Term::Decided(decided));
+    let _ = p.b.signature.set_global_body(id, body);
+    let table = Table {
+        may_not_end: vec![spin],
+        ..Table::default()
+    };
+    assert_eq!(check(&p, &table, &[id], id), Ok(()));
+}
