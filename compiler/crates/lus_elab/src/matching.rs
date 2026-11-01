@@ -1516,7 +1516,7 @@ fn open_declared(ctx: &mut Ctx, ctor: CtorId, params: &[Value]) -> Elab<Vec<Valu
 }
 
 /// The binders of a constructor's fields, under the parameters of its type.
-fn field_binders(ctx: &Ctx, ctor: CtorId) -> Elab<Vec<Binder>> {
+pub(crate) fn field_binders(ctx: &Ctx, ctor: CtorId) -> Elab<Vec<Binder>> {
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return Err(ElabError::Core(CoreError::BadId));
     };

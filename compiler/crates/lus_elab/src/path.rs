@@ -541,7 +541,7 @@ pub(crate) fn nearest_first(written: &str, fields: &[String]) -> Vec<String> {
 
 /// A place in a list as the core counts it. A run never makes more fields than
 /// a `u32` holds.
-fn count(at: usize) -> u32 {
+pub(crate) fn count(at: usize) -> u32 {
     u32::try_from(at).unwrap_or(u32::MAX)
 }
 

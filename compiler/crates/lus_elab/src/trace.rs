@@ -618,7 +618,7 @@ fn cases(
             .telescope(branch.hypotheses)
             .ok_or(CoreError::BadId)?
             .to_vec();
-        let bound = fields.saturating_add(count(hypotheses.len()));
+        let bound = fields.saturating_add(crate::path::count(hypotheses.len()));
         // The branch's body under its fields and hypotheses, each a new
         // variable, in the environment of the `match` and in the one the
         // proof is made in. The hypotheses are written again at the depth
@@ -739,11 +739,6 @@ fn refl_of(ctx: &mut Ctx, at: &At, item: &Value, value: &Value) -> Elab<TermId> 
     let list = list_of(ctx, item)?;
     let made = Value::Ctor(refl, std::rc::Rc::from(vec![list, value.clone()]));
     Ok(named_term(ctx, at.depth, &made, QuoteMode::Folded)?)
-}
-
-/// A length as a count of binders.
-fn count(len: usize) -> u32 {
-    u32::try_from(len).unwrap_or(u32::MAX)
 }
 
 /// `.Refl` at `append(did, done)`: the proof of a branch where conversion

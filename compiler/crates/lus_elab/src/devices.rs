@@ -8,10 +8,10 @@
 //! body of `main` and nowhere else.
 
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Origin, TermId};
+use lus_core::ids::{GlobalId, Origin};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::{Term, Unfold, Written};
+use lus_core::term::{Term, Unfold};
 use lus_core::value::{Elim, Env, Former, Head, Value};
 use lus_core::zonk::zonk;
 
@@ -97,38 +97,4 @@ pub fn declare_all(ctx: &mut Ctx) -> Elab<()> {
         declare(ctx, GlobalId::new(index))?;
     }
     Ok(())
-}
-
-/// The body of `main` with the `Device` of every declared value in scope
-/// from its first statement, with no name (`lang.md` 4.2): one binding for
-/// each around the body, which the search finds by its type.
-pub fn under_devices(
-    ctx: &mut Ctx,
-    origin: Origin,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
-    let devices: Vec<GlobalId> = ctx
-        .cx()
-        .signature()
-        .devices()
-        .map(|(_, device)| device)
-        .collect();
-    let outer = ctx.locals_len();
-    let mut bound = Vec::with_capacity(devices.len());
-    for device in devices {
-        let Some(decl) = ctx.cx().signature().global(device).copied() else {
-            return Err(ElabError::Core(CoreError::BadId));
-        };
-        let ty = ctx.eval_in(&Env::empty(), decl.ty)?;
-        ctx.push_bound(None, decl.name, ty, None);
-        bound.push((device, decl));
-    }
-    let body = body(ctx);
-    ctx.truncate_locals(outer);
-    let mut body = body?;
-    for (device, decl) in bound.into_iter().rev() {
-        let value = ctx.add(Term::Global(device), origin);
-        body = crate::memory::binding(ctx, decl.name, decl.ty, Written::None, value, body, origin);
-    }
-    Ok(body)
 }

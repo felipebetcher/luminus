@@ -4166,7 +4166,7 @@ fn one_content(
     let empty = Value::Ctor(nil, std::rc::Rc::from(vec![held.clone()]));
     let alone = Value::Ctor(cons, std::rc::Rc::from(vec![held, at_index, empty]));
     let elem_ty = type_of(ctx, &elem)?;
-    let nat_ty = nat_type(ctx)?;
+    let nat_ty = crate::content::nat_type(ctx)?;
     let entries = [
         ("T", Entry::Term(ctx.quote(&elem)?, elem_ty)),
         ("c", Entry::Term(ctx.quote(cells)?, cells_ty)),
@@ -4298,17 +4298,6 @@ fn at_its_index(
         crate::tokens::used_by(ctx, term, loc, by);
         bound_token(ctx, text, (cast, cast_ty), origin, &mut *body)
     })
-}
-
-/// `Nat` of the prelude.
-fn nat_type(ctx: &mut Ctx) -> Elab<Value> {
-    let nat = ctx
-        .cx()
-        .signature()
-        .builtins()
-        .type_con(Known::PreludeNat)
-        .ok_or(ElabError::Core(CoreError::BadId))?;
-    Ok(Value::TypeCon(nat, std::rc::Rc::from(Vec::new())))
 }
 
 /// The type of a value, where the core reads it.
@@ -4941,7 +4930,7 @@ fn mend_two(
     let front = block_of(ctx, made, &first_ty)?;
     let back = block_of(ctx, made, &second_ty)?;
     let at_ty = type_of(ctx, at)?;
-    let nat_ty = nat_type(ctx)?;
+    let nat_ty = crate::content::nat_type(ctx)?;
     let entries = [
         ("at", Entry::Term(ctx.quote(at)?, at_ty)),
         ("k", Entry::Term(ctx.quote(k)?, nat_ty)),
@@ -5233,7 +5222,7 @@ fn around_cell(
         return Ok(None);
     };
     let (held, cells_ty) = cells_types(ctx, elem)?;
-    let nat_ty = nat_type(ctx)?;
+    let nat_ty = crate::content::nat_type(ctx)?;
     let next = Value::Ctor(succ, std::rc::Rc::from(vec![k.clone()]));
     // `append([], rest)` is `rest`.
     let tail = match folded_call(ctx, tail)? {
@@ -5425,7 +5414,7 @@ fn same_cell(
     if id != at_cell || other != at_cell || !crate::call::converts_as_is(ctx, base, asked_base)? {
         return Ok(None);
     }
-    let nat_ty = nat_type(ctx)?;
+    let nat_ty = crate::content::nat_type(ctx)?;
     let goal = Value::TypeCon(
         eq,
         std::rc::Rc::from(vec![nat_ty.clone(), index.clone(), asked.clone()]),

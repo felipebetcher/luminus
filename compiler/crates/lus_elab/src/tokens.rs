@@ -1208,7 +1208,7 @@ pub fn path_of(ctx: &Ctx, term: TermId) -> Option<(Lvl, Vec<u32>)> {
 
 /// The variable a term starts at and the fields it projects, when it is a
 /// path.
-fn chain_of(ctx: &Ctx, term: TermId, rec: u32) -> Option<(Lvl, Vec<u32>)> {
+pub(crate) fn chain_of(ctx: &Ctx, term: TermId, rec: u32) -> Option<(Lvl, Vec<u32>)> {
     if rec >= crate::path::MAX_PATH {
         return None;
     }
