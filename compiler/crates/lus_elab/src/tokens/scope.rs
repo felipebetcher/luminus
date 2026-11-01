@@ -28,9 +28,10 @@
 //! definitions in force, the solutions and the store, each by a stamp that
 //! moves when it changes. It is read again once one moved. A read through
 //! definitions that, with the type and the value of the local, mention no
-//! unknown is kept with the definitions alone: what is solved elsewhere
-//! changes nothing it found. A read that made an unknown or changed a
-//! solution or the store is not kept.
+//! unknown is kept with the definitions and the store alone: what is
+//! solved elsewhere changes nothing it found, but a node it found may be
+//! overwritten, or handed out again once the store goes back. A read that
+//! made an unknown or changed a solution or the store is not kept.
 //!
 //! Whether the type of a local is a goal form (`lang.md` 3.1) is kept the
 //! same way: each hole asks it of each local in scope. So is the hypothesis
@@ -93,13 +94,15 @@ impl Walked {
 /// stack of definitions in force, and how many times a solution and a node
 /// of the store changed. A second read where none of the three moved finds
 /// the same. A read through definitions that, with the local, mention no
-/// unknown stands on the definitions alone: no solution or overwrite
-/// changes what it found, and `solutions` and `store` are `None`.
+/// unknown stands on the definitions and the store alone: no solution
+/// changes what it found, and `solutions` is `None`. The store still counts,
+/// since the nodes the read found change when it is overwritten or goes
+/// back.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Exactly {
     defs: Option<lus_core::eval::DefStamp>,
     solutions: Option<u64>,
-    store: Option<u64>,
+    store: u64,
 }
 
 impl Exactly {
@@ -107,7 +110,7 @@ impl Exactly {
         Exactly {
             defs: ctx.cx().innermost_def(),
             solutions: Some(ctx.cx().metas().changes()),
-            store: Some(ctx.cx().store().rewrites()),
+            store: ctx.cx().store().rewrites(),
         }
     }
 
@@ -118,7 +121,7 @@ impl Exactly {
             && self
                 .solutions
                 .is_none_or(|solutions| now.solutions == Some(solutions))
-            && self.store.is_none_or(|store| now.store == Some(store))
+            && self.store == now.store
     }
 }
 
@@ -790,14 +793,14 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
         && crate::equal_types::is_known(ctx, &ty).unwrap_or(false)
         && (!defined || crate::equal_types::is_known(ctx, &value).unwrap_or(false));
     let left_as_found = (Exactly::now(ctx), ctx.cx().metas().count()) == before;
-    // A read through definitions stands on them alone where neither they
-    // nor the local mention an unknown.
+    // A read through definitions stands on them and the store alone where
+    // neither they nor the local mention an unknown.
     let exactly = match known {
         true => None,
         false if through && settled(ctx, &ty, defined.then_some(&value)) => Some(Exactly {
             defs: before.0.defs,
             solutions: None,
-            store: None,
+            store: before.0.store,
         }),
         false => Some(before.0),
     };
