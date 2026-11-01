@@ -72,7 +72,7 @@ use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with};
 use crate::ids::{Class, CtorId, GlobalId, Lvl, MatchId, Name, TermId, TypeConId};
 use crate::library::Known;
 use crate::nat::BigUint;
-use crate::signature::GlobalKind;
+use crate::signature::{GlobalKind, Reading};
 use crate::term::{Binder, BranchData, PiClass, SortClass, Written};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
@@ -621,7 +621,7 @@ pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
     if let Some(class) = decl.class {
         return Ok(ClassFormula::Constant(class));
     }
-    if let Some(kept) = cx.signature().class_formula(id) {
+    if let Some(kept) = cx.signature().class_formula(id, Reading::default()) {
         return Ok(kept.clone());
     }
     structural(cx, id)
@@ -650,21 +650,13 @@ pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
 ///
 /// [`formula`], `lus_elab::roles::structural_class`.
 pub fn structural(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
-    structural_as(cx, id, false, false)
+    structural_as(cx, id, Reading::default())
 }
 
-/// [`structural`], read as a value in the program reads the fields, or as
-/// one held `tracked` does, and with every class counted or only what is
-/// known.
-fn structural_as(
-    cx: &Cx,
-    id: TypeConId,
-    held: bool,
-    known: bool,
-) -> Result<ClassFormula, CoreError> {
+/// [`structural`] under any reading of the fields.
+fn structural_as(cx: &Cx, id: TypeConId, reading: Reading) -> Result<ClassFormula, CoreError> {
     let mut fixpoint = Fixpoint {
-        held,
-        known,
+        reading,
         ..Fixpoint::default()
     };
     fixpoint.guesses.insert(id, Sym::zero());
@@ -696,17 +688,11 @@ fn structural_as(
     // A formula that read an unknown of the elaborator, a global with no
     // body yet or an unset name may change with no change to the signature's
     // formers, so it is given but not kept.
+    // A former whose declared class answers is never asked for its formula.
     if !fixpoint.tainted {
         for (former, guess) in &fixpoint.guesses {
-            let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
-            match (held, known, declared) {
-                (false, false, None) => cx.signature().keep_class_formula(*former, guess.formula()),
-                (false, true, None) => cx.signature().keep_known_formula(*former, guess.formula()),
-                (true, false, None | Some(Class::Zero)) => {
-                    cx.signature().keep_held_formula(*former, guess.formula());
-                }
-                _ => {}
-            }
+            cx.signature()
+                .keep_class_formula(*former, reading, guess.formula());
         }
     }
     Ok(fixpoint
@@ -724,10 +710,8 @@ struct Fixpoint {
     /// True when a field read something that may still change without the
     /// signature knowing: then no formula of this computation is kept.
     tainted: bool,
-    /// Whether the fields are read as a value held `tracked` reads them.
-    held: bool,
-    /// Whether only what is known is counted.
-    known: bool,
+    /// How the fields are read.
+    reading: Reading,
 }
 
 /// The class of the fields of every constructor of a former, over fresh
@@ -742,10 +726,10 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
         .ok_or(CoreError::BadId)?
         .to_vec();
     let ctors = decl.ctors.clone();
-    let (held, known) = (fixpoint.held, fixpoint.known);
+    let reading = fixpoint.reading;
     let mut walk = Walk::new(cx, Locals::closed_in(cx), Some(fixpoint));
-    walk.held = held;
-    walk.known = known;
+    walk.held = reading.held;
+    walk.known = reading.known;
     walk.own = Some(id);
     walk.params = count(params.len());
     let mut env = Env::empty();
@@ -1505,15 +1489,11 @@ impl<'a, 'f> Walk<'a, 'f> {
         // Only what is known counts: a field that only counts as a class, by
         // the sort of a parameter or of a field of one, adds nothing, so the
         // formula of every class does not answer (rule 2 of `lang.md` 1.3).
-        let known = self.known;
-        let kept = match (self.held, known) {
-            (true, false) => self.cx.signature().held_formula(id),
-            (false, false) => self.cx.signature().class_formula(id),
-            (false, true) => self.cx.signature().known_formula(id),
-            (true, true) => None,
+        let reading = Reading {
+            held: self.held,
+            known: self.known,
         };
-        let held = self.held;
-        let formula = match kept {
+        let formula = match self.cx.signature().class_formula(id, reading) {
             Some(kept) => kept.clone(),
             None => match self.fixpoint.as_deref_mut() {
                 // Inside a structural computation the former joins it.
@@ -1525,7 +1505,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                         ClassFormula::Constant(Class::Zero)
                     }
                 },
-                None => structural_as(self.cx, id, held, known)?,
+                None => structural_as(self.cx, id, reading)?,
             },
         };
         let found = self.instance(&formula, args, rec)?;

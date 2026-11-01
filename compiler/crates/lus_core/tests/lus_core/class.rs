@@ -11,7 +11,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, FixId, GlobalId, LevelId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
-use lus_core::signature::GlobalKind;
+use lus_core::signature::{GlobalKind, Reading};
 use lus_core::term::{PiClass, SortClass, Unfold, Written};
 use lus_core::testing::{Builder, Tokens};
 use lus_core::value::{Env, Head, Spine, Value};
@@ -377,7 +377,7 @@ fn option_has_the_class_of_its_argument() {
     assert_eq!(closed_class(&cx, of_fact), Class4::Zero);
     // The formula was computed once and is kept.
     assert_eq!(
-        cx.signature().class_formula(option),
+        cx.signature().class_formula(option, Reading::default()),
         Some(&ClassFormula::Param(0))
     );
 }
@@ -666,8 +666,14 @@ fn mutually_recursive_formers_are_computed_together() {
     // tokens holds one, and is in the program for it (`lang.md` 2.4). What
     // the fields of `Forest` give has that `Tree` in it.
     let tagged = ClassFormula::Tag(Box::new(ClassFormula::Param(0)));
-    assert_eq!(cx.signature().class_formula(forest), Some(&tagged));
-    assert_eq!(cx.signature().class_formula(tree), Some(&tagged));
+    assert_eq!(
+        cx.signature().class_formula(forest, Reading::default()),
+        Some(&tagged)
+    );
+    assert_eq!(
+        cx.signature().class_formula(tree, Reading::default()),
+        Some(&tagged)
+    );
 }
 
 #[test]
@@ -1080,11 +1086,14 @@ fn a_body_given_later_changes_the_class_of_a_former_that_names_it() {
     let mut cx = b.take_cx();
     assert_eq!(closed_class(&cx, ty), Class4::One);
     // A global waiting for its body may change: nothing is kept.
-    assert_eq!(cx.signature().class_formula(holder), None);
+    assert_eq!(
+        cx.signature().class_formula(holder, Reading::default()),
+        None
+    );
     ok(cx.signature_mut().set_global_body(later, body));
     assert_eq!(closed_class(&cx, ty), Class4::Many);
     assert_eq!(
-        cx.signature().class_formula(holder),
+        cx.signature().class_formula(holder, Reading::default()),
         Some(&ClassFormula::Constant(Class::Many))
     );
 }
@@ -1103,11 +1112,14 @@ fn a_body_given_to_a_global_forgets_a_kept_formula() {
     let mut cx = b.take_cx();
     assert_eq!(closed_class(&cx, ty), Class4::One);
     assert_eq!(
-        cx.signature().class_formula(holder),
+        cx.signature().class_formula(holder, Reading::default()),
         Some(&ClassFormula::Constant(Class::One))
     );
     ok(cx.signature_mut().set_global_body(later, body));
-    assert_eq!(cx.signature().class_formula(holder), None);
+    assert_eq!(
+        cx.signature().class_formula(holder, Reading::default()),
+        None
+    );
     assert_eq!(closed_class(&cx, ty), Class4::Many);
 }
 
@@ -1123,9 +1135,16 @@ fn a_new_type_of_a_global_changes_the_class_of_a_former_that_names_it() {
     let mut b = f.b;
     let mut cx = b.take_cx();
     assert_eq!(closed_class(&cx, ty), Class4::One);
-    assert!(cx.signature().class_formula(holder).is_some());
+    assert!(
+        cx.signature()
+            .class_formula(holder, Reading::default())
+            .is_some()
+    );
     ok(cx.signature_mut().set_global_ty(later, many));
-    assert_eq!(cx.signature().class_formula(holder), None);
+    assert_eq!(
+        cx.signature().class_formula(holder, Reading::default()),
+        None
+    );
     assert_eq!(closed_class(&cx, ty), Class4::Many);
 }
 
@@ -1146,7 +1165,10 @@ fn a_field_of_an_unsolved_type_is_not_kept() {
         .fresh(sort, MetaMode::Erased, Origin::CHECKER);
     assert_eq!(meta.index(), 0);
     assert_eq!(closed_class(&cx, ty), Class4::One);
-    assert_eq!(cx.signature().class_formula(holder), None);
+    assert_eq!(
+        cx.signature().class_formula(holder, Reading::default()),
+        None
+    );
     let solution = ok(eval(&cx, &Env::empty(), word_ty));
     ok(lus_core::meta::solve_with_value(&mut cx, meta, solution));
     assert_eq!(closed_class(&cx, ty), Class4::Many);
@@ -1598,9 +1620,15 @@ fn a_zero_type_is_what_its_fields_give_to_a_value_held_tracked() {
     assert_eq!(closed_class(&cx, nested), Class4::Zero);
     assert_eq!(held(nested), Class4::One);
     // The two readings are kept apart.
-    assert_eq!(cx.signature().class_formula(list), None);
+    assert_eq!(cx.signature().class_formula(list, Reading::default()), None);
     assert_eq!(
-        cx.signature().held_formula(list),
+        cx.signature().class_formula(
+            list,
+            Reading {
+                held: true,
+                known: false
+            }
+        ),
         Some(&ClassFormula::Param(0))
     );
 }
