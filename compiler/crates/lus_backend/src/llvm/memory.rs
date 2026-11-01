@@ -1030,7 +1030,7 @@ mod tests {
     /// A reader and writer over an empty program, for the pieces that need no
     /// program at all.
     fn names() -> Names {
-        Names::new()
+        Names::default()
     }
 
     /// What `pick` writes for one list of candidates.

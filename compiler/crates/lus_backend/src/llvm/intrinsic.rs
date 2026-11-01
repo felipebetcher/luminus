@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn a_checked_add_calls_the_intrinsic_and_takes_the_pair_apart() {
         let mut out = String::new();
-        let mut names = Names::new();
+        let mut names = Names::default();
         let mut used = Used::default();
         checked_overflow(
             &mut out,
@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn a_checked_multiply_calls_the_other_intrinsic() {
         let mut out = String::new();
-        let mut names = Names::new();
+        let mut names = Names::default();
         let mut used = Used::default();
         checked_overflow(
             &mut out,

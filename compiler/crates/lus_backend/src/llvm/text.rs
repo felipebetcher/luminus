@@ -11,11 +11,6 @@ pub struct Names {
 }
 
 impl Names {
-    /// A fresh source, for one function.
-    pub fn new() -> Names {
-        Names::default()
-    }
-
     /// The next name. It is taken once and never again.
     pub fn take(&mut self) -> String {
         let name = format!("%t.{}", self.next);
@@ -32,14 +27,10 @@ impl Names {
 pub fn string_constant(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() + 4);
     for &byte in bytes {
-        match byte {
-            b'"' | b'\\' => {
-                let _ = write!(out, "\\{byte:02X}");
-            }
-            0x20..=0x7e => out.push(char::from(byte)),
-            _ => {
-                let _ = write!(out, "\\{byte:02X}");
-            }
+        if (0x20..=0x7e).contains(&byte) && byte != b'"' && byte != b'\\' {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "\\{byte:02X}");
         }
     }
     out.push_str("\\00");
