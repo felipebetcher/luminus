@@ -121,14 +121,14 @@ impl Chosen {
 pub(crate) fn chosen(
     cx: &Cx,
     binder: &Binder,
-    ty: &Value,
+    ty: Value,
     depth: Lvl,
     rec: u32,
 ) -> Result<Option<Chosen>, CoreError> {
     if binder.key {
         return Ok(Some(Chosen::Key));
     }
-    let mut at = force_at(cx, ty.clone(), rec)?;
+    let mut at = force_at(cx, ty, rec)?;
     let mut level = depth.0;
     let mut family = false;
     for _ in 0..MAX_DEPTH {
@@ -174,13 +174,12 @@ fn chosen_in(
     let binders = cx
         .store()
         .telescope(closure.telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
+        .ok_or(CoreError::BadId)?;
     let mut env = closure.env.clone();
     let mut level = depth;
-    for binder in &binders {
+    for binder in binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        if let Some(what) = chosen(cx, binder, &ty, level, rec)? {
+        if let Some(what) = chosen(cx, binder, ty, level, rec)? {
             return Ok(Some((*binder, what)));
         }
         env = env.push(Value::var(level));
