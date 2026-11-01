@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use num_bigint::BigUint;
 
 use super::{Evidence, StoreMark, TermStore};
-use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, NatId, Origin};
 use crate::ids::{TelescopeId, TermId};
@@ -75,17 +74,7 @@ impl TermStore {
         self.zonked.clear();
         self.named.clear();
         self.rewrites = self.rewrites.saturating_add(1);
-        for at in mark.terms..self.terms.len() {
-            let id = TermId::new(count(at));
-            if let Some(slot) = self.leaf_of(id) {
-                *slot = None;
-                continue;
-            }
-            let hash = super::stored_hash(&self.hashes, id);
-            if let Ok(entry) = self.shared.find_entry(hash, |found| *found == id) {
-                entry.remove();
-            }
-        }
+        self.unshare_from(mark.terms);
         // No checkpoint lives past the definition, so the log of what was
         // overwritten since the mark is read no more.
         self.overwritten.truncate(mark.overwritten);
