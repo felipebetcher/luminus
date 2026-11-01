@@ -325,8 +325,10 @@ pub struct Unifier {
     /// The number of metas there were when the definition began.
     first_meta: u32,
     /// For each `Runtime` meta the elaborator announced, the local definitions
-    /// that were in force where it was made.
-    runtime: BTreeMap<MetaId, SavedDefs>,
+    /// that were in force where it was made. It is shared with the copies a
+    /// checkpoint takes, and copied only where a meta is announced while one
+    /// holds it.
+    runtime: Rc<BTreeMap<MetaId, SavedDefs>>,
     /// The equations that wait at the end of the definition, as LUS2002
     /// lists them, each with the metas it mentions.
     reported: Vec<Postponed>,
@@ -352,7 +354,7 @@ impl Unifier {
     pub fn begin_definition(&mut self, cx: &Cx) {
         self.first_meta = cx.metas().count();
         self.postponed.clear();
-        self.runtime.clear();
+        self.runtime = Rc::default();
         self.reported.clear();
     }
 
@@ -374,7 +376,7 @@ impl Unifier {
     ///
     /// `crate::ctx::Ctx::meta_in_scope`.
     pub fn made_runtime(&mut self, cx: &Cx, meta: MetaId) {
-        self.runtime.insert(meta, cx.save_defs());
+        Rc::make_mut(&mut self.runtime).insert(meta, cx.save_defs());
     }
 
     /// Makes `left`, what was found, equal to `right`, what was expected. `Ok`

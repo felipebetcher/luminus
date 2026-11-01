@@ -941,7 +941,7 @@ pub struct Checkpoint {
     asked_memo: usize,
     casts: usize,
     /// A call drains the casts its arguments made, so they are kept whole.
-    deferred: Vec<DeferredCast>,
+    deferred: Rc<Vec<DeferredCast>>,
     literals: usize,
     /// A statement puts in the defaults of its calls, so they are kept whole.
     defaults: Vec<crate::call::DeferredDefault>,
@@ -954,7 +954,9 @@ pub struct Checkpoint {
     /// with it: the rewind drops the slots of the metavariables made since,
     /// the ones past this count.
     left_out: u32,
-    in_front: BTreeMap<ExprId, InFront>,
+    /// Shared with the context until either changes, as are `pending_units`,
+    /// `deferred` and the unifier's announced metas.
+    in_front: Rc<BTreeMap<ExprId, InFront>>,
     absent: BTreeMap<ItemRef, ()>,
     replaced: usize,
     /// The requests that wait are taken out when they are answered, so they
@@ -963,7 +965,7 @@ pub struct Checkpoint {
     /// The calls whose proof of `Full` or unit binder waits are taken out
     /// when they are decided, so they are kept whole too.
     pending_full: Vec<(crate::call::Applied, Origin)>,
-    pending_units: Vec<(Value, Value, Origin)>,
+    pending_units: Rc<Vec<(Value, Value, Origin)>>,
     /// The locals with an address go with the locals.
     memory: crate::memory::State,
     /// Whether a request of the end being made was answered by an `Exited`:
@@ -1164,7 +1166,7 @@ pub struct Ctx<'s> {
     /// The casts of `lang.md` 3.4 that wait for an unknown to be solved,
     /// oldest first. A call drains the ones its arguments made; one that no
     /// call drains is settled at the end of the definition.
-    deferred: Vec<DeferredCast>,
+    deferred: Rc<Vec<DeferredCast>>,
     /// The literals whose integer type waits for an unknown, oldest first,
     /// settled at the end of the definition (`lang.md` 2.3, 2.11).
     literals: Vec<DeferredLiteral>,
@@ -1267,7 +1269,7 @@ pub struct Ctx<'s> {
     left_out: BTreeMap<MetaId, LeftOut>,
     /// The expressions bound in front of the statement being elaborated,
     /// each with the local that holds it.
-    in_front: BTreeMap<ExprId, InFront>,
+    in_front: Rc<BTreeMap<ExprId, InFront>>,
     /// Blocks deeper in a statement whose type a caller waits to hear: the
     /// type each was last checked against.
     wanted: BTreeMap<ExprId, Option<Value>>,
@@ -1298,7 +1300,7 @@ pub struct Ctx<'s> {
     /// The binders a call leaves out whose type is not known where the call
     /// stands, each with that type: one that is `Unit` once the definition
     /// fixed it is `.Unit` (`lang.md` 2.3).
-    pending_units: Vec<(Value, Value, Origin)>,
+    pending_units: Rc<Vec<(Value, Value, Origin)>>,
     /// The hoist points being elaborated, innermost last: the calls each
     /// one can bind in front of it.
     points: Vec<Vec<ExprId>>,
@@ -1413,7 +1415,7 @@ impl<'s> Ctx<'s> {
             pushes: 0,
             binder_types: BTreeMap::new(),
             casts: Vec::new(),
-            deferred: Vec::new(),
+            deferred: Rc::default(),
             literals: Vec::new(),
             defaults: Vec::new(),
             searches: Vec::new(),
@@ -1446,7 +1448,7 @@ impl<'s> Ctx<'s> {
             token_facts: crate::facts::Declared::default(),
             parameters: None,
             left_out: BTreeMap::new(),
-            in_front: BTreeMap::new(),
+            in_front: Rc::default(),
             wanted: BTreeMap::new(),
             in_code: BTreeSet::new(),
             bind_first: BTreeSet::new(),
@@ -1454,7 +1456,7 @@ impl<'s> Ctx<'s> {
             own_path: None,
             bind_types: BTreeMap::new(),
             pending_full: Vec::new(),
-            pending_units: Vec::new(),
+            pending_units: Rc::default(),
             points: Vec::new(),
             point_roots: Vec::new(),
             tuple_frames: Vec::new(),
@@ -3381,8 +3383,8 @@ impl<'s> Ctx<'s> {
     /// expressions bound in front.
     pub fn set_in_front(&mut self, expr: ExprId, bound: Option<InFront>) {
         match bound {
-            Some(bound) => self.in_front.insert(expr, bound),
-            None => self.in_front.remove(&expr),
+            Some(bound) => Rc::make_mut(&mut self.in_front).insert(expr, bound),
+            None => Rc::make_mut(&mut self.in_front).remove(&expr),
         };
     }
 
@@ -3400,7 +3402,7 @@ impl<'s> Ctx<'s> {
     /// that a nested hoist point has its own and puts the outer one back
     /// after it.
     pub fn swap_in_front(&mut self, table: BTreeMap<ExprId, InFront>) -> BTreeMap<ExprId, InFront> {
-        std::mem::replace(&mut self.in_front, table)
+        Rc::unwrap_or_clone(std::mem::replace(&mut self.in_front, Rc::new(table)))
     }
 
     /// Says that a call stands in code: a binding holds what it gives.
@@ -3444,12 +3446,12 @@ impl<'s> Ctx<'s> {
     /// Notes a binder left out whose type waits for an unknown: the value
     /// that stands for it, and its type.
     pub fn note_pending_unit(&mut self, meta: Value, ty: Value, origin: Origin) {
-        self.pending_units.push((meta, ty, origin));
+        Rc::make_mut(&mut self.pending_units).push((meta, ty, origin));
     }
 
     /// Takes the binders whose type waited.
     pub fn take_pending_units(&mut self) -> Vec<(Value, Value, Origin)> {
-        std::mem::take(&mut self.pending_units)
+        Rc::unwrap_or_clone(std::mem::take(&mut self.pending_units))
     }
 
     /// Takes the calls whose `Full` proof waits.
@@ -4935,7 +4937,7 @@ impl<'s> Ctx<'s> {
     ///
     /// Constant: it keeps the cast, which holds a copy of its scope.
     pub fn defer_cast(&mut self, cast: DeferredCast) {
-        self.deferred.push(cast);
+        Rc::make_mut(&mut self.deferred).push(cast);
     }
 
     /// Gives the unknown that stood for a value the term it stands for
@@ -5009,7 +5011,7 @@ impl<'s> Ctx<'s> {
         if from >= self.deferred.len() {
             return Vec::new();
         }
-        self.deferred.split_off(from)
+        Rc::make_mut(&mut self.deferred).split_off(from)
     }
 
     /// The scope as the core reads it, for asking the type of a term the
@@ -5802,14 +5804,13 @@ impl<'s> Ctx<'s> {
     ///
     /// # Cost
     ///
-    /// Copies a good part of the context: the whole scope ([`Ctx::scope`]), the
-    /// unifier with its waiting equations, the deferred casts, the defaults,
-    /// the searches, the table of what is bound in front, the requests, the
-    /// pending proofs and the memory state; the rest are lengths. It also takes
-    /// the core's signature mutably, which empties the shared values of
-    /// globals, the table of quoted terms and the pairs found apart
-    /// ([`lus_core::eval::Cx::signature_mut`]), so every checkpoint loses the
-    /// caches of the core. A caller that takes one for each attempt pays all of
+    /// Copies a good part of the context: the scope but its locals, the
+    /// unifier with its waiting equations, the defaults, the searches, the
+    /// requests, the pending proofs of `Full` and the memory state; the rest
+    /// are lengths. The table of what is bound in front, the deferred casts,
+    /// the binders whose type waits and the metas the unifier was told of are
+    /// shared with the context, and copied only where one changes while the
+    /// checkpoint holds it. A caller that takes one for each attempt pays
     /// this for each.
     ///
     /// # Called by
@@ -6355,7 +6356,7 @@ impl<'s> Ctx<'s> {
         self.bind_first.clear();
         self.bind_types.clear();
         self.pending_full.clear();
-        self.pending_units.clear();
+        self.pending_units = Rc::default();
         self.points.clear();
         self.point_roots.clear();
         self.memory = crate::memory::State::default();
@@ -6366,7 +6367,7 @@ impl<'s> Ctx<'s> {
         self.definitions.push(definition);
         // A cast that the definition before this one left waiting belongs to
         // that definition and is reported with it.
-        self.deferred.clear();
+        self.deferred = Rc::default();
         self.literals.clear();
         self.defaults.clear();
         // So is a search for a measure: it belongs to the definition that met
