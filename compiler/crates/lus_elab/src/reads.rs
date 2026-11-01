@@ -54,7 +54,7 @@ use crate::holes::{Prepared, ScopeKey};
 use crate::tokens::FactKept;
 
 /// What was read of the scope of the holes decided so far.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Reads {
     /// How many solutions had been taken back when the first of it was
     /// read.
@@ -80,7 +80,7 @@ pub struct Reads {
 /// stand under. Each value comes with the count of values kept before it,
 /// which tells it from a checkpoint, and with how many nodes the store held
 /// when it was read.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct BinderTypes {
     rewrites: u64,
     values: BTreeMap<(TermId, u32), (Value, u64, u32)>,
@@ -88,6 +88,7 @@ struct BinderTypes {
 }
 
 /// The reading of the first hypotheses of a hole as a problem of 3.1.
+#[derive(Clone)]
 struct Reading {
     /// The depth it was read at.
     depth: Lvl,

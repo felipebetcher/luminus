@@ -1193,6 +1193,13 @@ pub(crate) struct Spares {
     kept: Cell<usize>,
 }
 
+/// A copy keeps no spare node: each node is owned by one `Spares` alone.
+impl Clone for Spares {
+    fn clone(&self) -> Spares {
+        Spares::default()
+    }
+}
+
 impl Default for Spares {
     fn default() -> Spares {
         Spares {

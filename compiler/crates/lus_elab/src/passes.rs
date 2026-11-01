@@ -53,7 +53,7 @@ pub fn run(run: &mut Elaboration) -> Vec<Diagnostic> {
 }
 
 /// What the passes found in the parts of the run they ran over so far.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Passed {
     /// Where the run stood at the last call: the modules it had left and
     /// the globals it held. A run made again from the start stands before.
@@ -142,6 +142,7 @@ fn piece(run: &mut Elaboration, passed: &mut Passed, part: &Declared) -> Option<
 
 /// One thing a pass refused, with the definition it belongs to and the place
 /// it stands at.
+#[derive(Clone)]
 struct Found {
     /// The definition, when there is one. One definition reports one error,
     /// so this is the key that picks it.
@@ -153,6 +154,7 @@ struct Found {
 }
 
 /// What a pass gave back: an error of the program, or a fault of the compiler.
+#[derive(Clone)]
 enum Refused {
     /// An error of `lang.md` section 8, phases 4 and 5.
     Check(CheckError),

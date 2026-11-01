@@ -357,7 +357,7 @@ impl Uses {
 /// tokens only once all its tokens are used. The uses below `uses_seen` are
 /// in `uses`. [`Ctx`] says when the scope or the uses changed in a way the
 /// index does not follow, and it is then made again from the start.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Index {
     valid: bool,
     tokens: Part,
@@ -367,7 +367,7 @@ pub(crate) struct Index {
 }
 
 /// The places one kind of read finds something under, by former.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Part {
     upto: usize,
     /// The definitions in force where the part was last brought up, as

@@ -32,6 +32,7 @@ pub enum MetaMode {
 ///
 /// `level` is one more than the level of `parent`, and zero with no
 /// parent. A node is never changed once a meta is made over it.
+#[derive(Clone)]
 pub struct ScopeNode {
     /// The binder before it, `None` for the first.
     parent: Option<ScopeId>,
@@ -110,6 +111,7 @@ struct Solution {
 }
 
 /// What is known about one meta.
+#[derive(Clone)]
 struct Entry {
     /// Its type, written in its scope.
     ty: Value,
@@ -148,7 +150,7 @@ struct Entry {
 /// # Called by
 ///
 /// [`crate::eval::Cx`] (the one store of a run), `lus_elab::ctx::Ctx::fresh_meta`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct MetaStore {
     metas: Vec<Entry>,
     /// How many metas and how many scope nodes [`MetaStore::release`] let

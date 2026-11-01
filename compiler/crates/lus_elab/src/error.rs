@@ -28,6 +28,7 @@ pub type Elab<T> = Result<T, ElabError>;
 
 /// Why a definition failed. Only the first one of a definition is reported
 /// (`lang.md` section 8).
+#[derive(Clone)]
 pub enum ElabError {
     /// An error whose text is ready.
     Plain(Box<Diagnostic>),
@@ -62,6 +63,7 @@ pub enum ElabError {
 /// A part of a statement that has to be bound in front of it and that no
 /// binding holds yet: a call that is no term, or a block, a `match` or a
 /// loop inside an expression (`lang.md` 2.7).
+#[derive(Clone)]
 pub struct Unbound {
     /// The call or the construct.
     pub call: lus_syntax::ast::ExprId,
@@ -77,6 +79,7 @@ pub struct Unbound {
 
 /// A cast of `lang.md` 3.4 whose equation did not hold: the mismatch the value
 /// reports, and where the equation stands among the holes of the run.
+#[derive(Clone)]
 pub struct CastFailure {
     /// The equation between the two types, as `check` made it.
     pub mismatch: Box<Mismatch>,

@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 pub struct Symbol(NonZeroU32);
 
 /// Holds the text of every symbol of a run. One interner serves the whole run.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Interner {
     texts: Vec<Box<str>>,
     /// From the text to its symbol. It is never iterated, so no output of the

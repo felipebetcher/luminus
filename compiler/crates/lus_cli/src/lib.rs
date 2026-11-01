@@ -11,6 +11,7 @@ mod args;
 mod build;
 mod dump;
 mod files;
+mod image;
 mod layouts;
 mod lowering;
 mod output;
@@ -24,7 +25,7 @@ use lus_diag::codes;
 use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::json::quoted;
 use lus_diag::source::SourceMap;
-use lus_elab::top::{Elaboration, elaborate};
+use lus_elab::top::{Declared, Elaboration, elaborate};
 use lus_elab::{
     DiskFiles, ModuleState, Overlay, Session, collect, load, root_clash, target_module,
 };
@@ -299,26 +300,96 @@ enum OneFile {
 /// the types of every definition, runs the kernel on those with no error,
 /// and prints the diagnostics to standard output in the order of the modules.
 fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let mut images = image::Images::default();
+    let Some(each) = std::env::var_os("LUS_X_EACH") else {
+        return check_with(check, &mut images, out, err);
+    };
+    // Each path is checked as a run of its own, as `lus check PATH` would,
+    // and each run starts from the image of the library it shares with the
+    // runs before. A list file gives one run a line: its roots, `NAME=DIR`,
+    // then its path.
+    images.on = std::env::var_os("LUS_X_NO_IMAGE").is_none();
+    let mut runs: Vec<Check> = check
+        .paths
+        .iter()
+        .map(|path| Check {
+            paths: vec![path.clone()],
+            ..check.clone()
+        })
+        .collect();
+    if let Ok(list) = std::fs::read_to_string(&each) {
+        runs = list
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                let (path, roots) = words.split_last().unwrap_or((&"", &[]));
+                Check {
+                    roots: roots
+                        .iter()
+                        .filter_map(|root| root.split_once('='))
+                        .map(|(name, dir)| (name.to_string(), dir.to_string()))
+                        .collect(),
+                    paths: vec![(*path).to_string()],
+                    ..check.clone()
+                }
+            })
+            .collect();
+    }
+    let mut worst = 0;
+    for one in &runs {
+        let path = one.paths.first().map_or("", String::as_str);
+        let _ = writeln!(out, "== {path}");
+        let _ = writeln!(err, "== {path}");
+        let status = check_with(one, &mut images, out, err);
+        let _ = writeln!(out, "status {status}");
+        worst = worst.max(status);
+    }
+    worst
+}
+
+/// One run of `lus check`, from the images and keeping new ones when they
+/// are on.
+fn check_with(
+    check: &Check,
+    images: &mut image::Images,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
     let mut clock = Clock::new();
     let target = check.target.unwrap_or_else(build::default_target);
-    let session = session_of(&check.roots, &check.paths, target);
+    // An image is a run read over a later session, so the session of a run
+    // that keeps images lives as long as the command.
+    let session: &'static Session =
+        Box::leak(Box::new(session_of(&check.roots, &check.paths, target)));
     clock.lap("modules and names");
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session);
+    let (mut run, passed, pipeline) = elaborate_from_images(session, images);
     clock.lap("types and holes");
     // A hole the checker could not decide is the error of the definition it
     // stands in (`lang.md` section 3), so it is already among the errors of
     // the run.
     let mut passes = lus_elab::passes::finish(&mut run, passed);
-    passes.extend(declared_layouts(&session, &run));
+    passes.extend(declared_layouts(session, &run));
     clock.lap("passes over the core");
-    let refused = kernel(&session, &mut run, &passes, pipeline);
+    let refused = kernel(session, &mut run, &passes, pipeline);
     passes.extend(refused);
     clock.lap("kernel");
-    let diags = all_diagnostics(&session, &run, passes);
+    let diags = all_diagnostics(session, &run, passes);
     output::write_diagnostics(out, &diags, &session.sources, check.format);
+    if std::env::var_os("LUS_X_DUMP").is_some() {
+        let modules: Vec<lus_elab::ModuleId> = run
+            .declared()
+            .iter()
+            .map(|declared| declared.module)
+            .collect();
+        for module in modules {
+            let text = lus_elab::dump::print_module(&mut run, module);
+            let _ = write!(out, "-- {}\n{text}", session.name_of(module));
+        }
+    }
     clock.lap("output");
     if check.timings {
         clock.write(err);
@@ -327,7 +398,7 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     // What the command makes goes to standard output, and that is what was
     // not checked as much as the errors. Only the count is left on standard
     // error.
-    let not_checked = not_checked(&session, &run);
+    let not_checked = not_checked(session, &run);
     match check.format {
         Format::Text => {
             output::write_not_checked(out, &not_checked);
@@ -514,6 +585,69 @@ fn elaborate_beside_kernel(
     (run, passed, pipeline)
 }
 
+/// [`elaborate_beside_kernel`], from the image of the longest run of modules
+/// the session starts with, and keeping an image of each module of the
+/// library it leaves. The modules of the image are handed to the kernel's
+/// thread as one piece before the rest.
+fn elaborate_from_images(
+    session: &'static Session,
+    images: &mut image::Images,
+) -> (Elaboration<'static>, lus_elab::passes::Passed, Pipeline) {
+    if !images.on {
+        return elaborate_beside_kernel(session);
+    }
+    let keys = image::keys_of(session);
+    let library = session
+        .roots()
+        .iter()
+        .find(|(name, _)| name == "std")
+        .map(|(_, dir)| format!("{}/", dir.trim_end_matches('/')));
+    let mut pipeline = Pipeline::start();
+    let (start, mut passed) = match images.best(&keys) {
+        Some((image, _)) if session.diagnostics().is_empty() => {
+            let (run, passed) = image.start(session);
+            (Some(run), passed)
+        }
+        _ => (None, lus_elab::passes::Passed::default()),
+    };
+    let mut start = start;
+    if let Some(run) = start.as_mut() {
+        let signature = run.ctx().cx().signature();
+        let piece = Declared {
+            module: run
+                .declared()
+                .last()
+                .map_or(lus_elab::ModuleId::new(0), |last| last.module),
+            globals: (0, signature.global_count()),
+            type_cons: (0, signature.type_con_count()),
+        };
+        pipeline.left(session, run, &piece);
+    }
+    let modules = session.modules().len();
+    let run = lus_elab::top::elaborate_each_from(session, start, &mut |run, so_far, whole| {
+        if pipeline.wants(run, whole)
+            && let Some(piece) = lus_elab::passes::part(run, &mut passed, so_far, whole)
+        {
+            pipeline.left(session, run, &piece);
+        }
+        let at = so_far.module.index() as usize;
+        let in_library = library
+            .as_deref()
+            .zip(keys.get(at))
+            .is_some_and(|(dir, key)| key.path().starts_with(dir));
+        if whole
+            && in_library
+            && at + 1 < modules
+            && session.diagnostics().is_empty()
+            && run.diagnostics().is_empty()
+            && let Some(prefix) = keys.get(..=at)
+        {
+            images.keep(prefix, run, &passed);
+        }
+    });
+    (run, passed, pipeline)
+}
+
 /// The declared types of the run that the backend has no layout for
 /// (LUS6009, `lang.md` 2.2). It is asked of every run, so that `check` says
 /// what `build` would.
@@ -571,17 +705,31 @@ fn dump_modules(
 /// (`lang.md` 6).
 fn session_of(roots: &[(String, String)], paths: &[String], target: Target) -> Session {
     let library = roots.iter().find(|(name, _)| name == "std");
-    let mut session = match library {
-        Some((_, dir)) => {
-            let overlay = Overlay {
-                below: &DiskFiles,
-                path: files::target_path(dir),
-                text: target_module(target.constructor()),
-            };
-            load(&overlay, roots, paths)
-        }
-        None => load(&DiskFiles, roots, paths),
+    let target_text = target_module(target.constructor());
+    let overlay = library.map(|(_, dir)| Overlay {
+        below: &DiskFiles,
+        path: files::target_path(dir),
+        text: target_text,
+    });
+    let files: &dyn lus_elab::files::Files = match &overlay {
+        Some(overlay) => overlay,
+        None => &DiskFiles,
     };
+    // The graph is read once to learn the order of the modules, and again
+    // with the names of each module interned in that order: a module then
+    // has the same symbols in every run that reads the same modules before
+    // it, which is what lets a run start from an image of them.
+    let first = load(files, roots, paths);
+    let mut seed = Interner::new();
+    for module in first.modules() {
+        let _ = parse(module.file, first.sources.text(module.file), &mut seed);
+    }
+    let order: Vec<String> = first
+        .modules()
+        .iter()
+        .map(|module| first.sources.path(module.file).to_string())
+        .collect();
+    let mut session = lus_elab::graph::load_seeded(files, roots, paths, &seed, &order);
     collect(&mut session);
     session
 }

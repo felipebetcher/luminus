@@ -132,7 +132,7 @@ pub fn decide_within(problem: &Problem, goal: &[u32], budget: u64) -> Decision {
 /// holes of a body stand under the same hypotheses and more after them, so
 /// a component that shares no unknown with the goal of one hole is often
 /// the same component in the next, and it is not searched again.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Solved {
     /// The numbers of a statement are the program's, so the table keeps the
     /// standard hasher.
@@ -160,7 +160,7 @@ impl Solved {
 /// The decisions of whole problems, by what each states, the goal and the
 /// budget it was decided within. A decision is a function of these alone,
 /// so a problem asked again is answered as it was and not searched again.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Decided {
     /// The numbers of a problem are the program's, so the table keeps the
     /// standard hasher.
@@ -169,7 +169,7 @@ pub struct Decided {
 }
 
 /// A problem with its goal and its budget, as the key of its decision.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Asked {
     budget: u64,
     goal: Vec<u32>,

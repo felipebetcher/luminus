@@ -47,6 +47,7 @@ pub struct NotChecked {
 
 /// One definition of the run, in the order the modules and the statements put
 /// it. It is what `lus dump core` writes.
+#[derive(Clone)]
 pub struct Defined {
     /// The item it comes from.
     pub item: ItemRef,
@@ -128,6 +129,7 @@ impl Fuels {
 /// one entry for each module that was checked, in the order of the modules, and
 /// its ranges cover the ids of `definitions`. `failed` holds the items that
 /// gave an error, and each item gives at most one (`lang.md` section 8).
+#[derive(Clone)]
 pub struct Elaboration<'s> {
     ctx: Ctx<'s>,
     diagnostics: Vec<Diagnostic>,
@@ -209,6 +211,19 @@ impl<'s> Elaboration<'s> {
         self.rewinds
     }
 
+    /// The run so far, read over `session`. `session` holds the modules of
+    /// this run, in the same order, with the same files, symbols and items:
+    /// an image of the elaboration of those modules then serves a run of
+    /// any program that reads them first.
+    pub fn over<'t>(self, session: &'t Session) -> Elaboration<'t>
+    where
+        's: 't,
+    {
+        let mut run: Elaboration<'t> = self;
+        run.ctx.set_session(session);
+        run
+    }
+
     /// The context and the table of the passes at once, which the driver of
     /// the passes writes into while it reads the terms.
     pub fn checking(&mut self) -> (&mut Ctx<'s>, &mut CheckInfo) {
@@ -278,12 +293,84 @@ pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaborat
 ///
 /// The driver of the command line.
 pub fn elaborate_each<'s>(session: &'s Session, left: &mut Left<'_, 's>) -> Elaboration<'s> {
-    elaborate_all(
-        session,
-        Fuels::default(),
-        |ctx| ctx.compact_definitions(),
-        left,
-    )
+    elaborate_each_from(session, None, left)
+}
+
+/// [`elaborate_each`], starting from `start`: a run that elaborated the
+/// first modules of `session` already, read over it ([`Elaboration::over`]).
+/// The modules it holds are not elaborated again, and not handed to `left`.
+/// A run that has to be made again from the start makes it from nothing.
+pub fn elaborate_each_from<'s>(
+    session: &'s Session,
+    start: Option<Elaboration<'s>>,
+    left: &mut Left<'_, 's>,
+) -> Elaboration<'s> {
+    let mut given = Fuels::default();
+    let mut actions = BTreeSet::new();
+    let mut start = start;
+    let prepare = |ctx: &mut Ctx| ctx.compact_definitions();
+    loop {
+        let run = match start.take() {
+            Some(from) => continue_once(session, from, left),
+            None => elaborate_once(session, given, actions.clone(), &prepare, left),
+        };
+        if run.late_actions.is_subset(&actions) {
+            return run;
+        }
+        actions.extend(run.late_actions.iter().copied());
+        given = run.fuels.clone();
+    }
+}
+
+/// The modules of `session` after those `run` declared, elaborated on top of
+/// it, then the end of the run as [`elaborate_once`] makes it.
+fn continue_once<'s>(
+    session: &'s Session,
+    mut run: Elaboration<'s>,
+    left: &mut Left<'_, 's>,
+) -> Elaboration<'s> {
+    let done = run.declared.last().map(|last| last.module.index());
+    for module in session.modules() {
+        if done.is_some_and(|done| module.id.index() <= done) || module.state != ModuleState::Ok {
+            continue;
+        }
+        elaborate_module(&mut run, module.id, left);
+    }
+    end_of_run(session, &mut run);
+    run
+}
+
+/// One module of the run, its statements then the module whole handed to
+/// `left`.
+fn elaborate_module<'s>(run: &mut Elaboration<'s>, module: ModuleId, left: &mut Left<'_, 's>) {
+    let first_global = run.ctx.cx().signature().global_count();
+    let first_type_con = run.ctx.cx().signature().type_con_count();
+    let first = (first_global, first_type_con);
+    module_items(run, module, first, left);
+    let last_global = run.ctx.cx().signature().global_count();
+    let last_type_con = run.ctx.cx().signature().type_con_count();
+    let whole = Declared {
+        module,
+        globals: (first_global, last_global),
+        type_cons: (first_type_con, last_type_con),
+    };
+    run.declared.push(whole);
+    left(run, &whole, true);
+}
+
+/// What follows the last module: the levels, the `pub` signatures, and the
+/// diagnostics in order.
+fn end_of_run(session: &Session, run: &mut Elaboration) {
+    universe_cycle(run);
+    // A `pub` signature names `pub` things, which only the whole run can say
+    // (`lang.md` 2.9).
+    let refused = crate::pub_signature::check(&run.ctx, &|item| run.failed.contains(&item));
+    for (item, diagnostic) in refused {
+        run.failed.insert(item);
+        run.diagnostics.push(diagnostic);
+    }
+    let order = session.file_order();
+    sort(&mut run.diagnostics, &order);
 }
 
 /// Elaborates every module of a session, each statement starting from the
@@ -356,30 +443,9 @@ fn elaborate_once<'s>(
         if module.state != ModuleState::Ok {
             continue;
         }
-        let first_global = run.ctx.cx().signature().global_count();
-        let first_type_con = run.ctx.cx().signature().type_con_count();
-        let first = (first_global, first_type_con);
-        module_items(&mut run, module.id, first, left);
-        let last_global = run.ctx.cx().signature().global_count();
-        let last_type_con = run.ctx.cx().signature().type_con_count();
-        let whole = Declared {
-            module: module.id,
-            globals: (first_global, last_global),
-            type_cons: (first_type_con, last_type_con),
-        };
-        run.declared.push(whole);
-        left(&mut run, &whole, true);
+        elaborate_module(&mut run, module.id, left);
     }
-    universe_cycle(&mut run);
-    // A `pub` signature names `pub` things, which only the whole run can say
-    // (`lang.md` 2.9).
-    let refused = crate::pub_signature::check(&run.ctx, &|item| run.failed.contains(&item));
-    for (item, diagnostic) in refused {
-        run.failed.insert(item);
-        run.diagnostics.push(diagnostic);
-    }
-    let order = session.file_order();
-    sort(&mut run.diagnostics, &order);
+    end_of_run(session, &mut run);
     run
 }
 

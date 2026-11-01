@@ -292,6 +292,7 @@ fn elaborate_loop(
 }
 
 /// A loop with no type asked, while its exits make it (`lang.md` 2.13).
+#[derive(Clone)]
 pub struct LoopType {
     /// The unknown the loop's type is in the pass being read.
     pub(crate) meta: Option<(MetaId, Value)>,

@@ -116,7 +116,7 @@ pub fn quote_at(
 /// so the address its identity is made of stays in use. A quote that read a
 /// local definition is never entered. The tables only grow between two such
 /// changes; nothing here evicts an entry.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Quoted {
     under: Option<Under>,
     /// By value, with a copy of the value, which keeps the parts its
@@ -1103,7 +1103,7 @@ struct Scan;
 /// Reset to its default before each reading that uses it: it holds the
 /// findings of the one reading that runs. `aside` counts the nested parts no
 /// comparison reads, and is back to 0 when the reading ends.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Scanned {
     metas: Vec<MetaId>,
     decided: Vec<DecidedId>,

@@ -55,7 +55,7 @@ pub struct DefStamp {
 /// The work the decisions of holes did, counted so that `--timings` reads a
 /// change to the checker as fewer of something. Cells, so a decision counts
 /// through `&Cx`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Decisions {
     /// Holes decided at the end of a definition, each try of one.
     pub holes_at_end: Cell<u64>,
@@ -355,7 +355,7 @@ struct Stands {
 
 /// The shared values of the globals, by the index of the global, each with
 /// the body it unfolds.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Globals {
     stands: Stands,
     values: Vec<Option<(TermId, Lazy)>>,
@@ -363,13 +363,14 @@ struct Globals {
 
 /// The layouts of types computed so far, by the shape of the type, each
 /// standing while what the globals' values stand on stands.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Layouts {
     stands: Stands,
     values: IdMap<Vec<crate::layout::Piece>, Kept>,
 }
 
 /// One layout kept.
+#[derive(Clone)]
 struct Kept {
     /// The layout, or `None` where it is stuck.
     found: Option<crate::layout::Laid>,
@@ -381,7 +382,7 @@ struct Kept {
 }
 
 /// The name of the table each global is, by the global.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Knowns {
     version: Option<u32>,
     by_global: Vec<Option<Known>>,
@@ -400,7 +401,7 @@ struct Knowns {
 /// computed from. The counters `forces`, `def_reads` and `def_asks` and the
 /// budget `work` are cells, so evaluation counts through `&Cx` and a read of
 /// a definition is a write the type does not show.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Cx {
     store: TermStore,
     signature: Signature,

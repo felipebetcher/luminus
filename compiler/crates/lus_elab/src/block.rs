@@ -319,6 +319,7 @@ fn block_ends(ctx: &Ctx, block: ExprId, stmts: Range<StmtId>) -> Vec<ExprId> {
 /// where an end of the block was reached; the entry of a block is on the stack
 /// only while its statements are elaborated, and the last entry is the
 /// innermost.
+#[derive(Clone)]
 pub struct BlockEnd {
     block: ExprId,
     outer: usize,

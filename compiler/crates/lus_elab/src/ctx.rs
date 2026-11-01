@@ -653,6 +653,7 @@ pub struct ClassCheck {
 /// `binders` lists the levels the metavariable is a function of, so
 /// `binders.len()` is `arity`. A site is read once and is not changed after:
 /// the decision runs at the end of the definition, when the scope is gone.
+#[derive(Clone)]
 pub struct HoleSite {
     /// The metavariable the hole made. A goal asked where its statement
     /// stands made none (`lang.md` 3.1, "When").
@@ -730,6 +731,7 @@ struct ReadStamp {
 }
 
 /// The last read of a scope, with what it was read from.
+#[derive(Clone)]
 struct KeptRead {
     stamp: ReadStamp,
     /// The number of the read.
@@ -829,6 +831,7 @@ impl HoleSite {
 /// undoing the changes made since it, and not by a copy of every local:
 /// a statement takes a checkpoint, and a copy would cost the whole scope
 /// at each one.
+#[derive(Clone)]
 enum LocalsUndo {
     /// A local was pushed.
     Pushed,
@@ -843,7 +846,7 @@ enum LocalsUndo {
 /// The names of locals moved under the binders of a hole, by the local, its
 /// place among the binders and the binders before it, in the order they
 /// were moved, so that going back drops those moved since.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct MovedNames {
     list: Vec<((Lvl, u64, usize, u64), Value)>,
     index: IdMap<(Lvl, u64, usize, u64), usize>,
@@ -994,6 +997,7 @@ pub struct LeftOut {
 
 /// An entry of a side table that a later declaration put another value in
 /// place of, which a rewind to before that declaration puts back.
+#[derive(Clone)]
 enum Replaced {
     Global(ItemRef, GlobalId),
     TypeItem(ItemRef, TypeConId),
@@ -1015,7 +1019,7 @@ struct Aside {
 
 /// The types of the binders among the first `locals` locals, the outermost
 /// first, as [`Ctx::types_in_scope`] gives them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ScopeTypes {
     types: Rc<Vec<Value>>,
     locals: usize,
@@ -1047,6 +1051,7 @@ impl ScopeTypes {
 /// count is in [`Checkpoint`], so [`Ctx::rewind`] puts it back. The module
 /// tables `globals`, `items`, `types` and `ctors_by_name` follow the
 /// signature: a rewind drops what names a global or a type it no longer holds.
+#[derive(Clone)]
 pub struct Ctx<'s> {
     session: &'s Session,
     module: ModuleId,
@@ -1494,6 +1499,12 @@ impl<'s> Ctx<'s> {
     /// The session of the run.
     pub fn session(&self) -> &'s Session {
         self.session
+    }
+
+    /// Reads the context over `session`, which holds the modules this
+    /// context elaborated, with the same files, symbols and items.
+    pub(crate) fn set_session(&mut self, session: &'s Session) {
+        self.session = session;
     }
 
     /// The module being elaborated.

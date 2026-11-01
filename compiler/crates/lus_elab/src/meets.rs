@@ -166,6 +166,7 @@ impl Leaving {
 }
 
 /// One place where paths meet, while it is elaborated.
+#[derive(Clone)]
 pub enum Meet {
     /// A `match` elaborated once to find what its branches leave.
     Probe(Probe),
@@ -183,6 +184,7 @@ pub enum Meet {
 /// order. `ends_left` has one entry for each token of the first path's `left`
 /// once that path is found. `branch` is the place of the branch being
 /// elaborated among the `entered` ones.
+#[derive(Clone)]
 pub struct Probe {
     /// The bodies of its branches.
     bodies: Vec<ExprId>,
@@ -217,6 +219,7 @@ pub struct Probe {
 }
 
 /// What the first walk of a `match` found.
+#[derive(Clone)]
 pub struct Found {
     /// The tokens every branch leaves, in the order of its tuple.
     pub leaving: Vec<Leaving>,
@@ -234,6 +237,7 @@ pub struct Found {
 }
 
 /// A `match` whose branches leave the same tokens.
+#[derive(Clone)]
 pub struct Branches {
     /// The bodies of its branches.
     bodies: Vec<ExprId>,
@@ -258,6 +262,7 @@ pub struct Branches {
 ///
 /// `took` has one entry for each token the loop captured, in the order of the
 /// loop's frame.
+#[derive(Clone)]
 pub struct Turns {
     /// For each captured token, the first exit whose value took it.
     took: Vec<Option<Loc>>,

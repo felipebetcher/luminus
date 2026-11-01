@@ -219,7 +219,7 @@ impl FlexHandler for NoSolving {
 /// the module), the next [`note_apart`] empties `pairs` before it adds one,
 /// and [`known_apart`] answers `false` for every pair until then. The table
 /// only grows between two such changes.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Apart {
     under: Option<ApartUnder>,
     pairs: IdSet<(TermId, TermId, Lvl)>,

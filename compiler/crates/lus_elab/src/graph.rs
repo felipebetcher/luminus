@@ -47,6 +47,22 @@ const MEMORY: &str = "std.memory";
 /// one directory, are an error of the command line ([`root_clash`]); here the
 /// first of the two is kept.
 pub fn load(files: &dyn Files, roots: &[(String, String)], inputs: &[String]) -> Session {
+    load_seeded(files, roots, inputs, &Interner::new(), &[])
+}
+
+/// [`load`], with the interner started from `seed`, and the files of
+/// `first` read before any other, in that order. A seed that interned the
+/// texts of the modules in the order of the session, and those modules read
+/// in that order, give each module the same symbols and the same file in
+/// every run that reads it after the same modules, whatever files come
+/// after: what an image of the elaborated library needs.
+pub fn load_seeded(
+    files: &dyn Files,
+    roots: &[(String, String)],
+    inputs: &[String],
+    seed: &Interner,
+    first: &[String],
+) -> Session {
     // A name a pattern on a module binds at the top level hides a root, and
     // whether the pattern binds it is known only once the module it takes
     // names from is read. The graph is read with every such name bound; a
@@ -56,7 +72,11 @@ pub fn load(files: &dyn Files, roots: &[(String, String)], inputs: &[String]) ->
     let mut unbound: BTreeSet<Unbound> = BTreeSet::new();
     loop {
         let mut loader = Loader::new(files, &unbound);
+        loader.session.interner = seed.clone();
         let found = loader.take_inputs(roots, inputs);
+        for path in first {
+            let _ = loader.open(path);
+        }
         for path in &found {
             if let Some(id) = loader.input_module(path) {
                 loader.visit(id);

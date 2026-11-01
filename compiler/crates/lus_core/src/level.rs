@@ -120,7 +120,7 @@ pub struct LevelMark {
 /// # Called by
 ///
 /// `crate::conv::Conversion`, `lus_elab::ctx::Ctx`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct LevelGraph {
     /// Every constraint, in the order it was added.
     edges: Vec<LevelEdge>,

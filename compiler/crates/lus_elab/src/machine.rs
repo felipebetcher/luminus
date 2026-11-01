@@ -104,7 +104,7 @@ pub enum Part {
 
 /// What the checker learned of one async function, kept from the definition
 /// of one part to the next.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Machine<'s> {
     /// The tree of `name#plain`, once built.
     plain: Option<Built<'s>>,
@@ -158,6 +158,7 @@ pub(crate) fn settle_seen(ctx: &mut Ctx, function: ExprId) -> Elab<()> {
 }
 
 /// A tree built for some parts of an async function.
+#[derive(Clone)]
 struct Built<'s> {
     tree: &'s Ast,
     /// Its number among the trees of the run, which keeps its origins apart.
