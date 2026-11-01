@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::llvm::EmitError;
 use crate::llvm::ty::{tag_text, variant_def};
-use crate::rir::{Program, Ty, VariantDef, VariantId};
+use crate::rir::{MOST_NESTING, Program, Ty, VariantDef, VariantId};
 
 /// The LLVM type of a machine word.
 pub const WORD: &str = "i64";
@@ -83,19 +83,6 @@ pub fn defined(kind: &str) -> &'static str {
 /// one assigned (`lang.md` 5), so a store of it writes nothing, and a slot
 /// that holds it is never said `noundef` ([`crate::llvm::ty::scalars_defined`]).
 pub const UNUSED: &str = "poison";
-
-/// The zero of an LLVM type: null for an address, as the constructor of a
-/// niche that holds nothing is.
-pub fn zero_of(kind: &str) -> &'static str {
-    match kind {
-        BIT => "false",
-        ADDRESS => "null",
-        FLOAT | DOUBLE => "0.0",
-        // The one zero LLVM writes the same for every type.
-        BYTE => "zeroinitializer",
-        _ => "0",
-    }
-}
 
 /// Where every scalar of a variant sits: the type of the tag, the type of each
 /// slot, and the slots each field of each constructor takes.
@@ -172,11 +159,6 @@ impl Slots {
         None
     }
 }
-
-/// How deep one variant may hold another: the one limit of nesting of the
-/// runtime IR. A program that goes deeper is refused here and by the
-/// verifier, so what `verify` accepts, `emit` builds.
-pub const MOST_NESTING: usize = crate::rir::MOST_NESTING;
 
 /// How many LLVM scalars one variant may take, the tag counted. The same two
 /// limits hold in the verifier.
@@ -387,7 +369,7 @@ pub fn make_operands(
     if slots.niche().is_some() {
         // The address, or null for the constructor that holds nothing.
         return Ok(match fields {
-            [] => vec![zero_of(ADDRESS).to_string()],
+            [] => vec!["null".to_string()],
             [one] => one.clone(),
             _ => {
                 return Err(EmitError::Broken(format!(
@@ -509,9 +491,6 @@ mod tests {
         }];
         let slots = slots_of(&program, VariantId::new(0)).expect("the slots");
         assert_eq!(slots.scalar_types(), vec![WORD, OCTET, WORD, BYTE]);
-        // A slot a constructor leaves alone holds a zero of its type.
-        assert_eq!(zero_of(OCTET), "0");
-        assert_eq!(zero_of(BYTE), "zeroinitializer");
     }
     use crate::rir::CtorDef;
 
@@ -870,12 +849,5 @@ mod tests {
             fields_of(&program, VariantId::new(5), 1, &value),
             Ok(Vec::new())
         );
-    }
-
-    #[test]
-    fn a_zero_is_the_one_of_its_type() {
-        assert_eq!(zero_of("i1"), "false");
-        assert_eq!(zero_of("i64"), "0");
-        assert_eq!(zero_of("ptr"), "null");
     }
 }
