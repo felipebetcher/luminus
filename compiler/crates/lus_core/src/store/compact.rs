@@ -108,6 +108,7 @@ impl TermStore {
             moved_decided: IdMap::default(),
         };
         self.hashes.truncate(mark.terms);
+        self.summaries.truncate(mark.terms);
         tail
     }
 }

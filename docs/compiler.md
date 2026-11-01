@@ -498,7 +498,13 @@ equal to a node of the store, at the same origin, gives back that node
 node that holds a list of its own, a call, a function, a tuple, a `let`, a
 `match`, is made anew at each add, and so is a node made apart for what an
 overwrite writes later (`TermStore::add_apart`). Functions, calls
-and tuples are n-ary. Evaluation (`eval`) is normalization by evaluation
+and tuples are n-ary. Beside each node the store keeps a summary, made at
+the add from the summaries of its children (`store/summary.rs`), as Lean 4
+keeps one in each `Expr`: whether it holds an unknown, one more than the
+largest index it names, and the indices below 64 it names. `zonk`, the
+search for an unsolved unknown and `strict::free_variables` stop at a node
+whose summary answers. A node made apart may be overwritten, so its summary,
+and that of every node above it, says nothing. Evaluation (`eval`) is normalization by evaluation
 with glued values: a call of a definition keeps the call as written and its
 unfolding. Conversion (`conv`) is one traversal and is unification too.
 A local function and a `loop` are one term, a `Fix`, and an `unbounded` one
