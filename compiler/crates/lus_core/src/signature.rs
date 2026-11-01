@@ -699,11 +699,13 @@ impl Signature {
     ///
     /// # Cost
     ///
-    /// One lookup and a write, then [`Signature::forget_class_formulas`], which
-    /// clears and allocates four vectors with a cell for each global and each type
-    /// former. So it is linear in the size of the signature on every call, and the
-    /// elaborator calls it once for each definition: a file of `n` definitions costs
-    /// the square of `n` in these calls, and loses every class formula.
+    /// One lookup and a write, then [`Signature::forget_binder_classes`] for a
+    /// definition, which clears and allocates two vectors with a cell for
+    /// each global, and [`Signature::forget_class_formulas`] for any other
+    /// global, which clears every class formula too. So it is linear in the
+    /// number of globals on every call, and the elaborator calls it once for
+    /// each definition: a file of `n` definitions costs the square of `n` in
+    /// these calls.
     ///
     /// # Called by
     ///
@@ -720,8 +722,15 @@ impl Signature {
             self.undo.push(Undo::Global(id, *decl));
         }
         decl.body = Some(body);
-        // A field whose type names this global now has the class of the body.
-        self.forget_class_formulas();
+        // A field whose type names this global now has the class of the
+        // body. A class formula that read a definition without its body was
+        // not kept, so for a definition the formulas kept stand, and only
+        // what binders read off the class of their types is forgotten.
+        if decl.kind == GlobalKind::Def {
+            self.forget_binder_classes();
+        } else {
+            self.forget_class_formulas();
+        }
         Ok(())
     }
 
@@ -1402,6 +1411,12 @@ impl Signature {
         self.known_formulas.clear();
         self.known_formulas
             .resize_with(self.type_cons.len(), OnceLock::new);
+        self.forget_binder_classes();
+    }
+
+    /// Empties what is read off the class of the type of each binder of a
+    /// global, one cell for each global.
+    fn forget_binder_classes(&mut self) {
         // Whether a binder holds a code address is read off the class of
         // its type.
         self.code_binders.clear();
@@ -1940,7 +1955,7 @@ mod tests {
     }
 
     #[test]
-    fn a_body_a_type_or_the_builtins_forget_every_formula() {
+    fn a_type_or_the_builtins_forget_every_formula_and_a_first_body_the_binders() {
         let mut store = TermStore::new();
         let mut signature = Signature::new();
         let nat = a_type(&mut signature, &mut store, 1);
@@ -1954,10 +1969,12 @@ mod tests {
         });
         let kept = ClassFormula::Constant(Class::One);
         signature.keep_class_formula(nat, kept.clone());
+        signature.keep_code_binders(id, vec![true]);
         let body = a_term(&mut store);
         assert_eq!(signature.set_global_body(id, body), Ok(()));
-        assert_eq!(signature.class_formula(nat), None);
-        signature.keep_class_formula(nat, kept.clone());
+        // A formula that read the global without its body was not kept.
+        assert_eq!(signature.class_formula(nat), Some(&kept));
+        assert_eq!(signature.code_binders(id), None);
         let other = a_term(&mut store);
         assert_eq!(signature.set_global_ty(id, other), Ok(()));
         assert_eq!(signature.class_formula(nat), None);
