@@ -274,7 +274,7 @@ pub fn entry_text(
         program,
         layouts,
         dialect,
-        names: Names::new(),
+        names: Names::default(),
         allocas: String::new(),
         body: String::new(),
         here: "b0".to_string(),

@@ -287,7 +287,7 @@ impl<'a> Func<'a> {
         let ends = ends(program, layouts, &types, function);
         // The `alloca` of a call has to stand in the entry block, so the names
         // are taken before anything is written.
-        let mut names = Names::new();
+        let mut names = Names::default();
         let mut allocas = Vec::new();
         let landings = landings(program, function, &mut names, &mut allocas)?;
         // The block of memory a struct crosses to C in is an `alloca` of the
