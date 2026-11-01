@@ -97,19 +97,12 @@ impl Steps {
     pub const DEFAULT: Steps = Steps(100_000_000);
 }
 
-impl Default for Steps {
-    fn default() -> Self {
-        Steps::DEFAULT
-    }
-}
-
 /// Whether a run checks the facts a proof gave, or trusts them as the emitter
 /// does.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Strict {
     /// `nuw`, `nsw` and `inbounds` change nothing, and an `unreachable` end is
     /// [`InterpError::Unreachable`].
-    #[default]
     No,
     /// An `add`, `sub` or `mul` marked `nuw` or `nsw` that wraps, an `elemaddr`
     /// marked `inbounds` whose address leaves the block of its base, a
@@ -741,14 +734,17 @@ impl Memory {
     }
 
     fn read_word(&self, address: u64) -> Result<u64, InterpError> {
-        let bytes = self.read(address, 8)?;
-        let mut word = [0u8; 8];
-        word.copy_from_slice(bytes);
-        Ok(u64::from_le_bytes(word))
+        self.read_number(address, 8)
     }
 
-    fn read_byte(&self, address: u64) -> Result<u8, InterpError> {
-        Ok(self.read(address, 1)?.first().copied().unwrap_or(0))
+    /// The number of `bytes` bytes at an address, the lowest first.
+    fn read_number(&self, address: u64, bytes: u64) -> Result<u64, InterpError> {
+        let found = self.read(address, bytes.min(8))?;
+        let mut word = [0u8; 8];
+        for (into, byte) in word.iter_mut().zip(found) {
+            *into = *byte;
+        }
+        Ok(u64::from_le_bytes(word))
     }
 
     fn write_word(&mut self, address: u64, word: u64) -> Result<(), InterpError> {
@@ -854,27 +850,18 @@ fn place_data(
             let word = match scalar {
                 Scalar::Word(word) | Scalar::Int(_, word) => word,
                 Scalar::Null => 0,
-                Scalar::String(id) => strings
-                    .get(id.index() as usize)
-                    .copied()
-                    .ok_or_else(|| broken("no string has this id"))?,
-                Scalar::Data(id) => data
-                    .get(id.index() as usize)
-                    .copied()
-                    .ok_or_else(|| broken("no constant has this id"))?,
+                Scalar::String(id) => at_id(strings, id.index(), "no string has this id")?,
+                Scalar::Data(id) => at_id(&data, id.index(), "no constant has this id")?,
                 Scalar::Code(func) => u64::from(func.index()) + 1,
-                Scalar::DataAt(id, by) => data
-                    .get(id.index() as usize)
-                    .map(|start| start.wrapping_add(by))
-                    .ok_or_else(|| broken("no constant has this id"))?,
-                Scalar::Declared(id) => declared
-                    .get(id.index() as usize)
-                    .copied()
-                    .ok_or_else(|| broken("no declared value has this id"))?,
-                Scalar::DeclaredAt(id, by) => declared
-                    .get(id.index() as usize)
-                    .map(|start| start.wrapping_add(by))
-                    .ok_or_else(|| broken("no declared value has this id"))?,
+                Scalar::DataAt(id, by) => {
+                    at_id(&data, id.index(), "no constant has this id")?.wrapping_add(by)
+                }
+                Scalar::Declared(id) => {
+                    at_id(declared, id.index(), "no declared value has this id")?
+                }
+                Scalar::DeclaredAt(id, by) => {
+                    at_id(declared, id.index(), "no declared value has this id")?.wrapping_add(by)
+                }
             };
             let size = layouts
                 .of_ty(scalar.ty())
@@ -1540,24 +1527,17 @@ impl<'a> Machine<'a> {
                 Self::of_bits(*to, float::to_float(*from, *signed, *to, x))?
             }
             Op::ConstNull => Value::Ptr(0),
-            Op::ConstString(id) => Value::Ptr(
-                self.strings
-                    .get(id.index() as usize)
-                    .copied()
-                    .ok_or_else(|| broken("no string has this id"))?,
-            ),
-            Op::ConstData(id) => Value::Ptr(
-                self.data
-                    .get(id.index() as usize)
-                    .copied()
-                    .ok_or_else(|| broken("no constant has this id"))?,
-            ),
-            Op::ConstDeclared(id) => Value::Ptr(
-                self.declared
-                    .get(id.index() as usize)
-                    .copied()
-                    .ok_or_else(|| broken("no declared value has this id"))?,
-            ),
+            Op::ConstString(id) => {
+                Value::Ptr(at_id(&self.strings, id.index(), "no string has this id")?)
+            }
+            Op::ConstData(id) => {
+                Value::Ptr(at_id(&self.data, id.index(), "no constant has this id")?)
+            }
+            Op::ConstDeclared(id) => Value::Ptr(at_id(
+                &self.declared,
+                id.index(),
+                "no declared value has this id",
+            )?),
             Op::ConstCode(func) => {
                 self.function(*func)?;
                 Value::Code(*func)
@@ -1973,23 +1953,13 @@ impl<'a> Machine<'a> {
         match ty {
             Ty::I64 => Ok(Value::I64(self.memory.read_word(address)?)),
             Ty::F64 => Ok(Value::F64(self.memory.read_word(address)?)),
-            Ty::F32 => {
-                let mut word = [0u8; 4];
-                for (into, from) in word.iter_mut().zip(self.memory.read(address, 4)?) {
-                    *into = *from;
-                }
-                Ok(Value::F32(u32::from_le_bytes(word)))
-            }
-            Ty::I8 => Ok(Value::I8(self.memory.read_byte(address)?)),
+            Ty::F32 => Ok(Value::F32(self.memory.read_number(address, 4)? as u32)),
+            Ty::I8 => Ok(Value::I8(self.memory.read_number(address, 1)? as u8)),
             Ty::I16 | Ty::I32 => {
                 let size = u64::from(int::width(ty) / 8);
-                let mut word = [0u8; 8];
-                for (into, from) in word.iter_mut().zip(self.memory.read(address, size)?) {
-                    *into = *from;
-                }
-                Self::made(ty, u64::from_le_bytes(word))
+                Self::made(ty, self.memory.read_number(address, size)?)
             }
-            Ty::Byte => Ok(Value::Byte(self.memory.read_byte(address)?)),
+            Ty::Byte => Ok(Value::Byte(self.memory.read_number(address, 1)? as u8)),
             Ty::Ptr => Ok(Value::Ptr(self.memory.read_word(address)?)),
             Ty::Code => {
                 let word = self.memory.read_word(address)?;
@@ -2040,6 +2010,7 @@ impl<'a> Machine<'a> {
                 let (tag, ctor) = match layout.held {
                     Some(held) => {
                         let value = self
+                            .memory
                             .read_number(address.wrapping_add(held.niche.at), held.niche.width)?;
                         let count = u32::try_from(def.ctors.len()).unwrap_or(u32::MAX);
                         let ctor = (0..count)
@@ -2048,7 +2019,7 @@ impl<'a> Machine<'a> {
                         (value, Some(ctor))
                     }
                     None => {
-                        let tag = self.read_number(
+                        let tag = self.memory.read_number(
                             address.wrapping_add(layout.tag_offset),
                             layout.tag_size,
                         )?;
@@ -2082,16 +2053,6 @@ impl<'a> Machine<'a> {
                 })
             }
         }
-    }
-
-    /// The number of `bytes` bytes at an address, the lowest first.
-    fn read_number(&self, address: u64, bytes: u64) -> Result<u64, InterpError> {
-        let found = self.memory.read(address, bytes.min(8))?;
-        let mut word = [0u8; 8];
-        for (into, byte) in word.iter_mut().zip(found) {
-            *into = *byte;
-        }
-        Ok(u64::from_le_bytes(word))
     }
 
     /// Writes a value at an address, as the emitter lays it out. A variant
@@ -2186,6 +2147,14 @@ fn slot_count(function: &Function) -> usize {
         }
     }
     most
+}
+
+/// The address a table of static memory keeps for an id.
+fn at_id(table: &[u64], index: u32, what: &str) -> Result<u64, InterpError> {
+    table
+        .get(index as usize)
+        .copied()
+        .ok_or_else(|| broken(what))
 }
 
 fn broken(what: &str) -> InterpError {
