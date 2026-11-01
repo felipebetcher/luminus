@@ -2262,8 +2262,7 @@ fn keep_left_out(ctx: &mut Ctx, shape: &Shape<'_>, left: &[(usize, Lvl)]) -> Ela
     else {
         return Ok(());
     };
-    let Some(root_ty) = ctx.local_at(root).map(|local| local.ty.clone())
-    else {
+    let Some(root_ty) = ctx.local_at(root).map(|local| local.ty.clone()) else {
         return Ok(());
     };
     // The width of each record on the way down, and of the one the pattern
@@ -3906,7 +3905,7 @@ pub(crate) fn match_fields(
             return Err(by_position(ctx, label, shown));
         }
         if slots.get(at).copied().flatten().is_some() {
-            return Err(given_twice(ctx, label));
+            return Err(crate::lambda::given_twice(ctx, label));
         }
         if let Pat::Wildcard = ctx.pat(inner) {
             return Err(leave_it_out(ctx, label, field.pat));
@@ -4431,22 +4430,6 @@ fn by_position(ctx: &mut Ctx, label: Ident, shown: Shown) -> ElabError {
         label.span,
         format!("{what} takes `{text}` by position: write the pattern alone, in its place"),
         &format!("{what} takes its fields by position"),
-    )
-}
-
-/// LUS2020: one field given twice: an entry is written once (`lang.md`
-/// 2.3 and section 8).
-fn given_twice(ctx: &mut Ctx, label: Ident) -> ElabError {
-    let text = ctx.text(label.sym).to_string();
-    let loc = ctx.loc_of_span(label.span);
-    ElabError::of(
-        Diagnostic::new(
-            codes::ENTRY_NOT_WRITTEN_AS_ASKED,
-            loc,
-            format!("`{text}` is given twice: write it once"),
-        )
-        .with_data("entry", Data::str(text))
-        .with_data("rule", Data::str("once")),
     )
 }
 

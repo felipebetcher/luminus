@@ -8194,9 +8194,6 @@ impl Lowering<'_, '_, '_, '_> {
         })
     }
 
-    /// The levels a term names, under `depth` binders, read through the
-    /// value of each transparent binding: such a binding is no field, its
-    /// value is written where it is read.
     /// How the local a transparent binding names is held, where its value is
     /// that local or a field of it, held in the program; `None` otherwise.
     fn alias_held(&self, seen: &Seen, level: u32, local: &SeenLocal) -> Option<Held> {
