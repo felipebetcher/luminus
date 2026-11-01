@@ -808,7 +808,7 @@ impl Run<'_, '_> {
                 goal: in_range,
                 proof: range_proof,
             }];
-            let instance = if self.convertible(index, k)? {
+            let instance = if convertible(self.cx, self.scope, index, k)? {
                 at_k
             } else {
                 // `content_at(upd, j)` is `content_at(upd, k)` by `cong` over the
@@ -822,9 +822,23 @@ impl Run<'_, '_> {
                     Term::Global(n.content_at),
                     &[t.clone(), content.clone(), k.clone()],
                 )?;
-                let family = self.family(current, &[2], &nat)?;
-                let lifted = self.cong((&nat, &content_ty), family, (index, k), same_proof)?;
-                self.trans(&content_ty, (current, &moved, w), lifted, at_k)?
+                let family = family(self.cx, self.scope, current, &[2], &nat)?;
+                let lifted = cong(
+                    self.cx,
+                    self.scope,
+                    (&nat, &content_ty),
+                    family,
+                    (index, k),
+                    same_proof,
+                )?;
+                trans(
+                    self.cx,
+                    self.scope,
+                    &content_ty,
+                    (current, &moved, w),
+                    lifted,
+                    at_k,
+                )?
             };
             return self.record(
                 Rule::Lemma(Lemma::ContentAtUpdateSame),
@@ -1149,7 +1163,7 @@ impl Run<'_, '_> {
         if !matches!(read, Value::Ctor(..) | Value::Nat(_)) {
             return Ok(None);
         }
-        let Some(proof) = self.refl(&ty, &read)? else {
+        let Some(proof) = refl(self.cx, self.scope, &ty, &read)? else {
             return Ok(None);
         };
         self.gathered.steps.push(Step {
@@ -1171,18 +1185,18 @@ impl Run<'_, '_> {
             let Some((proof, ty)) = self.scope.hypotheses.get(at).cloned() else {
                 continue;
             };
-            let Some((a_ty, left, right)) = self.sides_of_eq(&ty)? else {
+            let Some((a_ty, left, right)) = sides_of_eq(self.cx, &ty)? else {
                 continue;
             };
             let number = u32::try_from(at).unwrap_or(u32::MAX);
             // The head of the other side is read first: it is one force,
             // where the conversion may unfold both sides.
-            if self.known_list(&right)? && self.convertible(value, &left)? {
+            if self.known_list(&right)? && convertible(self.cx, self.scope, value, &left)? {
                 let proof = self.quote(&proof)?;
                 self.push_step(Rule::Hypothesis(number), path, value, &right, a_ty, proof);
                 return Ok(Some(right));
             }
-            if self.known_list(&left)? && self.convertible(value, &right)? {
+            if self.known_list(&left)? && convertible(self.cx, self.scope, value, &right)? {
                 let Some(sym) = self.cx.signature().builtins().global(Known::PreludeSym) else {
                     continue;
                 };
@@ -1229,7 +1243,7 @@ impl Run<'_, '_> {
         proof: TermId,
     ) -> Result<Option<Value>, CoreError> {
         let proved = type_of_at(self.cx, self.scope.levels, self.scope.locals, proof, 0)?;
-        let Some((_, _, contractum)) = self.sides_of_eq(&proved)? else {
+        let Some((_, _, contractum)) = sides_of_eq(self.cx, &proved)? else {
             return Ok(None);
         };
         self.gathered.steps.push(Step {
@@ -1642,43 +1656,6 @@ impl Run<'_, '_> {
     fn equation(&mut self, ty: &Value, a: &Value, b: &Value) -> Result<Value, CoreError> {
         let eq = self.builtin(|b| b.type_con(Known::PreludeEq))?;
         self.value(Term::TypeCon(eq), &[ty.clone(), a.clone(), b.clone()])
-    }
-
-    fn sides_of_eq(&mut self, ty: &Value) -> Result<Option<(Value, Value, Value)>, CoreError> {
-        sides_of_eq(self.cx, ty)
-    }
-
-    fn convertible(&mut self, a: &Value, b: &Value) -> Result<bool, CoreError> {
-        convertible(self.cx, self.scope, a, b)
-    }
-
-    fn refl(&mut self, ty: &Value, value: &Value) -> Result<Option<TermId>, CoreError> {
-        refl(self.cx, self.scope, ty, value)
-    }
-
-    /// `function (x: A) { term with x at path }`.
-    fn family(&mut self, term: &Value, path: &[u32], a: &Value) -> Result<TermId, CoreError> {
-        family(self.cx, self.scope, term, path, a)
-    }
-
-    fn cong(
-        &mut self,
-        types: (&Value, &Value),
-        family: TermId,
-        sides: (&Value, &Value),
-        eq: TermId,
-    ) -> Result<TermId, CoreError> {
-        cong(self.cx, self.scope, types, family, sides, eq)
-    }
-
-    fn trans(
-        &mut self,
-        ty: &Value,
-        ends: (&Value, &Value, &Value),
-        ab: TermId,
-        bc: TermId,
-    ) -> Result<TermId, CoreError> {
-        trans(self.cx, self.scope, ty, ends, ab, bc)
     }
 }
 
