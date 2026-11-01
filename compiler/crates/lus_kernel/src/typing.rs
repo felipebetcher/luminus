@@ -58,7 +58,7 @@ pub struct Local {
 /// hole are erased; what a binder held `tracked` is given is tracked, and so
 /// is the body of a tracked function; the rest is as the position around it
 /// is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Position {
     /// What runs.
     #[default]
@@ -1992,7 +1992,9 @@ const FACT_DEPTH: u32 = 4;
 /// class (`lang.md` 2.5, 3.8). What is captured is held at `0`, so a token
 /// in it counts as objective. What `Objective` does not decide by looking
 /// is read from the facts in scope: the variables of type `Objective(X)`,
-/// and the fields of that type of the variables in scope.
+/// and the fields of that type of the variables in scope. A type found
+/// capturable under the same locals in the check of the same global is not
+/// judged again ([`LocalFacts`]).
 fn objective_captures<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2014,6 +2016,9 @@ fn objective_captures<S: Terms>(
         let Some(ty) = path_type(kernel, cx, lvl, &path)? else {
             continue;
         };
+        if kernel.local_facts.was_captured(kernel.global, &ty, cx) {
+            continue;
+        }
         let facts = match &mut facts {
             Some(facts) => facts,
             None => facts.insert(facts_in_scope(kernel, cx)?),
@@ -2021,6 +2026,7 @@ fn objective_captures<S: Terms>(
         if !crate::objective::captured(kernel, cx, &ty, facts)? {
             return Err(kernel.refuse(at, Why::Subjective));
         }
+        kernel.local_facts.keep_captured(ty, cx);
     }
     Ok(())
 }
@@ -2291,16 +2297,68 @@ fn facts_in_scope<S: Terms>(
 /// local once. The type is kept with its facts, so its address is not reused
 /// while the entry lives.
 ///
+/// The types a lambda of the same global was found to capture, each under
+/// the very locals it was judged under, are kept too: the facts are those of
+/// the locals, so the same type under the same locals is judged alike, and a
+/// lambda typed again reads none of them again.
+///
 /// # Invariants
 ///
-/// `by_local` holds what was read in the check of `global` only, and is emptied
-/// when another global is checked. Each entry keeps the type it was read from, so
-/// the address in its key is not reused while the entry is there.
+/// `by_local` and `captured` hold what was read in the check of `global` only,
+/// and are emptied when another global is checked. Each entry keeps the type
+/// it was read from, and the context it was judged under, so the addresses in
+/// its key are not reused while the entry is there.
 #[derive(Default)]
 pub(crate) struct LocalFacts {
     /// The global whose locals these are.
     global: Option<GlobalId>,
     by_local: FxMap<(Lvl, usize), (Value, Vec<Value>)>,
+    captured: FxMap<CapturedKey, (Value, Context)>,
+}
+
+/// What a type judged capturable is known by: the address of the type, the
+/// list of locals of the context by the addresses of its parts and its
+/// length, and its position.
+type CapturedKey = (usize, usize, usize, usize, Position);
+
+impl LocalFacts {
+    fn captured_key(ty: &Value, cx: &Context) -> CapturedKey {
+        (
+            ty.address(),
+            Rc::as_ptr(&cx.entries.chunks) as usize,
+            cx.entries
+                .tail
+                .as_ref()
+                .map_or(0, |tail| Rc::as_ptr(tail) as usize),
+            cx.entries.len,
+            cx.position,
+        )
+    }
+
+    /// Whether a lambda of `global` was found to capture `ty` under the very
+    /// locals of `cx`, at its position.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in a table.
+    fn was_captured(&self, global: GlobalId, ty: &Value, cx: &Context) -> bool {
+        self.global == Some(global)
+            && self
+                .captured
+                .get(&Self::captured_key(ty, cx))
+                .is_some_and(|(kept, under)| {
+                    kept.same(ty)
+                        && under.same_locals(cx)
+                        && under.position == cx.position
+                        && under.tracked_function == cx.tracked_function
+                })
+    }
+
+    /// Keeps that a lambda may capture `ty` under the locals of `cx`.
+    fn keep_captured(&mut self, ty: Value, cx: &Context) {
+        self.captured
+            .insert(Self::captured_key(&ty, cx), (ty, cx.clone()));
+    }
 }
 
 /// `ty`, the type of `value`, and the types of the fields of `value` when
