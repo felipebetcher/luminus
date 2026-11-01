@@ -605,7 +605,8 @@ fn in_front(
     // A construct whose value nothing reads and no path gives, one whose
     // every branch never returns, has no value: the `Unit` of a block with
     // no tail (`lang.md` 2.6, 2.7).
-    if inferred && matches!(ctx.force(&expected)?, Value::Flex(..)) {
+    let defaulted = inferred && matches!(ctx.force(&expected)?, Value::Flex(..));
+    if defaulted {
         let (unit, _) = unit_of(ctx, ctx.expr_loc(block))?;
         let none = lus_core::value::Args::from(Vec::new());
         ctx.unify(origin, &expected, &Value::TypeCon(unit, none))?;
@@ -614,8 +615,13 @@ fn in_front(
         // A loop that changes no local from outside, where the statement
         // binds nothing in front of it, was elaborated as it would be where
         // it stands: the statement reads its term, as it reads a quiet walk
-        // of a `match` (`lang.md` 2.7).
-        if matches!(ctx.expr(block), Expr::Loop(_)) && !crate::hoist::binds_before(ctx, block) {
+        // of a `match` (`lang.md` 2.7). The `Unit` given above to a value
+        // whose type nothing says holds in front only: where it stands the
+        // type is found, or is an error, so such a loop is elaborated again.
+        if !defaulted
+            && matches!(ctx.expr(block), Expr::Loop(_))
+            && !crate::hoist::binds_before(ctx, block)
+        {
             ctx.set_in_front(block, Some(InFront::Made(term, expected.clone())));
             let made = body(ctx);
             ctx.set_in_front(block, None);
