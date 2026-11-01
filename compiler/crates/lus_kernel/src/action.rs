@@ -36,10 +36,10 @@ use crate::{Kernel, Refusal, Why, class, ending, forms, running};
 /// # Cost
 ///
 /// Reads the whole cycle of `id` through [`is_action`], not only `id`. For each
-/// member of the cycle it walks the body three times: [`running::mentions`]
-/// twice (once in [`called_by`], once in [`runs_loop_that_acts`]), each a walk
-/// of the body as a tree with no table of seen terms, and [`binds_cell_in`]
-/// once, a walk of the body with a table of seen terms. It also evaluates the
+/// member of the cycle it walks the body twice: [`running::mentions`] once,
+/// in [`running_in`], a walk of the body as a tree with no table of seen
+/// terms, and [`binds_cell_in`] once, a walk of the body with a table of seen
+/// terms. It also evaluates the
 /// type of each member and reads its class once. Then a fixpoint over the calls
 /// of the cycle: at most one round per member, each round scanning every
 /// member's callees. [`crate::check_rest`] calls this once per global, and
@@ -104,14 +104,15 @@ fn is_action<S: Terms>(
             calls.push((member, BTreeSet::new()));
             continue;
         }
-        let called = called_by(kernel, member)?;
+        let found = running_in(kernel, member)?;
+        let called = found.globals;
         let outside = called
             .iter()
             .any(|callee| !cycle.contains(callee) && kernel.is_action(*callee));
         if outside
             || acts_by_type(kernel, member)?
             || binds_cell(kernel, member)?
-            || runs_loop_that_acts(kernel, member)?
+            || found.acting_loop
             || kernel.calls_through_once.contains(&member)
         {
             actions.insert(member);
@@ -203,24 +204,6 @@ fn binds_cell<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<bool, Re
     binds_cell_in(kernel, body)
 }
 
-/// True when the body of the global `id` runs, where it runs, a loop that
-/// is an action by its type: a loop is a function called where it is
-/// written (`lang.md` 2.14), so the body calls an action (rule 6 of 1.3). A
-/// loop that is one by its body mentions what makes it one in the body of
-/// `id` too.
-fn runs_loop_that_acts<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    id: GlobalId,
-) -> Result<bool, Refusal> {
-    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
-        return Ok(false);
-    };
-    if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
-        return Ok(false);
-    }
-    Ok(running::mentions(kernel, body, 0, &[])?.acting_loop)
-}
-
 /// True when `body` binds a local with an address (`lang.md` 2.10).
 fn binds_cell_in<S: Terms>(kernel: &Kernel<'_, S>, body: TermId) -> Result<bool, Refusal> {
     let store = kernel.store;
@@ -256,22 +239,24 @@ fn binds_cell_in<S: Terms>(kernel: &Kernel<'_, S>, body: TermId) -> Result<bool,
     Ok(false)
 }
 
-/// The globals the body of `id` mentions where it runs (see
-/// [`running::mentions`]): `twice(f = boxed, n = a)` hands `boxed` to
-/// `twice`, which calls it (rule 6 of `lang.md` 1.3, as 2.8 reads what may
-/// not end). A definition erased by its type runs nothing, and a
-/// declaration has no body.
-fn called_by<S: Terms>(
+/// What the body of `id` mentions where it runs (see [`running::mentions`]):
+/// the globals, as `twice(f = boxed, n = a)` hands `boxed` to `twice`, which
+/// calls it (rule 6 of `lang.md` 1.3, as 2.8 reads what may not end), and
+/// whether it runs a loop that is an action by its type: a loop is a
+/// function called where it is written (2.14). A loop that is one by its
+/// body mentions what makes it one in the body of `id` too. A definition
+/// erased by its type runs nothing, and a declaration has no body.
+fn running_in<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
-) -> Result<BTreeSet<GlobalId>, Refusal> {
+) -> Result<running::Mentions, Refusal> {
     let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
-        return Ok(BTreeSet::new());
+        return Ok(running::Mentions::default());
     };
     if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
-        return Ok(BTreeSet::new());
+        return Ok(running::Mentions::default());
     }
-    Ok(running::mentions(kernel, body, 0, &[])?.globals)
+    running::mentions(kernel, body, 0, &[])
 }
 
 /// True when a part of `term`, typed already in `cx`, holds an action: a

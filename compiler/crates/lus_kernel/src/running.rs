@@ -105,7 +105,7 @@ impl Scope {
 ///
 /// # Called by
 ///
-/// `crate::action::called_by`, `crate::action::runs_loop_that_acts`,
+/// `crate::action::running_in`,
 /// `crate::action::read_loop_body`.
 pub(crate) fn mentions<S: Terms>(
     kernel: &mut Kernel<'_, S>,
