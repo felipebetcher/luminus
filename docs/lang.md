@@ -1412,11 +1412,12 @@ unknown. Implicit arguments written by name are checked before the other
 arguments, so in `cast(value = content, Family = function (x) { Vec(x) },
 eq = same)` the family is known when the type of `content` is compared with
 `Family(from)`. A lambda for a tracked function type whose type still holds
-an unknown after the other arguments is checked after the tokens of its call
-are found (section 4.6): its tokens are its binders, and a token that the
-call finds may be what fixes their types. In `atomic.at_step(Q = Guards(...),
-step = function () { ... })` the `kept` that is found fixes `P`, and the body
-of `step` then finds its tokens in `held: P`.
+an unknown after the other arguments, or that no other argument follows, is
+checked after the tokens of its call are found (section 4.6): its tokens are
+its binders, and a token that the call finds may be what fixes their types.
+In `atomic.at_step(Q = Guards(...), step = function () { ... })` the `kept`
+that is found fixes `P`, and the body of `step` then finds its tokens in
+`held: P`.
 
 **Unification.** Unification is higher-order pattern unification: an
 unknown applied to distinct bound variables is solved, and any other
