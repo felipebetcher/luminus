@@ -338,7 +338,7 @@ Each program is checked with the library of the repository:
 compiler/target/debug/lus check --root std=std DIR/main.lus
 ```
 
-## 7. A match on `rem(a, 2)` whose branches are holes is refused by the kernel
+## 80. A match on `rem(a, 2)` whose branches are holes is refused by the kernel
 
 The checker accepts `and_bit`, and the kernel refuses it (LUS7001, "the type of this term is not the type its place asks for"). The `.Zero` case of `s` matches on `rem(a, 2)` and closes each branch with a hole; with the match replaced by one hole, `.Zero { _ }`, both accept it. The match refines the goal and not the hypothesis `unfold`, so the two sides may read the branch's goal at different types.
 
@@ -401,7 +401,7 @@ error[LUS7001]: the kernel refuses a definition the checker accepted: the type o
 24 | and_bit = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: Lt(s, w))
 ```
 
-## 8. `bitwise` at a closed width: the checker reduces it in a hole's goal, the kernel reads an atom
+## 81. `bitwise` at a closed width: the checker reduces it in a hole's goal, the kernel reads an atom
 
 The prelude says `bitwise` is an atom to a hole. In the goal of a hole, the checker reads `bitwise(.And, 0, a, b)` as `0` and the kernel as an atom, so the certificate does not match (LUS7001). Writing the proof as a term, `le_zero(n = a)`, passes both.
 
@@ -421,7 +421,7 @@ error[LUS7001]: the kernel refuses a definition the checker accepted: the kernel
 
 # More found by the groups
 
-## 18. An indexed family whose `Self` leaves an implicit parameter out is refused by the kernel
+## 82. An indexed family whose `Self` leaves an implicit parameter out is refused by the kernel
 
 The checker accepts `Cells`; the kernel refuses it (LUS7001, "the type of this term is not the type its place asks for"). `n` is implicit in `Self(at, .Nil)`, found from the type of `at`. Written out, `Self(at, .Nil, n = k)` and the same in the two other `Self`, both accept it.
 
@@ -513,7 +513,7 @@ Which earlier fix closed it was not looked for. Was open. Not the cause of 8: th
 
 A server loop accepts a connection `(file = c, open = co)` and places `handle(file = c, open = co)` in a group. After `member_spawn(...).await`, `placed` gives `Group(gc, reseat(seated, nat(s), .Some(value = args)))`, and the loop's next state is refused (LUS2001): `expected Open(file, NonBlocking), found Open(f#11, NonBlocking)`. The state keeps a copy of `c` (`f#11`), and the `Open` in the arguments still names the binder. This looks like 15 above. Until it is fixed, a group cannot serve connections whose handler holds the connection's `Open`.
 
-## 7. The way back from a cell laid over another's bytes misses the address law
+## 83. The way back from a cell laid over another's bytes misses the address law
 
 A cell of `Ref(u64)` laid over the bytes of a `u64` cell, `value_at(raw = bytes_of(at = word))`, is given back empty as the `u64` cell. The checker makes the move lang.md 2.10 states for the way back: `as_bytes`, then the law `bytes_of_value_at`, then `as_uninit` at `bytes_of(word)`. That last move owes `Aligned(u64, bytes_of(word))`, and the hole fails. Its counterexample gives `bytes_of(value_at(raw = bytes_of(word)))` and `bytes_of(word)` two numbers, though the move it just made says the two addresses are one. The law moved the access and was not stated for the arithmetic. The same two moves written by hand check once `bytes.bytes_of_address` of both cells is in scope.
 
@@ -623,7 +623,7 @@ error[LUS7001]: the kernel refuses a definition the checker accepted: the table 
   = entry: case.main.chosen
 ```
 
-## 10. A fact `prepare` gives that the program leaves unnamed cannot be inferred
+## 84. A fact `prepare` gives that the program leaves unnamed cannot be inferred
 
 The tuple `driver.prepare` gives holds `fact`, the erased fact of the invariant of the task's tokens. A parent that spawns two tasks and binds every field of each tuple but `fact` is refused at the first spawn with LUS2002, "the checker cannot work out `?131`", of type `Invariant(first_n, At(Started(first), first_v), Atomic, level_of(one, (1)))`. Binding it, `fact = first_fact`, checks; the fixtures bind it. A fact left with no name is not used once, so the program owes nothing for it, and the message names no binder to write.
 
@@ -713,7 +713,7 @@ While the step learned to keep a local's cell in the frame, two parts the checke
 The same command checks each program. Seven are fixed, each with a
 program of `compiler/tests/build`; the rest are open.
 
-## 7. An access to an erased array among the arguments of an async function runs the checker out of memory
+## 85. An access to an erased array among the arguments of an async function runs the checker out of memory
 
 Fixed in `54e7be65` (a length hole owed twice in the step), merged at
 `0fecf2f1`: the program below checks in 1.6 s and 55 MB. `io.lus` takes
@@ -744,7 +744,7 @@ once = async function (buffer: Ref(Array(u8, 4)), cells: 0 Array(u8, 4), access:
 main = function () -> u8 { 0 };
 ```
 
-## 8. A function whose result names an access in an equation is refused
+## 86. A function whose result names an access in an equation is refused
 
 Open. A builder of a read or a write request, as `driver.lus` writes one
 for every other request, gives `(want, same: Eq(want, ...))`; where the
@@ -772,7 +772,7 @@ error[LUS2001]: type mismatch: expected `Hold(buffer, access = lent'1)`, found `
   = difference: at = argument 3, expected = lent'1, found = lent
 ```
 
-## 9. A request written where it is awaited kept the tokens it takes
+## 87. A request written where it is awaited kept the tokens it takes
 
 Fixed in `ffedd05`, with `a_request_written_at_its_await_takes_its_token`.
 A request that is a constructor or a local takes its tokens where
@@ -800,7 +800,7 @@ other, on a loop whose turn gives its `Open` state to a request:
   matched to the arguments only inside the first turn (LUS2001,
   `Access(args#.buffer, args#.items)` against `Access(buffer, items)`).
 
-## 11. A loop that writes a buffer at each turn
+## 88. A loop that writes a buffer at each turn
 
 Fixed in `fa85585`, with `a_loop_writes_a_buffer_to_a_connection`. A
 `self` in a branch of a `match` with no `await`, in a loop written
@@ -810,7 +810,7 @@ constructor under its parameters alone, which the fields of `Reply`,
 typed by the request their type is indexed by, do not allow (LUS9003, "a
 core term that cannot be").
 
-## 12. The length proof of a list given for an array names every local
+## 89. The length proof of a list given for an array names every local
 
 Open. A request whose `cells` is a list given for an array,
 `cells = contents(items)`, holds a `Sized` whose proof is a decided hole
@@ -873,7 +873,7 @@ error[LUS2044]: what lives across an `await` cannot be kept: this request names 
   --> main.lus:37:17
 ```
 
-## 13. The kernel refuses the first turn of a loop written again where it mixes a state with what the state kept
+## 90. The kernel refuses the first turn of a loop written again where it mixes a state with what the state kept
 
 Fixed with 33: what `from#` hands the first turn is typed by the fields
 the states start from; fixture
@@ -992,7 +992,7 @@ error[LUS7001]: the kernel refuses a definition the checker accepted: the type o
    = definition: main.twice#step
 ```
 
-## 14. The checker panics on a fact about a loop state used after a stop
+## 91. The checker panics on a fact about a loop state used after a stop
 
 Open, and older than the fixes above: the binary of `5c87472` panics too.
 
@@ -1129,7 +1129,7 @@ main = function () -> u8 { 0 };
 
 # A checker defect found by evented
 
-## 7. A token from a reply, kept across a later `await`, loses its descriptor
+## 92. A token from a reply, kept across a later `await`, loses its descriptor
 
 The reply of a `.Connect` gives the socket's `Open` back, typed at the reply's erased `file`, which the reply's index ties to the request's. Used before the next `await`, it is found at the descriptor the program named. Kept across a later `await`, the state keeps the token at that erased field and not the equation, and a call that asks `Open(file, …)` after it fails. The same holds of `.Accept` and `.Ready`. A program keeps the equation itself: it binds the reply's `file = f` and `here: Eq(f, file) = .Refl;` after the first `await`, and writes `.Refl = here;` after the next.
 
@@ -1203,21 +1203,21 @@ parent = async function (bound: Bound) -> u64 {
 main = function () -> u8 { 0 };
 ```
 
-## 19. A loop handed a token to a child it awaits
+## 93. A loop handed a token to a child it awaits
 
 Fixed in `dc6bfaf0`, with `a_loop_hands_a_token_to_a_child_at_each_turn`.
 A token the future took before the `await` was kept by the state, as a
 token nothing used yet, and the loop written again where the step
 resumed started from it: LUS4001, "`held` is used more than once".
 
-## 20. A token state whose type names a state of class `0`
+## 94. A token state whose type names a state of class `0`
 
 Fixed in `4881d0a4`, with `a_token_state_of_a_loop_is_at_an_erased_state`.
 `8ecc9a4` carried every state of class `0` in `from#` as a proof, and
 `held: Ticket(seen)` named a `seen: Nat` the loop written again no longer
 had (LUS1004). A state the types of the states name stays a state.
 
-## 21. An array local named in the arguments of a task cell loses the cell
+## 95. An array local named in the arguments of a task cell loses the cell
 
 Open. `TaskCell(io.write_all, (..., buffer = data.ref, cells = data))`
 names the local array `data` where its content is meant. After
@@ -1227,7 +1227,7 @@ erased local holding the content works:
 `bytes: 0 Array(u8, 4) = [104, 105, 33, 10];` and `cells = bytes`.
 
 
-## 22. A loop whose buffer's content is a state
+## 96. A loop whose buffer's content is a state
 
 Fixed in `2d953093`, with `a_loop_reads_into_a_buffer_at_each_new_content`.
 A loop whose states are a buffer's content, `content: 0 Array(u8, n)`,
@@ -1239,7 +1239,7 @@ hole at the type the loop declares, and said nothing of the content it
 stood for (LUS4005 at the read). `from#` now carries the proof, and the
 first turn binds it by its name.
 
-## 23. Two type keys that name two large constants never compare
+## 97. Two type keys that name two large constants never compare
 
 Open. Met in `std/evented.lus`. The backend keys each type it lowers by
 converting it against every key it holds (`TypeKeys::intern`). The result
@@ -1253,7 +1253,7 @@ and does not end: `lus build` ran over 30 minutes in `ends_wake`, deep in
 small (16, 32) and two words per descriptor. With one large constant,
 `x & stop_bit` everywhere, the keys are equal at once.
 
-## 24. A wrapping sum read by field in a constructor's field crashes
+## 98. A wrapping sum read by field in a constructor's field crashes
 
 Open. `.Tasks(..., front = add_wrap(a = front, b = 1).sum % seat_room, ...)`
 gives LUS9003, "the compiler found its own data wrong: an id that this
@@ -2479,7 +2479,7 @@ an `Equal` only where it found no equality of levels. The check of the
 library: unfoldings 13,382,054 to 13,382,052, peak 400 to 403 MB.
 
 
-## 62. What was kept of a hypothesis is written with a name given since
+## 99. What was kept of a hypothesis is written with a name given since
 
 Fixed in `f3a0be3a6`; the test is the build case `union`, which stopped on
 the assertion of `hypotheses.rs:433` in the checked build. What a hole reads
@@ -2794,7 +2794,7 @@ whether it is connected (`getpeername`, as tokio's `connect` does) and
 waits again where it is not; a readiness counts as a hint, as mio says of
 its events.
 
-## 52. A ghost constant that names a machine is taken to run
+## 100. A ghost constant that names a machine is taken to run
 
 Open, an over-refusal of the rule of 46. The table of what may not end
 counts every field of a record a definition mentions when the definition
@@ -2809,7 +2809,7 @@ machine stands there as any value does. The kernel reads the same entry
 and the program is refused. The fix reads the mark written on the
 definition with its type.
 
-## 61. What holds the peak of `lus check std/driver.lus`
+## 101. What holds the peak of `lus check std/driver.lus`
 
 Open; measured, not changed. On `fcb6478f`, `lus check std/driver.lus`
 peaks at 169 MB resident. dhat (`--features heap-profile`) puts the peak
@@ -2842,7 +2842,7 @@ fit before the kernel runs, drop the entries of released metas whose
 solution no later term names, and drop the memo of values after each
 definition.
 
-## 61. Reading `op.step` after `take_seat`, not reproduced
+## 102. Reading `op.step` after `take_seat`, not reproduced
 
 Closed as not reproduced. Found while evented parked a task with its
 request in the mail, beside the LUS9002 on `box.want.bound` (fixed with
