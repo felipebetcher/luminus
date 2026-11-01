@@ -436,7 +436,7 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// [`crate::zonk::zonk_telescope_at`], `crate::quote::Write::telescope`,
+    /// [`crate::zonk::zonk_telescope`], `crate::quote::Write::telescope`,
     /// `crate::children::telescope_with`.
     pub fn add_telescope(&mut self, binders: &[Binder]) -> TelescopeId {
         let range = append(&mut self.binders, binders);
