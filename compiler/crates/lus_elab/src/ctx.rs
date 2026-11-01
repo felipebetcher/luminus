@@ -3752,22 +3752,37 @@ impl<'s> Ctx<'s> {
         Ok((term, value))
     }
 
+    /// Whether a value of `ty` is one a `match` takes apart: its type has
+    /// constructors, or is a tuple (`lang.md` 2.6). A type not known yet may
+    /// be one.
+    fn may_be_taken_apart(&self, ty: &Value) -> bool {
+        match self.force(ty) {
+            Ok(Value::TypeCon(..) | Value::TupleTy(..) | Value::Flex(..)) | Err(_) => true,
+            Ok(_) => false,
+        }
+    }
+
     fn push(&mut self, mut local: Local) {
         local.bound_erased = self.position == Position::Erased;
         self.pushes = self.pushes.saturating_add(1);
         local.pushed = self.pushes;
         if local.kind.binds() {
             let parent = self.scope_node();
-            // A binding is glued to its value, so that a branch that defines
-            // its level makes it the constructor in every value that read it
-            // (`lang.md` 2.6, 2.7). The scope holds it as the environment
-            // does.
+            // A binding a branch may take apart, a value of a type with
+            // constructors or a tuple, is glued to its value, so that a
+            // branch that defines its level makes it the constructor in every
+            // value that read it (`lang.md` 2.6, 2.7). Any other is its value,
+            // which every reader shares. The scope holds it as the
+            // environment does.
             let defined = match &local.kind {
-                LocalKind::Defined(value) => Some(Value::Unfold(
-                    UnfoldHead::Local(local.level),
-                    Spine::new(),
-                    Lazy::ready(value.clone()),
-                )),
+                LocalKind::Defined(value) if self.may_be_taken_apart(&local.ty) => {
+                    Some(Value::Unfold(
+                        UnfoldHead::Local(local.level),
+                        Spine::new(),
+                        Lazy::ready(value.clone()),
+                    ))
+                }
+                LocalKind::Defined(value) => Some(value.clone()),
                 _ => None,
             };
             let node = self.cx.metas_mut().push_scope(
