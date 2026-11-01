@@ -236,6 +236,24 @@ through the driver: an equation of each token to its field carried in
 `SlotAccess`, or a mend that gives a token back as the shell names it and
 is sound for a type of several values.
 
+With the shell that names its tokens (lang.md 2.10) the second way is
+there, and the condition was lifted once to see what is left. Three things,
+each in the lowering:
+
+- The record the stop lends up, `(fields: <the stop's pieces>, frame:
+  Shell(frame, .Init(frame#)), state: Shell(..))`, writes the frame's
+  shell with no `taken`, while the cut names the stop's tokens:
+  `an_array_mended_from_four_tasks_on_workers` asks a
+  `Shell(fr#.state.ref.frame.ref, Start(..))` that no cut gives (LUS4018).
+  The record has to name its own token fields in the shell's `taken`, as
+  `Rest` of `vec.lus` does, one `match` on the frame's constructor per stop.
+  That is what carries a token's identity through the driver and back.
+- The state read whole at the reply, through `f0#`, loses what it keeps of
+  an array it holds by value: `a_task_borrows_a_buffer_beside_an_array`
+  reads `f0#.own`, "not known to be full" (LUS4005).
+- `a_task_borrows_a_buffer_on_one_thread`: core takes `largest_later#step`
+  and the kernel refuses it (LUS7001), not located yet.
+
 It is left for now: the gain is nil today. `bench/async/parked_*` (4,000
 and 10,000 tasks parked on a read, benchmarks.md) costs 144.3 bytes a task
 before and after, since each task keeps the `Alloc` of its buffer across
