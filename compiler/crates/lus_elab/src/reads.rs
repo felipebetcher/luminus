@@ -73,6 +73,9 @@ pub struct Reads {
     prepared: RefCell<Option<Rc<Prepared>>>,
     /// The value of the type of a binder of a hole.
     binder_types: RefCell<BinderTypes>,
+    /// The table of the equations of the scopes read so far, for each
+    /// binders the atoms of a goal of 3.1 are read under.
+    equations: RefCell<Vec<crate::holes::Equations>>,
 }
 
 /// The value of the type of each binder read, by the term of the type and
@@ -124,6 +127,7 @@ impl Reads {
         self.solved.borrow_mut().clear();
         self.decided.borrow_mut().clear();
         self.prepared.replace(None);
+        self.equations.borrow_mut().clear();
     }
 
     /// How many values of types of binders were kept so far: a checkpoint
@@ -139,6 +143,10 @@ impl Reads {
     /// the checkpoint was read from nodes, solutions and globals that were
     /// there at the checkpoint and are there again as they were.
     pub fn go_back(&self, cx: &Cx, rewrites: u64, kept: u64) {
+        crate::prof::count("reads.clear.go_back", 1);
+        if !self.equations.borrow().is_empty() {
+            crate::prof::count("reads.clear.go_back.with_tables", 1);
+        }
         self.clear_but_binder_types();
         let mut types = self.binder_types.borrow_mut();
         if types.rewrites == rewrites {
@@ -184,9 +192,10 @@ impl Reads {
     }
 
     /// Drops what was read before a solution was taken back.
-    fn forget_taken_back(&self, cx: &Cx) {
+    pub(crate) fn forget_taken_back(&self, cx: &Cx) {
         let taken_back = cx.metas().taken_back();
         if self.taken_back.get() != taken_back {
+            crate::prof::count("reads.clear.taken_back", 1);
             self.clear();
             self.taken_back.set(taken_back);
         }
@@ -233,6 +242,29 @@ impl Reads {
         kept.kept = number.saturating_add(1);
         let terms = cx.store().term_count();
         kept.values.insert((ty, at), (value, number, terms));
+    }
+
+    /// The table of the equations read under these binders, taken out to
+    /// be added to, or an empty one.
+    pub(crate) fn take_equations(
+        &self,
+        key: &crate::holes::EquationsKey,
+    ) -> Option<crate::holes::Equations> {
+        let mut kept = self.equations.borrow_mut();
+        crate::prof::count("tables.kept_at_take", kept.len() as u64);
+        if kept
+            .iter()
+            .any(|table| table.key().depth_types() == key.depth_types())
+        {
+            crate::prof::count("tables.same_binders", 1);
+        }
+        let at = kept.iter().position(|table| table.key() == key)?;
+        Some(kept.swap_remove(at))
+    }
+
+    /// Keeps the table of the equations read under its binders.
+    pub(crate) fn keep_equations(&self, table: crate::holes::Equations) {
+        self.equations.borrow_mut().push(table);
     }
 
     /// What was read of the hypothesis a local is.

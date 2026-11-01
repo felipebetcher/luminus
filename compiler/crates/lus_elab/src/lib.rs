@@ -89,6 +89,7 @@ pub mod passes;
 pub mod path;
 pub mod pattern;
 pub mod print;
+pub mod prof;
 pub mod pub_signature;
 pub mod reads;
 pub mod roles;

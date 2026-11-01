@@ -278,12 +278,14 @@ pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaborat
 ///
 /// The driver of the command line.
 pub fn elaborate_each<'s>(session: &'s Session, left: &mut Left<'_, 's>) -> Elaboration<'s> {
-    elaborate_all(
+    let made = elaborate_all(
         session,
         Fuels::default(),
         |ctx| ctx.compact_definitions(),
         left,
-    )
+    );
+    crate::prof::report();
+    made
 }
 
 /// Elaborates every module of a session, each statement starting from the

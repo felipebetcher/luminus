@@ -281,6 +281,16 @@ impl Closure {
         Some(Node(self.find(node.0)))
     }
 
+    /// Whether a node of this table is the only node of its class: nothing
+    /// was merged with it.
+    pub fn alone(&mut self, node: Node) -> bool {
+        if !self.is_node(node) {
+            return false;
+        }
+        let rep = self.find(node.0);
+        self.class_size(rep) == 1
+    }
+
     /// Why the two nodes are equal, or `None` when the closure does not say
     /// they are.
     ///

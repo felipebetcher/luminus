@@ -2942,6 +2942,7 @@ impl<'s> Ctx<'s> {
     pub fn clear_locals(&mut self) {
         let old = std::mem::take(&mut self.locals);
         self.locals_log.push(LocalsUndo::Replaced(old));
+        crate::prof::count("reads.clear.ctx", 1);
         self.hole_reads.clear();
         self.scope_read = None;
         self.holes_tried.clear();
@@ -6330,6 +6331,7 @@ impl<'s> Ctx<'s> {
     ///
     /// `crate::top::item_statement`.
     pub fn begin_definition(&mut self, definition: Definition) {
+        crate::prof::clear_seen();
         self.clear_locals();
         // A checkpoint is taken for one statement and never outlives it, so
         // nothing goes back past here: the log of the locals of the

@@ -766,6 +766,7 @@ impl Decide<'_> {
         site: Option<&HoleSite>,
         shown: bool,
     ) -> Result<(Option<Value>, FoundHole), CoreError> {
+        let _prof = crate::prof::outer("decide");
         let held = cx.def_count();
         if let Some(site) = site {
             for (level, value) in &site.defs_at {
@@ -1153,6 +1154,108 @@ impl Unshown {
     }
 }
 
+/// Whether some atom may be identified by a closure that merges no more
+/// than `run` does: two atoms are one node, an atom shares its class, or its
+/// class is tainted. A class is tainted where it holds a value written with a
+/// constructor or a literal, or an application whose head or whose argument,
+/// where congruence is taken, is in a tainted class: the reading modulo
+/// evaluation merges nothing else.
+fn atoms_may_meet(run: &mut Run, nodes: &[Node]) -> bool {
+    let mut seen = BTreeSet::new();
+    if !nodes.iter().all(|node| seen.insert(*node)) {
+        return true;
+    }
+    if !nodes.iter().all(|node| run.closure.alone(*node)) {
+        return true;
+    }
+    let written = |value: &Value| {
+        matches!(
+            value,
+            Value::Ctor(..) | Value::Tuple(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_)
+        )
+    };
+    let count = run.closure.count();
+    let mut tainted: BTreeSet<Node> = BTreeSet::new();
+    loop {
+        let before = tainted.len();
+        for at in 0..count {
+            let node = Node(at);
+            let Some(class) = run.closure.class(node) else {
+                continue;
+            };
+            if tainted.contains(&class) {
+                continue;
+            }
+            let taints = run.terms.value(node).is_some_and(written)
+                || match run.closure.shape(node) {
+                    Some(lus_decide::closure::Shape::Apply {
+                        fun,
+                        arg,
+                        congruent,
+                    }) => {
+                        run.closure
+                            .class(fun)
+                            .is_some_and(|of| tainted.contains(&of))
+                            || (congruent
+                                && run
+                                    .closure
+                                    .class(arg)
+                                    .is_some_and(|of| tainted.contains(&of)))
+                    }
+                    _ => false,
+                };
+            if taints {
+                tainted.insert(class);
+            }
+        }
+        if tainted.len() == before {
+            break;
+        }
+    }
+    nodes.iter().any(|node| {
+        run.closure
+            .class(*node)
+            .is_some_and(|class| tainted.contains(&class))
+    })
+}
+
+/// What the table of [`Equations`] is known by: the binders it is read
+/// under, by the terms of their types, and the rewrites of the store.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct EquationsKey {
+    depth: Lvl,
+    types: Vec<TermId>,
+    /// The definitions in force, each written at the depth of the goal.
+    defs: Vec<(Lvl, TermId)>,
+    rewrites: u64,
+}
+
+/// Every equation of the scopes read under some binders so far, each read
+/// once, in one closure: what a scope asserts is added to it, and it is
+/// dropped where [`crate::reads::Reads`] drops what it keeps. It holds the
+/// equations of every scope read under those binders, so it merges at least
+/// what the closure of any one of them merges (see [`Decide::atoms_apart`]).
+pub(crate) struct Equations {
+    key: EquationsKey,
+    run: Run,
+    /// Each fact read in, by the term of its proof, and whether a value of it
+    /// went too deep.
+    read: BTreeMap<TermId, bool>,
+}
+
+impl EquationsKey {
+    pub(crate) fn depth_types(&self) -> (Lvl, &[TermId], u64) {
+        (self.depth, &self.types, self.rewrites)
+    }
+}
+
+impl Equations {
+    /// What the table is known by.
+    pub(crate) fn key(&self) -> &EquationsKey {
+        &self.key
+    }
+}
+
 /// A closure that is kept, with the limits its reading met.
 struct Read {
     run: Run,
@@ -1385,6 +1488,31 @@ impl Decide<'_> {
             }
         }
         let (mut scope, prepared) = self.prepared_scope(cx, parts, site, binders)?;
+        crate::prof::list(
+            "site",
+            scope
+                .facts
+                .iter()
+                .take(scope.held)
+                .map(|fact| vec![fact.local.unwrap_or(u64::MAX), u64::from(fact.term.index())])
+                .collect(),
+        );
+        crate::prof::list(
+            "site_depth",
+            scope
+                .facts
+                .iter()
+                .take(scope.held)
+                .map(|fact| {
+                    vec![
+                        fact.local.unwrap_or(u64::MAX),
+                        u64::from(fact.term.index()),
+                        u64::from(scope.arity.0),
+                    ]
+                })
+                .collect(),
+        );
+        crate::prof::count("site.depth_sum", u64::from(scope.arity.0));
         self.under_the_parameters(cx, &mut scope)?;
         *self.by_origin.borrow_mut() = self.origins(cx, parts, site);
         // A goal asked where its statement stands is answered with a proof
@@ -1471,6 +1599,8 @@ impl Decide<'_> {
         if ringed_first {
             Decisions::one(&cx.decisions().whole_scopes);
         }
+        let prof_start = std::time::Instant::now();
+        let prof_ctx = crate::prof::context("whole");
         let made = self.run_in(
             cx,
             levels,
@@ -1478,6 +1608,12 @@ impl Decide<'_> {
             parts,
             site,
             (&mut scope, unshown, goal, hypotheses),
+        );
+        drop(prof_ctx);
+        let prof_ok = matches!(made, Ok((Some(_), _)));
+        crate::prof::add_time(
+            if prof_ok { "whole.ok" } else { "whole.fail" },
+            prof_start.elapsed().as_nanos(),
         );
         // What the decision read of the facts once is kept for the next goal,
         // while the facts are the ones the steps gave.
@@ -1518,11 +1654,14 @@ impl Decide<'_> {
         scope: &Scope,
         (goal, hypotheses): (&str, &[String]),
     ) -> Result<(Option<(Value, FoundHole)>, bool), CoreError> {
+        let _prof = crate::prof::timer("in_rings");
         let rings = self.rings(cx, scope)?;
         let any = !rings.is_empty();
         for mut ringed in rings {
             let left = cx.work_left();
             self.ringed.set(true);
+            let prof_start = std::time::Instant::now();
+            let _prof_ctx = crate::prof::context("ring");
             let made = self.run_in(
                 cx,
                 levels,
@@ -1532,6 +1671,11 @@ impl Decide<'_> {
                 (&mut ringed, None, goal.to_string(), hypotheses.to_vec()),
             );
             self.ringed.set(false);
+            let prof_ok = matches!(made, Ok((Some(_), _))) && cx.work_left() > 0;
+            crate::prof::add_time(
+                if prof_ok { "ring.ok" } else { "ring.fail" },
+                prof_start.elapsed().as_nanos(),
+            );
             if let Ok((Some(value), hole)) = made
                 && cx.work_left() > 0
             {
@@ -1573,6 +1717,7 @@ impl Decide<'_> {
     ///
     /// [`Decide::run`].
     fn rings(&self, cx: &mut Cx, scope: &Scope) -> Result<Vec<Scope>, CoreError> {
+        let _prof = crate::prof::timer("rings");
         let depth = scope.depth;
         // A definition whose value is a path, as `t` where `.Tasks(t, ..) =
         // tasks` stands for `tasks.v`, names that path: `t.fresh` is
@@ -1613,10 +1758,23 @@ impl Decide<'_> {
             links.push(named);
         }
         let mut of_facts = Vec::with_capacity(scope.held);
+        let mut prof_keys = Vec::new();
         for fact in scope.facts.iter().take(scope.held) {
+            let prof_seen = crate::prof::seen(
+                "rings.fact",
+                vec![u64::from(fact.term.index()), u64::from(depth.0)],
+            );
+            prof_keys.push(vec![u64::from(fact.term.index()), u64::from(depth.0)]);
+            let _prof = crate::prof::timer(if prof_seen {
+                "rings.fact.seen"
+            } else {
+                "rings.fact.new"
+            });
             let written = quote(cx, depth, &fact.ty, QuoteMode::Folded)?;
             of_facts.push(canonical(paths_named(cx, depth, written)?));
         }
+        crate::prof::list("rings", prof_keys);
+        let _prof_rest = crate::prof::timer("rings.after_facts");
         let meet = |(level, fields): &Path, (other, along): &Path| {
             level == other && (fields.starts_with(along) || along.starts_with(fields))
         };
@@ -1713,11 +1871,13 @@ impl Decide<'_> {
         site: Option<&HoleSite>,
         binders: Scope,
     ) -> Result<Option<(Value, FoundHole)>, CoreError> {
+        let _prof = crate::prof::timer("alone");
         let left = cx.work_left();
         let mut scope = binders;
         self.under_the_parameters(cx, &mut scope)?;
         *self.by_origin.borrow_mut() = self.origins(cx, parts, site);
         scope.unexplained.set(true);
+        let _prof_ctx = crate::prof::context("alone");
         self.content_steps(cx, levels, &mut scope)?;
         self.constructor_steps(cx, levels, &mut scope, false)?;
         let made = self.run_in(
@@ -1922,6 +2082,7 @@ impl Decide<'_> {
         site: Option<&HoleSite>,
         binders: Scope,
     ) -> Result<(Scope, Option<Rc<Prepared>>), CoreError> {
+        let _prof = crate::prof::timer("prepared_scope");
         let key = self.scope_key(cx, parts, site);
         let kept = match (self.reads, &key) {
             (Some(reads), Some(key)) => reads.prepared(cx, key),
@@ -2048,6 +2209,7 @@ impl Decide<'_> {
         parts: &Parts,
         site: Option<&HoleSite>,
     ) -> Result<Scope, CoreError> {
+        let _prof = crate::prof::timer("binders_of_site");
         let arity = Lvl(u32::try_from(parts.names.len()).unwrap_or(u32::MAX));
         let under = fresh_env(arity);
         let written = eval_at(cx, &under, parts.result, 0)?;
@@ -2151,6 +2313,7 @@ impl Decide<'_> {
         site: Option<&HoleSite>,
         scope: &mut Scope,
     ) -> Result<(), CoreError> {
+        let _prof = crate::prof::timer("read_hypotheses");
         let arity = scope.arity;
         // What the scope of the `_` could not be read whole is a limit of
         // this hole like any other.
@@ -2306,6 +2469,7 @@ impl Decide<'_> {
         goal: &Value,
         facts: &Facts,
     ) -> Result<Result<Translated, NotInFragment>, CoreError> {
+        let _prof = crate::prof::timer("translate_held");
         let read = read_of(scope, facts);
         let Some(reads) = self.kept(cx).filter(|_| !self.ringed.get()) else {
             return self.translate_in_scope(cx, levels, scope, goal, &read);
@@ -2397,6 +2561,7 @@ impl Decide<'_> {
         levels: &mut LevelGraph,
         scope: &mut Scope,
     ) -> Result<(), CoreError> {
+        let _prof = crate::prof::timer("content_steps");
         let builtins = *cx.signature().builtins();
         let Some(names) = ContentNames::from_builtins(&builtins) else {
             return Ok(());
@@ -2591,6 +2756,7 @@ impl Decide<'_> {
         scope: &Scope,
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        let _prof = crate::prof::timer("arithmetic_hole");
         let goal = scope.goal.clone();
         match self.prove_once(cx, levels, scope, |this, cx, levels| {
             this.prove(cx, levels, scope, &goal)
@@ -2696,6 +2862,7 @@ impl Decide<'_> {
         goal: (&Value, &Value, &Value),
         parts: &Parts,
     ) -> Result<Result<TermId, Box<HoleError>>, CoreError> {
+        let _prof = crate::prof::timer("equality_proof");
         if let Some(term) = self.by_conversion(cx, levels, scope, goal, parts)? {
             return Ok(Ok(term));
         }
@@ -2858,6 +3025,7 @@ impl Decide<'_> {
         parts: &Parts,
         terms: Terms,
     ) -> Result<Option<Result<TermId, Box<HoleError>>>, CoreError> {
+        let _prof = crate::prof::timer("equality_reading");
         let (ty, left, right) = goal;
         let mut run = self.kept_closure(cx, levels, scope, true, terms)?;
         let from = self.curried(cx, levels, scope, &mut run, left)?;
@@ -4314,6 +4482,7 @@ impl Decide<'_> {
         goal: &Value,
         extra: Facts,
     ) -> Result<Refuted, CoreError> {
+        let _prof = crate::prof::timer("refute_with");
         let fixed = scope.fixed.borrow().clone();
         if let Some(mut facts) = fixed {
             facts.extend(extra);
@@ -4406,6 +4575,7 @@ impl Decide<'_> {
     /// The first group of the hypotheses 3.1 makes of the scope (`lang.md`
     /// 3.1): the values that differ, then the values that are literals.
     fn numbers_of_the_scope(&self, cx: &mut Cx, scope: &Scope) -> Result<Facts, CoreError> {
+        let _prof = crate::prof::timer("numbers_of_the_scope");
         let mut found = self.numbers_that_differ(cx, scope)?;
         found.extend(self.numbers_of_literals(cx, scope)?);
         Ok(found)
@@ -4422,6 +4592,7 @@ impl Decide<'_> {
         goal: &Value,
         facts: Facts,
     ) -> Result<Refuted, CoreError> {
+        let _prof = crate::prof::timer("refute_under");
         match translate_goal(cx, levels, scope.depth, goal, &read_of(scope, &facts), None)? {
             Ok(translated) => self.settle(cx, scope, goal, &translated, facts),
             Err(NotInFragment::Goal(reason)) => Ok(Refuted::Failed(
@@ -4459,6 +4630,7 @@ impl Decide<'_> {
     /// Decides a problem of 3.1 within a budget, with what the searches
     /// before it kept when they are kept.
     fn search(&self, problem: &Problem, goal: &[u32], budget: u64) -> Decision {
+        let _prof = crate::prof::timer("search");
         match self.reads {
             Some(reads) => reads.decide(problem, goal, budget),
             None => decide_within(problem, goal, budget),
@@ -4487,6 +4659,7 @@ impl Decide<'_> {
         translated: &Translated,
         facts: Facts,
     ) -> Result<Refuted, CoreError> {
+        let _prof = crate::prof::timer("settle");
         let hint = search_hint(cx, goal, translated)?;
         let decision = self.search(&translated.problem, &hint, self.budget);
         match decision {
@@ -4700,6 +4873,7 @@ impl Decide<'_> {
         scope: &Scope,
         translated: &Translated,
     ) -> Result<Vec<(TermId, Value)>, CoreError> {
+        let _prof = crate::prof::timer("identified_atoms");
         // Every atom is compared: an equality the closure proves and that
         // is not read would let a counterexample break it (`lang.md` 3.1).
         let atoms = atoms_of(translated);
@@ -4709,14 +4883,237 @@ impl Decide<'_> {
         // As for an equality goal: read computed, and read everything again
         // folded when some value went too deep and the computed reading
         // identified no pair (`lang.md` 3.2).
+        let apart = self.atoms_apart(cx, levels, scope, &atoms)?;
+        crate::prof::count(if apart { "apart.yes" } else { "apart.no" }, 1);
+        if apart && std::env::var_os("LUS_ATOMS_CHECK").is_none() {
+            return Ok(Vec::new());
+        }
         let noted = scope.notes.borrow().len();
         let (found, cut) = self.atoms_reading(cx, levels, scope, &atoms, Terms::new())?;
+        if apart && (!found.is_empty() || cut) {
+            crate::prof::count("apart.WRONG", 1);
+            eprintln!(
+                "atoms apart, but the closure found {} (cut {cut})",
+                found.len()
+            );
+        }
+        crate::prof::count(
+            if found.is_empty() {
+                "identified.empty"
+            } else {
+                "identified.found"
+            },
+            1,
+        );
+        crate::prof::count("identified.atoms", atoms.len() as u64);
         if !found.is_empty() || !cut {
             return Ok(found);
         }
         scope.notes.borrow_mut().truncate(noted);
         let (found, _) = self.atoms_reading(cx, levels, scope, &atoms, Terms::folded())?;
         Ok(found)
+    }
+
+    /// Whether the closure of the atoms of a goal would identify none of
+    /// them, read off the table of every equation read under the same
+    /// binders so far (see [`Equations`]).
+    ///
+    /// The closure over fewer equations merges fewer nodes, so what holds of
+    /// the table holds of the closure of the scope. Each atom, and every part
+    /// of it, is alone in its class there, no part of it is written with a
+    /// constructor or a literal, no two atoms are one node, and no value of
+    /// the scope or of the atoms went too deep. Then the closure of the scope
+    /// puts no two atoms in one class and none with a closed value, and the
+    /// reading modulo evaluation leaves them so: a call it computes has an
+    /// argument whose class holds a written value, and no part of an atom
+    /// has one. An atom read by a literal reads equations of the scope with
+    /// a literal side as well, and is not answered here.
+    ///
+    /// It is read as nothing counted: the work it spends is given back, and
+    /// the limits it meets are not written down.
+    fn atoms_apart(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        atoms: &[(Value, bool)],
+    ) -> Result<bool, CoreError> {
+        let _prof = crate::prof::timer("atoms_apart");
+        let Some(reads) = self.reads else {
+            crate::prof::count("apart.why.noreads", 1);
+            return Ok(false);
+        };
+        reads.forget_taken_back(cx);
+        let depth = scope.arity;
+        let count = depth.0 as usize;
+        let types: Option<Vec<TermId>> = scope.terms.iter().take(count).copied().collect();
+        let Some(types) = types.filter(|types| types.len() == count) else {
+            crate::prof::count("apart.why.types", 1);
+            return Ok(false);
+        };
+        if atoms
+            .iter()
+            .filter_map(|(atom, _)| read_by_a_literal_on(cx, atom))
+            .any(|arguments| !arguments.is_empty())
+        {
+            crate::prof::count("apart.why.literal", 1);
+            return Ok(false);
+        }
+        // What the branches define is read in every value of the table.
+        let levels_defined: Vec<Lvl> = cx.defs_in_force().map(|(level, _)| level).collect();
+        let mut defined = Vec::with_capacity(levels_defined.len());
+        for level in levels_defined {
+            let Some(value) = cx.def(level).cloned() else {
+                continue;
+            };
+            match quote(cx, depth, &value, QuoteMode::Folded) {
+                Ok(term) => defined.push((level, term)),
+                Err(CoreError::BadId) => {
+                    crate::prof::count("apart.why.defdepth", 1);
+                    return Ok(false);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let key = EquationsKey {
+            depth,
+            types,
+            defs: defined,
+            rewrites: cx.store().rewrites(),
+        };
+        if crate::prof::on() {
+            crate::prof::count("apart.defs", key.defs.len() as u64);
+            crate::prof::list(
+                "apart.defs.list",
+                key.defs
+                    .iter()
+                    .map(|(l, t)| vec![u64::from(l.0), u64::from(t.index())])
+                    .collect(),
+            );
+        }
+        let taken = reads.take_equations(&key);
+        crate::prof::count(
+            if taken.is_some() {
+                "table.reused"
+            } else {
+                "table.new"
+            },
+            1,
+        );
+        let mut table = taken.unwrap_or_else(|| Equations {
+            key,
+            run: Run {
+                closure: Closure::new(),
+                terms: Terms::new(),
+                reasons: Reasons::new(),
+                locals: locals_of(scope, depth),
+                depth,
+                too_deep: false,
+                fault: None,
+                tries: self.tries.clone(),
+            },
+            read: BTreeMap::new(),
+        });
+        let left = cx.work_left();
+        let noted = scope.notes.borrow().len();
+        let noting = scope.noting.borrow().as_ref().map(Vec::len);
+        let made = self.apart_in(cx, levels, scope, atoms, &mut table);
+        cx.set_work(left);
+        scope.notes.borrow_mut().truncate(noted);
+        if let (Some(noted), Some(kept)) = (noting, scope.noting.borrow_mut().as_mut()) {
+            kept.truncate(noted);
+        }
+        // A table an error cut short holds part of a fact, and is dropped.
+        match made {
+            Ok(apart) => {
+                reads.keep_equations(table);
+                Ok(apart)
+            }
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// [`Decide::atoms_apart`] over its table.
+    fn apart_in(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        atoms: &[(Value, bool)],
+        table: &mut Equations,
+    ) -> Result<bool, CoreError> {
+        let mut deep = false;
+        for fact in scope.facts.iter().take(scope.held) {
+            let went = match table.read.get(&fact.term) {
+                Some(went) => {
+                    crate::prof::count("table.fact.hit", 1);
+                    *went
+                }
+                None => {
+                    crate::prof::count("table.fact.miss", 1);
+                    let went = self.equation_into(cx, levels, scope, &mut table.run, fact)?;
+                    table.read.insert(fact.term, went);
+                    went
+                }
+            };
+            deep |= went;
+        }
+        if deep {
+            crate::prof::count("apart.why.deep", 1);
+            return Ok(false);
+        }
+        let run = &mut table.run;
+        let mut nodes = Vec::with_capacity(atoms.len());
+        for (atom, _) in atoms {
+            if scope.depth != scope.arity {
+                match quote(cx, scope.arity, atom, QuoteMode::Folded) {
+                    Ok(_) => {}
+                    Err(CoreError::BadId) => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+            match run.add(cx, levels, run.depth, atom)? {
+                Some(node) if node != Node::NONE => nodes.push(node),
+                _ => {
+                    run.too_deep = false;
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(!atoms_may_meet(run, &nodes))
+    }
+
+    /// Reads one fact into the table of [`Decide::atoms_apart`] as
+    /// [`Decide::closure_of`] reads it for the atoms of a goal, and says
+    /// whether a value of it went too deep.
+    fn equation_into(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        run: &mut Run,
+        fact: &Fact,
+    ) -> Result<bool, CoreError> {
+        let builtins = *cx.signature().builtins();
+        let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
+            return Ok(false);
+        };
+        if is_nat(cx, &builtins, &ty)? {
+            return Ok(false);
+        }
+        run.too_deep = false;
+        let depth = run.depth;
+        let one = run.add(cx, levels, depth, &left)?;
+        let two = run.add(cx, levels, depth, &right)?;
+        if let (Some(one), Some(two)) = (one, two) {
+            let at = u32::try_from(run.reasons.hypotheses.len()).unwrap_or(u32::MAX);
+            run.reasons.hypotheses.push(fact.term);
+            run.closure.merge(one, two, Reason::Hypothesis(at));
+            self.fields_of_an_equation(cx, levels, scope, run, (&ty, &left, &right), fact.term)?;
+        }
+        let deep = run.too_deep;
+        run.too_deep = false;
+        Ok(deep)
     }
 
     /// One reading of the atoms of a problem, with the table it is read into:
@@ -4732,6 +5129,7 @@ impl Decide<'_> {
         atoms: &[(Value, bool)],
         terms: Terms,
     ) -> Result<(Vec<(TermId, Value)>, bool), CoreError> {
+        let _prof = crate::prof::timer("atoms_reading");
         let mut run = self.atoms_closure(cx, levels, scope, terms)?;
         // An atom that is a call 3.1 reads by a literal needs the closure to
         // know which of its arguments are literals: the equations between
@@ -4745,8 +5143,11 @@ impl Decide<'_> {
             self.literal_equations(cx, levels, scope, &mut run, &arguments)?;
         }
         if run.reasons.hypotheses.is_empty() {
+            crate::prof::count("atoms.no_equation", 1);
             return Ok((Vec::new(), run.cut()));
         }
+        crate::prof::count("atoms.equations", run.reasons.hypotheses.len() as u64);
+        let _prof_after = crate::prof::timer("atoms.after_closure");
         let mut nodes = Vec::with_capacity(atoms.len());
         for (atom, _) in atoms {
             // The equality of two atoms is a hypothesis the hole holds, a
@@ -4786,6 +5187,74 @@ impl Decide<'_> {
             if let Some(class) = run.closure.class(*node) {
                 classes.entry(class).or_default().push(at);
             }
+        }
+        if crate::prof::on() {
+            let written = |value: &Value| {
+                matches!(
+                    value,
+                    Value::Ctor(..)
+                        | Value::Tuple(..)
+                        | Value::Nat(_)
+                        | Value::Integer(..)
+                        | Value::Str(_)
+                )
+            };
+            let mut sizes: BTreeMap<Node, (u32, bool)> = BTreeMap::new();
+            for at in 0..run.closure.count() {
+                let node = Node(at);
+                let w = run.terms.value(node).is_some_and(written);
+                if let Some(class) = run.closure.class(node) {
+                    let entry = sizes.entry(class).or_default();
+                    entry.0 += 1;
+                    entry.1 |= w;
+                }
+            }
+            let cond_a = classes.values().any(|members| members.len() > 1);
+            let cond_b = classes
+                .keys()
+                .any(|class| sizes.get(class).is_some_and(|(_, w)| *w));
+            let cond_c = sizes.values().any(|(size, w)| *size > 1 && *w);
+            let atom_nontrivial = classes
+                .keys()
+                .any(|class| sizes.get(class).is_some_and(|(size, _)| *size > 1));
+            crate::prof::count(if cond_a { "R.condA.yes" } else { "R.condA.no" }, 1);
+            crate::prof::count(if cond_b { "R.condB.yes" } else { "R.condB.no" }, 1);
+            crate::prof::count(if cond_c { "R.condC.yes" } else { "R.condC.no" }, 1);
+            crate::prof::count(
+                if atom_nontrivial {
+                    "R.atomclass.nontrivial"
+                } else {
+                    "R.atomclass.trivial"
+                },
+                1,
+            );
+            crate::prof::count(
+                if cond_a || cond_b || cond_c {
+                    "R.any.yes"
+                } else {
+                    "R.any.no"
+                },
+                1,
+            );
+            crate::prof::count(
+                if cond_a || cond_b || atom_nontrivial {
+                    "R.atomsonly.yes"
+                } else {
+                    "R.atomsonly.no"
+                },
+                1,
+            );
+            let atom_nodes: Vec<Node> = nodes.iter().flatten().copied().collect();
+            let mut copy = run.clone();
+            let _t = crate::prof::timer("R.taint");
+            crate::prof::count(
+                if atoms_may_meet(&mut copy, &atom_nodes) {
+                    "R.taint.may"
+                } else {
+                    "R.taint.apart"
+                },
+                1,
+            );
         }
         let mut pairs: Vec<(usize, usize)> = Vec::new();
         for members in classes.values() {
@@ -4836,6 +5305,14 @@ impl Decide<'_> {
             &mut run.reasons,
             run.depth,
         )?;
+        crate::prof::count(
+            if deep.is_empty() && by_literal.is_empty() {
+                "R.eval.quiet"
+            } else {
+                "R.eval.acts"
+            },
+            1,
+        );
         for call in deep {
             let shown = self.show(cx, scope, &call)?;
             scope.note(format!(
@@ -4965,9 +5442,23 @@ impl Decide<'_> {
         run: &mut Run,
         arguments: &[Value],
     ) -> Result<(), CoreError> {
+        let _prof = crate::prof::timer("literal_equations");
         let builtins = *cx.signature().builtins();
         let int = builtins.type_con(Known::PreludeInt);
         for fact in scope.facts.iter().take(scope.held) {
+            let prof_seen = crate::prof::seen(
+                "literal.fact",
+                vec![
+                    u64::from(fact.term.index()),
+                    u64::from(run.depth.0),
+                    u64::from(run.terms.is_folded()),
+                ],
+            );
+            let _prof = crate::prof::timer(if prof_seen {
+                "literal_equations.fact.seen"
+            } else {
+                "literal_equations.fact.new"
+            });
             let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
                 continue;
             };
@@ -5044,6 +5535,7 @@ impl Decide<'_> {
         at_nat: bool,
         terms: Terms,
     ) -> Result<Run, CoreError> {
+        let _prof = crate::prof::timer("kept_closure");
         let slots = match at_nat {
             true => &scope.closure,
             false => &scope.atoms,
@@ -5056,6 +5548,7 @@ impl Decide<'_> {
             for said in &read.notes {
                 scope.note(said.clone());
             }
+            let _prof = crate::prof::timer("kept_closure.hit_clone");
             return Ok(read.run.clone());
         }
         let outer = scope.noting.replace(Some(Vec::new()));
@@ -5088,6 +5581,7 @@ impl Decide<'_> {
         at_nat: bool,
         terms: Terms,
     ) -> Result<Run, CoreError> {
+        let _prof = crate::prof::timer("closure_of");
         let builtins = *cx.signature().builtins();
         let (depth, read) = match at_nat {
             true => (scope.depth, scope.facts.len()),
@@ -5103,7 +5597,53 @@ impl Decide<'_> {
             fault: None,
             tries: self.tries.clone(),
         };
+        let mut prof_keys = Vec::new();
+        let mut prof_defs: Vec<u64> = Vec::new();
+        if crate::prof::on() {
+            let levels_defined: Vec<Lvl> = cx.defs_in_force().map(|(level, _)| level).collect();
+            for level in levels_defined {
+                if let Some(value) = cx.def(level).cloned() {
+                    prof_defs.push(u64::from(level.0));
+                    prof_defs.push(
+                        quote(cx, scope.depth, &value, QuoteMode::Folded)
+                            .map_or(u64::MAX, |t| u64::from(t.index())),
+                    );
+                }
+            }
+        }
         for fact in scope.facts.iter().take(read) {
+            let mut prof_key = vec![
+                u64::from(fact.term.index()),
+                u64::from(depth.0),
+                u64::from(at_nat),
+                u64::from(run.terms.is_folded()),
+            ];
+            let prof_seen_nodefs = crate::prof::seen("closure.fact.nodefs", prof_key.clone());
+            crate::prof::count(
+                if prof_seen_nodefs {
+                    "closure.fact.nodefs.seen"
+                } else {
+                    "closure.fact.nodefs.new"
+                },
+                1,
+            );
+            prof_key.extend(scope.types.iter().take(depth.0 as usize).map(|_| 0));
+            prof_key.extend(
+                scope
+                    .terms
+                    .iter()
+                    .take(depth.0 as usize)
+                    .map(|t| t.map_or(u64::MAX, |t| u64::from(t.index()))),
+            );
+            prof_key.extend(prof_defs.iter().copied());
+            prof_keys.push(vec![u64::from(fact.term.index()), u64::from(depth.0)]);
+            let prof_seen = crate::prof::seen("closure.fact", prof_key);
+            let _prof = crate::prof::timer(match (at_nat, prof_seen) {
+                (true, true) => "closure_of.nat.fact.seen",
+                (true, false) => "closure_of.nat.fact.new",
+                (false, true) => "closure_of.atoms.fact.seen",
+                (false, false) => "closure_of.atoms.fact.new",
+            });
             let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
                 continue;
             };
@@ -5132,6 +5672,14 @@ impl Decide<'_> {
                 fact.term,
             )?;
         }
+        crate::prof::list(
+            if at_nat {
+                "closure.nat"
+            } else {
+                "closure.atoms"
+            },
+            prof_keys,
+        );
         Ok(run)
     }
 
@@ -5252,6 +5800,7 @@ impl Decide<'_> {
         sides: (&Value, &Value),
         ends: (Node, Node),
     ) -> Result<(), CoreError> {
+        let _prof = crate::prof::timer("arithmetic_leaves");
         // Under the parameters of a function type no term is written for the
         // goal, so nothing is asked.
         if scope.depth != scope.arity {
@@ -5559,6 +6108,7 @@ impl Decide<'_> {
         read: (&Translated, usize),
         values: &[Rational],
     ) -> Result<Box<HoleError>, CoreError> {
+        let _prof = crate::prof::timer("counterexample");
         if self.quiet {
             return Ok(Self::unshown(codes::ARITHMETIC_HOLE_FAILS));
         }
@@ -5802,6 +6352,7 @@ impl Decide<'_> {
         cx: &mut Cx,
         unshown: &Unshown,
     ) -> Result<(String, Vec<String>), CoreError> {
+        let _prof = crate::prof::timer("written_out");
         let left = cx.set_work(unshown.work);
         let goal = self.show_at(cx, unshown.arity, &unshown.arity_names, &unshown.written);
         let hypotheses = match goal {
@@ -7938,6 +8489,7 @@ fn closing(
     hypotheses: &[TermId],
     given: &[Value],
 ) -> Result<Option<Closing>, CoreError> {
+    let _prof = crate::prof::timer("closing");
     // The definitions of the branches, the proofs of the scope and the types
     // of its binders are the same for every goal closed at this depth, so
     // each is read once.
@@ -8192,6 +8744,7 @@ fn decided_meta(
     terms: &[TermId],
     evidence: Evidence,
 ) -> Result<Value, CoreError> {
+    let _prof = crate::prof::timer("decided_meta");
     let Some(closing) = closing(cx, scope, scope.arity, &scope.written, terms, &[])? else {
         return decided_value(cx, closed, terms, evidence);
     };
@@ -9142,6 +9695,7 @@ impl Decide<'_> {
         scope: &mut Scope,
         closed: bool,
     ) -> Result<bool, CoreError> {
+        let _prof = crate::prof::timer("constructor_steps");
         let builtins = *cx.signature().builtins();
         if builtins.global(Known::PreludeCong).is_none()
             || builtins.type_con(Known::PreludeEmpty).is_none()
@@ -9336,6 +9890,7 @@ impl Decide<'_> {
         scope: &Scope,
         run: &mut Run,
     ) -> Result<Option<TermId>, CoreError> {
+        let _prof = crate::prof::timer("constructors_of_the_closure");
         let builtins = *cx.signature().builtins();
         if builtins.global(Known::PreludeCong).is_none()
             || builtins.type_con(Known::PreludeEmpty).is_none()
@@ -9687,6 +10242,7 @@ impl Decide<'_> {
         stated: &Value,
         parts: &Parts,
     ) -> Result<Option<TermId>, CoreError> {
+        let _prof = crate::prof::timer("by_a_contradiction");
         if cx
             .signature()
             .builtins()
@@ -9804,6 +10360,7 @@ impl Decide<'_> {
         parts: &Parts,
         site: Option<&HoleSite>,
     ) -> Result<Option<Value>, CoreError> {
+        let _prof = crate::prof::timer("not_equality_hole");
         // Only a hypothesis that two values differ refutes an equation.
         let mut any = false;
         for fact in &read.facts {
@@ -9905,6 +10462,7 @@ impl Decide<'_> {
         scope: &Scope,
         run: &mut Run,
     ) -> Result<Option<TermId>, CoreError> {
+        let _prof = crate::prof::timer("differences_of_the_closure");
         for fact in &scope.facts {
             let Some((ty, left, right)) = differing(cx, &fact.ty)? else {
                 continue;
