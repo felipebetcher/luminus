@@ -123,6 +123,8 @@ struct Out {
     /// What the kernel refuses of `main.lus`, where the checker reports
     /// nothing.
     kernel: Vec<String>,
+    /// The statements the elaborator elaborated, each time it did.
+    statements: u64,
 }
 
 /// Elaborates one file over the library and runs the passes over its core.
@@ -153,6 +155,7 @@ fn run(text: &str) -> Out {
     };
     Out {
         kernel,
+        statements: run.ctx().counts().statements,
         codes: diagnostics
             .iter()
             .map(|diag| diag.code.to_string())
@@ -584,6 +587,30 @@ fn a_tracked_lambda_finds_the_tokens_it_is_given() {
          \x20   with(step = function () { swap(); });\n\
          };\n",
     );
+}
+
+/// A lambda for a tracked function type that is the last argument of its
+/// call is checked after the tokens of the call are found (`lang.md` 2.3).
+/// The token `with` asks is in `holds`, which a move takes apart in front of
+/// the statement, and the move elaborates the statement again: the body of
+/// `step` is checked once, after it, so one more statement in the body is
+/// one more statement elaborated.
+#[test]
+fn a_last_tracked_lambda_is_checked_after_the_tokens_of_its_call() {
+    let program = |body: &str| {
+        format!(
+            "turn = tracked function (holds: Holds(.True)) -> (other: Other) {{\n\
+             \x20   with(step = function () {{ {body} }});\n\
+             }};\n"
+        )
+    };
+    let one = run(&program("swap();"));
+    let two = run(&program("pass(); swap();"));
+    for out in [&one, &two] {
+        assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+        assert!(out.dump.contains("match holds"), "{}", out.dump);
+    }
+    assert_eq!(two.statements, one.statements + 1);
 }
 
 /// A fact that a statement leaves is a hypothesis when it is a goal form
