@@ -13,7 +13,7 @@ use crate::class::{self, Class4};
 use crate::conv::conv;
 use crate::eval::whnf;
 use crate::eval::{binder_type, binders, eval};
-use crate::typing::{Context, Local, Position, check, is_type, type_of};
+use crate::typing::{Context, Position, check, is_type, type_of};
 use crate::value::Few;
 use crate::value::few;
 use crate::value::{Elim, Value, ValueKind};
@@ -763,7 +763,7 @@ fn decided_equal<S: Terms>(
 /// # Called by
 ///
 /// `crate::typing::app_type`, `crate::typing::Context::held_in_program`,
-/// `crate::matching::held_at_zero`.
+/// `crate::matching::holding`.
 pub(crate) fn in_hand<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -899,16 +899,13 @@ pub(crate) fn in_hand_typed<S: Terms>(
             let store = kernel.store;
             // A constructor of another type than the one it is read at, as a
             // list of contents read at an array type, is no value of it.
-            if kernel.signature.ctor(*id).map(|decl| decl.type_con) != Some(*of) {
+            let Some(decl) = kernel.signature.ctor(*id) else {
+                return Ok(false);
+            };
+            if decl.type_con != *of {
                 return Ok(false);
             }
-            let (Some(decl), Some(former)) = (
-                kernel.signature.ctor(*id),
-                kernel
-                    .signature
-                    .ctor(*id)
-                    .and_then(|decl| kernel.signature.type_con(decl.type_con)),
-            ) else {
+            let Some(former) = kernel.signature.type_con(*of) else {
                 return Ok(false);
             };
             let count = store.telescope_len(former.params) as usize;
@@ -1039,16 +1036,7 @@ fn given_values<S: Terms>(
     }
     // The class of the result as declared, over the callee's own binders:
     // `absurd` at an array type gives an array, and is still out.
-    let mut own = Context::new();
-    let mut vars = Vec::with_capacity(list.len());
-    for binder in &list {
-        let ty = binder_type(kernel, telescope, binder, &vars)?;
-        vars.push(Value::var(own.depth()));
-        own = own.push(Local {
-            ty,
-            definition: None,
-        });
-    }
+    let (own, vars) = class::open_binders(kernel, &Context::new(), telescope)?;
     let declared = crate::eval::open(kernel, closure, &vars, Origin::CHECKER)?;
     if !matches!(
         class::class_of(kernel, &own, &declared)?,

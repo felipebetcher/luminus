@@ -1647,8 +1647,7 @@ pub(crate) fn type_of_form<S: Terms>(
         // static data (`lang.md` 2.15).
         Form::ConstantRef(global) => {
             let ty = constant_type(kernel, cx, global, at)?;
-            let ref_type = named(kernel, builtins.global(Known::MemoryRef), at)?;
-            Ok(applied_to(ref_type, vec![ty]))
+            ref_to(kernel, ty, at)
         }
         // The address of a constant comes with its `Frozen`, wherever it is
         // made: the cell holds the value of the constant, and nobody writes
@@ -1672,8 +1671,7 @@ pub(crate) fn type_of_form<S: Terms>(
         // array it is the value of.
         Form::ValueRef(ty, value) => {
             let ty = closed_value_type(kernel, cx, ty, value, at)?;
-            let ref_type = named(kernel, builtins.global(Known::MemoryRef), at)?;
-            Ok(applied_to(ref_type, vec![ty]))
+            ref_to(kernel, ty, at)
         }
         Form::ValueFrozen(ty, value) => {
             let ty = closed_value_type(kernel, cx, ty, value, at)?;
@@ -2435,17 +2433,8 @@ fn view_type<S: Terms>(
     if !conv(kernel, cx.depth(), &token_ty, &pointee)? {
         return ref_to(kernel, token_ty, at);
     }
-    let init = kernel
-        .signature
-        .builtins()
-        .ctor(Known::PreludeContentCtorInit);
-    let content = whnf(kernel, &content)?;
-    let value = match content.kind() {
-        ValueKind::Ctor(id, fields) if Some(*id) == init => match fields.as_slice() {
-            [_, value] => value.clone(),
-            _ => return Err(kernel.refuse_at(access, Why::Mismatch)),
-        },
-        _ => return Err(kernel.refuse_at(access, Why::Mismatch)),
+    let Some(Held::Full(value)) = held(kernel, &content)? else {
+        return Err(kernel.refuse_at(access, Why::Mismatch));
     };
     let mut packed = Vec::with_capacity(count);
     for field in 0..count {

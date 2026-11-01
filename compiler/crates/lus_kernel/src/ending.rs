@@ -1716,12 +1716,7 @@ impl<S: Terms> Rules<'_, S> {
     /// What the variable `ix` means in the scope, or `None` when it is out of
     /// it.
     fn bound(&self, ix: Ix) -> Option<Bound> {
-        let at = self
-            .scope
-            .len()
-            .checked_sub(ix.0 as usize)?
-            .checked_sub(1)?;
-        self.scope.get(at).copied()
+        self.scope.iter().rev().nth(ix.0 as usize).copied()
     }
 
     /// The number of parameters of `id` when it is a global of the cycle.
@@ -2168,13 +2163,8 @@ impl<'w, S: Terms> Pieces<'w, S> {
     }
 
     fn kind(&self, ix: Ix) -> Kind {
-        self.kinds
-            .len()
-            .checked_sub(ix.0 as usize)
-            .and_then(|at| at.checked_sub(1))
-            .and_then(|at| self.kinds.get(at))
-            .copied()
-            .unwrap_or(Kind::Other)
+        let kind = self.kinds.iter().rev().nth(ix.0 as usize);
+        kind.copied().unwrap_or(Kind::Other)
     }
 
     /// The callee when `head` is a recursive name.

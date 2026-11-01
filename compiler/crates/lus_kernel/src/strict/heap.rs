@@ -39,14 +39,12 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     fn allocator(&self, id: GlobalId) -> Option<Call> {
         let signature = self.kernel.signature;
         let table = [
+            (Known::MemoryResizeArray, Call::Resize),
             (Known::MemoryAllocFunction, Call::Alloc),
             (Known::MemoryAllocArray, Call::AllocArray),
             (Known::MemoryFree, Call::Free),
             (Known::MemoryFreeArray, Call::FreeArray),
         ];
-        if signature.builtins().global(Known::MemoryResizeArray) == Some(id) {
-            return Some(Call::Resize);
-        }
         table
             .iter()
             .find(|(known, _)| signature.builtins().global(*known) == Some(id))
@@ -160,7 +158,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             Err(Fault::Limit) => return Err(self.kernel.refuse(at, Why::Limit)),
             Err(Fault::Wrong) => return Err(self.malformed(at)),
         }
-        let made = self.some(id, args, vec![place, access, alloc], at)?;
+        let made = self.first_of(id, args, 2, vec![place, access, alloc], at)?;
         let given = Value::new(ValueKind::Tuple(few![args[2].clone(), made]));
         Ok(Next::Go(Control::Return(given)))
     }
@@ -226,18 +224,6 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let made = self.first_of(id, args, 3, vec![place, access, alloc], at)?;
         let given = Value::new(ValueKind::Tuple(few![args[3].clone(), made]));
         Ok(Next::Go(Control::Return(given)))
-    }
-
-    /// `.Some` of the tuple of `parts`, at the type the result of `id` on
-    /// `args` gives the field `made`.
-    fn some(
-        &mut self,
-        id: GlobalId,
-        args: &[Value],
-        parts: Vec<Value>,
-        at: Origin,
-    ) -> Result<Value, Refusal> {
-        self.first_of(id, args, 2, parts, at)
     }
 
     /// The first constructor of one field of the type the result of `id` on
