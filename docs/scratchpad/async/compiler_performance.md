@@ -149,13 +149,22 @@ caches; a rewind drops only the origins it cut.
 
 Larger, not done:
 
-- **Reuse a hole's decision across a rewind.** Of 2,205 decisions in
-  `evented`, 1,259 repeat one already made for the same site, the same
-  meta type and the same answer: 50% of the decision time. They come from
-  the second pass of a loop, from hoisting and from statement retries.
-  The proof is a term in a store the rewind cuts, so the cache must keep
-  it outside the store, or keep the terms it stands on (as
-  `note_kept_terms` does for values). Estimated −10 to −15%.
+- **Reuse a hole's decision across a rewind: measured, not worth it.**
+  Deciding holes through `Decide::solve` is 482 ms of 3.95 s of
+  elaboration in `evented` (1,479 decided, 21 failed). Keyed by the
+  printed closed goal and the definitions in force, 133 of them repeat
+  one already decided: about 43 ms, 1% of elaboration. The printing the
+  key needs cost more than that (+1.8% instructions); an exact key needs
+  a structural hash of terms that ignores origins, for at most 1%. The
+  earlier estimate counted failed decisions retried and work around the
+  decision.
+- **Local clones and drops: not worth it.** The costly ones are
+  `Ctx::checkpoint` copying the unifier's `runtime` map (650k entries
+  over 25k checkpoints in `evented`, ~1%), whose cut by key is not exact
+  because a checkpoint spans `begin_definition`; and the kernel's
+  `class_of` cache, whose drop only moves where memory is freed. Freeing
+  and allocating are 12% and 13% of the time each, spread over every
+  value: that is the representation of values.
 - **Fewer elaborations of a statement.** A loop is elaborated to find its
   hidden states and again with them; a statement that needs a move or a
   part bound in front is undone and elaborated again. Every hole, class
