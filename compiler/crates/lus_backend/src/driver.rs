@@ -188,11 +188,6 @@ impl Clang {
         &self.program
     }
 
-    /// The version its first line gave.
-    pub fn version(&self) -> &Version {
-        &self.version
-    }
-
     /// What its LLVM has beyond the oldest one this compiler writes for.
     /// A vendor's own numbering does not say which LLVM is behind it, so
     /// nothing is assumed of it.
@@ -268,14 +263,12 @@ impl Clang {
             cause: error.to_string(),
         })?;
 
-        let mut args: Vec<OsString> = Vec::new();
-        args.push(OsString::from(job.opt.flag()));
-        // The IR carries a `target triple` line of its own. Without this the
-        // build is noisy whenever the two agree only in spirit.
-        args.push(OsString::from("-Wno-override-module"));
+        // The IR carries a `target triple` line of its own. Without
+        // `-Wno-override-module` the build is noisy whenever the two agree
+        // only in spirit.
+        let mut args: Vec<OsString> = vec![job.opt.flag().into(), "-Wno-override-module".into()];
         if Target::host() != Some(job.target) {
-            args.push(OsString::from("-target"));
-            args.push(OsString::from(job.target.triple()));
+            args.extend(["-target".into(), job.target.triple().into()]);
         }
         if job.object_only {
             args.push(OsString::from("-c"));
@@ -293,17 +286,14 @@ impl Clang {
             }
         }
 
-        let ran = Command::new(&self.program).args(&args).output();
-        let ran = match ran {
-            Ok(ran) => ran,
-            Err(error) => {
-                return Err(DriverError::NotFound {
-                    program: self.program.clone(),
-                    named: false,
-                    cause: error.to_string(),
-                });
-            }
-        };
+        let ran = Command::new(&self.program)
+            .args(&args)
+            .output()
+            .map_err(|error| DriverError::NotFound {
+                program: self.program.clone(),
+                named: false,
+                cause: error.to_string(),
+            })?;
         if ran.status.success() {
             return Ok(());
         }
