@@ -611,6 +611,16 @@ fn in_front(
         ctx.unify(origin, &expected, &Value::TypeCon(unit, none))?;
     }
     let Some(Tupled { ty, fields }) = frame.and_then(|frame| frame.made) else {
+        // A loop that changes no local from outside, where the statement
+        // binds nothing in front of it, was elaborated as it would be where
+        // it stands: the statement reads its term, as it reads a quiet walk
+        // of a `match` (`lang.md` 2.7).
+        if matches!(ctx.expr(block), Expr::Loop(_)) && !crate::hoist::binds_before(ctx, block) {
+            ctx.set_in_front(block, Some(InFront::Made(term, expected.clone())));
+            let made = body(ctx);
+            ctx.set_in_front(block, None);
+            return made;
+        }
         // Nothing leaves the block: it is elaborated again where it stands.
         ctx.rewind(checkpoint);
         return body(ctx);
