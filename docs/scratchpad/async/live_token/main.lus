@@ -1,0 +1,8 @@
+(Ref, Access) = std.memory;
+driver = std.driver;
+
+kept = async function (values: Ref(Array(u64, 2)), items: List(u64), long: Eq(length(items), 2), access: Access(values, items))
+    -> (got: u64, access: Access(values, items)) {
+    .Yield(result = slept) = driver.yield_now().await;
+    (got = 1)
+};

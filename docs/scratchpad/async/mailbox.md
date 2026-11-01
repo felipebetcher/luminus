@@ -252,7 +252,23 @@ each in the lowering:
   an array it holds by value: `a_task_borrows_a_buffer_beside_an_array`
   reads `f0#.own`, "not known to be full" (LUS4005).
 - `a_task_borrows_a_buffer_on_one_thread`: core takes `largest_later#step`
-  and the kernel refuses it (LUS7001), not located yet.
+  and the kernel refuses it (LUS7001). It is an ill-typed term of the
+  lowering, which the kernel catches; the path is switched off today, so
+  nothing unsound is accepted. Reduced to `live_token/main.lus` beside this
+  file: a token whose content is a `List`, with its length fact, held
+  across one yield, and nothing read after. Reproduce it by dropping
+  `seen.unused.is_empty()` from the test in `find_kinds` of `machine.rs`
+  (`self.keys.is_empty() && seen.unused.is_empty() && params_kept`). What
+  is known: the kernel refuses a `Mismatch` in `check_asked`, an argument of
+  a call in the step whose type is the state with its fields as variables
+  where the place asks the state with the mail written (`Asked(..)`), a
+  decided proof where the found has a proof variable, and another variable.
+  Neither checker converts a decided proof with a variable (lang.md 3.1), and
+  core types a call by its callee without its arguments, so the elaborator
+  is what took the argument. Not known: which call. Next step: print the
+  generated step as source (`Gen::finish` gets no statements there; the
+  definitions are elaborated one by one), find the argument the lowering
+  builds with the wrong state, and fix the in-state path.
 
 It is left for now: the gain is nil today. `bench/async/parked_*` (4,000
 and 10,000 tasks parked on a read, benchmarks.md) costs 144.3 bytes a task
