@@ -97,6 +97,9 @@ Print Assumptions token_out.
 Print Assumptions access_token_out.
 Print Assumptions alloc_token_out.
 Print Assumptions whole_token_out.
+Print Assumptions token_one_value.
+Print Assumptions whole_token_one_value.
+Print Assumptions shell_named_erased.
 Print Assumptions whole_token_not_below.
 Print Assumptions accesses_token.
 Print Assumptions accesses_whole_token.
