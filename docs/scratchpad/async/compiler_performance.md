@@ -300,3 +300,53 @@ the price of the time the thread saves. How far behind the kernel runs
 moves the peak too: with the loops above kept, the elaborator runs ahead
 and the peak of `ring` beside the kernel is 6 MB higher, while run after
 it is 2% lower.
+
+## Where a check of `evented` goes now
+
+Measured with the kernel after the elaborator (`LUS_NOPIPE`), instructions
+of `std/evented.lus`, about 57.6G in all:
+
+| Part | Instructions |
+|---|--:|
+| Elaborating the definitions | ~40G |
+| of which deciding holes | ~10.5G |
+| Passes over each piece (`erased::check_group` 3.9G, recursion 0.4G) | ~4.7G |
+| Kernel (typing ~9.7G, marks 1.3G, atomic 1.1G, the rest ~1.9G) | ~14G |
+| Modules and names | 0.4G |
+
+Done since the relevance ring: a token test at an address stops at the
+goal `Eq`; atoms of the arithmetic translation carry a print and are not
+compared where the prints differ (120,925 comparisons to 54,523); the
+kernel's `refine` shares the locals a branch does not change; the kernel
+judges a type a lambda captures once per global and context; a decision
+parks the tables of the names instead of taking each name back and giving
+it again.
+
+Measured and not taken:
+
+- **Keeping the values of globals across solutions.** The shared value of
+  a global is dropped whenever any meta is solved (`Stands::changes`).
+  Keeping it gives -0.8%, but the value of a global may read another whose
+  body still holds a meta, as a `type` being elaborated, so it is not
+  exact without knowing what each value read.
+- **A class cache in the kernel for types that mention no local.** No
+  gain, and 0.7M more allocations: computing the reach of each type costs
+  more than the repeats it saves. The kernel's classes are asked first.
+- **Printing a goal for the key of an ask.** 0.03G, not worth a change.
+- **A lean copy of a ring's scope.** -0.06%.
+
+What the time is, by kind (self time of the elaboration, sampled):
+evaluator code 27%, dropping values 12%, cloning values 7%, the allocator
+6%, copies 3%. Cloning and dropping `Value`, a 40-byte enum with up to
+three counted pointers, is about 16% of the elaboration.
+
+Inside the decisions of holes (about a quarter of the elaboration): the
+closure of equations and the steps of the contents 22%, building proof
+terms 17%, reading the scope 15%, translating to linear problems 15%, the
+search itself 8%. The scope prepared for a goal is never found again
+(1,521 preparations on `evented`, no hit): each statement reads its scope
+under a new stamp. Yet 81% of the facts a goal reads were in the scope of
+the goal before it (31,566 against 7,409 new), and 700 scopes repeat the
+one before whole, 503 of them at the same depth. Reading, translating and
+closing the facts a scope shares with the one before, once, is the
+largest piece of repeated work left in the decisions.
