@@ -830,7 +830,7 @@ impl Walk<'_> {
             Integer::Open => return self.open(forced),
             Integer::Other => {}
         }
-        let builtins = *cx.signature().builtins();
+        let builtins = cx.signature().builtins();
         if let Value::Pi(..) = &forced {
             return self.no(Why::Function);
         }
@@ -1271,7 +1271,7 @@ impl Judge<'_> {
 
     /// Reads a list of contents of `Byte` as runs.
     fn read(&mut self, bytes: Value, into: &mut Vec<Given>, rec: u32) -> Result<(), CoreError> {
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         // The type of each entry: `Content(Byte)`.
         let entry = match (
             builtins.type_con(Known::PreludeContent),
@@ -1476,7 +1476,7 @@ impl Judge<'_> {
         if !content {
             return self.byte(entry);
         }
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         match force_at(self.cx, entry.clone(), 0)? {
             Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentCtorUninit) == Some(id) => {
                 Ok(Kind::Uninit)
@@ -1494,7 +1494,7 @@ impl Judge<'_> {
     /// What a `Byte` is: a number, a piece of an address, or one of the two
     /// that is not told apart.
     fn byte(&mut self, byte: &Value) -> Result<Kind, CoreError> {
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         let forced = force_at(self.cx, byte.clone(), 0)?;
         Ok(match forced.call() {
             Some((id, [number])) if builtins.global(Known::BytesNumber) == Some(id) => {
@@ -1910,7 +1910,7 @@ impl Judge<'_> {
         into: &mut Vec<Given>,
         rec: u32,
     ) -> Result<bool, CoreError> {
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         let (elem, each) = cell;
         let kind = match force_at(self.cx, content.clone(), 0)? {
             Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentCtorUninit) == Some(id) => {

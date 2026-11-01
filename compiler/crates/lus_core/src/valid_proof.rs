@@ -540,7 +540,7 @@ impl Build<'_> {
         size: u32,
         at: u64,
     ) -> Result<Option<Value>, CoreError> {
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         match kind {
             Scalar::Number(_) => {
                 let Some(args) = self.declared_args(forced, builtins.global(Known::MachineInteger))
@@ -1010,7 +1010,7 @@ impl Build<'_> {
     /// the length of that part, `length_append`, `length_replicate` and
     /// `length_contents` of the prelude.
     fn length_lemmas(&mut self, left: &Value) -> Result<Vec<(TermId, Value)>, CoreError> {
-        let builtins = *self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         let mut lemmas = Vec::new();
         let (Some(length), Some(append), Some(replicate)) = (
             builtins.global(Known::PreludeLength),

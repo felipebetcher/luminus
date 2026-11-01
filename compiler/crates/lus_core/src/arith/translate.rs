@@ -2752,7 +2752,7 @@ fn is_nat(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
 ///
 /// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
 pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, CoreError> {
-    let builtins = *cx.signature().builtins();
+    let builtins = cx.signature().builtins();
     let orders = (
         builtins.global(Known::PreludeIntLe),
         builtins.global(Known::PreludeIntLt),
@@ -2775,7 +2775,7 @@ pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, Co
 ///
 /// [`Translation::read_prop`].
 pub fn part_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, CoreError> {
-    let builtins = *cx.signature().builtins();
+    let builtins = cx.signature().builtins();
     let orders = (
         builtins.global(Known::MemoryPartLe),
         builtins.global(Known::MemoryPartLt),

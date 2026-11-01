@@ -176,7 +176,7 @@ pub enum Float {
 ///
 /// `crate::layout::Walk::lay`.
 pub fn float_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Float, CoreError> {
-    let builtins = *cx.signature().builtins();
+    let builtins = cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
         return Ok(Float::Other);
     };
@@ -212,8 +212,8 @@ pub fn float_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Float, CoreError> {
 ///
 /// [`float_at`], [`literal_at`], [`literal_call`], `crate::eval::float_call`.
 pub fn precision_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Precision>, CoreError> {
-    let builtins = *cx.signature().builtins();
-    Ok(precision_of(&builtins, &force_at(cx, value.clone(), rec)?))
+    let builtins = cx.signature().builtins();
+    Ok(precision_of(builtins, &force_at(cx, value.clone(), rec)?))
 }
 
 fn precision_of(builtins: &Builtins, value: &Value) -> Option<Precision> {
@@ -249,7 +249,7 @@ fn precision_of(builtins: &Builtins, value: &Value) -> Option<Precision> {
 ///
 /// `crate::eval::builtin_call`, `crate::eval::float_call`.
 pub fn literal_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Precision, u64)>, CoreError> {
-    let builtins = *cx.signature().builtins();
+    let builtins = cx.signature().builtins();
     let forced = force_at(cx, value.clone(), rec)?;
     let Value::Rigid(Head::Global(id), spine) = &forced else {
         return Ok(None);
@@ -292,7 +292,7 @@ pub fn literal_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Precision,
 ///
 /// `crate::strict::Run::call_global`, `crate::strict::Run::project`.
 pub fn literal_call(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
-    let builtins = *cx.signature().builtins();
+    let builtins = cx.signature().builtins();
     let forced = force_at(cx, value.clone(), rec)?;
     let Value::Rigid(Head::Global(id), spine) = &forced else {
         return Ok(false);
