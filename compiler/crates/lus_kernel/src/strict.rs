@@ -1569,7 +1569,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         let store = self.kernel.store;
         // A tracked function emits no code, a local one as a declared one:
         // what a call of it gives is tokens (`lang.md` 2.5, 2.15).
-        if let Some(ty) = self.tracked_type(&fun, at)? {
+        if let Some(ty) = self.tracked_type(&fun) {
             self.tick()?;
             let tokens = self.tokens(&ty, &args, at)?;
             return Ok(Next::Go(Control::Return(tokens)));
@@ -1747,12 +1747,11 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     /// run gave to a binder, a field or a binding of a tracked function type
     /// (`lang.md` 2.5): a lambda or a local function. `None` for any other
     /// value.
-    fn tracked_type(&mut self, fun: &Value, _at: Origin) -> Result<Option<Value>, Refusal> {
-        Ok(self
-            .tracked_values
+    fn tracked_type(&self, fun: &Value) -> Option<Value> {
+        self.tracked_values
             .get(&fun.address())
             .filter(|(kept, _)| kept.same(fun))
-            .map(|(_, ty)| ty.clone()))
+            .map(|(_, ty)| ty.clone())
     }
 
     /// The head that stops a call of the global `id` on `args` that no rule

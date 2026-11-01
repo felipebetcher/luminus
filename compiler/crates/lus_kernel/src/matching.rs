@@ -672,26 +672,6 @@ pub(crate) fn proofs<S: Terms>(
     Ok(out)
 }
 
-/// True when the scrutinee is a name, or a path of one, that is no value in
-/// hand: a name held at `0` or `tracked`, or a field of one that is not in
-/// the program. Nothing a pattern binds from it is in the program (rule 5 of
-/// `lang.md` 1.3), so each field it binds is held at `0` and is no value in
-/// hand either (2.10). Any other scrutinee is read by its fields alone.
-fn held_at_zero<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    cx: &Context,
-    scrutinee: &Value,
-) -> Result<bool, Refusal> {
-    let normal = whnf(kernel, scrutinee)?;
-    let ValueKind::Var(_, spine) = normal.kind() else {
-        return Ok(false);
-    };
-    if !spine.iter().all(|elim| matches!(elim, Elim::Proj(_))) {
-        return Ok(false);
-    }
-    Ok(!crate::cells::in_hand(kernel, cx, &normal)?)
-}
-
 /// A `match` on a tuple: one branch, which binds every field, checked against
 /// the motive at the tuple of its fields.
 fn tuple_match<S: Terms>(
@@ -1058,14 +1038,23 @@ fn holding<S: Terms>(
         Position::Tracked => return Ok(Class::Tracked),
         Position::Runtime => {}
     }
+    // A name, or a path of one, read off a local held `tracked` is tracked.
+    // One that is no value in hand, a name held at `0` or a field of one
+    // that is not in the program, is held at `0`: nothing a pattern binds
+    // from it is in the program (rule 5 of `lang.md` 1.3), so each field it
+    // binds is no value in hand either (2.10). Any other scrutinee is read
+    // by its fields alone.
     let normal = whnf(kernel, scrutinee)?;
-    if let ValueKind::Var(lvl, spine) = normal.kind()
-        && cx.tracked_at(*lvl)
-        && spine.iter().all(|elim| matches!(elim, Elim::Proj(_)))
-    {
+    let ValueKind::Var(lvl, spine) = normal.kind() else {
+        return Ok(Class::One);
+    };
+    if !spine.iter().all(|elim| matches!(elim, Elim::Proj(_))) {
+        return Ok(Class::One);
+    }
+    if cx.tracked_at(*lvl) {
         return Ok(Class::Tracked);
     }
-    if held_at_zero(kernel, cx, scrutinee)? {
+    if !crate::cells::in_hand(kernel, cx, &normal)? {
         return Ok(Class::Zero);
     }
     Ok(Class::One)

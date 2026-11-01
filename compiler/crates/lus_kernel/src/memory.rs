@@ -430,7 +430,7 @@ impl Memory {
         let range = match path.last() {
             Some(&Step::Range { from, count, len }) => {
                 path.pop();
-                Some(Step::Range { from, count, len })
+                Some((from, count, len))
             }
             _ => None,
         };
@@ -449,10 +449,7 @@ impl Memory {
                 self.resize(fewer, more)?;
                 old
             }
-            Some(step) => {
-                let Step::Range { from, count, len } = step else {
-                    return Err(Fault::Wrong);
-                };
+            Some((from, count, len)) => {
                 // The cells of the range, spread from what the place held.
                 let index = Step::Index { index: 0, len };
                 let _ = part_in(place, index, parts, &mut grown)?;

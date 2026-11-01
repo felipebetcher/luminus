@@ -983,8 +983,7 @@ pub fn closed_laid<S: Terms>(
         }
         kernel.sizing.push(id);
     }
-    let mut left = LAYOUT_TYPES;
-    let found = lay(kernel, &Context::new(), &ty, LAYOUT_DEPTH, &mut left);
+    let found = laid(kernel, &Context::new(), &ty);
     if former.is_some() {
         kernel.sizing.pop();
     }
@@ -1039,10 +1038,7 @@ fn lay<S: Terms>(
         ValueKind::Array(elem, len) => array_layout(kernel, cx, elem, len, depth, left),
         // A type variable of a sort of class `0` or `tracked` holds types
         // that have no byte (`lang.md` 3.3, section 5).
-        ValueKind::Var(..) => Ok(match in_program(kernel, cx, &ty)? {
-            Some(false) => Some(Laid::erased()),
-            _ => None,
-        }),
+        ValueKind::Var(..) => Ok((in_program(kernel, cx, &ty)? == Some(false)).then(Laid::erased)),
         ValueKind::Global(id, spine) => {
             let args: &[Value] = match spine.as_slice() {
                 [] => &[],
@@ -1112,10 +1108,9 @@ fn lay<S: Terms>(
                 // declaration is refused. A definition that is stuck says
                 // nothing.
                 (None, _) => match kernel.signature.global(*id).map(|decl| decl.kind) {
-                    Some(GlobalKind::Extern) => Ok(match in_program(kernel, cx, &ty)? {
-                        Some(false) => Some(Laid::erased()),
-                        _ => None,
-                    }),
+                    Some(GlobalKind::Extern) => {
+                        Ok((in_program(kernel, cx, &ty)? == Some(false)).then(Laid::erased))
+                    }
                     _ => Ok(None),
                 },
                 _ => Ok(None),
@@ -1545,16 +1540,8 @@ fn names_only_whnf<S: Terms>(
         return Ok(true);
     }
     let parts: Vec<Value> = match value.kind() {
-        ValueKind::Var(lvl, spine) => {
-            if lvl.0 < start.0 || lvl.0 >= end.0 {
-                return Ok(false);
-            }
-            let Some(args) = arguments(spine) else {
-                return Ok(false);
-            };
-            args
-        }
-        ValueKind::Global(_, spine) => {
+        ValueKind::Var(lvl, _) if lvl.0 < start.0 || lvl.0 >= end.0 => return Ok(false),
+        ValueKind::Var(_, spine) | ValueKind::Global(_, spine) => {
             let Some(args) = arguments(spine) else {
                 return Ok(false);
             };

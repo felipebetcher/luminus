@@ -400,7 +400,7 @@ pub fn declared<S: Terms>(
 /// # Called by
 ///
 /// [`crate::action::is_term`], `crate::atomic::Walk::passes_opened`,
-/// `crate::atomic::Walk::gives_cells`, `crate::atomic::Walk::gives_in`,
+/// `crate::atomic::Walk::gives_in`,
 /// `crate::atomic::Walk::open_state`, `crate::atomic::Walk::looped`.
 pub fn counting<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -939,7 +939,7 @@ pub fn may_hold_action<S: Terms>(
 /// # Called by
 ///
 /// `crate::atomic::Walk::passes_opened`,
-/// `crate::atomic::Walk::gives_cells`, `crate::atomic::Walk::gives_in`,
+/// `crate::atomic::Walk::gives_in`,
 /// [`by_type`], [`takes_or_gives_once_in`], [`check_declared`].
 pub fn open_binders<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -1045,7 +1045,6 @@ pub fn check_declared<S: Terms>(kernel: &mut Kernel<'_, S>, id: TypeConId) -> Re
         return Ok(());
     }
     let (params, ctors) = (decl.params, decl.ctors.clone());
-    let store = kernel.store;
     // The fields are read over the parameters as variables, and a field that
     // is a parameter is read as the parameter's sort says: the class is
     // declared for every instance.
@@ -1054,15 +1053,7 @@ pub fn check_declared<S: Terms>(kernel: &mut Kernel<'_, S>, id: TypeConId) -> Re
     let count = vars.len();
     let mut walk = Walk::new(kernel, false);
     for ctor in ctors {
-        let Some(fields) = walk
-            .kernel
-            .signature
-            .ctor(ctor)
-            .and_then(|decl| store.telescope(decl.fields))
-            .map(<[Binder]>::to_vec)
-        else {
-            return Err(walk.refuse(Why::Malformed));
-        };
+        let fields = crate::size::ctor_fields(walk.kernel, ctor)?;
         let mut inner = cx.clone();
         let mut values = vars.clone();
         for binder in &fields {
@@ -1240,7 +1231,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                 self.global(cx, *id, spine)
             }
             ValueKind::Var(lvl, spine) => self.variable(cx, *lvl, spine),
-            ValueKind::Fix(id, env, spine) => self.local_function(cx, &ty, *id, env, spine),
+            ValueKind::Fix(id, env, spine) => self.local_function(cx, *id, env, spine),
             // A hole standing as a type: stuck, and what is not known counts
             // as `1` (`lang.md` 1.3, rule 2). A `match` that waits on it has
             // the class its branches share.
@@ -1502,7 +1493,6 @@ impl<S: Terms> Walk<'_, '_, S> {
     fn local_function(
         &mut self,
         cx: &Context,
-        whole: &Value,
         id: FixId,
         env: &Env,
         spine: &[Elim],
@@ -1511,10 +1501,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             return Err(self.refuse(Why::Malformed));
         };
         let ty = typing::self_name_type(env, data.telescope, data.result, PiClass::Computed);
-        let head = match whole.kind() {
-            ValueKind::Fix(id, env, _) => Value::new(ValueKind::Fix(*id, env.clone(), Few::new())),
-            _ => return Err(self.refuse(Why::Malformed)),
-        };
+        let head = Value::new(ValueKind::Fix(id, env.clone(), Few::new()));
         self.ending_sort(cx, &head, &ty, spine, false)
     }
 
@@ -1885,16 +1872,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         let count = vars.len();
         let mut parts = Vec::new();
         for &ctor in ctors {
-            let store = self.kernel.store;
-            let Some(fields) = self
-                .kernel
-                .signature
-                .ctor(ctor)
-                .and_then(|decl| store.telescope(decl.fields))
-                .map(<[Binder]>::to_vec)
-            else {
-                return Err(self.refuse(Why::Malformed));
-            };
+            let fields = crate::size::ctor_fields(self.kernel, ctor)?;
             let mut inner = cx.clone();
             let mut values = vars.clone();
             for (place, binder) in fields.iter().enumerate() {
@@ -2223,16 +2201,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         place: usize,
         given: &[Value],
     ) -> Result<Class4, Refusal> {
-        let store = self.kernel.store;
-        let Some(fields) = self
-            .kernel
-            .signature
-            .ctor(ctor)
-            .and_then(|decl| store.telescope(decl.fields))
-            .map(<[Binder]>::to_vec)
-        else {
-            return Err(self.refuse(Why::Malformed));
-        };
+        let fields = crate::size::ctor_fields(self.kernel, ctor)?;
         let mut inner = cx.clone();
         let mut values = given.to_vec();
         for (at, binder) in fields.iter().enumerate() {
