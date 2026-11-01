@@ -1407,7 +1407,16 @@ impl Decide<'_> {
             .as_ref()
             .filter(|_| plain)
             .and_then(|prepared| prepared.ready.borrow().clone());
-        match ready {
+        // The goal is decided first under the facts its variables reach.
+        // More facts prove whatever fewer prove, so a proof found there is
+        // a proof under the scope; a goal it does not prove is decided under
+        // every fact, and its answer is that one (`lang.md` 3.1). The steps
+        // of the contents read every fact of the scope, and a goal is most
+        // often proved without what they give, so the facts the goal reaches
+        // are tried before the steps too. Steps that give nothing leave the
+        // same facts, which were tried already.
+        let mut ringed_first = false;
+        let tried = match ready {
             Some(ready) => {
                 debug_assert!(
                     !self.tries.tried() || self.steps_again_are(cx, levels, &scope, &ready),
@@ -1418,39 +1427,45 @@ impl Decide<'_> {
                     written: scope.written,
                     ..ready
                 };
+                None
             }
             None => {
+                let (found, any) = self.in_rings(
+                    cx,
+                    levels,
+                    closed,
+                    parts,
+                    site,
+                    &scope,
+                    (&goal, &hypotheses),
+                )?;
+                if let Some((value, hole)) = found {
+                    return Ok((Some(value), hole));
+                }
+                ringed_first = any;
+                let before = scope.facts.len();
                 self.content_steps(cx, levels, &mut scope)?;
                 self.constructor_steps(cx, levels, &mut scope, false)?;
                 if let Some(prepared) = prepared.as_ref().filter(|_| plain) {
                     prepared.ready.replace(Some(scope.clone()));
                 }
+                Some(before)
             }
-        }
-        // The goal is decided first under the facts its variables reach.
-        // More facts prove whatever fewer prove, so a proof found there is
-        // a proof under the scope; a goal it does not prove is decided under
-        // every fact, and its answer is that one (`lang.md` 3.1).
-        let rings = self.rings(cx, &scope)?;
-        let ringed_first = !rings.is_empty();
-        for mut ringed in rings {
-            let left = cx.work_left();
-            self.ringed.set(true);
-            let made = self.run_in(
+        };
+        if tried.is_none_or(|before| scope.facts.len() != before) {
+            let (found, any) = self.in_rings(
                 cx,
                 levels,
                 closed,
                 parts,
                 site,
-                (&mut ringed, None, goal.clone(), hypotheses.clone()),
-            );
-            self.ringed.set(false);
-            if let Ok((Some(value), hole)) = made
-                && cx.work_left() > 0
-            {
+                &scope,
+                (&goal, &hypotheses),
+            )?;
+            if let Some((value, hole)) = found {
                 return Ok((Some(value), hole));
             }
-            cx.set_work(left);
+            ringed_first |= any;
         }
         if ringed_first {
             Decisions::one(&cx.decisions().whole_scopes);
@@ -1477,6 +1492,53 @@ impl Decide<'_> {
             ready.reading = scope.reading.clone();
         }
         made
+    }
+
+    /// The first proof found under one of the [`Decide::rings`] of `scope`,
+    /// and whether it has any. A ring that proves nothing gives its work
+    /// back.
+    ///
+    /// # Cost
+    ///
+    /// One [`Decide::rings`], then one [`Decide::run_in`] for each ring until
+    /// one proves the goal.
+    ///
+    /// # Called by
+    ///
+    /// [`Decide::run`].
+    #[allow(clippy::too_many_arguments)]
+    fn in_rings(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        closed: TermId,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+        scope: &Scope,
+        (goal, hypotheses): (&str, &[String]),
+    ) -> Result<(Option<(Value, FoundHole)>, bool), CoreError> {
+        let rings = self.rings(cx, scope)?;
+        let any = !rings.is_empty();
+        for mut ringed in rings {
+            let left = cx.work_left();
+            self.ringed.set(true);
+            let made = self.run_in(
+                cx,
+                levels,
+                closed,
+                parts,
+                site,
+                (&mut ringed, None, goal.to_string(), hypotheses.to_vec()),
+            );
+            self.ringed.set(false);
+            if let Ok((Some(value), hole)) = made
+                && cx.work_left() > 0
+            {
+                return Ok((Some((value, hole)), any));
+            }
+            cx.set_work(left);
+        }
+        Ok((None, any))
     }
 
     /// The scopes a goal is decided under before the whole of its scope,
