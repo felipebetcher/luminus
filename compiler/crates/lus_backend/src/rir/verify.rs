@@ -124,7 +124,7 @@ use std::fmt;
 use super::{
     BlockId, CArg, CType, DataId, Datum, DeclaredId, End, FuncId, Function, Lay, LayoutId,
     LeavesError, Op, Order, Program, SignOp, StringId, SymbolId, Ty, ValueId, VariantDef,
-    VariantId,
+    VariantId, as_index,
 };
 
 /// How deep one variant may nest inside another: the one limit of nesting
@@ -971,7 +971,7 @@ fn check_ctype(
     errors: &mut Vec<RirError>,
 ) {
     check_ctype_names(program, ctype, errors);
-    if holds(program, ctype, |ty| ty == Ty::Code) {
+    if holds_code(program, ctype) {
         let at = Place::program();
         report(errors, at, RirErrorKind::CodeCrossesToC { symbol, place });
     }
@@ -1020,7 +1020,7 @@ fn check_exports(program: &Program, errors: &mut Vec<RirError>) {
         let block = |param: usize| export.at.get(param).copied().unwrap_or(false);
         for (param, ctype) in export.params.iter().enumerate() {
             check_export_ctype(program, *ctype, block(param), errors);
-            if holds(program, *ctype, |ty| ty == Ty::Code) {
+            if holds_code(program, *ctype) {
                 let place = CPlace::Param(as_index(param));
                 let kind = RirErrorKind::CodeCrossesFromC {
                     export: number,
@@ -1031,7 +1031,7 @@ fn check_exports(program: &Program, errors: &mut Vec<RirError>) {
         }
         if let Some(result) = export.result {
             check_export_ctype(program, result, export.into, errors);
-            if holds(program, result, |ty| ty == Ty::Code) {
+            if holds_code(program, result) {
                 let kind = RirErrorKind::CodeCrossesFromC {
                     export: number,
                     place: CPlace::Result,
@@ -1269,36 +1269,7 @@ fn layout_edges(program: &Program) -> Vec<Vec<usize>> {
 /// when it holds itself straight. Neither walk uses the Rust stack.
 fn on_a_cycle(edges: &[Vec<usize>]) -> Vec<bool> {
     let count = edges.len();
-    let mut order: Vec<usize> = Vec::with_capacity(count);
-    let mut seen = vec![false; count];
-    for start in 0..count {
-        if seen.get(start).copied().unwrap_or(true) {
-            continue;
-        }
-        if let Some(slot) = seen.get_mut(start) {
-            *slot = true;
-        }
-        let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
-        while let Some(&(node, index)) = stack.last() {
-            match edges.get(node).and_then(|list| list.get(index)) {
-                Some(&next) => {
-                    if let Some(top) = stack.last_mut() {
-                        top.1 = index + 1;
-                    }
-                    if !seen.get(next).copied().unwrap_or(true) {
-                        if let Some(slot) = seen.get_mut(next) {
-                            *slot = true;
-                        }
-                        stack.push((next, 0));
-                    }
-                }
-                None => {
-                    order.push(node);
-                    stack.pop();
-                }
-            }
-        }
-    }
+    let order = postorder(edges, 0..count);
     let mut back: Vec<Vec<usize>> = vec![Vec::new(); count];
     for (node, list) in edges.iter().enumerate() {
         for &next in list {
@@ -2146,9 +2117,6 @@ fn check_call_symbol(
                     Err(LeavesError::TooMany(id)) => {
                         report(errors, at, RirErrorKind::TooManyLeaves(id));
                     }
-                    Err(LeavesError::TooManyInArray) => {
-                        report(errors, at, RirErrorKind::TooManyLeaves(*layout));
-                    }
                     Ok(types) => {
                         body.read_all(leaves, &types, Count::StructLeaves, site, errors);
                     }
@@ -2169,7 +2137,7 @@ fn check_call_symbol(
         }
         (Some(_), _) => report(errors, at, RirErrorKind::WrongCResult(id)),
         (None, Some(CType::Struct(layout))) => match body.program.layout_leaves(layout) {
-            Err(LeavesError::TooMany(_) | LeavesError::TooManyInArray) => {
+            Err(LeavesError::TooMany(_)) => {
                 report(errors, at, RirErrorKind::TooManyLeaves(layout));
             }
             // A struct that holds itself or that the program does not have
@@ -2449,39 +2417,46 @@ impl Dominators {
     }
 }
 
-/// The nodes a graph reaches from its node zero, in reverse postorder, found
-/// with a stack of its own.
+/// The nodes a graph reaches from its node zero, in reverse postorder.
 fn reverse_postorder(successors: &[Vec<usize>]) -> Vec<usize> {
-    let count = successors.len();
-    let mut order: Vec<usize> = Vec::with_capacity(count);
-    if count == 0 {
-        return order;
-    }
-    let mut seen = vec![false; count];
-    if let Some(slot) = seen.first_mut() {
-        *slot = true;
-    }
-    let mut stack: Vec<(usize, usize)> = vec![(0, 0)];
-    while let Some(&(node, index)) = stack.last() {
-        match successors.get(node).and_then(|list| list.get(index)) {
-            Some(&next) => {
-                if let Some(top) = stack.last_mut() {
-                    top.1 = index + 1;
-                }
-                if !seen.get(next).copied().unwrap_or(true) {
-                    if let Some(slot) = seen.get_mut(next) {
-                        *slot = true;
+    let mut order = postorder(successors, 0..successors.len().min(1));
+    order.reverse();
+    order
+}
+
+/// The nodes a graph reaches from each root in turn, in postorder, found with
+/// a stack of its own.
+fn postorder(edges: &[Vec<usize>], roots: std::ops::Range<usize>) -> Vec<usize> {
+    let mut order: Vec<usize> = Vec::with_capacity(edges.len());
+    let mut seen = vec![false; edges.len()];
+    for start in roots {
+        if seen.get(start).copied().unwrap_or(true) {
+            continue;
+        }
+        if let Some(slot) = seen.get_mut(start) {
+            *slot = true;
+        }
+        let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+        while let Some(&(node, index)) = stack.last() {
+            match edges.get(node).and_then(|list| list.get(index)) {
+                Some(&next) => {
+                    if let Some(top) = stack.last_mut() {
+                        top.1 = index + 1;
                     }
-                    stack.push((next, 0));
+                    if !seen.get(next).copied().unwrap_or(true) {
+                        if let Some(slot) = seen.get_mut(next) {
+                            *slot = true;
+                        }
+                        stack.push((next, 0));
+                    }
                 }
-            }
-            None => {
-                order.push(node);
-                stack.pop();
+                None => {
+                    order.push(node);
+                    stack.pop();
+                }
             }
         }
     }
-    order.reverse();
     order
 }
 
@@ -2505,12 +2480,6 @@ fn meet(mut a: usize, mut b: usize, idom: &[Option<usize>], rank: &[Option<u32>]
 /// last, which no node on an idom chain ever is.
 fn number(rank: &[Option<u32>], node: usize) -> u32 {
     rank.get(node).copied().flatten().unwrap_or(u32::MAX)
-}
-
-/// An index as a `u32`. A program never has that many of anything, so the
-/// saturation is not reachable; it only keeps this total.
-fn as_index(index: usize) -> u32 {
-    u32::try_from(index).unwrap_or(u32::MAX)
 }
 
 // ---- how an error reads ---------------------------------------------------
