@@ -2871,7 +2871,7 @@ fn argument(
         return check(ctx, arg, ty);
     }
     let was = ctx.set_position(Position::Runtime);
-    let made = crate::hoist::point(ctx, &[arg], None, Some(ty), &mut |ctx| check(ctx, arg, ty));
+    let made = crate::hoist::point(ctx, &[arg], Some(ty), &mut |ctx| check(ctx, arg, ty));
     ctx.set_position(was);
     made
 }

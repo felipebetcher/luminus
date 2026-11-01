@@ -2085,27 +2085,15 @@ pub(crate) struct CheckerBranch<T> {
 }
 
 /// Runs `inside` in the branch of `ctor` of a `match` the checker writes
-/// on the local at `level`, which nothing has defined: the fields are in
-/// scope with no name the program writes, the local is defined as the
-/// constructor applied to them where index unification holds, and the
-/// hypotheses of the branch follow (`lang.md` 2.6). It is the scope the
-/// core gives the same branch. `None` where index unification says the
-/// constructor does not fit, and the branch is not written. Every local and
-/// every definition pushed here is gone when it returns.
-pub(crate) fn checker_branch<T>(
-    ctx: &mut Ctx,
-    level: Lvl,
-    ctor: CtorId,
-    at: Origin,
-    inside: &mut dyn FnMut(&mut Ctx) -> Elab<T>,
-) -> Elab<Option<CheckerBranch<T>>> {
-    checker_branch_of(ctx, (level, &Value::var(level)), ctor, at, inside)
-}
-
-/// The same branch on the local at `level` that the checker bound to
-/// `value` with no name, as a `match` binds a scrutinee that is no name
-/// (`lang.md` 2.6): the hypothesis of the branch speaks of `value`, which
-/// is what the core owes there.
+/// on the local at `level`, which the checker bound to `value` with no name,
+/// as a `match` binds a scrutinee that is no name (`lang.md` 2.6); a local
+/// nothing has defined is bound to itself. The fields are in scope with no
+/// name the program writes, the local is defined as the constructor applied
+/// to them where index unification holds, and the hypotheses of the branch
+/// follow, speaking of `value`, which is what the core owes there. It is the
+/// scope the core gives the same branch. `None` where index unification
+/// says the constructor does not fit, and the branch is not written. Every
+/// local and every definition pushed here is gone when it returns.
 pub(crate) fn checker_branch_of<T>(
     ctx: &mut Ctx,
     (level, value): (Lvl, &Value),
@@ -3417,7 +3405,9 @@ fn open_nested(
     };
     let term = ctx.add(Term::Var(ix), origin);
     let mut inner = |ctx: &mut Ctx| open_nested(ctx, later, expected, body);
-    pattern::bind_field(ctx, term, &first.ty, first.pat, expected, &mut inner)
+    pattern::bind_pattern(
+        ctx, term, &first.ty, first.pat, None, expected, true, &mut inner,
+    )
 }
 
 /// The catch-all: elaborated once, with its name a transparent binding equal

@@ -1979,27 +1979,10 @@ fn push_starts(ctx: &mut Ctx, starts: &[Start]) -> Vec<Lvl> {
 /// the inner one is the whole body of; the function a definition is keeps
 /// its `Lam`, whose self name the inner `Fix` stands for.
 ///
-/// # Cost
-///
-/// As [`function_with_fuel_named`].
-///
-/// # Called by
-///
-/// `crate::function::infer_function_of_class`.
-pub fn function_with_fuel(
-    ctx: &mut Ctx,
-    expr: ExprId,
-    id: FunctionId,
-    local: bool,
-    class: PiClass,
-) -> Elab<(TermId, Value)> {
-    function_with_fuel_named(ctx, expr, id, local, class, None)
-}
-
-/// The same, for a function that a forward declaration named: inside its own
-/// cycle that name is read as the self name (`lang.md` 2.2), so a call by it
-/// is a call of the function with the fuel. A label, when there is one, is
-/// a name a call uses as well.
+/// `forward` is the name a forward declaration gave the function: inside
+/// its own cycle that name is read as the self name (`lang.md` 2.2), so a
+/// call by it is a call of the function with the fuel. A label, when there
+/// is one, is a name a call uses as well.
 ///
 /// # Cost
 ///
@@ -2012,8 +1995,8 @@ pub fn function_with_fuel(
 ///
 /// # Called by
 ///
-/// [`function_with_fuel`], `crate::top::elaborate_value`.
-pub fn function_with_fuel_named(
+/// `crate::function::infer_function_of_class`, `crate::top::elaborate_value`.
+pub fn function_with_fuel(
     ctx: &mut Ctx,
     expr: ExprId,
     id: FunctionId,
@@ -2063,7 +2046,7 @@ pub fn function_with_fuel_named(
     made
 }
 
-/// The rest of [`function_with_fuel_named`], inside the body.
+/// The rest of [`function_with_fuel`], inside the body.
 fn fuelled_body(
     ctx: &mut Ctx,
     (expr, origin, loc): (ExprId, Origin, Loc),

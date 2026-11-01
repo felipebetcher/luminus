@@ -71,8 +71,7 @@ pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
 }
 
 /// A string literal, whose type is the `Str` of the module `effects`.
-pub fn string(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)> {
-    let _ = expected;
+pub fn string(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
     let Expr::Str(span) = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -123,15 +122,15 @@ pub(crate) fn literal(ctx: &mut Ctx, expr: ExprId) -> Option<lus_core::ids::StrI
 }
 
 /// LUS2016: an operator in a place that no binding stands in front of.
+/// Its reason is what a reader repairs the program by.
 pub(crate) fn no_statement(at: Loc) -> ElabError {
-    cannot_be_used(at, NO_STATEMENT.to_string(), NO_STATEMENT)
-}
-
-/// LUS2016 with its reason, which is what a reader repairs the program by.
-fn cannot_be_used(at: Loc, message: String, reason: &str) -> ElabError {
     ElabError::of(
-        Diagnostic::new(codes::OPERATOR_CANNOT_BE_USED_HERE, at, message)
-            .with_data("reason", Data::str(reason)),
+        Diagnostic::new(
+            codes::OPERATOR_CANNOT_BE_USED_HERE,
+            at,
+            NO_STATEMENT.to_string(),
+        )
+        .with_data("reason", Data::str(NO_STATEMENT)),
     )
 }
 

@@ -455,7 +455,7 @@ fn block_in_front(
     if matches!(ctx.expr(block), Expr::Loop(_) | Expr::Match { .. }) {
         // The point may be elaborated again, with a call bound in front.
         let mut inner = |ctx: &mut Ctx| in_front(ctx, block, front.clone(), body);
-        return hoist::point(ctx, &[block], None, Some(whole), &mut inner);
+        return hoist::point(ctx, &[block], Some(whole), &mut inner);
     }
     in_front(ctx, block, front, body)
 }
@@ -2554,6 +2554,7 @@ fn one_statement(
                     pat,
                     exits,
                     &rest_ty,
+                    false,
                     &mut body,
                 );
             };
@@ -2898,11 +2899,11 @@ fn erased_write(ctx: &Ctx, target: ExprId) -> Elab<()> {
 ///
 /// [`statements_in_scope`], `crate::ctx::Ctx::read_of_local`.
 pub(crate) fn unbound_change(at: Loc, why: &str) -> ElabError {
-    ElabError::at(
+    ElabError::of(Diagnostic::new(
         codes::INTERNAL_ERROR,
         at,
         format!("the compiler found its own data wrong: {why}, with no statement that binds it"),
-    )
+    ))
 }
 
 /// The name a write gives a new value must be a local that is in scope

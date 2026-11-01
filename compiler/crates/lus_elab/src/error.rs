@@ -12,7 +12,7 @@ use lus_core::print::{Hooks, InferredMarks, PrintOptions, print_open_pair};
 use lus_core::print::{print_open_term_hooked, print_open_term_in};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::value::Value;
-use lus_diag::codes::{self, Code};
+use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 
@@ -108,11 +108,6 @@ impl From<CoreError> for ElabError {
 }
 
 impl ElabError {
-    /// An error with a code, a place and a message, and no data.
-    pub fn at(code: Code, loc: Loc, message: impl Into<String>) -> ElabError {
-        ElabError::Plain(Box::new(Diagnostic::new(code, loc, message)))
-    }
-
     /// An error built with its data and its notes.
     pub fn of(diagnostic: Diagnostic) -> ElabError {
         ElabError::Plain(Box::new(diagnostic))
@@ -395,22 +390,11 @@ impl Ctx<'_> {
     /// `under` names those binders, outermost first, and they come after the
     /// names of the context.
     pub fn show_under(&mut self, value: &Value, names: &[Name], under: &[Name]) -> String {
-        self.show_under_with(value, names, under, PrintOptions::default())
-    }
-
-    /// The same, showing as much of the value as `options` ask for.
-    pub fn show_under_with(
-        &mut self,
-        value: &Value,
-        names: &[Name],
-        under: &[Name],
-        options: PrintOptions,
-    ) -> String {
         let scope = scope_of(names, under);
         let Some(term) = self.written_term(value, &scope) else {
             return "?".to_string();
         };
-        self.print_with(term, &scope, options)
+        self.print_with(term, &scope, PrintOptions::default())
     }
 
     /// A value as a term, forced as far as a glued call and quoted with every

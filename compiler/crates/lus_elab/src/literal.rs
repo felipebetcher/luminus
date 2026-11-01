@@ -17,7 +17,7 @@ use lus_syntax::intern::Symbol;
 
 use crate::ctx::{Ctx, DeferredLiteral};
 use crate::error::{Elab, ElabError};
-use crate::matching::{CheckerBranch, checker_branch};
+use crate::matching::{CheckerBranch, checker_branch_of};
 
 /// A number where a type is expected. `negative` is set for `-digits`.
 pub(crate) fn check(
@@ -262,7 +262,8 @@ fn by_case(
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let mut branches = Vec::with_capacity(ctors.len());
     for ctor in ctors {
-        let Some(made) = checker_branch(ctx, level, ctor, origin, inside)? else {
+        let Some(made) = checker_branch_of(ctx, (level, &Value::var(level)), ctor, origin, inside)?
+        else {
             return Err(ElabError::Core(CoreError::Malformed));
         };
         let CheckerBranch {

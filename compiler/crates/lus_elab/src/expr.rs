@@ -201,7 +201,7 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
             check_against(ctx, term, &found, expected, origin)
         }
         Expr::Str(_) => {
-            let (term, found) = operator::string(ctx, expr, Some(expected))?;
+            let (term, found) = operator::string(ctx, expr)?;
             let origin = ctx.origin_of_expr(expr);
             check_against(ctx, term, &found, expected, origin)
         }
@@ -810,9 +810,11 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             })
         }
         Expr::Block { stmts, tail } => block::infer_block(ctx, expr, stmts, tail),
-        Expr::Function(id) => function::infer_function(ctx, expr, id, SelfAs::Local),
+        Expr::Function(id) => {
+            function::infer_function_of_class(ctx, expr, id, SelfAs::Local, PiClass::Computed)
+        }
         Expr::TupleType(binders) => tuple::infer_tuple_type(ctx, expr, binders),
-        Expr::TypeDef(id) => inductive::infer_type_def(ctx, expr, id),
+        Expr::TypeDef(id) => inductive::infer_type_def_of_class(ctx, expr, id, None),
         Expr::Match {
             scrutinee,
             branches,
@@ -874,7 +876,7 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         },
         // Operators and loops are handled by their dedicated modules.
         Expr::Binary { .. } => operator::binary(ctx, expr, None),
-        Expr::Str(_) => operator::string(ctx, expr, None),
+        Expr::Str(_) => operator::string(ctx, expr),
         Expr::Loop(id) => {
             block::nested(ctx, expr, None, &mut |ctx| loops::infer_loop(ctx, expr, id))
         }
@@ -1424,7 +1426,7 @@ fn constant_body(ctx: &mut Ctx, inner: ExprId, expected: Option<&Value>) -> Elab
         found = Some(ty);
         Ok(term)
     };
-    let term = crate::hoist::point(ctx, &[inner], None, goal.as_ref(), &mut body)?;
+    let term = crate::hoist::point(ctx, &[inner], goal.as_ref(), &mut body)?;
     let ty = found.ok_or(ElabError::Core(CoreError::BadId))?;
     Ok((term, ty))
 }

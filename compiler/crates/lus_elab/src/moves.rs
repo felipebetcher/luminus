@@ -547,7 +547,7 @@ fn retried_at(
     }
     loop {
         let checkpoint = ctx.checkpoint();
-        let mut made = match (body(ctx), expected) {
+        let made = match (body(ctx), expected) {
             (Err(ElabError::Move(made)), Some(_)) => made,
             (Err(ElabError::Bind(mut unbound)), _) if retries == Retries::Statement => {
                 // A part bound already that still stands nowhere is its own
@@ -568,18 +568,10 @@ fn retried_at(
         if moves >= MAX_MOVES {
             return Err(at_the_most_moves(made.error()));
         }
-        // The request stands in what is undone, and its place with it: the
-        // move is written at the same place of the source.
-        let at = ctx.loc(made.at);
-        undo(ctx, checkpoint, &made);
-        made.at = ctx.origin_of_span(at.span);
-        forget_undone(ctx, &mut made)?;
-        // What the move brings into scope is a candidate for a request that
-        // waits, too.
-        ctx.requests_see_from(ctx.locals_len());
-        return moved(
+        return rewritten(
             ctx,
-            *made,
+            checkpoint,
+            made,
             expected,
             body,
             (moves.saturating_add(1), retries),
@@ -599,13 +591,29 @@ pub(crate) fn write_here(
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
-    let mut made = made;
+    rewritten(ctx, checkpoint, made, expected, body, (1, Retries::Moves))
+}
+
+/// Undoes what was elaborated since `checkpoint` and writes `made` in front
+/// of `body`, which is elaborated again under it.
+fn rewritten(
+    ctx: &mut Ctx,
+    checkpoint: crate::ctx::Checkpoint,
+    mut made: Box<Move>,
+    expected: &Value,
+    body: Rest<'_>,
+    tries: (u32, Retries),
+) -> Elab<TermId> {
+    // The request stands in what is undone, and its place with it: the
+    // move is written at the same place of the source.
     let at = ctx.loc(made.at);
     undo(ctx, checkpoint, &made);
     made.at = ctx.origin_of_span(at.span);
     forget_undone(ctx, &mut made)?;
-    ctx.requests_see_from(ctx.locals_len());
-    moved(ctx, *made, expected, body, (1, Retries::Moves))
+    // What the move brings into scope is a candidate for a request that
+    // waits, too.
+    ctx.requests_see_from_here();
+    moved(ctx, *made, expected, body, tries)
 }
 
 /// Undoes what was elaborated since `checkpoint` to write `made` in front of
