@@ -1,0 +1,18 @@
+error[LUS5003]: something that may not end is in an erased position
+  --> compiler/tests/check/fail/a_record_written_in_place_that_holds_what_may_not_end_in_a_proof/main.lus:24:18
+   |
+24 |     holds(x, o = outer.inner)   //~ ERROR LUS5003
+   |                  ^^^^^^^^^^^
+
+error[LUS5003]: something that may not end is in an erased position
+  --> compiler/tests/check/fail/a_record_written_in_place_that_holds_what_may_not_end_in_a_proof/main.lus:28:30
+   |
+28 |     holds(x, o = .Inner(go = spin))   //~ ERROR LUS5003
+   |                              ^^^^
+
+error[LUS5003]: something that may not end is in an erased position
+  --> compiler/tests/check/fail/a_record_written_in_place_that_holds_what_may_not_end_in_a_proof/main.lus:32:18
+   |
+32 |     holds(x, o = make(x))   //~ ERROR LUS5003
+   |                  ^^^^
+3 errors

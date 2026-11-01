@@ -1,6 +1,6 @@
-//! pingpong: 100,000 rounds one after another, each the root task of its
-//! own `block_on`; a round spawns a partner holding a oneshot receiver,
-//! sends on it, then joins the partner, which returns 1.
+//! pingpong: 100,000 rounds one after another, each awaited by one root
+//! task under one `block_on`; a round spawns a partner holding a oneshot
+//! receiver, sends on it, then joins the partner, which returns 1.
 
 use crate::Runtime;
 use bench_async::{bench_sizes, check, tokio_sizes};
@@ -20,6 +20,14 @@ async fn round() -> u64 {
     h.await.unwrap()
 }
 
+async fn play() -> u64 {
+    let mut rounds = 0;
+    for _ in 0..ROUNDS {
+        rounds += round().await;
+    }
+    rounds
+}
+
 pub fn main(rt: Runtime) {
     if bench_sizes() {
         rt.block_on(tokio_sizes(|| {
@@ -28,9 +36,6 @@ pub fn main(rt: Runtime) {
             partner(rx)
         }));
     }
-    let mut rounds = 0;
-    for _ in 0..ROUNDS {
-        rounds += rt.block_on(round());
-    }
+    let rounds = rt.block_on(play());
     check(rounds == ROUNDS, "pingpong: 100000 rounds");
 }

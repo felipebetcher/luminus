@@ -1,0 +1,8 @@
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: a call through a function value that is not known
+  --> compiler/tests/check/fail/an_erased_function_calls_through_a_field_that_takes_a_token/main.lus:11:5
+   |
+11 |     b.go(t = t).no   //~ ERROR LUS4021
+   |     ^^^^^^^^^^^
+note: an erased function runs nothing, so no call that is no term stands in it
+  --> compiler/tests/check/fail/an_erased_function_calls_through_a_field_that_takes_a_token/main.lus:11:5
+1 error

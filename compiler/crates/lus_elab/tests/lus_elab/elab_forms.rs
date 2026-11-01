@@ -314,14 +314,22 @@ fn a_tuple_value_against_an_unknown_makes_its_type_from_its_named_fields() {
     // (`lang.md` 2.13).
     let out = written("pub made: _ = (first = one, second = one);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert!(out.dump.contains("made : (first: u64, second: u64)"), "{}", out.dump);
+    assert!(
+        out.dump.contains("made : (first: u64, second: u64)"),
+        "{}",
+        out.dump
+    );
 }
 
 #[test]
 fn a_tuple_value_with_no_type_at_all_makes_its_type_from_its_named_fields() {
     let out = written("pub made = (first = one, second = one);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert!(out.dump.contains("made : (first: u64, second: u64)"), "{}", out.dump);
+    assert!(
+        out.dump.contains("made : (first: u64, second: u64)"),
+        "{}",
+        out.dump
+    );
 }
 
 #[test]

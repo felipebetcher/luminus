@@ -438,7 +438,8 @@ pub fn entry_text(
     let call = format!(
         "call {} {}{whole} @f.{}({})",
         convention(function),
-        if whole == "void" || whole.contains(BYTE) || !results_defined(program, &function.results)? {
+        if whole == "void" || whole.contains(BYTE) || !results_defined(program, &function.results)?
+        {
             ""
         } else {
             "noundef "
