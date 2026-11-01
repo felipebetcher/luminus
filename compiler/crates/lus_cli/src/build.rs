@@ -27,7 +27,7 @@ use lus_elab::{Elaboration, Session};
 
 use crate::args::{Build, Entry, Format, Running};
 use crate::{
-    Clock, Settings, all_diagnostics, declared_layouts, elaborate_beside_kernel, files, kernel,
+    Clock, Settings, all_diagnostics, elaborate_beside_kernel, files, kernel, lowering,
     not_checked, output, session_of, status,
 };
 
@@ -203,7 +203,7 @@ fn lowered(
     let (mut run, passed, pipeline) = elaborate_beside_kernel(&session);
     clock.lap("types and holes");
     let mut passes = lus_elab::passes::finish(&mut run, passed);
-    passes.extend(declared_layouts(&session, &run));
+    passes.extend(lowering::declared_types_with_no_layout(&session, &run));
     clock.lap("passes over the core");
     // Only what the kernel accepted is compiled: a refusal is an error of the
     // run like any other, and stops the build below.
@@ -238,7 +238,7 @@ fn lowered(
         write_errors(
             err,
             &session,
-            vec![crate::lowering::no_main(module.file, expected)],
+            vec![lowering::no_main(module.file, expected)],
         );
         return Err(1);
     };
@@ -285,7 +285,7 @@ fn lowered(
     let (program, _, laid) = lowered.map_err(|errors| {
         let diags = errors
             .iter()
-            .map(|error| crate::lowering::diagnostic(&run, main_loc, &global_name, error))
+            .map(|error| lowering::diagnostic(&run, main_loc, &global_name, error))
             .collect();
         write_errors(err, &session, diags);
         1u8
@@ -301,7 +301,7 @@ fn lowered(
         write_errors(
             err,
             &session,
-            vec![crate::lowering::layouts_apart(&run, main_loc, ty)],
+            vec![lowering::layouts_apart(&run, main_loc, ty)],
         );
         return Err(1);
     }

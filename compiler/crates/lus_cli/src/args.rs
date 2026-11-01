@@ -391,7 +391,10 @@ fn dump(args: &[String]) -> Option<Command> {
     let what = match what.as_str() {
         "tokens" => Dump::Tokens(one_file(rest)?),
         "ast" => Dump::Ast(one_file(rest)?),
-        "modules" => modules(rest)?,
+        "modules" => {
+            let (roots, paths) = with_roots(rest)?;
+            Dump::Modules { roots, paths }
+        }
         "core" => {
             let (target, rest) = target_option(rest)?;
             let (roots, file) = with_roots_and_one_file(&rest)?;
@@ -443,13 +446,6 @@ fn one_file(args: &[String]) -> Option<String> {
         return None;
     };
     Some(file.clone())
-}
-
-/// The arguments after `dump modules`: the roots and the paths, as `check`
-/// takes them, without `--format`.
-fn modules(args: &[String]) -> Option<Dump> {
-    let (roots, paths) = with_roots(args)?;
-    Some(Dump::Modules { roots, paths })
 }
 
 /// The roots and the one file of a command that reads a whole run for one
