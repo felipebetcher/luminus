@@ -1010,7 +1010,6 @@ fn every_mnemonic_of_the_goldens_is_in_the_table() {
         ("subq", Class::Arithmetic),
         ("shrq", Class::Arithmetic),
         ("addq", Class::Arithmetic),
-        ("incq", Class::Arithmetic),
         ("cmpq", Class::Compare),
         ("je", Class::Branch),
         ("jbe", Class::Branch),
