@@ -663,7 +663,7 @@ environment and no thread's `errno` cell, and the machine takes no step
 the system takes. What each owes is what its extern says it does to
 memory: `read` and `recv` store the bytes that came into the first cells
 of the buffer and none past them; `write` and `send` load the cells they
-send; `fstat`, `clock_gettime`, `accept` and `getsockname` take an empty
+send; `fstat`, `clock_gettime`, `accept`, `getsockname` and `getpeername` take an empty
 cell and, where they succeed, have stored a whole value of its type there,
 every byte of it, and load nothing else, and where they fail they may
 store nothing; `nanosleep` and `poll` store some value of the type of the
@@ -685,7 +685,7 @@ cell.
 | `system.open`, `getenv`, `connect`, `bind`, `setsockopt` | call to C | | | none |
 | `system.read`, `recv` | call to C | | | none |
 | `system.write`, `send` | call to C | | | none |
-| `fstat`, `clock_gettime`, `nanosleep`, `clock_nanosleep`, `accept`, `accept4`, `getsockname`, `getsockopt`, `poll` | call to C | | | none |
+| `fstat`, `clock_gettime`, `nanosleep`, `clock_nanosleep`, `accept`, `accept4`, `getsockname`, `getpeername`, `getsockopt`, `poll` | call to C | | | none |
 
 ### `driver.lus`
 

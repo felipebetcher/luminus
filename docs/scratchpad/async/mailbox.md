@@ -242,3 +242,31 @@ before and after, since each task keeps the `Alloc` of its buffer across
 its one read, and a task of one stop pays the same bytes for its mail in
 the slots or in its stop. The mail in the stop saves only where stops of
 two kinds overlap with no token live across them.
+
+## Open: the registration of a descriptor kept with the descriptor
+
+`evented` arms a descriptor at each park: `epoll_ctl` modify, and an add
+where the modification gives `ENOENT`. In the 10,000-connection run of
+`parked` that is 9,938 `epoll_ctl`, 4,968 of them the failed modification
+of a new descriptor before its add: one park per connection there, so the
+cost per connection is two calls, and P + 1 for a connection parked on P
+times.
+
+(B), not built: a word in `Open` holding the key and side its registration
+has. A park modifies only where they change, and adds where the word says
+none: 0 calls for a task that parks again on the same descriptor and side,
+1 for a new descriptor. A word stale after the `Open` moved to another
+loop falls back to the add on `ENOENT`. It is left for a measured change:
+the word costs every driver, since every function on a descriptor passes
+it, and every mail of an I/O request grows 8 bytes, and `Open` is a token
+of no size today. Edge-triggering makes a registration with the same key
+and side need no modification; the race of a change between the call that
+would block and the park is to be checked first.
+
+The other way, mio's: register a descriptor once where the driver makes
+it, at `accept` and at a socket's creation, edge-triggered, for both sides,
+with a key that stays. It needs a key that does not change while tasks
+take the descriptor in turn, which here is the seat of who waits: tokio
+keys it by a `ScheduledIo` in a slab, which is the table of descriptors
+again, and a descriptor the program made outside the driver is not
+registered at all.

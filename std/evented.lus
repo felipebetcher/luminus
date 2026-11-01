@@ -28,7 +28,7 @@ bytes = std.bytes;
 atomic = std.atomic;
 (Driver, Machine, TaskCell, Fresh, Ended, OpKind, OpOf, MailOf, ReplyOf, AskedOf, RepliedOf, Asking, NotifyMail, Laid, Wake, Free, Own, Header, Promised, Words, Ender, Waiter, RunOf, StepOf, Joinable, GroupHead) = std.driver;
 driver = std.driver;
-(Descriptor, Waits, Open, May, Stopped, Instant, never, Interest) = std.system;
+(Descriptor, Waits, Open, May, Stopped, Instant, never, Interest, descriptor_number) = std.system;
 system = std.system;
 (Poller, Polls, Doorbell, Rings, Clears) = std.poller;
 poller = std.poller;
@@ -44,41 +44,6 @@ mask_of = function (interest: Interest) -> u32 {
     match interest {
         .Readable { poller.readable }
         .Writable { poller.writable }
-    }
-};
-
-// The registration of `file`, for the side `interest` and with the key
-// `who` of the task that waits on it, made again where it is there, or
-// made: a modification reports the descriptor at once where it is ready. A
-// request takes the descriptor's `Open`, so one task at a time waits on it,
-// and the registration is that task's. A descriptor is parked on again and
-// again once it is registered, so the modification comes first and costs
-// one call; a descriptor the poller does not hold, a new one or one closed
-// and opened again under its number, is added. The poller gives `who` back
-// with the event, so the loop keeps no table of who waits on what.
-arm = function (
-    done: List(Event),
-    host: Host(done),
-    held: Poller,
-    polls: Polls(held),
-    file: Descriptor,
-    waits: Waits,
-    open: Open(file, waits),
-    who: u64,
-    interest: poller.Interest,
-) -> (host: Host(append(_, done)), polls, open, result: Result(Unit, system.Error)) {
-    (result = changed) = poller.modify(poller = held, file, key = who, interest);
-    match changed {
-        .Ok { (result = .Ok(value = .Unit)) }
-        .Error(reason) {
-            match reason {
-                .NotFound {
-                    (result = added) = poller.add(poller = held, file, key = who, interest);
-                    (result = added)
-                }
-                _ { (result = .Error(reason)) }
-            }
-        }
     }
 };
 
@@ -730,16 +695,32 @@ retry = function (
                         }
                     };
                     file = box.op.file;
+                    (result = made) = system.pending_error(file, waits = .NonBlocking);
+                    // Writable is a hint: a connect is made only where the
+                    // socket has a peer, and waits again where it has none
+                    // yet (lang.md 4.11).
+                    (result = ended) = match made {
+                        .Ok { system.connected(file, waits = .NonBlocking) }
+                        .Error(reason) { (result = .Error(reason)) }
+                    };
+                    unmade: u64 = match ended {
+                        .Error(reason) {
+                            match reason {
+                                .NotConnected { 1 }
+                                _ { 0 }
+                            }
+                        }
+                        .Ok { 0 }
+                    };
+                    .No = unmade == 1 else {
+                        .Yes { (tried = .Waiting(now = now, laid = laid)) }
+                    };
                     memory.forget(at = box.op.file.ref);
                     memory.forget(at = box.op.to.ref);
-                    (result = made) = system.pending_error(file, waits = .NonBlocking);
-                    match made {
-                        .Ok {
-                            memory.forget(at = box.bound.ref);
-                            (tried = replied(box, reply = .Connect(result = .Ok(value = .Unit)), kind = .Connect, asked = asked, now = now, bound = bound, laid = laid).tried)
-                        }
+                    memory.forget(at = box.bound.ref);
+                    match ended {
+                        .Ok { (tried = replied(box, reply = .Connect(result = .Ok(value = .Unit)), kind = .Connect, asked = asked, now = now, bound = bound, laid = laid).tried) }
                         .Error(reason) {
-                            memory.forget(at = box.bound.ref);
                             (tried = replied(box, reply = .Connect(result = .Error(reason = .Failed(error = reason))), kind = .Connect, asked = asked, now = now, bound = bound, laid = laid).tried)
                         }
                     }
@@ -1694,6 +1675,9 @@ on_group: u64 = 32;
 // A seat whose spawn waits for a seat: every end of a task wakes it.
 on_room: u64 = 1024;
 low_bits: u64 = 15;
+// The half of a key of the poller, and of a mark of a seat that waits on
+// it, that holds the descriptor.
+high_half: u64 = 18446744069414584320;
 // A seat whose request waits on the poller: the loop asks the poller between
 // two passes over the ring while one waits (`run_loop`).
 on_poller: u64 = 64;
@@ -2259,6 +2243,54 @@ perform = function (
     }
 };
 
+// The descriptor `file` in the high half of a word, the half a key and a
+// mark of a seat give it.
+file_half = function (file: Descriptor) -> u64 {
+    (to) = convert_wrap(x = descriptor_number(file), sign = .Unsigned, width = .W64);
+    { to & 4294967295 } << 32
+};
+
+// The registration of `file`, for the side `interest` and with the key of
+// the task `who` that waits on it, made again where it is there, or made: a
+// modification reports the descriptor at once where it is ready. A request
+// takes the descriptor's `Open`, so one task at a time waits on it, and the
+// registration is that task's. A descriptor is parked on again and again
+// once it is registered, so the modification comes first and costs one
+// call; a descriptor the poller does not hold, a new one or one closed and
+// opened again under its number, is added. The key is `who` in its low half
+// and the descriptor in its high half, and the poller gives it back with the
+// event, so the loop keeps no table of who waits on what. `group` is the
+// mark of the park: `on_poller` and the descriptor, which `wake_polled`
+// meets the key with.
+arm = function (
+    done: List(Event),
+    host: Host(done),
+    held: Poller,
+    polls: Polls(held),
+    file: Descriptor,
+    waits: Waits,
+    open: Open(file, waits),
+    who: u64,
+    interest: poller.Interest,
+) -> (host: Host(append(_, done)), polls, open, result: Result(Unit, system.Error), group: u64) {
+    half = file_half(file);
+    key = who | half;
+    group = on_poller | half;
+    (result = changed) = poller.modify(poller = held, file, key, interest);
+    match changed {
+        .Ok { (result = .Ok(value = .Unit), group) }
+        .Error(reason) {
+            match reason {
+                .NotFound {
+                    (result = added) = poller.add(poller = held, file, key, interest);
+                    (result = added, group)
+                }
+                _ { (result = .Error(reason), group) }
+            }
+        }
+    }
+};
+
 // A request that waits, made to wait: the descriptor it waits on armed for
 // its side with the key `who`, and the deadline at which the loop visits it
 // again. `group` is `on_group` where it waits for a group, which any end
@@ -2290,50 +2322,50 @@ arm_parked = function (
         .Read {
             match box.op.ref {
                 .Read(waits = waits) {
-                    (result = armed) = arm(held, file = box.op.file, who, interest = .Readable, waits = waits);
+                    (result = armed, group = polled) = arm(held, file = box.op.file, who, interest = .Readable, waits = waits);
                     .Ok = armed else {
                         .Error(reason) {
                             (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
                             (tasks, tried, until = never, group = 0)
                         }
                     };
-                    (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_poller)
+                    (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = polled)
                 }
             }
         }
         .Write {
             match box.op.ref {
                 .Write(waits = waits) {
-                    (result = armed) = arm(held, file = box.op.file, who, interest = .Writable, waits = waits);
+                    (result = armed, group = polled) = arm(held, file = box.op.file, who, interest = .Writable, waits = waits);
                     .Ok = armed else {
                         .Error(reason) {
                             (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
                             (tasks, tried, until = never, group = 0)
                         }
                     };
-                    (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_poller)
+                    (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = polled)
                 }
             }
         }
         .Accept {
-            (result = armed) = arm(held, file = box.op.file, who, interest = .Readable, waits = .NonBlocking);
+            (result = armed, group = polled) = arm(held, file = box.op.file, who, interest = .Readable, waits = .NonBlocking);
             .Ok = armed else {
                 .Error(reason) {
                     (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
                     (tasks, tried, until = never, group = 0)
                 }
             };
-            (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_poller)
+            (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = polled)
         }
         .Connect {
-            (result = armed) = arm(held, file = box.op.file, who, interest = .Writable, waits = .NonBlocking);
+            (result = armed, group = polled) = arm(held, file = box.op.file, who, interest = .Writable, waits = .NonBlocking);
             .Ok = armed else {
                 .Error(reason) {
                     (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
                     (tasks, tried, until = never, group = 0)
                 }
             };
-            (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_poller)
+            (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = polled)
         }
         .Ready {
             match box.op.ref {
@@ -2343,14 +2375,14 @@ arm_parked = function (
                         .Readable { .Readable }
                         .Writable { .Writable }
                     };
-                    (result = armed) = arm(held, file = box.op.file, who, interest = side, waits = waits);
+                    (result = armed, group = polled) = arm(held, file = box.op.file, who, interest = side, waits = waits);
                     .Ok = armed else {
                         .Error(reason) {
                             (tried) = give_up(kind, box, bound, why = .Failed(error = reason), mine, asked = asked, now = now, laid = laid, low = low);
                             (tasks, tried, until = never, group = 0)
                         }
                     };
-                    (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = on_poller)
+                    (tasks, tried = .Waiting(now = now, laid = laid), until = bound.until, group = polled)
                 }
             }
         }
@@ -2429,6 +2461,42 @@ mark_of = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks:
     fresh = t.fresh;
     (word = mark, table = m1) = cell_in(at = t.marks, fresh, i, table = marks);
     (tasks = .Tasks(t, ring = ring, marks = m1, untils = untils, spare = spare, seated = sd), mark)
+};
+
+// Wakes the task of an event of the poller, with `bits`. The key holds the
+// task's `who` in its low half and the descriptor in its high half, and the
+// task is woken only where it waits on the poller for that descriptor now,
+// as its mark, or `root_group` for the root, says. A registration keeps the
+// key of the last task that waited on the descriptor, so a change of a
+// descriptor that task no longer waits on is no readiness of what it waits
+// on, and wakes nothing (lang.md 4.11). The doorbell's key is no task's.
+wake_polled = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks: Tasks(places, f), key: u64, bits: u64, root_group: u64)
+    -> (tasks: Tasks(places, f), root_bits: u64) {
+    who = key & 4294967295;
+    want = key & high_half | on_poller;
+    held = const { high_half | on_poller };
+    match who < 2 {
+        .Yes {
+            match who == root_who {
+                .Yes {
+                    match root_group & held == want {
+                        .Yes { (tasks, root_bits = bits | in_ring) }
+                        .No { (tasks, root_bits = 0) }
+                    }
+                }
+                .No { (tasks, root_bits = 0) }
+            }
+        }
+        .No {
+            i = who - 2;
+            (tasks = looked, seat = inside) = seat_below(tasks, i);
+            .Yes = inside else { .No { (tasks = looked, root_bits = 0) } };
+            (tasks = read, mark) = mark_of(tasks = looked, i);
+            .Yes = mark & held == want else { .No { (tasks = read, root_bits = 0) } };
+            (tasks = woke) = queue(tasks = read, i, bits);
+            (tasks = woke, root_bits = 0)
+        }
+    }
 };
 
 // The deadline of the seat `i`.
@@ -2978,9 +3046,9 @@ expire = function (thread: ThreadId, places: 0 Places(thread), f: 0 u64, tasks: 
 
 
 
-// Wakes the task whose key each event of a wait gives, with what happened:
-// a descriptor is armed with the key of the task that waits on it. The
-// root's bits come back.
+// Wakes the task whose key each event of a wait gives, with what happened,
+// where it still waits on that descriptor (`wake_polled`). The root's bits
+// come back.
 dispatch = function (
     thread: ThreadId,
     places: 0 Places(thread),
@@ -2993,6 +3061,7 @@ dispatch = function (
     access: Access(events, cells, part),
     full: Filled(cells),
     caught: Result(poller.Caught(n), system.Error),
+    root_group: u64,
 ) -> (access, tasks: Tasks(places, f), root_bits: u64) {
     // A wait that failed, interrupted most often, reported nothing.
     .Ok(value = .Caught(count, within = within)) = caught else { .Error { (tasks, root_bits = 0) } };
@@ -3000,8 +3069,7 @@ dispatch = function (
         .Yes = i < count else { .No { (tasks, root_bits = bits) } };
         (happened = seen) = poller.happened(events, i, full = full);
         (to = what) = convert_wrap(x = seen.what, sign = .Unsigned, width = .W64);
-        // The doorbell's key is no seat's, so it wakes no task.
-        (tasks = woke, root_bits = seen_bits) = wake(tasks, who = seen.key, bits = what);
+        (tasks = woke, root_bits = seen_bits) = wake_polled(tasks, key = seen.key, bits = what, root_group);
         self(i = i + 1, tasks = woke, bits = bits | seen_bits)
     }
 };
@@ -3027,6 +3095,7 @@ turn = function (
     size: usize,
     whole: Eq(nat(size), n),
     root_until: Instant,
+    root_group: u64,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -3043,7 +3112,7 @@ turn = function (
 ) {
     (tasks = looked, until) = nearest(tasks, from = root_until);
     (result = caught, still = kept) = poller.wait(poller = held, events, size, until, full = full);
-    (tasks = woke, root_bits) = dispatch(tasks = looked, events, caught, full = kept);
+    (tasks = woke, root_bits) = dispatch(tasks = looked, events, caught, root_group, full = kept);
     .Ok(value = now) = system.now(clock = .Monotonic).result else {
         .Error {
             puts(text = "evented: the monotonic clock failed");
@@ -3227,6 +3296,7 @@ look_out = function (
     since: u64,
     now: Instant,
     door: u64,
+    root_group: u64,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -3260,7 +3330,7 @@ look_out = function (
                 .Yes { root_until }
                 .No { 0 }
             };
-            .Ok(value = (tasks = turned, root_bits = bits, now = later, still = kept)) = turn(held, tasks = armed, events, size, root_until = stops, full = full) else {
+            .Ok(value = (tasks = turned, root_bits = bits, now = later, still = kept)) = turn(held, tasks = armed, events, size, root_until = stops, root_group, full = full) else {
                 .Error(reason) { .Error(reason) }
             };
             .Ok(value = (tasks = awake)) = touch_bells(tasks = turned, how = 2, door) else { .Error(reason) { .Error(reason) } };
@@ -3272,7 +3342,7 @@ look_out = function (
                 .No { pending | waits }
             };
             .No = due == 0 else { .Yes { .Ok(value = (tasks = counted, root_bits = 0, now, asked = 0, still = full)) } };
-            .Ok(value = (tasks = turned, root_bits = bits, now = later, still = kept)) = turn(held, tasks = counted, events, size, root_until = 0, full = full) else {
+            .Ok(value = (tasks = turned, root_bits = bits, now = later, still = kept)) = turn(held, tasks = counted, events, size, root_until = 0, root_group, full = full) else {
                 .Error(reason) { .Error(reason) }
             };
             .Ok(value = (tasks = turned, root_bits = bits, now = later, asked = 1, still = kept))
@@ -3413,7 +3483,7 @@ drain = function (
             .Yes {
                 (tasks = counted, live) = live_tasks(tasks);
                 .No = live == 0 else { .Yes { .Ok(value = (tasks = counted, still = full)) } };
-                .Ok(value = (tasks = looked, now = later, asked, still = kept)) = look_out(held, tasks = counted, events, size = slots, root_until = never, idle = 1, waits = 0, since, now, door, full = full) else {
+                .Ok(value = (tasks = looked, now = later, asked, still = kept)) = look_out(held, tasks = counted, events, size = slots, root_until = never, idle = 1, waits = 0, since, now, door, root_group = 0, full = full) else {
                     .Error(reason) { .Error(reason) }
                 };
                 (tasks = next_pass, queued) = queued_of(tasks = looked);
@@ -3600,7 +3670,7 @@ run_loop = function (
                     .Yes {
                         match looked == 0 {
                             .Yes {
-                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, asked, still = kept)) = look_out(held, tasks, events, size = slots, root_until = never, idle = 0, waits = 0, since, now, door, full = full) else {
+                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, asked, still = kept)) = look_out(held, tasks, events, size = slots, root_until = never, idle = 0, waits = 0, since, now, door, root_group, full = full) else {
                                     .Error(reason) { .Error(reason) }
                                 };
                                 forgot: u64 = match asked == 1 {
@@ -3680,7 +3750,7 @@ run_loop = function (
                                     }
                                     .No { 1 }
                                 };
-                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, asked = looked_at, still = kept)) = look_out(held, tasks, events, size = slots, root_until, idle, waits, since, now, door, full = full) else {
+                                .Ok(value = (tasks = looked_out, root_bits = by_turn, now = later, asked = looked_at, still = kept)) = look_out(held, tasks, events, size = slots, root_until, idle, waits, since, now, door, root_group, full = full) else {
                                     .Error(reason) { .Error(reason) }
                                 };
                                 forgot: u64 = match looked_at == 1 {

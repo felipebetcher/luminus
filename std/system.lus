@@ -1011,6 +1011,27 @@ extern getsockname: function (
     length_access: Access(length, length_after),
 );
 
+// `getpeername`, as `getsockname` but for the endpoint of the peer:
+// `ENOTCONN` where the socket is not connected.
+extern getpeername: function (
+    done: List(Event),
+    host: Host(done),
+    descriptor: i32,
+    address: Ref(Array(InternetAddress, 1)),
+    address_access: Access(address, .Uninit),
+    length: Ref(u32),
+    length_before: 0 u32,
+    length_access: Access(length, length_before),
+) -> (
+    host: Host(append(_, done)),
+    status: i32,
+    after: 0 Array(InternetAddress, 1),
+    address_access: Access(address, after),
+    full: function (zero: Eq(status, 0)) -> Filled(after),
+    length_after: 0 u32,
+    length_access: Access(length, length_after),
+);
+
 // `recv` and `send` say what `read` and `write` say, with flags.
 extern recv: function (
     done: List(Event),
@@ -1283,6 +1304,24 @@ pub listen_tcp = function (done: List(Event), host: Host(done), at: Endpoint, ba
         .Yes { (result = .Ok(value = .Opened(file))) }
         .No {
             (error) = fail_closing(file);
+            (result = .Error(reason = error))
+        }
+    }
+};
+
+// Whether the socket `file` is connected: `.Ok` where it has a peer, and
+// `.NotConnected` where it has none yet. A connect that was `.InProgress`
+// may be reported writable before it ends, and its `pending_error` is 0
+// then: Go and tokio ask the peer of the socket the same way.
+pub connected = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits))
+    -> (host: Host(append(_, done)), open, result: Result(Unit, Error)) {
+    (address, empty) = alloca(count = 1, T = InternetAddress);
+    length: u32 = address_size;
+    (status) = getpeername(descriptor = file.number, address, length = length.ref);
+    match status == 0 {
+        .Yes { (result = .Ok(value = .Unit)) }
+        .No {
+            (error) = last_os_error();
             (result = .Error(reason = error))
         }
     }

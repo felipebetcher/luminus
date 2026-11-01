@@ -11795,17 +11795,22 @@ returns: a member of a group the root did not join is collected from the
 group by a later root.
 
 The key of a registration is the task that waits on the descriptor, `1`
-for the root and the seat and `2` for a spawned task, and its interest is
-the side the task waits on: a request takes the descriptor's `Open`, so
-one task waits on a descriptor at a time. The poller gives the key back
-with the event, so the loop wakes the task with no table, and a descriptor
-of any number is served. A read, a write or an accept is called at once;
-where it would block, the descriptor is registered with the task's key
-and side, modified where it is there and added where it is not, and the
-call made again when it is ready. A registration keeps the key of the last
-task that waited on the descriptor, so a later change of it wakes that
-task: its request is called again, and waits again where it would block.
-The
+for the root and the seat and `2` for a spawned task, in its low 32 bits,
+and the descriptor's number in its high 32; its interest is the side the
+task waits on: a request takes the descriptor's `Open`, so one task waits
+on a descriptor at a time. The poller gives the key back with the event,
+so the loop wakes the task with no table, and a descriptor of any number
+is served. A read, a write or an accept is called at once; where it would
+block, the descriptor is registered with the task's key and side,
+modified where it is there and added where it is not, and the call made
+again when it is ready. The task's mark holds the descriptor it waits on,
+and an event wakes it only where that is the descriptor of the key: a
+registration keeps the key of the last task that waited on the
+descriptor, and a change of it is no readiness of another. An event is a
+hint all the same: a read, a write or an accept woken is called again and
+waits again where it would block, and a connect woken writable is made
+only where the socket has a peer (`connected`, `getpeername`), and waits
+again where it has none. The
 language gives a driver no hook at `close_descriptor`, and an `Open`
 carries no identity of the open file, so a number reused after a close
 would otherwise be taken as registered: the cost is one `epoll_ctl` per

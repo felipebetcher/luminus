@@ -2750,9 +2750,15 @@ the one the shell names (`now.held`), and `vec`, `arc` and both drivers
 mend after a call gave the token back. A check of the value in core and
 kernel, where the type has more than one value, refuses 14 places of std.
 
-## 79. Open: a stale wake answers a connect or a readiness on `evented`
+## 79. Fixed: a stale wake answers a connect or a readiness on `evented`
 
-Not fixed; it was there with the watch table too. A registration keeps the
+Fixed: the key of a registration holds the descriptor in its high half and
+the seat's mark the descriptor the seat waits on (`root_group` for the
+root), and `wake_polled` wakes only where the two meet. A connect woken
+writable asks `system.connected` (`getpeername`) and waits again on
+`.NotConnected`. Reads, writes and accepts already waited again on
+`.WouldBlock`, so no test of them fails before.
+What it was: It was there with the watch table too. A registration keeps the
 key of the last task that waited on the descriptor. Where that task now
 waits on a connect of another descriptor, a change of the first wakes it
 with `writable` in its bits, and the retry of `.Connect` reads
