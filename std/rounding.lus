@@ -104,7 +104,7 @@ length_low_half = function (
     above: Le(pow2(length_below(.Succ(k1), n)), mul(2, n)),
 ) {
     step: Eq(length_below(.Succ(k1), n), length_below(k1, n)) = cong(
-        0 function (h: Nat) -> Nat {
+        function (h: Nat) -> Nat {
             match h {
                 .Zero { length_below(k1, n) }
                 .Succ(_) { add(pow2(k1), length_below(k1, h)) }
@@ -149,7 +149,7 @@ length_high_half = function (
     Lh = length_below(k1, high);
     step: Eq(length_below(.Succ(k1), n), add(pow2(k1), Lh)) = trans(
         cong(
-            0 function (h: Nat) -> Nat {
+            function (h: Nat) -> Nat {
                 match h {
                     .Zero { length_below(k1, n) }
                     .Succ(_) { add(pow2(k1), length_below(k1, h)) }
@@ -217,7 +217,7 @@ length_fuel_low = function (
     split = div_rem(pow2(pow2(k)), pow2_pos(pow2(k)), a = n);
     inner = length_below_spec(k, n, some, _);
     step: Eq(length_fuel(k, .Succ(rest), n), length_below(k, n)) = cong(
-        0 function (h: Nat) -> Nat {
+        function (h: Nat) -> Nat {
             match h {
                 .Zero { length_below(k, n) }
                 .Succ(_) { add(pow2(k), length_fuel(k, rest, h)) }
@@ -266,7 +266,7 @@ length_fuel_high = function (
     Lh = length_fuel(k, rest, high);
     step: Eq(length_fuel(k, .Succ(rest), n), add(pow2(k), Lh)) = trans(
         cong(
-            0 function (h: Nat) -> Nat {
+            function (h: Nat) -> Nat {
                 match h {
                     .Zero { length_below(k, n) }
                     .Succ(_) { add(pow2(k), length_fuel(k, rest, h)) }
@@ -404,7 +404,7 @@ floor_log2_less = function (
     Y = mul(d, pow2(sub(length_of(n), length_of(d))));
     more: Eq(sub(Y, X), .Succ(sub(Y, .Succ(X)))) = _;
     cong(
-        0 function (h: Nat) -> Int {
+        function (h: Nat) -> Int {
             int_diff(length_of(n), add(length_of(d), match h { .Zero { 0 } .Succ(_) { 1 } }))
         },
         more,
@@ -420,7 +420,7 @@ floor_log2_not_less = function (
     Y = mul(d, pow2(sub(length_of(n), length_of(d))));
     none: Eq(sub(Y, X), 0) = _;
     cong(
-        0 function (h: Nat) -> Int {
+        function (h: Nat) -> Int {
             int_diff(length_of(n), add(length_of(d), match h { .Zero { 0 } .Succ(_) { 1 } }))
         },
         none,
@@ -678,7 +678,7 @@ pub shift_le = function (
 
 field_unfold = function (precision: Precision, n: Nat, d: Nat, y: Int, at: Eq(int_add(floor_log2(n, d), .NonNeg(bias(precision))), y))
     -> Eq(field_of(precision, n, d), magnitude(int_greater(y, 1))) {
-    cong(0 function (h: Int) -> Nat { magnitude(int_greater(h, 1)) }, at)
+    cong(function (h: Int) -> Nat { magnitude(int_greater(h, 1)) }, at)
 };
 
 pub field_of_low = function (precision: Precision, n: Nat, d: Nat) -> Le(1, field_of(precision, n, d)) {
@@ -878,7 +878,7 @@ nearest_unfold = function (negative: Nat, q: Nat, r: Nat, D: Nat, h: Nat, at: Eq
         },
     ) {
     cong(
-        0 function (k: Nat) -> Nat {
+        function (k: Nat) -> Nat {
             match k {
                 .Zero {
                     match sub(D, mul(2, r)) {
@@ -903,7 +903,7 @@ pub nearest_down = function (negative: Nat, q: Nat, r: Nat, D: Nat, below: Lt(mu
     first = nearest_unfold(negative, q, r, D, _, h = 0);
     more: Eq(sub(D, mul(2, r)), .Succ(sub(D, .Succ(mul(2, r))))) = _;
     second = cong(
-        0 function (k: Nat) -> Nat {
+        function (k: Nat) -> Nat {
             match k {
                 .Zero { rem(q, 2) }
                 .Succ(_) { 0 }
@@ -919,7 +919,7 @@ pub nearest_tie = function (negative: Nat, q: Nat, r: Nat, D: Nat, tie: Eq(mul(2
     first = nearest_unfold(negative, q, r, D, _, h = 0);
     none: Eq(sub(D, mul(2, r)), 0) = _;
     second = cong(
-        0 function (k: Nat) -> Nat {
+        function (k: Nat) -> Nat {
             match k {
                 .Zero { rem(q, 2) }
                 .Succ(_) { 0 }
@@ -1108,7 +1108,7 @@ pub increment_ratio = function (
                         .Succ(_) {
                             match r2 {
                                 .Zero {
-                                    none = zeros(D2, D1, pos2, sym(cross), _);
+                                    none = zeros(D2, D1, pos2, sym(cross), .Refl);
                                     absurd()
                                 }
                                 .Succ(_) { .Refl }
@@ -1134,7 +1134,7 @@ pub increment_ratio = function (
                         .Succ(_) {
                             match r2 {
                                 .Zero {
-                                    none = zeros(D2, D1, pos2, sym(cross), _);
+                                    none = zeros(D2, D1, pos2, sym(cross), .Refl);
                                     absurd()
                                 }
                                 .Succ(_) { .Refl }
@@ -1161,7 +1161,7 @@ magnitude_unfold = function (precision: Precision, mode: Mode, negative: Nat, n:
         },
     ) {
     cong(
-        0 function (k: Nat) -> Nat {
+        function (k: Nat) -> Nat {
             match match k { .Zero { Nat.Zero } .Succ(_) { Nat.Succ(.Zero) } } {
                 .Zero { overflow(precision, mode, negative) }
                 .Succ(_) { add(mul(sub(field_of(precision, n, d), 1), pow2(fraction_bits(precision))), add(div(mul(n, pow2(sub(point_of(precision), field_of(precision, n, d)))), mul(d, pow2(sub(field_of(precision, n, d), point_of(precision))))), round_increment(mode, negative, div(mul(n, pow2(sub(point_of(precision), field_of(precision, n, d)))), mul(d, pow2(sub(field_of(precision, n, d), point_of(precision))))), rem(mul(n, pow2(sub(point_of(precision), field_of(precision, n, d)))), mul(d, pow2(sub(field_of(precision, n, d), point_of(precision))))), mul(d, pow2(sub(field_of(precision, n, d), point_of(precision))))))) }
@@ -1213,7 +1213,7 @@ pub value_unsigned = function (precision: Precision, b: Nat, clear: Eq(sign_bit(
 ) {
     digits = Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))));
     cong(
-        0 function (h: Nat) -> Rat {
+        function (h: Nat) -> Rat {
             rat_fraction(
                 match h {
                     .Zero { digits }
@@ -1235,7 +1235,7 @@ pub digits_subnormal = function (precision: Precision, b: Nat, zero: Eq(exponent
 ) {
     (
         cong(
-            0 function (h: Nat) -> Nat {
+            function (h: Nat) -> Nat {
                 match h {
                     .Zero { fraction_field(precision, b) }
                     .Succ(_) { add(fraction_field(precision, b), pow2(fraction_bits(precision))) }
@@ -1244,7 +1244,7 @@ pub digits_subnormal = function (precision: Precision, b: Nat, zero: Eq(exponent
             zero,
         ),
         cong(
-            0 function (h: Nat) -> Nat {
+            function (h: Nat) -> Nat {
                 match h {
                     .Zero { 1 }
                     .Succ(_) { exponent_field(precision, b) }
@@ -1261,7 +1261,7 @@ pub digits_normal = function (precision: Precision, b: Nat, e1: Nat, at: Eq(expo
 ) {
     (
         cong(
-            0 function (h: Nat) -> Nat {
+            function (h: Nat) -> Nat {
                 match h {
                     .Zero { fraction_field(precision, b) }
                     .Succ(_) { add(fraction_field(precision, b), pow2(fraction_bits(precision))) }
@@ -1271,7 +1271,7 @@ pub digits_normal = function (precision: Precision, b: Nat, e1: Nat, at: Eq(expo
         ),
         trans(
             cong(
-                0 function (h: Nat) -> Nat {
+                function (h: Nat) -> Nat {
                     match h {
                         .Zero { 1 }
                         .Succ(_) { exponent_field(precision, b) }
@@ -1769,11 +1769,11 @@ pub same_digits = function (
 ) {
     (
         trans(
-            cong(0 function (h: Nat) -> Nat { match h { .Zero { fraction_field(precision, b1) } .Succ(_) { add(fraction_field(precision, b1), pow2(fraction_bits(precision))) } } }, exponent),
-            cong(0 function (g: Nat) -> Nat { match exponent_field(precision, b2) { .Zero { g } .Succ(_) { add(g, pow2(fraction_bits(precision))) } } }, fraction),
+            cong(function (h: Nat) -> Nat { match h { .Zero { fraction_field(precision, b1) } .Succ(_) { add(fraction_field(precision, b1), pow2(fraction_bits(precision))) } } }, exponent),
+            cong(function (g: Nat) -> Nat { match exponent_field(precision, b2) { .Zero { g } .Succ(_) { add(g, pow2(fraction_bits(precision))) } } }, fraction),
         ),
         cong(
-            0 function (h: Nat) -> Nat {
+            function (h: Nat) -> Nat {
                 match h {
                     .Zero { 1 }
                     .Succ(_) { h }
@@ -1793,7 +1793,7 @@ pub value_signed = function (precision: Precision, b: Nat, set: Eq(sign_bit(prec
 ) {
     digits = Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))));
     cong(
-        0 function (h: Nat) -> Rat {
+        function (h: Nat) -> Rat {
             rat_fraction(
                 match h {
                     .Zero { digits }
@@ -2481,7 +2481,7 @@ pub magnitude_ratio = function (
     cross: Eq(mul(n1, d2), mul(n2, d1)),
 ) -> Eq(round_magnitude(precision, mode, negative, n1, d1), round_magnitude(precision, mode, negative, n2, d2)) {
     log = floor_log2_ratio(n1, d1, n2, d2, some_n1, some_d1, some_n2, some_d2, cross);
-    field: Eq(field_of(precision, n1, d1), field_of(precision, n2, d2)) = cong(0 function (f: Int) -> Nat { magnitude(int_greater(int_add(f, .NonNeg(bias(precision))), 1)) }, log);
+    field: Eq(field_of(precision, n1, d1), field_of(precision, n2, d2)) = cong(function (f: Int) -> Nat { magnitude(int_greater(int_add(f, .NonNeg(bias(precision))), 1)) }, log);
     up = cong(function (f) { pow2(sub(point_of(precision), f)) }, field);
     down = cong(function (f) { pow2(sub(f, point_of(precision))) }, field);
     A = pow2(sub(point_of(precision), field_of(precision, n2, d2)));
@@ -2617,7 +2617,7 @@ pub class_finite = function (precision: Precision, b: Nat, finite: Finite(precis
         .Zero {
             at: Eq(exponent_field(precision, b), 0) = _;
             low = cong(
-                0 function (h: Nat) -> Class {
+                function (h: Nat) -> Class {
                     match h {
                         .Zero {
                             match fraction_field(precision, b) {
@@ -2643,12 +2643,12 @@ pub class_finite = function (precision: Precision, b: Nat, finite: Finite(precis
             match fraction_field(precision, b) {
                 .Zero {
                     none: Eq(fraction_field(precision, b), 0) = _;
-                    is = trans(low, cong(0 function (h: Nat) -> Class { match h { .Zero { .Zero } .Succ(_) { .Subnormal } } }, none));
+                    is = trans(low, cong(function (h: Nat) -> Class { match h { .Zero { .Zero } .Succ(_) { .Subnormal } } }, none));
                     (function (h) { match trans(sym(is), h) { } }, function (h) { match trans(sym(is), h) { } })
                 }
                 .Succ(f1) {
                     some: Eq(fraction_field(precision, b), .Succ(f1)) = _;
-                    is = trans(low, cong(0 function (h: Nat) -> Class { match h { .Zero { .Zero } .Succ(_) { .Subnormal } } }, some));
+                    is = trans(low, cong(function (h: Nat) -> Class { match h { .Zero { .Zero } .Succ(_) { .Subnormal } } }, some));
                     (function (h) { match trans(sym(is), h) { } }, function (h) { match trans(sym(is), h) { } })
                 }
             }
@@ -2656,7 +2656,7 @@ pub class_finite = function (precision: Precision, b: Nat, finite: Finite(precis
         .Succ(e1) {
             at: Eq(exponent_field(precision, b), .Succ(e1)) = _;
             high = cong(
-                0 function (h: Nat) -> Class {
+                function (h: Nat) -> Class {
                     match h {
                         .Zero {
                             match fraction_field(precision, b) {
@@ -2683,7 +2683,7 @@ pub class_finite = function (precision: Precision, b: Nat, finite: Finite(precis
             is = trans(
                 high,
                 cong(
-                    0 function (k: Nat) -> Class {
+                    function (k: Nat) -> Class {
                         match k {
                             .Zero {
                                 match fraction_field(precision, b) {
@@ -3071,12 +3071,12 @@ no_number_zero = function (
     match fraction_field(precision, b) {
         .Zero {
             none: Eq(fraction_field(precision, b), 0) = _;
-            one = trans(is, cong(0 function (h: Nat) -> Class { match h { .Zero { .Infinite } .Succ(_) { .Nan } } }, none));
+            one = trans(is, cong(function (h: Nat) -> Class { match h { .Zero { .Infinite } .Succ(_) { .Nan } } }, none));
             match trans(sym(one), at) { }
         }
         .Succ(f1) {
             some: Eq(fraction_field(precision, b), .Succ(f1)) = _;
-            one = trans(is, cong(0 function (h: Nat) -> Class { match h { .Zero { .Infinite } .Succ(_) { .Nan } } }, some));
+            one = trans(is, cong(function (h: Nat) -> Class { match h { .Zero { .Infinite } .Succ(_) { .Nan } } }, some));
             match trans(sym(one), at) { }
         }
     }
@@ -3088,7 +3088,7 @@ pub value_top_zero = function (precision: Precision, b: Nat, at: Eq(class_of(pre
         .Zero {
             low: Eq(exponent_field(precision, b), 0) = _;
             first = cong(
-                0 function (h: Nat) -> Class {
+                function (h: Nat) -> Class {
                 match h {
                     .Zero {
                         match fraction_field(precision, b) {
@@ -3122,7 +3122,7 @@ pub value_top_zero = function (precision: Precision, b: Nat, at: Eq(class_of(pre
                         .Zero {
                             clear: Eq(sign_bit(precision, b), 0) = _;
                             trans(cong(
-                                0 function (h: Nat) -> Int {
+                                function (h: Nat) -> Int {
                     match h {
                         .Zero { digits }
                         .Succ(_) { int_neg(digits) }
@@ -3135,7 +3135,7 @@ pub value_top_zero = function (precision: Precision, b: Nat, at: Eq(class_of(pre
                             set: Eq(sign_bit(precision, b), .Succ(z)) = _;
                             trans(
                                 cong(
-                                    0 function (h: Nat) -> Int {
+                                    function (h: Nat) -> Int {
                     match h {
                         .Zero { digits }
                         .Succ(_) { int_neg(digits) }
@@ -3150,7 +3150,7 @@ pub value_top_zero = function (precision: Precision, b: Nat, at: Eq(class_of(pre
                 }
                 .Succ(f1) {
                     some: Eq(fraction_field(precision, b), .Succ(f1)) = _;
-                    is = trans(first, cong(0 function (h: Nat) -> Class { match h { .Zero { .Zero } .Succ(_) { .Subnormal } } }, some));
+                    is = trans(first, cong(function (h: Nat) -> Class { match h { .Zero { .Zero } .Succ(_) { .Subnormal } } }, some));
                     match trans(sym(is), at) { }
                 }
             }
@@ -3158,7 +3158,7 @@ pub value_top_zero = function (precision: Precision, b: Nat, at: Eq(class_of(pre
         .Succ(e1) {
             high: Eq(exponent_field(precision, b), .Succ(e1)) = _;
             first = cong(
-                0 function (h: Nat) -> Class {
+                function (h: Nat) -> Class {
                 match h {
                     .Zero {
                         match fraction_field(precision, b) {
@@ -3185,7 +3185,7 @@ pub value_top_zero = function (precision: Precision, b: Nat, at: Eq(class_of(pre
                 .Zero {
                     top: Eq(sub(exponent_top(precision), exponent_field(precision, b)), 0) = _;
                     second = trans(first, cong(
-                        0 function (k: Nat) -> Class {
+                        function (k: Nat) -> Class {
                             match k {
                                 .Zero {
                                     match fraction_field(precision, b) {
@@ -3203,7 +3203,7 @@ pub value_top_zero = function (precision: Precision, b: Nat, at: Eq(class_of(pre
                 .Succ(g) {
                     more: Eq(sub(exponent_top(precision), exponent_field(precision, b)), .Succ(g)) = _;
                     is = trans(first, cong(
-                        0 function (k: Nat) -> Class {
+                        function (k: Nat) -> Class {
                             match k {
                                 .Zero {
                                     match fraction_field(precision, b) {
@@ -3714,7 +3714,7 @@ pub significand_pos = function (precision: Precision, b: Nat, nonzero: Not(Eq(cl
                 .Zero {
                     none: Eq(fraction_field(precision, b), 0) = _;
                     first = cong(
-                        0 function (h: Nat) -> Class {
+                        function (h: Nat) -> Class {
                 match h {
                     .Zero {
                         match fraction_field(precision, b) {
@@ -3737,7 +3737,7 @@ pub significand_pos = function (precision: Precision, b: Nat, nonzero: Not(Eq(cl
             },
                         low,
                     );
-                    is = trans(first, cong(0 function (h: Nat) -> Class { match h { .Zero { .Zero } .Succ(_) { .Subnormal } } }, none));
+                    is = trans(first, cong(function (h: Nat) -> Class { match h { .Zero { .Zero } .Succ(_) { .Subnormal } } }, none));
                     absurd(e = nonzero(is))
                 }
                 .Succ(f1) {
@@ -3763,12 +3763,12 @@ quotient_top_zero = function (precision: Precision, a: Nat, b: Nat, none: Eq(val
     match add(sign_bit(precision, b), 0) {
         .Zero {
             clear: Eq(sign_bit(precision, b), 0) = _;
-            trans(cong(0 function (h: Nat) -> Int { match h { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } } }, clear), top)
+            trans(cong(function (h: Nat) -> Int { match h { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } } }, clear), top)
         }
         .Succ(z) {
             set: Eq(sign_bit(precision, b), .Succ(z)) = _;
             trans(
-                cong(0 function (h: Nat) -> Int { match h { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } } }, set),
+                cong(function (h: Nat) -> Int { match h { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } } }, set),
                 trans(cong(function (k) { int_neg(k) }, top), _),
             )
         }
@@ -3838,8 +3838,8 @@ pub quotient_exact = function (precision: Precision, a: Nat, b: Nat, nonzero_b: 
     match add(sign_bit(precision, b), 0) {
         .Zero {
             clear: Eq(sign_bit(precision, b), 0) = _;
-            top_b: Eq(value_top(precision, b), .NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) = cong(0 function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, clear);
-            n_is: Eq(match sign_bit(precision, b) { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } }, int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) = cong(0 function (h: Nat) -> Int { match h { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } } }, clear);
+            top_b: Eq(value_top(precision, b), .NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) = cong(function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, clear);
+            n_is: Eq(match sign_bit(precision, b) { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } }, int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) = cong(function (h: Nat) -> Int { match h { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } } }, clear);
             d_is: Eq(mul(value_bottom(precision, a), magnitude(value_top(precision, b))), mul(value_bottom(precision, a), mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) = cong(function (v) { mul(value_bottom(precision, a), magnitude(v)) }, top_b);
             b_is: Eq(value(precision, b), rat_fraction(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))), value_bottom(precision, b))) = cong(function (v) { rat_fraction(v, value_bottom(precision, b)) }, top_b);
             first = cong(function (v) { rat_mul(value(precision, a), rat_inverse(v)) }, b_is);
@@ -3851,8 +3851,8 @@ pub quotient_exact = function (precision: Precision, a: Nat, b: Nat, nonzero_b: 
         }
         .Succ(z) {
             set: Eq(sign_bit(precision, b), .Succ(z)) = _;
-            top_b: Eq(value_top(precision, b), int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))))) = cong(0 function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, set);
-            n_is: Eq(match sign_bit(precision, b) { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } }, int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))))) = cong(0 function (h: Nat) -> Int { match h { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } } }, set);
+            top_b: Eq(value_top(precision, b), int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))))) = cong(function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, set);
+            n_is: Eq(match sign_bit(precision, b) { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } }, int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))))) = cong(function (h: Nat) -> Int { match h { .Zero { int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b))) } .Succ(_) { int_neg(int_mul(value_top(precision, a), .NonNeg(value_bottom(precision, b)))) } } }, set);
             d_is: Eq(mul(value_bottom(precision, a), magnitude(value_top(precision, b))), mul(value_bottom(precision, a), mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) = trans(
                 cong(function (v) { mul(value_bottom(precision, a), magnitude(v)) }, top_b),
                 cong(function (k) { mul(value_bottom(precision, a), k) }, magnitude_neg(pos_g)),
@@ -3882,12 +3882,12 @@ pub magnitude_top_pos = function (precision: Precision, b: Nat, nonzero: Not(Eq(
     match add(sign_bit(precision, b), 0) {
         .Zero {
             clear: Eq(sign_bit(precision, b), 0) = _;
-            top_b: Eq(value_top(precision, b), .NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) = cong(0 function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, clear);
+            top_b: Eq(value_top(precision, b), .NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) = cong(function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, clear);
             cast(value = pos_g, Family = function (v) { Lt(0, v) }, eq = sym(cong(function (v) { magnitude(v) }, top_b)))
         }
         .Succ(z) {
             set: Eq(sign_bit(precision, b), .Succ(z)) = _;
-            top_b: Eq(value_top(precision, b), int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))))) = cong(0 function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, set);
+            top_b: Eq(value_top(precision, b), int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))))) = cong(function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, set);
             at = trans(cong(function (v) { magnitude(v) }, top_b), magnitude_neg(pos_g));
             cast(value = pos_g, Family = function (v) { Lt(0, v) }, eq = sym(at))
         }
@@ -4071,13 +4071,13 @@ fused_finite = function (
                         .Nan { absurd(e = nan_c(.Refl)) }
                         .Infinite { absurd(e = infinite_c(.Refl)) }
                         .Zero {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Subnormal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Normal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                     }
                 }
@@ -4086,13 +4086,13 @@ fused_finite = function (
                         .Nan { absurd(e = nan_c(.Refl)) }
                         .Infinite { absurd(e = infinite_c(.Refl)) }
                         .Zero {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Subnormal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Normal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                     }
                 }
@@ -4101,13 +4101,13 @@ fused_finite = function (
                         .Nan { absurd(e = nan_c(.Refl)) }
                         .Infinite { absurd(e = infinite_c(.Refl)) }
                         .Zero {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Subnormal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Normal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                     }
                 }
@@ -4122,13 +4122,13 @@ fused_finite = function (
                         .Nan { absurd(e = nan_c(.Refl)) }
                         .Infinite { absurd(e = infinite_c(.Refl)) }
                         .Zero {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Subnormal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Normal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                     }
                 }
@@ -4137,13 +4137,13 @@ fused_finite = function (
                         .Nan { absurd(e = nan_c(.Refl)) }
                         .Infinite { absurd(e = infinite_c(.Refl)) }
                         .Zero {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Subnormal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Normal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                     }
                 }
@@ -4152,13 +4152,13 @@ fused_finite = function (
                         .Nan { absurd(e = nan_c(.Refl)) }
                         .Infinite { absurd(e = infinite_c(.Refl)) }
                         .Zero {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Subnormal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Normal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                     }
                 }
@@ -4173,13 +4173,13 @@ fused_finite = function (
                         .Nan { absurd(e = nan_c(.Refl)) }
                         .Infinite { absurd(e = infinite_c(.Refl)) }
                         .Zero {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Subnormal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Normal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                     }
                 }
@@ -4188,13 +4188,13 @@ fused_finite = function (
                         .Nan { absurd(e = nan_c(.Refl)) }
                         .Infinite { absurd(e = infinite_c(.Refl)) }
                         .Zero {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Subnormal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Normal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                     }
                 }
@@ -4203,13 +4203,13 @@ fused_finite = function (
                         .Nan { absurd(e = nan_c(.Refl)) }
                         .Infinite { absurd(e = infinite_c(.Refl)) }
                         .Zero {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Subnormal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                         .Normal {
-                            cong(0 function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
+                            cong(function (k: Class) -> Outcome { match k { .Infinite { sum_outcome(precision, 0, c) } _ { nearest(precision, mul(sign_xor(precision, a, b), sign_bit(precision, c)), int_add(int_mul(int_mul(value_top(precision, a), value_top(precision, b)), .NonNeg(value_bottom(precision, c))), int_mul(value_top(precision, c), .NonNeg(mul(value_bottom(precision, a), value_bottom(precision, b))))), mul(mul(value_bottom(precision, a), value_bottom(precision, b)), value_bottom(precision, c))) } } }, zero)
                         }
                     }
                 }
@@ -4547,7 +4547,7 @@ pub round_value = function (
                 .Single { _ }
                 .Double { _ }
             };
-            top_b: Eq(value_top(precision, b), .NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) = cong(0 function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, clear_sign);
+            top_b: Eq(value_top(precision, b), .NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) = cong(function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, clear_sign);
             first = cong(function (t) { round_fraction(precision, mode, t, pow2(sub(point_of(precision), scale(precision, b)))) }, top_b);
             digits = digits_of(precision, low, finite);
             match add(b, 0) {
@@ -4583,7 +4583,7 @@ pub round_value = function (
             same = same_digits(precision, b, u, parts.exponent, parts.fraction);
             digits = digits_of(precision, parts.low, own_finite);
             pos_g = mul_pos(significand(precision, u), pow2(sub(scale(precision, u), point_of(precision))), digits.some(parts.some), pow2_pos(sub(scale(precision, u), point_of(precision))));
-            top_b: Eq(value_top(precision, b), int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))))) = cong(0 function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, set);
+            top_b: Eq(value_top(precision, b), int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))))) = cong(function (h: Nat) -> Int { match h { .Zero { Int.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision))))) } .Succ(_) { int_neg(.NonNeg(mul(significand(precision, b), pow2(sub(scale(precision, b), point_of(precision)))))) } } }, set);
             g_same = trans(
                 cong(function (k) { mul(k, pow2(sub(scale(precision, b), point_of(precision)))) }, same.significand),
                 cong(function (s) { mul(significand(precision, u), pow2(sub(s, point_of(precision)))) }, same.scale),
@@ -5281,11 +5281,11 @@ number_class = function (
     match fraction_field(precision, b) {
         .Zero {
             none: Eq(fraction_field(precision, b), 0) = _;
-            infinite(trans(is, cong(0 function (h: Nat) -> Class { match h { .Zero { .Infinite } .Succ(_) { .Nan } } }, none)))
+            infinite(trans(is, cong(function (h: Nat) -> Class { match h { .Zero { .Infinite } .Succ(_) { .Nan } } }, none)))
         }
         .Succ(f1) {
             some: Eq(fraction_field(precision, b), .Succ(f1)) = _;
-            nan(trans(is, cong(0 function (h: Nat) -> Class { match h { .Zero { .Infinite } .Succ(_) { .Nan } } }, some)))
+            nan(trans(is, cong(function (h: Nat) -> Class { match h { .Zero { .Infinite } .Succ(_) { .Nan } } }, some)))
         }
     }
 };
@@ -5307,7 +5307,7 @@ pub finite_of_class = function (
                 .Double { _ }
             };
             first = cong(
-                0 function (h: Nat) -> Class {
+                function (h: Nat) -> Class {
                     match h {
                         .Zero {
                             match fraction_field(precision, b) {
@@ -5333,7 +5333,7 @@ pub finite_of_class = function (
             second = trans(
                 first,
                 cong(
-                    0 function (k: Nat) -> Class {
+                    function (k: Nat) -> Class {
                         match k {
                             .Zero {
                                 match fraction_field(precision, b) {
@@ -5444,7 +5444,7 @@ isqrt_even = function (
 ) {
     r = isqrt(k1, div(x, 4));
     bit: Eq(isqrt(.Succ(k1), x), add(mul(2, r), 0)) = cong(
-        0 function (h: Nat) -> Nat {
+        function (h: Nat) -> Nat {
             add(mul(2, r), match h { .Zero { 0 } .Succ(_) { 1 } })
         },
         at,
@@ -5469,7 +5469,7 @@ isqrt_odd = function (
 ) {
     r = isqrt(k1, div(x, 4));
     is: Eq(isqrt(.Succ(k1), x), add(mul(2, r), 1)) = cong(
-        0 function (h: Nat) -> Nat {
+        function (h: Nat) -> Nat {
             add(mul(2, r), match h { .Zero { 0 } .Succ(_) { 1 } })
         },
         at,
@@ -6435,7 +6435,7 @@ root_kept_floor = function (
     K = root_kept(precision, a);
     floor = root_floor_window(precision, a, clear, finite, nonzero);
     pos_fb = pow2_pos(fb);
-    bit: Eq(K, add(q, 0)) = cong(0 function (h: Nat) -> Nat { add(q, match h { .Zero { 0 } .Succ(_) { 1 } }) }, at);
+    bit: Eq(K, add(q, 0)) = cong(function (h: Nat) -> Nat { add(q, match h { .Zero { 0 } .Succ(_) { 1 } }) }, at);
     flat: Eq(add(q, 0), q) = _;
     is = trans(bit, flat);
     none: Le(sub(X, mul(q, q)), q) = _;
@@ -6504,7 +6504,7 @@ root_kept_up = function (
     X = root_square(precision, a);
     K = root_kept(precision, a);
     floor = root_floor_window(precision, a, clear, finite, nonzero);
-    is: Eq(K, add(q, 1)) = cong(0 function (h: Nat) -> Nat { add(q, match h { .Zero { 0 } .Succ(_) { 1 } }) }, at);
+    is: Eq(K, add(q, 1)) = cong(function (h: Nat) -> Nat { add(q, match h { .Zero { 0 } .Succ(_) { 1 } }) }, at);
     some: Lt(q, sub(X, mul(q, q))) = _;
     mid = mid_odd(q, X, floor.high, some);
     above: Lt(pow2(fb), K) = _;
@@ -6605,10 +6605,10 @@ root_finite = function (
         .Infinite { absurd(e = infinite(.Refl)) }
         .Zero { absurd(e = zero(.Refl)) }
         .Subnormal {
-            cong(0 function (h: Nat) -> Outcome { match h { .Succ(_) { .Nan } .Zero { .Bits(root_bits(precision, a)) } } }, clear_sign)
+            cong(function (h: Nat) -> Outcome { match h { .Succ(_) { .Nan } .Zero { .Bits(root_bits(precision, a)) } } }, clear_sign)
         }
         .Normal {
-            cong(0 function (h: Nat) -> Outcome { match h { .Succ(_) { .Nan } .Zero { .Bits(root_bits(precision, a)) } } }, clear_sign)
+            cong(function (h: Nat) -> Outcome { match h { .Succ(_) { .Nan } .Zero { .Bits(root_bits(precision, a)) } } }, clear_sign)
         }
     }
 };
@@ -6661,7 +6661,7 @@ pub square_root_midpoint = function (
             set: Eq(sign_bit(precision, b), .Succ(z)) = _;
             m = mul(significand(precision, b), pow2(sub(scale(precision, b), add(bias(precision), fraction_bits(precision)))));
             negative: Eq(value_top(precision, b), int_neg(.NonNeg(m))) = cong(
-                0 function (h: Nat) -> Int {
+                function (h: Nat) -> Int {
                     match h {
                         .Zero { Int.NonNeg(m) }
                         .Succ(_) { int_neg(.NonNeg(m)) }
