@@ -52,18 +52,6 @@ impl Precision {
             width: self.width(),
         }
     }
-
-    /// The name of its constructor in `floats.lus`.
-    ///
-    /// # Cost
-    ///
-    /// Constant time.
-    pub fn name(self) -> &'static str {
-        match self {
-            Precision::Single => "Single",
-            Precision::Double => "Double",
-        }
-    }
 }
 
 /// An operation of `floats.lus` that runs (`lang.md` 2.11). Each is one
