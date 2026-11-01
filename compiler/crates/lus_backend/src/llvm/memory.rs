@@ -96,6 +96,26 @@ pub fn field_addr(into: &str, base: &str, offset: u64, inbounds: bool) -> String
     format!("  {into} = getelementptr{flag} i8, ptr {base}, i64 {offset}\n")
 }
 
+/// The address of one word of a block of memory. No `inbounds` here: this is
+/// a step inside one block the emitter made, not a path a proof gave.
+pub fn word_address(names: &mut Names, out: &mut String, base: &str, index: u64) -> String {
+    let offset = index.saturating_mul(8);
+    if offset == 0 {
+        return base.to_string();
+    }
+    let name = names.take();
+    out.push_str(&field_addr(&name, base, offset, false));
+    name
+}
+
+/// True when a leaf sits at an offset its alignment does not divide, as a
+/// field at alignment 1 may.
+pub fn off_its_alignment(layouts: &Layouts, ty: Ty, offset: u64) -> bool {
+    layouts
+        .of_ty(ty)
+        .is_some_and(|found| found.align > 1 && !offset.is_multiple_of(found.align))
+}
+
 /// The `getelementptr` of one element of an array in memory. The element is a
 /// block of bytes as large as the layout says, so the index is the element's
 /// and the arithmetic is LLVM's.
@@ -204,6 +224,24 @@ impl<'a> Mem<'a> {
         format!(", align {align}")
     }
 
+    /// Writes the load of one scalar of this LLVM type into `into`.
+    fn read(&self, out: &mut String, into: &str, kind: &str, address: &str) {
+        let (volatile, align) = (self.volatile, self.align(kind));
+        let _ = writeln!(
+            out,
+            "  {into} = load{volatile} {kind}, ptr {address}{align}"
+        );
+    }
+
+    /// Writes the store of one scalar of this LLVM type.
+    fn write(&self, out: &mut String, kind: &str, value: &str, address: &str) {
+        let (volatile, align) = (self.volatile, self.align(kind));
+        let _ = writeln!(
+            out,
+            "  store{volatile} {kind} {value}, ptr {address}{align}"
+        );
+    }
+
     /// True when a type moves as one leaf: a scalar, or a niche variant.
     fn is_leaf(&self, ty: Ty) -> bool {
         match ty {
@@ -237,11 +275,7 @@ impl<'a> Mem<'a> {
         let (Ty::Variant(id), false) = (ty, self.is_leaf(ty)) else {
             let (name, kind) = self.first(into, &kinds)?;
             let address = self.address(out, at);
-            let (volatile, align) = (self.volatile, self.align(kind));
-            let _ = writeln!(
-                out,
-                "  {name} = load{volatile} {kind}, ptr {address}{align}"
-            );
+            self.read(out, &name, kind, &address);
             return Ok(step.here.to_string());
         };
         self.load_variant(out, step, at, id, into)
@@ -267,11 +301,7 @@ impl<'a> Mem<'a> {
         let (Ty::Variant(id), false) = (ty, self.is_leaf(ty)) else {
             let (value, kind) = self.first(values, &kinds)?;
             let address = self.address(out, at);
-            let (volatile, align) = (self.volatile, self.align(kind));
-            let _ = writeln!(
-                out,
-                "  store{volatile} {kind} {value}, ptr {address}{align}"
-            );
+            self.write(out, kind, &value, &address);
             return Ok(step.here.to_string());
         };
         self.store_variant(out, step, at, id, values)
@@ -471,11 +501,7 @@ impl<'a> Mem<'a> {
         let memory = width_type(plan.tag_size);
         let address = self.address(out, at.at(plan.tag));
         let raw = self.names.take();
-        let (volatile, align) = (self.volatile, self.align(memory));
-        let _ = writeln!(
-            out,
-            "  {raw} = load{volatile} {memory}, ptr {address}{align}"
-        );
+        self.read(out, &raw, memory, &address);
         let frozen = self.names.take();
         let _ = writeln!(out, "  {frozen} = freeze {memory} {raw}");
         let kind = plan.kind;
@@ -505,11 +531,7 @@ impl<'a> Mem<'a> {
             }
         };
         let address = self.address(out, at.at(plan.tag));
-        let (volatile, align) = (self.volatile, self.align(memory));
-        let _ = writeln!(
-            out,
-            "  store{volatile} {memory} {value}, ptr {address}{align}"
-        );
+        self.write(out, memory, &value, &address);
     }
 
     /// Reads which constructor a variant of the niche shape is into `tag`:
@@ -524,11 +546,7 @@ impl<'a> Mem<'a> {
             false => width_type(held.niche.width),
         };
         let raw = self.names.take();
-        let (volatile, align) = (self.volatile, self.align(memory));
-        let _ = writeln!(
-            out,
-            "  {raw} = load{volatile} {memory}, ptr {address}{align}"
-        );
+        self.read(out, &raw, memory, &address);
         let kind = plan.kind;
         let number = |ctor: u32| match kind == BIT {
             true => if ctor == 0 { "false" } else { "true" }.to_string(),
@@ -580,11 +598,7 @@ impl<'a> Mem<'a> {
                 signed(value, held.niche.width),
             ),
         };
-        let (volatile, align) = (self.volatile, self.align(memory));
-        let _ = writeln!(
-            out,
-            "  store{volatile} {memory} {text}, ptr {address}{align}"
-        );
+        self.write(out, memory, &text, &address);
     }
 
     /// Reads the payload of a flat variant: one `load` for each slot, at the
@@ -693,11 +707,7 @@ impl<'a> Mem<'a> {
         let memory = memory_of(kind);
         let address = self.address(out, at);
         let raw = self.names.take();
-        let (volatile, align) = (self.volatile, self.align(memory));
-        let _ = writeln!(
-            out,
-            "  {raw} = load{volatile} {memory}, ptr {address}{align}"
-        );
+        self.read(out, &raw, memory, &address);
         if kind == BIT {
             let frozen = self.names.take();
             let _ = writeln!(out, "  {frozen} = freeze {memory} {raw}");
@@ -718,11 +728,7 @@ impl<'a> Mem<'a> {
             value.to_string()
         };
         let address = self.address(out, at);
-        let (volatile, align) = (self.volatile, self.align(memory));
-        let _ = writeln!(
-            out,
-            "  store{volatile} {memory} {word}, ptr {address}{align}"
-        );
+        self.write(out, memory, &word, &address);
     }
 
     /// Picks the operand of the live constructor out of two or more, by the

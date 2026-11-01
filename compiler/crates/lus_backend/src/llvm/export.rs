@@ -28,11 +28,11 @@ use crate::abi::{
 };
 use crate::layout::Layouts;
 use crate::llvm::func::{BLOCK_ALIGN, convention};
-use crate::llvm::memory::{At, Mem, Step, field_addr};
+use crate::llvm::memory::{At, Mem, Step, off_its_alignment, word_address};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
-    ctype_extension, ctype_is_a_bit, ctype_text, no_code_across_c, results_defined, results_text,
-    scalar_types, scalars_defined, symbol_crossings,
+    ctype_extension, ctype_is_a_bit, ctype_text, no_code_across_c, result_types, results_defined,
+    results_text, scalar_types, scalars_defined, symbol_crossings,
 };
 use crate::llvm::variant::{BYTE, defined};
 use crate::llvm::{Dialect, EmitError};
@@ -85,25 +85,6 @@ impl Writer<'_> {
         address
     }
 
-    /// The address of one word of a block of memory.
-    fn word_address(&mut self, base: &str, index: usize) -> String {
-        let offset = u64::try_from(index).unwrap_or(0).saturating_mul(8);
-        if offset == 0 {
-            return base.to_string();
-        }
-        let name = self.names.take();
-        self.body.push_str(&field_addr(&name, base, offset, false));
-        name
-    }
-
-    /// True when a leaf sits at an offset its alignment does not divide, as
-    /// a field at alignment 1 may.
-    fn loose(&self, ty: Ty, offset: u64) -> bool {
-        self.layouts
-            .of_ty(ty)
-            .is_some_and(|found| found.align > 1 && !offset.is_multiple_of(found.align))
-    }
-
     /// Reads the leaves of a struct out of the memory at `base`, each frozen,
     /// and gives the scalars of each with their types.
     fn read_leaves(
@@ -118,7 +99,7 @@ impl Writer<'_> {
             let raw: Vec<String> = kinds.iter().map(|_| self.names.take()).collect();
             let below = format!("{path}.l{number}");
             let here = self.here.clone();
-            let loose = self.loose(leaf.ty, leaf.offset);
+            let loose = off_its_alignment(self.layouts, leaf.ty, leaf.offset);
             let mut mem = Mem::new(self.program, self.layouts, &mut self.names).unaligned(loose);
             self.here = mem.load(
                 &mut self.body,
@@ -161,7 +142,7 @@ impl Writer<'_> {
             rest = after;
             let below = format!("r.l{number}");
             let here = self.here.clone();
-            let loose = self.loose(leaf.ty, leaf.offset);
+            let loose = off_its_alignment(self.layouts, leaf.ty, leaf.offset);
             let mut mem = Mem::new(self.program, self.layouts, &mut self.names).unaligned(loose);
             self.here = mem.store(
                 &mut self.body,
@@ -359,7 +340,7 @@ pub fn entry_text(
                     pieces
                 };
                 for (at, (word, piece)) in words.iter().zip(&handed).enumerate() {
-                    let address = w.word_address(&place, at);
+                    let address = word_address(&mut w.names, &mut w.body, &place, at as u64);
                     let _ = writeln!(
                         w.body,
                         "  store {} {piece}, ptr {address}, align {BLOCK_ALIGN}",
@@ -428,13 +409,7 @@ pub fn entry_text(
         })
         .collect();
     let whole = results_text(program, &function.results)?;
-    let kinds = {
-        let mut found = Vec::new();
-        for ty in &function.results {
-            found.extend(scalar_types(program, *ty)?);
-        }
-        found
-    };
+    let kinds = result_types(program, &function.results)?;
     let call = format!(
         "call {} {}{whole} @f.{}({})",
         convention(function),
@@ -497,7 +472,7 @@ pub fn entry_text(
             let words: Vec<Word> = result_words(target, crossing);
             let mut loaded = Vec::with_capacity(words.len());
             for (at, word) in words.iter().enumerate() {
-                let address = w.word_address(&place, at);
+                let address = word_address(&mut w.names, &mut w.body, &place, at as u64);
                 let raw = w.names.take();
                 let _ = writeln!(
                     w.body,
