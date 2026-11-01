@@ -43,7 +43,6 @@
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use lus_core::check::typing::{Locals, field_type_at, type_of_at};
 use lus_core::children::children;
@@ -63,6 +62,7 @@ use lus_core::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 use crate::closure::{Closure, Node, Reason, Shape, Step};
 use crate::{app, apply};
 use lus_core::library;
+use lus_core::thin::ThinRc;
 
 // ---- the table between the closure and the core ------------------------------
 
@@ -925,12 +925,12 @@ fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
             (Value::Rigid(head.clone(), Spine::from(before)), kind, args)
         }
         Value::Ctor(id, held) => (
-            Value::Ctor(*id, Rc::from(Vec::new())),
+            Value::Ctor(*id, ThinRc::from(Vec::new())),
             HeadKind::Ctor(*id),
             held.to_vec(),
         ),
         Value::TypeCon(id, held) => (
-            Value::TypeCon(*id, Rc::from(Vec::new())),
+            Value::TypeCon(*id, ThinRc::from(Vec::new())),
             HeadKind::TypeCon(*id),
             held.to_vec(),
         ),

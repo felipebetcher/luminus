@@ -17,6 +17,7 @@ use lus_core::zonk::zonk;
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::items::ItemRef;
+use lus_core::thin::ThinRc;
 
 /// Declares the cell that the value of a definition makes. `term` is that
 /// value, a call of `memory.static` with every unknown written out, and `ty`
@@ -95,7 +96,7 @@ pub fn define(ctx: &mut Ctx, item: ItemRef, name: Name, term: TermId, ty: &Value
     // A literal is named in a type as the list of its full cells
     // (`lang.md` 2.10).
     let content = crate::content::as_named(ctx, &held_value, content)?;
-    let content = Value::Ctor(init, std::rc::Rc::from(vec![held_value.clone(), content]));
+    let content = Value::Ctor(init, ThinRc::from(vec![held_value.clone(), content]));
     let at = ctx.add(Term::Global(global), origin);
     let at = ctx.eval_in(&Env::empty(), at)?;
     let token = crate::memory::applied(ctx, access, vec![held_value, at, content, part])?;

@@ -27,7 +27,6 @@
 
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
 
 use crate::check::{CheckCode, CheckError, CheckInfo, Datum};
 use crate::children::children;
@@ -359,10 +358,10 @@ impl Shared {
                 };
                 for elim in spine {
                     key.extend(match elim {
-                        Elim::App(args) => [2, Rc::as_ptr(args).addr(), 0],
+                        Elim::App(args) => [2, args.address(), 0],
                         Elim::Proj(field, _) => [3, *field as usize, 0],
                         Elim::Match(id, env) => [4, id.index() as usize, env.address()],
-                        Elim::Scope(args) => [7, Rc::as_ptr(args).addr(), 0],
+                        Elim::Scope(args) => [7, args.address(), 0],
                     });
                 }
                 key

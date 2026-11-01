@@ -45,6 +45,7 @@ use crate::error::{Elab, ElabError};
 use crate::hypotheses::line_of;
 use crate::loops::{Ends, ExitFrame};
 use crate::tokens::{self, Met, Unused};
+use lus_core::thin::ThinRc;
 
 /// A token that every path leaves where the paths meet.
 #[derive(Clone)]
@@ -1615,11 +1616,11 @@ fn mend_variants(ctx: &mut Ctx, depth: Lvl, origin: Origin) -> Elab<()> {
             builtins
                 .type_con(Known::PreludeContent)
                 .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?,
-            std::rc::Rc::from(vec![cell.clone()]),
+            ThinRc::from(vec![cell.clone()]),
         );
         let checkpoint = ctx.checkpoint();
         let (_, content) = ctx.fresh_meta(&content_ty, origin)?;
-        let part = Value::TypeCon(part_ty, std::rc::Rc::from(Vec::new()));
+        let part = Value::TypeCon(part_ty, ThinRc::from(Vec::new()));
         let (_, part) = ctx.fresh_meta(&part, origin)?;
         let asked =
             crate::memory::applied(ctx, access, vec![cell.clone(), at.clone(), content, part])?;

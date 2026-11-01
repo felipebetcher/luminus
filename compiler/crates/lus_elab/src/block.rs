@@ -17,7 +17,6 @@
 //! with no name, and a hole reads it (`lang.md` 2.7 and 3.1).
 
 use lus_core::error::CoreError;
-use std::rc::Rc;
 
 use lus_core::ids::{Ix, Name, Origin, TermId, TypeConId};
 use lus_core::quote::{QuoteMode, quote};
@@ -42,6 +41,7 @@ use crate::path::Selector;
 use crate::pattern;
 use lus_core::ids::Lvl;
 use lus_core::library::Known;
+use lus_core::thin::ThinRc;
 
 /// `{ stmts tail }` against the type its place asks for. The expected type
 /// goes to the tail, or to the `Unit` of a block with no tail.
@@ -2125,7 +2125,7 @@ pub(crate) fn exited_end(
         // A call is bound first, as a scrutinee that runs is (`lang.md`
         // 2.6).
         _ if bare => {
-            let ty = ctx.quote(&Value::TypeCon(exited, Rc::from(Vec::new())))?;
+            let ty = ctx.quote(&Value::TypeCon(exited, ThinRc::from(Vec::new())))?;
             let var = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
             let body = no_branch_on(
                 ctx,

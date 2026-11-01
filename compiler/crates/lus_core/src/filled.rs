@@ -39,8 +39,8 @@ use crate::library;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::GlobalKind;
 use crate::term::{Binder, PiClass, Unfold, Written};
+use crate::thin::ThinRc;
 use crate::value::{Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
-use std::rc::Rc;
 
 /// The most cells one list is read as.
 const MAX_CELLS: usize = 1 << 16;
@@ -276,7 +276,7 @@ fn by_computation(cx: &Cx, ty: &Value, value: &Value) -> Result<Option<Value>, C
         return Ok(None);
     }
     let given = args.get(..params).unwrap_or(&[]).to_vec();
-    Ok(Some(Value::Ctor(*ctor, Rc::from(given))))
+    Ok(Some(Value::Ctor(*ctor, ThinRc::from(given))))
 }
 
 /// Whether a type that stands under `locals` holds an array at any depth,
@@ -862,12 +862,12 @@ impl Steps {
     }
 
     fn call(id: GlobalId, args: Vec<Value>) -> Value {
-        Value::Rigid(Head::Global(id), Spine::one(Elim::App(Rc::from(args))))
+        Value::Rigid(Head::Global(id), Spine::one(Elim::App(ThinRc::from(args))))
     }
 
     /// `.Unit`, the proof where nothing is asked.
     fn unit(&self) -> Value {
-        Value::Ctor(self.unit, Rc::from(Vec::new()))
+        Value::Ctor(self.unit, ThinRc::from(Vec::new()))
     }
 
     /// `has_array(layout(ty))`, which computes where it is forced.
@@ -989,8 +989,8 @@ impl Read<'_> {
         };
         let goal = Value::TypeCon(
             eq,
-            Rc::from(vec![
-                Value::TypeCon(bool_type, Rc::from(Vec::new())),
+            ThinRc::from(vec![
+                Value::TypeCon(bool_type, ThinRc::from(Vec::new())),
                 has_array,
                 answer,
             ]),
@@ -1186,7 +1186,7 @@ impl Read<'_> {
             return Err(CoreError::BadId);
         };
         let mut proof = self.steps.unit();
-        let mut tail_type = Value::TypeCon(unit_type, Rc::from(Vec::new()));
+        let mut tail_type = Value::TypeCon(unit_type, ThinRc::from(Vec::new()));
         for (name, ty, value, here) in proved.into_iter().rev() {
             let said = Steps::call(self.steps.filled, vec![ty, value]);
             let head = quote(self.cx, Lvl(depth), &said, QuoteMode::Folded)?;
@@ -1208,7 +1208,7 @@ impl Read<'_> {
                 },
                 None,
             );
-            proof = Value::Tuple(Lazy::ready(link.clone()), Rc::from(vec![here, proof]));
+            proof = Value::Tuple(Lazy::ready(link.clone()), ThinRc::from(vec![here, proof]));
             tail_type = link;
         }
         Ok(proof)

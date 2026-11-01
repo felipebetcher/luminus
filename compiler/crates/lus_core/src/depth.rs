@@ -29,8 +29,6 @@
 //! of a `Trade`, which are the binder and the result of its step. A part that
 //! nothing computes is not decided: a fact `NoMask` of it in scope answers.
 
-use std::rc::Rc;
-
 use crate::class::{Class4, Locals};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, force_at};
@@ -38,6 +36,7 @@ use crate::ids::{GlobalId, Name};
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::objective::Part;
+use crate::thin::ThinRc;
 use crate::value::{Args, Elim, Head, Spine, Value};
 use crate::walk::{Rules, SelfAt, Walk, argument_of};
 
@@ -329,7 +328,7 @@ fn bounded(walk: &mut Walk<'_, Depth>, ty: Value, rec: u32) -> Result<(), CoreEr
 fn atom(walk: &mut Walk<'_, Depth>, ty: Value) -> Result<(), CoreError> {
     let depth = walk.cx.signature().builtins().global(Known::PreludeDepth);
     let depth = depth.ok_or(CoreError::Malformed)?;
-    let args: Args = Rc::from(vec![ty.clone()]);
+    let args: Args = ThinRc::from(vec![ty.clone()]);
     let bound = Value::Rigid(Head::Global(depth), Spine::one(Elim::App(args)));
     reach(walk, bound, ty, false);
     Ok(())
