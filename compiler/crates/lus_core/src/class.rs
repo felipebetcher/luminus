@@ -396,7 +396,7 @@ pub(crate) fn unify_fields(
     let mut made: BTreeMap<Lvl, Value> = BTreeMap::new();
     let mut queue: std::collections::VecDeque<(Value, Value)> =
         left.iter().cloned().zip(right.iter().cloned()).collect();
-    let solvable = |value: &Value| variable(value).filter(|level| level.0 >= fields.0);
+    let solvable = |value: &Value| value.variable().filter(|level| level.0 >= fields.0);
     let mut steps = 0u32;
     while let Some((one, other)) = queue.pop_front() {
         if steps >= MAX_DEPTH {
@@ -422,7 +422,7 @@ pub(crate) fn unify_fields(
             (None, None) => {
                 // A variable of the parameters against anything but itself
                 // is decided by no rule.
-                if variable(&one).is_some() || variable(&other).is_some() {
+                if one.variable().is_some() || other.variable().is_some() {
                     return Ok(Unified::Stopped(one, other, made));
                 }
                 if let (Value::Nat(_), Value::Nat(_)) = (&one, &other) {
@@ -1631,7 +1631,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             if self.equal(&one, &other, steps)? {
                 continue;
             }
-            let (level, against) = match (variable(&one), variable(&other)) {
+            let (level, against) = match (one.variable(), other.variable()) {
                 (Some(level), _) => (level, other),
                 (None, Some(level)) => (level, one),
                 (None, None) => {
@@ -1657,7 +1657,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 }
             };
             // Two variables: the one bound later takes the definition.
-            if let Some(theirs) = variable(&against) {
+            if let Some(theirs) = against.variable() {
                 match level.0 >= theirs.0 {
                     true => made.insert(level, against),
                     false => made.insert(theirs, Value::var(level)),
@@ -1716,8 +1716,8 @@ impl<'a, 'f> Walk<'a, 'f> {
             (Value::Integer(ty, one), Value::Integer(same, other)) => {
                 Ok(ty == same && one == other)
             }
-            _ if variable(left).is_some() || variable(right).is_some() => {
-                Ok(variable(left).is_some() && variable(left) == variable(right))
+            _ if left.variable().is_some() || right.variable().is_some() => {
+                Ok(left.variable().is_some() && left.variable() == right.variable())
             }
             _ => {
                 let (Some(one), Some(other)) = (
@@ -2277,15 +2277,6 @@ fn does_not_reduce(forced: &Value) -> bool {
                 || matches!(head, Head::Fix(..) | Head::Decided(_) | Head::Bound(..))
         }
         _ => false,
-    }
-}
-
-/// The level of a variable with nothing applied to it, the one form the rules
-/// of `lang.md` 2.6 solve.
-fn variable(value: &Value) -> Option<Lvl> {
-    match value {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
-        _ => None,
     }
 }
 

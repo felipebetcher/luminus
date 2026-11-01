@@ -213,23 +213,13 @@ fn one(
     if convert_at(cx, levels, at, &left, &right, &mut NoSolving, rec)?.is_equal() {
         return Ok(Step::Drop);
     }
-    if let Some(level) = variable(&left) {
+    if let Some(level) = left.variable() {
         return against_variable(cx, level, (&right, &right_written), depth, rec);
     }
-    if let Some(level) = variable(&right) {
+    if let Some(level) = right.variable() {
         return against_variable(cx, level, (&left, &left_written), depth, rec);
     }
     constructors(cx, &left, &right)
-}
-
-/// The level of a variable, or `None` when the value is something else. A
-/// variable that has a local definition is not one: `force` replaced it
-/// already.
-fn variable(value: &Value) -> Option<Lvl> {
-    match value {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
-        _ => None,
-    }
 }
 
 /// A variable against a value: a definition, or `No` when the value has the
@@ -248,7 +238,7 @@ fn against_variable(
 ) -> Result<Step, CoreError> {
     // Two variables: the one bound later takes the definition, so that what a
     // branch learns is written in terms of what was in scope before it.
-    if let Some(theirs) = variable(other) {
+    if let Some(theirs) = other.variable() {
         return Ok(if level.0 >= theirs.0 {
             Step::Define(level, other.clone())
         } else {

@@ -111,6 +111,16 @@ impl Value {
             _ => None,
         }
     }
+
+    /// The level of a variable with nothing applied to it, or `None` when
+    /// the value is something else. A variable that has a local definition
+    /// is one only before a force, which replaces it.
+    pub(crate) fn variable(&self) -> Option<Lvl> {
+        match self {
+            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
+            _ => None,
+        }
+    }
 }
 
 /// Which value a value is among those alive with it: its tag, the ids it

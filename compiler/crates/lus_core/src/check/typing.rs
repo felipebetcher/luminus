@@ -2121,10 +2121,7 @@ fn open_branch(
     let scrutinee = see_through_local(cx, eval_at(cx, locals.env(), data.scrutinee, rec)?, rec)?;
     // The scrutinee is a path (`lang.md` 2.10), and only a bare variable that
     // nothing has defined learns what the branch says it is.
-    let variable = match &scrutinee {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
-        _ => None,
-    };
+    let variable = scrutinee.variable();
     // A name a binding gave a value stands for that value. A parameter does
     // not, nor a field of a pattern, whatever a branch said it is.
     let outer = locals.depth();
