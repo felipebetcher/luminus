@@ -2664,7 +2664,7 @@ pub fn typed_against(
 
 /// Whether two values at `depth` convert, with nothing unknown solved by the
 /// question.
-fn same(
+pub(crate) fn same(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     depth: Lvl,
