@@ -113,14 +113,16 @@ use lus_core::class::{Class4, Locals, class_of};
 use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, Unfolding, close_body, eval, force, force_at_with, open_telescope};
 use lus_core::ids::TermId;
-use lus_core::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
+use lus_core::ids::{
+    Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin, TypeConId,
+};
 use lus_core::integer::{IntegerType, Width};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Stop};
-use lus_core::term::{FixKind, InPlace, PiClass, Range, Term, Written};
+use lus_core::term::{BranchData, FixKind, InPlace, PiClass, Range, Term, Written};
 use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
 
 use super::elide::{Role, Roles};
@@ -239,7 +241,6 @@ fn lower_walk(
         instances,
         externs,
         scope: Scope::new(),
-        origins: BTreeMap::new(),
         binder_names: BTreeMap::new(),
         refused: BTreeMap::new(),
         declared: BTreeMap::new(),
@@ -804,14 +805,45 @@ impl<'b> Walk<'b> {
         Ok(values)
     }
 
+    /// A new slot of the frame for a cell of `lay`, and its address.
+    fn slot(&mut self, lay: Lay, origin: Origin) -> Result<ValueId, LowerError> {
+        memory::one_of(self.one(Op::Slot(lay), origin)?, origin)
+    }
+
     /// Ends the open block. Nothing after it is walked.
     fn end(&mut self, end: End, origin: Origin) -> Result<(), LowerError> {
         self.body
             .end(self.leaves.builder().program(), end)
             .map_err(|_| internal(origin, "the runtime IR refused the end of a block"))?;
+        self.stop();
+        Ok(())
+    }
+
+    /// Ends each of the blocks `edges`, which take nothing, with a jump to
+    /// `to`.
+    fn jump_all(
+        &mut self,
+        edges: &[BlockId],
+        to: BlockId,
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        for edge in edges {
+            self.resume(*edge, origin)?;
+            self.end(
+                End::Jump {
+                    to,
+                    args: Vec::new(),
+                },
+                origin,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Marks that nothing follows: no block is open.
+    fn stop(&mut self) {
         self.live = false;
         self.block = None;
-        Ok(())
     }
 
     /// Makes a block, and leaves the open block open.
@@ -975,15 +1007,21 @@ impl<'b> Walk<'b> {
     }
 
     /// After the branches that meet at a join: the walk goes on in its block
-    /// when one of them reached it, with its parameters as the value.
-    fn after_join(&mut self, exit: usize, origin: Origin) -> Result<Vec<ValueId>, LowerError> {
-        let block = match self.exits.get(exit) {
-            Some(Exit::Join { block, .. }) => block.clone(),
-            _ => return Err(internal(origin, "a join that is no join")),
+    /// when one of them reached it, with its parameters as the value. In
+    /// tail position the branches sent their value on, and nothing follows.
+    fn after_join(
+        &mut self,
+        tail: Tail,
+        exit: usize,
+        origin: Origin,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let block = match (tail, self.exits.get(exit)) {
+            (Tail::No, Some(Exit::Join { block, .. })) => block.clone(),
+            (Tail::No, _) => return Err(internal(origin, "a join that is no join")),
+            (Tail::To(_), _) => None,
         };
         let Some((block, params)) = block else {
-            self.live = false;
-            self.block = None;
+            self.stop();
             return Ok(Vec::new());
         };
         self.resume(block, origin)?;
@@ -1125,8 +1163,6 @@ struct Lowering<'a> {
     instances: Instances,
     externs: Externs,
     scope: Scope,
-    /// Where the variable at each level was bound, for the errors.
-    origins: BTreeMap<u32, Origin>,
     /// The name of the variable at each level, for the errors.
     binder_names: BTreeMap<u32, Name>,
     /// The error of each instance, by its number, whose declaration failed.
@@ -1381,9 +1417,7 @@ impl<'a> Lowering<'a> {
         };
         let (scope, _) = Scope::of_instance(self.cx, self.levels, self.instances.keys(), instance)?;
 
-        let len = scope.len();
         self.scope = scope;
-        self.bound_at(Lvl(0), len, origin);
         // A key is nothing at the call and its value at each mention; the
         // scope defines it as that value (`lang.md` 2.15). The placeholder
         // is at level 0, and the binders follow it.
@@ -1617,7 +1651,7 @@ impl<'a> Lowering<'a> {
             .set_facts(facts)
             .map_err(|_| internal(origin, "the runtime IR refused the facts of a function"))?;
         let mut rest = values.as_slice();
-        self.bind_binders(&binders, &names, origin);
+        self.bind_binders(&binders, &names);
         let mut bound = Vec::with_capacity(binders.len());
         for (place, (_, _, presence)) in binders.iter().enumerate() {
             let level = Lvl(depth.0.saturating_add(count(place)));
@@ -1630,7 +1664,8 @@ impl<'a> Lowering<'a> {
         w.func = Some(func);
         take_owned(&mut w, &owned, &bound, origin)?;
         if let Some((ty, name, call)) = &own_self {
-            let level = self.bind_self(ty, origin);
+            // Its value is its address, one code leaf.
+            let level = self.scope.bind(ty.clone(), Mark::Many, Presence::Leaves);
             self.binder_names.insert(level.0, *name);
             self.local_selves.push(LocalSelf {
                 level,
@@ -1652,25 +1687,11 @@ impl<'a> Lowering<'a> {
         })
     }
 
-    /// Brings the name of a local function into scope inside its body. Its
-    /// value is its address, one code leaf.
-    fn bind_self(&mut self, ty: &Value, origin: Origin) -> Lvl {
-        let level = self.scope.bind(ty.clone(), Mark::Many, Presence::Leaves);
-        self.origins.insert(level.0, origin);
-        level
-    }
-
     /// Brings the binders of a lambda or a local function into scope, with
     /// no leaves bound yet.
-    fn bind_binders(
-        &mut self,
-        binders: &[(Value, Mark, Presence)],
-        names: &[Name],
-        origin: Origin,
-    ) {
+    fn bind_binders(&mut self, binders: &[(Value, Mark, Presence)], names: &[Name]) {
         for (place, (ty, mark, presence)) in binders.iter().enumerate() {
             let level = self.scope.bind(ty.clone(), *mark, *presence);
-            self.origins.insert(level.0, origin);
             if let Some(name) = names.get(place) {
                 self.binder_names.insert(level.0, *name);
             }
@@ -2095,7 +2116,7 @@ impl<'a> Lowering<'a> {
             ));
         }
         self.short = true;
-        memory::one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)
+        w.slot(lay.clone(), origin)
     }
 
     /// The held arrays of each binder of an instance that is not given back
@@ -2422,14 +2443,11 @@ impl<'a> Lowering<'a> {
                 args.extend(self.owned_slots(&mut w, own, mine, origin)?);
                 continue;
             };
-            let slot = w.one(Op::Slot(back.slot.lay.clone()), origin)?;
-            let [address] = slot.as_slice() else {
-                return Err(internal(origin, "an address that is not one leaf"));
-            };
+            let address = w.slot(back.slot.lay.clone(), origin)?;
             self.ready_copy(&mut w, &back.slot.paths, origin)?;
-            memory::store_all(&mut w, *address, &back.slot.paths, own, origin)?;
-            args.push(*address);
-            cells.push((back.start, *address, back));
+            memory::store_all(&mut w, address, &back.slot.paths, own, origin)?;
+            args.push(address);
+            cells.push((back.start, address, back));
         }
         // A held array of the result that is in no binder given back in
         // place goes straight into the slot the caller of this function
@@ -2443,8 +2461,7 @@ impl<'a> Lowering<'a> {
         args.extend(passed.iter().map(|(_, address)| *address));
         // The call enters the cycle: this frame owns its slots.
         for (_, lay) in hidden {
-            let slot = w.one(Op::Slot(lay.clone()), origin)?;
-            args.push(memory::one_of(slot, origin)?);
+            args.push(w.slot(lay.clone(), origin)?);
         }
         let returned = w.op(Op::Call { func, args }, origin)?;
         let returned = with(&returned, &passed);
@@ -2498,7 +2515,7 @@ impl<'a> Lowering<'a> {
             return self.lower(w, form, tail, rec);
         }
         runtime_position_check(self.cx, &self.scope, term)
-            .map_err(|error| self.erased_at_instance(error, origin))?;
+            .map_err(|error| self.erased_by_instance(error, origin, false))?;
         match node {
             Term::Var(ix) => {
                 let leaves = self.var(w, ix, origin)?;
@@ -2846,13 +2863,8 @@ impl<'a> Lowering<'a> {
     /// The error of a generic body that reads or matches on a binder its
     /// instance erases, with the definition, the argument of class `0` and
     /// the type parameter it is given to (`lang.md` 5, LUS6008). Any other
-    /// error is given back as it is.
-    fn erased_at_instance(&mut self, error: LowerError, origin: Origin) -> LowerError {
-        self.erased_by_instance(error, origin, false)
-    }
-
-    /// The same, where `matched` says the error came of a `match` on a value
-    /// that holds nothing to read. The checker let such a `match` stand only
+    /// error is given back as it is. `matched` says the error came of a
+    /// `match` on a value that holds nothing to read. The checker let such a `match` stand only
     /// when the rules of `lang.md` 1.3 hold, so a defect there at an
     /// instance with an argument of class `0` is that argument's.
     fn erased_by_instance(
@@ -3412,13 +3424,7 @@ impl<'a> Lowering<'a> {
             };
             self.ready_copy(w, &back.slot.paths, origin)?;
             let address = match hand {
-                Hand::Slot => {
-                    let slot = w.one(Op::Slot(back.slot.lay.clone()), origin)?;
-                    let [address] = slot.as_slice() else {
-                        return Err(internal(origin, "an address that is not one leaf"));
-                    };
-                    *address
-                }
+                Hand::Slot => w.slot(back.slot.lay.clone(), origin)?,
                 Hand::On(cell) | Hand::Into(cell) => w
                     .backs
                     .get(cell)
@@ -3470,7 +3476,7 @@ impl<'a> Lowering<'a> {
             let slot = match found {
                 Some(slot) => slot,
                 None if tail_call => self.uncollected(w, lay, origin)?,
-                None => memory::one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)?,
+                None => w.slot(lay.clone(), origin)?,
             };
             flat.push(slot);
         }
@@ -3645,8 +3651,7 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| internal(origin, "a call with no open block"))?;
         let done = plan.emit(w.leaves.builder().program(), &mut w.body, at, &lowered)?;
         if done.ended {
-            w.live = false;
-            w.block = None;
+            w.stop();
             return Ok(Vec::new());
         }
         w.block = Some(done.block);
@@ -3774,10 +3779,6 @@ impl<'a> Lowering<'a> {
         origin: Origin,
         rec: u32,
     ) -> Result<Vec<Part>, LowerError> {
-        if !whole {
-            let lowered = self.lower_args(w, args, presences, origin, rec)?;
-            return Ok(lowered.into_iter().map(Part::Leaves).collect());
-        }
         let terms = self.cx.store().terms(args).to_vec();
         if terms.len() != presences.len() {
             return Err(internal(
@@ -3790,7 +3791,8 @@ impl<'a> Lowering<'a> {
             if !w.live {
                 break;
             }
-            if *presence == Presence::Leaves
+            if whole
+                && *presence == Presence::Leaves
                 && let Some(part) = self.repeat_part(w, *term, origin, rec)?
             {
                 out.push(part);
@@ -4557,7 +4559,6 @@ impl<'a> Lowering<'a> {
             }
             level
         };
-        self.origins.insert(level.0, origin);
         self.binder_names.insert(level.0, data.name);
         w.bind(level, leaves);
         if let Some(repeat) = repeat {
@@ -4789,7 +4790,6 @@ impl<'a> Lowering<'a> {
         for ((field, ty), name) in fields.into_iter().zip(types).zip(names) {
             let level = self.scope.define(ty, field, Presence::Erased);
             self.consts.insert(level.0);
-            self.origins.insert(level.0, origin);
             match name {
                 Some(name) => self.binder_names.insert(level.0, name),
                 None => self.binder_names.remove(&level.0),
@@ -4921,9 +4921,6 @@ impl<'a> Lowering<'a> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let sizes = self.field_leaves(w.leaves, fields, origin)?;
-        for (level, _) in fields {
-            self.origins.insert(level.0, origin);
-        }
         let total: usize = sizes.iter().map(Vec::len).sum();
         if total != given.len() {
             return Err(internal(
@@ -4974,7 +4971,13 @@ impl<'a> Lowering<'a> {
                 sizes.push(Vec::new());
                 continue;
             }
-            sizes.push(self.level_leaves(leaves, *level, depth, origin)?);
+            let ty = self
+                .scope
+                .locals()
+                .ty(*level)
+                .cloned()
+                .ok_or_else(|| internal(origin, "a variable past its scope"))?;
+            sizes.push(self.leaves_of(leaves, depth, &ty, origin)?);
         }
         Ok(sizes)
     }
@@ -5050,16 +5053,7 @@ impl<'a> Lowering<'a> {
         )?;
         // The edges of the catch-all go straight to it.
         if let Some(to) = default_block {
-            for edge in &edges {
-                w.resume(*edge, origin)?;
-                w.end(
-                    End::Jump {
-                        to,
-                        args: Vec::new(),
-                    },
-                    origin,
-                )?;
-            }
+            w.jump_all(&edges, to, origin)?;
         }
         let branches = self.cx.store().branches(data.branches).to_vec();
         if branches.len() != arm_blocks.len() {
@@ -5077,14 +5071,35 @@ impl<'a> Lowering<'a> {
             w.resume(block, origin)?;
             self.lower(w, default, Tail::To(exit), rec)?;
         }
-        match tail {
-            Tail::No => w.after_join(exit, origin),
-            Tail::To(_) => {
-                w.live = false;
-                w.block = None;
-                Ok(Vec::new())
-            }
+        w.after_join(tail, exit, origin)
+    }
+
+    /// How many constructors the type `type_con` has, and the number of the
+    /// constructor of each branch among them.
+    fn branch_numbers(
+        &self,
+        type_con: TypeConId,
+        branches: &[BranchData],
+        origin: Origin,
+    ) -> Result<(u32, Vec<u32>), LowerError> {
+        let ctors = self
+            .cx
+            .signature()
+            .type_con(type_con)
+            .map(|decl| decl.ctors.clone())
+            .ok_or_else(|| internal(origin, "a type the signature does not hold"))?;
+        let mut numbers = Vec::with_capacity(branches.len());
+        for branch in branches {
+            let ctor = branch
+                .ctor
+                .ok_or_else(|| internal(origin, "a switch with a branch of a tuple"))?;
+            let number = ctors
+                .iter()
+                .position(|one| *one == ctor)
+                .ok_or_else(|| internal(origin, "a branch of a constructor of another type"))?;
+            numbers.push(count(number));
         }
+        Ok((count(ctors.len()), numbers))
     }
 
     /// A `match` on a type held whole in memory: a switch on the tag loaded
@@ -5104,24 +5119,8 @@ impl<'a> Lowering<'a> {
         let Value::TypeCon(type_con, _) = ty else {
             return Err(internal(origin, "a switch on a type that is no inductive"));
         };
-        let ctors = self
-            .cx
-            .signature()
-            .type_con(*type_con)
-            .map(|decl| decl.ctors.clone())
-            .ok_or_else(|| internal(origin, "a type the signature does not hold"))?;
         let branches = self.cx.store().branches(data.branches).to_vec();
-        let mut numbers = Vec::with_capacity(branches.len());
-        for branch in &branches {
-            let ctor = branch
-                .ctor
-                .ok_or_else(|| internal(origin, "a switch with a branch of a tuple"))?;
-            let number = ctors
-                .iter()
-                .position(|one| *one == ctor)
-                .ok_or_else(|| internal(origin, "a branch of a constructor of another type"))?;
-            numbers.push(count(number));
-        }
+        let (ctors, numbers) = self.branch_numbers(*type_con, &branches, origin)?;
         let depth = self.scope.depth();
         let join = if tail == Tail::No {
             let scrutinee = self.value_here(data.scrutinee, origin)?;
@@ -5152,7 +5151,7 @@ impl<'a> Lowering<'a> {
         if data.default.is_some() {
             let (block, _) = w.new_block(&[], origin)?;
             default_block = Some(block);
-            for number in 0..count(ctors.len()) {
+            for number in 0..ctors {
                 if !numbers.contains(&number) {
                     table.push((number, block));
                 }
@@ -5197,14 +5196,7 @@ impl<'a> Lowering<'a> {
             w.resume(arm, origin)?;
             self.lower(w, default, Tail::To(exit), rec)?;
         }
-        match tail {
-            Tail::No => w.after_join(exit, origin),
-            Tail::To(_) => {
-                w.live = false;
-                w.block = None;
-                Ok(Vec::new())
-            }
-        }
+        w.after_join(tail, exit, origin)
     }
 
     /// A `match` on an address (`lang.md` 2.6 and 5). Its scrutinee, the
@@ -5224,7 +5216,7 @@ impl<'a> Lowering<'a> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let kind = match_kind(self.cx, self.levels, &mut self.scope, data)
-            .map_err(|error| self.erased_at_instance(error, origin))?;
+            .map_err(|error| self.erased_by_instance(error, origin, false))?;
         if kind == MatchKind::Switch {
             return self.place_switch(w, data, place, origin, tail, rec);
         }
@@ -5317,24 +5309,8 @@ impl<'a> Lowering<'a> {
                 .map(|ctor| ctor.fields.clone())
                 .ok_or_else(|| internal(origin, "a constructor past its variant"))
         };
-        let ctors = self
-            .cx
-            .signature()
-            .type_con(type_con)
-            .map(|decl| decl.ctors.clone())
-            .ok_or_else(|| internal(origin, "a type the signature does not hold"))?;
         let branches = self.cx.store().branches(data.branches).to_vec();
-        let mut numbers = Vec::with_capacity(branches.len());
-        for branch in &branches {
-            let ctor = branch
-                .ctor
-                .ok_or_else(|| internal(origin, "a switch with a branch of a tuple"))?;
-            let number = ctors
-                .iter()
-                .position(|one| *one == ctor)
-                .ok_or_else(|| internal(origin, "a branch of a constructor of another type"))?;
-            numbers.push(count(number));
-        }
+        let (ctors, numbers) = self.branch_numbers(type_con, &branches, origin)?;
         let join = if tail == Tail::No {
             let scrutinee = self.value_here(data.scrutinee, origin)?;
             let env = self.scope.env().push(scrutinee);
@@ -5367,7 +5343,7 @@ impl<'a> Lowering<'a> {
         if data.default.is_some() {
             let (block, _) = w.new_block(&[], origin)?;
             default_block = Some(block);
-            for number in 0..count(ctors.len()) {
+            for number in 0..ctors {
                 if numbers.contains(&number) {
                     continue;
                 }
@@ -5403,16 +5379,7 @@ impl<'a> Lowering<'a> {
             }
         }
         if let Some(to) = default_block {
-            for edge in &edges {
-                w.resume(*edge, origin)?;
-                w.end(
-                    End::Jump {
-                        to,
-                        args: Vec::new(),
-                    },
-                    origin,
-                )?;
-            }
+            w.jump_all(&edges, to, origin)?;
         }
         for (branch, arm) in branches.iter().zip(arm_blocks) {
             w.resume(arm, origin)?;
@@ -5426,14 +5393,7 @@ impl<'a> Lowering<'a> {
             w.resume(arm, origin)?;
             self.lower(w, default, Tail::To(exit), rec)?;
         }
-        match tail {
-            Tail::No => w.after_join(exit, origin),
-            Tail::To(_) => {
-                w.live = false;
-                w.block = None;
-                Ok(Vec::new())
-            }
-        }
+        w.after_join(tail, exit, origin)
     }
 
     /// The jump on the niche of a cell of the niche shape at `at` (`lang.md`
@@ -5630,7 +5590,13 @@ impl<'a> Lowering<'a> {
                 let Closed {
                     func, owned, outs, ..
                 } = self.build_closed(w, term, rec)?;
-                let presences = self.fix_presences(id, origin)?;
+                // What each binder is at runtime, where it is written.
+                let env = self.scope.env().clone();
+                let presences: Vec<Presence> = self
+                    .open_binders(data.telescope, &env, origin)?
+                    .into_iter()
+                    .map(|(_, _, presence)| presence)
+                    .collect();
                 let lowered = self.lower_args(w, args, &presences, origin, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
@@ -5647,22 +5613,6 @@ impl<'a> Lowering<'a> {
                 self.finish_value(w, tail, leaves, origin)
             }
         }
-    }
-
-    /// What each binder of a local function is at runtime, where it is
-    /// written.
-    fn fix_presences(&mut self, id: FixId, origin: Origin) -> Result<Vec<Presence>, LowerError> {
-        let data = self
-            .cx
-            .store()
-            .fix_data(id)
-            .ok_or_else(|| internal(origin, "a local function the store does not hold"))?;
-        let env = self.scope.env().clone();
-        let binders = self.open_binders(data.telescope, &env, origin)?;
-        Ok(binders
-            .into_iter()
-            .map(|(_, _, presence)| presence)
-            .collect())
     }
 
     /// A `loop`, compiled in place (`lang.md` 5): the states that exist are
@@ -5733,8 +5683,7 @@ impl<'a> Lowering<'a> {
         // (`lang.md` 5).
         let mut slots: Vec<(usize, ValueId, Lay)> = Vec::with_capacity(held.len());
         for (place, lay) in &held {
-            let slot = w.one(Op::Slot(lay.clone()), origin)?;
-            slots.push((*place, memory::one_of(slot, origin)?, lay.clone()));
+            slots.push((*place, w.slot(lay.clone(), origin)?, lay.clone()));
         }
         let flat: Vec<Ty> = without(&states.iter().flatten().copied().collect::<Vec<_>>(), &held);
         let first: Vec<ValueId> = first.into_iter().flatten().collect();
@@ -5752,7 +5701,6 @@ impl<'a> Lowering<'a> {
         let mut rest = values.as_slice();
         for (place, ((ty, mark, presence), tys)) in binders.iter().zip(states.iter()).enumerate() {
             let level = self.scope.bind(ty.clone(), *mark, *presence);
-            self.origins.insert(level.0, origin);
             if let Some(name) = names.get(place) {
                 self.binder_names.insert(level.0, *name);
             }
@@ -5775,14 +5723,7 @@ impl<'a> Lowering<'a> {
         w.selves.pop();
         self.scope.truncate(len);
         body?;
-        match tail {
-            Tail::No => w.after_join(exit, origin),
-            Tail::To(_) => {
-                w.live = false;
-                w.block = None;
-                Ok(Vec::new())
-            }
-        }
+        w.after_join(tail, exit, origin)
     }
 
     // ---- helpers -------------------------------------------------------------------
@@ -5849,23 +5790,6 @@ impl<'a> Lowering<'a> {
         };
         let value = self.value_here(term, origin)?;
         force(self.cx, value).map_err(|error| core_error(origin, error))
-    }
-
-    /// The leaves of the variable at a level: those of its type.
-    fn level_leaves(
-        &mut self,
-        leaves: &mut Leaves,
-        level: Lvl,
-        depth: Lvl,
-        origin: Origin,
-    ) -> Result<Vec<Ty>, LowerError> {
-        let ty = self
-            .scope
-            .locals()
-            .ty(level)
-            .cloned()
-            .ok_or_else(|| internal(origin, "a variable past its scope"))?;
-        self.leaves_of(leaves, depth, &ty, origin)
     }
 
     /// The leaves of a type standing in the scope and then under variables
@@ -5993,7 +5917,7 @@ impl<'a> Lowering<'a> {
             let value = *out
                 .get(*leaf)
                 .ok_or_else(|| internal(origin, "a held array past the leaves of its binder"))?;
-            let slot = memory::one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)?;
+            let slot = w.slot(lay.clone(), origin)?;
             self.ready_memcpy(w, origin)?;
             memory::copy_held(w, slot, value, lay, origin)?;
             if let Some(at) = out.get_mut(*leaf) {
@@ -6054,8 +5978,7 @@ impl<'a> Lowering<'a> {
                     .map(|(_, address, _)| *address)
                     .ok_or_else(|| internal(origin, "a tail call whose result has other slots"))?
             } else {
-                let slot = w.one(Op::Slot(lay.clone()), origin)?;
-                memory::one_of(slot, origin)?
+                w.slot(lay.clone(), origin)?
             };
             passed.push((*place, address));
         }
@@ -6193,13 +6116,6 @@ impl<'a> Lowering<'a> {
                 self.origin(decl.body.unwrap_or(decl.ty))
             })
     }
-
-    /// Records where the binders from `from` to `to` of the scope were bound.
-    fn bound_at(&mut self, from: Lvl, to: usize, origin: Origin) {
-        for level in from.0..count(to) {
-            self.origins.insert(level, origin);
-        }
-    }
 }
 
 /// The global a definition stands for: itself, or when its value is another
@@ -6210,16 +6126,11 @@ impl<'a> Lowering<'a> {
 fn alias_target(cx: &Cx, global: GlobalId) -> GlobalId {
     let mut at = global;
     for _ in 0..MAX_DEPTH {
-        let Some(decl) = cx.signature().global(at) else {
-            return at;
-        };
-        if decl.kind != GlobalKind::Def {
+        let next = alias_target_once(cx, at);
+        if next == at {
             return at;
         }
-        match decl.body.and_then(|body| cx.store().term(body)) {
-            Some(Term::Global(next)) if next != at => at = next,
-            _ => return at,
-        }
+        at = next;
     }
     at
 }

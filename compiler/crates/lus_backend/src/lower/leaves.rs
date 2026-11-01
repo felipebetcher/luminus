@@ -1411,7 +1411,7 @@ impl Leaves {
 
     /// `base` when no variant or struct has it, and `base_1`, `base_2`, and
     /// so on when one does: the two share one namespace in the text form.
-    fn free_name(&self, base: &str) -> String {
+    pub(super) fn free_name(&self, base: &str) -> String {
         let mut name = base.to_string();
         let mut number = 0u32;
         while self.type_name_taken(&name) {
@@ -1422,7 +1422,7 @@ impl Leaves {
     }
 
     /// True when a variant or a struct of the program has this name.
-    fn type_name_taken(&self, name: &str) -> bool {
+    pub(super) fn type_name_taken(&self, name: &str) -> bool {
         let program = self.builder.program();
         program.variants.iter().any(|variant| variant.name == name)
             || program.layouts.iter().any(|layout| layout.name == name)

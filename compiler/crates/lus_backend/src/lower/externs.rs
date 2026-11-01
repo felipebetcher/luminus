@@ -175,7 +175,7 @@ use super::erase::{Presence, core_error, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout, VariadicWrong, no_layout};
 use crate::layout::Target;
-use crate::rir::build::{Body, BuildError, Builder, is_name};
+use crate::rir::build::{Body, BuildError, is_name};
 use crate::rir::verify::{crosses, holds_code, holds_float};
 use crate::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FloatCompare, FloatTest,
@@ -697,6 +697,17 @@ pub struct Lowered {
     pub ended: bool,
 }
 
+impl Lowered {
+    /// A result whose block stays open.
+    fn open(leaves: Vec<ValueId>, block: BlockId) -> Lowered {
+        Lowered {
+            leaves,
+            block,
+            ended: false,
+        }
+    }
+}
+
 /// A value that crosses to C as the bytes of its struct, since it holds a
 /// value held in memory (`lang.md` 5): what a cell of it holds, and where
 /// each of its leaves sits there.
@@ -873,10 +884,7 @@ impl Externs {
     ) -> Result<Fill, LowerError> {
         let test = self.test_in(leaves, origin)?;
         let memset = match memset {
-            true => {
-                let (name, params, result) = Fixed::Memset.signature();
-                Some(self.declare_in(leaves, (origin, declared), name, params, result)?)
-            }
+            true => Some(self.fixed_in(leaves, (origin, declared), Fixed::Memset)?),
             false => None,
         };
         Ok(Fill { test, memset })
@@ -1329,29 +1337,16 @@ impl Externs {
             }
             _ => None,
         };
-        let (ok, error) = match &held_answer {
+        let variant = match &held_answer {
             Some(parts)
                 if parts.ctors.len() == 2
-                    && parts.ctors.first().is_some_and(|ok| {
-                        ok.iter().map(|(_, ty, _)| *ty).collect::<Vec<_>>() == [Ty::Ptr]
-                    }) =>
+                    && parts
+                        .ctors
+                        .first()
+                        .is_some_and(|ok| matches!(ok.as_slice(), [(_, Ty::Ptr, _)]))
+                    && parts.ctors.get(1).map_or(0, Vec::len) == state.len() =>
             {
-                let error = parts
-                    .ctors
-                    .get(1)
-                    .map(|fields| fields.iter().map(|(_, ty, _)| *ty).collect::<Vec<_>>())
-                    .unwrap_or_default();
-                if error.len() != state.len() {
-                    return Err(
-                        ask.internal("the result of an extern is not the variant it declares")
-                    );
-                }
-                let answer = Answer {
-                    variant: parts.memory,
-                    held: 0,
-                    empty: 1,
-                };
-                (answer, state.clone())
+                parts.memory
             }
             Some(_) => {
                 return Err(ask.internal("the result of an extern is not the variant it declares"));
@@ -1362,14 +1357,7 @@ impl Externs {
                         && ctors.first().is_some_and(|ok| ok.as_slice() == [Ty::Ptr])
                         && ctors.get(1) == Some(&state) =>
                 {
-                    (
-                        Answer {
-                            variant: id,
-                            held: 0,
-                            empty: 1,
-                        },
-                        state.clone(),
-                    )
+                    id
                 }
                 _ => {
                     return Err(
@@ -1378,13 +1366,18 @@ impl Externs {
                 }
             },
         };
+        let ok = Answer {
+            variant,
+            held: 0,
+            empty: 1,
+        };
         // A held array of the state is copied into the block, and out of
         // the operand into the `Result` where no thread is made.
         let copy = match holds_held(&state_paths) {
             true => Mover::Memcpy(self.fixed(ask, Fixed::Memcpy)?),
             false => Mover::None,
         };
-        if error.len() != state_paths.len() {
+        if state.len() != state_paths.len() {
             return Err(ask.internal("a state with other leaves than its cell holds"));
         }
         // The handle, then the result, which `join` finds knowing `R` alone,
@@ -1580,7 +1573,8 @@ impl Externs {
         if let Some(fixed) = fixed_count {
             ctypes.truncate(fixed as usize);
         }
-        let symbol = self.declare(ask, &name, ctypes, variadic.is_some(), result)?;
+        let at = (ask.call.origin, ask.call.extern_id);
+        let symbol = self.declare(ask.leaves, at, &name, (ctypes, variadic.is_some()), result)?;
         Ok(Kind::Symbol {
             symbol,
             params,
@@ -1742,41 +1736,27 @@ impl Externs {
 
     /// The symbol of one of the fixed C functions, declared the first time.
     fn fixed(&mut self, ask: &mut Ask<'_, '_>, which: Fixed) -> Result<SymbolId, LowerError> {
-        let (name, params, result) = which.signature();
-        self.declare(ask, name, params, false, result)
-    }
-
-    /// Declares a C symbol once for the program. A second declaration with
-    /// other C types is refused, even when they differ by a `const` alone, or
-    /// by `...`: C has one prototype for a name. What a call passes after
-    /// `...` is no part of it.
-    fn declare(
-        &mut self,
-        ask: &mut Ask<'_, '_>,
-        name: &str,
-        params: Vec<CType>,
-        variadic: bool,
-        result: Option<CType>,
-    ) -> Result<SymbolId, LowerError> {
-        let at = (ask.call.origin, ask.call.extern_id);
-        self.declare_with(ask.leaves, at, name, (params, variadic), result)
+        self.fixed_in(ask.leaves, (ask.call.origin, ask.call.extern_id), which)
     }
 
     /// The same, for the extern `declared` called at `origin`, or the
     /// definition whose body asks for the symbol.
-    fn declare_in(
+    fn fixed_in(
         &mut self,
         leaves: &mut Leaves,
         at: (Origin, GlobalId),
-        name: &str,
-        params: Vec<CType>,
-        result: Option<CType>,
+        which: Fixed,
     ) -> Result<SymbolId, LowerError> {
-        self.declare_with(leaves, at, name, (params, false), result)
+        let (name, params, result) = which.signature();
+        self.declare(leaves, at, name, (params, false), result)
     }
 
-    /// The same, with where `...` stands among the parameters, if anywhere.
-    fn declare_with(
+    /// Declares a C symbol once for the program, for the extern `declared`
+    /// called at `origin`, with whether `...` follows its parameters. A
+    /// second declaration with other C types is refused, even when they
+    /// differ by a `const` alone, or by `...`: C has one prototype for a
+    /// name. What a call passes after `...` is no part of it.
+    fn declare(
         &mut self,
         leaves: &mut Leaves,
         (origin, declared): (Origin, GlobalId),
@@ -1826,8 +1806,7 @@ impl Externs {
         origin: Origin,
         declared: GlobalId,
     ) -> Result<SymbolId, LowerError> {
-        let (name, params, result) = Fixed::Memmove.signature();
-        self.declare_in(leaves, (origin, declared), name, params, result)
+        self.fixed_in(leaves, (origin, declared), Fixed::Memmove)
     }
 
     /// `memcpy`, which moves an array held in memory (`lang.md` 5),
@@ -1839,8 +1818,7 @@ impl Externs {
         origin: Origin,
         declared: GlobalId,
     ) -> Result<SymbolId, LowerError> {
-        let (name, params, result) = Fixed::Memcpy.signature();
-        self.declare_in(leaves, (origin, declared), name, params, result)
+        self.fixed_in(leaves, (origin, declared), Fixed::Memcpy)
     }
 
     /// The variant a checked operation at an integer type gives back. The
@@ -1867,7 +1845,7 @@ impl Externs {
                 memory: None,
             },
         ];
-        let id = declare_variant(ask, name, ctors)?;
+        let id = declare_variant(ask.leaves, ask.call.origin, name, ctors)?;
         self.checked.insert(ty, id);
         Ok(id)
     }
@@ -1894,36 +1872,28 @@ impl Externs {
                 memory: None,
             },
         ];
-        let id = declare_variant_in(leaves, origin, "ptr_test", ctors)?;
+        let id = declare_variant(leaves, origin, "ptr_test", ctors)?;
         self.test = Some(id);
         Ok(id)
     }
 }
 
 /// Declares a variant of the table's own under a name that no variant or
-/// struct of the program has, appending `_N` while it is taken.
+/// struct of the program has, appending `_N` while it is taken, asked at
+/// `origin`.
 fn declare_variant(
-    ask: &mut Ask<'_, '_>,
-    base: &str,
-    ctors: Vec<CtorDef>,
-) -> Result<VariantId, LowerError> {
-    declare_variant_in(ask.leaves, ask.call.origin, base, ctors)
-}
-
-/// The same, asked at `origin`.
-fn declare_variant_in(
     leaves: &mut Leaves,
     origin: Origin,
     base: &str,
     ctors: Vec<CtorDef>,
 ) -> Result<VariantId, LowerError> {
-    let builder = leaves.builder_mut();
-    let number = builder.program().variants.len();
+    let number = leaves.builder().program().variants.len();
     let mut name = base.to_string();
-    while type_name_taken(builder, &name) {
+    while leaves.type_name_taken(&name) {
         name = format!("{name}_{number}");
     }
-    builder
+    leaves
+        .builder_mut()
         .variant(&name, ctors)
         .map_err(|_| LowerError::Internal {
             origin,
@@ -1939,16 +1909,11 @@ fn declare_struct(
     base: &str,
     fields: &[Lay],
 ) -> Result<LayoutId, LowerError> {
-    let builder = ask.leaves.builder_mut();
-    let mut name = base.to_string();
-    let mut number = 0u32;
-    while type_name_taken(builder, &name) {
-        number = number.saturating_add(1);
-        name = format!("{base}_{number}");
-    }
-    builder
+    let name = ask.leaves.free_name(base);
+    ask.leaves
+        .builder_mut()
         .struct_layout(&name, fields)
-        .map_err(|error| ask.built(&error))
+        .map_err(|_| ask.internal("the runtime IR refused what the table of externs declared"))
 }
 
 /// What the entry of a thread reads of its block.
@@ -2002,11 +1967,7 @@ fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerErro
         operands: Vec::new(),
         origin,
     };
-    let run_at = out.value(Op::FieldAddr {
-        base: *block,
-        of: entry.block,
-        field: entry.run_field,
-    })?;
+    let run_at = out.field(*block, entry.block, entry.run_field)?;
     let run = out.value(Op::Load {
         from: run_at,
         ty: Ty::Code,
@@ -2015,11 +1976,7 @@ fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerErro
     })?;
     let mut state = Vec::new();
     if let Some((field, paths)) = &entry.state {
-        let at = out.value(Op::FieldAddr {
-            base: *block,
-            of: entry.block,
-            field: *field,
-        })?;
+        let at = out.field(*block, entry.block, *field)?;
         state = out.load_leaves(at, paths)?;
     }
     // A held array of the result goes back in a slot the caller passes
@@ -2033,11 +1990,7 @@ fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerErro
     if let Some((field, paths)) = &entry.result
         && holds_held(paths)
     {
-        let at = out.value(Op::FieldAddr {
-            base: *block,
-            of: entry.block,
-            field: *field,
-        })?;
+        let at = out.field(*block, entry.block, *field)?;
         result_at = Some(at);
         let mut left = Vec::with_capacity(results.len());
         for ((path, ty), leaf) in paths.iter().zip(&results) {
@@ -2063,11 +2016,7 @@ fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerErro
     match (result_at, &entry.result) {
         (Some(at), _) => out.store_leaves(at, &kept, &returned, Mover::None)?,
         (None, Some((field, paths))) => {
-            let at = out.value(Op::FieldAddr {
-                base: *block,
-                of: entry.block,
-                field: *field,
-            })?;
+            let at = out.field(*block, entry.block, *field)?;
             out.store_leaves(at, paths, &returned, Mover::None)?;
         }
         (None, None) => {}
@@ -2077,16 +2026,6 @@ fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerErro
     Ok(func)
 }
 
-/// True when a variant or a struct of the program has this name: the two
-/// share one namespace in the text form.
-fn type_name_taken(builder: &Builder, name: &str) -> bool {
-    let program = builder.program();
-    program.variants.iter().any(|variant| variant.name == name)
-        || program.layouts.iter().any(|layout| layout.name == name)
-}
-
-/// The binders of a call that are in the program, with the number of each
-/// among all its binders: the operands of a row, in order.
 /// For each binder of the type of a global, whether the checker added it
 /// for a `_` and the program did not write it: such a binder is named `_`.
 fn added_binders(cx: &Cx, names: &dyn Fn(Name) -> String, global: GlobalId) -> Vec<bool> {
@@ -2107,6 +2046,8 @@ fn added_binders(cx: &Cx, names: &dyn Fn(Name) -> String, global: GlobalId) -> V
         .unwrap_or_default()
 }
 
+/// The binders of a call that are in the program, with the number of each
+/// among all its binders: the operands of a row, in order.
 fn in_program(args: &[ExternArg]) -> impl Iterator<Item = (usize, &ExternArg)> {
     args.iter()
         .enumerate()
@@ -2129,11 +2070,6 @@ impl Ask<'_, '_> {
             origin: self.call.origin,
             what,
         }
-    }
-
-    /// The error of the builder refusing what the table asked of it.
-    fn built(&self, _error: &BuildError) -> LowerError {
-        self.internal("the runtime IR refused what the table of externs declared")
     }
 
     /// The error of the table of leaves about a type: LUS6002 when the type
@@ -2938,11 +2874,7 @@ impl Plan {
             operands,
             origin: self.origin,
         };
-        let value = |leaves: Vec<ValueId>| Lowered {
-            leaves,
-            block: at,
-            ended: false,
-        };
+        let value = |leaves: Vec<ValueId>| Lowered::open(leaves, at);
         Ok(match &self.kind {
             Kind::Equal { dec } => {
                 let [a, b] = out.ones()?;
@@ -3132,11 +3064,7 @@ impl Plan {
                         unaligned: is_unaligned(path),
                     })?);
                 }
-                Lowered {
-                    leaves,
-                    block,
-                    ended: false,
-                }
+                Lowered::open(leaves, block)
             }
             Kind::Store {
                 indexed,
@@ -3177,11 +3105,7 @@ impl Plan {
                         unaligned: is_unaligned(path),
                     })?;
                 }
-                Lowered {
-                    leaves: Vec::new(),
-                    block,
-                    ended: false,
-                }
+                Lowered::open(Vec::new(), block)
             }
             Kind::Nothing => value(Vec::new()),
             Kind::Cell { of, range } => {
@@ -3401,11 +3325,7 @@ impl Plan {
                 out.op(Op::ThreadJoin { thread: handle })?;
                 let leaves = match head {
                     Some(head) => {
-                        let result = out.value(Op::FieldAddr {
-                            base: block,
-                            of: *head,
-                            field: 1,
-                        })?;
+                        let result = out.field(block, *head, 1)?;
                         out.load_copies(result, paths, *copy)?
                     }
                     None => Vec::new(),
@@ -3496,6 +3416,11 @@ impl<'a> Emit<'_, 'a> {
             .map_err(|error| self.built(error))
     }
 
+    /// The address of a field of the struct `of` at `base`.
+    fn field(&mut self, base: ValueId, of: LayoutId, field: u32) -> Result<ValueId, LowerError> {
+        self.value(Op::FieldAddr { base, of, field })
+    }
+
     /// The one value an instruction defines.
     fn value(&mut self, op: Op) -> Result<ValueId, LowerError> {
         match self.op(op)?.as_slice() {
@@ -3556,11 +3481,7 @@ impl<'a> Emit<'_, 'a> {
         let mut at = cell;
         for access in path {
             at = match access {
-                Access::Field(of, field) => self.value(Op::FieldAddr {
-                    base: at,
-                    of: *of,
-                    field: *field,
-                })?,
+                Access::Field(of, field) => self.field(at, *of, *field)?,
                 Access::Elem(of, index) => {
                     let index = self.value(Op::ConstI64(*index))?;
                     self.value(Op::ElemAddr {
@@ -3590,12 +3511,8 @@ impl<'a> Emit<'_, 'a> {
         (unaligned, reads_register): (bool, bool),
     ) -> Result<BlockId, LowerError> {
         match mover {
-            Mover::Memcpy(memcpy) => {
-                let size = self.value(Op::SizeOf(lay.clone()))?;
-                self.op(Op::CallSymbol {
-                    symbol: memcpy,
-                    args: vec![CArg::Leaf(to), CArg::Leaf(from), CArg::Leaf(size)],
-                })?;
+            Mover::Memcpy(_) => {
+                self.copy_into(to, from, lay, mover)?;
                 Ok(at)
             }
             Mover::Volatile(test) => {
@@ -3661,16 +3578,8 @@ impl<'a> Emit<'_, 'a> {
                     .ok_or_else(|| self.internal("a struct the program does not hold"))?;
                 let mut block = at;
                 for (number, field) in (0u32..).zip(fields.iter()) {
-                    let into = self.value(Op::FieldAddr {
-                        base: to,
-                        of: *id,
-                        field: number,
-                    })?;
-                    let out_of = self.value(Op::FieldAddr {
-                        base: from,
-                        of: *id,
-                        field: number,
-                    })?;
+                    let into = self.field(to, *id, number)?;
+                    let out_of = self.field(from, *id, number)?;
                     block = self.copy_in_order(block, (into, out_of), field, walk, next)?;
                 }
                 Ok(block)
@@ -3744,14 +3653,7 @@ impl<'a> Emit<'_, 'a> {
             let from = self.leaf_address(cell, path)?;
             if let Some(lay) = held_at(path) {
                 let slot = self.value(Op::Slot(lay.clone()))?;
-                let Mover::Memcpy(memcpy) = copy else {
-                    return Err(self.internal("a held array moved with no `memcpy` declared"));
-                };
-                let size = self.value(Op::SizeOf(lay.clone()))?;
-                self.op(Op::CallSymbol {
-                    symbol: memcpy,
-                    args: vec![CArg::Leaf(slot), CArg::Leaf(from), CArg::Leaf(size)],
-                })?;
+                self.copy_into(slot, from, lay, copy)?;
                 leaves.push(slot);
                 continue;
             }
@@ -3881,11 +3783,7 @@ impl<'a> Emit<'_, 'a> {
             args: vec![next],
         })?;
         self.at(done)?;
-        Ok(Lowered {
-            leaves: Vec::new(),
-            block: done,
-            ended: false,
-        })
+        Ok(Lowered::open(Vec::new(), done))
     }
 
     /// `spawn`: a block from `malloc`, the code address and the state
@@ -3926,11 +3824,7 @@ impl<'a> Emit<'_, 'a> {
             arms: vec![(0, failed), (1, got)],
         })?;
         self.at(got)?;
-        let run_at = self.value(Op::FieldAddr {
-            base: block,
-            of: plan.block,
-            field: plan.run_field,
-        })?;
+        let run_at = self.field(block, plan.block, plan.run_field)?;
         self.op(Op::Store {
             to: run_at,
             value: run,
@@ -3938,11 +3832,7 @@ impl<'a> Emit<'_, 'a> {
             unaligned: false,
         })?;
         if let Some(field) = plan.state_field {
-            let state_at = self.value(Op::FieldAddr {
-                base: block,
-                of: plan.block,
-                field,
-            })?;
+            let state_at = self.field(block, plan.block, field)?;
             self.store_leaves(state_at, &plan.state_paths, &state, plan.copy)?;
         }
         // The handle is the first word of the block.
@@ -3983,11 +3873,7 @@ impl<'a> Emit<'_, 'a> {
             None => self.make(plan.answer.variant, plan.answer.empty, state, join)?,
         }
         self.at(join)?;
-        Ok(Lowered {
-            leaves: result,
-            block: join,
-            ended: false,
-        })
+        Ok(Lowered::open(result, join))
     }
 
     /// What a checked operation gave, as the variant of the result type: a
@@ -4025,11 +3911,7 @@ impl<'a> Emit<'_, 'a> {
         self.at(over)?;
         self.make(answer.variant, answer.empty, Vec::new(), join)?;
         self.at(join)?;
-        Ok(Lowered {
-            leaves: result,
-            block: join,
-            ended: false,
-        })
+        Ok(Lowered::open(result, join))
     }
 
     /// The size in bytes of `count` cells of `lay`, checked against
@@ -4132,11 +4014,7 @@ impl<'a> Emit<'_, 'a> {
         self.at(some)?;
         self.make(answer.variant, answer.held, vec![address], join)?;
         self.at(join)?;
-        Ok(Lowered {
-            leaves: result,
-            block: join,
-            ended: false,
-        })
+        Ok(Lowered::open(result, join))
     }
 
     /// `resize_array`: the size in bytes of the new count, checked against
@@ -4224,11 +4102,7 @@ impl<'a> Emit<'_, 'a> {
         self.at(failed)?;
         self.make(answer.variant, answer.empty, Vec::new(), join)?;
         self.at(join)?;
-        Ok(Lowered {
-            leaves: result,
-            block: join,
-            ended: false,
-        })
+        Ok(Lowered::open(result, join))
     }
 
     /// Makes a constructor of a variant in the open block and jumps with it

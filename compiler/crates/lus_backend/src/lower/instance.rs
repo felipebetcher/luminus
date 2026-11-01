@@ -47,7 +47,7 @@ use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
 use lus_core::term::{PiClass, Term, Written};
-use lus_core::value::{Env, Head, UnfoldHead, Value};
+use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
 
 use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
 use super::names::rewrite;
@@ -183,14 +183,9 @@ impl Instances {
         global: GlobalId,
         args: &[Value],
     ) -> Result<Instance, LowerError> {
-        let decl = *cx.signature().global(global).ok_or(internal(
-            Origin::CHECKER,
-            "a global the signature does not hold",
-        ))?;
-        let origin = origin_of(cx, decl.ty);
+        let (origin, pi) = signature_of(cx, global)?;
         let fail = |error| core_error(origin, error);
-        let ty = force(cx, eval(cx, &Env::empty(), decl.ty).map_err(fail)?).map_err(fail)?;
-        let Value::Pi(closure, _) = ty else {
+        let Some((closure, written)) = pi else {
             if args.is_empty() {
                 return Ok(Instance {
                     global,
@@ -200,13 +195,6 @@ impl Instances {
             return Err(internal(origin, "a call of a global that takes nothing"));
         };
         let binders = open_telescope(cx, &closure, args, 0).map_err(fail)?;
-        let written: Vec<bool> = cx
-            .store()
-            .telescope(closure.telescope)
-            .ok_or(internal(origin, "a telescope the store does not hold"))?
-            .iter()
-            .map(|binder| binder.key)
-            .collect();
         let depth = scope.depth();
         let mut out = Vec::with_capacity(binders.len());
         for (place, (binder, arg)) in binders.iter().zip(args.iter()).enumerate() {
@@ -242,23 +230,11 @@ impl Instances {
     /// binder of its signature is a `Type` binder, a family binder or a key.
     /// Only such a definition has one C type (`lang.md` 5).
     pub fn has_one_instance(&self, cx: &mut Cx, global: GlobalId) -> Result<bool, LowerError> {
-        let decl = *cx.signature().global(global).ok_or(internal(
-            Origin::CHECKER,
-            "a global the signature does not hold",
-        ))?;
-        let origin = origin_of(cx, decl.ty);
+        let (origin, pi) = signature_of(cx, global)?;
         let fail = |error| core_error(origin, error);
-        let ty = force(cx, eval(cx, &Env::empty(), decl.ty).map_err(fail)?).map_err(fail)?;
-        let Value::Pi(closure, _) = ty else {
+        let Some((closure, written)) = pi else {
             return Ok(true);
         };
-        let written: Vec<bool> = cx
-            .store()
-            .telescope(closure.telescope)
-            .ok_or(internal(origin, "a telescope the store does not hold"))?
-            .iter()
-            .map(|binder| binder.key)
-            .collect();
         let arity = cx.store().telescope_len(closure.telescope);
         let fresh: Vec<Value> = (0..arity).map(|place| Value::var(Lvl(place))).collect();
         let binders = open_telescope(cx, &closure, &fresh, 0).map_err(fail)?;
@@ -485,6 +461,32 @@ impl Instances {
     }
 }
 
+/// The binders of a function type, and whether each is a key.
+type Binders = (Closure, Vec<bool>);
+
+/// Where the type of a global is written, and, when it is a function type,
+/// its binders and whether each is a key.
+fn signature_of(cx: &mut Cx, global: GlobalId) -> Result<(Origin, Option<Binders>), LowerError> {
+    let decl = *cx.signature().global(global).ok_or(internal(
+        Origin::CHECKER,
+        "a global the signature does not hold",
+    ))?;
+    let origin = origin_of(cx, decl.ty);
+    let fail = |error| core_error(origin, error);
+    let ty = force(cx, eval(cx, &Env::empty(), decl.ty).map_err(fail)?).map_err(fail)?;
+    let Value::Pi(closure, _) = ty else {
+        return Ok((origin, None));
+    };
+    let written: Vec<bool> = cx
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(internal(origin, "a telescope the store does not hold"))?
+        .iter()
+        .map(|binder| binder.key)
+        .collect();
+    Ok((origin, Some((closure, written))))
+}
+
 /// The key of each place of an instance that a `Type`, a family or a key
 /// fixes, and `None` at every other place: keys count in an instance as its
 /// `Type` arguments do (`lang.md` 5).
@@ -657,11 +659,15 @@ fn host_at(cx: &Cx, ty: &Value, host: GlobalId) -> Result<Option<Value>, CoreErr
 fn groups(cx: &Cx) -> Result<Vec<u32>, CoreError> {
     let count = cx.signature().global_count() as usize;
     let mut edges = Vec::with_capacity(count);
+    // The global each term was last seen from, plus one: one table for
+    // every body, never cleared.
+    let mut seen = vec![0u32; cx.store().term_count() as usize];
     for index in 0..count {
-        let id = GlobalId::new(u32::try_from(index).map_err(|_| CoreError::TooDeep)?);
+        let stamp = u32::try_from(index + 1).map_err(|_| CoreError::TooDeep)?;
+        let id = GlobalId::new(stamp - 1);
         let body = cx.signature().global(id).ok_or(CoreError::BadId)?.body;
         edges.push(match body {
-            Some(body) => mentions(cx.store(), body)?,
+            Some(body) => mentions(cx.store(), body, &mut seen, stamp)?,
             None => Vec::new(),
         });
     }
@@ -677,19 +683,24 @@ fn groups(cx: &Cx) -> Result<Vec<u32>, CoreError> {
     Ok(out)
 }
 
-/// The globals a term mentions, each once, in order of their ids.
-fn mentions(store: &TermStore, root: TermId) -> Result<Vec<usize>, CoreError> {
-    let mut seen = vec![false; store.term_count() as usize];
+/// The globals a term mentions, each once, in order of their ids. A term
+/// is walked once: `seen` holds `stamp` for each one walked already.
+fn mentions(
+    store: &TermStore,
+    root: TermId,
+    seen: &mut [u32],
+    stamp: u32,
+) -> Result<Vec<usize>, CoreError> {
     let mut todo = vec![root];
     let mut out = Vec::new();
     while let Some(id) = todo.pop() {
         let Some(slot) = seen.get_mut(id.index() as usize) else {
             return Err(CoreError::BadId);
         };
-        if *slot {
+        if *slot == stamp {
             continue;
         }
-        *slot = true;
+        *slot = stamp;
         let term = store.term(id).ok_or(CoreError::BadId)?;
         if let Term::Global(global) = term {
             out.push(global.index() as usize);
