@@ -5238,72 +5238,96 @@ pub fn same_address(
     ty: &Value,
     origin: Origin,
 ) -> Elab<Same> {
+    let goal = match same_or_refuted(ctx, asked, held, ty, origin)? {
+        Ok(same) => return Ok(same),
+        Err(goal) => goal,
+    };
     let builtins = *ctx.cx().signature().builtins();
     let Some(eq) = builtins.type_con(Known::PreludeEq) else {
         return Ok(Same::Apart);
     };
-    if let (Some(one), Some(other)) = (placed(ctx, asked)?, placed(ctx, held)?)
-        && one.apart(other)
-    {
-        return Ok(Same::Apart);
-    }
-    if apart_by_path(ctx, asked, held, origin)? {
-        return Ok(Same::Apart);
-    }
-    if crate::address::below_by_a_step(ctx, asked, held)? {
-        return Ok(Same::Below);
-    }
-    let asked_inside = crate::address::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
-    let held_inside = crate::address::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
-    let goal = Value::TypeCon(
-        eq,
-        ThinRc::from(vec![ty.clone(), held.clone(), asked.clone()]),
-    );
-    let names = ctx.names();
-    let question = (goal.clone(), held.clone());
-    let failed = match ctx.ask_quietly(&goal, origin) {
-        Ok(Asked::Proved(proof)) => return Ok(Same::Proved(proof)),
-        Ok(Asked::Waits(_)) => return Ok(Same::Waits),
-        Ok(Asked::Refuted(failed)) => failed,
-        // A limit kept the question from being decided: the candidate is
-        // in doubt, and another proved at the address answers whatever is
-        // known of it (`lang.md` 4.6). Where none does, the limit is the
-        // error.
-        Err(ElabError::Plain(limit)) if limit.code == codes::TERM_TOO_DEEP => {
-            return Ok(Same::NotKnown(Box::new(Doubt {
-                held: ctx.show(held, &names),
-                asked: ctx.show(asked, &names),
-                counterexample: None,
-                question,
-                limit: Some(limit),
-            })));
-        }
-        Err(error) => return Err(error),
-    };
     if let Some(not) = builtins.global(Known::PreludeNot) {
-        let apart = applied(ctx, not, vec![goal])?;
+        let apart = applied(ctx, not, vec![goal.clone()])?;
         if let Asked::Proved(_) = ctx.ask_quietly(&apart, origin)? {
             return Ok(Same::Apart);
         }
     }
-    let _ = failed;
     // The doubt is an error only where no other candidate answers, and
     // most often one does: its counterexample is asked where errors are
     // built in full.
     let counterexample = match ctx.errors_in_full() {
-        true => counterexample(ctx, &held_inside, &asked_inside, eq, origin)?,
+        true => {
+            let asked_inside =
+                crate::address::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
+            let held_inside =
+                crate::address::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
+            counterexample(ctx, &held_inside, &asked_inside, eq, origin)?
+        }
         false => {
             ctx.built_short();
             None
         }
     };
+    let names = ctx.names();
     Ok(Same::NotKnown(Box::new(Doubt {
         held: ctx.show(held, &names),
         asked: ctx.show(asked, &names),
         counterexample,
-        question,
+        question: (goal, held.clone()),
         limit: None,
     })))
+}
+
+/// [`same_address`] up to the goal `Eq` of the two: its answer where the
+/// two are apart or one by what is written, or where the goal is proved,
+/// waits or runs into a limit; otherwise the goal, which is not proved. A
+/// caller that reads only whether the two are one has its answer there.
+fn same_or_refuted(
+    ctx: &mut Ctx,
+    asked: &Value,
+    held: &Value,
+    ty: &Value,
+    origin: Origin,
+) -> Elab<Result<Same, Value>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let Some(eq) = builtins.type_con(Known::PreludeEq) else {
+        return Ok(Ok(Same::Apart));
+    };
+    if let (Some(one), Some(other)) = (placed(ctx, asked)?, placed(ctx, held)?)
+        && one.apart(other)
+    {
+        return Ok(Ok(Same::Apart));
+    }
+    if apart_by_path(ctx, asked, held, origin)? {
+        return Ok(Ok(Same::Apart));
+    }
+    if crate::address::below_by_a_step(ctx, asked, held)? {
+        return Ok(Ok(Same::Below));
+    }
+    let goal = Value::TypeCon(
+        eq,
+        ThinRc::from(vec![ty.clone(), held.clone(), asked.clone()]),
+    );
+    match ctx.ask_quietly(&goal, origin) {
+        Ok(Asked::Proved(proof)) => Ok(Ok(Same::Proved(proof))),
+        Ok(Asked::Waits(_)) => Ok(Ok(Same::Waits)),
+        Ok(Asked::Refuted(_)) => Ok(Err(goal)),
+        // A limit kept the question from being decided: the candidate is
+        // in doubt, and another proved at the address answers whatever is
+        // known of it (`lang.md` 4.6). Where none does, the limit is the
+        // error.
+        Err(ElabError::Plain(limit)) if limit.code == codes::TERM_TOO_DEEP => {
+            let names = ctx.names();
+            Ok(Ok(Same::NotKnown(Box::new(Doubt {
+                held: ctx.show(held, &names),
+                asked: ctx.show(asked, &names),
+                counterexample: None,
+                question: (goal, held.clone()),
+                limit: Some(limit),
+            }))))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// The counterexample of 3.1 to two addresses being one: asked of the
@@ -6508,8 +6532,10 @@ pub(crate) fn same_or_proved(
     if crate::call::converts_as_is(ctx, asked, held)? {
         return Ok(Some(None));
     }
-    Ok(match same_address(ctx, asked, held, ty, origin)? {
-        Same::Proved(proof) => Some(Some(proof)),
+    // Only a proof answers here: that the two are apart, or why they are
+    // not known to be one, is read by nobody.
+    Ok(match same_or_refuted(ctx, asked, held, ty, origin)? {
+        Ok(Same::Proved(proof)) => Some(Some(proof)),
         _ => None,
     })
 }
