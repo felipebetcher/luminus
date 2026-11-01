@@ -577,12 +577,7 @@ fn loop_pass(
                 // In the body the token's name reaches the loop's binder,
                 // which holds it from turn to turn, not the one outside.
                 let named = match steps.is_empty() {
-                    true => ctx
-                        .locals()
-                        .iter()
-                        .rev()
-                        .find(|local| local.kind.binds() && local.level == *root)
-                        .and_then(|local| local.sym),
+                    true => ctx.local_at(*root).and_then(|local| local.sym),
                     false => None,
                 };
                 (start, first, binder, named)
