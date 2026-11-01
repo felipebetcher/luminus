@@ -955,7 +955,6 @@ pub struct Checkpoint {
     /// the ones past this count.
     left_out: u32,
     in_front: BTreeMap<ExprId, InFront>,
-    absent: BTreeMap<ItemRef, ()>,
     replaced: usize,
     /// The requests that wait are taken out when they are answered, so they
     /// are kept whole.
@@ -1342,6 +1341,8 @@ pub struct Ctx<'s> {
     globals: BTreeMap<ItemRef, GlobalId>,
     items: BTreeMap<GlobalId, ItemRef>,
     type_items: BTreeMap<ItemRef, TypeConId>,
+    /// The items that failed and left no type. An item fails after its
+    /// statement, outside every checkpoint, so no rewind restores this.
     absent: BTreeMap<ItemRef, ()>,
     /// Every entry of the side tables that a declaration replaced, oldest
     /// first. A run declares an item once, so this stays empty unless a
@@ -5760,7 +5761,6 @@ impl<'s> Ctx<'s> {
             key_sites: self.key_sites.len(),
             left_out: self.cx.metas().count(),
             in_front: self.in_front.clone(),
-            absent: self.absent.clone(),
             replaced: self.replaced.len(),
             requests: self.requests.clone(),
             pending_full: self.pending_full.clone(),
@@ -5907,7 +5907,6 @@ impl<'s> Ctx<'s> {
             key_sites,
             left_out,
             in_front,
-            absent,
             replaced,
             requests,
             pending_full,
@@ -6009,7 +6008,6 @@ impl<'s> Ctx<'s> {
         self.key_sites.truncate(key_sites);
         drop(self.left_out.split_off(&MetaId::new(left_out)));
         self.in_front = in_front;
-        self.absent = absent;
         self.forget_side_tables(replaced, declared);
     }
 

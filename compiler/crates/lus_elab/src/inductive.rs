@@ -44,7 +44,7 @@ use crate::expr::infer;
 use crate::function::{elab_binder, elab_binder_waiting, plain_prefix_error};
 use crate::items::ItemRef;
 use crate::roles::{self, Callee, Entry};
-use crate::top::{self, Builtin};
+use crate::top;
 
 /// One parameter of a `type`, kept so that the walk can bring it back into
 /// scope behind the self name.
@@ -552,11 +552,16 @@ fn parameters(
         let made = elab_binder(ctx, binder, None)?;
         let mark = made.mark();
         let name = made.binder.name;
-        let level = ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
+        let level = ctx.push_bound(
+            Some(binder.name.sym),
+            name,
+            made.entry.ty.clone(),
+            Some(mark),
+        );
         params.push(Param {
             sym: Some(binder.name.sym),
             name,
-            ty: made.value.clone(),
+            ty: made.entry.ty.clone(),
             mark,
             level,
         });
@@ -594,7 +599,7 @@ fn constructor(
         let mut made = elab_binder_waiting(ctx, binder, Some(level))?;
         pending = pending.or(made.pending.take());
         let mark = made.mark();
-        let ty = made.value.clone();
+        let ty = made.entry.ty.clone();
         // A field holds no mask and no open invariant (`lang.md` 4.8).
         let types: Vec<Value> = ctx
             .locals()
@@ -608,7 +613,7 @@ fn constructor(
         ctx.push_bound(
             Some(binder.name.sym),
             made.binder.name,
-            made.value,
+            made.entry.ty,
             Some(mark),
         );
         // The roles wait for the class of the type, which its constructors
@@ -1012,7 +1017,7 @@ fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
 /// the type; a constructor has no definition of its own, so the constructors
 /// of the type are found here by their names.
 fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) -> Elab<()> {
-    let Some(known) = top::note_builtin(ctx, Builtin::Type(type_con)) else {
+    let Some(known) = top::note_builtin(ctx, Found::Type(type_con)) else {
         return Ok(());
     };
     for ctor in ctors {

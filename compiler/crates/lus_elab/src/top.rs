@@ -14,7 +14,7 @@ use lus_core::check::closed::Table;
 use lus_core::check::recursion::{self, Unproved};
 use lus_core::class::{Class4, Locals};
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::library::{Found, Kind, Known};
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
@@ -1127,7 +1127,7 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
     };
     mark_checker_function(ctx, global, ty_written)?;
     mark_variadic(ctx, global, ty_written)?;
-    note_builtin(ctx, Builtin::Global(global));
+    note_builtin(ctx, Found::Global(global));
     // A declared value whose type is a `Ref(T)` has a `Device`
     // (`lang.md` 4.2). The ones declared before `Device` get theirs where
     // `device.lus` defines it.
@@ -1301,7 +1301,7 @@ fn define(
     for written in declared.into_iter().chain([value]) {
         mark_checker_function(ctx, global, written)?;
     }
-    note_builtin(ctx, Builtin::Global(global));
+    note_builtin(ctx, Found::Global(global));
     Ok(())
 }
 
@@ -1677,16 +1677,6 @@ fn declare_first_blocking(ctx: &mut Ctx, blocking: GlobalId) {
     ctx.cx_mut().signature_mut().builtins_mut().first_blocking = Some(global);
 }
 
-/// What the checker knows by name (`lang.md` 2.11).
-pub enum Builtin {
-    /// A definition, an `extern` or an `axiom`.
-    Global(GlobalId),
-    /// An inductive type.
-    Type(TypeConId),
-    /// A constructor.
-    Ctor(CtorId),
-}
-
 /// Says to the signature which name of the table of the library the
 /// definition being elaborated is, when it is one: a name of the file of
 /// `std/` the table gives, and of no other file (`lang.md` 2.9 and 2.11).
@@ -1702,17 +1692,12 @@ pub enum Builtin {
 ///
 /// [`crate::top::declare`], [`crate::top::define`],
 /// `crate::inductive::builtins`.
-pub fn note_builtin(ctx: &mut Ctx, what: Builtin) -> Option<Known> {
+pub fn note_builtin(ctx: &mut Ctx, found: Found) -> Option<Known> {
     let definition = ctx.definition().copied()?;
     let known = {
         let module = ctx.session().name_of(ctx.module());
         let path = module.strip_prefix("std.")?;
         Known::of(path, ctx.text(definition.sym))?
-    };
-    let found = match what {
-        Builtin::Global(id) => Found::Global(id),
-        Builtin::Type(id) => Found::Type(id),
-        Builtin::Ctor(id) => Found::Ctor(id),
     };
     note_known(ctx, known, found).then_some(known)
 }

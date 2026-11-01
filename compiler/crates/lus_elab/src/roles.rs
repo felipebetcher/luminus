@@ -64,7 +64,7 @@ pub struct Entry {
     pub class: Class4,
     /// Where its default is written, when it has one.
     pub default_at: Option<Loc>,
-    /// Its type, for the message of a default that runs.
+    /// Its type, as a value.
     pub ty: Value,
 }
 

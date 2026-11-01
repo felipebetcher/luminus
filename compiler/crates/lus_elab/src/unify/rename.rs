@@ -29,21 +29,13 @@ use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Term};
 use lus_core::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
-/// Why a renaming could not go on. Neither is an error yet.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Blocked {
-    /// The value mentions the meta that is being solved.
-    Occurs,
-    /// The value mentions a variable that is no binder of the meta and that no
-    /// `match` defined.
-    Escapes,
-}
-
 /// What the pass fails with.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RenameError {
-    /// A check refused the value, so the equation waits.
-    Blocked(Blocked),
+    /// A check refused the value, so the equation waits: it mentions the
+    /// meta that is being solved, or a variable that is no binder of the
+    /// meta and that no `match` defined. Neither is an error yet.
+    Blocked,
     /// The core gave up: a value too deep, or an id nobody holds.
     Core(CoreError),
 }
@@ -51,12 +43,6 @@ pub enum RenameError {
 impl From<CoreError> for RenameError {
     fn from(error: CoreError) -> Self {
         RenameError::Core(error)
-    }
-}
-
-impl From<Blocked> for RenameError {
-    fn from(blocked: Blocked) -> Self {
-        RenameError::Blocked(blocked)
     }
 }
 
@@ -196,7 +182,7 @@ impl Rename {
                 for level in kept.iter() {
                     match self.target(cx, *level) {
                         Some(target) => {
-                            let ix = target.to_index(target_depth).ok_or(Blocked::Escapes)?;
+                            let ix = target.to_index(target_depth).ok_or(RenameError::Blocked)?;
                             args.push(add(cx, Term::Var(ix)));
                         }
                         // A binding the other meta may name and this one
@@ -207,10 +193,10 @@ impl Rename {
                                 .metas()
                                 .scope(self.meta)
                                 .and_then(|scope| scope.env.at_level(*level).cloned())
-                                .ok_or(Blocked::Escapes)?;
+                                .ok_or(RenameError::Blocked)?;
                             args.push(self.value(cx, depth, &given, rec)?);
                         }
-                        None => return Err(Blocked::Escapes.into()),
+                        None => return Err(RenameError::Blocked),
                     }
                 }
                 let range = cx.store_mut().add_terms(&args);
@@ -281,7 +267,7 @@ impl Rename {
                     return self.value(cx, depth, &value, next);
                 }
                 if *meta == self.meta {
-                    return Err(Blocked::Occurs.into());
+                    return Err(RenameError::Blocked);
                 }
                 self.other_meta(cx, depth, *meta, spine, next)
             }
@@ -295,13 +281,13 @@ impl Rename {
                 match folded {
                     // A glued call is kept as it was written. Only a check it
                     // fails makes the pass look at what it unfolds to.
-                    Err(RenameError::Blocked(blocked)) => {
+                    Err(RenameError::Blocked) => {
                         let forced = force_at(cx, value.clone(), rec)?;
                         // A local function that is waiting for its arguments
                         // is a value: forcing gives it back, and
                         // the folded form was all there was to look at.
                         if matches!(forced, Value::Unfold(..)) {
-                            return Err(blocked.into());
+                            return Err(RenameError::Blocked);
                         }
                         self.value(cx, depth, &forced, next)
                     }
@@ -371,7 +357,7 @@ impl Rename {
             return self.spine(cx, depth, base, spine, rec);
         }
         let Some(definition) = cx.def(level).cloned() else {
-            return Err(Blocked::Escapes.into());
+            return Err(RenameError::Blocked);
         };
         let value = apply_spine(cx, definition, spine.clone(), rec)?;
         self.value(cx, depth, &value, rec)
