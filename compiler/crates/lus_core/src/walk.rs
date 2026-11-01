@@ -1218,7 +1218,7 @@ fn opened_in(
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
-    let node = cx.store().term(term).ok_or(CoreError::BadId)?.clone();
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     if let Term::Var(index) = node {
         if let Some(above) = index.0.checked_sub(binders)
             && let Some(level) = depth.checked_sub(above.saturating_add(1))

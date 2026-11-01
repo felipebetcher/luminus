@@ -8789,7 +8789,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// 2.10). The mail of a stop is no such field: the driver holds it.
     fn needs_no_byte(&self, stop: &Stop) -> bool {
         !self.in_state.is_empty()
-            && !(stop.unseen && stop.child.is_none())
+            && (!stop.unseen || stop.child.is_some())
             && !stop
                 .fields
                 .iter()
