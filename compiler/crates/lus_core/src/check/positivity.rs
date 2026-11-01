@@ -27,11 +27,10 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use crate::check::{CheckCode, CheckError, CheckInfo, Datum};
-use crate::children::children;
+use crate::children::{branch_fields, children};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
@@ -340,9 +339,9 @@ struct Run<'a> {
 /// what it is given, or a stuck `match`, by its branches and its
 /// environment. Two parts are the same when they are made of the same
 /// pieces, which their addresses say: a call to the same definition with
-/// the same arguments opens to the same body. The key holds a copy of the
-/// pieces, so no other piece takes one of those addresses while it lives.
-#[derive(Clone)]
+/// the same arguments opens to the same body. The memo keeps a copy of the
+/// pieces beside what it found, so no other piece takes one of those
+/// addresses while the entry lives.
 enum Shared {
     Call(UnfoldHead, Spine),
     Match(MatchId, Env),
@@ -373,19 +372,10 @@ impl Shared {
     }
 }
 
-impl PartialEq for Shared {
-    fn eq(&self, other: &Shared) -> bool {
-        self.address() == other.address()
-    }
-}
-
-impl Eq for Shared {}
-
-impl Hash for Shared {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.address().hash(state);
-    }
-}
+/// One reading of a shared part: the address of the part, the number of the
+/// stack of definitions it was read inside, and whether the parameters of a
+/// constructor were skipped.
+type Reading = (Vec<usize>, u32, bool);
 
 /// What `occurs` found in each shared part it read, with the definitions
 /// the walk stood inside then. A value is read with a fresh variable for
@@ -397,10 +387,9 @@ impl Hash for Shared {
 /// many places, costs one reading.
 #[derive(Default)]
 struct Read {
-    /// What was found, by the part, the number of the stack of definitions
-    /// it was read inside, and whether the parameters of a constructor were
-    /// skipped.
-    found: HashMap<(Shared, u32, bool), Option<Hit>, IdHash>,
+    /// What was found, by the reading. The part itself is kept beside what
+    /// was found, to hold its addresses.
+    found: HashMap<Reading, (Shared, Option<Hit>), IdHash>,
     /// The number of each stack of definitions the walk has stood inside,
     /// by the stack under it and the definition on top. The empty stack is
     /// `0`.
@@ -644,16 +633,8 @@ impl Run<'_> {
         at: At,
     ) -> Result<Option<Reason>, CoreError> {
         let store = self.cx.store();
-        for branch in store.branches(data.branches).to_vec() {
-            let fields = match branch.ctor {
-                Some(ctor) => {
-                    let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-                    store.telescope_len(decl.fields)
-                }
-                // A tuple branch binds every field of the tuple, and the names
-                // its pattern wrote are what says how many there are.
-                None => count(store.names(branch.names).len()),
-            };
+        for branch in store.branches(data.branches) {
+            let fields = branch_fields(store, self.cx.signature(), branch)?;
             let mut inner = env.clone();
             let mut level = at.level;
             for _ in 0..fields {
@@ -662,10 +643,7 @@ impl Run<'_> {
                 level = Lvl(level.0.saturating_add(1));
             }
             // The hypotheses stand after the fields (`lang.md` 2.6).
-            let hypotheses = store
-                .telescope(branch.hypotheses)
-                .ok_or(CoreError::BadId)?
-                .to_vec();
+            let hypotheses = store.telescope(branch.hypotheses).ok_or(CoreError::BadId)?;
             for hypothesis in hypotheses {
                 let ty = eval_at(self.cx, &inner, hypothesis.ty, at.depth)?;
                 let here = At { level, ..at };
@@ -900,12 +878,7 @@ impl Run<'_> {
                     return self.occurs_in_spine(&spine, at);
                 }
                 let shared = Shared::Call(head.clone(), spine.clone());
-                let found = match self.read_before(&shared) {
-                    Some(found) => Ok(found),
-                    None => {
-                        self.read_once(shared, |run| run.occurs(work.get(run.cx, at.depth)?, at))
-                    }
-                };
+                let found = self.memo(shared, |run| run.occurs(work.get(run.cx, at.depth)?, at));
                 self.leave();
                 found
             }
@@ -988,30 +961,20 @@ impl Run<'_> {
     /// stands for, so it is not read, and neither are the hypotheses' types.
     fn occurs_in_match(&self, id: MatchId, env: &Env, at: At) -> Result<Option<Hit>, CoreError> {
         let at = at.deeper()?;
-        let shared = Shared::Match(id, env.clone());
-        if let Some(found) = self.read_before(&shared) {
-            return Ok(found);
-        }
-        self.read_once(shared, |run| run.occurs_in_branches(id, env, at))
+        self.memo(Shared::Match(id, env.clone()), |run| {
+            run.occurs_in_branches(id, env, at)
+        })
     }
 
     /// The same, read the first time under the definitions the walk stands
     /// inside.
     fn occurs_in_branches(&self, id: MatchId, env: &Env, at: At) -> Result<Option<Hit>, CoreError> {
-        let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
-        let branches = self.cx.store().branches(data.branches).to_vec();
-        for branch in branches {
-            let bound = match branch.ctor {
-                Some(ctor) => {
-                    let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-                    self.cx.store().telescope_len(decl.fields)
-                }
-                // A tuple branch binds every field of the tuple, and the names
-                // its pattern wrote are what says how many there are.
-                None => count(self.cx.store().names(branch.names).len()),
-            };
+        let store = self.cx.store();
+        let data = store.match_data(id).ok_or(CoreError::BadId)?;
+        for branch in store.branches(data.branches) {
+            let bound = branch_fields(store, self.cx.signature(), branch)?;
             // The hypotheses stand after the fields (`lang.md` 2.6).
-            let bound = bound.saturating_add(self.cx.store().telescope_len(branch.hypotheses));
+            let bound = bound.saturating_add(store.telescope_len(branch.hypotheses));
             let mut inner = env.clone();
             for _ in 0..bound {
                 inner = inner.push(Value::var(inner.level()));
@@ -1130,27 +1093,27 @@ impl Run<'_> {
     }
 
     /// What `occurs` found in a shared part when it read it before, under
-    /// the definitions the walk stands inside now.
-    fn read_before(&self, shared: &Shared) -> Option<Option<Hit>> {
-        let read = self.read.borrow();
-        read.found
-            .get(&(shared.clone(), read.stack(), self.skip_params))
-            .copied()
-    }
-
-    /// Reads a shared part, and keeps what it found when the reading rests
-    /// on no local definition: one a branch gave is not in force for the
-    /// whole run.
-    fn read_once(
+    /// the definitions the walk stands inside now. Otherwise it reads the
+    /// part, and keeps what it found when the reading rests on no local
+    /// definition: one a branch gave is not in force for the whole run.
+    fn memo(
         &self,
         shared: Shared,
         read: impl FnOnce(&Self) -> Result<Option<Hit>, CoreError>,
     ) -> Result<Option<Hit>, CoreError> {
-        let key = (shared, self.read.borrow().stack(), self.skip_params);
+        let key = (
+            shared.address(),
+            self.read.borrow().stack(),
+            self.skip_params,
+        );
+        let before = self.read.borrow().found.get(&key).map(|(_, found)| *found);
+        if let Some(found) = before {
+            return Ok(found);
+        }
         let reads = self.cx.def_reads();
         let found = read(self)?;
         if self.cx.def_reads() == reads {
-            self.read.borrow_mut().found.insert(key, found);
+            self.read.borrow_mut().found.insert(key, (shared, found));
         }
         Ok(found)
     }
@@ -1215,14 +1178,13 @@ struct Field {
 /// variables, the parameter of place `i` at level `i`.
 fn fields_of(cx: &Cx, id: TypeConId) -> Result<Vec<Field>, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-    let (params, ctors) = (decl.params, decl.ctors.clone());
-    let (opened, env) = open_binders(cx, params, &Env::empty(), 0)?;
+    let (opened, env) = open_binders(cx, decl.params, &Env::empty(), 0)?;
     let outer: Vec<Option<Bound>> = opened
         .into_iter()
         .map(|(_, ty)| Some(Bound::Typed(ty)))
         .collect();
     let mut fields = Vec::new();
-    for ctor in ctors {
+    for &ctor in &decl.ctors {
         let telescope = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
         let (open, _) = open_binders(cx, telescope, &env, 0)?;
         let mut scope = outer.clone();
@@ -1247,14 +1209,10 @@ fn open_binders(
     env: &Env,
     depth: u32,
 ) -> Result<(Vec<(Binder, Value)>, Env), CoreError> {
-    let binders = cx
-        .store()
-        .telescope(telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
+    let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
     let mut env = env.clone();
     let mut open = Vec::with_capacity(binders.len());
-    for binder in binders {
+    for &binder in binders {
         let ty = eval_at(cx, &env, binder.ty, depth)?;
         open.push((binder, ty));
         env = env.push(Value::var(env.level()));
@@ -1270,13 +1228,9 @@ fn ctor_params(cx: &Cx, id: CtorId) -> Result<usize, CoreError> {
 }
 
 /// The parameters of a type former.
-fn params_of(cx: &Cx, id: TypeConId) -> Result<Vec<Binder>, CoreError> {
+fn params_of(cx: &Cx, id: TypeConId) -> Result<&[Binder], CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-    Ok(cx
-        .store()
-        .telescope(decl.params)
-        .ok_or(CoreError::BadId)?
-        .to_vec())
+    cx.store().telescope(decl.params).ok_or(CoreError::BadId)
 }
 
 // ---- the table of positive parameters ---------------------------------------
