@@ -10,7 +10,7 @@ use super::parse::MOST_ARRAY_DEPTH;
 use super::{
     Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, Declared, DeclaredId, End,
     Export, FuncId, Function, FunctionFacts, Inst, Lay, LayoutId, Op, ParamFacts, Program,
-    StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId, as_index,
 };
 
 /// What the builder refuses, and why.
@@ -157,16 +157,6 @@ impl std::fmt::Display for BuildError {
     }
 }
 
-/// Says that an array nests no deeper than the reader of the text form takes,
-/// so that what is built prints and reads back, and every walk over a layout
-/// stays short.
-fn check_depth(lay: &Lay) -> Result<(), BuildError> {
-    if lay.array_depth() > MOST_ARRAY_DEPTH {
-        return Err(BuildError::ArrayTooDeep);
-    }
-    Ok(())
-}
-
 /// True when the text form can write this name: a letter or `_`, then letters,
 /// digits and `_`, and not one of the words that name a type.
 pub fn is_name(name: &str) -> bool {
@@ -202,13 +192,6 @@ pub fn is_name(name: &str) -> bool {
 #[derive(Default)]
 pub struct Builder {
     program: Program,
-    /// The names of the variants and of the struct layouts, which share one
-    /// namespace: a name in a layout means one or the other.
-    types: Vec<String>,
-    symbols: Vec<String>,
-    functions: Vec<String>,
-    /// Which functions have a body already.
-    built: Vec<bool>,
 }
 
 impl Builder {
@@ -279,10 +262,10 @@ impl Builder {
             }
             seen.push(&ctor.name);
             for field in &ctor.fields {
-                self.check_ty(*field)?;
+                check_ty(&self.program, *field)?;
             }
             for lay in ctor.memory.iter().flatten() {
-                self.check_lay(lay)?;
+                check_lay(&self.program, lay)?;
             }
         }
         // A constructor each of whose fields is its one leaf holds no place
@@ -308,7 +291,6 @@ impl Builder {
             }
         }
         let id = VariantId::new(as_index(self.program.variants.len()));
-        self.types.push(name.to_string());
         self.program.variants.push(VariantDef {
             name: name.to_string(),
             ctors,
@@ -322,10 +304,9 @@ impl Builder {
     pub fn struct_layout(&mut self, name: &str, fields: &[Lay]) -> Result<LayoutId, BuildError> {
         self.claim_type(name, "layout")?;
         for field in fields {
-            self.check_lay(field)?;
+            check_lay(&self.program, field)?;
         }
         let id = LayoutId::new(as_index(self.program.layouts.len()));
-        self.types.push(name.to_string());
         self.program.layouts.push(StructDef {
             name: name.to_string(),
             fields: fields.to_vec(),
@@ -359,7 +340,7 @@ impl Builder {
                 name: name.to_string(),
             });
         }
-        if self.symbols.iter().any(|taken| taken == name) {
+        if self.program.symbols.iter().any(|taken| taken.name == name) {
             return Err(BuildError::NameTaken {
                 what: "symbol",
                 name: name.to_string(),
@@ -369,7 +350,6 @@ impl Builder {
             self.check_ctype(*ctype)?;
         }
         let id = SymbolId::new(as_index(self.program.symbols.len()));
-        self.symbols.push(name.to_string());
         self.program.symbols.push(Symbol {
             name: name.to_string(),
             params,
@@ -440,37 +420,25 @@ impl Builder {
 
     /// Checks that a place of static data names only what the program has.
     fn check_data(&self, lay: &Lay, leaves: &[Datum]) -> Result<(), BuildError> {
-        self.check_lay(lay)?;
+        check_lay(&self.program, lay)?;
         // The values nest only as deep as the variants do, which the
         // verifier bounds; the walk keeps its own stack all the same.
         let mut todo: Vec<&Datum> = leaves.iter().collect();
         while let Some(datum) = todo.pop() {
             match datum {
                 Datum::I64(_) | Datum::Int { .. } | Datum::Null => {}
-                Datum::String(id) => {
-                    if self.program.string(*id).is_none() {
-                        return Err(unknown("string", id.index()));
-                    }
-                }
-                Datum::Data(id) => {
-                    if self.program.data(*id).is_none() {
-                        return Err(unknown("constant", id.index()));
-                    }
-                }
-                Datum::Code(id) => self.check_func(*id)?,
+                Datum::String(id) => present(self.program.string(*id), "string", id.index())?,
+                Datum::Data(id) => present(self.program.data(*id), "constant", id.index())?,
+                Datum::Code(id) => check_func(&self.program, *id)?,
                 Datum::Declared(id) => {
-                    if self.program.declared(*id).is_none() {
-                        return Err(unknown("declared value", id.index()));
-                    }
+                    present(self.program.declared(*id), "declared value", id.index())?
                 }
                 Datum::Field { base, of, .. } => {
-                    if self.program.layout(*of).is_none() {
-                        return Err(unknown("layout", of.index()));
-                    }
+                    check_layout(&self.program, *of)?;
                     todo.push(base);
                 }
                 Datum::Elem { base, of, .. } => {
-                    self.check_lay(of)?;
+                    check_lay(&self.program, of)?;
                     todo.push(base);
                 }
                 Datum::Make {
@@ -481,9 +449,7 @@ impl Builder {
                     let Some(def) = self.program.variant(*variant) else {
                         return Err(unknown("variant", variant.index()));
                     };
-                    if def.ctor(*ctor).is_none() {
-                        return Err(unknown("constructor", *ctor));
-                    }
+                    present(def.ctor(*ctor), "constructor", *ctor)?;
                     todo.extend(fields.iter());
                 }
             }
@@ -500,18 +466,21 @@ impl Builder {
                 name: name.to_string(),
             });
         }
-        if self.functions.iter().any(|taken| taken == name) {
+        if self
+            .program
+            .functions
+            .iter()
+            .any(|taken| taken.name == name)
+        {
             return Err(BuildError::NameTaken {
                 what: "function",
                 name: name.to_string(),
             });
         }
         for ty in &results {
-            self.check_ty(*ty)?;
+            check_ty(&self.program, *ty)?;
         }
         let id = FuncId::new(as_index(self.program.functions.len()));
-        self.functions.push(name.to_string());
-        self.built.push(false);
         self.program.functions.push(Function {
             name: name.to_string(),
             results,
@@ -531,33 +500,11 @@ impl Builder {
         })
     }
 
-    /// Opens the body of no function: blocks that are built and checked as
-    /// those of a function are, and that [`FunctionBuilder::into_blocks`]
-    /// hands back instead of keeping. A constant is folded from the
-    /// instructions its value form lowers to.
-    pub fn scratch(&mut self) -> FunctionBuilder<'_> {
-        FunctionBuilder {
-            builder: self,
-            body: Body::scratch(),
-        }
-    }
-
     /// The body of a function that was declared, apart from the program:
     /// the program may grow while it is built, and [`Builder::define`]
     /// writes it into its function.
     pub fn open(&self, func: FuncId) -> Result<Body, BuildError> {
-        let index = func.index() as usize;
-        let Some(function) = self.program.function(func) else {
-            return Err(BuildError::Unknown {
-                what: "function",
-                number: func.index(),
-            });
-        };
-        if self.built.get(index).copied().unwrap_or(false) {
-            return Err(BuildError::Twice {
-                name: function.name.clone(),
-            });
-        }
+        self.unbuilt(func)?;
         let mut body = Body::scratch();
         body.func = Some(func);
         Ok(body)
@@ -571,17 +518,8 @@ impl Builder {
         let Some(func) = body.func else {
             return Err(BuildError::NoBlockOpen);
         };
-        let index = func.index() as usize;
-        if self.built.get(index).copied().unwrap_or(false) {
-            return Err(BuildError::Twice {
-                name: self
-                    .program
-                    .function(func)
-                    .map(|function| function.name.clone())
-                    .unwrap_or_default(),
-            });
-        }
-        let Some(function) = self.program.functions.get_mut(index) else {
+        self.unbuilt(func)?;
+        let Some(function) = self.program.functions.get_mut(func.index() as usize) else {
             return Err(BuildError::Unknown {
                 what: "function",
                 number: func.index(),
@@ -599,10 +537,24 @@ impl Builder {
         if let Some(cycle) = body.cycle {
             function.cycle = Some(cycle);
         }
-        if let Some(slot) = self.built.get_mut(index) {
-            *slot = true;
-        }
         Ok(())
+    }
+
+    /// A function that was declared and has no body yet. A body is never
+    /// empty ([`BuildError::NoBlocks`]), so one with no block has none.
+    fn unbuilt(&self, func: FuncId) -> Result<&Function, BuildError> {
+        let Some(function) = self.program.function(func) else {
+            return Err(BuildError::Unknown {
+                what: "function",
+                number: func.index(),
+            });
+        };
+        if !function.blocks.is_empty() {
+            return Err(BuildError::Twice {
+                name: function.name.clone(),
+            });
+        }
+        Ok(function)
     }
 
     /// Makes a function one that C calls, under the name and with the C
@@ -626,7 +578,7 @@ impl Builder {
                 name: export.name,
             });
         }
-        self.check_func(export.func)?;
+        check_func(&self.program, export.func)?;
         for ctype in export.params.iter().chain(export.result.iter()) {
             self.check_ctype(*ctype)?;
         }
@@ -636,7 +588,7 @@ impl Builder {
 
     /// Says where the program starts.
     pub fn set_main(&mut self, func: FuncId) -> Result<(), BuildError> {
-        self.check_func(func)?;
+        check_func(&self.program, func)?;
         self.program.main = Some(func);
         Ok(())
     }
@@ -667,7 +619,11 @@ impl Builder {
                 name: name.to_string(),
             });
         }
-        if self.types.iter().any(|taken| taken == name) {
+        // The variants and the struct layouts share one namespace: a name in
+        // a layout means one or the other.
+        let variants = self.program.variants.iter().map(|taken| &taken.name);
+        let layouts = self.program.layouts.iter().map(|taken| &taken.name);
+        if variants.chain(layouts).any(|taken| taken == name) {
             return Err(BuildError::NameTaken {
                 what,
                 name: name.to_string(),
@@ -676,33 +632,13 @@ impl Builder {
         Ok(())
     }
 
-    /// Says that a type names only what the program has.
-    fn check_ty(&self, ty: Ty) -> Result<(), BuildError> {
-        check_ty(&self.program, ty)
-    }
-
-    /// Says that a place in memory names only what the program has.
-    fn check_lay(&self, lay: &Lay) -> Result<(), BuildError> {
-        check_lay(&self.program, lay)
-    }
-
-    /// Says that a struct layout is one the program has.
-    fn check_layout(&self, id: LayoutId) -> Result<(), BuildError> {
-        check_layout(&self.program, id)
-    }
-
     /// Says that a C type names only what the program has.
     fn check_ctype(&self, ctype: CType) -> Result<(), BuildError> {
         match ctype {
             CType::Int | CType::ConstPtr | CType::Signed(_) => Ok(()),
-            CType::Leaf(ty) => self.check_ty(ty),
-            CType::Struct(id) => self.check_layout(id),
+            CType::Leaf(ty) => check_ty(&self.program, ty),
+            CType::Struct(id) => check_layout(&self.program, id),
         }
-    }
-
-    /// Says that a function is one the program has.
-    fn check_func(&self, func: FuncId) -> Result<(), BuildError> {
-        check_func(&self.program, func)
     }
 }
 
@@ -732,12 +668,6 @@ impl FunctionBuilder<'_> {
         self.body.op(&self.builder.program, op)
     }
 
-    /// The instructions of the open block so far, in order, or `None` when
-    /// no block is open.
-    pub fn open_insts(&self) -> Option<&[Inst]> {
-        self.body.open_insts()
-    }
-
     /// Ends the open block and closes it.
     pub fn end(&mut self, end: End) -> Result<(), BuildError> {
         self.body.end(&self.builder.program, end)
@@ -760,11 +690,6 @@ impl FunctionBuilder<'_> {
         self.builder.define(self.body)
     }
 
-    /// The blocks as they were built, each with its end, and nothing of the
-    /// program changed.
-    pub fn into_blocks(self) -> Result<Vec<Block>, BuildError> {
-        self.body.into_blocks()
-    }
     /// The program so far and the body being built, apart: code that writes
     /// into a [`Body`] writes into this function.
     pub fn parts(&mut self) -> (&Program, &mut Body) {
@@ -834,14 +759,8 @@ impl Body {
 
     /// Opens a block that was made before, to add to it.
     pub fn at(&mut self, block: BlockId) -> Result<(), BuildError> {
-        let index = block.index() as usize;
-        if index >= self.blocks.len() {
-            return Err(BuildError::Unknown {
-                what: "block",
-                number: block.index(),
-            });
-        }
-        self.open = Some(index);
+        self.check_block(block)?;
+        self.open = Some(block.index() as usize);
         Ok(())
     }
 
@@ -1020,19 +939,10 @@ impl Body {
 fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
     match op {
         Op::ConstI64(_) | Op::ConstNull => Ok(()),
-        Op::ConstString(id) => match program.string(*id) {
-            Some(_) => Ok(()),
-            None => Err(unknown("string", id.index())),
-        },
+        Op::ConstString(id) => present(program.string(*id), "string", id.index()),
         Op::ConstCode(id) => check_func(program, *id),
-        Op::ConstDeclared(id) => match program.declared(*id) {
-            Some(_) => Ok(()),
-            None => Err(unknown("declared value", id.index())),
-        },
-        Op::ConstData(id) => match program.data(*id) {
-            Some(_) => Ok(()),
-            None => Err(unknown("constant", id.index())),
-        },
+        Op::ConstDeclared(id) => present(program.declared(*id), "declared value", id.index()),
+        Op::ConstData(id) => present(program.data(*id), "constant", id.index()),
         Op::SizeOf(lay) | Op::Slot(lay) | Op::Alloca { of: lay, .. } => check_lay(program, lay),
         Op::Const { .. }
         | Op::Int { .. }
@@ -1043,27 +953,26 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
         | Op::FloatSign { .. }
         | Op::FloatToInt { .. }
         | Op::IntToFloat { .. } => Ok(()),
-        Op::FloatTest { dec, .. } | Op::FloatCompare { dec, .. } => check_variant(program, *dec),
-        Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
-            check_variant(program, *option)
-        }
-        Op::IntCompare { dec, .. } => check_variant(program, *dec),
-        Op::Equal { dec, .. } => check_variant(program, *dec),
+        Op::FloatTest { dec, .. }
+        | Op::FloatCompare { dec, .. }
+        | Op::IntCompare { dec, .. }
+        | Op::Equal { dec, .. }
+        | Op::AtomicExchange { dec, .. }
+        | Op::IntChecked { option: dec, .. }
+        | Op::ConvertChecked { option: dec, .. } => check_variant(program, *dec),
         Op::Make { variant, ctor, .. } => {
             check_variant(program, *variant)?;
-            match program.variant(*variant).and_then(|def| def.ctor(*ctor)) {
-                Some(_) => Ok(()),
-                None => Err(unknown("constructor", *ctor)),
-            }
+            present(
+                program.variant(*variant).and_then(|def| def.ctor(*ctor)),
+                "constructor",
+                *ctor,
+            )
         }
         Op::FieldAddr { of, field, .. } => {
             let Some(def) = program.layout(*of) else {
                 return Err(unknown("layout", of.index()));
             };
-            match def.fields.get(*field as usize) {
-                Some(_) => Ok(()),
-                None => Err(unknown("field", *field)),
-            }
+            present(def.fields.get(*field as usize), "field", *field)
         }
         Op::ElemAddr { of, .. } => check_lay(program, of),
         Op::Load { ty, .. } => check_ty(program, *ty),
@@ -1081,7 +990,6 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
         | Op::Freeze { .. }
         | Op::ThreadJoin { .. } => Ok(()),
         Op::ThreadCreate { entry, .. } => check_func(program, *entry),
-        Op::AtomicExchange { dec, .. } => check_variant(program, *dec),
         Op::Call { func, .. } => check_func(program, *func),
         Op::CallCode {
             params, results, ..
@@ -1092,9 +1000,7 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
             Ok(())
         }
         Op::CallSymbol { symbol, args } | Op::CallSymbolInto { symbol, args, .. } => {
-            if program.symbol(*symbol).is_none() {
-                return Err(unknown("symbol", symbol.index()));
-            }
+            present(program.symbol(*symbol), "symbol", symbol.index())?;
             for arg in args {
                 if let CArg::Struct(id, _) = arg {
                     check_layout(program, *id)?;
@@ -1115,15 +1021,17 @@ fn check_ty(program: &Program, ty: Ty) -> Result<(), BuildError> {
 
 /// Says that a variant is one the program has.
 fn check_variant(program: &Program, id: VariantId) -> Result<(), BuildError> {
-    match program.variant(id) {
-        Some(_) => Ok(()),
-        None => Err(unknown("variant", id.index())),
-    }
+    present(program.variant(id), "variant", id.index())
 }
 
 /// Says that a place in memory names only what the program has.
 fn check_lay(program: &Program, lay: &Lay) -> Result<(), BuildError> {
-    check_depth(lay)?;
+    // An array nests no deeper than the reader of the text form takes, so
+    // that what is built prints and reads back, and every walk over a layout
+    // stays short.
+    if lay.array_depth() > MOST_ARRAY_DEPTH {
+        return Err(BuildError::ArrayTooDeep);
+    }
     match lay.innermost().0 {
         Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => check_ty(program, *ty),
         Lay::Struct(id) => check_layout(program, *id),
@@ -1133,29 +1041,22 @@ fn check_lay(program: &Program, lay: &Lay) -> Result<(), BuildError> {
 
 /// Says that a struct layout is one the program has.
 fn check_layout(program: &Program, id: LayoutId) -> Result<(), BuildError> {
-    match program.layout(id) {
-        Some(_) => Ok(()),
-        None => Err(unknown("layout", id.index())),
-    }
+    present(program.layout(id), "layout", id.index())
 }
 
 /// Says that a function is one the program has.
 fn check_func(program: &Program, func: FuncId) -> Result<(), BuildError> {
-    match program.function(func) {
-        Some(_) => Ok(()),
-        None => Err(unknown("function", func.index())),
-    }
+    present(program.function(func), "function", func.index())
+}
+
+/// Says that an id names a definition.
+fn present<T>(found: Option<T>, what: &'static str, number: u32) -> Result<(), BuildError> {
+    found.map(drop).ok_or(unknown(what, number))
 }
 
 /// The error for an id no definition has.
 fn unknown(what: &'static str, number: u32) -> BuildError {
     BuildError::Unknown { what, number }
-}
-
-/// An index as a `u32`. A program never has that many of anything, so the
-/// saturation is not reachable; it only keeps this total.
-fn as_index(index: usize) -> u32 {
-    u32::try_from(index).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
@@ -1546,24 +1447,33 @@ mod tests {
     #[test]
     fn scratch_blocks_are_handed_back_and_change_no_function() {
         let mut builder = Builder::new();
-        let mut scratch = builder.scratch();
-        scratch.block(&[]).expect("an entry with no parameter");
-        let value = scratch.op(Op::ConstI64(7)).expect("a constant");
+        let program = Program::new();
+        let mut scratch = Body::scratch();
         scratch
-            .end(End::Return(value.clone()))
+            .block(&program, &[])
+            .expect("an entry with no parameter");
+        let value = scratch.op(&program, Op::ConstI64(7)).expect("a constant");
+        scratch
+            .end(&program, End::Return(value.clone()))
             .expect("the block ends");
         let blocks = scratch.into_blocks().expect("the blocks are whole");
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].end, End::Return(value));
-        assert!(builder.program().functions.is_empty());
         // They are the blocks of no function, so there is none to write.
-        let mut scratch = builder.scratch();
-        scratch.block(&[]).expect("an entry with no parameter");
-        scratch.end(End::Unreachable).expect("the block ends");
-        assert_eq!(scratch.finish(), Err(BuildError::NoBlockOpen));
+        let mut scratch = Body::scratch();
+        scratch
+            .block(&program, &[])
+            .expect("an entry with no parameter");
+        scratch
+            .end(&program, End::Unreachable)
+            .expect("the block ends");
+        assert_eq!(builder.define(scratch), Err(BuildError::NoBlockOpen));
+        assert!(builder.program().functions.is_empty());
         // A block with no end is named, as in a function.
-        let mut scratch = builder.scratch();
-        scratch.block(&[]).expect("an entry with no parameter");
+        let mut scratch = Body::scratch();
+        scratch
+            .block(&program, &[])
+            .expect("an entry with no parameter");
         assert_eq!(scratch.into_blocks(), Err(BuildError::NoEnd { block: 0 }));
     }
 
