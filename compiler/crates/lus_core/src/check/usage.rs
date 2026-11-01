@@ -613,7 +613,7 @@ impl<'a> Walk<'a> {
     /// position the body stands in.
     fn merge(&mut self, delta: Vec<Tree>, factor: Class, rec: u32) -> Result<(), CoreError> {
         for (slot, tree) in self.slots.iter_mut().zip(delta) {
-            let scaled = tree.times(factor, &[], rec)?;
+            let scaled = tree.times(factor, rec)?;
             slot.tree = slot.tree.combine(&scaled, How::Add, rec)?;
         }
         Ok(())
@@ -1120,7 +1120,7 @@ impl<'a> Walk<'a> {
                     true => self.standing,
                     false => path.origin,
                 };
-                let uses = Uses::once(Count::of(scale), at, &[]);
+                let uses = Uses::once(Count::of(scale), at);
                 let fields: Vec<u32> = path.fields.iter().map(|(number, _)| *number).collect();
                 match self.slots.get_mut(level.0 as usize) {
                     Some(slot) => slot.tree.add_at(&fields, &uses, rec),
@@ -2086,7 +2086,7 @@ impl<'a> Walk<'a> {
             *tree = match used {
                 Some(leaf) => {
                     let first = leaf.uses.first.unwrap_or(slot.origin);
-                    Tree::whole(Uses::once(Count::One, first, &[]))
+                    Tree::whole(Uses::once(Count::One, first))
                 }
                 None => Tree::new(),
             };
@@ -3041,7 +3041,7 @@ impl<'a> Walk<'a> {
             }
             let slot = self.slots.get_mut(at).ok_or(CoreError::BadId)?;
             slot.tree
-                .add_at(&[], &Uses::once(Count::One, stands, &[]), rec)?;
+                .add_at(&[], &Uses::once(Count::One, stands), rec)?;
         }
         Ok(())
     }
@@ -4048,7 +4048,7 @@ mod tests {
     #[test]
     fn only_a_branch_that_never_returns_is_excused_what_it_left_unused() {
         let mut used = Tree::new();
-        let once = Uses::once(Count::One, Origin(1), &[]);
+        let once = Uses::once(Count::One, Origin(1));
         assert!(used.add_at(&[], &once, 0).is_ok());
         let delta = vec![used.clone(), Tree::new()];
         assert_eq!(excuse(delta.clone(), Flow::Normal, 0), Ok(delta.clone()));
@@ -4067,7 +4067,7 @@ mod tests {
     fn a_fold_joins_each_branch_into_the_ones_before_it() {
         let mut used = Tree::new();
         assert!(
-            used.add_at(&[], &Uses::once(Count::One, Origin(1), &[]), 0)
+            used.add_at(&[], &Uses::once(Count::One, Origin(1)), 0)
                 .is_ok()
         );
         let first = fold(None, vec![used], Origin(10), 0);

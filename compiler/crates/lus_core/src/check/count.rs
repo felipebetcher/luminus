@@ -39,8 +39,7 @@ pub enum Count {
     Many,
     /// Never, on a path that control never gets past. Such a path does not
     /// have to consume what it leaves unused (`lang.md` 2.6), so this is the
-    /// identity of the join, of the sum and of the greater, and it fits every
-    /// limit.
+    /// identity of the join and of the sum, and it fits every limit.
     Excused,
 }
 
@@ -69,33 +68,6 @@ impl Count {
             (Count::Zero, _) | (_, Class::Zero) => Count::Zero,
             (Count::One, Class::One | Class::Tracked) => Count::One,
             _ => Count::Many,
-        }
-    }
-
-    /// Two branches of a `match`, leaf by leaf: the same count stays, two that
-    /// differ give `Many` (`lang.md` 1.1 and 2.6).
-    ///
-    /// # Cost
-    ///
-    /// Constant: one `match` on the two counts.
-    pub fn join(self, other: Count) -> Count {
-        match (self, other) {
-            (Count::Excused, any) | (any, Count::Excused) => any,
-            _ if self == other => self,
-            _ => Count::Many,
-        }
-    }
-
-    /// The greater of two counts: the one further from `Zero`.
-    ///
-    /// # Cost
-    ///
-    /// Constant: one `match` on the two counts.
-    pub fn greater(self, other: Count) -> Count {
-        match (self, other) {
-            (Count::Excused, any) | (any, Count::Excused) => any,
-            _ if self >= other => self,
-            _ => other,
         }
     }
 
@@ -305,27 +277,25 @@ impl Uses {
         Uses::default()
     }
 
-    /// One use at `at`, counted at `count`. `notes` are the places the error
-    /// names when this one use is already too many.
+    /// One use at `at`, counted at `count`.
     ///
     /// # Cost
     ///
-    /// Constant, except that it copies `notes` when the count is `Many`: linear
-    /// in the number of notes, which a caller gives as a few fixed entries.
+    /// Constant.
     ///
     /// # Called by
     ///
     /// `crate::check::usage::Walk::add_use`,
     /// `crate::check::usage::Walk::close_refined`,
     /// `crate::check::usage::Walk::count_captures`.
-    pub fn once(count: Count, at: Origin, notes: &[(Origin, &'static str)]) -> Uses {
+    pub fn once(count: Count, at: Origin) -> Uses {
         Uses {
             count,
             first: (count != Count::Zero).then_some(at),
             blame: (count == Count::Many).then(|| Blame {
                 at,
                 made: Made::Use,
-                related: notes.to_vec(),
+                related: Vec::new(),
             }),
         }
     }
@@ -490,39 +460,16 @@ impl Uses {
         }
     }
 
-    /// The greater of two counts. The trace of the greater side is the one
-    /// kept.
+    /// This count inside a position of that class.
     ///
     /// # Cost
     ///
-    /// Constant in the counts; it clones the greater side.
-    ///
-    /// # Called by
-    ///
-    /// [`Tree::combine`] through [`combine_uses`], for [`How::Greater`].
-    pub fn greater(&self, other: &Uses) -> Uses {
-        if let Some(kept) = self.beside_excused(other) {
-            return kept;
-        }
-        if self.count >= other.count {
-            self.clone()
-        } else {
-            other.clone()
-        }
-    }
-
-    /// This count inside a position of that class. `notes` are the places
-    /// the error names when the scaling is what made the count too many.
-    ///
-    /// # Cost
-    ///
-    /// Constant in the counts; it clones the blame it keeps, or copies `notes`
-    /// into a new one.
+    /// Constant in the counts; it clones the blame it keeps.
     ///
     /// # Called by
     ///
     /// [`Tree::times`].
-    pub fn times(&self, class: Class, notes: &[(Origin, &'static str)]) -> Uses {
+    pub fn times(&self, class: Class) -> Uses {
         let count = self.count.times(class);
         if matches!(count, Count::Zero | Count::Excused) {
             return Uses {
@@ -539,7 +486,7 @@ impl Uses {
             self.first.map(|at| Blame {
                 at,
                 made: Made::Use,
-                related: notes.to_vec(),
+                related: Vec::new(),
             })
         };
         Uses {
@@ -629,8 +576,6 @@ pub enum How {
         /// Where the branch on the right stands.
         right: Origin,
     },
-    /// The greater of the two.
-    Greater,
 }
 
 /// The uses of one variable: a count for every field no path reached, and a
@@ -843,22 +788,17 @@ impl Tree {
     /// # Called by
     ///
     /// `crate::check::usage::Walk::merge`.
-    pub fn times(
-        &self,
-        class: Class,
-        notes: &[(Origin, &'static str)],
-        rec: u32,
-    ) -> Result<Tree, CoreError> {
+    pub fn times(&self, class: Class, rec: u32) -> Result<Tree, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
         let mut fields = Vec::with_capacity(self.fields.len());
         for (number, tree) in &self.fields {
-            fields.push((*number, tree.times(class, notes, next)?));
+            fields.push((*number, tree.times(class, next)?));
         }
         Ok(Tree {
-            rest: self.rest.times(class, notes),
+            rest: self.rest.times(class),
             fields,
         })
     }
@@ -931,7 +871,6 @@ fn combine_uses(left: &Uses, right: &Uses, how: How) -> Uses {
             left: at_left,
             right: at_right,
         } => left.join(right, at_left, at_right),
-        How::Greater => left.greater(right),
     }
 }
 
@@ -1082,34 +1021,7 @@ mod tests {
         assert_eq!(Limit::from(Class::Tracked), Limit::One);
     }
 
-    /// The join of `lang.md` 1.1 and 2.6: the same count stays, two that
-    /// differ give `Many`, and an excused count is the other one.
-    #[test]
-    fn branches_that_agree_keep_their_count_and_others_give_many() {
-        use Count::{Excused, Many, One, Zero};
-        let table = [
-            [Zero, Many, Many, Zero],
-            [Many, One, Many, One],
-            [Many, Many, Many, Many],
-            [Zero, One, Many, Excused],
-        ];
-        check_table(table, Count::join, "join");
-    }
-
-    /// The greater of two counts, with an excused count below every other.
-    #[test]
-    fn the_greater_count_is_the_one_further_from_zero() {
-        use Count::{Excused, Many, One, Zero};
-        let table = [
-            [Zero, One, Many, Zero],
-            [One, One, Many, One],
-            [Many, Many, Many, Many],
-            [Zero, One, Many, Excused],
-        ];
-        check_table(table, Count::greater, "greater");
-    }
-
-    /// An excused count joined, added or compared with a use gives that use,
+    /// An excused count joined with or added to a use gives that use,
     /// with its place, and never a place of its own.
     #[test]
     fn an_excused_count_is_never_a_blame() {
@@ -1118,16 +1030,14 @@ mod tests {
             first: None,
             blame: None,
         };
-        let once = Uses::once(Count::One, Origin(4), &[]);
+        let once = Uses::once(Count::One, Origin(4));
         for other in [&once, &Uses::none(), &excused] {
             assert_eq!(&excused.add(other), other);
             assert_eq!(&other.add(&excused), other);
             assert_eq!(&excused.join(other, Origin(1), Origin(2)), other);
             assert_eq!(&other.join(&excused, Origin(1), Origin(2)), other);
-            assert_eq!(&excused.greater(other), other);
-            assert_eq!(&other.greater(&excused), other);
         }
-        assert_eq!(excused.times(Class::Many, &[]), excused);
+        assert_eq!(excused.times(Class::Many), excused);
     }
 
     /// A path that never returns excuses what it left unused and keeps what
@@ -1166,7 +1076,7 @@ mod tests {
     // ---- the tree ----------------------------------------------------------
 
     fn use_at(count: Count, at: u32) -> Uses {
-        Uses::once(count, Origin(at), &[])
+        Uses::once(count, Origin(at))
     }
 
     /// The walk does not count in source order, so the two uses are told apart
@@ -1190,11 +1100,19 @@ mod tests {
         }
     }
 
-    /// A use that is already too many on its own carries a note, and a later
+    /// A use that is already too many names a place of its own, and a later
     /// use keeps it.
     #[test]
     fn a_use_that_is_already_too_many_keeps_what_it_names() {
-        let heavy = Uses::once(Count::Many, Origin(3), &[(Origin(9), "the note")]);
+        let heavy = Uses {
+            count: Count::Many,
+            first: Some(Origin(3)),
+            blame: Some(Blame {
+                at: Origin(3),
+                made: Made::Use,
+                related: vec![(Origin(9), "the note")],
+            }),
+        };
         let late = use_at(Count::One, 7);
         assert_eq!(
             late.add(&heavy).blame,
@@ -1211,7 +1129,7 @@ mod tests {
 
     #[test]
     fn a_use_beside_nothing_at_all_stands_where_it_is() {
-        let heavy = Uses::once(Count::Many, Origin(3), &[]);
+        let heavy = Uses::once(Count::Many, Origin(3));
         let none = Uses::none();
         assert_eq!(
             none.add(&heavy).blame,
@@ -1351,11 +1269,11 @@ mod tests {
         let mut tree = Tree::new();
         assert!(tree.add_at(&[0], &use_at(Count::One, 1), 0).is_ok());
         assert!(tree.add_at(&[], &use_at(Count::One, 2), 0).is_ok());
-        let erased = tree.times(Class::Zero, &[], 0);
+        let erased = tree.times(Class::Zero, 0);
         assert_eq!(erased.map(|tree| tree.total_at(&[0])), Ok(Count::Zero));
         let mut once = Tree::new();
         assert!(once.add_at(&[0], &use_at(Count::One, 1), 0).is_ok());
-        let many = once.times(Class::Many, &[(Origin(9), "the note")], 0);
+        let many = once.times(Class::Many, 0);
         let many = many.expect("a tree that shallow is not too deep");
         assert_eq!(many.total_at(&[0]), Count::Many);
         assert_eq!(
@@ -1363,12 +1281,27 @@ mod tests {
             Some(Blame {
                 at: Origin(1),
                 made: Made::Use,
-                related: vec![(Origin(9), "the note")],
+                related: Vec::new(),
+            })
+        );
+        // A count that was already too many keeps its own blame, and what it
+        // names.
+        let mut twice = Tree::new();
+        assert!(twice.add_at(&[0], &use_at(Count::One, 1), 0).is_ok());
+        assert!(twice.add_at(&[0], &use_at(Count::One, 2), 0).is_ok());
+        let kept = twice.times(Class::Many, 0);
+        let kept = kept.expect("a tree that shallow is not too deep");
+        assert_eq!(
+            kept.field(0).and_then(|tree| tree.rest().blame.clone()),
+            Some(Blame {
+                at: Origin(2),
+                made: Made::Use,
+                related: vec![(Origin(1), "first use")],
             })
         );
         // A tracked position leaves a use counted once as it is, with no
         // blame of its own.
-        let tracked = once.times(Class::Tracked, &[(Origin(9), "the note")], 0);
+        let tracked = once.times(Class::Tracked, 0);
         let tracked = tracked.expect("a tree that shallow is not too deep");
         assert_eq!(tracked.total_at(&[0]), Count::One);
         assert_eq!(
@@ -1420,22 +1353,9 @@ mod tests {
     }
 
     #[test]
-    fn the_greater_of_two_trees_keeps_the_used_one() {
-        let mut used = Tree::new();
-        assert!(used.add_at(&[], &use_at(Count::One, 1), 0).is_ok());
-        let joined = used
-            .combine(&Tree::new(), How::Greater, 0)
-            .expect("a tree that shallow is not too deep");
-        assert_eq!(joined.total_at(&[]), Count::One);
-    }
-
-    #[test]
     fn every_tree_operation_stops_at_the_depth_limit() {
         let tree = Tree::new();
-        assert_eq!(
-            tree.times(Class::One, &[], MAX_DEPTH),
-            Err(CoreError::TooDeep)
-        );
+        assert_eq!(tree.times(Class::One, MAX_DEPTH), Err(CoreError::TooDeep));
         assert_eq!(
             tree.combine(&tree, How::Add, MAX_DEPTH),
             Err(CoreError::TooDeep)
