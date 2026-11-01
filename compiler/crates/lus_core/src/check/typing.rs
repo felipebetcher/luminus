@@ -1919,9 +1919,6 @@ pub struct Entered {
     /// class a field is held at is read off it, its type and the class the
     /// scrutinee is held at ([`held_at`]).
     pub marks: Vec<Written>,
-    /// The level the scrutinee's own definition was pushed at, when the branch
-    /// gave it one.
-    pub scrutinee: Option<Lvl>,
     /// The hypotheses of the branch, after its fields, in order. Each is an
     /// `Eq`, erased, of class `Zero`, and bound with no definition (`lang.md`
     /// 2.6).
@@ -2084,7 +2081,6 @@ fn enter_branch_with(
         locals: locals.len(),
         fields: Vec::new(),
         marks: Vec::new(),
-        scrutinee: None,
         hypotheses: Vec::new(),
     };
     match open_branch(
@@ -2245,7 +2241,6 @@ fn open_branch(
     branch_hypotheses(cx, levels, locals, written, owing, entered, rec)?;
     if let Some((level, applied)) = refines {
         cx.push_def(level, applied);
-        entered.scrutinee = Some(level);
     }
     Ok(())
 }
