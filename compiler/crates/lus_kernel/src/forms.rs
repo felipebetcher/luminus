@@ -31,7 +31,7 @@ use num_bigint::BigUint;
 use crate::class::{self, Class4};
 use crate::conv::conv;
 use crate::eval::{self, binder_type, binders, closed_number, enter, eval, fresh, leave, whnf};
-use crate::formation::{Judgment, Walk};
+use crate::formation::{Judgment, Walk, spine_pairs};
 use crate::typing::{self, Closedness, Context, Local, Position, check, type_of};
 use crate::value::Few;
 use crate::value::few;
@@ -2295,25 +2295,6 @@ fn same_head(one: &Value, other: &Value) -> bool {
         (ValueKind::Ctor(a, _), ValueKind::Ctor(b, _)) => a == b,
         _ => false,
     }
-}
-
-/// The arguments of two spines side by side, where both are calls of the
-/// same lengths and projections of the same fields; `None` otherwise.
-fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
-    if left.len() != right.len() {
-        return None;
-    }
-    let mut pairs = Vec::new();
-    for (one, other) in left.iter().zip(right) {
-        match (one, other) {
-            (Elim::App(xs), Elim::App(ys)) if xs.len() == ys.len() => {
-                pairs.extend(xs.iter().cloned().zip(ys.iter().cloned()));
-            }
-            (Elim::Proj(x), Elim::Proj(y)) if x == y => {}
-            _ => return None,
-        }
-    }
-    Some(pairs)
 }
 
 /// True where `expected` is `Ref(F(p))`, the type of `term` is `Ref(S)` of

@@ -1371,8 +1371,9 @@ fn fit_heads<S: Terms>(
 ///
 /// # Called by
 ///
-/// `fit_heads`, for two heads that are one variable or one global.
-fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
+/// `fit_heads`, for two heads that are one variable or one global, and
+/// `forms::bind_erased`, which reads a pattern against a type the same way.
+pub(crate) fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
     if left.len() != right.len() {
         return None;
     }
