@@ -1261,21 +1261,7 @@ pub fn same_layout(
     one: &Value,
     other: &Value,
 ) -> Result<bool, CoreError> {
-    layout_at(cx, levels, locals, one, other, Layout::TOP, 0)
-}
-
-/// Where a walk of [`same_layout`] stands: the types whose constructors it
-/// is reading, outermost first.
-#[derive(Clone, Copy)]
-struct Layout<'a> {
-    /// The types whose fields are being read to find which of their
-    /// parameters their layout depends on.
-    visiting: &'a [TypeConId],
-}
-
-impl Layout<'_> {
-    /// The start of a walk: no type being read.
-    const TOP: Layout<'static> = Layout { visiting: &[] };
+    layout_at(cx, levels, locals, one, other, &[], 0)
 }
 
 /// The former whose arguments [`args_layout`] reads: a type, whose
@@ -1287,14 +1273,16 @@ enum Former {
     Opaque,
 }
 
-/// The walk of [`same_layout`].
+/// The walk of [`same_layout`]. `visiting` holds the types whose fields it
+/// is reading to find which of their parameters their layout depends on,
+/// outermost first.
 fn layout_at(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,
     one: &Value,
     other: &Value,
-    walk: Layout<'_>,
+    visiting: &[TypeConId],
     rec: u32,
 ) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
@@ -1309,7 +1297,7 @@ fn layout_at(
     let other = force_at(cx, other.clone(), next)?;
     match (&one, &other) {
         (Value::Array(left), Value::Array(right)) => Ok(layout_at(
-            cx, levels, locals, &left.0, &right.0, walk, next,
+            cx, levels, locals, &left.0, &right.0, visiting, next,
         )? && decided_equal(
             cx, levels, locals, &left.1, &right.1, next,
         )?),
@@ -1326,7 +1314,7 @@ fn layout_at(
             binders.extend_from_slice(cx.store().telescope(indices).ok_or(CoreError::BadId)?);
             let args = (left.as_ref(), right.as_ref());
             let former = (Former::Type(*left_id), binders.as_slice(), Env::empty());
-            args_layout(cx, levels, locals, former, args, walk, next)
+            args_layout(cx, levels, locals, former, args, visiting, next)
         }
         (
             Value::Rigid(Head::Global(left_id), left),
@@ -1348,11 +1336,11 @@ fn layout_at(
                 .to_vec();
             let args = (left.as_ref(), right.as_ref());
             let former = (Former::Opaque, binders.as_slice(), closure.env);
-            args_layout(cx, levels, locals, former, args, walk, next)
+            args_layout(cx, levels, locals, former, args, visiting, next)
         }
         (Value::TupleTy(left, _), Value::TupleTy(right, _)) => {
             let here = locals.len();
-            let made = tuple_layout(cx, levels, locals, (left, right), walk, next);
+            let made = tuple_layout(cx, levels, locals, (left, right), visiting, next);
             locals.truncate(here);
             made
         }
@@ -1371,7 +1359,7 @@ fn args_layout(
     locals: &mut Locals,
     (former, binders, mut env): (Former, &[Binder], Env),
     (left, right): (&[Value], &[Value]),
-    walk: Layout<'_>,
+    visiting: &[TypeConId],
     rec: u32,
 ) -> Result<bool, CoreError> {
     if left.len() != right.len() || left.len() != binders.len() {
@@ -1381,13 +1369,13 @@ fn args_layout(
         let ty = eval_at(cx, &env, binder.ty, rec)?;
         env = env.push(one.clone());
         let fits = if matches!(force_at(cx, ty.clone(), rec)?, Value::Sort(..)) {
-            layout_at(cx, levels, locals, one, other, walk, rec)?
+            layout_at(cx, levels, locals, one, other, visiting, rec)?
         } else if class_at(cx, locals, binder.written, &ty)? == Class::Zero
             && !ends_in_sort(cx, locals.depth(), ty, rec)?
         {
             let depth = locals.depth();
             same(cx, levels, depth, one, other, rec)?
-                || !sizes(cx, levels, locals, former, position, walk, rec)?
+                || !sizes(cx, levels, locals, former, position, visiting, rec)?
                 || decided_equal(cx, levels, locals, one, other, rec)?
         } else {
             decided_equal(cx, levels, locals, one, other, rec)?
@@ -1410,23 +1398,20 @@ fn sizes(
     locals: &mut Locals,
     former: Former,
     position: usize,
-    walk: Layout<'_>,
+    visiting: &[TypeConId],
     rec: u32,
 ) -> Result<bool, CoreError> {
     let id = match former {
         Former::Type(id) => id,
         Former::Opaque => return Ok(true),
     };
-    if walk.visiting.contains(&id) {
+    if visiting.contains(&id) {
         return Ok(true);
     }
-    let mut visiting = walk.visiting.to_vec();
-    visiting.push(id);
-    let inner = Layout {
-        visiting: &visiting,
-    };
+    let mut inner = visiting.to_vec();
+    inner.push(id);
     let here = locals.len();
-    let found = fields_move(cx, levels, locals, id, position, inner, rec);
+    let found = fields_move(cx, levels, locals, id, position, &inner, rec);
     locals.truncate(here);
     found
 }
@@ -1444,7 +1429,7 @@ fn fields_move(
     locals: &mut Locals,
     id: TypeConId,
     position: usize,
-    walk: Layout<'_>,
+    visiting: &[TypeConId],
     rec: u32,
 ) -> Result<bool, CoreError> {
     let (params, ctors) = {
@@ -1481,7 +1466,7 @@ fn fields_move(
             let one_ty = eval_at(cx, &one, binder.ty, rec)?;
             let other_ty = eval_at(cx, &other, binder.ty, rec)?;
             if !is_erased(cx, locals, binder, &one_ty)?
-                && !layout_at(cx, levels, locals, &one_ty, &other_ty, walk, rec)?
+                && !layout_at(cx, levels, locals, &one_ty, &other_ty, visiting, rec)?
             {
                 return Ok(true);
             }
@@ -1529,7 +1514,7 @@ fn tuple_layout(
     levels: &mut LevelGraph,
     locals: &mut Locals,
     (left, right): (&crate::value::Closure, &crate::value::Closure),
-    walk: Layout<'_>,
+    visiting: &[TypeConId],
     rec: u32,
 ) -> Result<bool, CoreError> {
     let left_binders = cx
@@ -1570,7 +1555,7 @@ fn tuple_layout(
             }
             (Some((one_binder, one_ty, false)), Some((other_binder, other_ty, false))) => {
                 if one_binder.written != other_binder.written
-                    || !layout_at(cx, levels, locals, &one_ty, &other_ty, walk, rec)?
+                    || !layout_at(cx, levels, locals, &one_ty, &other_ty, visiting, rec)?
                 {
                     return Ok(false);
                 }
