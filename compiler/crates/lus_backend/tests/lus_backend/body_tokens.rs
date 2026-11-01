@@ -1479,7 +1479,7 @@ fn a_field_of_a_record_in_a_local_is_written_through_its_address_and_the_record_
         let (at, b, access) = (
             w.field(&body, "cell", CELL_AT),
             w.v(&body, "b"),
-            w.field(&body, "pieces", 2),
+            w.field(&body, "pieces", 1),
         );
         let (y, content) = (w.c.b.field_ref(at, 1, "y"), w.c.init_of(u64_ty, b));
         // Over a content of class `*` a write is `forget` then `write`
@@ -1498,8 +1498,8 @@ fn a_field_of_a_record_in_a_local_is_written_through_its_address_and_the_record_
         let second = w.point_at(a, c);
         let (content, shell, x, y) = (
             w.c.init_of(point, second),
+            w.field(&body, "pieces", 2),
             w.field(&body, "pieces", 0),
-            w.field(&body, "pieces", 1),
             w.field(&body, "set_y", 0),
         );
         let mend = w.c.b.mend(content, shell, &[x, y]);
@@ -1567,9 +1567,9 @@ fn the_cut_and_the_mend_of_a_record_emit_no_instruction() {
         let held = w.v(&body, "held");
         let (content, shell, x, y) = (
             w.c.init_of(point, held),
+            w.field(&body, "pieces", 2),
             w.field(&body, "pieces", 0),
             w.field(&body, "pieces", 1),
-            w.field(&body, "pieces", 2),
         );
         let mend = w.c.b.mend(content, shell, &[x, y]);
         w.bind(&mut body, "whole", mend);
@@ -1628,14 +1628,14 @@ fn a_record_with_an_erased_field_before_its_last_keeps_its_own_fields_in_a_cell(
         let cut = w.c.b.cut(access);
         w.bind(&mut body, "pieces", cut);
         // The erased `k` is kept by the shell: the one piece is `v`.
-        let access = w.field(&body, "pieces", 1);
+        let access = w.field(&body, "pieces", 0);
         let cut = w.c.b.cut(access);
         w.bind(&mut body, "inner", cut);
         // mut cell.v.y = c;
         let (at, b, access) = (
             w.field(&body, "cell", CELL_AT),
             w.v(&body, "b"),
-            w.field(&body, "inner", 2),
+            w.field(&body, "inner", 1),
         );
         let v = w.c.b.field_ref(at, 1, "v");
         let (y, content) = (w.c.b.field_ref(v, 1, "y"), w.c.init_of(u64_ty, b));
@@ -1656,8 +1656,8 @@ fn a_record_with_an_erased_field_before_its_last_keeps_its_own_fields_in_a_cell(
         let second = w.point_at(a, c);
         let (content, shell, x, y) = (
             w.c.init_of(point, second),
+            w.field(&body, "inner", 2),
             w.field(&body, "inner", 0),
-            w.field(&body, "inner", 1),
             w.field(&body, "set_y", 0),
         );
         let mend = w.c.b.mend(content, shell, &[x, y]);
@@ -1676,7 +1676,7 @@ fn a_record_with_an_erased_field_before_its_last_keeps_its_own_fields_in_a_cell(
         let second = w.c.b.tuple(keyed, &[a, second]);
         let (content, shell, v) = (
             w.c.init_of(keyed, second),
-            w.field(&body, "pieces", 0),
+            w.field(&body, "pieces", 1),
             w.field(&body, "got", 2),
         );
         let mend = w.c.b.mend(content, shell, &[v]);
