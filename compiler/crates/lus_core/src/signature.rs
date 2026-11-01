@@ -469,6 +469,24 @@ pub struct SignatureMark {
     undo: usize,
 }
 
+/// How the fields of a type former are read for its class formula.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Reading {
+    /// As a value held `tracked` reads them: there a `0 type` has the class
+    /// its fields give (`lang.md` 2.4).
+    pub held: bool,
+    /// With only what is known counted: a field whose class only counts as
+    /// one, by the sort of a variable or of a field, adds nothing (rule 2 of
+    /// `lang.md` 1.3).
+    pub known: bool,
+}
+
+impl Reading {
+    fn slot(self) -> usize {
+        usize::from(self.held) * 2 + usize::from(self.known)
+    }
+}
+
 /// How many entries of each kind there were at the newest mark. A change to
 /// an entry below it is written down; with no mark taken nothing is.
 #[derive(Clone, Copy, Default)]
@@ -488,7 +506,7 @@ struct Watch {
 /// `undo` holds, oldest first, the entries below `watch` as they were before each
 /// change, so a rewind puts back what a change took.
 ///
-/// `formulas`, `held_formulas`, `code_binders` and `erased_binders` are caches
+/// `formulas`, `code_binders` and `erased_binders` are caches
 /// with one cell for each type former or global, and any change to a former, a
 /// constructor, the type or the body of a global, or the builtins, empties them
 /// all. `heights` is emptied only when a body is replaced or put back.
@@ -506,18 +524,12 @@ pub struct Signature {
     /// since, oldest change first.
     undo: Vec<Undo>,
     watch: Watch,
-    /// The class formula of each type former, one for each, computed the
-    /// first time a class asks for it. Any change to a former, a constructor,
-    /// the type or the body of a global, or the builtins empties every one: a
-    /// formula reads all of those through the types of its fields.
-    formulas: Vec<OnceLock<ClassFormula>>,
-    /// The same, as a value held `tracked` reads its fields: there a
-    /// `0 type` has the class its fields give (`lang.md` 2.4).
-    held_formulas: Vec<OnceLock<ClassFormula>>,
-    /// The same, with only what is known counted: a field whose class only
-    /// counts as one, by the sort of a variable or of a field, adds nothing
-    /// (rule 2 of `lang.md` 1.3).
-    known_formulas: Vec<OnceLock<ClassFormula>>,
+    /// The class formulas of each type former, one for each [`Reading`],
+    /// computed the first time a class asks for it. Any change to a former, a
+    /// constructor, the type or the body of a global, or the builtins empties
+    /// every one: a formula reads all of those through the types of its
+    /// fields.
+    formulas: Vec<[OnceLock<ClassFormula>; 4]>,
     /// The top-level definitions written `0 T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
@@ -1348,46 +1360,18 @@ impl Signature {
 
     // ---- class formulas ----------------------------------------------------
 
-    /// The class formula of a type former, when one was computed since the
-    /// last change to the formers.
-    pub fn class_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
-        self.formulas.get(id.index() as usize)?.get()
+    /// The class formula of a type former under a reading, when one was
+    /// computed since the last change to the formers.
+    pub fn class_formula(&self, id: TypeConId, reading: Reading) -> Option<&ClassFormula> {
+        self.formulas.get(id.index() as usize)?[reading.slot()].get()
     }
 
-    /// Keeps the class formula of a type former. It takes a shared borrow, so
-    /// that a class can be asked for where evaluation only reads; a formula
-    /// that is already there stays.
-    pub fn keep_class_formula(&self, id: TypeConId, formula: ClassFormula) {
-        if let Some(cell) = self.formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
-        }
-    }
-
-    /// The class formula of a type former as a value held `tracked` reads
-    /// it, when one was computed since the last change to the formers.
-    pub fn held_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
-        self.held_formulas.get(id.index() as usize)?.get()
-    }
-
-    /// Keeps the class formula of a type former as a value held `tracked`
-    /// reads it, as [`Signature::keep_class_formula`] keeps the other.
-    pub fn keep_held_formula(&self, id: TypeConId, formula: ClassFormula) {
-        if let Some(cell) = self.held_formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
-        }
-    }
-
-    /// The class formula of a type former with only what is known counted,
-    /// when one was computed since the last change to the formers.
-    pub fn known_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
-        self.known_formulas.get(id.index() as usize)?.get()
-    }
-
-    /// Keeps the class formula of a type former with only what is known
-    /// counted, as [`Signature::keep_class_formula`] keeps the other.
-    pub fn keep_known_formula(&self, id: TypeConId, formula: ClassFormula) {
-        if let Some(cell) = self.known_formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
+    /// Keeps the class formula of a type former under a reading. It takes a
+    /// shared borrow, so that a class can be asked for where evaluation only
+    /// reads; a formula that is already there stays.
+    pub fn keep_class_formula(&self, id: TypeConId, reading: Reading, formula: ClassFormula) {
+        if let Some(cells) = self.formulas.get(id.index() as usize) {
+            let _ = cells[reading.slot()].set(formula);
         }
     }
 
@@ -1395,13 +1379,7 @@ impl Signature {
     fn forget_class_formulas(&mut self) {
         self.formulas.clear();
         self.formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
-        self.held_formulas.clear();
-        self.held_formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
-        self.known_formulas.clear();
-        self.known_formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
+            .resize_with(self.type_cons.len(), Default::default);
         // Whether a binder holds a code address is read off the class of
         // its type.
         self.code_binders.clear();
@@ -1902,24 +1880,31 @@ mod tests {
         let mut store = TermStore::new();
         let mut signature = Signature::new();
         let nat = a_type(&mut signature, &mut store, 1);
-        assert_eq!(signature.class_formula(nat), None);
-        signature.keep_class_formula(nat, ClassFormula::Constant(Class::Many));
+        assert_eq!(signature.class_formula(nat, Reading::default()), None);
+        signature.keep_class_formula(nat, Reading::default(), ClassFormula::Constant(Class::Many));
         assert_eq!(
-            signature.class_formula(nat),
+            signature.class_formula(nat, Reading::default()),
             Some(&ClassFormula::Constant(Class::Many))
         );
         // A formula that is there stays when another one is offered.
-        signature.keep_class_formula(nat, ClassFormula::Constant(Class::One));
+        signature.keep_class_formula(nat, Reading::default(), ClassFormula::Constant(Class::One));
         assert_eq!(
-            signature.class_formula(nat),
+            signature.class_formula(nat, Reading::default()),
             Some(&ClassFormula::Constant(Class::Many))
         );
         // A new constructor may add a field of another class.
         let _ = signature.add_ctor(a_ctor(nat, &mut store, 2));
-        assert_eq!(signature.class_formula(nat), None);
+        assert_eq!(signature.class_formula(nat, Reading::default()), None);
         // A former the signature does not hold keeps nothing.
-        signature.keep_class_formula(TypeConId::new(7), ClassFormula::Constant(Class::Zero));
-        assert_eq!(signature.class_formula(TypeConId::new(7)), None);
+        signature.keep_class_formula(
+            TypeConId::new(7),
+            Reading::default(),
+            ClassFormula::Constant(Class::Zero),
+        );
+        assert_eq!(
+            signature.class_formula(TypeConId::new(7), Reading::default()),
+            None
+        );
     }
 
     #[test]
@@ -1927,14 +1912,22 @@ mod tests {
         let mut store = TermStore::new();
         let mut signature = Signature::new();
         let first = a_type(&mut signature, &mut store, 1);
-        signature.keep_class_formula(first, ClassFormula::Constant(Class::Zero));
+        signature.keep_class_formula(
+            first,
+            Reading::default(),
+            ClassFormula::Constant(Class::Zero),
+        );
         let second = a_type(&mut signature, &mut store, 2);
         // The first may mention the second through a parameter, and nothing
         // tells the signature it does not.
-        assert_eq!(signature.class_formula(first), None);
-        signature.keep_class_formula(second, ClassFormula::Constant(Class::One));
+        assert_eq!(signature.class_formula(first, Reading::default()), None);
+        signature.keep_class_formula(
+            second,
+            Reading::default(),
+            ClassFormula::Constant(Class::One),
+        );
         assert_eq!(
-            signature.class_formula(second),
+            signature.class_formula(second, Reading::default()),
             Some(&ClassFormula::Constant(Class::One))
         );
     }
@@ -1953,26 +1946,29 @@ mod tests {
             kind: GlobalKind::Def,
         });
         let kept = ClassFormula::Constant(Class::One);
-        signature.keep_class_formula(nat, kept.clone());
+        signature.keep_class_formula(nat, Reading::default(), kept.clone());
         let body = a_term(&mut store);
         assert_eq!(signature.set_global_body(id, body), Ok(()));
-        assert_eq!(signature.class_formula(nat), None);
-        signature.keep_class_formula(nat, kept.clone());
+        assert_eq!(signature.class_formula(nat, Reading::default()), None);
+        signature.keep_class_formula(nat, Reading::default(), kept.clone());
         let other = a_term(&mut store);
         assert_eq!(signature.set_global_ty(id, other), Ok(()));
-        assert_eq!(signature.class_formula(nat), None);
-        signature.keep_class_formula(nat, kept.clone());
+        assert_eq!(signature.class_formula(nat, Reading::default()), None);
+        signature.keep_class_formula(nat, Reading::default(), kept.clone());
         signature
             .builtins_mut()
             .set(Known::EffectsStr, Found::Global(id));
-        assert_eq!(signature.class_formula(nat), None);
+        assert_eq!(signature.class_formula(nat, Reading::default()), None);
         // A body refused keeps what is there.
-        signature.keep_class_formula(nat, kept.clone());
+        signature.keep_class_formula(nat, Reading::default(), kept.clone());
         assert_eq!(
             signature.set_global_body(id, body),
             Err(CoreError::BodyAlreadySet)
         );
-        assert_eq!(signature.class_formula(nat), Some(&kept));
+        assert_eq!(
+            signature.class_formula(nat, Reading::default()),
+            Some(&kept)
+        );
     }
 
     #[test]

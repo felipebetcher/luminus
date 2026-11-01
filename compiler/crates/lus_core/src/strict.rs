@@ -58,7 +58,7 @@ use crate::ids::{
 use crate::library::Known;
 use crate::nat;
 use crate::quote::{QuoteMode, quote};
-use crate::signature::{Computed, GlobalKind};
+use crate::signature::{Computed, GlobalKind, Reading};
 use crate::store::TermStore;
 use crate::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use crate::value::{Args, Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
@@ -888,10 +888,12 @@ impl<'c, 's> Run<'c, 's> {
         // that may be the same at every instance.
         let former = |id: TypeConId| -> Result<Option<Class>, Stop> {
             let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
-            Ok(match (decl.class, signature.class_formula(id)) {
-                (Some(class), _) | (None, Some(&ClassFormula::Constant(class))) => Some(class),
-                _ => None,
-            })
+            Ok(
+                match (decl.class, signature.class_formula(id, Reading::default())) {
+                    (Some(class), _) | (None, Some(&ClassFormula::Constant(class))) => Some(class),
+                    _ => None,
+                },
+            )
         };
         match node {
             Term::Sort(..) => Ok(Some(Class::Zero)),
@@ -1769,7 +1771,7 @@ impl<'c, 's> Run<'c, 's> {
         };
         let signature = self.cx.signature();
         let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
-        let class = match (decl.class, signature.class_formula(id)) {
+        let class = match (decl.class, signature.class_formula(id, Reading::default())) {
             (Some(class), _) | (None, Some(&ClassFormula::Constant(class))) => Some(class),
             _ => None,
         };
