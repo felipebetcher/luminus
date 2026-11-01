@@ -320,16 +320,15 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
         // definition is held, and runs nothing: a record that holds one that
         // may not end reduces, and a projection of that field stops at it
         // (`lang.md` 2.8).
-        let held = |child: TermId| match node {
+        let fields = match node {
             Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
-                store.terms(args).contains(&child)
-                    && matches!(store.term(child), Some(Term::Global(_)))
+                store.terms(args)
             }
-            Term::Tuple(_, fields) => {
-                store.terms(fields).contains(&child)
-                    && matches!(store.term(child), Some(Term::Global(_)))
-            }
-            _ => false,
+            Term::Tuple(_, fields) => store.terms(fields),
+            _ => &[],
+        };
+        let held = |child: TermId| {
+            fields.contains(&child) && matches!(store.term(child), Some(Term::Global(_)))
         };
         // The default of a binder is put in at each call that leaves the
         // binder out, and is read there (`lang.md` 2.3), as the table of
@@ -381,11 +380,7 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
     for _ in 0..MAX_DEPTH {
         match store.term(at) {
             Some(Term::Global(id)) => {
-                return cx.signature().global(id).is_some_and(|decl| {
-                    decl.kind == GlobalKind::Extern
-                        && decl.body.is_none()
-                        && !matches!(store.term(decl.ty), Some(Term::Pi(..)))
-                });
+                return declared_value(cx, id);
             }
             Some(Term::Form(form)) => match store.form(form) {
                 Some(crate::term::Form::ConstantRef(_) | crate::term::Form::ValueRef(..)) => {
@@ -415,6 +410,16 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
         }
     }
     false
+}
+
+/// Whether a global is a declared value: an `extern` with no body whose
+/// type is not a function type, a symbol the linker resolves.
+fn declared_value(cx: &Cx, id: GlobalId) -> bool {
+    cx.signature().global(id).is_some_and(|decl| {
+        decl.kind == GlobalKind::Extern
+            && decl.body.is_none()
+            && !matches!(cx.store().term(decl.ty), Some(Term::Pi(..)))
+    })
 }
 
 /// The same of a value: an address inside static memory, as the checker
@@ -453,11 +458,7 @@ pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool,
     for _ in 0..MAX_DEPTH {
         let outer = match &at {
             Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
-                return Ok(cx.signature().global(*id).is_some_and(|decl| {
-                    decl.kind == GlobalKind::Extern
-                        && decl.body.is_none()
-                        && !matches!(cx.store().term(decl.ty), Some(Term::Pi(..)))
-                }));
+                return Ok(declared_value(cx, *id));
             }
             Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
                 FormValue::ConstantRef(_) | FormValue::ValueRef(..) => return Ok(true),
@@ -576,8 +577,8 @@ pub fn closed_computations(
         read: None,
         typed: None,
     };
-    let info = walk.visit(value, 0)?;
-    walk.finish(value, info)
+    let mut info = walk.visit(value, 0)?;
+    walk.finish(value, &mut info)
 }
 
 struct Walk<'a> {
@@ -623,11 +624,6 @@ impl Walk<'_> {
         self.locals.depth().0
     }
 
-    fn push_bound(&mut self, ty: Value, runtime: bool) {
-        self.locals.push_bound(ty);
-        self.push_flags(runtime, false, false);
-    }
-
     /// The flags of a binder `locals` took.
     fn push_flags(&mut self, runtime: bool, ghost: bool, reaching: bool) {
         self.runtime.push(runtime);
@@ -647,12 +643,13 @@ impl Walk<'_> {
     }
 
     /// The closed computations a runtime subterm gives where it stands: its
-    /// own when it is one, the ones inside it otherwise.
-    fn finish(&mut self, term: TermId, info: Info) -> Result<Vec<Computation>, CoreError> {
+    /// own when it is one, the ones inside it otherwise, which it takes out
+    /// of `info`.
+    fn finish(&mut self, term: TermId, info: &mut Info) -> Result<Vec<Computation>, CoreError> {
         // A ghost read where the program runs is the error of usage, and no
         // value the checker could compute.
         if !info.closed() || info.reaches || info.form || info.ghostly {
-            return Ok(info.found);
+            return Ok(std::mem::take(&mut info.found));
         }
         // A loop called at its start values is named by the loop, and not by
         // the place of its call, which is where its first start value
@@ -667,7 +664,7 @@ impl Walk<'_> {
             _ => self.origin(term),
         };
         if (self.skip)(origin) {
-            return Ok(info.found);
+            return Ok(std::mem::take(&mut info.found));
         }
         let ty = match self.typed.take() {
             Some(typed)
@@ -686,29 +683,38 @@ impl Walk<'_> {
         Ok(vec![Computation { term, origin }])
     }
 
+    /// `info` with the closed computations [`Walk::finish`] gives of it.
+    fn finished(&mut self, term: TermId, mut info: Info) -> Result<Info, CoreError> {
+        info.found = self.finish(term, &mut info)?;
+        Ok(info)
+    }
+
+    /// The flags of a node whose runtime parts are `parts`, with nothing
+    /// found yet: closed when they all are, reaching when one does, a value
+    /// form when `form` holds and every part is one, and reading a ghost when
+    /// `ghostly` holds or a part reads one.
+    fn joined(parts: &[(TermId, Info)], form: bool, ghostly: bool) -> Info {
+        Info {
+            free: parts.iter().filter_map(|(_, info)| info.free).min(),
+            form: form && parts.iter().all(|(_, info)| info.form),
+            reaches: parts.iter().any(|(_, info)| info.reaches),
+            ghostly: ghostly || parts.iter().any(|(_, info)| info.ghostly),
+            found: Vec::new(),
+        }
+    }
+
     /// A node whose runtime parts are `parts`: closed when they all are,
     /// reaching when one does, and holding the computations of the parts
     /// that are not subsumed by the node itself.
     fn combine(&mut self, parts: Vec<(TermId, Info)>, form: bool) -> Result<Info, CoreError> {
-        let free = parts.iter().filter_map(|(_, info)| info.free).min();
-        let reaches = parts.iter().any(|(_, info)| info.reaches);
-        let ghostly = parts.iter().any(|(_, info)| info.ghostly);
-        let all_forms = parts.iter().all(|(_, info)| info.form);
-        let mut info = Info {
-            free,
-            form: form && all_forms,
-            reaches,
-            ghostly,
-            found: Vec::new(),
-        };
+        let mut info = Walk::joined(&parts, form, false);
         if info.closed() && !info.reaches && !info.form && !info.ghostly {
             // The node is a closed computation itself: what is inside it is
             // part of it.
             return Ok(info);
         }
-        for (term, part) in parts {
-            let found = self.finish(term, part)?;
-            info.found.extend(found);
+        for (term, mut part) in parts {
+            info.found.extend(self.finish(term, &mut part)?);
         }
         Ok(info)
     }
@@ -804,9 +810,9 @@ impl Walk<'_> {
                 let value_info = match class {
                     Class::Zero => Info::leaf(true),
                     Class::Tracked => {
-                        let ran = self.visit(data.value, next)?;
+                        let mut ran = self.visit(data.value, next)?;
                         let reaches = ran.reaches;
-                        let found = self.finish(data.value, ran)?;
+                        let found = self.finish(data.value, &mut ran)?;
                         Info {
                             reaches,
                             found,
@@ -846,26 +852,20 @@ impl Walk<'_> {
                 let mut body_type = None;
                 let body = self.visit(data.body, next).and_then(|info| {
                     self.read = None;
-                    let found = self.finish(data.body, info.clone())?;
+                    let info = self.finished(data.body, info)?;
                     body_type = self.read.take();
-                    Ok(Info { found, ..info })
+                    Ok(info)
                 });
                 self.truncate(len);
                 self.cx.leave_program(self.locals.depth());
                 let body_info = body?.leave(depth);
                 let mut parts = Vec::new();
-                if class.in_program() {
-                    let found = self.finish(data.value, value_info.clone())?;
-                    parts.push((
-                        data.value,
-                        Info {
-                            found,
-                            ..value_info
-                        },
-                    ));
-                }
-                if class == Class::Tracked {
-                    parts.push((data.value, value_info));
+                match class {
+                    Class::Zero => {}
+                    Class::Tracked => parts.push((data.value, value_info)),
+                    Class::One | Class::Many => {
+                        parts.push((data.value, self.finished(data.value, value_info)?));
+                    }
                 }
                 parts.push((data.body, body_info));
                 // The type of the binding is the type its body has under
@@ -931,13 +931,12 @@ impl Walk<'_> {
             for binder in &binders {
                 let ty = eval_at(self.cx, self.locals.env(), binder.ty, rec)?;
                 let class = class_at(self.cx, &self.locals, binder.written, &ty)?;
-                self.push_bound(ty, !binder.key && class.in_program());
-                if !binder.key
-                    && !class.in_program()
-                    && let Some(last) = self.ghost.last_mut()
-                {
-                    *last = true;
-                }
+                self.locals.push_bound(ty);
+                self.push_flags(
+                    !binder.key && class.in_program(),
+                    !binder.key && !class.in_program(),
+                    false,
+                );
             }
             if let Some(result) = fix_result {
                 // The body of a local function stands under the function
@@ -951,11 +950,11 @@ impl Walk<'_> {
                     },
                     crate::term::PiClass::Computed,
                 );
-                self.push_bound(ty, true);
+                self.locals.push_bound(ty);
+                self.push_flags(true, false, false);
             }
             let info = self.visit(body, rec)?;
-            let found = self.finish(body, info.clone())?;
-            Ok(Info { found, ..info })
+            self.finished(body, info)
         })();
         self.truncate(len);
         Ok(outcome?.leave(depth))
@@ -1069,10 +1068,10 @@ impl Walk<'_> {
         // A pattern on a closed value binds closed names; one on an erased
         // value knows nothing of it, so what it binds is no constant.
         let bound_runtime = erased || scrutinee.ghostly || !scrutinee.closed();
+        let scrutinee_reaches = scrutinee.reaches;
         let mut parts = Vec::new();
         if !erased {
-            let found = self.finish(data.scrutinee, scrutinee.clone())?;
-            parts.push((data.scrutinee, Info { found, ..scrutinee }));
+            parts.push((data.scrutinee, self.finished(data.scrutinee, scrutinee)?));
         }
         let branches = self.cx.store().branches(data.branches).to_vec();
         let depth = self.depth();
@@ -1088,7 +1087,7 @@ impl Walk<'_> {
                 self.push_flags(
                     bound_runtime && class.in_program(),
                     !class.in_program(),
-                    scrutinee.reaches,
+                    scrutinee_reaches,
                 );
             }
             for _ in &entered.hypotheses {
@@ -1096,18 +1095,16 @@ impl Walk<'_> {
             }
             // The body gives its own computations under its fields, so that
             // its type is read where the fields are in scope.
-            let body = self.visit(branch.body, rec).and_then(|info| {
-                let found = self.finish(branch.body, info.clone())?;
-                Ok(Info { found, ..info })
-            });
+            let body = self
+                .visit(branch.body, rec)
+                .and_then(|info| self.finished(branch.body, info));
             leave_branch(self.cx, &mut self.locals, entered);
             self.truncate(len);
             parts.push((branch.body, body?.leave(depth)));
         }
         if let Some(default) = data.default {
             let info = self.visit(default, rec)?;
-            let found = self.finish(default, info.clone())?;
-            parts.push((default, Info { found, ..info }));
+            parts.push((default, self.finished(default, info)?));
         }
         // A `match` on an erased value where the program runs reads a ghost:
         // the error of usage, and nothing the checker computes.
@@ -1120,15 +1117,7 @@ impl Walk<'_> {
     /// value form when its parts are, and `ghostly` whether it reads a ghost
     /// of its own.
     fn combine_finished(parts: Vec<(TermId, Info)>, form: bool, ghostly: bool) -> Info {
-        let free = parts.iter().filter_map(|(_, info)| info.free).min();
-        let reaches = parts.iter().any(|(_, info)| info.reaches);
-        let mut info = Info {
-            free,
-            form: form && parts.iter().all(|(_, info)| info.form),
-            reaches,
-            ghostly: ghostly || parts.iter().any(|(_, info)| info.ghostly),
-            found: Vec::new(),
-        };
+        let mut info = Walk::joined(&parts, form, ghostly);
         if info.closed() && !info.reaches && !info.ghostly && !info.form {
             return info;
         }
