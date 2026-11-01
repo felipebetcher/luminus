@@ -434,6 +434,16 @@ fn read_of_a_fact(
     Ok(())
 }
 
+/// Where the checker compares two values under `depth` binders, as
+/// conversion does in full and solving nothing.
+fn full_at(depth: Lvl) -> ConvAt {
+    ConvAt {
+        depth,
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    }
+}
+
 /// Whether a type holds no unknown: what is read of it is read of what it
 /// stays.
 fn fixed(cx: &mut Cx, depth: Lvl, ty: &Value) -> bool {
@@ -1135,10 +1145,15 @@ struct Unshown {
 }
 
 impl Unshown {
-    fn of(scope: &Scope, arity_names: &[Name], work: u64) -> Unshown {
+    fn of(scope: &Scope, work: u64) -> Unshown {
         Unshown {
             arity: scope.arity,
-            arity_names: arity_names.to_vec(),
+            arity_names: scope
+                .names
+                .iter()
+                .take(scope.arity.0 as usize)
+                .copied()
+                .collect(),
             written: scope.written.clone(),
             depth: scope.depth,
             names: scope.names.clone(),
@@ -1276,19 +1291,42 @@ impl Scope {
                 once: false,
             });
         }
-        Ok(Scope {
+        let mut scope = Scope::bare(
             depth,
-            names: vec![NO_NAME; count],
-            marks: vec![Mark::Erased; count],
-            program: vec![false; count],
-            types,
+            vec![NO_NAME; count],
+            vec![Mark::Erased; count],
+            vec![false; count],
+            goal.clone(),
+        );
+        scope.types = types;
+        scope.held = facts.len();
+        scope.facts = facts;
+        Ok(scope)
+    }
+
+    /// The scope of a goal under `depth` binders with these names, marks
+    /// and places in the program, before their types and any fact are
+    /// read, and nothing read of it.
+    fn bare(
+        depth: Lvl,
+        names: Vec<Name>,
+        marks: Vec<Mark>,
+        program: Vec<bool>,
+        goal: Value,
+    ) -> Scope {
+        Scope {
+            depth,
+            names,
+            marks,
+            program,
+            types: Vec::new(),
             terms: Vec::new(),
-            goal: goal.clone(),
             written: goal.clone(),
+            goal,
             arity: depth,
             opened: false,
-            held: facts.len(),
-            facts,
+            facts: Vec::new(),
+            held: 0,
             set_aside: Vec::new(),
             notes: RefCell::new(Vec::new()),
             differ: RefCell::new(None),
@@ -1301,7 +1339,24 @@ impl Scope {
             noting: RefCell::new(None),
             unfolded: RefCell::new(BTreeMap::new()),
             unexplained: Cell::new(false),
-        })
+        }
+    }
+
+    /// The facts whose type `holds` accepts: their proofs, and their types.
+    fn facts_where(
+        &self,
+        cx: &mut Cx,
+        mut holds: impl FnMut(&mut Cx, &Value) -> Result<bool, CoreError>,
+    ) -> Result<(Vec<TermId>, Vec<Value>), CoreError> {
+        let mut terms = Vec::new();
+        let mut types = Vec::new();
+        for fact in &self.facts {
+            if holds(cx, &fact.ty)? {
+                terms.push(fact.term);
+                types.push(fact.ty.clone());
+            }
+        }
+        Ok((terms, types))
     }
 
     /// Writes down a limit, once. One limit is reached by many values of one
@@ -1390,7 +1445,7 @@ impl Decide<'_> {
         // or an error, and the text of the hole is read by nobody. Another
         // is written out now when every hole is reported, and otherwise
         // only if it is not decided, from the scope as it is now.
-        let mut unshown = shown.then(|| Unshown::of(&scope, &parts.names, cx.work_left()));
+        let mut unshown = shown.then(|| Unshown::of(&scope, cx.work_left()));
         let (goal, hypotheses) = match unshown.take_if(|_| self.reporting) {
             Some(unshown) => self.written_out(cx, &unshown)?,
             None => (String::new(), Vec::new()),
@@ -1415,6 +1470,9 @@ impl Decide<'_> {
         // often proved without what they give, so the facts the goal reaches
         // are tried before the steps too. Steps that give nothing leave the
         // same facts, which were tried already.
+        let rings = |cx: &mut Cx, levels: &mut LevelGraph, scope: &Scope| {
+            self.in_rings(cx, levels, closed, parts, site, scope, (&goal, &hypotheses))
+        };
         let mut ringed_first = false;
         let tried = match ready {
             Some(ready) => {
@@ -1430,15 +1488,7 @@ impl Decide<'_> {
                 None
             }
             None => {
-                let (found, any) = self.in_rings(
-                    cx,
-                    levels,
-                    closed,
-                    parts,
-                    site,
-                    &scope,
-                    (&goal, &hypotheses),
-                )?;
+                let (found, any) = rings(cx, levels, &scope)?;
                 if let Some((value, hole)) = found {
                     return Ok((Some(value), hole));
                 }
@@ -1453,15 +1503,7 @@ impl Decide<'_> {
             }
         };
         if tried.is_none_or(|before| scope.facts.len() != before) {
-            let (found, any) = self.in_rings(
-                cx,
-                levels,
-                closed,
-                parts,
-                site,
-                &scope,
-                (&goal, &hypotheses),
-            )?;
+            let (found, any) = rings(cx, levels, &scope)?;
             if let Some((value, hole)) = found {
                 return Ok((Some(value), hole));
             }
@@ -1720,7 +1762,7 @@ impl Decide<'_> {
             .and_then(|()| self.under_the_parameters(cx, &mut scope));
         cx.set_work(left);
         read?;
-        self.written_out(cx, &Unshown::of(&scope, &parts.names, left))
+        self.written_out(cx, &Unshown::of(&scope, left))
     }
 
     /// The decision of one hole, once its scope is read and its steps
@@ -1861,19 +1903,6 @@ impl Decide<'_> {
             }
         }
         found
-    }
-
-    /// The scope of a goal: the binders of the metavariable, then those of the
-    /// written function type, with every fact that stands under them.
-    fn scope(
-        &self,
-        cx: &mut Cx,
-        parts: &Parts,
-        site: Option<&HoleSite>,
-    ) -> Result<Scope, CoreError> {
-        let mut scope = self.scope_of_site(cx, parts, site)?;
-        self.under_the_parameters(cx, &mut scope)?;
-        Ok(scope)
     }
 
     /// The scope of a goal under the binders of the metavariable, with
@@ -2037,32 +2066,13 @@ impl Decide<'_> {
                     .unwrap_or(false)
             })
             .collect();
-        let mut scope = Scope {
-            depth: arity,
-            names: parts.names.clone(),
-            marks: parts.marks.clone(),
-            program,
-            types: Vec::with_capacity(parts.types.len()),
-            terms: Vec::with_capacity(parts.types.len()),
-            goal: written.clone(),
-            written,
+        let mut scope = Scope::bare(
             arity,
-            opened: false,
-            facts: Vec::new(),
-            held: 0,
-            set_aside: Vec::new(),
-            notes: RefCell::new(Vec::new()),
-            differ: RefCell::new(None),
-            fixed: RefCell::new(None),
-            mixed: Cell::new(false),
-            atoms: RefCell::new([None, None]),
-            closure: RefCell::new([None, None]),
-            binders: RefCell::new(BTreeMap::new()),
-            reading: RefCell::new(None),
-            noting: RefCell::new(None),
-            unfolded: RefCell::new(BTreeMap::new()),
-            unexplained: Cell::new(false),
-        };
+            parts.names.clone(),
+            parts.marks.clone(),
+            program,
+            written,
+        );
         // The type of binder `i` stands under the binders before it. One
         // with no unknown is the same value at every hole that stands under
         // it, and is read once, unless its reading looked at what the
@@ -2422,21 +2432,9 @@ impl Decide<'_> {
             // A condition of a step is decided as a `Nat` leaf of 3.2 is:
             // closed over the binders it reads.
             let here: &Scope = scope;
-            let mut close =
-                |cx: &mut Cx, goal: &Value, terms: &[TermId], evidence: Evidence| match closing(
-                    cx,
-                    here,
-                    here.depth,
-                    goal,
-                    terms,
-                    &[],
-                )? {
-                    Some(closing) => decided_kept(cx, &closing, evidence, here.depth),
-                    None => {
-                        let closed = closed_goal(cx, here, goal)?;
-                        decided_term(cx, closed, terms, evidence, here.depth)
-                    }
-                };
+            let mut close = |cx: &mut Cx, goal: &Value, terms: &[TermId], evidence: Evidence| {
+                decided_body(cx, here, here.depth, goal, terms, evidence)
+            };
             let mut under = contents::Scope::new(cx, &names, levels, &mut locals, &known)?
                 .closed_by(&mut close)
                 .made_by(made_hypotheses);
@@ -2635,13 +2633,13 @@ impl Decide<'_> {
         goal: (&Value, &Value, &Value),
         parts: &Parts,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        let term = match self.equality_proof(cx, levels, scope, goal, parts)? {
+        let term = match self.equality_proof(cx, levels, scope, goal)? {
             Ok(term) => term,
-            Err(why) => match self.under_contents(cx, levels, scope, goal, parts)? {
+            Err(why) => match self.under_contents(cx, levels, scope, goal)? {
                 Some(term) => term,
                 None => {
-                    let stated = equation_of(cx, goal);
-                    match self.by_a_contradiction(cx, scope, &stated, parts)? {
+                    let stated = equation(cx, goal.0, goal.1, goal.2);
+                    match self.by_a_contradiction(cx, scope, &stated)? {
                         Some(term) => term,
                         None => return Ok(Err(why)),
                     }
@@ -2660,19 +2658,18 @@ impl Decide<'_> {
         levels: &mut LevelGraph,
         scope: &Scope,
         goal: (&Value, &Value, &Value),
-        parts: &Parts,
     ) -> Result<Result<TermId, Box<HoleError>>, CoreError> {
-        if let Some(term) = self.by_conversion(cx, levels, scope, goal, parts)? {
+        if let Some(term) = self.by_conversion(cx, levels, scope, goal)? {
             return Ok(Ok(term));
         }
         let noted = scope.notes.borrow().len();
-        if let Some(made) = self.equality_reading(cx, levels, scope, goal, parts, Terms::new())? {
+        if let Some(made) = self.equality_reading(cx, levels, scope, goal, Terms::new())? {
             return Ok(made);
         }
         // The limits the computed reading met say nothing about the answer,
         // which is the folded reading's alone.
         scope.notes.borrow_mut().truncate(noted);
-        match self.equality_reading(cx, levels, scope, goal, parts, Terms::folded())? {
+        match self.equality_reading(cx, levels, scope, goal, Terms::folded())? {
             Some(made) => Ok(made),
             None => Ok(Err(self.difference(cx, levels, scope, goal)?)),
         }
@@ -2689,12 +2686,10 @@ impl Decide<'_> {
         levels: &mut LevelGraph,
         scope: &Scope,
         (ty, left, right): (&Value, &Value, &Value),
-        parts: &Parts,
     ) -> Result<Option<TermId>, CoreError> {
         // As for a chain of the closure, a goal that is a function type to
         // an equality would need the parameters of that type as well.
-        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
-        if scope.depth != Lvl(arity) && !scope.opened {
+        if !scope.stands_under_all() {
             return Ok(None);
         }
         let builtins = *cx.signature().builtins();
@@ -2709,11 +2704,7 @@ impl Decide<'_> {
         if params == 0 {
             return Ok(None);
         }
-        let at = ConvAt {
-            depth: scope.depth,
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
+        let at = full_at(scope.depth);
         match convert(cx, levels, at, left, right, &mut NoSolving) {
             Ok(answer) if answer.is_equal() => {}
             Ok(_) | Err(CoreError::TooDeep) => return Ok(None),
@@ -2744,7 +2735,6 @@ impl Decide<'_> {
         levels: &mut LevelGraph,
         scope: &Scope,
         goal: (&Value, &Value, &Value),
-        parts: &Parts,
     ) -> Result<Option<TermId>, CoreError> {
         let builtins = *cx.signature().builtins();
         let (Some(contents), Some(cong), Some(list)) = (
@@ -2781,7 +2771,7 @@ impl Decide<'_> {
             return Ok(None);
         };
         let of = Value::TypeCon(list, Rc::from(vec![elem.clone()]));
-        let Ok(inner) = self.equality_proof(cx, levels, scope, (&of, &from, &to), parts)? else {
+        let Ok(inner) = self.equality_proof(cx, levels, scope, (&of, &from, &to))? else {
             return Ok(None);
         };
         // cong(List(T), List(Content(T)), function (items: List(T)) { contents(T, items) }, from, to, inner)
@@ -2821,7 +2811,6 @@ impl Decide<'_> {
         levels: &mut LevelGraph,
         scope: &Scope,
         goal: (&Value, &Value, &Value),
-        parts: &Parts,
         terms: Terms,
     ) -> Result<Option<Result<TermId, Box<HoleError>>>, CoreError> {
         let (ty, left, right) = goal;
@@ -2846,23 +2835,19 @@ impl Decide<'_> {
         // hypothesis between them would (`lang.md` 3.2).
         if !run.closure.same(from, to)
             && let Some(absurd) = self.constructors_of_the_closure(cx, levels, scope, &mut run)?
+            && scope.stands_under_all()
         {
-            let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
-            if scope.depth == Lvl(arity) || scope.opened {
-                let stated = equation(cx, ty, left, right);
-                return Ok(Some(Ok(no_branch(cx, scope.depth, absurd, &stated)?)));
-            }
+            let stated = equation(cx, ty, left, right);
+            return Ok(Some(Ok(no_branch(cx, scope.depth, absurd, &stated)?)));
         }
         // A hypothesis that two values differ, whose two sides this closure
         // makes equal, is a contradiction (`lang.md` 3.2).
         if !run.closure.same(from, to)
             && let Some(absurd) = self.differences_of_the_closure(cx, levels, scope, &mut run)?
+            && scope.stands_under_all()
         {
-            let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
-            if scope.depth == Lvl(arity) || scope.opened {
-                let stated = equation(cx, ty, left, right);
-                return Ok(Some(Ok(no_branch(cx, scope.depth, absurd, &stated)?)));
-            }
+            let stated = equation(cx, ty, left, right);
+            return Ok(Some(Ok(no_branch(cx, scope.depth, absurd, &stated)?)));
         }
         if run.closure.same(from, to)
             && let Some(term) = proof(
@@ -2880,8 +2865,7 @@ impl Decide<'_> {
             // The term stands under the binders of the metavariable. A goal
             // that is a function type to an equality would need the
             // parameters of that type as well, which nothing writes.
-            let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
-            if (scope.depth == Lvl(arity) || scope.opened)
+            if scope.stands_under_all()
                 && self.proves_at(cx, levels, &mut run, term, (ty, left, right))?
             {
                 return Ok(Some(Ok(term)));
@@ -2924,11 +2908,7 @@ impl Decide<'_> {
         let Some((at_type, _, _)) = sides_of_equation(cx, &found)? else {
             return Ok(true);
         };
-        let at = ConvAt {
-            depth: run.depth,
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
+        let at = full_at(run.depth);
         Ok(convert(cx, levels, at, &at_type, goal.0, &mut NoSolving)?.is_equal())
     }
 
@@ -2959,7 +2939,9 @@ impl Decide<'_> {
         }
         // The judgment of 3.3 says why it has a size, or that its layout is
         // not known here.
-        let (_, known) = self.no_size_facts(cx, scope)?;
+        // Every hypothesis about sizes in scope, whose type is `NoSize(T')` or
+        // a function that gives one.
+        let (_, known) = scope.facts_where(cx, |cx, ty| is_hypothesis(cx, ty, 0))?;
         let shown = self.show(cx, scope, ty)?;
         let (reason, notes) = match no_size(cx, levels, scope.depth, ty, &[], &known)? {
             NoSize::No(reason) => (self.why(cx, &reason), self.size_notes(cx, scope, &reason)?),
@@ -2992,14 +2974,9 @@ impl Decide<'_> {
         // A fact on a depth in scope bounds a part that nothing computes,
         // and the decided term holds each one that did, as a judgment read
         // off a type holds the facts of its form (`lang.md` 3).
-        let mut depth_facts = Vec::new();
-        let mut known = Vec::new();
-        for fact in &scope.facts {
-            if lus_core::check::nosize::is_depth_fact(cx, &fact.ty, 0)? {
-                depth_facts.push(fact.term);
-                known.push(fact.ty.clone());
-            }
-        }
+        let (depth_facts, known) = scope.facts_where(cx, |cx, ty| {
+            lus_core::check::nosize::is_depth_fact(cx, ty, 0)
+        })?;
         let locals = lus_core::class::Locals::Types(&scope.types);
         let (found, used) = reaches(cx, levels, locals, of, &known)?;
         let depth_facts: Vec<TermId> = used
@@ -3011,11 +2988,7 @@ impl Decide<'_> {
             && only.under.is_empty()
             && only.path.is_empty()
         {
-            let at = ConvAt {
-                depth: scope.depth,
-                mode: ConvMode::Full,
-                origin: Origin::CHECKER,
-            };
+            let at = full_at(scope.depth);
             if convert(cx, levels, at, &only.ty, of, &mut NoSolving)?.is_equal() {
                 return self.arithmetic_hole(cx, levels, scope, closed);
             }
@@ -3175,8 +3148,7 @@ impl Decide<'_> {
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
-        let held = Self::held_in_program(scope);
-        let stops = match filled(cx, levels, locals, &held, ty, value, &known)? {
+        let stops = match filled(cx, levels, locals, &scope.program, ty, value, &known)? {
             Filled::Yes(proof) => {
                 return Ok(Ok(decided_given(cx, scope, closed, &[], &proof)?));
             }
@@ -3244,11 +3216,7 @@ impl Decide<'_> {
         (ty, bytes): (&Value, &Value),
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        let at = ConvAt {
-            depth: scope.depth,
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
+        let at = full_at(scope.depth);
         for fact in &scope.facts {
             let Some((of, held)) = valid_of(cx, &fact.ty, 0)? else {
                 continue;
@@ -3276,8 +3244,8 @@ impl Decide<'_> {
         (ty, bytes): (&Value, &Value),
     ) -> Result<Result<TermId, Box<HoleError>>, CoreError> {
         let locals = lus_core::class::Locals::Types(&scope.types);
-        let program = Self::held_in_program(scope);
-        let mut read = valid(cx, levels, locals, &program, ty, bytes, false)?;
+        let program = &scope.program;
+        let mut read = valid(cx, levels, locals, program, ty, bytes, false)?;
         // The length is owed first, as a goal of 3.1: the proof holds it
         // again, and here it says why it fails.
         if let Valid::Length(length) = &read {
@@ -3289,7 +3257,7 @@ impl Decide<'_> {
                 return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?));
             }
             let locals = lus_core::class::Locals::Types(&scope.types);
-            read = valid(cx, levels, locals, &program, ty, bytes, true)?;
+            read = valid(cx, levels, locals, program, ty, bytes, true)?;
         }
         // Then the bound of each `Ref` read from the pieces of an address at
         // a larger type, a goal of 3.1 too.
@@ -3379,9 +3347,14 @@ impl Decide<'_> {
             return Err(CoreError::Malformed);
         };
         let sized = match self.prove(cx, levels, scope, sized_goal)? {
-            Ok((evidence, facts)) => {
-                decided_body(cx, scope, sized_goal, &terms_of(&facts), evidence)?
-            }
+            Ok((evidence, facts)) => decided_body(
+                cx,
+                scope,
+                scope.arity,
+                sized_goal,
+                &terms_of(&facts),
+                evidence,
+            )?,
             Err(_) => return Ok(None),
         };
         let Value::Pi(closure, _) = force_at_with(cx, result, 0, Unfolding::Yes)? else {
@@ -3393,9 +3366,14 @@ impl Decide<'_> {
             _ => return Err(CoreError::Malformed),
         };
         let long = match self.prove(cx, levels, scope, &long_goal)? {
-            Ok((evidence, facts)) => {
-                decided_body(cx, scope, &long_goal, &terms_of(&facts), evidence)?
-            }
+            Ok((evidence, facts)) => decided_body(
+                cx,
+                scope,
+                scope.arity,
+                &long_goal,
+                &terms_of(&facts),
+                evidence,
+            )?,
             Err(why) => {
                 return Ok(Some(Err(self.length_error(
                     cx,
@@ -3531,11 +3509,7 @@ impl Decide<'_> {
         (ty, bytes, part): (&Value, &Value, &Value),
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        let at = ConvAt {
-            depth: scope.depth,
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
+        let at = full_at(scope.depth);
         let goal = kept_goal(cx, (ty, bytes, part))?;
         for fact in &scope.facts {
             if let Some(goal) = &goal
@@ -3551,12 +3525,12 @@ impl Decide<'_> {
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
-        let program = Self::held_in_program(scope);
+        let program = &scope.program;
         let mut read = kept(
             cx,
             levels,
             locals,
-            &program,
+            program,
             (ty, bytes, part),
             false,
             &known,
@@ -3570,15 +3544,7 @@ impl Decide<'_> {
                 return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?));
             }
             let locals = lus_core::class::Locals::Types(&scope.types);
-            read = kept(
-                cx,
-                levels,
-                locals,
-                &program,
-                (ty, bytes, part),
-                true,
-                &known,
-            )?;
+            read = kept(cx, levels, locals, program, (ty, bytes, part), true, &known)?;
         }
         let (decided, fails) = match read {
             Valid::Yes | Valid::Bounds(_) | Valid::Filled(_) => {
@@ -3603,12 +3569,6 @@ impl Decide<'_> {
             (decided, true),
             &fails,
         )?))
-    }
-
-    /// Which locals of the scope of a hole are held in the program, by level:
-    /// those held at `1` or `*` (`lang.md` 2.10).
-    fn held_in_program(scope: &Scope) -> Vec<bool> {
-        scope.program.clone()
     }
 
     /// LUS3005 for bytes whose length 3.1 does not prove to be the size of
@@ -3945,22 +3905,19 @@ impl Decide<'_> {
         closed: TermId,
         at_zero: bool,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        let mut facts = Vec::new();
-        let mut known = Vec::new();
         let builtins = *cx.signature().builtins();
         let mut formers = vec![builtins.global(Known::PreludeObjective)];
         if at_zero {
             formers.push(builtins.global(Known::PreludeCapturable));
         }
-        for fact in &scope.facts {
+        let (facts, known) = scope.facts_where(cx, |cx, ty| {
             for former in &formers {
-                if is_fact_of(cx, *former, &fact.ty, 0)? {
-                    facts.push(fact.term);
-                    known.push(fact.ty.clone());
-                    break;
+                if is_fact_of(cx, *former, ty, 0)? {
+                    return Ok(true);
                 }
             }
-        }
+            Ok(false)
+        })?;
         let locals = lus_core::class::Locals::Types(&scope.types);
         let judged = match at_zero {
             true => objective_captured(cx, levels, locals, ty, &known)?,
@@ -4023,15 +3980,8 @@ impl Decide<'_> {
         ty: &Value,
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        let mut facts = Vec::new();
-        let mut known = Vec::new();
         let former = cx.signature().builtins().global(Known::PreludeNoMask);
-        for fact in &scope.facts {
-            if is_fact_of(cx, former, &fact.ty, 0)? {
-                facts.push(fact.term);
-                known.push(fact.ty.clone());
-            }
-        }
+        let (facts, known) = scope.facts_where(cx, |cx, ty| is_fact_of(cx, former, ty, 0))?;
         let locals = lus_core::class::Locals::Types(&scope.types);
         let (decided, part) = match no_mask(cx, levels, locals, ty, &known)? {
             NoMask::Yes => {
@@ -4111,14 +4061,7 @@ impl Decide<'_> {
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let splits = cx.signature().builtins().global(Known::PreludeSplits);
-        let mut facts = Vec::new();
-        let mut known = Vec::new();
-        for fact in &scope.facts {
-            if is_fact_of(cx, splits, &fact.ty, 0)? {
-                facts.push(fact.term);
-                known.push(fact.ty.clone());
-            }
-        }
+        let (facts, known) = scope.facts_where(cx, |cx, ty| is_fact_of(cx, splits, ty, 0))?;
         let locals = lus_core::class::Locals::Types(&scope.types);
         match lus_core::check::nosize::splits(cx, levels, locals, ty, &known)? {
             lus_core::check::nosize::Splits::Yes => Ok(Ok(decided_meta(
@@ -4210,6 +4153,7 @@ impl Decide<'_> {
             Refuted::Proved(found, facts) => decided_body(
                 cx,
                 scope,
+                scope.arity,
                 &same,
                 &terms_of(&facts),
                 Evidence::Refuted(found),
@@ -4248,6 +4192,7 @@ impl Decide<'_> {
             Refuted::Proved(found, facts) => Ok(decided_body(
                 cx,
                 scope,
+                scope.arity,
                 goal,
                 &terms_of(&facts),
                 Evidence::Refuted(found),
@@ -4698,7 +4643,7 @@ impl Decide<'_> {
         atoms: &[(Value, bool)],
         terms: Terms,
     ) -> Result<(Vec<(TermId, Value)>, bool), CoreError> {
-        let mut run = self.atoms_closure(cx, levels, scope, terms)?;
+        let mut run = self.kept_closure(cx, levels, scope, false, terms)?;
         // An atom that is a call 3.1 reads by a literal needs the closure to
         // know which of its arguments are literals: the equations between
         // such an argument and a closed number go in for it (`lang.md` 3.1).
@@ -4821,31 +4766,15 @@ impl Decide<'_> {
             else {
                 continue;
             };
-            let (Some((atom, is_int)), Some(value)) =
-                (atoms.get(at), run.terms.value(member).cloned())
-            else {
-                continue;
-            };
-            let of = match (is_int, &int) {
-                (false, _) => &nat,
-                (true, Some(int)) => int,
-                (true, None) => continue,
-            };
-            let made = proof(
+            found.extend(atom_is(
                 cx,
                 levels,
-                &mut run.locals,
-                &mut run.closure,
-                &run.terms,
-                &run.reasons,
+                &mut run,
+                atoms.get(at),
+                (&nat, &int),
                 node,
                 member,
-                run.depth,
-            )?;
-            let Some(term) = made else {
-                continue;
-            };
-            found.push((term, equation(cx, of, atom, &value)));
+            )?);
         }
         // Then the atoms that are a call 3.1 reads by a literal on
         // arguments the closure proves literals: each is that call on the
@@ -4867,31 +4796,15 @@ impl Decide<'_> {
             else {
                 continue;
             };
-            let (Some((atom, is_int)), Some(value)) =
-                (atoms.get(at), run.terms.value(member).cloned())
-            else {
-                continue;
-            };
-            let of = match (is_int, &int) {
-                (false, _) => &nat,
-                (true, Some(int)) => int,
-                (true, None) => continue,
-            };
-            let made = proof(
+            found.extend(atom_is(
                 cx,
                 levels,
-                &mut run.locals,
-                &mut run.closure,
-                &run.terms,
-                &run.reasons,
+                &mut run,
+                atoms.get(at),
+                (&nat, &int),
                 node,
                 member,
-                run.depth,
-            )?;
-            let Some(term) = made else {
-                continue;
-            };
-            found.push((term, equation(cx, of, atom, &value)));
+            )?);
         }
         Ok((found, run.cut()))
     }
@@ -4907,11 +4820,7 @@ impl Decide<'_> {
         value: &Value,
         values: &[Value],
     ) -> Result<bool, CoreError> {
-        let at = ConvAt {
-            depth,
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
+        let at = full_at(depth);
         for one in values {
             if convert(cx, levels, at, value, one, &mut NoSolving)?.is_equal() {
                 return Ok(true);
@@ -4986,22 +4895,9 @@ impl Decide<'_> {
         Ok(node)
     }
 
-    /// The closure the atoms of a goal of 3.1 are read into: the one over
-    /// the equalities the hole holds, read once for the scope and copied for
-    /// each goal. `terms` is empty and says which reading it is.
-    fn atoms_closure(
-        &self,
-        cx: &mut Cx,
-        levels: &mut LevelGraph,
-        scope: &Scope,
-        terms: Terms,
-    ) -> Result<Run, CoreError> {
-        self.kept_closure(cx, levels, scope, false, terms)
-    }
-
     /// The closure of [`Decide::closure_of`], read once for the scope and
     /// copied for each goal: the facts of a scope do not change while its
-    /// goals are decided.
+    /// goals are decided. `terms` is empty and says which reading it is.
     fn kept_closure(
         &self,
         cx: &mut Cx,
@@ -5133,11 +5029,7 @@ impl Decide<'_> {
         };
         let depth = run.depth;
         let fresh = Value::var(depth);
-        let at = ConvAt {
-            depth: Lvl(depth.0.saturating_add(1)),
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
+        let at = full_at(Lvl(depth.0.saturating_add(1)));
         for (number, name) in names.into_iter().enumerate() {
             let number = u32::try_from(number).unwrap_or(u32::MAX);
             let (Ok((_, here)), Ok((_, there))) = (
@@ -5335,13 +5227,7 @@ impl Decide<'_> {
                     };
                     let terms = terms_of(&facts);
                     let evidence = Evidence::Refuted(found);
-                    let term = match closing(cx, scope, scope.depth, &goal, &terms, &[])? {
-                        Some(closing) => decided_kept(cx, &closing, evidence, scope.depth)?,
-                        None => {
-                            let closed = closed_goal(cx, scope, &goal)?;
-                            decided_term(cx, closed, &terms, evidence, scope.depth)?
-                        }
-                    };
+                    let term = decided_body(cx, scope, scope.depth, &goal, &terms, evidence)?;
                     let at = u32::try_from(run.reasons.arithmetic.len()).unwrap_or(u32::MAX);
                     run.reasons.arithmetic.push(term);
                     run.closure.merge(one, two, Reason::Arithmetic(at));
@@ -5450,11 +5336,7 @@ impl Decide<'_> {
         let (_, left, right) = goal;
         let found = self.show(cx, scope, left)?;
         let expected = self.show(cx, scope, right)?;
-        let at = ConvAt {
-            depth: scope.depth,
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
+        let at = full_at(scope.depth);
         let difference = convert(cx, levels, at, left, right, &mut NoSolving)?;
         let mut data = vec![
             ("left", Data::str(found.clone())),
@@ -5502,7 +5384,7 @@ impl Decide<'_> {
             ));
             data.push((
                 "lemma",
-                Data::str(self.show(cx, scope, &equation_of(cx, goal))?),
+                Data::str(self.show(cx, scope, &equation(cx, goal.0, goal.1, goal.2))?),
             ));
         }
         Ok(Box::new(HoleError {
@@ -5979,29 +5861,6 @@ impl Decide<'_> {
         })
     }
 
-    /// Every hypothesis about sizes in scope: its term, and its whole type,
-    /// which is `NoSize(T')` or a function that gives one (`lang.md` 3.3).
-    fn no_size_facts(
-        &self,
-        cx: &mut Cx,
-        scope: &Scope,
-    ) -> Result<(Vec<TermId>, Vec<Value>), CoreError> {
-        let mut facts = Vec::new();
-        let mut known = Vec::new();
-        for number in 0..scope.facts.len() {
-            let Some(fact) = scope.facts.get(number) else {
-                continue;
-            };
-            let (ty, term) = (fact.ty.clone(), fact.term);
-            if !is_hypothesis(cx, &ty, 0)? {
-                continue;
-            }
-            facts.push(term);
-            known.push(ty);
-        }
-        Ok((facts, known))
-    }
-
     /// Why a type has a size, as one sentence (`lang.md` 3.3).
     fn why(&self, cx: &Cx, reason: &SizeReason) -> String {
         why_it_has_a_size(cx, &|name| self.text_of(name), reason)
@@ -6259,6 +6118,40 @@ fn union(scope: &Scope, first: Facts, second: Facts) -> Facts {
     all
 }
 
+/// The equation of an atom of a problem, read into the closure as `node`,
+/// with the value of `member` of its class, and the proof the closure gives
+/// of it: at `Nat`, or at `Int` for an atom of type `Int`.
+fn atom_is(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    run: &mut Run,
+    atom: Option<&(Value, bool)>,
+    (nat, int): (&Value, &Option<Value>),
+    node: Node,
+    member: Node,
+) -> Result<Option<(TermId, Value)>, CoreError> {
+    let (Some((atom, is_int)), Some(value)) = (atom, run.terms.value(member).cloned()) else {
+        return Ok(None);
+    };
+    let of = match (is_int, int) {
+        (false, _) => nat,
+        (true, Some(int)) => int,
+        (true, None) => return Ok(None),
+    };
+    let made = proof(
+        cx,
+        levels,
+        &mut run.locals,
+        &mut run.closure,
+        &run.terms,
+        &run.reasons,
+        node,
+        member,
+        run.depth,
+    )?;
+    Ok(made.map(|term| (term, equation(cx, of, atom, &value))))
+}
+
 /// What refuting one goal of linear arithmetic left.
 enum Refuted {
     /// The certificate with the problem it refutes, and the hypotheses the
@@ -6436,13 +6329,6 @@ fn equation(cx: &Cx, ty: &Value, left: &Value, right: &Value) -> Value {
         Some(eq) => Value::TypeCon(eq, vec![ty.clone(), left.clone(), right.clone()].into()),
         None => Value::Sort(lus_core::ids::LevelId::new(0), SortClass::Any),
     }
-}
-
-/// The goal of an equality hole again, which is the statement a lemma would
-/// have to have.
-fn equation_of(cx: &Cx, goal: (&Value, &Value, &Value)) -> Value {
-    let (ty, left, right) = goal;
-    equation(cx, ty, left, right)
 }
 
 /// The type and the two sides of a hypothesis that is an equality.
@@ -7015,11 +6901,7 @@ fn dependent_argument(
         return Ok(None);
     }
     let depends = depends_on(cx, levels, head)?;
-    let at = ConvAt {
-        depth,
-        mode: ConvMode::Full,
-        origin: Origin::CHECKER,
-    };
+    let at = full_at(depth);
     for number in 0..one.len() {
         let (Some(a), Some(b)) = (one.get(number), two.get(number)) else {
             continue;
@@ -7064,13 +6946,9 @@ fn depends_on(
         .map(|at| Value::var(Lvl(base.saturating_add(at))))
         .collect();
     let changed = base.saturating_add(count);
-    let at = ConvAt {
-        // The parameter that is changed takes a variable of its own, one past
-        // the parameters themselves.
-        depth: Lvl(changed.saturating_add(1)),
-        mode: ConvMode::Full,
-        origin: Origin::CHECKER,
-    };
+    // The parameter that is changed takes a variable of its own, one past
+    // the parameters themselves.
+    let at = full_at(Lvl(changed.saturating_add(1)));
     let mut found = Vec::with_capacity(count as usize);
     for number in 0..count {
         let mut other = here.clone();
@@ -7447,15 +7325,7 @@ fn mentioned_by_each(
     // A local the term does not name is never looked up, so reading the
     // term gives one answer for all of those: it is asked once for them,
     // and once for each local the term names.
-    let named: Option<Vec<Lvl>> = match variables_named(cx, term, depth) {
-        Ok(found) => Some(
-            found
-                .into_iter()
-                .filter_map(|ix| depth.0.checked_sub(ix.saturating_add(1)).map(Lvl))
-                .collect(),
-        ),
-        Err(_) => None,
-    };
+    let named = levels_named(cx, depth, term).ok();
     let mut others: Option<bool> = None;
     let mut found = Vec::new();
     for &level in open {
@@ -7958,15 +7828,23 @@ fn decided_kept(
     depth: Lvl,
 ) -> Result<TermId, CoreError> {
     let id = add_decided(cx, closing.goal, &closing.hypotheses, evidence);
+    decided_applied(cx, id, &closing.kept, depth)
+}
+
+/// A decided hole applied to these locals, as a term under `depth` binders.
+fn decided_applied(
+    cx: &mut Cx,
+    id: DecidedId,
+    locals: &[Lvl],
+    depth: Lvl,
+) -> Result<TermId, CoreError> {
     let head = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
-    if closing.kept.is_empty() {
+    if locals.is_empty() {
         return Ok(head);
     }
-    let mut args = Vec::with_capacity(closing.kept.len());
-    for level in &closing.kept {
-        let Some(ix) = level.to_index(depth) else {
-            return Err(CoreError::BadId);
-        };
+    let mut args = Vec::with_capacity(locals.len());
+    for level in locals {
+        let ix = level.to_index(depth).ok_or(CoreError::BadId)?;
         args.push(cx.store_mut().add(Term::Var(ix), Origin::CHECKER));
     }
     let range = cx.store_mut().add_terms(&args);
@@ -8022,36 +7900,28 @@ fn decided_closed(
     closing: &Closing,
     evidence: Evidence,
 ) -> Result<Value, CoreError> {
-    let body = decided_kept(cx, closing, evidence, scope.arity)?;
-    // Under no binder the metavariable is the term itself.
-    if scope.arity.0 == 0 {
-        return eval_at(cx, &Env::empty(), body, 0);
-    }
     // The body applies a decided hole to locals, and its proof was closed
     // when the hole was written: there is no `cong` or `cast` left to close.
-    let binders = scope_binders(cx, scope, scope.arity)?;
-    let telescope = cx.store_mut().add_telescope(&binders);
-    let function = cx
-        .store_mut()
-        .add(Term::Lam(telescope, body), Origin::CHECKER);
-    eval_at(cx, &Env::empty(), function, 0)
+    let body = decided_kept(cx, closing, evidence, scope.arity)?;
+    meta_of_body(cx, scope, body)
 }
 
 /// A decided hole of `goal`, a goal of the scope, as a term under the
-/// binders of the hole's metavariable: the `Decided` applied to the locals
+/// first `depth` binders of the scope: the `Decided` applied to the locals
 /// it reads.
 fn decided_body(
     cx: &mut Cx,
     scope: &Scope,
+    depth: Lvl,
     goal: &Value,
     terms: &[TermId],
     evidence: Evidence,
 ) -> Result<TermId, CoreError> {
-    match closing(cx, scope, scope.arity, goal, terms, &[])? {
-        Some(closing) => decided_kept(cx, &closing, evidence, scope.arity),
+    match closing(cx, scope, depth, goal, terms, &[])? {
+        Some(closing) => decided_kept(cx, &closing, evidence, depth),
         None => {
             let closed = closed_goal(cx, scope, goal)?;
-            decided_term(cx, closed, terms, evidence, scope.arity)
+            decided_term(cx, closed, terms, evidence, depth)
         }
     }
 }
@@ -8112,19 +7982,8 @@ fn decided_term(
     depth: Lvl,
 ) -> Result<TermId, CoreError> {
     let id = add_decided(cx, goal, hypotheses, evidence);
-    let head = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
-    if depth.0 == 0 {
-        return Ok(head);
-    }
-    let mut args = Vec::with_capacity(depth.0 as usize);
-    for at in 0..depth.0 {
-        let Some(ix) = Lvl(at).to_index(depth) else {
-            return Err(CoreError::BadId);
-        };
-        args.push(cx.store_mut().add(Term::Var(ix), Origin::CHECKER));
-    }
-    let range = cx.store_mut().add_terms(&args);
-    Ok(cx.store_mut().add(Term::App(head, range), Origin::CHECKER))
+    let every: Vec<Lvl> = (0..depth.0).map(Lvl).collect();
+    decided_applied(cx, id, &every, depth)
 }
 
 /// Writes one decided hole into the store.
@@ -8836,11 +8695,7 @@ fn taken_apart(
     taken: &[(Value, Value)],
     built: &Built,
 ) -> Result<bool, CoreError> {
-    let at = ConvAt {
-        depth,
-        mode: ConvMode::Full,
-        origin: Origin::CHECKER,
-    };
+    let at = full_at(depth);
     for (left, right) in taken {
         if convert(cx, levels, at, left, &built.left, &mut NoSolving)?.is_equal()
             && convert(cx, levels, at, right, &built.right, &mut NoSolving)?.is_equal()
@@ -8849,6 +8704,16 @@ fn taken_apart(
         }
     }
     Ok(false)
+}
+
+/// Whether two of these sides are written with constructors of one type:
+/// only such a pair can be equal through the closure.
+fn any_pair(lone: &[(TypeConId, Value, Value)]) -> bool {
+    lone.iter().enumerate().any(|(at, (former, _, _))| {
+        lone.iter()
+            .skip(at.saturating_add(1))
+            .any(|(other, _, _)| other == former)
+    })
 }
 
 /// An equation between two values written with a constructor, with its
@@ -8861,6 +8726,13 @@ struct Built {
 }
 
 impl Scope {
+    /// Whether a proof under every binder of the scope stands where the goal
+    /// is: no parameter of the goal was peeled, or who decides the goal
+    /// writes the lambda over them.
+    fn stands_under_all(&self) -> bool {
+        self.depth == self.arity || self.opened
+    }
+
     /// Forgets what was read of the facts, after one was added: the next
     /// goal reads them all again. The limits already met stay: the scope of
     /// the hole and the steps of its constructors met them, and the next
@@ -8889,16 +8761,15 @@ impl Decide<'_> {
             Ok(value) => Ok(value),
             Err(why) => {
                 let goal = scope.goal.clone();
-                match self.by_a_contradiction(cx, scope, &goal, parts)? {
+                match self.by_a_contradiction(cx, scope, &goal)? {
                     Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
                     None => {
                         // The goal `Empty` itself is read by 3.2 too: a
                         // hypothesis that two values differ, whose sides
                         // the closure makes equal, proves it.
                         let forced = force_at_with(cx, goal.clone(), 0, Unfolding::Yes)?;
-                        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
-                        let found = match is_empty_type(cx, &forced) && scope.depth == Lvl(arity) {
-                            true => self.by_a_difference(cx, levels, scope, parts)?,
+                        let found = match is_empty_type(cx, &forced) && scope.depth == scope.arity {
+                            true => self.by_a_difference(cx, levels, scope)?,
                             false => None,
                         };
                         match found {
@@ -8940,7 +8811,6 @@ impl Decide<'_> {
             return Ok(false);
         }
         let mut added = false;
-        let mut made = 0usize;
         // A round reads every fact again, and a pair it took apart before
         // gives nothing new.
         let mut taken: Vec<(Value, Value)> = Vec::new();
@@ -8950,24 +8820,7 @@ impl Decide<'_> {
             // The sides written with a constructor of an equation whose
             // other side is not.
             let mut lone: Vec<(TypeConId, Value, Value)> = Vec::new();
-            for fact in &scope.facts {
-                let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
-                    continue;
-                };
-                // Only an equation with a side written with a constructor is
-                // computed: the other side may compute to one.
-                let written = |cx: &mut Cx, side: &Value| {
-                    force_at_with(cx, side.clone(), 0, Unfolding::No)
-                        .map(|side| matches!(side, Value::Ctor(..)))
-                };
-                if !written(cx, &left)? && !written(cx, &right)? {
-                    continue;
-                }
-                let Some(former) = constructed_type(cx, &builtins, &ty)? else {
-                    continue;
-                };
-                let one = force_at_with(cx, left.clone(), 0, Unfolding::Yes)?;
-                let two = force_at_with(cx, right.clone(), 0, Unfolding::Yes)?;
+            for (former, ty, one, two, proof) in constructed_equations(cx, scope)? {
                 match (
                     matches!(one, Value::Ctor(..)),
                     matches!(two, Value::Ctor(..)),
@@ -8976,17 +8829,13 @@ impl Decide<'_> {
                     // where the scrutinee is defined as that, the two sides
                     // are one value and say nothing.
                     (true, true) => {
-                        let at = ConvAt {
-                            depth: scope.depth,
-                            mode: ConvMode::Full,
-                            origin: Origin::CHECKER,
-                        };
+                        let at = full_at(scope.depth);
                         if !convert(cx, levels, at, &one, &two, &mut NoSolving)?.is_equal() {
                             queue.push(Built {
                                 ty,
                                 left: one,
                                 right: two,
-                                proof: fact.value.clone(),
+                                proof,
                             });
                         }
                     }
@@ -8998,25 +8847,9 @@ impl Decide<'_> {
             if closed {
                 self.equal_constructors(cx, levels, scope, &lone, &mut queue)?;
             }
-            let mut found: Vec<(Value, TermId, String)> = Vec::new();
-            while let Some(built) = queue.pop() {
-                if taken_apart(cx, levels, scope.depth, &taken, &built)? {
-                    continue;
-                }
-                if made >= MAX_CONSTRUCTOR_STEPS {
-                    scope.note(constructors_cut());
-                    break;
-                }
-                made = made.saturating_add(1);
-                taken.push((built.left.clone(), built.right.clone()));
-                self.constructor_step(cx, levels, scope, built, &mut queue, &mut found)?;
-            }
+            let found = self.taken_steps(cx, levels, scope, queue, &mut taken)?;
             // A fact the scope has already is said once.
-            let at = ConvAt {
-                depth: scope.depth,
-                mode: ConvMode::Full,
-                origin: Origin::CHECKER,
-            };
+            let at = full_at(scope.depth);
             let mut new = false;
             for (ty, term, text) in found {
                 let mut known = false;
@@ -9081,18 +8914,13 @@ impl Decide<'_> {
         lone: &[(TypeConId, Value, Value)],
         queue: &mut Vec<Built>,
     ) -> Result<(), CoreError> {
-        let pairs = lone.iter().enumerate().any(|(at, (former, _, _))| {
-            lone.iter()
-                .skip(at.saturating_add(1))
-                .any(|(other, _, _)| other == former)
-        });
-        if !pairs {
+        if !any_pair(lone) {
             return Ok(());
         }
         // The closure over the equalities the hole holds, which a goal of
         // 3.1 reads its atoms into: it is read once for the scope.
         let outer = scope.noting.replace(Some(Vec::new()));
-        let read = self.atoms_closure(cx, levels, scope, Terms::new());
+        let read = self.kept_closure(cx, levels, scope, false, Terms::new());
         let nodes = match read {
             Ok(mut run) => {
                 let mut nodes = Vec::with_capacity(lone.len());
@@ -9134,12 +8962,7 @@ impl Decide<'_> {
             return Ok(None);
         }
         let lone = written_sides(cx, scope)?;
-        let pairs = lone.iter().enumerate().any(|(at, (former, _, _))| {
-            lone.iter()
-                .skip(at.saturating_add(1))
-                .any(|(other, _, _)| other == former)
-        });
-        if !pairs {
+        if !any_pair(&lone) {
             return Ok(None);
         }
         let mut nodes = Vec::with_capacity(lone.len());
@@ -9147,26 +8970,13 @@ impl Decide<'_> {
             nodes.push(run.add(cx, levels, run.depth, value)?);
         }
         let mut done = BTreeSet::new();
-        let mut made = 0usize;
         let mut taken: Vec<(Value, Value)> = Vec::new();
         // A round goes on only after a merge, which a new step made, so the
         // steps bound the rounds.
         loop {
             let mut queue: Vec<Built> = Vec::new();
             equal_pairs(cx, levels, run, &lone, &nodes, &mut done, &mut queue)?;
-            let mut found: Vec<(Value, TermId, String)> = Vec::new();
-            while let Some(built) = queue.pop() {
-                if taken_apart(cx, levels, scope.depth, &taken, &built)? {
-                    continue;
-                }
-                if made >= MAX_CONSTRUCTOR_STEPS {
-                    scope.note(constructors_cut());
-                    break;
-                }
-                made = made.saturating_add(1);
-                taken.push((built.left.clone(), built.right.clone()));
-                self.constructor_step(cx, levels, scope, built, &mut queue, &mut found)?;
-            }
+            let found = self.taken_steps(cx, levels, scope, queue, &mut taken)?;
             let mut merged = false;
             for (ty, term, _) in found {
                 let Some((_, left, right)) = sides_of_equation(cx, &ty)? else {
@@ -9200,15 +9010,35 @@ impl Decide<'_> {
 /// the equation is at, where one side of the equation is written so
 /// (`lang.md` 3.2).
 fn written_sides(cx: &mut Cx, scope: &Scope) -> Result<Vec<(TypeConId, Value, Value)>, CoreError> {
-    let builtins = *cx.signature().builtins();
     let mut lone = Vec::new();
+    for (former, ty, left, right, _) in constructed_equations(cx, scope)? {
+        for side in [left, right] {
+            if matches!(side, Value::Ctor(..)) {
+                lone.push((former, ty.clone(), side));
+            }
+        }
+    }
+    Ok(lone)
+}
+
+/// An equation of [`constructed_equations`].
+type Constructed = (TypeConId, Value, Value, Value, Value);
+
+/// The equations in scope at a `type` whose constructors say something of
+/// them, with a side written with a constructor: that `type`, the type the
+/// equation is at, its two sides as they compute, and its proof. Only such
+/// an equation is computed, since its other side may compute to a
+/// constructor (`lang.md` 3.2).
+fn constructed_equations(cx: &mut Cx, scope: &Scope) -> Result<Vec<Constructed>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let written = |cx: &mut Cx, side: &Value| {
+        force_at_with(cx, side.clone(), 0, Unfolding::No)
+            .map(|side| matches!(side, Value::Ctor(..)))
+    };
+    let mut found = Vec::new();
     for fact in &scope.facts {
         let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
             continue;
-        };
-        let written = |cx: &mut Cx, side: &Value| {
-            force_at_with(cx, side.clone(), 0, Unfolding::No)
-                .map(|side| matches!(side, Value::Ctor(..)))
         };
         if !written(cx, &left)? && !written(cx, &right)? {
             continue;
@@ -9216,14 +9046,11 @@ fn written_sides(cx: &mut Cx, scope: &Scope) -> Result<Vec<(TypeConId, Value, Va
         let Some(former) = constructed_type(cx, &builtins, &ty)? else {
             continue;
         };
-        for side in [left, right] {
-            let side = force_at_with(cx, side, 0, Unfolding::Yes)?;
-            if matches!(side, Value::Ctor(..)) {
-                lone.push((former, ty.clone(), side));
-            }
-        }
+        let one = force_at_with(cx, left, 0, Unfolding::Yes)?;
+        let two = force_at_with(cx, right, 0, Unfolding::Yes)?;
+        found.push((former, ty, one, two, fact.value.clone()));
     }
-    Ok(lone)
+    Ok(found)
 }
 
 /// The pairs of values written with a constructor that a closure makes
@@ -9238,50 +9065,75 @@ fn equal_pairs(
     done: &mut BTreeSet<(usize, usize)>,
     queue: &mut Vec<Built>,
 ) -> Result<(), CoreError> {
-    {
-        for (at, (former, ty, left)) in lone.iter().enumerate() {
-            for (other, (theirs, _, right)) in lone.iter().enumerate().skip(at.saturating_add(1)) {
-                let (Some(Some(one)), Some(Some(two))) = (nodes.get(at), nodes.get(other)) else {
-                    continue;
-                };
-                if former != theirs
-                    || one == two
-                    || done.contains(&(at, other))
-                    || !run.closure.same(*one, *two)
-                {
-                    continue;
-                }
-                done.insert((at, other));
-                let Some(term) = proof(
-                    cx,
-                    levels,
-                    &mut run.locals,
-                    &mut run.closure,
-                    &run.terms,
-                    &run.reasons,
-                    *one,
-                    *two,
-                    run.depth,
-                )?
-                else {
-                    continue;
-                };
-                let Some(value) = value_of(cx, run.depth, term) else {
-                    continue;
-                };
-                queue.push(Built {
-                    ty: ty.clone(),
-                    left: left.clone(),
-                    right: right.clone(),
-                    proof: value,
-                });
+    for (at, (former, ty, left)) in lone.iter().enumerate() {
+        for (other, (theirs, _, right)) in lone.iter().enumerate().skip(at.saturating_add(1)) {
+            let (Some(Some(one)), Some(Some(two))) = (nodes.get(at), nodes.get(other)) else {
+                continue;
+            };
+            if former != theirs
+                || one == two
+                || done.contains(&(at, other))
+                || !run.closure.same(*one, *two)
+            {
+                continue;
             }
+            done.insert((at, other));
+            let Some(term) = proof(
+                cx,
+                levels,
+                &mut run.locals,
+                &mut run.closure,
+                &run.terms,
+                &run.reasons,
+                *one,
+                *two,
+                run.depth,
+            )?
+            else {
+                continue;
+            };
+            let Some(value) = value_of(cx, run.depth, term) else {
+                continue;
+            };
+            queue.push(Built {
+                ty: ty.clone(),
+                left: left.clone(),
+                right: right.clone(),
+                proof: value,
+            });
         }
-        Ok(())
     }
+    Ok(())
 }
 
 impl Decide<'_> {
+    /// Takes apart each equation of the queue and those its steps add, past
+    /// the ones `taken` holds already, and gives what they say. `taken`
+    /// counts the steps of the whole reading, which
+    /// [`MAX_CONSTRUCTOR_STEPS`] bounds.
+    fn taken_steps(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        mut queue: Vec<Built>,
+        taken: &mut Vec<(Value, Value)>,
+    ) -> Result<Vec<(Value, TermId, String)>, CoreError> {
+        let mut found = Vec::new();
+        while let Some(built) = queue.pop() {
+            if taken_apart(cx, levels, scope.depth, taken, &built)? {
+                continue;
+            }
+            if taken.len() >= MAX_CONSTRUCTOR_STEPS {
+                scope.note(constructors_cut());
+                break;
+            }
+            taken.push((built.left.clone(), built.right.clone()));
+            self.constructor_step(cx, levels, scope, built, &mut queue, &mut found)?;
+        }
+        Ok(found)
+    }
+
     /// One equation between two values written with a constructor: `Empty`
     /// where the constructors differ, and the equation of each pair of
     /// fields where they are one.
@@ -9352,11 +9204,7 @@ impl Decide<'_> {
         let fresh: Vec<Value> = (0..count)
             .map(|at| Value::var(Lvl(depth.0.saturating_add(at))))
             .collect();
-        let at = ConvAt {
-            depth: Lvl(depth.0.saturating_add(count)),
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
+        let at = full_at(Lvl(depth.0.saturating_add(count)));
         let whole = quote(cx, depth, &built.ty, QuoteMode::Folded)?;
         let from = quote(cx, depth, &built.left, QuoteMode::Folded)?;
         let to = quote(cx, depth, &built.right, QuoteMode::Folded)?;
@@ -9378,11 +9226,7 @@ impl Decide<'_> {
             if !convert(cx, levels, at, &part, &open, &mut NoSolving)?.is_equal() {
                 continue;
             }
-            let same = ConvAt {
-                depth,
-                mode: ConvMode::Full,
-                origin: Origin::CHECKER,
-            };
+            let same = full_at(depth);
             if convert(cx, levels, same, first, second, &mut NoSolving)?.is_equal() {
                 continue;
             }
@@ -9476,7 +9320,6 @@ impl Decide<'_> {
         cx: &mut Cx,
         scope: &Scope,
         stated: &Value,
-        parts: &Parts,
     ) -> Result<Option<TermId>, CoreError> {
         if cx
             .signature()
@@ -9486,8 +9329,7 @@ impl Decide<'_> {
         {
             return Ok(None);
         }
-        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
-        if scope.depth != Lvl(arity) {
+        if scope.depth != scope.arity {
             return Ok(None);
         }
         let mut absurd = None;
@@ -9607,7 +9449,8 @@ impl Decide<'_> {
             return Ok(None);
         }
         // The scope is read again, to be opened under the parameter.
-        let mut scope = self.scope(cx, parts, site)?;
+        let mut scope = self.scope_of_site(cx, parts, site)?;
+        self.under_the_parameters(cx, &mut scope)?;
         self.content_steps(cx, levels, &mut scope)?;
         let outer = scope.depth;
         let held = scope.facts.len();
@@ -9626,7 +9469,7 @@ impl Decide<'_> {
                 fact.term = term;
             }
         }
-        let Some(mut term) = self.by_a_difference(cx, levels, &scope, parts)? else {
+        let Some(mut term) = self.by_a_difference(cx, levels, &scope)? else {
             return Ok(None);
         };
         // The proof stands under the parameters of the goal: one lambda
@@ -9659,14 +9502,13 @@ impl Decide<'_> {
         cx: &mut Cx,
         levels: &mut LevelGraph,
         scope: &Scope,
-        parts: &Parts,
     ) -> Result<Option<TermId>, CoreError> {
         for fact in &scope.facts {
             let Some((ty, left, right)) = differing(cx, &fact.ty)? else {
                 continue;
             };
             let noted = scope.notes.borrow().len();
-            let proved = self.equality_proof(cx, levels, scope, (&ty, &left, &right), parts)?;
+            let proved = self.equality_proof(cx, levels, scope, (&ty, &left, &right))?;
             let Ok(same) = proved else {
                 // What a reading that proved nothing met says nothing of
                 // the goal of the hole. The one closure read every
@@ -9806,6 +9648,7 @@ impl lus_core::valid_proof::Prover for Proves<'_, '_> {
                 Refuted::Proved(found, facts) => Some(decided_body(
                     cx,
                     self.scope,
+                    self.scope.arity,
                     goal,
                     &terms_of(&facts),
                     Evidence::Refuted(found),
@@ -9829,9 +9672,8 @@ impl lus_core::valid_proof::Prover for Proves<'_, '_> {
             }
         }
         let locals = lus_core::class::Locals::Types(&self.scope.types);
-        let held = Decide::held_in_program(self.scope);
         Ok(
-            match filled(cx, levels, locals, &held, ty, value, &known)? {
+            match filled(cx, levels, locals, &self.scope.program, ty, value, &known)? {
                 Filled::Yes(proof) => Some(quote(cx, self.scope.arity, &proof, QuoteMode::Folded)?),
                 Filled::No(_) => None,
             },
@@ -9840,8 +9682,8 @@ impl lus_core::valid_proof::Prover for Proves<'_, '_> {
 
     fn in_hand(&mut self, cx: &mut Cx, value: &Value) -> Result<bool, CoreError> {
         let locals = lus_core::class::Locals::Types(&self.scope.types);
-        let held = Decide::held_in_program(self.scope);
-        let held = |level: Lvl| held.get(level.0 as usize).copied().unwrap_or(false);
+        let program = &self.scope.program;
+        let held = |level: Lvl| program.get(level.0 as usize).copied().unwrap_or(false);
         lus_core::filled::in_hand(cx, locals, &held, value, 0)
     }
 }
