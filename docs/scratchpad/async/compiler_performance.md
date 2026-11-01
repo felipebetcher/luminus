@@ -259,8 +259,36 @@ rewind then undoes, counted once where attempts nest:
   on `ring`, -5.7% and -4.9% on `driver`.
 - **The others are not repeats.** A move changes the scope the statement
   is elaborated in, the second pass of a loop has its states, and a fuel
-  changes the definition. Avoiding them is elaborating once with what the
-  first pass would find deferred.
+  changes the definition. With the loops kept, 16.9% of the elaborating
+  thread's allocations on `evented` are still undone (`ring` 16.1%,
+  `driver` 8.6%): cuts of a record by field 5.9%, other moves and probes
+  3.4%, fuels 3.2%, second passes of loops 2.6%, walks of a `match` 1.5%.
+  90% of the places that ask a move ask it once, so remembering moves
+  across attempts saves little.
+- **Why a statement starts over.** What a move or a fuel binds goes in
+  front of the statement, and the terms made so far are held by the
+  functions still running, with indices that the new binders would
+  shift. Hash-consing makes the same node stand at several depths, so
+  they cannot be shifted after the fact either. Lean 4 starts over in the
+  same case (an auto-bound implicit restarts the header); Agda and Idris 2
+  bind generalized variables at the end, in signatures only; locally
+  nameless terms make inserting free but walk the body at every binder
+  closed, and Lean memoizes that lift to keep it bounded; nanobruijn (an
+  experimental Lean kernel in Rust) puts a lazy shift on every pointer,
+  2.5x faster on Mathlib and 22x slower on other tests; co-de Bruijn
+  weakens in O(1) and fights hash-consing. None is clearly cheaper than
+  the restarts it would remove, so the representation stays.
+- **A cut asked before the statement: measured, not taken.** 95% of the
+  cuts are asked at the depth where the statement starts, by a read of a
+  field through an address (`box.op.file`), and 40% of their cost is in
+  ten places of `evented`. But the cut comes out of the token search of
+  the call the read makes, so asking it first means elaborating the
+  field paths of a statement in a probe: 6236 statements run with tokens
+  held, 124 of them cut, so a probe pays only below about 350 allocations
+  a statement, less than one read costs.
+- **The id hasher mixed as rustc-hash 2: done.** Add and multiply each
+  word, rotate at the end: -0.2% instructions on `evented`, -0.16% on
+  `ring`. The same mix in the kernel's hasher changed nothing.
 
 ## The kernel beside the elaborator
 
