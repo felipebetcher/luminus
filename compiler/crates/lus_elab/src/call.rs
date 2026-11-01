@@ -971,7 +971,23 @@ fn match_with<'r>(
         }
         sequence.push((at, *written));
     }
-    for (at, written) in sequence {
+    // Each argument is checked against its binder as the arguments before
+    // it left it.
+    let check = |ctx: &mut Ctx<'_, 'r>,
+                 terms: &mut [Option<TermId>],
+                 (at, written): (usize, Written)|
+     -> Elab<'r, ()> {
+        let Some(binder) = list.get(at).copied() else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        given_by(ctx, binders, &metas, at, written.expr, terms, binder, call)?;
+        Ok(())
+    };
+    // A lambda for a tracked function type that is the last argument
+    // checked is checked after the tokens of the call (`lang.md` 2.3).
+    let mut last_lambda: Option<(usize, Written)> = None;
+    let count = sequence.len();
+    for (index, (at, written)) in sequence.into_iter().enumerate() {
         let Some(binder) = list.get(at).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
@@ -986,24 +1002,28 @@ fn match_with<'r>(
             later.push((at, written));
             continue;
         }
-        given_by(
-            ctx,
-            binders,
-            &metas,
-            at,
-            written.expr,
-            &mut terms,
-            binder,
-            call,
-        )?;
+        if index + 1 == count && tracked_lambda(ctx, binders, &metas, at, written.expr, binder)? {
+            last_lambda = Some((at, written));
+            continue;
+        }
+        check(ctx, &mut terms, (at, written))?;
     }
 
+    // A lambda that an argument which waited follows is checked where it
+    // stands, before them: what its body mentions from outside would be
+    // read after they took it.
+    let mut after_tokens: Vec<(usize, Written)> = Vec::new();
+    if let Some((at, written)) = last_lambda {
+        match later.is_empty() {
+            true => after_tokens.push((at, written)),
+            false => check(ctx, &mut terms, (at, written))?,
+        }
+    }
     // Then the ones that waited, in the order they were written, against the
     // binder types as the other arguments left them.
     later.sort_by_key(|(_, written)| written.place);
     // A lambda for a tracked function type whose type still holds an unknown
     // is checked after the tokens of the call are found (`lang.md` 2.3).
-    let mut after_tokens: Vec<(usize, Written)> = Vec::new();
     for (at, written) in later {
         let Some(binder) = list.get(at).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
@@ -1012,16 +1032,7 @@ fn match_with<'r>(
             after_tokens.push((at, written));
             continue;
         }
-        given_by(
-            ctx,
-            binders,
-            &metas,
-            at,
-            written.expr,
-            &mut terms,
-            binder,
-            call,
-        )?;
+        check(ctx, &mut terms, (at, written))?;
     }
 
     // A default the call left out is put in once the other entries are
@@ -1076,20 +1087,8 @@ fn match_with<'r>(
     // What the tokens found fixed is known to the lambdas that waited for
     // it. A request of such a lambda is asked inside its body, and is no
     // request of this call.
-    for (at, written) in after_tokens {
-        let Some(binder) = list.get(at).copied() else {
-            return Err(ElabError::Core(CoreError::BadId));
-        };
-        given_by(
-            ctx,
-            binders,
-            &metas,
-            at,
-            written.expr,
-            &mut terms,
-            binder,
-            call,
-        )?;
+    for waited in after_tokens {
+        check(ctx, &mut terms, waited)?;
     }
     let every = vec![true; list.len()];
     left_out_lengths(
@@ -2750,6 +2749,25 @@ fn waits<'r>(
     Ok(matches!(ctx.force(&ty)?, Value::Flex(..)))
 }
 
+/// Whether an argument is a lambda for a tracked function type. It captures
+/// no token, so no request of its call reads what its body did. Checked
+/// after the requests, its body is checked once, under every move that they
+/// ask in front of the statement (`lang.md` 2.3).
+fn tracked_lambda<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
+    metas: &[Value<'r>],
+    at: usize,
+    arg: ExprId,
+    binder: Binder,
+) -> Elab<'r, bool> {
+    if !matches!(ctx.expr(arg), Expr::Lambda { .. }) {
+        return Ok(false);
+    }
+    let ty = binder_type(ctx, binders, metas, at, binder)?;
+    Ok(matches!(ctx.force(&ty)?, Value::Pi(_, PiClass::Tracked)))
+}
+
 /// Whether an argument waits for the tokens of its call: a lambda for a
 /// tracked function type whose type still holds an unknown. The tokens of
 /// such a lambda are its binders, so its body finds nothing in a binder
@@ -2763,14 +2781,11 @@ fn waits_for_tokens<'r>(
     arg: ExprId,
     binder: Binder,
 ) -> Elab<'r, bool> {
-    if !matches!(ctx.expr(arg), Expr::Lambda { .. }) {
+    if !tracked_lambda(ctx, binders, metas, at, arg, binder)? {
         return Ok(false);
     }
     let ty = binder_type(ctx, binders, metas, at, binder)?;
     let ty = ctx.force(&ty)?;
-    if !matches!(ty, Value::Pi(_, PiClass::Tracked)) {
-        return Ok(false);
-    }
     let depth = ctx.depth();
     let (cx, _) = ctx.core_mut();
     Ok(!crate::unify::mentioned_metas(cx, depth, &ty)?.is_empty())
