@@ -726,11 +726,6 @@ impl Context {
     }
 }
 
-/// The place of a term, for a refusal or a level constraint.
-fn place<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Origin {
-    kernel.store.origin(term).unwrap_or(Origin::CHECKER)
-}
-
 /// The type of the name a `Fix` written in `cx` calls itself by: the
 /// function type of its binders to its result.
 ///
@@ -814,7 +809,7 @@ pub(crate) fn checked_type<S: Terms>(
     term: TermId,
 ) -> Result<Value, Refusal> {
     let store = kernel.store;
-    let at = place(kernel, term);
+    let at = kernel.place(term);
     let Some(node) = store.term(term) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -916,7 +911,7 @@ pub fn type_of<S: Terms>(
     cx: &Context,
     term: TermId,
 ) -> Result<Value, Refusal> {
-    let at = place(kernel, term);
+    let at = kernel.place(term);
     enter(kernel, at)?;
     let found = type_of_term(kernel, cx, term, at);
     leave(kernel);
@@ -984,10 +979,10 @@ fn type_of_term<S: Terms>(
             let (inner, mut levels) =
                 open_telescope(kernel, cx, telescope, kind, Binds::Function, at)?;
             let inner = held_by_kind(kernel, cx, &inner, read)?;
-            levels.push((is_type(kernel, &inner.erased(), body)?, place(kernel, body)));
+            levels.push((is_type(kernel, &inner.erased(), body)?, kernel.place(body)));
             if !gives_const(kernel, telescope) {
                 let result = eval(kernel, inner.env(), body)?;
-                gives_no_choice(kernel, &inner, &result, kind, place(kernel, body))?;
+                gives_no_choice(kernel, &inner, &result, kind, kernel.place(body))?;
             }
             if class == PiClass::Zero {
                 zero_function(kernel, cx, &inner, term, telescope, at)?;
@@ -1098,7 +1093,7 @@ fn check_in<S: Terms>(
     if let Some(Term::Let(id)) = kernel.store.term(term)
         && matches!(whnf(kernel, expected)?.kind(), ValueKind::Array(..))
     {
-        let at = place(kernel, term);
+        let at = kernel.place(term);
         enter(kernel, at)?;
         let checked = match let_body(kernel, cx, id, at) {
             Ok((inner, body)) => check(kernel, &inner, body, expected),
@@ -1128,7 +1123,7 @@ fn check_in<S: Terms>(
     if let Some(Term::Const(written, form)) = kernel.store.term(term)
         && matches!(whnf(kernel, expected)?.kind(), ValueKind::Array(..))
     {
-        let at = place(kernel, term);
+        let at = kernel.place(term);
         check(
             kernel,
             &cx.with_position(Position::Runtime),
@@ -1164,7 +1159,7 @@ fn ask_sorts<S: Terms>(
     expected: &Value,
 ) -> Result<Vec<MatchId>, Refusal> {
     let store = kernel.store;
-    let at = place(kernel, term);
+    let at = kernel.place(term);
     let mut asked = Vec::new();
     let mut term = term;
     let mut depth = depth;
@@ -1261,7 +1256,7 @@ fn check_asked<S: Terms>(
         (false, None) => type_of(kernel, cx, term)?,
     };
     let found = function_class(kernel, term, found, expected)?;
-    let at = place(kernel, term);
+    let at = kernel.place(term);
     if !fits(kernel, cx.depth(), &found, expected, at)? {
         return Err(kernel.refuse(at, Why::Mismatch));
     }
@@ -1281,7 +1276,7 @@ fn class_fits<S: Terms>(
     term: TermId,
     expected: &Value,
 ) -> Result<(), Refusal> {
-    let at = place(kernel, term);
+    let at = kernel.place(term);
     enter(kernel, at)?;
     let fitted = class_fits_step(kernel, cx, term, expected, at);
     leave(kernel);
@@ -1539,7 +1534,7 @@ fn open_telescope<S: Terms>(
     let mut levels = Vec::with_capacity(list.len());
     for binder in list {
         let (level, next) = open_binder(kernel, &inner, &binder, kind, of)?;
-        levels.push((level, place(kernel, binder.ty)));
+        levels.push((level, kernel.place(binder.ty)));
         inner = next;
     }
     Ok((inner, levels))
@@ -1556,7 +1551,7 @@ fn open_binder<S: Terms>(
 ) -> Result<(Level, Context), Refusal> {
     let level = is_type(kernel, &cx.erased(), binder.ty)?;
     let ty = eval(kernel, cx.env(), binder.ty)?;
-    class::check_written(kernel, cx, binder.written, &ty, place(kernel, binder.ty))?;
+    class::check_written(kernel, cx, binder.written, &ty, kernel.place(binder.ty))?;
     // A key and a ghost are no runtime variables (`lang.md` 2.15).
     // A binder is held as its function holds it (`lang.md` 1.2): every
     // one at `0` in an erased function; in a tracked one, one declared
@@ -1576,7 +1571,7 @@ fn open_binder<S: Terms>(
         && matches!(counted, Class::One | Class::Many)
         && formation::holds_choice(kernel, cx, &ty)?
     {
-        return Err(kernel.refuse(place(kernel, binder.ty), Why::Chosen));
+        return Err(kernel.refuse(kernel.place(binder.ty), Why::Chosen));
     }
     let closedness = if binder.key {
         Closedness::Key
@@ -2415,7 +2410,7 @@ fn app_type<S: Terms>(
     });
     let fun_ty = match (hole, at_site) {
         (Some(_), Some((goal, _))) => eval(kernel, &Env::new(), goal)?,
-        (Some(id), None) => decided_goal(kernel, id, place(kernel, fun))?,
+        (Some(id), None) => decided_goal(kernel, id, kernel.place(fun))?,
         (None, _) => type_of(kernel, cx, fun)?,
     };
     // A goal that is a type over its own binders is one at any arguments,
@@ -2470,7 +2465,7 @@ fn app_type<S: Terms>(
     for (number, (binder, &arg)) in list.iter().zip(args).enumerate() {
         let expected = binder_type(kernel, telescope, binder, &values)?;
         if let Some((site, _, levels)) = &mut site {
-            let stands = place(kernel, binder.ty);
+            let stands = kernel.place(binder.ty);
             if number >= opened {
                 levels.push((is_type(kernel, site, binder.ty)?, stands));
             }
@@ -2506,7 +2501,7 @@ fn app_type<S: Terms>(
         };
         match held {
             Some(id) => {
-                let found = global_type(kernel, id, place(kernel, arg))?;
+                let found = global_type(kernel, id, kernel.place(arg))?;
                 if !crate::conv::conv(kernel, arg_cx.depth(), &found, &expected)? {
                     return Err(kernel.refuse_at(arg, Why::Mismatch));
                 }
@@ -2557,11 +2552,11 @@ fn app_type<S: Terms>(
         values.push(value);
     }
     if let Some((site, body, mut levels)) = site {
-        levels.push((is_type(kernel, &site, body)?, place(kernel, body)));
+        levels.push((is_type(kernel, &site, body)?, kernel.place(body)));
         sort_above(kernel, &levels, at);
     }
     if let Some(id) = hole {
-        let at = place(kernel, fun);
+        let at = kernel.place(fun);
         // A certificate is checked once over the binders of its goal; one
         // that holds only with what the site refined is read there. What
         // `readings_of` collects is the reading at the site.
@@ -2732,7 +2727,7 @@ fn let_body<S: Terms>(
     };
     is_type(kernel, &cx.erased(), data.ty)?;
     let ty = eval(kernel, cx.env(), data.ty)?;
-    class::check_written(kernel, cx, data.written, &ty, place(kernel, data.ty))?;
+    class::check_written(kernel, cx, data.written, &ty, kernel.place(data.ty))?;
     if data.written != Written::Ghost
         && (action::is_action_call(kernel, cx, data.value)?
             || action::calls_tracked(kernel, cx, data.value)?)
@@ -2746,7 +2741,7 @@ fn let_body<S: Terms>(
         && matches!(class, Class::One | Class::Many)
         && formation::holds_choice(kernel, cx, &ty)?
     {
-        return Err(kernel.refuse(place(kernel, data.ty), Why::Chosen));
+        return Err(kernel.refuse(kernel.place(data.ty), Why::Chosen));
     }
     let value_cx = cx.under(class);
     check_in(kernel, &value_cx, data.value, &ty, true)?;
@@ -3374,7 +3369,7 @@ fn runtime_parts<S: Terms>(
     args: &[TermId],
     at: TermId,
 ) -> Result<Vec<TermId>, Refusal> {
-    let list = binders(kernel, telescope, place(kernel, at))?;
+    let list = binders(kernel, telescope, kernel.place(at))?;
     if list.len() != args.len() {
         return Err(kernel.refuse_at(at, Why::Arity));
     }
@@ -3725,7 +3720,7 @@ fn goal_is_type<S: Terms>(kernel: &mut Kernel<'_, S>, goal: TermId) -> Result<()
     let Some(Term::Pi(telescope, body, PiClass::Computed)) = kernel.store.term(goal) else {
         return is_type(kernel, &cx, goal).map(|_| ());
     };
-    let at = place(kernel, goal);
+    let at = kernel.place(goal);
     let inner = open_scope(kernel, telescope, at)?;
     is_type(kernel, &inner.erased(), body).map(|_| ())
 }

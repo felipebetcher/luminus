@@ -352,11 +352,6 @@ pub(crate) fn step<S: Terms>(kernel: &mut Kernel<'_, S>, at: Origin) -> Result<(
     Ok(())
 }
 
-/// The place of a term, for a refusal.
-fn place<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Origin {
-    kernel.store.origin(term).unwrap_or(Origin::CHECKER)
-}
-
 // ---- evaluation ---------------------------------------------------------------
 
 /// Evaluates `term` under `env`. A `match` with no branch for its scrutinee
@@ -417,7 +412,7 @@ pub fn eval<S: Terms>(
         None => facts(kernel, term)?.shared(),
     };
     let made = kernel.cache.placeholders;
-    let at = place(kernel, term);
+    let at = kernel.place(term);
     enter(kernel, at)?;
     begin(kernel);
     let value = eval_term(kernel, env, term, node, at);
@@ -1366,7 +1361,7 @@ fn facts<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts
     if let Some(known) = kernel.terms.get(&term) {
         return Ok(known.clone());
     }
-    let at = place(kernel, term);
+    let at = kernel.place(term);
     let Some(node) = kernel.store.term(term) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -2262,7 +2257,7 @@ fn unfold_global<S: Terms>(
     else {
         return Ok(None);
     };
-    let at = place(kernel, body);
+    let at = kernel.place(body);
     step(kernel, at)?;
     let body = match constant_type(kernel, id)? {
         // A constant is a value in hand that is closed: a type names it by
@@ -2336,7 +2331,7 @@ fn unfold_fix<S: Terms>(
     if data.unfold == Unfold::Opaque {
         return Ok(None);
     }
-    let at = place(kernel, data.body);
+    let at = kernel.place(data.body);
     let itself = Value::new(ValueKind::Fix(id, env.clone(), Few::new()));
     if is_stateless_loop(kernel, id) {
         step(kernel, at)?;
