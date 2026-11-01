@@ -123,3 +123,51 @@ grow. Compare with how smalltt's glued values bound the same memo.
 Two smaller targets: shrink the store's vectors and the metas' vector to
 their length before the kernel copies the store, and drop the entries of
 released metas that no later term names.
+
+## Where a statement's cost goes, and what is larger than a small fix
+
+Measured on `std/evented.lus` (82G instructions, 14,560 statements, about
+5.6M instructions a statement). No single cause: the elaborator's time is
+deciding holes (~30%), the class of types (~12%), the passes per
+definition (~10%, legitimate work), checkpoint and rewind (~7%), tokens
+(~6%) and unification (~6%), and each repeats when a statement is
+elaborated again. The cost is not the length of a definition: small
+definitions over `Tasks` with a loop cost 10 to 13 ms a line, against
+0.4 ms on average. `touch_bells` (30 lines, 380 ms): its calls outside the
+loop cost 2 to 7 ms, an empty loop 60 ms, one call with an implicit
+`below` inside it 50 ms more.
+
+Ruled out by measurement: the allocator (a never-free bump allocator gives
+−1.6% instructions and is slower on the clock); the global value cache
+kept across solved metas (no gain); the passes over each loop body (1.5
+passes a loop, the discarded first pass is 2.4%).
+
+Done on `perf/checker-small` (together −8.6% instructions on
+`evented`, −9.4% on `ring`): rings before the content steps; a
+checkpoint and a rewind that changed no entry keep the evaluator's
+caches; a rewind drops only the origins it cut.
+
+Larger, not done:
+
+- **Reuse a hole's decision across a rewind.** Of 2,205 decisions in
+  `evented`, 1,259 repeat one already made for the same site, the same
+  meta type and the same answer: 50% of the decision time. They come from
+  the second pass of a loop, from hoisting and from statement retries.
+  The proof is a term in a store the rewind cuts, so the cache must keep
+  it outside the store, or keep the terms it stands on (as
+  `note_kept_terms` does for values). Estimated −10 to −15%.
+- **Fewer elaborations of a statement.** A loop is elaborated to find its
+  hidden states and again with them; a statement that needs a move or a
+  part bound in front is undone and elaborated again. Every hole, class
+  and token scan inside repeats. Elaborating once with what the first
+  pass finds deferred, as rustc's typeck defers obligations, would remove
+  the repeat at its source.
+- **Content steps only for the facts a goal reaches.** Rings before the
+  steps already skips them when a ring proves the goal; when none does,
+  the steps still read every fact of the scope. Running them over the
+  ring that failed first, then the whole scope, needs the steps to take a
+  subset of the facts.
+- **Class formula under `held && known`.** Never kept (23k
+  recomputations, ~3%); keeping it is a fourth table beside the three
+  kept formulas, and the rewind forgetting every formula is the larger
+  half.
