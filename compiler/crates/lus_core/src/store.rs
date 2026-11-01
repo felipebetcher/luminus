@@ -13,6 +13,7 @@ mod compact;
 
 pub use compact::Tail;
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -122,6 +123,27 @@ impl StoreMark {
     }
 }
 
+/// How many of the last rewrites [`TermStore::stands`] looks back over. A
+/// read older than that is read again, whatever the rewrites cut.
+const CUTS_KEPT: usize = 256;
+
+/// What a read of the store stands on: how many rewrites there had been
+/// when it was made, and how long each list was then.
+///
+/// # Invariants
+///
+/// It was taken from one store with [`TermStore::stamp`], and says something
+/// of that store only.
+///
+/// # Called by
+///
+/// [`TermStore::stamp`], [`TermStore::stands`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StoreStamp {
+    rewrites: u64,
+    held: StoreMark,
+}
+
 /// Holds every term of a run and the side lists they point into.
 ///
 /// # Invariants
@@ -213,6 +235,11 @@ pub struct TermStore {
     /// nothing was. A copy that stopped at a mark is still a prefix of this
     /// store while the mark lies within it.
     kept: Option<StoreMark>,
+    /// For each of the last [`CUTS_KEPT`] rewrites, oldest first, the count
+    /// it brought `rewrites` to, and how far back each list was cut, and
+    /// the oldest node overwritten or put back, by it and by every rewrite
+    /// after it.
+    cuts: VecDeque<(u64, StoreMark)>,
 }
 
 /// The table of what each `match` reads. It is read through a shared
@@ -349,8 +376,9 @@ impl TermStore {
                 *node = term;
                 *from = origin;
                 self.named.clear();
-                self.rewrites = self.rewrites.saturating_add(1);
-                self.cut_to_node(at);
+                let mut cut = self.mark();
+                cut.terms = at;
+                self.rewritten(Some(cut));
                 true
             }
             _ => false,
@@ -770,10 +798,13 @@ impl TermStore {
     ///
     /// Linear in what was added since `mark`: it takes each dropped node out of the
     /// table of shared nodes or the slots of the leaves, then truncates every list.
-    /// It also calls [`TermStore::rewind_overwrites`], which empties the cache of
-    /// decided holes and the table of what each `match` names, so every entry of
-    /// both is read again after a rewind, whatever the mark. A rewind taken to ask
-    /// and be thrown away therefore costs the whole cache, not only what it added.
+    /// Like [`TermStore::rewind_overwrites`] it puts back the nodes overwritten
+    /// since and empties the cache of decided holes and the table of what each
+    /// `match` names, so every entry of both is read again after a rewind,
+    /// whatever the mark. A rewind taken to ask and be thrown away therefore costs
+    /// the whole cache, not only what it added. Noting the cut for
+    /// [`TermStore::stands`] lowers the cuts of the rewrites before it that it
+    /// cuts below, newest first.
     ///
     /// # Invariants
     ///
@@ -782,11 +813,15 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// `lus_elab::ctx::Ctx::go_back`, `lus_elab::holes::same_value`,
-    /// `lus_elab::holes::same_zonk`.
+    /// `lus_elab::ctx::Ctx::go_back`, `lus_elab::ctx::Ctx::goal_text`,
+    /// `lus_elab::holes::same_value`, `lus_elab::holes::same_zonk`.
     pub fn rewind(&mut self, mark: StoreMark) {
-        self.cut_to(mark);
-        self.rewind_overwrites(mark);
+        let oldest = self.put_back(mark);
+        let mut cut = mark;
+        if let Some(at) = oldest {
+            cut.terms = cut.terms.min(at);
+        }
+        self.rewritten(Some(cut));
         for at in mark.terms..self.terms.len() {
             let id = TermId::new(count(at));
             if let Some(slot) = self.leaf_of(id) {
@@ -832,11 +867,22 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// [`TermStore::rewind`].
+    /// `lus_elab::ctx::Ctx::go_back`.
     pub fn rewind_overwrites(&mut self, mark: StoreMark) {
+        let cut = self.put_back(mark).map(|at| {
+            let mut cut = self.mark();
+            cut.terms = at;
+            cut
+        });
+        self.rewritten(cut);
+    }
+
+    /// Puts each node from before `mark` that was overwritten since as it
+    /// was there, empties the cache of decided holes and the table of what
+    /// each `match` names, and gives the oldest node it put back.
+    fn put_back(&mut self, mark: StoreMark) -> Option<usize> {
         self.zonked.clear();
         self.named.clear();
-        self.rewrites = self.rewrites.saturating_add(1);
         let before = count(mark.terms);
         let mut oldest = None;
         while self.overwritten.len() > mark.overwritten {
@@ -852,9 +898,80 @@ impl TermStore {
                 oldest = Some(oldest.unwrap_or(at).min(at));
             }
         }
-        if let Some(at) = oldest {
-            self.cut_to_node(at);
+        oldest
+    }
+
+    /// Counts one rewrite, which cut each list back to `cut` and changed no
+    /// node below its `terms`, or changed nothing the store held when
+    /// `cut` is `None`. It notes the cut for a copy and for
+    /// [`TermStore::stands`].
+    fn rewritten(&mut self, cut: Option<StoreMark>) {
+        self.rewrites = self.rewrites.saturating_add(1);
+        if let Some(cut) = cut {
+            self.cut_to(cut);
         }
+        let mut lowest = cut.unwrap_or(StoreMark::NOTHING);
+        lowest.overwritten = usize::MAX;
+        // Each entry holds the lowest cut of its rewrite and every later
+        // one, so an entry this cut does not lower has every older entry
+        // at or below it too.
+        for (_, held) in self.cuts.iter_mut().rev() {
+            let both = held.lowest(lowest);
+            if both == *held {
+                break;
+            }
+            *held = both;
+        }
+        if self.cuts.len() >= CUTS_KEPT {
+            self.cuts.pop_front();
+        }
+        self.cuts.push_back((self.rewrites, lowest));
+    }
+
+    /// Where the store stands now, for a read made from it: a later
+    /// [`TermStore::stands`] says whether it still reads the same.
+    ///
+    /// # Cost
+    ///
+    /// Constant: the count of rewrites and the length of each list.
+    pub fn stamp(&self) -> StoreStamp {
+        StoreStamp {
+            rewrites: self.rewrites,
+            held: self.mark(),
+        }
+    }
+
+    /// Whether everything the store held at `stamp` is as it was there: no
+    /// rewrite since cut a list below its length then, or changed a node
+    /// it held. A value read from the store before `stamp` was taken still
+    /// reads the same nodes, so a rewind to a mark taken after it, such as
+    /// one that takes back the terms written to print a goal, leaves it
+    /// standing.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one look at the cut of the first rewrite after `stamp`. A
+    /// stamp older than the last [`CUTS_KEPT`] rewrites does not stand.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::read_scope`, `lus_elab::reads::Reads::prepared`,
+    /// `lus_elab::reads::Reads::binder_type`, `lus_elab::holes::Decide::run`.
+    pub fn stands(&self, stamp: StoreStamp) -> bool {
+        if stamp.rewrites == self.rewrites {
+            return true;
+        }
+        let Some((first, _)) = self.cuts.front() else {
+            return false;
+        };
+        let after = stamp
+            .rewrites
+            .checked_add(1)
+            .and_then(|next| next.checked_sub(*first))
+            .and_then(|at| usize::try_from(at).ok());
+        after
+            .and_then(|at| self.cuts.get(at))
+            .is_some_and(|(_, lowest)| stamp.held.within(*lowest))
     }
 
     // ---- copies --------------------------------------------------------------
@@ -1128,14 +1245,6 @@ impl TermStore {
     fn cut_to(&mut self, mark: StoreMark) {
         let now = self.mark();
         self.kept = Some(self.kept.unwrap_or(now).lowest(mark));
-    }
-
-    /// Notes that the node at `at` changed: a copy holds no node from it on
-    /// as it now stands.
-    fn cut_to_node(&mut self, at: usize) {
-        let mut mark = self.mark();
-        mark.terms = at;
-        self.cut_to(mark);
     }
 }
 
@@ -1721,6 +1830,25 @@ impl Terms for StoreCopy {
 }
 
 impl StoreMark {
+    /// A cut that cuts no list.
+    const NOTHING: StoreMark = StoreMark {
+        terms: usize::MAX,
+        binders: usize::MAX,
+        telescopes: usize::MAX,
+        term_lists: usize::MAX,
+        branch_lists: usize::MAX,
+        name_lists: usize::MAX,
+        lets: usize::MAX,
+        matches: usize::MAX,
+        fixes: usize::MAX,
+        decided: usize::MAX,
+        evidence: usize::MAX,
+        forms: usize::MAX,
+        nats: usize::MAX,
+        strings: usize::MAX,
+        overwritten: usize::MAX,
+    };
+
     /// The shorter of the two lengths of each list.
     fn lowest(self, other: StoreMark) -> StoreMark {
         StoreMark {
@@ -2120,6 +2248,73 @@ mod tests {
         assert!(store.delta_since(mark, &roots, &mut reached).is_none());
         store.rewind_overwrites(before);
         assert!(store.delta_since(mark, &roots, &mut reached).is_none());
+    }
+
+    #[test]
+    fn a_read_stands_past_a_rewind_to_a_mark_taken_after_it() {
+        let mut store = TermStore::new();
+        let one = store.add_apart(Term::Integer(IntegerType::U64, 1), Origin(1));
+        let read = store.stamp();
+        // Terms written and taken back, as for the text of a goal.
+        let mark = store.mark();
+        let _ = store.add(Term::Integer(IntegerType::U64, 2), Origin(2));
+        let inside = store.stamp();
+        store.rewind(mark);
+        assert!(store.stands(read));
+        // A read of what was taken back stands no more.
+        assert!(!store.stands(inside));
+        // A rewind below the read cuts what it read, even once the store
+        // grows back to where it was.
+        let mark = store.mark();
+        let _ = store.add(Term::Integer(IntegerType::U64, 3), Origin(3));
+        let later = store.stamp();
+        store.rewind(mark);
+        let start = TermStore::new().mark();
+        store.rewind(start);
+        let again = store.add_apart(Term::Integer(IntegerType::U64, 4), Origin(4));
+        assert_eq!(again, one);
+        assert!(!store.stands(read));
+        assert!(!store.stands(later));
+    }
+
+    #[test]
+    fn a_read_stands_past_an_overwrite_of_a_node_made_after_it() {
+        let mut store = TermStore::new();
+        let one = store.add_apart(Term::Integer(IntegerType::U64, 1), Origin(1));
+        let read = store.stamp();
+        let two = store.add_apart(Term::Integer(IntegerType::U64, 2), Origin(2));
+        let mark = store.mark();
+        assert!(store.overwrite(two, Term::Integer(IntegerType::U64, 3), Origin(3)));
+        assert!(store.stands(read));
+        // Putting back a node made after the read changes nothing it read.
+        store.rewind_overwrites(mark);
+        assert!(store.stands(read));
+        // A node the read held is written over, or put back.
+        let both = store.stamp();
+        assert!(store.overwrite(one, Term::Integer(IntegerType::U64, 4), Origin(4)));
+        assert!(!store.stands(read));
+        assert!(!store.stands(both));
+        let after = store.stamp();
+        store.rewind_overwrites(mark);
+        assert!(!store.stands(after));
+    }
+
+    #[test]
+    fn a_read_older_than_the_cuts_kept_does_not_stand() {
+        let mut store = TermStore::new();
+        let _ = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
+        let read = store.stamp();
+        let taken_back = |store: &mut TermStore| {
+            let mark = store.mark();
+            let _ = store.add(Term::Integer(IntegerType::U64, 2), Origin(2));
+            store.rewind(mark);
+        };
+        for _ in 0..CUTS_KEPT {
+            taken_back(&mut store);
+            assert!(store.stands(read));
+        }
+        taken_back(&mut store);
+        assert!(!store.stands(read));
     }
 
     #[test]
