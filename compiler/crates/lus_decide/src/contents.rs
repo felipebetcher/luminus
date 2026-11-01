@@ -1167,21 +1167,26 @@ impl Run<'_, '_> {
     /// A list with no constructor at its head, rewritten by an `Eq`
     /// hypothesis in scope whose other side has one (`lang.md` 3.2).
     fn by_hypothesis(&mut self, value: &Value, path: &[u32]) -> Result<Option<Value>, CoreError> {
-        let hypotheses = self.scope.hypotheses.clone();
-        for (at, (proof, ty)) in hypotheses.iter().enumerate() {
-            let Some((a_ty, left, right)) = self.sides_of_eq(ty)? else {
+        for at in 0..self.scope.hypotheses.len() {
+            let Some((proof, ty)) = self.scope.hypotheses.get(at).cloned() else {
+                continue;
+            };
+            let Some((a_ty, left, right)) = self.sides_of_eq(&ty)? else {
                 continue;
             };
             let number = u32::try_from(at).unwrap_or(u32::MAX);
-            let proof = self.quote(proof)?;
-            if self.convertible(value, &left)? && self.known_list(&right)? {
+            // The head of the other side is read first: it is one force,
+            // where the conversion may unfold both sides.
+            if self.known_list(&right)? && self.convertible(value, &left)? {
+                let proof = self.quote(&proof)?;
                 self.push_step(Rule::Hypothesis(number), path, value, &right, a_ty, proof);
                 return Ok(Some(right));
             }
-            if self.convertible(value, &right)? && self.known_list(&left)? {
+            if self.known_list(&left)? && self.convertible(value, &right)? {
                 let Some(sym) = self.cx.signature().builtins().global(Known::PreludeSym) else {
                     continue;
                 };
+                let proof = self.quote(&proof)?;
                 let ty = self.quote(&a_ty)?;
                 let (one, two) = (self.quote(&left)?, self.quote(&right)?);
                 let turned = self.app(Term::Global(sym), &[ty, one, two, proof]);
