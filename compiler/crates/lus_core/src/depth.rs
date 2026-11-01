@@ -97,7 +97,7 @@ pub fn reaches(
 ) -> Result<(Vec<Reach>, Vec<usize>), CoreError> {
     let depth = Depth {
         found: Vec::new(),
-        known: known.to_vec(),
+        known,
         used: Vec::new(),
     };
     let mut walk = Walk::new(cx, levels, locals, depth);
@@ -278,19 +278,19 @@ pub fn depth_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreE
 }
 
 /// The rules of `depth`.
-struct Depth {
+struct Depth<'k> {
     /// What was reached so far.
     found: Vec<Reach>,
     /// The type of each fact on a depth in scope, `Le(depth(P), e)` or a
     /// function type that ends in one.
-    known: Vec<Value>,
+    known: &'k [Value],
     /// The places in `known` of the facts that bounded a part, in the order
     /// first used.
     used: Vec<usize>,
 }
 
 /// Records one thing the type reaches, where the walk stands.
-fn reach(walk: &mut Walk<'_, Depth>, bound: Value, ty: Value, computed: bool) {
+fn reach(walk: &mut Walk<'_, Depth<'_>>, bound: Value, ty: Value, computed: bool) {
     let (under, path) = (walk.under(), walk.path());
     walk.rules.found.push(Reach {
         bound,
@@ -305,9 +305,9 @@ fn reach(walk: &mut Walk<'_, Depth>, bound: Value, ty: Value, computed: bool) {
 /// bounds it by, `depth(Q)`, read where it stands: the walk of `Q` there
 /// (`lang.md` 3.6). With no such fact it reaches `depth` of itself. A fact
 /// whose bound is no `depth(Q)` is no bound of a part: it is a fact of 3.1.
-fn bounded(walk: &mut Walk<'_, Depth>, ty: Value, rec: u32) -> Result<(), CoreError> {
+fn bounded(walk: &mut Walk<'_, Depth<'_>>, ty: Value, rec: u32) -> Result<(), CoreError> {
     let depth = walk.level();
-    let known = walk.rules.known.clone();
+    let known = walk.rules.known;
     for (number, fact) in known.iter().enumerate() {
         let Some(bound) =
             crate::check::nosize::depth_bound_by(walk.cx, walk.levels, depth, (fact, &ty), rec)?
@@ -326,7 +326,7 @@ fn bounded(walk: &mut Walk<'_, Depth>, ty: Value, rec: u32) -> Result<(), CoreEr
 }
 
 /// A part that nothing computes reaches `depth` of itself.
-fn atom(walk: &mut Walk<'_, Depth>, ty: Value) -> Result<(), CoreError> {
+fn atom(walk: &mut Walk<'_, Depth<'_>>, ty: Value) -> Result<(), CoreError> {
     let depth = walk.cx.signature().builtins().global(Known::PreludeDepth);
     let depth = depth.ok_or(CoreError::Malformed)?;
     let args: Args = Rc::from(vec![ty.clone()]);
@@ -335,7 +335,7 @@ fn atom(walk: &mut Walk<'_, Depth>, ty: Value) -> Result<(), CoreError> {
     Ok(())
 }
 
-impl Rules for Depth {
+impl Rules for Depth<'_> {
     type Answer = ();
 
     const SELF_AT: SelfAt = SelfAt::All;
@@ -343,12 +343,12 @@ impl Rules for Depth {
     fn neutral() {}
 
     /// Every bound is collected.
-    fn goes_on(_: &Walk<'_, Depth>, _: &()) -> bool {
+    fn goes_on(_: &Walk<'_, Depth<'_>>, _: &()) -> bool {
         true
     }
 
     fn declared(
-        walk: &mut Walk<'_, Depth>,
+        walk: &mut Walk<'_, Depth<'_>>,
         id: GlobalId,
         args: &[Value],
         whole: Value,
@@ -401,7 +401,7 @@ impl Rules for Depth {
     /// A function type of class `0`, erased or tracked, is read. One that
     /// runs holds a code address and no token.
     fn function(
-        walk: &mut Walk<'_, Depth>,
+        walk: &mut Walk<'_, Depth<'_>>,
         whole: &Value,
         _: u32,
     ) -> Result<Option<()>, CoreError> {
@@ -413,7 +413,7 @@ impl Rules for Depth {
 
     /// A type variable, an application of a variable, and a field of a
     /// declared value are atoms. Any other type reaches nothing.
-    fn leaf(walk: &mut Walk<'_, Depth>, whole: Value, rec: u32) -> Result<(), CoreError> {
+    fn leaf(walk: &mut Walk<'_, Depth<'_>>, whole: Value, rec: u32) -> Result<(), CoreError> {
         match whole {
             Value::Rigid(Head::Var(_) | Head::Global(_), _) => bounded(walk, whole, rec),
             _ => Ok(()),

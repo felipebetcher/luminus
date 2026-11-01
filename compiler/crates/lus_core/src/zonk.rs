@@ -153,7 +153,7 @@ fn zonk_decided(cx: &mut Cx, id: DecidedId, rec: u32) -> Result<DecidedId, CoreE
     // goal, the locals and then the parameters.
     let mut certificate = data.certificate;
     if let Some(at) = data.certificate
-        && let Some(crate::store::Evidence::Term(proof)) = cx.store().evidence(at).cloned()
+        && let Some(&crate::store::Evidence::Term(proof)) = cx.store().evidence(at)
     {
         let zonked = zonk_at(cx, proof_binders(cx, data.goal), proof, rec)?;
         if zonked != proof {
@@ -590,7 +590,9 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
         }
         Value::Tuple(_, fields) => unsolved_in_values(cx, fields, next),
         Value::TypeCon(_, args) | Value::Ctor(_, args) => unsolved_in_values(cx, args, next),
-        Value::Array(parts) => unsolved_in_values(cx, &[parts.0.clone(), parts.1.clone()], next),
+        Value::Array(parts) => {
+            unsolved_in_value(cx, &parts.0, next).or_else(|| unsolved_in_value(cx, &parts.1, next))
+        }
     }
 }
 
