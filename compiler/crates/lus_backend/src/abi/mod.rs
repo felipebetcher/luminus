@@ -324,7 +324,7 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
             // words, so it crosses through memory; it is handed over from a
             // block and comes back into one, and no leaf of it is listed.
             let leaves = match program.layout_leaves(id) {
-                Err(LeavesError::TooMany(_) | LeavesError::TooManyInArray) => Vec::new(),
+                Err(LeavesError::TooMany(_)) => Vec::new(),
                 Err(LeavesError::Cycle(_) | LeavesError::Unknown(_)) | Ok(_) => {
                     leaf_places(program, layouts, id)?
                 }

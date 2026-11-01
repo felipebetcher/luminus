@@ -1620,8 +1620,6 @@ pub enum LeavesError {
     Unknown(LayoutId),
     /// The struct holds more than [`MOST_LEAVES`] leaves.
     TooMany(LayoutId),
-    /// An array of leaves holds more than [`MOST_LEAVES`] of them.
-    TooManyInArray,
 }
 
 impl std::fmt::Display for LeavesError {
@@ -1636,9 +1634,6 @@ impl std::fmt::Display for LeavesError {
                 "the layout {} holds more than {MOST_LEAVES} leaves",
                 id.index()
             ),
-            LeavesError::TooManyInArray => {
-                write!(out, "an array holds more than {MOST_LEAVES} leaves")
-            }
         }
     }
 }
@@ -1828,8 +1823,8 @@ impl Program {
     }
 
     /// The types of the first leaves a place in memory holds, in order, and
-    /// no more than `most` of them. Unlike [`Program::lay_leaves`] it has no
-    /// bound of its own: a constant table holds as many leaves as it has
+    /// no more than `most` of them. Unlike [`Program::layout_leaves`] it has
+    /// no bound of its own: a constant table holds as many leaves as it has
     /// values. `None` when a struct of the place has no count.
     pub fn first_leaves(&self, counts: &[Option<u64>], lay: &Lay, most: usize) -> Option<Vec<Ty>> {
         /// What the walk still has to read.
@@ -1969,37 +1964,6 @@ impl Program {
         Ok(())
     }
 
-    /// The leaves a place in memory holds, in order. An array gives the leaves
-    /// of its element once for each element, and a list longer than
-    /// [`MOST_LEAVES`] is `LeavesError::TooMany`, named by the struct inside
-    /// when there is one.
-    pub fn lay_leaves(&self, lay: &Lay) -> Result<Vec<Ty>, LeavesError> {
-        let (inner, times) = lay.innermost();
-        let one = match inner {
-            Lay::Leaf(ty) | Lay::Bounded { of: ty, .. } => vec![*ty],
-            Lay::Struct(id) => self.layout_leaves(*id)?,
-            Lay::Array { .. } | Lay::Unaligned(_) => Vec::new(),
-        };
-        // An element with no leaf gives none, and its count is not walked.
-        if one.is_empty() {
-            return Ok(Vec::new());
-        }
-        let too_many = || match inner {
-            Lay::Struct(id) => LeavesError::TooMany(*id),
-            _ => LeavesError::TooManyInArray,
-        };
-        let times = times.ok_or_else(too_many)?;
-        let total = (one.len() as u64).checked_mul(times).ok_or_else(too_many)?;
-        if total > MOST_LEAVES {
-            return Err(too_many());
-        }
-        let mut leaves = Vec::with_capacity(usize::try_from(total).unwrap_or(0));
-        for _ in 0..times {
-            leaves.extend_from_slice(&one);
-        }
-        Ok(leaves)
-    }
-
     /// The leaves a C type holds, in order. C's `int` is one `i64`: the
     /// emitter sign extends it.
     pub fn ctype_leaves(&self, ctype: CType) -> Option<Vec<Ty>> {
@@ -2016,36 +1980,46 @@ impl Program {
     pub fn op_result_types(&self, op: &Op) -> Option<Vec<Ty>> {
         let one = |ty: Ty| Some(vec![ty]);
         match op {
-            Op::ConstI64(_) | Op::SizeOf(_) => one(Ty::I64),
-            Op::Const { ty, .. } | Op::Int { ty, .. } | Op::IntUnary { ty, .. } => one(*ty),
+            Op::ConstI64(_)
+            | Op::SizeOf(_)
+            | Op::AtomicLoad { .. }
+            | Op::AtomicRmw { .. }
+            | Op::Address { .. }
+            | Op::Expose { .. } => one(Ty::I64),
+            Op::Const { ty, .. }
+            | Op::Int { ty, .. }
+            | Op::IntUnary { ty, .. }
+            | Op::FloatSign { ty, .. }
+            | Op::Load { ty, .. }
+            | Op::Convert { to: ty, .. }
+            | Op::Bitcast { to: ty, .. }
+            | Op::FloatToInt { to: ty, .. }
+            | Op::IntToFloat { to: ty, .. } => one(*ty),
             Op::IntWide { ty, .. } => Some(vec![*ty, *ty]),
-            Op::Convert { to, .. } => one(*to),
-            Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
-                one(Ty::Variant(*option))
-            }
-            Op::IntCompare { dec, .. } => one(Ty::Variant(*dec)),
-            Op::Bitcast { to, .. } | Op::FloatToInt { to, .. } | Op::IntToFloat { to, .. } => {
-                one(*to)
-            }
-            Op::FloatSign { ty, .. } => one(*ty),
-            Op::FloatTest { dec, .. } | Op::FloatCompare { dec, .. } => one(Ty::Variant(*dec)),
-            Op::ConstNull | Op::ConstString(_) | Op::ConstData(_) | Op::ConstDeclared(_) => {
-                one(Ty::Ptr)
-            }
+            Op::IntChecked { option: id, .. }
+            | Op::ConvertChecked { option: id, .. }
+            | Op::IntCompare { dec: id, .. }
+            | Op::FloatTest { dec: id, .. }
+            | Op::FloatCompare { dec: id, .. }
+            | Op::Equal { dec: id, .. }
+            | Op::Make { variant: id, .. } => one(Ty::Variant(*id)),
+            Op::ConstNull
+            | Op::ConstString(_)
+            | Op::ConstData(_)
+            | Op::ConstDeclared(_)
+            | Op::FieldAddr { .. }
+            | Op::ElemAddr { .. }
+            | Op::Slot(_)
+            | Op::Alloca { .. }
+            | Op::Offset { .. }
+            | Op::FromExposed { .. } => one(Ty::Ptr),
             Op::ConstCode(_) => one(Ty::Code),
-            Op::Equal { dec, .. } => one(Ty::Variant(*dec)),
-            Op::Make { variant, .. } => one(Ty::Variant(*variant)),
-            Op::FieldAddr { .. } | Op::ElemAddr { .. } | Op::Slot(_) | Op::Alloca { .. } => {
-                one(Ty::Ptr)
-            }
-            Op::Load { ty, .. } => one(*ty),
-            Op::Store { .. } => Some(Vec::new()),
-            Op::AtomicLoad { .. } | Op::AtomicRmw { .. } => one(Ty::I64),
-            Op::Address { .. } | Op::Expose { .. } => one(Ty::I64),
             Op::NumberOf { .. } => one(Ty::I8),
             Op::ByteOf { .. } | Op::Freeze { .. } => one(Ty::Byte),
-            Op::Offset { .. } | Op::FromExposed { .. } => one(Ty::Ptr),
-            Op::AtomicStore { .. } | Op::Fence { .. } | Op::ThreadJoin { .. } => Some(Vec::new()),
+            Op::Store { .. }
+            | Op::AtomicStore { .. }
+            | Op::Fence { .. }
+            | Op::ThreadJoin { .. } => Some(Vec::new()),
             Op::ThreadCreate { entry, .. } => self.function(*entry).and(one(Ty::I64)),
             Op::AtomicExchange { dec, .. } => Some(vec![Ty::I64, Ty::Variant(*dec)]),
             Op::Call { func, .. } => self.function(*func).map(|func| func.results.clone()),
@@ -2140,6 +2114,12 @@ impl Function {
     }
 }
 
+/// An index as a `u32`. A program never has that many of anything, so the
+/// saturation is not reachable; it only keeps this total.
+pub(crate) fn as_index(index: usize) -> u32 {
+    u32::try_from(index).unwrap_or(u32::MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2178,7 +2158,6 @@ mod tests {
             program.layout_leaves(LayoutId::new(0)),
             Ok(vec![Ty::I64, Ty::Ptr])
         );
-        assert_eq!(program.lay_leaves(&Lay::Leaf(Ty::Code)), Ok(vec![Ty::Code]));
     }
 
     #[test]
@@ -2372,10 +2351,6 @@ mod tests {
             program.layout_leaves(LayoutId::new(2)),
             Ok(vec![Ty::I64, Ty::Ptr, Ty::I64, Ty::Ptr, Ty::Code, Ty::Code])
         );
-        assert_eq!(
-            program.lay_leaves(&Lay::array(Lay::Struct(LayoutId::new(1)), 2)),
-            Ok(vec![Ty::I64, Ty::I64, Ty::Ptr, Ty::I64, Ty::I64, Ty::Ptr])
-        );
     }
 
     #[test]
@@ -2397,11 +2372,6 @@ mod tests {
         });
         assert_eq!(program.layout_leaves(LayoutId::new(1)), Ok(Vec::new()));
         assert_eq!(program.layout_leaves(LayoutId::new(2)), Ok(Vec::new()));
-        assert_eq!(program.lay_leaves(&many), Ok(Vec::new()));
-        assert_eq!(
-            program.lay_leaves(&Lay::array(many, u64::MAX)),
-            Ok(Vec::new())
-        );
     }
 
     #[test]
@@ -2414,15 +2384,6 @@ mod tests {
         assert_eq!(
             program.layout_leaves(LayoutId::new(0)),
             Err(LeavesError::TooMany(LayoutId::new(0)))
-        );
-        assert_eq!(
-            program.lay_leaves(&Lay::array(Lay::Leaf(Ty::I64), MOST_LEAVES + 1)),
-            Err(LeavesError::TooManyInArray)
-        );
-        assert!(
-            program
-                .lay_leaves(&Lay::array(Lay::Leaf(Ty::I64), MOST_LEAVES))
-                .is_ok()
         );
     }
 
