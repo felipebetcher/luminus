@@ -878,8 +878,8 @@ fn is_content_of_array(
 ///
 /// # Called by
 ///
-/// [`of_type`], `lus_elab::memory::has_the_length`.
-pub fn has_length(
+/// [`is_content_of_array`].
+fn has_length(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,
@@ -1250,7 +1250,7 @@ fn decided_equal(
 /// variables (the walk stops on a type it is already reading). So its cost
 /// grows with the product of the erased parameters and the fields of the
 /// formers the types name, and each step is a conversion and a class walk.
-/// Array lengths are decided with [`has_length`]'s scan of the scope.
+/// Array lengths are decided with [`decided_equal`]'s scan of the scope.
 ///
 /// # Invariants
 ///
