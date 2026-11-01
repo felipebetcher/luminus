@@ -31,6 +31,7 @@
 
 use std::collections::HashMap;
 
+use crate::children::branch_fields;
 use crate::count;
 use crate::error::MAX_DEPTH;
 use crate::ids::{Class, FixId, GlobalId, Ix, LetId, MatchId, TermId};
@@ -104,25 +105,24 @@ impl Table {
             return Vec::new();
         };
         let builtins = *signature.builtins();
-        let mut told = vec![Told::default(); binders.len()];
-        for (place, slot) in told.iter_mut().enumerate() {
-            let Some(binder) = binders.get(place) else {
-                continue;
-            };
-            if !is_ref(store, &builtins, binder.ty) {
-                continue;
-            }
-            let Some(summary) = self.summary(store, signature, global, count(place), 0) else {
-                continue;
-            };
-            let noalias = !summary.tokens.is_empty();
-            *slot = Told {
-                noalias,
-                readonly: noalias && !summary.writes,
-                held: noalias && summary.exact,
-            };
-        }
-        told
+        binders
+            .iter()
+            .enumerate()
+            .map(|(place, binder)| {
+                if !is_ref(store, &builtins, binder.ty) {
+                    return Told::default();
+                }
+                let Some(summary) = self.summary(store, signature, global, count(place), 0) else {
+                    return Told::default();
+                };
+                let noalias = !summary.tokens.is_empty();
+                Told {
+                    noalias,
+                    readonly: noalias && !summary.writes,
+                    held: noalias && summary.exact,
+                }
+            })
+            .collect()
     }
 
     /// The summary of one binder of a function, when it is faithful.
@@ -237,6 +237,18 @@ enum Abs {
 }
 
 impl Abs {
+    /// What a place inside a value of this one holds, a field, an arm or a
+    /// name of its memory: the same when it is clean, an address or a
+    /// mention, and anything else otherwise.
+    fn address(&self) -> Abs {
+        match self {
+            Abs::Clean => Abs::Clean,
+            Abs::Addr => Abs::Addr,
+            Abs::Mention => Abs::Mention,
+            _ => Abs::Mixed,
+        }
+    }
+
     /// A tuple of these, or clean when every one is.
     fn tuple(fields: Vec<Abs>) -> Abs {
         if fields.iter().all(|field| *field == Abs::Clean) {
@@ -689,12 +701,7 @@ impl Walk<'_> {
             }
             // A view is the address it views.
             Form::View(base, _) => self.abs(base, rec),
-            Form::Field(base, ..) | Form::Arm(base, ..) => match self.abs(base, rec) {
-                Abs::Clean => Abs::Clean,
-                Abs::Addr => Abs::Addr,
-                Abs::Mention => Abs::Mention,
-                _ => Abs::Mixed,
-            },
+            Form::Field(base, ..) | Form::Arm(base, ..) => self.abs(base, rec).address(),
             // The fields of a cut are told apart where it is bound.
             Form::Cut(access) => match self.abs(access, rec) {
                 Abs::Clean => Abs::Clean,
@@ -805,14 +812,8 @@ impl Walk<'_> {
         let mut result = Abs::Never;
         let branches = self.store.branches(data.branches);
         for branch in branches {
-            let fields = match branch.ctor {
-                Some(ctor) => {
-                    let Some(decl) = self.signature.ctor(ctor) else {
-                        return self.fail();
-                    };
-                    self.store.telescope_len(decl.fields)
-                }
-                None => count(self.store.names(branch.names).len()),
+            let Ok(fields) = branch_fields(self.store, self.signature, branch) else {
+                return self.fail();
             };
             let depth = self.env.len();
             for number in 0..fields {
@@ -962,12 +963,7 @@ impl Walk<'_> {
                 Some(Abs::Addr) => Abs::Agg(vec![Abs::Addr, Abs::Clean]),
                 _ => Abs::Mixed,
             },
-            Some(Memory::Named(at)) => match found.get(at) {
-                Some(Abs::Clean) => Abs::Clean,
-                Some(Abs::Addr) => Abs::Addr,
-                Some(Abs::Mention) => Abs::Mention,
-                _ => Abs::Mixed,
-            },
+            Some(Memory::Named(at)) => found.get(at).map_or(Abs::Mixed, Abs::address),
             Some(Memory::Move) => {
                 let mut tokens = 0usize;
                 let mut ours = 0usize;
@@ -1083,13 +1079,17 @@ impl Walk<'_> {
     /// given.
     fn call_unknown(&mut self, binders: &[Binder], found: &[Abs]) -> Abs {
         for (binder, arg) in binders.iter().zip(found) {
-            let harmless = *arg == Abs::Clean
-                || (matches!(arg, Abs::Addr | Abs::Mention) && self.erased(binder));
-            if !harmless {
+            if !self.harmless(binder, arg) {
                 return self.fail();
             }
         }
         Abs::Clean
+    }
+
+    /// Whether a callee may take `arg` at `binder` whatever it does: it is
+    /// clean, or an address or a mention at an erased binder.
+    fn harmless(&self, binder: &Binder, arg: &Abs) -> bool {
+        *arg == Abs::Clean || (matches!(arg, Abs::Addr | Abs::Mention) && self.erased(binder))
     }
 
     /// A call of a function with a body. An address made from the parameter
@@ -1135,10 +1135,7 @@ impl Walk<'_> {
             result = result.over(summary.result);
         }
         for ((binder, arg), taken) in binders.iter().zip(found).zip(&taken) {
-            let harmless = *taken
-                || *arg == Abs::Clean
-                || (matches!(arg, Abs::Addr | Abs::Mention) && self.erased(binder));
-            if !harmless {
+            if !*taken && !self.harmless(binder, arg) {
                 return self.fail();
             }
         }
