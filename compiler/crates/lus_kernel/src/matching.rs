@@ -1148,6 +1148,13 @@ fn define_scrutinee<S: Terms>(
 
 /// The context `cx` with the locals of `map` defined to what it gives them,
 /// and every other type and definition read again under those definitions.
+///
+/// # Cost
+///
+/// One substitution of the type and the definition of every local, which
+/// skips a value that mentions no local of `map`. The locals before the
+/// first one that changes are shared with `cx`; each one from there on is
+/// pushed again.
 fn refine<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1161,9 +1168,11 @@ fn refine<S: Terms>(
         return Ok(cx.clone());
     }
     // One substitution reads every local, so what two locals share is read
-    // once and they share it after.
+    // once and they share it after. The locals before the first one it
+    // changes are those of `cx`, and are kept as they are, untracked as a
+    // local pushed again is.
     let mut under = eval::Substituting::new(map);
-    let mut refined = cx.emptied();
+    let mut refined: Option<Context> = None;
     for level in 0..depth.0 {
         let Some(local) = cx.at_level(Lvl(level)).cloned() else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
@@ -1174,8 +1183,30 @@ fn refine<S: Terms>(
             (None, Some(value)) => Some(under.value(kernel, value)?),
             (None, None) => None,
         };
-        refined = refined.push(Local { ty, definition });
+        let same = !map.contains_key(&Lvl(level))
+            && ty.same(&local.ty)
+            && match (&definition, &local.definition) {
+                (Some(now), Some(before)) => now.same(before),
+                (None, None) => true,
+                _ => false,
+            };
+        refined = Some(match refined {
+            Some(made) => made.push(Local { ty, definition }),
+            None if same => continue,
+            None => {
+                let mut kept = cx.first_locals(Lvl(level));
+                for below in 0..level {
+                    kept = kept.untracked(Lvl(below));
+                }
+                kept.push(Local { ty, definition })
+            }
+        });
     }
+    let refined = refined.unwrap_or_else(|| {
+        (0..depth.0).fold(cx.first_locals(depth), |kept, below| {
+            kept.untracked(Lvl(below))
+        })
+    });
     // What an enclosing branch defined stays defined, and what this one
     // defines joins it.
     let defined = (0..depth.0)
@@ -1220,8 +1251,9 @@ pub(crate) struct BranchField {
 /// # Cost
 ///
 /// Evaluates the scrutinee, unifies the constructor once (see [`fits`]), takes
-/// the scrutinee apart, and rebuilds the whole context with [`refine`], reading
-/// the type and the definition of every local of `cx` once. It then reads the
+/// the scrutinee apart, and rebuilds the context with [`refine`], reading the
+/// type and the definition of every local of `cx` once and pushing again those
+/// from the first one the branch changes. It then reads the
 /// type of each field twice, under the bindings of the branch and before them.
 /// Nothing is kept, so every walk that opens a branch pays this again.
 ///
