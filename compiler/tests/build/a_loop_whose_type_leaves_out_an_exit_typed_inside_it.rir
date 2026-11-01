@@ -1,0 +1,67 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the loop stopped on 7 through its pair"
+string s1 = "the loop stopped on another count"
+string s2 = "the loop stopped on 8"
+string s3 = "the loop stopped on another count"
+cell d0: i64 = { 22 }
+
+function main_dmain() -> () total {
+b0():
+    v0 = data d0
+    v1 = load v0 : i64
+    v2 = call main_dbelow__ten(v1)
+    v3 = const 7
+    v4 = compare eq i64 v2, v3 : Dec
+    switch v4 { Yes => b1, No => b2 }
+b1():
+    v5 = string s0
+    v6 = callsymbol puts(v5)
+    jump b3()
+b2():
+    v7 = string s1
+    v8 = callsymbol puts(v7)
+    jump b3()
+b3():
+    v9 = const 13
+    v10 = int add i64 v2, v9
+    v11 = call main_dbelow__ten(v10)
+    v12 = const 8
+    v13 = compare eq i64 v11, v12 : Dec
+    switch v13 { Yes => b4, No => b5 }
+b4():
+    v14 = string s2
+    v15 = callsymbol puts(v14)
+    jump b6()
+b5():
+    v16 = string s3
+    v17 = callsymbol puts(v16)
+    jump b6()
+b6():
+    return
+}
+
+function main_dbelow__ten(v0: i64) -> (i64) total {
+b0(v0: i64):
+    jump b1(v0)
+b1(v1: i64):
+    v2 = const 10
+    v3 = compare ult i64 v1, v2 : Dec
+    switch v3 { Yes => b2, No => b3 }
+b2():
+    v4 = const 7
+    v5 = compare eq i64 v1, v4 : Dec
+    switch v5 { Yes => b4, No => b5 }
+b3():
+    v7 = const 3
+    v8 = int subnuw i64 v1, v7
+    jump b1(v8)
+b4():
+    jump b6(v1)
+b5():
+    jump b6(v1)
+b6(v6: i64):
+    return v6
+}
+
+main = main_dmain

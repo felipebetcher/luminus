@@ -2404,12 +2404,12 @@ parts in `lus dump rir`, the lines in a block):
 
 | program | calls before | calls after | peak before | peak after | callgrind before | callgrind after |
 |--|--:|--:|--:|--:|--:|--:|
-| 1 in sequence | 0.53 M | 0.53 M | 184 MB | 185 MB | 76.9 G | CG_seq1 |
+| 1 in sequence | 0.53 M | 0.53 M | 184 MB | 185 MB | 76.9 G | 56.1 G |
 | 2 in sequence | 1.90 M | 1.18 M | 184 MB | 185 MB | | |
 | 3 in sequence | 4.40 M | 1.77 M | 245 MB | 183 MB | | |
-| 4 in sequence | 8.31 M | 2.41 M | 352 MB | 184 MB | 119.1 G | CG_seq4 |
-| 1 in a loop | 1.93 M | 0.94 M | 185 MB | 185 MB | 83.8 G | CG_loop1 |
-| 2 in a loop | 9.07 M | 3.15 M | 325 MB | 186 MB | 118.8 G | CG_loop2 |
+| 4 in sequence | 8.31 M | 2.41 M | 352 MB | 184 MB | 119.1 G | 67.1 G |
+| 1 in a loop | 1.93 M | 0.94 M | 185 MB | 185 MB | 83.8 G | 57.9 G |
+| 2 in a loop | 9.07 M | 3.15 M | 325 MB | 186 MB | 118.8 G | 68.7 G |
 | 3 in a loop | > 10 M, LUS9002 | 5.75 M | 338 MB | 188 MB | | |
 
 The parts of `std/io.lus` the programs check: `write_all` 1.74 M to
@@ -2426,9 +2426,14 @@ The parts of `std/io.lus` the programs check: `write_all` 1.74 M to
 | skynet on evented, whole check | | | | | 343 MB | 271 MB |
 | skynet on inline, whole check | | | | | 298 MB | 183 MB |
 
-Callgrind of `lus check` of `echo_evented.lus`: CG_echo before (the
-handler over requests, with its type declared), CG_echo_after after (over
-`read_exact` and `write_all`). Of `skynet_evented.lus`: CG_sky_after.
+Callgrind of `lus check` of `echo_evented.lus`: 186.0 G before (the
+handler over requests, with its type declared), 118.5 G after (over
+`read_exact` and `write_all`). Of `skynet_evented.lus`: 138.4 G before,
+102.6 G after. Each check holds the `std` of its own commit; much of the
+drop in the rows of one child is the parts of `std/io.lus` the programs
+check. The children past the first cost 42.2 G before and 11.0 G after
+in sequence (4 against 1), 35.0 G before and 10.8 G after in a loop (2
+against 1).
 `a_loop_echoes_through_read_exact_and_write_all`: rir 269 to 143.
 `a_line_read_and_written_back_by_one_async_function`: 159 to 116. Over
 the 77 build programs whose IR changed, the steps and their parts went
@@ -2438,7 +2443,13 @@ call of its part, 10 to 40 instructions.
 Left:
 
 - The loop's part still grows faster than its children: 0.74 M, 2.29 M,
-  4.26 M for 1, 2, 3 children a turn. Each goal of decided arithmetic
+  4.26 M for 1, 2, 3 children a turn. `3817d97b` keeps a token read
+  through settled definitions past other solutions: 0.39 M, 1.26 M, 2.40 M,
+  and the whole check of 3 children a turn 80.2 G to 75.4 G instructions
+  (token reads 11.6 G to 6.9 G, `class_here` 8.2 G to 4.5 G). What grows
+  after it is `Decide::decide` (16.4 G), the scope read again at each new
+  site (`read_site`, 5.3 G) and the closure over every equation in scope
+  (6.4 G). Before that change the cause read so: Each goal of decided arithmetic
   reads every hypothesis in scope (lang.md 3.1), and a turn holds the
   facts of each child before it: hypotheses read per goal go 46, 136,
   239. That is the cost of a statement, not copies; an index of the
@@ -2797,3 +2808,36 @@ machine stands there as any value does. The kernel reads the same entry
 (`marks.rs` keeps such a constant erased only where it ends), so both agree
 and the program is refused. The fix reads the mark written on the
 definition with its type.
+
+## 61. What holds the peak of `lus check std/driver.lus`
+
+Open; measured, not changed. On `fcb6478f`, `lus check std/driver.lus`
+peaks at 169 MB resident. dhat (`--features heap-profile`) puts the peak
+of the heap at 145 MB in 532,000 blocks, near the end of the run, while
+the kernel checks the module again (`check_as_left`). By what made each
+live block:
+
+- 45 MB of core values the evaluator built and something still holds:
+  `Spine::push` 12.6 MB, `match_value` 12.3 MB, `eval_list` 8.0 MB,
+  `Lazy::new` 3.9 MB, `global_value` 3.4 MB, `Long::run` 2.1 MB. The
+  stacks of 31 MB of them end inside `lus_core::eval` within dhat's depth,
+  so their owner is not read off them: the memo of a global's value, or
+  the solutions of metas, are the likely holders.
+- 30 MB of the term store: `TermStore::add` 15.0 MB in 8 blocks,
+  `add_terms` 4.2 MB, `add_telescope` 2.6 MB, and the copy the kernel
+  checks, `StoreCopy::apply` 7.5 MB. Each is one vector grown by doubling,
+  so up to half of each is capacity not used.
+- 18 MB of metas: `MetaStore::fresh_in` is one vector of 13.1 MB, and
+  `push_scope` 4.7 MB. `MetaStore::release` empties the scope of a meta
+  of a finished definition but keeps its entry and its solution, so the
+  vector grows with the module, not with one definition.
+- 15 MB of the kernel: its facts, values and level graph.
+- The rest under 5 MB each: the elaborator's scopes (`Ctx::scope` 4.5
+  MB), the token walk (3.9 MB), the parse (3.4 MB), origins (3.3 MB).
+
+So no single definition holds it: the module's store, its metas and the
+values evaluated from them all live to the end, and the kernel's copy and
+its own values come on top. What would lower it: shrink the vectors to
+fit before the kernel runs, drop the entries of released metas whose
+solution no later term names, and drop the memo of values after each
+definition.

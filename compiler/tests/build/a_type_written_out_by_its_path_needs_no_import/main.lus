@@ -1,0 +1,21 @@
+// The tuple of `elab/fail/a_tuple_type_written_out_names_a_module_by_its_path`,
+// declared with the type its error writes out, copied as it is. The file
+// binds neither `std.memory` nor its names: the type names `Access` by its
+// whole path, which resolves here with no import (lang.md 2.9, 2.13).
+
+(Host, Exited, puts) = std.effects;
+
+// Two fields hold `content`, and the type of `access` names the first.
+twice = function (room: std.memory.Ref(Array(u8, 4)), content: 0 Array(u8, 4), access: std.memory.Access(room, content)) -> (access: std.memory.Access(room, content)) {
+    both: (one: 0 Array(u8, 4), two: 0 Array(u8, 4), access: std.memory.Access(room, one)) = (one = content, two = content, access = access);
+    (one = x, two = y, access = a) = both;
+    (access = a)
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    cells: Array(u8, 4) = [1, 2, 3, 4];
+    first: 0 Array(u8, 4) = [1, 2, 3, 4];
+    twice(room = cells.ref, content = first);
+    puts(text = "the copied type checked");
+    .Ok(value = { })
+};

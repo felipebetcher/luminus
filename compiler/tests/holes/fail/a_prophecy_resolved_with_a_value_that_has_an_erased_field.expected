@@ -1,9 +1,9 @@
-error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `(n: u64, k: ghost.Name)`: the field `k` is erased, and a proof is not made from bytes
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `(n: u64, k: Name)`: the field `k` is erased, and a proof is not made from bytes
   --> compiler/tests/holes/fail/a_prophecy_resolved_with_a_value_that_has_an_erased_field/main.lus:17:22
    |
 17 |     (rest = later) = prophecy.resolve(value);   //~ ERROR LUS3005
    |                      ^^^^^^^^^^^^^^^^^^^^^^^
-   = type: (n: u64, k: ghost.Name)
-   = bytes: bytes.to_bytes(value)
+   = type: (n: u64, k: Name)
+   = bytes: std.bytes.to_bytes(value)
    = field: k
 1 error

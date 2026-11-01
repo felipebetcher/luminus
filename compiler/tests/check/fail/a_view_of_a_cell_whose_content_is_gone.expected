@@ -4,34 +4,34 @@ error[LUS2002]: cannot infer: cannot infer `full`; write `full = ...`
 27 |     (got = again) = memory.read(at = child.result.ref);   //~ ERROR LUS2002
    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = type: Full(Uninit)
-   = unknown: ?35
+   = unknown: ?39
    = binder: full
    = write: full = ...
-   = waiting: `cast(value = Full(_))` = `?35`
-note: waits on `cast(value = Full(_))` = `?35`
+   = waiting: `cast(value = Full(_))` = `?39`
+note: waits on `cast(value = Full(_))` = `?39`
   --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:27:21
 
 error[LUS2002]: cannot infer: cannot infer `full`; write `full = ...`
-  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:45:20
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:46:20
    |
-45 |     (got = gone) = memory.read(at = child.header.ref);   //~ ERROR LUS2002
+46 |     (got = gone) = memory.read(at = child.header.ref);   //~ ERROR LUS2002
    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = type: Full(Uninit)
-   = unknown: ?72
+   = unknown: ?81
    = binder: full
    = write: full = ...
-   = waiting: `cast(value = Full(_))` = `?72`
-note: waits on `cast(value = Full(_))` = `?72`
-  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:45:20
+   = waiting: `cast(value = Full(_))` = `?81`
+note: waits on `cast(value = Full(_))` = `?81`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:46:20
 
-error[LUS2001]: type mismatch: expected `memory.Ref(driver.TaskCell(echo, first))`, found `memory.Ref(driver.TaskCell(echo))`
-  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:50:41
+error[LUS2001]: type mismatch: expected `Ref(TaskCell(echo, first))`, found `Ref(TaskCell(echo))`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:52:41
    |
-50 |     child: Ref(TaskCell(echo, first)) = at.slot.ref;   //~ ERROR LUS2001
+52 |     child: Ref(TaskCell(echo, first)) = at.slot.ref;   //~ ERROR LUS2001
    |                                         ^^^^^^^^^^^
-   = expected: memory.Ref(driver.TaskCell(echo, first))
-   = found: memory.Ref(driver.TaskCell(echo))
-   = difference: at = argument 0, expected = driver.TaskCell(echo, first), found = driver.TaskCell(echo)
+   = expected: Ref(TaskCell(echo, first))
+   = found: Ref(TaskCell(echo))
+   = difference: at = argument 0, expected = TaskCell(echo, first), found = TaskCell(echo)
 note: the argument that differs is a `Type`, and section 3.4 takes no cast there
-  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:50:41
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:52:41
 3 errors

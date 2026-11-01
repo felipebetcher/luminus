@@ -1,0 +1,47 @@
+// A loop with no type asked takes it from an exit whose type names nothing
+// bound inside the loop, and checks the other exits against it (lang.md
+// 2.13). The exit read first holds `pair`, bound in its branch, so its type
+// would name `pair.n`, out of scope after the loop: it is left out. The
+// exit `(at = i, below = small)` makes the type, `(at: u64, below:
+// Less(at, 10))`, and `(at = pair.n, below = pair.fits)` meets it.
+
+(Host, Exited, puts) = std.effects;
+memory = std.memory;
+
+// The first count, read where the program runs.
+start = memory.static(value = 22, T = u64);
+
+// Steps down from `start` by 3 until the count is below 10, and stops on 7
+// through a pair it builds.
+below_ten = function (start: u64) -> (at: u64, below: Less(at, 10)) {
+    found = loop (i: u64 = start) {
+        match i < 10 {
+            .Yes(proof = small) {
+                match i == 7 {
+                    .Yes {
+                        pair: (n: u64, fits: Less(n, 10)) = (n = i, fits = small);
+                        (at = pair.n, below = pair.fits)
+                    }
+                    .No { (at = i, below = small) }
+                }
+            }
+            .No { self(i = i - 3) }
+        }
+    };
+    (at = stop, below = fact) = found;
+    (at = stop, below = fact)
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    (at = seven) = below_ten(start = start.deref);
+    match seven == 7 {
+        .Yes { puts(text = "the loop stopped on 7 through its pair"); }
+        .No { puts(text = "the loop stopped on another count"); }
+    };
+    (at = eight) = below_ten(start = add_wrap(a = seven, b = 13).sum);
+    match eight == 8 {
+        .Yes { puts(text = "the loop stopped on 8"); }
+        .No { puts(text = "the loop stopped on another count"); }
+    };
+    .Ok(value = { })
+};

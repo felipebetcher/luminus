@@ -1,6 +1,6 @@
 hole compiler/tests/holes/ok/the_size_of_a_some_type_whose_field_waits_on_a_left_out_parameter/main.lus:16:37
-  goal Eq(memory.size(Held(kit)), 16)
+  goal Eq(size(Held(kit)), 16)
   decided
 hole compiler/tests/holes/ok/the_size_of_a_some_type_whose_field_waits_on_a_left_out_parameter/main.lus:21:32
-  goal Eq(memory.size(Held), 16)
+  goal Eq(size(Held), 16)
   decided

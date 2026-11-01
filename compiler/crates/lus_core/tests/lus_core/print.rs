@@ -1201,11 +1201,11 @@ struct VecModule {
 }
 
 impl ModulePaths for VecModule {
-    fn of_global(&self, id: GlobalId) -> Option<String> {
+    fn of_global(&self, id: GlobalId, _name: &str) -> Option<String> {
         (id == self.push).then(|| "vec".to_string())
     }
 
-    fn of_type_con(&self, id: TypeConId) -> Option<String> {
+    fn of_type_con(&self, id: TypeConId, _name: &str) -> Option<String> {
         (id == self.vec).then(|| "vec".to_string())
     }
 }

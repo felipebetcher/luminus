@@ -1,0 +1,148 @@
+diff --git a/compiler/crates/lus_cli/src/pipeline.rs b/compiler/crates/lus_cli/src/pipeline.rs
+index d7f6185d..02b4c0d3 100644
+--- a/compiler/crates/lus_cli/src/pipeline.rs
++++ b/compiler/crates/lus_cli/src/pipeline.rs
+@@ -208,7 +208,9 @@ impl Pipeline {
+                 .collect(),
+             declared: *piece,
+         };
+-        self.send(Message::Module(Box::new(module)));
++        if std::env::var_os("LUS_X_NOKERNEL").is_none() {
++            self.send(Message::Module(Box::new(module)));
++        }
+     }
+ 
+     /// The thread's answer on the run as it ended, or `None` where it does
+diff --git a/compiler/crates/lus_core/src/eval.rs b/compiler/crates/lus_core/src/eval.rs
+index d0b9e02c..5e205a62 100644
+--- a/compiler/crates/lus_core/src/eval.rs
++++ b/compiler/crates/lus_core/src/eval.rs
+@@ -632,6 +632,11 @@ impl Cx {
+         &mut self.signature
+     }
+ 
++    /// Experiment: empties the layouts kept.
++    pub fn x_clear_layouts(&mut self) {
++        self.layouts.get_mut().values.clear();
++    }
++
+     /// The metavariables.
+     pub fn metas(&self) -> &MetaStore {
+         &self.metas
+diff --git a/compiler/crates/lus_core/src/meta.rs b/compiler/crates/lus_core/src/meta.rs
+index a539d691..a245ac94 100644
+--- a/compiler/crates/lus_core/src/meta.rs
++++ b/compiler/crates/lus_core/src/meta.rs
+@@ -908,10 +908,15 @@ impl MetaStore {
+     /// `lus_elab::ctx::Ctx::begin_definition`.
+     pub fn release(&mut self) {
+         let (metas, scopes) = self.released;
++        let drop_all = std::env::var_os("LUS_X_METAS").is_some();
+         for entry in self.metas.iter_mut().skip(metas as usize) {
+             entry.scope.env = Env::empty();
+             entry.closed = None;
+             entry.released = true;
++            if drop_all {
++                entry.ty = Value::Integer(crate::integer::IntegerType::U64, 0);
++                entry.solution = None;
++            }
+         }
+         let blank = Value::Integer(crate::integer::IntegerType::U64, 0);
+         for node in self.scopes.iter_mut().skip(scopes as usize) {
+diff --git a/compiler/crates/lus_elab/src/ctx.rs b/compiler/crates/lus_elab/src/ctx.rs
+index abee4d9c..0ea0f478 100644
+--- a/compiler/crates/lus_elab/src/ctx.rs
++++ b/compiler/crates/lus_elab/src/ctx.rs
+@@ -1043,6 +1043,8 @@ impl ScopeTypes {
+ /// count is in [`Checkpoint`], so [`Ctx::rewind`] puts it back. The module
+ /// tables `globals`, `items`, `types` and `ctors_by_name` follow the
+ /// signature: a rewind drops what names a global or a type it no longer holds.
++thread_local! { pub(crate) static ESTAT: std::cell::RefCell<[u64; 6]> = const { std::cell::RefCell::new([0; 6]) }; }
++thread_local! { static RSTAT: std::cell::RefCell<[u64; 13]> = const { std::cell::RefCell::new([0; 13]) }; }
+ pub struct Ctx<'s> {
+     session: &'s Session,
+     module: ModuleId,
+@@ -4313,6 +4315,7 @@ impl<'s> Ctx<'s> {
+         if let Some(kept) = self.scope_read.as_ref().filter(|kept| kept.stamp == stamp) {
+             return (kept.defs_at.clone(), Rc::clone(&kept.read), kept.id);
+         }
++        if let Some(k) = self.scope_read.as_ref() { let o = &k.stamp; let f = [o.origin != stamp.origin, o.binders != stamp.binders, o.depth != stamp.depth, o.locals != stamp.locals, o.last != stamp.last, o.edits != stamp.edits, o.uses != stamp.uses, o.stood_for != stamp.stood_for, o.def != stamp.def, o.changes != stamp.changes, o.rewrites != stamp.rewrites]; let only_scope = !f[5] && !f[6] && !f[7] && !f[8] && !f[9] && !f[10] && (o.locals <= stamp.locals); RSTAT.with(|r| { let mut r = r.borrow_mut(); for (i, x) in f.iter().enumerate() { if *x { r[i] += 1; } } if only_scope { r[11] += 1; } r[12] += 1; }); }
+         self.counts.sites += 1;
+         let defs_at = crate::hypotheses::refinements(self, site);
+         let read = Rc::new(ScopeRead::of(self, site));
+@@ -6323,6 +6326,8 @@ impl<'s> Ctx<'s> {
+             site.forget_scope();
+         }
+         self.cx.metas_mut().release();
++        if std::env::var_os("LUS_X_LAYOUTS").is_some() { self.cx.x_clear_layouts(); }
++        if std::env::var_os("LUS_X_READ").is_some() { self.scope_read = None; }
+         self.asked_memo.clear();
+         self.asked_memo_index.clear();
+         self.limit_work();
+@@ -6376,6 +6381,26 @@ impl<'s> Ctx<'s> {
+     ///
+     /// `crate::top::item_statement`.
+     pub fn end_definition(&mut self) {
++        if std::env::var_os("LUS_MEM").is_some() { let rss = std::fs::read_to_string("/proc/self/statm").ok().and_then(|t| t.split_whitespace().nth(1).and_then(|x| x.parse::<u64>().ok())).unwrap_or(0) * 4096; if let Some(def) = self.definition.and_then(|at| self.definitions.get(at as usize)) { let sites = &self.hole_sites[self.first_hole_site.min(self.hole_sites.len())..]; let locs: usize = sites.iter().map(|x| x.locals.len()).sum(); let hyps: usize = sites.iter().map(|x| x.hypotheses.len()).sum(); eprintln!("mem {} rss {:.1}MB metas {} sites {} locals {} hyps {} mark {:?}", self.text(def.sym), rss as f64 / 1e6, self.cx.metas().count(), sites.len(), locs, hyps, self.cx.store().mark()); } }
++        if std::env::var_os("LUS_WORK").is_some() { let e = ESTAT.with(|e| std::mem::take(&mut *e.borrow_mut())); if let Some(def) = self.definition.and_then(|at| self.definitions.get(at as usize)) { eprintln!("events {} moves {} cuts {} mends {} asks {}", self.text(def.sym), e[0], e[1], e[2], e[3]); } }
++        if std::env::var_os("LUS_WORK").is_some() { let r = RSTAT.with(|r| std::mem::take(&mut *r.borrow_mut())); eprintln!("reads origin {} binders {} depth {} locals {} last {} edits {} uses {} stood {} def {} changes {} rewrites {} | only scope grew {} of {}", r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12]); }
++        if std::env::var_os("LUS_WORK").is_some() {
++            let took = WORK_OF_A_DEFINITION.saturating_sub(self.cx.work_left());
++            if let Some(def) = self
++                .definition
++                .and_then(|at| self.definitions.get(at as usize))
++            {
++                let c = self.counts;
++                eprintln!(
++                    "work {} {} stmts {} sites {} hyps {}",
++                    self.text(def.sym),
++                    took,
++                    c.statements,
++                    c.sites,
++                    self.cx.decisions().hypotheses_read.get()
++                );
++            }
++        }
+         self.definition = None;
+         self.free_work();
+         // Outside a definition there is nothing to count from, so an unknown
+diff --git a/compiler/crates/lus_elab/src/moves.rs b/compiler/crates/lus_elab/src/moves.rs
+index bd172cbd..69b95152 100644
+--- a/compiler/crates/lus_elab/src/moves.rs
++++ b/compiler/crates/lus_elab/src/moves.rs
+@@ -743,6 +743,7 @@ fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<Te
+ }
+ 
+ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
++    crate::ctx::ESTAT.with(|e| e.borrow_mut()[0] += 1);
+     match &made.kind {
+         Kind::Open { token, ctor } => crate::tokens::open(ctx, made, token, *ctor, expected, body),
+         Kind::Forget { token } => crate::memory::forget(ctx, made, token, body),
+@@ -1102,6 +1103,7 @@ fn cut(
+     expected: &Value,
+     body: Rest<'_>,
+ ) -> Elab<TermId> {
++    crate::ctx::ESTAT.with(|e| e.borrow_mut()[1] += 1);
+     let origin = made.at;
+     let loc = ctx.loc(origin);
+     let (path, _, mut ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+@@ -1535,6 +1537,7 @@ fn mend(
+     expected: &Value,
+     body: Rest<'_>,
+ ) -> Elab<TermId> {
++    crate::ctx::ESTAT.with(|e| e.borrow_mut()[2] += 1);
+     if nested >= MAX_MENDS {
+         return Err(at_the_most_mends(made.error()));
+     }
+diff --git a/compiler/crates/lus_elab/src/tokens.rs b/compiler/crates/lus_elab/src/tokens.rs
+index 7d49d1eb..387137a3 100644
+--- a/compiler/crates/lus_elab/src/tokens.rs
++++ b/compiler/crates/lus_elab/src/tokens.rs
+@@ -712,6 +712,7 @@ fn at_or_below(ctx: &mut Ctx, lower: &Value, upper: &Value) -> Elab<bool> {
+ /// branch on that `Exited`, as the end is (`lang.md` 2.6). The error is
+ /// kept, for an end that turns out to give none.
+ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: Rivals) -> Elab<Asked> {
++    crate::ctx::ESTAT.with(|e| e.borrow_mut()[3] += 1);
+     match ask_held(ctx, request, pass, rivals) {
+         Err(ElabError::Plain(diagnostic))
+             if diagnostic.code == codes::NO_ACCESS_HERE && ctx.stopping() && request.field =>

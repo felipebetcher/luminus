@@ -4784,8 +4784,9 @@ function gives back several things, a value, a fact about it and a token:
   of a loop with no expected type, a binding with no type. Each field is
   written by name, `name = e`, or as a bare local, `served`, which is the
   field of that name. A field's type is the type of its value; a field
-  whose value is a local held at `0` is declared `0`, and any other field
-  is unmarked. A state of a loop around the tuple is held at the class of
+  whose value is a local held at `0` is declared `0`, but where its type
+  is of class `0` already and the mark says nothing (section 1.2), and any
+  other field is unmarked. A state of a loop around the tuple is held at the class of
   its type, or at `0` where it is written so, since how the body holds it
   is found only once the body is read; a name bound to another local is
   held as that local is. Where a later field's type names a local that exactly one
@@ -4798,11 +4799,21 @@ function gives back several things, a value, a fact about it and a token:
   would make written out, to declare where the tuple is bound: the same
   local held bare by two fields, which a later type names, and a field
   held as any other expression, its value named in a later type,
-  `(bytes = nat(n), cells = cells)` with `cells: Array(u8, nat(n))`. The
-  type the exit the checker reads first makes is the loop's type, and the
-  other exits are checked against it, which an exit whose fields are typed
-  by what its own branch defines, `Array(u8, reply.n)`, may not meet: such
-  a loop declares its type where it is bound.
+  `(bytes = nat(n), cells = cells)` with `cells: Array(u8, nat(n))`.
+- **A loop's type** is made by an exit whose type names nothing bound
+  inside the loop, since a value bound there is out of scope after it. The
+  exits are read in order. One whose tuple type names a value bound inside
+  the loop, or whose fields give no type, is left out; the first other one
+  makes the type, and the loop is read again against it, which checks the
+  ones left out. In a loop on `i` whose branch binds `pair: (n: u64, fits:
+  Less(n, 10))`, the exit `(at = pair.n, below = pair.fits)` is left out,
+  `(at = i, below = small)` makes `(at: u64, below: Less(at, 10))`, and the
+  first exit meets it. When every exit is left out, the first one's error
+  is given, LUS2002, with the type it makes written out, to declare where
+  the loop is bound. A type written out checks as it is written: a later
+  field's type names an earlier field where it names the value that field
+  holds, and a local bound inside the loop that no field holds is added to
+  the tuple, first, as a field of its own name, which the type then names.
 - **A default** on a field is the default of a parameter (section 2.3):
   `(count: u64, fuel: Acc(Lt, nat(count)) = wf_nat())`.
 - **Equality is structural**: the same types in the same order, with the same
@@ -12955,6 +12966,14 @@ program: it is a limit of the compiler. The table lists every code. It
 grows with the compiler, and the compiler has a test that reads it. A code
 that is retired keeps its row, marked retired, with what it was.
 
+An error writes a term so that it resolves where the error stands, and so
+that a type it writes out to declare checks where it is copied: a name the
+file binds from another module is written bare, a name of a module the file
+binds to a name is written behind that name, `memory.Access`, and any other
+name of another module is written behind the module's whole path,
+`std.memory.Access`, which every file reaches through its root (section
+2.9).
+
 | Code | Error | What it shows |
 |---|---|---|
 | LUS0001 | syntax error | The token that was found and the tokens that could come there. `(name)` in a value where no tuple type with a field `name` is expected is the grouping error under this code, "write `{ e }`": the checker reports it, where the expected type is known (section 2.13). |
@@ -12980,7 +12999,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1014 | an unknown attribute | The name, and the attributes there are: `inline`, `noinline`, `cold`, `tagged` (section 2.2). |
 | LUS1015 | an attribute that does not fit where it stands | The attribute, and why: it stands before what is not a definition of a `function` that runs, it takes no arguments, it is written twice, `inline` stands beside `noinline`, or the list `#[]` is empty; `tagged` stands before what is not the definition of a `type` that needs a tag, has no argument, has one that is not `u8`, `u16`, `u32` or `u64`, or has a width that does not hold the number of the last constructor. |
 | LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
-| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). A tuple whose fields give no type: "`one` and `two` hold the same value, which the type of `access` names", or "`bytes` holds an expression that a later field's type names", with the tuple type the fields would make, to declare (section 2.13). |
+| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). A tuple whose fields give no type: "`one` and `two` hold the same value, which the type of `access` names", or "`bytes` holds an expression that a later field's type names", with the tuple type the fields would make, to declare (section 2.13). A loop whose every exit names a value bound inside it: "the loop's type is the type of an exit that names nothing bound inside the loop", with the type the first exit makes, to declare where the loop is bound (section 2.13). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. When no constructor of the type fits there at all, that the `match` takes no branch. |
 | LUS2004 | retired | Was "ambiguous constructor". A constructor is `.name` in the type the place expects, or `Type.name` (section 2.3). |
 | LUS2005 | retired | Was "cannot decide whether a constructor fits". An index equation that no rule decides is a hypothesis of the branch (section 2.6). |
