@@ -714,6 +714,25 @@ the same either way. Run between pieces, the passes find fewer shared
 values of the globals ready than at the end, so the count of unfoldings of
 `--timings` is higher by those they compute again.
 
+Four kernels check a program at once by default, each on a thread of its
+own, and `LUS_X_THREADS` sets the count (`Deal`). Beside the elaborator
+each holds its own copy and is handed every piece; at the end they read
+the one store. The cycles of each piece are dealt from the costliest down,
+each to the kernel given the least so far over the run, the first kernel
+on a tie. The cost of a cycle is, for each member, one more than the terms
+of its body that the walk finding the cycles reads, each once. So the deal is a function of the core and the
+count, never of the machine, and each kernel computes it alike. A cycle
+stays on one kernel, so the rules of recursion read what typing learned of
+each member. The tables of the whole run are each kernel's own: a hole
+whose evidence two kernels meet is checked by both. At the end the level
+graphs of the kernels are read as one, a level of the core being one node
+in all of them; the values a kernel keeps across globals are values of
+evaluation, which makes no level of its own, so no constraint of one
+kernel speaks of a node another holds apart. A refusal on any kernel
+leaves the answer to one kernel on the whole run. The kernel run at the
+end, when the thread's answer does not count, deals the whole run the
+same way (`check_program_dealt`).
+
 **What it does not check.** The translation from the source to the core:
 parsing, names, and what the elaborator makes of a form. The backend. And an
 `unbounded` loop is taken as such.

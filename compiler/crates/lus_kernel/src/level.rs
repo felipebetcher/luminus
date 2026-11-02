@@ -160,6 +160,43 @@ impl Graph {
         level
     }
 
+    /// Adds the nodes and the constraints of `other`, a graph another kernel
+    /// built over the same core: a level of the core is one node in both,
+    /// and every other node of `other` is a node of its own here.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the nodes and the constraints of `other`, and a lookup for
+    /// each level of the core it holds.
+    pub fn absorb(&mut self, other: Graph) {
+        let mut moved: Vec<Option<Level>> = vec![None; other.nodes as usize];
+        for (core, level) in other.of_core {
+            let here = self.of_core(core);
+            if let Some(slot) = moved.get_mut(level.0 as usize) {
+                *slot = Some(here);
+            }
+        }
+        for slot in &mut moved {
+            if slot.is_none() {
+                *slot = Some(self.fresh());
+            }
+        }
+        let mut place = |level: Level| match moved.get(level.0 as usize).copied().flatten() {
+            Some(here) => here,
+            None => self.fresh(),
+        };
+        let constraints: Vec<Constraint> = other
+            .constraints
+            .into_iter()
+            .map(|constraint| Constraint {
+                lower: place(constraint.lower),
+                upper: place(constraint.upper),
+                ..constraint
+            })
+            .collect();
+        self.constraints.extend(constraints);
+    }
+
     /// Every constraint, in the order they were recorded.
     pub fn constraints(&self) -> &[Constraint] {
         &self.constraints
@@ -447,6 +484,37 @@ pub fn check_levels<S: Terms>(kernel: &Kernel<'_, S>) -> Result<(), Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graphs_read_as_one_share_the_levels_of_the_core_and_nothing_else() {
+        use lus_core::ids::LevelId;
+        let (global, origin) = (GlobalId::new(0), Origin::CHECKER);
+        let (one, two) = (LevelId::new(1), LevelId::new(2));
+        // One kernel found `1 < 2`, another `2 <= 1`: a cycle through a
+        // strict step that neither holds alone.
+        let mut first = Graph::new();
+        let (low, high) = (first.of_core(one), first.of_core(two));
+        first.less(low, high, global, origin);
+        let mut second = Graph::new();
+        let (high, low) = (second.of_core(two), second.of_core(one));
+        second.at_most(high, low, global, origin);
+        assert!(first.cycle().is_none());
+        assert!(second.cycle().is_none());
+        first.absorb(second);
+        assert!(first.cycle().is_some());
+        // A level of its own in one graph is no level of the other, though
+        // both have the same number.
+        let mut first = Graph::new();
+        let low = first.of_core(one);
+        let own = first.fresh();
+        first.less(low, own, global, origin);
+        let mut second = Graph::new();
+        let low = second.of_core(one);
+        let own = second.fresh();
+        second.at_most(own, low, global, origin);
+        first.absorb(second);
+        assert!(first.cycle().is_none());
+    }
 
     #[test]
     fn components_are_closed_callees_first() {

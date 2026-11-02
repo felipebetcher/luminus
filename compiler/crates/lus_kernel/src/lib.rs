@@ -892,6 +892,220 @@ impl Checking {
     }
 }
 
+/// How the globals of a program are dealt to several kernels, each on a
+/// thread of its own, as its modules come: the estimated cost each kernel
+/// was given so far.
+///
+/// The globals of a module go a cycle at a time, so the members of a cycle
+/// go to one kernel, which reads what typing learned of each of them. The
+/// cycles of a module are dealt from the costliest down, each to the kernel
+/// given the least so far, the first of them on a tie. The cost of a cycle
+/// is, for each member, one more than the terms of its body that the walk
+/// finding the cycles reads, each once ([`ending::Cycles::read`]).
+/// So the deal is a function of the core and the count alone, and one
+/// program is checked alike on every machine; every kernel computes the same
+/// deal from the same modules.
+///
+/// # Invariants
+///
+/// `given` holds one entry for each kernel, and only grows.
+#[derive(Clone, Debug)]
+pub struct Deal {
+    /// The estimated cost given to each kernel so far.
+    given: Vec<u64>,
+}
+
+impl Deal {
+    /// A deal to `count` kernels, at least one, that has dealt nothing.
+    pub fn new(count: usize) -> Deal {
+        Deal {
+            given: vec![0; count.max(1)],
+        }
+    }
+
+    /// The kernel that checks each global of `globals`, the globals of the
+    /// next module, in their order. A module whose cycles cannot be read goes
+    /// whole to the first kernel, which refuses it there.
+    ///
+    /// # Cost
+    ///
+    /// One [`Kernel::new`] and one [`ending::Cycles::of`] over `globals`, then a
+    /// sort of the cycles and a scan of the kernels for each: linear in the
+    /// terms of the bodies, plus the cycles times the kernels.
+    pub fn module<S: Terms>(
+        &mut self,
+        store: &S,
+        signature: &Signature,
+        info: &CheckInfo,
+        globals: &[GlobalId],
+    ) -> Vec<usize> {
+        let kernel = Kernel::new(store, signature, info);
+        let Ok(cycles) = ending::Cycles::of(&kernel, globals) else {
+            return vec![0; globals.len()];
+        };
+        // Each cycle by its first member, with its cost and its first place.
+        let mut costs: BTreeMap<GlobalId, (u64, usize)> = BTreeMap::new();
+        for (place, &id) in globals.iter().enumerate() {
+            let first = cycles.cycle(id).first().copied().unwrap_or(id);
+            let entry = costs.entry(first).or_insert((0, place));
+            // A global given twice counts once.
+            if globals[..place].contains(&id) {
+                continue;
+            }
+            // One more for each global, so a global of no body still weighs.
+            entry.0 = entry.0.saturating_add(cycles.read(id)).saturating_add(1);
+        }
+        let mut order: Vec<(GlobalId, u64, usize)> = costs
+            .iter()
+            .map(|(first, (cost, place))| (*first, *cost, *place))
+            .collect();
+        order.sort_by_key(|(_, cost, place)| (std::cmp::Reverse(*cost), *place));
+        let mut kernel_of: BTreeMap<GlobalId, usize> = BTreeMap::new();
+        for (first, cost, _) in order {
+            let (least, _) = self
+                .given
+                .iter()
+                .enumerate()
+                .min_by_key(|(at, given)| (**given, *at))
+                .unwrap_or((0, &0));
+            if let Some(given) = self.given.get_mut(least) {
+                *given = given.saturating_add(cost);
+            }
+            kernel_of.insert(first, least);
+        }
+        globals
+            .iter()
+            .map(|id| {
+                let first = cycles.cycle(*id).first().copied().unwrap_or(*id);
+                kernel_of.get(&first).copied().unwrap_or(0)
+            })
+            .collect()
+    }
+}
+
+/// The share of `globals` that kernel `index` checks, by the owners a
+/// [`Deal`] gave them, in the order given.
+pub fn share_of(globals: &[GlobalId], owners: &[usize], index: usize) -> Vec<GlobalId> {
+    globals
+        .iter()
+        .zip(owners)
+        .filter(|(_, owner)| **owner == index)
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+/// How many kernels check a program at once, each on a thread of its own,
+/// and the size of the stack of each thread, in bytes.
+#[derive(Clone, Copy, Debug)]
+pub struct Threads {
+    /// How many kernels, the thread that calls among them.
+    pub count: usize,
+    /// The stack of each thread the kernels start.
+    pub stack: usize,
+}
+
+/// [`check_program`], with the globals dealt to `threads.count` kernels by
+/// a [`Deal`], each on a thread of its own; one of them is the thread that
+/// calls. The level graphs of every kernel are
+/// read as one at the end. A refusal anywhere leaves the answer to
+/// [`check_program`] on one thread, so the refusals and their places are
+/// the same either way, and a yes is a yes of every kernel on its share.
+///
+/// # Cost
+///
+/// One [`Deal::module`] over `globals`, then what [`check_program`] costs
+/// on each share, the shares at once; then [`check_program`] whole when a
+/// kernel refused.
+pub fn check_program_dealt<S: Terms + Sync>(
+    store: &S,
+    signature: &Signature,
+    info: &CheckInfo,
+    globals: &[GlobalId],
+    some_value: &(dyn Fn(Name) -> bool + Sync),
+    mains: &[GlobalId],
+    threads: Threads,
+) -> Result<(), Vec<Refusal>> {
+    let Threads { count, stack } = threads;
+    if count <= 1 {
+        return check_program(store, signature, info, globals, some_value, mains);
+    }
+    let owners = Deal::new(count).module(store, signature, info, globals);
+    let answer = std::thread::scope(|scope| {
+        let mut helpers = Vec::new();
+        for index in 1..count {
+            let mine = share_of(globals, &owners, index);
+            let helper =
+                std::thread::Builder::new()
+                    .stack_size(stack)
+                    .spawn_scoped(scope, move || {
+                        let mut checking = Checking::new();
+                        checking.module(store, signature, info, &mine, some_value, mains);
+                        checking.hand_over()
+                    });
+            helpers.push(helper);
+        }
+        let mut checking = Checking::new();
+        checking.module(
+            store,
+            signature,
+            info,
+            &share_of(globals, &owners, 0),
+            some_value,
+            mains,
+        );
+        for helper in helpers {
+            match helper.map(|started| started.join()) {
+                Ok(Ok(handed)) => checking.take_in(handed),
+                // A thread that could not start or did not end leaves the
+                // answer to one kernel.
+                _ => return None,
+            }
+        }
+        if checking.refused() {
+            return None;
+        }
+        checking.set_globals(globals.to_vec());
+        Some(checking.finish(store, signature, info, some_value, mains))
+    });
+    match answer {
+        Some(Ok(())) => Ok(()),
+        _ => check_program(store, signature, info, globals, some_value, mains),
+    }
+}
+
+/// What one of several kernels hands over at the end of a program: its
+/// levels and its refusals.
+pub struct Handed {
+    /// The levels its typing found.
+    pub levels: level::Graph,
+    /// Its refusals, at most one for each global.
+    pub refusals: Vec<Refusal>,
+}
+
+impl Checking {
+    /// What this check hands over to the one that finishes the program.
+    pub fn hand_over(self) -> Handed {
+        Handed {
+            levels: self.kept.map(|kept| kept.levels).unwrap_or_default(),
+            refusals: self.refusals,
+        }
+    }
+
+    /// Takes in what another check of the same program handed over.
+    pub fn take_in(&mut self, handed: Handed) {
+        self.refusals.extend(handed.refusals);
+        if let Some(kept) = self.kept.as_mut() {
+            kept.levels.absorb(handed.levels);
+        }
+    }
+
+    /// Says which globals the program holds, in order, where several
+    /// checks shared them.
+    pub fn set_globals(&mut self, globals: Vec<GlobalId>) {
+        self.globals = globals;
+    }
+}
+
 /// The layout of each type of `types`, as `layout` computes it whole
 /// (`lang.md` 2.10): what the backend compares its own layouts with
 /// (section 5). Each type is a term under one binder, which stands for a
@@ -1344,6 +1558,147 @@ mod tests {
         }
         assert_eq!(counted, 45);
         all
+    }
+
+    /// A program of globals of type `Type` whose bodies are calls: global
+    /// `at` calls `calls[at]` with `sizes[at]` literals, each its own term.
+    fn program_of_calls(calls: &[usize], sizes: &[u64]) -> (Program, Vec<GlobalId>) {
+        use lus_core::ids::LevelId;
+        use lus_core::integer::IntegerType;
+        use lus_core::signature::{GlobalDecl, GlobalKind};
+        use lus_core::term::{Term, Unfold};
+        let mut program = Program::new();
+        let ty = program
+            .store
+            .add(Term::Sort(LevelId::new(0), SortClass::Any), Origin::CHECKER);
+        let globals: Vec<GlobalId> = (0..calls.len())
+            .map(|_| {
+                program.signature.add_global(GlobalDecl {
+                    name: Name(0),
+                    ty,
+                    body: None,
+                    unfold: Unfold::Transparent,
+                    kind: GlobalKind::Def,
+                })
+            })
+            .collect();
+        let mut next = 0u64;
+        for (at, (&callee, &size)) in calls.iter().zip(sizes).enumerate() {
+            let head = program
+                .store
+                .add(Term::Global(globals[callee]), Origin::CHECKER);
+            let args: Vec<TermId> = (0..size)
+                .map(|_| {
+                    next += 1;
+                    program
+                        .store
+                        .add(Term::Integer(IntegerType::U64, next), Origin::CHECKER)
+                })
+                .collect();
+            let args = program.store.add_terms(&args);
+            let body = program.store.add(Term::App(head, args), Origin::CHECKER);
+            assert!(program.signature.set_global_body(globals[at], body).is_ok());
+        }
+        (program, globals)
+    }
+
+    #[test]
+    fn the_costliest_cycle_is_dealt_first_to_the_kernel_given_least() {
+        // Each global calls itself; their bodies hold 2, 40, 10 and 30
+        // literals.
+        let (program, globals) = program_of_calls(&[0, 1, 2, 3], &[2, 40, 10, 30]);
+        let (store, signature, info) = (&program.store, &program.signature, &program.info);
+        let mut deal = Deal::new(2);
+        let owners = deal.module(store, signature, info, &globals);
+        // 40 goes to the first kernel and 30 to the second; 10 to the
+        // second, given less; then 2 to the first, given less now.
+        assert_eq!(owners, vec![0, 0, 1, 1]);
+        // The same core and count give the same deal.
+        assert_eq!(
+            Deal::new(2).module(store, signature, info, &globals),
+            owners
+        );
+        // A later module goes first to the kernel given least so far.
+        let later = deal.module(store, signature, info, &globals[..1]);
+        assert_eq!(later, vec![1]);
+    }
+
+    #[test]
+    fn a_cycle_goes_whole_to_one_kernel() {
+        // 0 and 1 call each other, 2 and 3 call themselves.
+        let (program, globals) = program_of_calls(&[1, 0, 2, 3], &[5, 5, 6, 6]);
+        let (store, signature, info) = (&program.store, &program.signature, &program.info);
+        for count in 1..5 {
+            let owners = Deal::new(count).module(store, signature, info, &globals);
+            assert_eq!(owners[0], owners[1]);
+            assert!(owners.iter().all(|owner| *owner < count));
+            let shares: Vec<GlobalId> = (0..count)
+                .flat_map(|index| share_of(&globals, &owners, index))
+                .collect();
+            assert_eq!(shares.len(), globals.len());
+        }
+    }
+
+    #[test]
+    fn several_kernels_say_yes_where_one_does() {
+        use lus_core::ids::LevelId;
+        use lus_core::signature::{GlobalDecl, GlobalKind};
+        use lus_core::term::{Term, Unfold};
+        // Each global is `Type` at level 0, of type `Type` at level 1.
+        let mut program = Program::new();
+        let low = Term::Sort(LevelId::new(0), SortClass::Any);
+        let high = Term::Sort(LevelId::new(1), SortClass::Any);
+        let (body, ty) = (
+            program.store.add(low, Origin::CHECKER),
+            program.store.add(high, Origin::CHECKER),
+        );
+        let globals: Vec<GlobalId> = (0..7)
+            .map(|_| {
+                program.signature.add_global(GlobalDecl {
+                    name: Name(0),
+                    ty,
+                    body: Some(body),
+                    unfold: Unfold::Transparent,
+                    kind: GlobalKind::Def,
+                })
+            })
+            .collect();
+        // A definition that gives a type is erased (`lang.md` 1.2).
+        program.info.erased =
+            vec![lus_core::check::Kind::Erased; program.signature.global_count() as usize];
+        let (store, signature, info) = (&program.store, &program.signature, &program.info);
+        let threads = Threads {
+            count: 3,
+            stack: 1 << 24,
+        };
+        assert_eq!(
+            check_program(store, signature, info, &globals, &no_name, &[]),
+            Ok(())
+        );
+        assert_eq!(
+            check_program_dealt(store, signature, info, &globals, &no_name, &[], threads),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn several_kernels_give_the_answer_and_the_refusals_of_one() {
+        let threads = Threads {
+            count: 3,
+            stack: 1 << 24,
+        };
+        let (program, globals) = program_of_calls(&[0, 1, 2, 3, 4], &[3, 9, 1, 4, 7]);
+        let (store, signature, info) = (&program.store, &program.signature, &program.info);
+        let one = check_program(store, signature, info, &globals, &no_name, &[]);
+        let dealt = check_program_dealt(store, signature, info, &globals, &no_name, &[], threads);
+        assert_eq!(dealt, one);
+        // Every body applies a literal of a type, which is no function: a
+        // refusal on any kernel is the refusals of one kernel, each in its
+        // place and in the order of the globals.
+        assert!(one.is_err());
+        let mut refusals = one.err().unwrap_or_default();
+        refusals.dedup_by_key(|refusal| refusal.global);
+        assert_eq!(refusals.len(), globals.len());
     }
 
     #[test]
