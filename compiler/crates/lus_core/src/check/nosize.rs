@@ -168,7 +168,7 @@ impl Eq for UnifyingCtors {}
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::one_group`, [`no_size_at`].
+/// `lus_elab::passes::group_passes`, [`no_size_at`].
 pub fn no_size<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
