@@ -498,7 +498,7 @@ fn constant_type<'r>(cx: &Cx<'r>, id: GlobalId, rec: u32) -> Result<Option<Value
         return Ok(None);
     };
     let constant = decl.kind == GlobalKind::Def
-        && decl.body.is_some()
+        && crate::read_set::has_body(id, decl.body).is_some()
         && decl.unfold == Unfold::Transparent
         && !cx.signature().is_action(id);
     if !constant {

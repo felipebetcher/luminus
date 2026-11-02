@@ -16,6 +16,7 @@ testing = []
 
 [dependencies]
 hashbrown = { workspace = true }
+lus_image = { workspace = true }
 num-bigint = { workspace = true }
 
 # The calls that reserve and map the pages of the cage of the regions, where

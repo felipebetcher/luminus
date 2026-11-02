@@ -14,6 +14,7 @@ workspace = true
 testing = ["dep:lus_testkit"]
 
 [dependencies]
+lus_image = { workspace = true }
 lus_core = { workspace = true }
 lus_decide = { workspace = true }
 lus_diag = { workspace = true }

@@ -325,6 +325,9 @@ fn divide_rounding_down(value: &BigInt, by: &BigInt) -> BigInt {
     }
 }
 
+lus_image::image_struct!(Linear { constant, terms });
+lus_image::image_tuple!(Unknown(0: f0));
+
 #[cfg(test)]
 mod tests {
     use super::*;

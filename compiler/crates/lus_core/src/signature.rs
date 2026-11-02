@@ -220,6 +220,7 @@ impl Builtins {
     /// What the library declared for a name of the table, as the checker
     /// reads it. `None` where the library declared nothing for it.
     pub fn found(&self, known: Known) -> Option<Found> {
+        crate::read_set::note(|| crate::read_set::Read::Builtin(known as u32));
         self.found[known as usize]
     }
 
@@ -734,14 +735,10 @@ impl Signature {
     ///
     /// # Cost
     ///
-    /// One lookup, and a note of the read with the place that asked when the
-    /// reads of a statement are noted.
-    #[track_caller]
+    /// One lookup, and a note of the read when the reads of a statement are
+    /// noted. A place that reads the body notes that read itself.
     pub fn global(&self, id: GlobalId) -> Option<&GlobalDecl> {
-        if crate::read_set::on() {
-            let at = std::panic::Location::caller();
-            crate::read_set::note(|| crate::read_set::Read::DeclAt(id, at.file(), at.line()));
-        }
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.globals.get(id.index() as usize)
     }
 
@@ -1851,6 +1848,36 @@ fn same_keys_below<V: PartialEq>(
 ) -> bool {
     now.iter().filter(|(id, _)| old(id)).eq(earlier.iter())
 }
+
+lus_image::image_struct!(Compile { inline, cold });
+lus_image::image_struct!(CtorDecl {
+    name,
+    type_con,
+    fields,
+    result_indices,
+    number,
+    visible
+});
+lus_image::image_struct!(GlobalDecl {
+    name,
+    ty,
+    body,
+    unfold,
+    kind
+});
+lus_image::image_struct!(StaticCell { ty, value, access });
+lus_image::image_struct!(TypeConDecl {
+    name,
+    params,
+    indices,
+    level,
+    class,
+    ctors,
+    tagged
+});
+lus_image::image_enum!(GlobalKind { 0 = Def, 1 = Extern });
+lus_image::image_enum!(Inlining { 0 = Default, 1 = Always, 2 = Never });
+lus_image::image_enum!(Visible { 0 = Everywhere, 1 = Module(a0) });
 
 #[cfg(test)]
 mod tests {

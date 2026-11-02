@@ -1539,6 +1539,9 @@ pub struct Ctx<'s, 'r> {
     /// What the checker learned of each async function of the run, by its
     /// module and its `async` node (`lang.md` 2.5).
     machines: BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>>,
+    /// What the run knows of its statements for the entries of bodies, when
+    /// `LUS_CACHE_DIR` names where they are kept.
+    cache: Option<Box<crate::cache::State>>,
 }
 
 impl<'s, 'r> Ctx<'s, 'r> {
@@ -1664,6 +1667,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             by_text: BTreeMap::new(),
             lowered: None,
             machines: BTreeMap::new(),
+            cache: crate::cache::State::from_env(),
         };
         // The core tells a some-type by the name of its value
         // (`lang.md` 2.13).
@@ -1802,7 +1806,18 @@ impl<'s, 'r> Ctx<'s, 'r> {
             by_text: self.by_text,
             lowered: self.lowered,
             machines: self.machines,
+            cache: self.cache,
         }
+    }
+
+    /// What the run knows of its statements for the entries of bodies.
+    pub(crate) fn cache(&self) -> Option<&crate::cache::State> {
+        self.cache.as_deref()
+    }
+
+    /// The same, to change.
+    pub(crate) fn cache_mut(&mut self) -> Option<&mut crate::cache::State> {
+        self.cache.as_deref_mut()
     }
 
     // ---- the session -------------------------------------------------------

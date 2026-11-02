@@ -3172,8 +3172,10 @@ fn build_parts<'s, 'r>(
     let plain = plain_item(ctx, function);
     let checked = plain
         .and_then(|item| ctx.global_of_item(item))
-        .and_then(|global| ctx.cx().signature().global(global))
-        .is_some_and(|decl| decl.body.is_some());
+        .and_then(|global| {
+            lus_core::read_set::has_body(global, ctx.cx().signature().global(global)?.body)
+        })
+        .is_some();
     if seen.len() < awaits.len() || entries.len() < loops.len() || !checked {
         return Err(match plain {
             Some(item) => ElabError::NotChecked(crate::error::NotCheckedBecause::Item(item)),
@@ -3380,8 +3382,10 @@ fn performed<'r>(
 ) -> Elab<'r, Vec<(TermId, u32)>> {
     let body = plain_item(ctx, function)
         .and_then(|item| ctx.global_of_item(item))
-        .and_then(|global| ctx.cx().signature().global(global))
-        .and_then(|decl| decl.body);
+        .and_then(|global| {
+            lus_core::read_set::body(global);
+            ctx.cx().signature().global(global)?.body
+        });
     let Some(body) = body else {
         return Ok(Vec::new());
     };
@@ -3544,8 +3548,11 @@ fn failed_before<'r>(
         };
         let no_body = ctx
             .global_of_item(item)
-            .and_then(|global| ctx.cx().signature().global(global))
-            .is_some_and(|decl| decl.body.is_none());
+            .and_then(|global| {
+                let decl = ctx.cx().signature().global(global)?;
+                Some(lus_core::read_set::has_body(global, decl.body))
+            })
+            .is_some_and(|body| body.is_none());
         (ctx.is_absent(item) || no_body).then_some(item)
     })
 }
@@ -8072,7 +8079,10 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             Some(Term::Global(id)) => cx
                 .signature()
                 .global(id)
-                .and_then(|decl| decl.body)
+                .and_then(|decl| {
+                    lus_core::read_set::body(id);
+                    decl.body
+                })
                 .and_then(|body| match store.term(body) {
                     Some(Term::Lam(_, inner)) => store.term(inner),
                     other => other,

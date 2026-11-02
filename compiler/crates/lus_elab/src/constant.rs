@@ -1036,7 +1036,7 @@ fn instances_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Vec<Strin
         let Some(decl) = ctx.cx().signature().global(id).copied() else {
             continue;
         };
-        if decl.body.is_none() {
+        if lus_core::read_set::has_body(id, decl.body).is_none() {
             continue;
         }
         let Some(item) = ctx.item_of_global(id) else {

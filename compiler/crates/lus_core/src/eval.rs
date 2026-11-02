@@ -1890,7 +1890,7 @@ fn no_values<'r>() -> Args<'r> {
 /// [`eval_at`], [`builtin_call`].
 pub(crate) fn global_value<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Value<'r>, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
-    match (decl.body, decl.unfold) {
+    match (crate::read_set::has_body(id, decl.body), decl.unfold) {
         (Some(body), Unfold::Transparent) if !cx.signature.is_action(id) => Ok(Value::Unfold(
             UnfoldHead::Global(id),
             Spine::new(),

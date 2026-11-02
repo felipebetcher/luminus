@@ -31,6 +31,8 @@ macro_rules! define_id {
                     self.0.get() - 1
                 }
             }
+
+            lus_image::image_tuple!($name(0: id));
         )+
     };
 }
@@ -288,6 +290,13 @@ impl Class {
         }
     }
 }
+
+lus_image::image_tuple!(Name(0: name));
+lus_image::image_tuple!(Origin(0: origin));
+lus_image::image_tuple!(Ix(0: ix));
+lus_image::image_tuple!(Lvl(0: lvl));
+lus_image::image_enum!(Class { 0 = Zero, 1 = One, 2 = Many, 3 = Tracked });
+lus_image::image_enum!(Mark { 0 = Erased, 1 = One, 2 = Many, 3 = Tracked });
 
 #[cfg(test)]
 mod tests {
