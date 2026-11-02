@@ -53,8 +53,9 @@ pub enum QuoteMode {
 /// In `Unfolded` mode every node is forced first ([`force_at`]) and the whole
 /// is a full normal form. A value quoted before at the same depth and mode is
 /// given back from the table of [`Quoted`] without a walk, as long as the metas
-/// and the definitions it rested on have not changed. A solved meta is applied
-/// to its spine and quoted again as its solution.
+/// and the definitions it rested on have not changed, and so is a tuple type
+/// met inside it while no name is in force ([`kept_tuple_type`]). A solved
+/// meta is applied to its spine and quoted again as its solution.
 ///
 /// # Called by
 ///
@@ -114,12 +115,14 @@ pub fn quote_at<'r>(
 ///
 /// # Invariants
 ///
-/// Every entry of `values`, `closed` and `unsolved` was made under the
-/// `Under` in `under`: when any of it changes, [`Quoted::now`] empties the
-/// three tables, so an entry is never read against a store, a rewind or a
-/// module it was not quoted under. An entry also holds a copy of its value,
-/// so the address its identity is made of stays in use. A quote that read a
-/// local definition is never entered. The tables only grow between two such
+/// Every entry of `values`, `closed`, `tuple_types` and `unsolved` was made
+/// under the `Under` in `under`: when any of it changes, [`Quoted::now`]
+/// empties the four tables, so an entry is never read against a store, a
+/// rewind or a module it was not quoted under. An entry also holds a copy of
+/// its value, so the address its identity is made of stays in use. A quote
+/// that read a local definition is never entered. An entry of `tuple_types`
+/// is made and read only while no name is in force, so it never stands for a
+/// term that would write a name. The tables only grow between two such
 /// changes; nothing here evicts an entry.
 #[derive(Default)]
 pub(crate) struct Quoted<'r> {
@@ -130,6 +133,8 @@ pub(crate) struct Quoted<'r> {
     values: IdMap<ValueKey, (Kept, Value<'r>)>,
     /// By term, for the parts of a closure with an empty environment.
     closed: IdMap<ClosedKey, Kept>,
+    /// By value, as `values`, for the tuple types met inside a quote.
+    tuple_types: IdMap<ValueKey, (Kept, Value<'r>)>,
     /// The unsolved metas a value holds, by value as `values`.
     unsolved: IdMap<ValueKey, (Kept<Vec<MetaId>>, Value<'r>)>,
     /// The reading by [`Scan`] that runs.
@@ -199,6 +204,9 @@ impl<'r> Quoted<'r> {
             }
             if !self.closed.is_empty() {
                 self.closed.clear();
+            }
+            if !self.tuple_types.is_empty() {
+                self.tuple_types.clear();
             }
             if !self.unsolved.is_empty() {
                 self.unsolved.clear();
@@ -310,6 +318,52 @@ fn quote_kept<'r>(
     })?;
     if let Some(kept) = kept {
         cx.quoted_mut().values.insert(key, (kept, *value));
+    }
+    Ok(term)
+}
+
+/// The term of a tuple type met inside a quote that writes it as
+/// [`quote_kept`] does, from the terms kept when it was written before.
+/// `written` writes it.
+///
+/// A tuple keeps the type it was written with, and quoting the tuple quotes
+/// that type: every tuple a term makes under one environment shares the one
+/// value of its type, so the same tuple type is quoted again for each, inside
+/// values that are not the same and that [`quote_kept`] does not find.
+///
+/// # Cost
+///
+/// One hash of the identity of the value when the term is kept, which
+/// walks nothing; otherwise `written`, and one entry in the table.
+fn kept_tuple_type<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    value: &Value<'r>,
+    mode: QuoteMode,
+    rec: u32,
+    written: impl FnOnce(&mut Cx<'r>) -> Result<TermId, CoreError>,
+) -> Result<TermId, CoreError> {
+    // A term kept with no name in force may hold a value a name now stands
+    // for, and one written while a name is in force holds the name.
+    let Some(identity) = value.identity().filter(|_| !cx.names_in_force()) else {
+        return written(cx);
+    };
+    let Some(now) = kept_now(cx) else {
+        return written(cx);
+    };
+    let key = ValueKey {
+        value: identity,
+        depth,
+        mode,
+    };
+    if let Some((kept, _)) = cx.quoted().tuple_types.get(&key)
+        && let Some(term) = kept.give(cx, now, rec)
+    {
+        return Ok(term);
+    }
+    let (term, kept) = watched(cx, rec, written)?;
+    if let Some(kept) = kept {
+        cx.quoted_mut().tuple_types.insert(key, (kept, *value));
     }
     Ok(term)
 }
@@ -557,6 +611,11 @@ pub fn quote_onto<'r>(
 
 /// How a variable of the value is written.
 trait Vars<'r>: Copy {
+    /// True when every variable is written as one of the context, as
+    /// [`quote_kept`] writes it, so that a term it kept may stand for one
+    /// written here.
+    const HERE: bool = false;
+
     /// The index of the variable at `level` under `depth` binders, which
     /// are those of the context and those the term opened since.
     fn index(self, level: Lvl, depth: Lvl) -> Option<Ix>;
@@ -603,6 +662,8 @@ impl<'r> Vars<'r> for Stated {
 struct Here;
 
 impl<'r> Vars<'r> for Here {
+    const HERE: bool = true;
+
     fn index(self, level: Lvl, depth: Lvl) -> Option<Ix> {
         level.to_index(depth)
     }
@@ -727,8 +788,16 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
         }
         // A tuple type is its telescope: its closure has no body of its own.
         Value::TupleTy(closure, class) => {
-            let (telescope, _, _) = quote_telescope(cx, sink, vars, depth, closure, mode, next)?;
-            Ok(sink.term(cx, Term::TupleTy(telescope, *class)))
+            let written = |cx: &mut Cx<'r>| {
+                let (telescope, _, _) =
+                    quote_telescope(cx, sink, vars, depth, closure, mode, next)?;
+                Ok(sink.term(cx, Term::TupleTy(telescope, *class)))
+            };
+            if S::WRITES && V::HERE {
+                kept_tuple_type(cx, depth, value, mode, rec, written)
+            } else {
+                written(cx)
+            }
         }
         Value::Tuple(ty, fields) => {
             // Every core term has a type that can be read off it,
@@ -1677,6 +1746,98 @@ mod tests {
         }
         assert!(binder_types[0].is_some());
         assert_eq!(binder_types[0], binder_types[1]);
+    }
+
+    /// A tuple type of one field whose type is the variable of `env`, which
+    /// holds `field`.
+    fn tuple_type_over<'r>(cx: &mut Cx<'r>, field: Value<'r>) -> Value<'r> {
+        let ty = add(cx, Term::Var(Ix(0)));
+        let binder = Binder::new(crate::ids::Name(0), ty, crate::term::Written::None, false);
+        let telescope = cx.store_mut().add_telescope(&[binder]);
+        let env = Env::empty().push(cx.region(), field);
+        Value::TupleTy(
+            Closure {
+                env,
+                telescope,
+                body: ty,
+            },
+            None,
+        )
+    }
+
+    /// The term `value`, a constructor applied to one argument, writes for
+    /// that argument at `depth`.
+    fn argument_quoted<'r>(cx: &mut Cx<'r>, depth: Lvl, value: &Value<'r>) -> Option<TermId> {
+        let term = quote(cx, depth, value, QuoteMode::Folded).ok()?;
+        match cx.store().term(term)? {
+            Term::App(_, args) => cx.store().terms(args).first().copied(),
+            _ => None,
+        }
+    }
+
+    /// The type of the one binder of the tuple type `term` writes.
+    fn field_type_quoted(cx: &Cx, term: TermId) -> Option<Term> {
+        let Some(Term::TupleTy(telescope, _)) = cx.store().term(term) else {
+            return None;
+        };
+        let binder = cx.store().telescope(telescope)?.first().copied()?;
+        cx.store().term(binder.ty)
+    }
+
+    /// A constructor applied to one argument: two of them with distinct
+    /// numbers are distinct values that the table of values tells apart.
+    fn holding<'r>(cx: &Cx<'r>, number: u32, part: Value<'r>) -> Value<'r> {
+        Value::Ctor(crate::ids::CtorId::new(number), cx.region().run([part]))
+    }
+
+    #[test]
+    fn a_tuple_type_held_by_two_values_is_written_once() {
+        let region = Region::new();
+        let mut cx = Cx::empty(&region);
+        let tuple_type = tuple_type_over(&mut cx, Value::Integer(IntegerType::U64, 7));
+        let first = holding(&cx, 0, tuple_type);
+        let second = holding(&cx, 1, tuple_type);
+        let written = argument_quoted(&mut cx, Lvl(0), &first);
+        assert!(written.is_some());
+        assert_eq!(argument_quoted(&mut cx, Lvl(0), &second), written);
+        // At another depth the fresh variables are others, so it is written
+        // again.
+        let deeper = argument_quoted(&mut cx, Lvl(1), &second);
+        assert!(deeper.is_some());
+        assert_ne!(deeper, written);
+    }
+
+    #[test]
+    fn a_tuple_type_written_before_a_name_is_written_again_with_the_name() {
+        let region = Region::new();
+        let mut cx = Cx::empty(&region);
+        let field = holding(&cx, 9, Value::Integer(IntegerType::U64, 7));
+        let tuple_type = tuple_type_over(&mut cx, field);
+        let first = holding(&cx, 0, tuple_type);
+        let second = holding(&cx, 1, tuple_type);
+        let unnamed = argument_quoted(&mut cx, Lvl(1), &first);
+        let unnamed = unnamed.and_then(|term| field_type_quoted(&cx, term));
+        assert!(matches!(unnamed, Some(Term::App(..))));
+        cx.set_name(Lvl(0), field);
+        let named = argument_quoted(&mut cx, Lvl(1), &second);
+        let named = named.and_then(|term| field_type_quoted(&cx, term));
+        assert_eq!(named, Some(Term::Var(Ix(0))));
+    }
+
+    #[test]
+    fn a_tuple_type_taken_back_by_a_rewind_is_written_again() {
+        let region = Region::new();
+        let mut cx = Cx::empty(&region);
+        let tuple_type = tuple_type_over(&mut cx, Value::Integer(IntegerType::U64, 7));
+        let first = holding(&cx, 0, tuple_type);
+        let second = holding(&cx, 1, tuple_type);
+        let mark = cx.store().mark();
+        let written = argument_quoted(&mut cx, Lvl(0), &first);
+        assert!(written.is_some());
+        cx.store_mut().rewind(mark);
+        let again = argument_quoted(&mut cx, Lvl(0), &second);
+        let again = again.and_then(|term| field_type_quoted(&cx, term));
+        assert_eq!(again, Some(Term::Integer(IntegerType::U64, 7)));
     }
 
     #[test]
