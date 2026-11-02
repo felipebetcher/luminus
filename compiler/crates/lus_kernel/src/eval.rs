@@ -2547,7 +2547,7 @@ fn layout_rule<S: Terms>(
 
 /// What a call of `length`, `content_at` or `contents` of the prelude reads
 /// off a list kept as calls.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Reads {
     Length,
     ContentAt,
@@ -2617,7 +2617,11 @@ fn repeat_rule<S: Terms>(
 /// computes on a list kept as calls with or without a body (`lang.md`
 /// 2.11).
 fn reads_kept<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Reads> {
-    let builtins = kernel.signature.builtins();
+    kernel.specials.get(&id).and_then(|special| special.reads)
+}
+
+/// [`reads_kept`], read off the table of the names of the library.
+fn reads_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<Reads> {
     if builtins.global(Known::PreludeLength) == Some(id) {
         Some(Reads::Length)
     } else if builtins.global(Known::PreludeContentAt) == Some(id) {
@@ -2786,9 +2790,74 @@ fn of_kept<S: Terms>(
 /// True for `layout` and `rep`, which compute by the rules of `lang.md`
 /// 2.10 and have no body.
 fn layout_primitive<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
-    let builtins = kernel.signature.builtins();
-    builtins.global(Known::PreludeLayoutOf) == Some(id)
-        || builtins.global(Known::PreludeRep) == Some(id)
+    kernel
+        .specials
+        .get(&id)
+        .is_some_and(|special| special.layout)
+}
+
+/// What the rules of evaluation read of a global that one of them computes:
+/// a machine extern, a literal builtin, a primitive of layout, or a reader
+/// of a list kept as calls. Any other global has none, and unfolds by its
+/// body alone.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Special {
+    machine: Option<Machine>,
+    builtin: Option<Builtin>,
+    layout: bool,
+    reads: Option<Reads>,
+}
+
+/// The globals the rules of evaluation compute, each with what they read of
+/// it, by the table of the names of the library: the few globals among all
+/// that a rule names, so a call of any other global is told so by one
+/// lookup.
+///
+/// # Cost
+///
+/// A scan of the names of the library for each global they name, once per
+/// global: quadratic in the number of names, about ten thousand
+/// comparisons, once for each part of a program.
+///
+/// # Called by
+///
+/// `crate::Kernel::resume`.
+pub(crate) fn specials(builtins: &lus_core::signature::Builtins) -> FxMap<GlobalId, Special> {
+    let mut named: Vec<GlobalId> = Vec::new();
+    named.extend(builtins.globals(Known::OPERATIONS).into_iter().flatten());
+    named.extend(builtins.globals(Known::WRAPPING).into_iter().flatten());
+    named.extend(builtins.globals(Known::CHECKED).into_iter().flatten());
+    named.extend(builtins.globals(Known::CONVERSIONS).into_iter().flatten());
+    named.extend(builtins.globals(Known::NAMED).into_iter().flatten());
+    named.extend(builtins.globals(Known::FLOATS).into_iter().flatten());
+    named.extend(builtin_names(builtins).into_iter().filter_map(|(id, _)| id));
+    named.extend(
+        builtins
+            .globals([
+                Known::PreludeLayoutOf,
+                Known::PreludeRep,
+                Known::PreludeLength,
+                Known::PreludeContentAt,
+                Known::PreludeContents,
+            ])
+            .into_iter()
+            .flatten(),
+    );
+    let mut table = FxMap::default();
+    for id in named {
+        if table.contains_key(&id) {
+            continue;
+        }
+        let special = Special {
+            machine: machine_of(builtins, id),
+            builtin: builtin_of(builtins, id),
+            layout: builtins.global(Known::PreludeLayoutOf) == Some(id)
+                || builtins.global(Known::PreludeRep) == Some(id),
+            reads: reads_of(builtins, id),
+        };
+        table.insert(id, special);
+    }
+    table
 }
 
 /// True for `lane` of `simd.lus`, which has no body and computes by the
@@ -2893,8 +2962,13 @@ fn lane_rule<S: Terms>(
 
 /// Which literal rule computes a call of this global, if one does.
 fn builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Builtin> {
-    let builtins = kernel.signature.builtins();
-    let known = [
+    kernel.specials.get(&id).and_then(|special| special.builtin)
+}
+
+/// Each global a literal rule computes, by the table of the names of the
+/// library, with its rule.
+fn builtin_names(builtins: &lus_core::signature::Builtins) -> [(Option<GlobalId>, Builtin); 13] {
+    [
         (builtins.global(Known::PreludeAdd), Builtin::Add),
         (builtins.global(Known::PreludeSub), Builtin::Sub),
         (builtins.global(Known::PreludeHalf), Builtin::Half),
@@ -2908,8 +2982,13 @@ fn builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Builtin> {
         (builtins.global(Known::MachineInt), Builtin::Int),
         (builtins.global(Known::BytesLowByte), Builtin::LowByte),
         (builtins.global(Known::FloatsBitsOf), Builtin::BitsOf),
-    ];
-    known
+    ]
+}
+
+/// Which literal rule computes a call of this global, if one does, read off
+/// the table of the names of the library.
+fn builtin_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<Builtin> {
+    builtin_names(builtins)
         .iter()
         .find(|(global, _)| *global == Some(id))
         .map(|&(_, which)| which)
@@ -3217,15 +3296,17 @@ const CHECKED: [Operation; 7] = [
 ///
 /// # Cost
 ///
-/// Constant time: it scans, in turn, the lists of the operations, the
-/// wrapping and checked forms, the conversions, the named operations and the
-/// floats, each of a fixed length.
+/// One lookup in the table the kernel keeps of the globals a rule computes.
 ///
 /// # Called by
 ///
 /// [`reducible`], [`machine_rule`], `crate::strict::Machine::call_global`.
 pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine> {
-    let builtins = kernel.signature.builtins();
+    kernel.specials.get(&id).and_then(|special| special.machine)
+}
+
+/// [`machine`], read off the table of the names of the library.
+fn machine_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<Machine> {
     let named = |global: &Option<GlobalId>| *global == Some(id);
     let named_float = named;
     let arithmetic = [Operation::Add, Operation::Sub, Operation::Mul];
@@ -3921,6 +4002,68 @@ mod tests {
     use lus_core::integer::IntegerType;
 
     use crate::testing::Program;
+
+    #[test]
+    fn the_table_of_rules_agrees_with_the_scans_for_every_name_of_the_library() {
+        use lus_core::library::Found;
+        let mut program = Program::new();
+        let builtins = program.signature.builtins_mut();
+        // Every name of the library is a global of its own, and one more
+        // global is named by none.
+        let count = Known::ALL.len();
+        for (at, known) in Known::ALL.iter().enumerate() {
+            builtins.set(*known, Found::Global(GlobalId::new(at as u32)));
+        }
+        let kernel = program.kernel();
+        let names = program.signature.builtins();
+        for at in 0..=count {
+            let id = GlobalId::new(at as u32);
+            assert_eq!(machine(&kernel, id), machine_of(names, id), "{id:?}");
+            assert_eq!(builtin(&kernel, id), builtin_of(names, id), "{id:?}");
+            assert_eq!(reads_kept(&kernel, id), reads_of(names, id), "{id:?}");
+            let layout = names.global(Known::PreludeLayoutOf) == Some(id)
+                || names.global(Known::PreludeRep) == Some(id);
+            assert_eq!(layout_primitive(&kernel, id), layout, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn the_table_of_rules_names_what_the_library_names_and_nothing_else() {
+        use lus_core::library::Found;
+        let mut program = Program::new();
+        let (add, length, rep, operation, other) = (
+            GlobalId::new(5),
+            GlobalId::new(6),
+            GlobalId::new(7),
+            GlobalId::new(8),
+            GlobalId::new(9),
+        );
+        let builtins = program.signature.builtins_mut();
+        builtins.set(Known::PreludeAdd, Found::Global(add));
+        builtins.set(Known::PreludeLength, Found::Global(length));
+        builtins.set(Known::PreludeRep, Found::Global(rep));
+        builtins.set(Known::OPERATIONS[0], Found::Global(operation));
+        let kernel = program.kernel();
+        assert_eq!(builtin(&kernel, add), Some(Builtin::Add));
+        assert_eq!(reads_kept(&kernel, length), Some(Reads::Length));
+        assert!(layout_primitive(&kernel, rep));
+        assert_eq!(
+            machine(&kernel, operation),
+            Some(Machine::Operation(Operation::ALL[0]))
+        );
+        // Each answer is the scan's over the names of the library.
+        let names = program.signature.builtins();
+        for id in [add, length, rep, operation, other] {
+            assert_eq!(machine(&kernel, id), machine_of(names, id));
+            assert_eq!(builtin(&kernel, id), builtin_of(names, id));
+            assert_eq!(reads_kept(&kernel, id), reads_of(names, id));
+        }
+        // A global the library names for no rule unfolds by its body alone.
+        assert_eq!(machine(&kernel, other), None);
+        assert_eq!(builtin(&kernel, other), None);
+        assert_eq!(reads_kept(&kernel, other), None);
+        assert!(!layout_primitive(&kernel, other));
+    }
 
     #[test]
     fn a_literal_evaluates_to_itself_and_a_lost_term_is_malformed() {
