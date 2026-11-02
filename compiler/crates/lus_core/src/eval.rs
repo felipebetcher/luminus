@@ -415,9 +415,12 @@ struct Knowns {
 /// memo tables: `globals` is emptied when the store is rewritten, the metas
 /// change or a layout is cut short ([`Cx::global_work`]), and all three are
 /// emptied by [`Cx::signature_mut`], since the signature is what they were
-/// computed from. The counters `forces`, `def_reads` and `def_asks` and the
-/// budget `work` are cells, so evaluation counts through `&Cx` and a read of
-/// a definition is a write the type does not show.
+/// computed from. `classes` is a memo table too: each entry stands while the
+/// nodes of its term stand and the signature changed nothing declared before
+/// it was made ([`crate::class::Summaries`]). The counters `forces`,
+/// `def_reads` and `def_asks` and the budget `work` are cells, so evaluation
+/// counts through `&Cx` and a read of a definition is a write the type does
+/// not show.
 ///
 /// Every value it makes lives in `region`, the region of the definition being
 /// checked. [`Cx::rebrand`] moves what outlasts a definition into a context
@@ -477,6 +480,9 @@ pub struct Cx<'r> {
     globals: RefCell<Globals<'r>>,
     /// The layout of each type laid out so far, by its shape.
     layouts: RefCell<Layouts<'r>>,
+    /// The class of each function and tuple type as written, as a summary
+    /// over the classes of the variables it names (`crate::class`).
+    pub(crate) classes: RefCell<crate::class::Summaries>,
     /// Each former laid out, in order, while a layout is being kept: what
     /// the kept layout read.
     pub(crate) laid: RefCell<Vec<TypeConId>>,
@@ -529,6 +535,7 @@ impl<'r> Cx<'r> {
             layout_cuts: Cell::new(0),
             globals: RefCell::new(Globals::default()),
             layouts: RefCell::new(Layouts::default()),
+            classes: RefCell::new(crate::class::Summaries::default()),
             laid: RefCell::new(Vec::new()),
             knowns: RefCell::new(Knowns::default()),
             here: None,
@@ -594,6 +601,10 @@ impl<'r> Cx<'r> {
             layout_cuts: self.layout_cuts,
             globals: RefCell::new(Globals::default()),
             layouts: RefCell::new(Layouts::default()),
+            // A summary holds no value: it is over the classes of the
+            // variables a written type names, and stands on the store and
+            // the signature, which move over.
+            classes: self.classes,
             laid: self.laid,
             knowns: self.knowns,
             here: self.here,
