@@ -791,7 +791,14 @@ fn one_less(store: &mut TermStore, signature: &mut Signature, find: Find) {
         matches!(node, Term::Array(..))
     });
     assert!(!arrays.is_empty(), "`f` names an array");
+    // Two places that hold an equal array the checker made hold one node,
+    // which is made one less once.
+    let mut done: Vec<TermId> = Vec::new();
     for (array, _) in arrays {
+        if done.contains(&array) {
+            continue;
+        }
+        done.push(array);
         let Some(Term::Array(elem, length)) = store.term(array) else {
             unreachable!("an array");
         };

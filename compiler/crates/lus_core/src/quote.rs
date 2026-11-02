@@ -1604,9 +1604,12 @@ mod tests {
         let region = Region::new();
         let (mut cx, value) = applied_unknown(&region);
         let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
+        let before = cx.store().mark();
         let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         assert!(first.is_ok());
         assert_eq!(first, again);
+        // The term kept is given back, and nothing is written.
+        assert_eq!(cx.store().mark(), before);
     }
 
     #[test]
@@ -1619,9 +1622,13 @@ mod tests {
         let solved =
             crate::meta::solve_with_value(&mut cx, other, Value::Integer(IntegerType::U64, 2));
         assert!(solved.is_ok());
+        let before = cx.store().mark();
         let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         assert!(again.is_ok());
-        assert_ne!(first, again);
+        // The call is written again: an equal call the checker made is
+        // the same node, so the store shows the writing, not the id.
+        assert_eq!(first, again);
+        assert_ne!(cx.store().mark(), before);
     }
 
     #[test]

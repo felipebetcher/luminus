@@ -3,7 +3,9 @@
 //! adding one equal to a live node, origin included, gives the live one's id.
 //! Children are added before their parents, so two equal terms are one id.
 //! The side lists and the vectors of their own are not shared, so a node
-//! that holds one of them is new at each add and is not looked up.
+//! that holds one of them is new at each add and is not looked up, but for
+//! a call or a list the checker made: it is found by its head and the terms
+//! of its list, so a type the checker writes again is one node.
 //!
 //! Every reader is total. An id the store does not hold gives `None`, and a
 //! range that does not fit gives an empty slice, so no malformed id can make
@@ -152,7 +154,8 @@ pub struct StoreStamp {
 /// indexes them. `shared` and `leaves` hold the ids of the live nodes an
 /// [`TermStore::add`] may give back, each in one place only. A node made by
 /// [`TermStore::add_apart`], or one that holds a side list or a vector of its own,
-/// is in neither, so only such a node may be overwritten. The side lists only
+/// is in neither, but for a call or a list the checker made, which `shared`
+/// finds by the terms it holds; only a node in neither may be overwritten. The side lists only
 /// grow between marks, and runs are valid until a rewind goes below them.
 ///
 /// `rewrites` only goes up. `zonked` and `named` are valid while it stays the
@@ -276,15 +279,18 @@ impl TermStore {
     // ---- terms -------------------------------------------------------------
 
     /// Adds a node and says where it came from. A live node equal to it,
-    /// with the same origin, is given back in its place.
+    /// with the same origin, is given back in its place. A call or a list
+    /// the checker made is equal to one with the same head and the same
+    /// terms, wherever its list of terms is kept.
     ///
     /// # Cost
     ///
     /// One hash of the node, two multiplies, and one probe of the table of shared
     /// nodes: constant time, expected. A leaf the checker made goes by its slot and
-    /// no hash. A node that holds a side list or a vector of its own is pushed with
-    /// no probe and is never shared. It does not walk the children: they were added
-    /// first.
+    /// no hash. A call or a list the checker made hashes and compares its terms
+    /// too, so it is linear in their number. Any other node that holds a side
+    /// list or a vector of its own is pushed with no probe and is never shared.
+    /// It does not walk the children: they were added first.
     ///
     /// # Called by
     ///
@@ -302,6 +308,9 @@ impl TermStore {
             slots[at] = Some(id);
             return id;
         }
+        if let Some(hash) = self.listed_hash(term, origin) {
+            return self.add_listed(term, origin, hash);
+        }
         if holds_a_new_part(term) {
             return self.add_apart(term, origin);
         }
@@ -316,6 +325,75 @@ impl TermStore {
         let equal = |id: &TermId| {
             let at = id.index() as usize;
             terms.get(at) == Some(&term) && origins.get(at) == Some(&origin)
+        };
+        if let Some(&id) = shared.find(hash, equal) {
+            return id;
+        }
+        let id = TermId::new(count(terms.len()));
+        terms.push(term);
+        origins.push(origin);
+        hashes.push(hash);
+        shared.insert_unique(hash, id, |id| stored_hash(hashes, *id));
+        id
+    }
+
+    /// The hash of a call or a list the checker made, read from its head
+    /// and the terms it holds, not from where they are kept; `None` for any
+    /// other node. Only a node with no place in the source is shared so:
+    /// an error stands at the place of the node it reports, and two calls
+    /// written apart are reported apart.
+    ///
+    /// # Cost
+    ///
+    /// Two multiplies for the head and one for each term of the list.
+    fn listed_hash(&self, term: Term, origin: Origin) -> Option<u64> {
+        if !origin.is_checker() {
+            return None;
+        }
+        let (variant, head, items) = match term {
+            Term::App(head, args) => (8, head, args),
+            Term::List(elem, items) => (20, elem, items),
+            _ => return None,
+        };
+        let mut hash = fold(
+            u64::from(head.index()) ^ 0x243f_6a88_85a3_08d3,
+            variant ^ 0x1319_8a2e_0370_7344,
+        );
+        for item in slice(&self.term_lists, items) {
+            hash = fold(hash ^ u64::from(item.index()), 0xa409_3822_299f_31d0);
+        }
+        Some(hash)
+    }
+
+    /// Adds a call or a list the checker made, or gives back the live one
+    /// with the same head and the same terms. The list of terms the caller
+    /// added stays where it is, held by no node, until the store goes back
+    /// below it.
+    ///
+    /// # Cost
+    ///
+    /// One probe of the table, which compares the list of each call or list
+    /// it meets under the hash with this one: linear in the terms of the
+    /// list, expected.
+    fn add_listed(&mut self, term: Term, origin: Origin, hash: u64) -> TermId {
+        let TermStore {
+            terms,
+            origins,
+            shared,
+            hashes,
+            term_lists,
+            ..
+        } = self;
+        let equal = |id: &TermId| {
+            let at = id.index() as usize;
+            let same = match (terms.get(at), term) {
+                (Some(Term::App(head, args)), Term::App(other, others))
+                | (Some(Term::List(head, args)), Term::List(other, others)) => {
+                    *head == other && slice(term_lists, *args) == slice(term_lists, others)
+                }
+                _ => false,
+            };
+            same && origins.get(at) == Some(&origin)
         };
         if let Some(&id) = shared.find(hash, equal) {
             return id;
@@ -2007,7 +2085,7 @@ fn slice<T>(side: &[T], range: Range<T>) -> &[T] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{Ix, Name};
+    use crate::ids::{GlobalId, Ix, Name};
     use crate::integer::IntegerType;
     use crate::term::Written;
 
@@ -2131,6 +2209,57 @@ mod tests {
         let args = store.add_terms(&[head]);
         let call = store.add(Term::App(head, args), Origin(1));
         assert_ne!(store.add(Term::App(head, args), Origin(1)), call);
+    }
+
+    #[test]
+    fn a_call_or_a_list_the_checker_made_is_shared_by_its_terms() {
+        let mut store = TermStore::new();
+        let head = store.add(Term::Global(GlobalId::new(0)), Origin::CHECKER);
+        let arg = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+        let first = store.add_terms(&[arg]);
+        let call = store.add(Term::App(head, first), Origin::CHECKER);
+        // Another list of the same terms gives the same call.
+        let again = store.add_terms(&[arg]);
+        assert_eq!(store.add(Term::App(head, again), Origin::CHECKER), call);
+        // Other terms, another head or a place in the source give another
+        // node.
+        let other = store.add(Term::Var(Ix(1)), Origin::CHECKER);
+        let others = store.add_terms(&[other]);
+        assert_ne!(store.add(Term::App(head, others), Origin::CHECKER), call);
+        assert_ne!(store.add(Term::App(arg, again), Origin::CHECKER), call);
+        assert_ne!(store.add(Term::App(head, again), Origin(1)), call);
+        let list = store.add(Term::List(head, again), Origin::CHECKER);
+        assert_ne!(list, call);
+        assert_eq!(store.add(Term::List(head, first), Origin::CHECKER), list);
+        // A node an add may give out is never overwritten.
+        assert!(!store.overwrite(call, Term::Var(Ix(2)), Origin::CHECKER));
+    }
+
+    #[test]
+    fn a_call_taken_back_or_cut_is_not_given_out_again() {
+        let mut store = TermStore::new();
+        let head = store.add(Term::Global(GlobalId::new(0)), Origin::CHECKER);
+        let arg = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+        let mark = store.mark();
+        let args = store.add_terms(&[arg]);
+        let dropped = store.add(Term::App(head, args), Origin::CHECKER);
+        store.rewind(mark);
+        let other = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
+        assert_eq!(other, dropped);
+        // Made again, the call is a node of its own over the list it holds.
+        let args = store.add_terms(&[arg]);
+        let made = store.add(Term::App(head, args), Origin::CHECKER);
+        assert_ne!(made, other);
+        assert_eq!(store.term(made), Some(Term::App(head, args)));
+        let mark = store.mark();
+        let args = store.add_terms(&[arg, arg]);
+        let cut = store.add(Term::App(head, args), Origin::CHECKER);
+        let _tail = store.cut_back(mark);
+        let args = store.add_terms(&[arg, arg]);
+        let again = store.add(Term::App(head, args), Origin::CHECKER);
+        assert_eq!(again, cut);
+        assert_eq!(store.term(again), Some(Term::App(head, args)));
+        assert_eq!(store.terms(args), &[arg, arg]);
     }
 
     #[test]
