@@ -1226,6 +1226,13 @@ fn fields_again_are<'r>(
 /// Whether moving a proof and its type again gives the terms that the kept
 /// values gave. The read is not counted as work of the definition, and the
 /// terms it writes are taken back.
+///
+/// A read that writes a name is not kept, so the kept values name none. A
+/// name given after them may stand for a part of the proof or the type, and
+/// a read with names would write that name where the kept values write the
+/// index out. Both are the same hypothesis, since every reader reads the name
+/// as the index it stands for (`lang.md` 4.2). So the values are moved again
+/// with every value written out, as [`fields_again_are`] reads the fields.
 fn same_terms<'r>(
     ctx: &mut Ctx<'_, 'r>,
     site: &HoleSite<'r>,
@@ -1234,10 +1241,12 @@ fn same_terms<'r>(
 ) -> bool {
     let left = ctx.cx().work_left();
     let mark = ctx.cx().store().mark();
+    ctx.cx().names_off();
     let now = (
         under_the_binders(ctx, site, value),
         under_the_binders(ctx, site, ty),
     );
+    ctx.cx().names_back_on();
     ctx.cx().set_work(left);
     let names = |name: Name| name.0.to_string();
     let text = |term: TermId| {
