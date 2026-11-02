@@ -4,8 +4,9 @@
 //! `apply(spin)` hands `spin` to someone who calls it.
 //!
 //! This pass raises nothing. LUS5003 is raised by usage, which calls
-//! [`erased_may_not_end_at`] on every erased position and on the value of a
-//! `Let`; erasure reads the table. Both are other passes.
+//! [`erased_may_not_end_at`] on every erased position that holds a node
+//! [`erased_walk_stops_at`] says yes of, and on the value of a `Let`; erasure
+//! reads the table. Both are other passes.
 //!
 //! Nothing here evaluates but [`fill_code_only`], which reads the declared
 //! type of each field of a constructor once: the walks read the terms as they
@@ -249,6 +250,37 @@ pub fn erased_may_not_end_at(
     rec: u32,
 ) -> Result<Option<Origin>, CoreError> {
     walk(store, signature, info, term, rec, Fields::Ending, false)
+}
+
+/// Whether the walk of [`erased_may_not_end_at`] may stop at this node: a
+/// global that may not end or holds one, an `Opaque` `Fix`, or a projection
+/// off a record whose fields are known. A term none of whose nodes is one,
+/// reached through its children and the goal and hypotheses of each decided
+/// hole, is walked to no hit, whatever binders it stands under.
+///
+/// # Cost
+///
+/// Constant for most nodes. A global reads the table, and the record its body
+/// is when it is one, as [`holds_may_not_end`] does; a projection follows
+/// the bodies of the globals its base names, as [`held_field`] does.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::inside`.
+pub(crate) fn erased_walk_stops_at(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    node: Term,
+) -> Result<bool, CoreError> {
+    if may_not_end_here(store, info, node)? {
+        return Ok(true);
+    }
+    Ok(match node {
+        Term::Global(id) => holds_at(store, signature, info, id, Fields::Ending),
+        Term::Proj(base, field, _) => held_field(store, signature, base, field).is_some(),
+        _ => false,
+    })
 }
 
 /// The walk of [`term_may_not_end_at`] and [`erased_may_not_end_at`].

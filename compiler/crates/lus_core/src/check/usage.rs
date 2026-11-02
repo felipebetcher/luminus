@@ -61,23 +61,25 @@
 
 use std::rc::Rc;
 
-use super::action::{binds_a_new_value, call_in_erased};
+use super::action::{binds_a_new_value, call_in_erased_past, may_be_no_term_at};
 use super::atomic::{self, Binder, Call, Function, FunctionAt, Runs, Seen, Taken, is_opened};
 use super::chosen::{chosen, holds_chosen, in_the_program, on_no_definition};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{
-    erased_may_not_end_at, global_may_not_end, holds_may_not_end, runtime_may_not_end_at,
+    erased_may_not_end_at, erased_walk_stops_at, global_may_not_end, holds_may_not_end,
+    runtime_may_not_end_at,
 };
 use super::erased::is_zero_function;
 use super::tokens::{form_type, is_frame};
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
 use super::typing::{type_of_at, typed_against};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
+use crate::children::children;
 use crate::class;
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope, project_at};
-use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin};
+use crate::ids::{Class, FixId, FormId, GlobalId, IdMap, LetId, Lvl, Mark, MatchId, Name, Origin};
 use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -168,6 +170,30 @@ enum Reads {
 
 const CODE_ONLY: &str = "a call that is no term stands in code only: bind it where the program \
      runs, and name what it gives";
+
+/// What a term holds anywhere inside it, as the three walks of an erased
+/// position ask ([`Walk::position_at`]): whether each may find something
+/// there. A walk is skipped where its answer is no.
+#[derive(Clone, Copy, Default)]
+struct Inside {
+    /// A lambda or a `Fix`, the only nodes [`Walk::facts_in`] reports at.
+    lambda: bool,
+    /// A node where [`call_in_erased_past`] may find a call that is no term.
+    call: bool,
+    /// A node where [`erased_may_not_end_at`] may stop.
+    endless: bool,
+}
+
+impl Inside {
+    /// What a term holds when it holds what either holds.
+    fn join(self, other: Inside) -> Inside {
+        Inside {
+            lambda: self.lambda || other.lambda,
+            call: self.call || other.call,
+            endless: self.endless || other.endless,
+        }
+    }
+}
 
 /// What LUS4021 says of an action that runs called from a tracked function
 /// (`lang.md` 1.2).
@@ -547,6 +573,10 @@ struct Walk<'a, 'r> {
     /// Whether the binders the walk opens now are the binders of `fuel`,
     /// which say again what the function's own said.
     restated: bool,
+    /// What each term read by [`Walk::inside`] holds anywhere inside it. It
+    /// reads terms as they are written and the tables of what may not end,
+    /// which the walk does not change, so an answer holds for the whole walk.
+    inside: IdMap<TermId, Inside>,
 }
 
 impl<'a, 'r> Walk<'a, 'r> {
@@ -580,6 +610,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             checker: false,
             fuel: None,
             restated: false,
+            inside: IdMap::default(),
         }
     }
 
@@ -1055,6 +1086,10 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// its own. The declared type of a binding is written again by the
     /// checker, so nothing in it stands anywhere a reader could look; the
     /// error then points at the binding that holds it.
+    ///
+    /// Three walks read the term: what may not end, the facts a lambda
+    /// captures, and a call that is no term. Each one runs only where
+    /// [`Walk::inside`] says the term holds a node it stops at.
     fn position_at(
         &mut self,
         term: TermId,
@@ -1062,8 +1097,13 @@ impl<'a, 'r> Walk<'a, 'r> {
         reads: Reads,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let found =
-            erased_may_not_end_at(self.cx.store(), self.cx.signature(), self.info, term, rec)?;
+        let inside = self.inside(term, rec)?;
+        let found = match inside.endless {
+            true => {
+                erased_may_not_end_at(self.cx.store(), self.cx.signature(), self.info, term, rec)?
+            }
+            false => None,
+        };
         if let Some(origin) = found {
             let at = match origin.is_checker() {
                 true => fallback,
@@ -1076,14 +1116,23 @@ impl<'a, 'r> Walk<'a, 'r> {
         }
         // An erased lambda captures no fact that is not objective either
         // (`lang.md` 2.5).
-        self.facts_in(term, rec)?;
+        if inside.lambda {
+            self.facts_in(term, rec)?;
+        }
         // A call that is no term stands in code only (rule 6 of `lang.md`
         // 1.3). What the checker computes is code it runs, so such a call
         // stands there (`lang.md` 2.15).
         if reads == Reads::Computed {
             return Ok(());
         }
-        if let Some(found) = call_in_erased(self.cx, &self.locals, term, rec)? {
+        // Every part of the term was read by [`Walk::inside`] above.
+        let known = &self.inside;
+        let quiet = |part: TermId| known.get(&part).is_some_and(|found| !found.call);
+        let found = match inside.call {
+            true => call_in_erased_past(self.cx, &self.locals, term, rec, &quiet)?,
+            false => None,
+        };
+        if let Some(found) = found {
             let at = match found.origin.is_checker() {
                 true => fallback,
                 false => found.origin,
@@ -1098,6 +1147,47 @@ impl<'a, 'r> Walk<'a, 'r> {
             });
         }
         Ok(())
+    }
+
+    /// What `term` holds anywhere inside it, reached through its children
+    /// and the goal and hypotheses of each decided hole: a superset of what
+    /// each walk of [`Walk::position_at`] reads. None of the three reads the
+    /// scope to decide whether a node is one it stops at, so the answer is
+    /// the same under any binders.
+    ///
+    /// # Cost
+    ///
+    /// Reads each node once for the whole walk, and keeps the answer in
+    /// `inside`: a type that many erased positions restate, or that stands
+    /// in erased positions nested in one another, is read once. At each
+    /// node it asks [`may_be_no_term_at`] and [`erased_walk_stops_at`].
+    fn inside(&mut self, term: TermId, rec: u32) -> Result<Inside, CoreError> {
+        if let Some(found) = self.inside.get(&term) {
+            return Ok(*found);
+        }
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let store = self.cx.store();
+        let node = store.term(term).ok_or(CoreError::BadId)?;
+        let mut found = Inside {
+            lambda: matches!(node, Term::Lam(..) | Term::Fix(_)),
+            call: may_be_no_term_at(self.cx, node, rec)?,
+            endless: erased_walk_stops_at(store, self.cx.signature(), self.info, node)?,
+        };
+        for child in children(store, self.cx.signature(), node)?.iter() {
+            found = found.join(self.inside(child.term, next)?);
+        }
+        if let Term::Decided(id) = node {
+            let data = self.cx.store().decided(id).ok_or(CoreError::BadId)?;
+            let hypotheses = self.cx.store().terms(data.hypotheses).to_vec();
+            for part in std::iter::once(data.goal).chain(hypotheses) {
+                found = found.join(self.inside(part, next)?);
+            }
+        }
+        self.inside.insert(term, found);
+        Ok(found)
     }
 
     /// The term a `const` computes, counted as code: the checker runs it,

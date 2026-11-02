@@ -49,6 +49,7 @@ use super::typing::{Locals, field_type_at};
 use crate::children::{branch_fields, children, running_parts};
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
+use crate::eval::may_be_given_code;
 use crate::eval::project_at;
 use crate::eval::{Code, Cx, code_given_written, eval_at, force_at, gives_a_new_value};
 use crate::ids::{Class, FixId, GlobalId, Lvl, Name, Origin, TermId};
@@ -840,27 +841,79 @@ pub struct NoTerm {
 /// evaluates its type and its value. A call nested in the arguments of
 /// another is judged once for each, and each call hands its arguments to
 /// [`code_given_written`], whose cost depends on what it reads of them.
-/// `crate::check::usage::Walk::position_at` asks it for each erased position,
-/// so a term that holds erased positions nested in one another is walked once
-/// for each. `crate::check::erased::action_in_erased` asks it once for the body
-/// of each erased definition.
+/// `crate::check::erased::action_in_erased` asks it once for the body of each
+/// erased definition.
 ///
 /// # Called by
 ///
-/// `crate::check::usage::Walk::position_at`, `crate::check::erased::action_in_erased`.
+/// `crate::check::erased::action_in_erased`.
 pub fn call_in_erased<'r>(
     cx: &Cx<'r>,
     locals: &Locals<'r>,
     term: TermId,
     rec: u32,
 ) -> Result<Option<NoTerm>, CoreError> {
+    call_in_erased_past(cx, locals, term, rec, &|_| false)
+}
+
+/// [`call_in_erased`], with the parts `quiet` says yes of left unwalked: a
+/// part the caller knows holds no node where [`may_be_no_term_at`] says yes.
+///
+/// # Cost
+///
+/// That of [`call_in_erased`] over the parts walked, and one question to
+/// `quiet` at each part met. `crate::check::usage::Walk::position_at` asks it
+/// for each erased position that may hold such a call, so a term that holds
+/// erased positions nested in one another is walked once for each, but only
+/// down to the parts that may hold one.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::position_at`.
+pub(crate) fn call_in_erased_past<'r>(
+    cx: &Cx<'r>,
+    locals: &Locals<'r>,
+    term: TermId,
+    rec: u32,
+    quiet: &dyn Fn(TermId) -> bool,
+) -> Result<Option<NoTerm>, CoreError> {
     let mut scan = Scan {
         cx,
         outer: locals,
         inner: 0,
         env: *locals.env(),
+        quiet,
     };
     scan.term(term, rec)
+}
+
+/// Whether [`call_in_erased`] may find a call that is no term at this node: a
+/// call of an action, or of a global that may be given code, or a call
+/// through a path; a form of memory that acts; a `Fix`. A term none of whose
+/// nodes is one, reached through its children, holds no such call, whatever
+/// binders it stands under and whatever they hold.
+///
+/// # Cost
+///
+/// It reads the node, and the head of a call or the form. A call of a global
+/// asks [`may_be_given_code`], which reads its declared type the first time
+/// the run asks of it.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::inside`.
+pub(crate) fn may_be_no_term_at(cx: &Cx<'_>, node: Term, rec: u32) -> Result<bool, CoreError> {
+    let store = cx.store();
+    Ok(match node {
+        Term::App(fun, _) => match store.term(fun).ok_or(CoreError::BadId)? {
+            Term::Global(id) => cx.signature().is_action(id) || may_be_given_code(cx, id, rec)?,
+            Term::Var(_) | Term::Proj(..) => true,
+            _ => false,
+        },
+        Term::Form(id) => store.form(id).ok_or(CoreError::BadId)?.acts(),
+        Term::Fix(_) => true,
+        _ => false,
+    })
 }
 
 /// The walk of [`call_in_erased`].
@@ -872,6 +925,9 @@ struct Scan<'a, 'r> {
     inner: u32,
     /// What every binder in scope stands for.
     env: Env<'r>,
+    /// Whether a term is known to hold no node where [`may_be_no_term_at`]
+    /// says yes, so nothing in it is found.
+    quiet: &'a dyn Fn(TermId) -> bool,
 }
 
 impl<'r> Scan<'_, 'r> {
@@ -903,6 +959,9 @@ impl<'r> Scan<'_, 'r> {
     fn term(&mut self, term: TermId, rec: u32) -> Result<Option<NoTerm>, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
+        }
+        if (self.quiet)(term) {
+            return Ok(None);
         }
         let next = rec.saturating_add(1);
         let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
