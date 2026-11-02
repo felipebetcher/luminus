@@ -37,7 +37,7 @@ use crate::term::Term;
 ///
 /// `lus_elab::loops::value_first`, `lus_elab::matching::hypotheses_at`,
 /// `lus_elab::memory::Write::here`, `lus_elab::cases::rebind`.
-pub fn weaken(cx: &mut Cx, term: TermId, depth: Lvl, by: u32) -> Result<TermId, CoreError> {
+pub fn weaken<'r>(cx: &mut Cx<'r>, term: TermId, depth: Lvl, by: u32) -> Result<TermId, CoreError> {
     if by == 0 {
         return Ok(term);
     }
@@ -76,8 +76,8 @@ struct Walk {
 /// # Called by
 ///
 /// `lus_decide::closed::scopes_written`.
-pub fn rename(
-    cx: &mut Cx,
+pub fn rename<'r>(
+    cx: &mut Cx<'r>,
     term: TermId,
     depth: Lvl,
     map: &mut dyn FnMut(Ix) -> Result<Ix, CoreError>,
@@ -91,8 +91,8 @@ pub fn rename(
 
 /// The same for a term under `inside` binders of its own: a variable below
 /// `inside` names one of them and stays.
-fn rename_at(
-    cx: &mut Cx,
+fn rename_at<'r>(
+    cx: &mut Cx<'r>,
     term: TermId,
     inside: u32,
     map: &mut dyn FnMut(Ix) -> Result<Ix, CoreError>,
@@ -121,7 +121,7 @@ fn rename_at(
             renamed
         }
         _ => {
-            let mut one = |cx: &mut Cx, child: Child| {
+            let mut one = |cx: &mut Cx<'r>, child: Child| {
                 let under = inside.saturating_add(child.binders);
                 rename_at(cx, child.term, under, map, walk, rec.saturating_add(1))
             };

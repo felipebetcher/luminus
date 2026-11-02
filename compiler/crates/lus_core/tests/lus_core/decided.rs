@@ -18,6 +18,7 @@ use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
 use lus_core::meta::{MetaMode, MetaStore};
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::term::{SortClass, Term};
 use lus_core::testing::{Builder, Prelude};
 use lus_core::value::{Env, Head, Value};
@@ -106,7 +107,8 @@ fn forcing_a_decided_hole_gives_it_back() {
     // It has nothing to compute, so it is already in head normal form.
     let mut g = Goals::new();
     let hole = g.hole(1, 2);
-    let cx = g.p.b.take_cx();
+    let region = Region::new();
+    let cx = g.p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), hole));
     assert!(matches!(
         ok(force(&cx, value)),
@@ -124,7 +126,8 @@ fn quoting_a_decided_hole_gives_the_term_it_came_from() {
     let Some(Term::Decided(id)) = g.p.b.store.term(hole) else {
         panic!("the builder made no decided hole");
     };
-    let mut cx = g.p.b.take_cx();
+    let region = Region::new();
+    let mut cx = g.p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), hole));
     let back = ok(quote(&mut cx, Lvl(0), &value, QuoteMode::Folded));
     assert_eq!(cx.store().term(back), Some(Term::Decided(id)));
@@ -138,7 +141,8 @@ fn a_decided_hole_applied_to_its_context_is_a_stuck_call() {
     let hole = g.hole(1, 2);
     let one = g.p.b.nat_lit(1);
     let call = g.p.b.app(hole, &[one]);
-    let mut cx = g.p.b.take_cx();
+    let region = Region::new();
+    let mut cx = g.p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), call));
     let Value::Rigid(Head::Decided(_), spine) = &value else {
         panic!("a call of a decided hole is not stuck: {value:?}");
@@ -153,7 +157,8 @@ fn a_decided_hole_applied_to_its_context_is_a_stuck_call() {
 /// Whether two terms are convertible, both ways, which have to agree.
 fn compare(g: &mut Goals, left: TermId, right: TermId) -> &'static str {
     let mut levels = g.p.b.level_graph();
-    let mut cx = g.p.b.take_cx();
+    let region = Region::new();
+    let mut cx = g.p.b.take_cx(&region);
     let left = ok(eval(&cx, &Env::empty(), left));
     let right = ok(eval(&cx, &Env::empty(), right));
     let there = ok(convert(
@@ -251,7 +256,8 @@ fn a_match_on_a_decided_hole_is_stuck() {
     let taken =
         g.p.b
             .match_on(hole, type_con, nat, &[(zero_ctor, zero), (succ_ctor, one)]);
-    let cx = g.p.b.take_cx();
+    let region = Region::new();
+    let cx = g.p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), taken));
     let Value::Rigid(Head::Decided(_), spine) = &value else {
         panic!("a match on a decided hole is not stuck: {value:?}");
@@ -283,7 +289,7 @@ fn a_decided_hole_applied_to_its_context_still_prints_as_one_hole() {
 
 /// A store with one solved meta whose solution is `3`, and a decided hole
 /// whose goal mentions it.
-fn with_a_solved_meta() -> (Cx, TermId, MetaId) {
+fn with_a_solved_meta<'r>(region: &'r Region) -> (Cx<'r>, TermId, MetaId) {
     let mut b = Builder::new();
     let nat = b.declare_type("Nat", &[], &[]);
     let nat_ty = b.type_con(nat);
@@ -299,17 +305,18 @@ fn with_a_solved_meta() -> (Cx, TermId, MetaId) {
     let hole = b.meta(meta.index());
     let goal = b.app(head, &[hole]);
     let term = b.decided(goal);
-    let mut cx = b.take_cx();
+    let mut cx = b.take_cx(region);
     let three = Value::Integer(IntegerType::U64, 3);
     let (store, signature, _) = cx.into_parts();
-    cx = Cx::new(store, signature, metas);
+    cx = Cx::new(region, store, signature, metas);
     ok(lus_core::meta::solve_with_value(&mut cx, meta, three));
     (cx, term, meta)
 }
 
 #[test]
 fn zonking_a_decided_hole_goes_through_its_goal() {
-    let (mut cx, term, _) = with_a_solved_meta();
+    let region = Region::new();
+    let (mut cx, term, _) = with_a_solved_meta(&region);
     let zonked = ok(zonk(&mut cx, Lvl(0), term));
     assert_ne!(zonked, term, "the goal held a solved unknown");
     let Some(Term::Decided(id)) = cx.store().term(zonked) else {
@@ -326,13 +333,15 @@ fn zonking_a_decided_hole_goes_through_its_goal() {
 fn a_decided_hole_with_nothing_to_replace_comes_back_as_it_was() {
     let mut g = Goals::new();
     let hole = g.hole(1, 2);
-    let mut cx = g.p.b.take_cx();
+    let region = Region::new();
+    let mut cx = g.p.b.take_cx(&region);
     assert_eq!(ok(zonk(&mut cx, Lvl(0), hole)), hole);
 }
 
 #[test]
 fn an_unsolved_unknown_in_a_goal_is_found() {
     // A goal is part of the term, so a hole nothing settled is still open.
+    let region = Region::new();
     let mut b = Builder::new();
     let mut metas = MetaStore::new();
     let level = b.level();
@@ -343,9 +352,9 @@ fn an_unsolved_unknown_in_a_goal_is_found() {
     );
     let goal = b.meta(meta.index());
     let term = b.decided(goal);
-    let cx = b.take_cx();
+    let cx = b.take_cx(&region);
     let (store, signature, _) = cx.into_parts();
-    let cx = Cx::new(store, signature, metas);
+    let cx = Cx::new(&region, store, signature, metas);
     assert_eq!(has_unsolved_meta(&cx, term), Some(meta));
 }
 
@@ -359,8 +368,9 @@ fn the_goal_is_read_in_no_environment() {
     let hole = g.hole(1, 2);
     let nat = g.p.nat_ty;
     let mut levels = g.p.b.level_graph();
-    let mut cx = g.p.b.take_cx();
-    let mut locals = Locals::new();
+    let region = Region::new();
+    let mut cx = g.p.b.take_cx(&region);
+    let mut locals = Locals::new(&region);
     let nat_value = ok(eval(&cx, &Env::empty(), nat));
     locals.push_bound(nat_value);
     let found = ok(type_of(&mut cx, &mut levels, &mut locals, hole));
@@ -392,7 +402,8 @@ fn a_decided_hole_that_holds_a_spinner_in_its_goal_mentions_it() {
 fn recursion_finds_no_call_in_a_decided_hole() {
     let mut g = Goals::new();
     let hole = g.hole(1, 2);
-    let mut cx = g.p.b.take_cx();
+    let region = Region::new();
+    let mut cx = g.p.b.take_cx(&region);
     assert!(ok(check_term(&mut cx, &mut LevelGraph::new(), hole)).is_empty());
 }
 
@@ -411,7 +422,8 @@ fn positivity_finds_no_occurrence_in_a_decided_hole() {
     let field_ty = b.app(head, &[hole]);
     let field = b.binder(Mark::Many, "f", field_ty);
     let _ = b.declare_ctor(d, "d", &[field], &[]);
-    let cx = b.take_cx();
+    let region = Region::new();
+    let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     let errors = match positivity::check(&cx, &[d], &mut info) {
         Ok(errors) => errors,
@@ -425,8 +437,9 @@ fn a_decided_hole_the_store_does_not_hold_is_an_error_and_not_a_panic() {
     let mut b = Builder::new();
     let term = b.add(Term::Decided(DecidedId::new(9)));
     let mut levels = b.level_graph();
-    let mut cx = b.take_cx();
-    let mut locals = Locals::new();
+    let region = Region::new();
+    let mut cx = b.take_cx(&region);
+    let mut locals = Locals::new(&region);
     assert_eq!(
         type_of(&mut cx, &mut levels, &mut locals, term).err(),
         Some(CoreError::BadId)

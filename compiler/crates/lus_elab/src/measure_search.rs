@@ -55,19 +55,19 @@ const MAX_WALK: u32 = 512;
 /// scope of the loop's head, and the value the unknown of the measure takes
 /// for it.
 #[derive(Clone)]
-pub struct Candidate {
+pub struct Candidate<'r> {
     /// The measure as a reader would write it in `wf_nat(n = ...)`.
     pub text: String,
     /// The measure, under the binders of the loop's head.
     pub term: TermId,
     /// The solution of the unknown that stands for the measure, written in
     /// its scope, and the same as a term there.
-    solution: (Value, TermId),
+    solution: (Value<'r>, TermId),
 }
 
 /// The search for the measure of one recursion.
 #[derive(Clone)]
-pub struct Search {
+pub struct Search<'r> {
     /// The unknown that stands for the measure, a function of the head's
     /// scope.
     pub meta: MetaId,
@@ -79,7 +79,7 @@ pub struct Search {
     /// The state or the parameters, which the structural check tried first.
     pub params: Vec<String>,
     /// The candidates, in the order of `lang.md` 2.14.
-    pub candidates: Vec<Candidate>,
+    pub candidates: Vec<Candidate<'r>>,
     /// The hole site of each decrease a call of the loop owes, in the order
     /// the calls were met.
     pub sites: Vec<usize>,
@@ -103,7 +103,12 @@ pub struct Head {
 /// that will find it, registered on the context. `written` is the `loop` or
 /// the `function`. The number is the place of the search, which the calls
 /// give their decrease holes to.
-pub fn begin(ctx: &mut Ctx, written: ExprId, head: &Head, origin: Origin) -> Elab<(Built, u32)> {
+pub fn begin<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    written: ExprId,
+    head: &Head,
+    origin: Origin,
+) -> Elab<'r, (Built, u32)> {
     let loc = ctx.expr_loc(written);
     let at_hole = ctx.origin_of_expr(written);
     let is_loop = matches!(ctx.expr(written), Expr::Loop(_));
@@ -116,7 +121,7 @@ pub fn begin(ctx: &mut Ctx, written: ExprId, head: &Head, origin: Origin) -> Ela
     // A measure is erased (`lang.md` 2.14), and so is everything it is made
     // of.
     let was = ctx.set_position(Position::Erased);
-    let made: Elab<(Built, MetaId, Vec<Candidate>)> = (|ctx: &mut Ctx| {
+    let made: Elab<(Built, MetaId, Vec<Candidate>)> = (|ctx: &mut Ctx<'_, 'r>| {
         let (term, value) = ctx.fresh_meta(&nat, at_hole)?;
         let Value::Flex(meta, _) = value else {
             return Err(ElabError::Core(CoreError::Malformed));
@@ -141,7 +146,7 @@ pub fn begin(ctx: &mut Ctx, written: ExprId, head: &Head, origin: Origin) -> Ela
 /// Runs every search of the definition, in the order their recursions were
 /// met, and leaves each unknown solved with the first candidate that goes
 /// down at every call (`lang.md` 2.14). The first with none is LUS5005.
-pub fn run(ctx: &mut Ctx) -> Elab<()> {
+pub fn run<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     let searches = ctx.take_searches();
     for (at, search) in searches.iter().enumerate() {
         // Something else fixed the measure already, and the holes judge it
@@ -170,7 +175,11 @@ pub fn run(ctx: &mut Ctx) -> Elab<()> {
 /// and a decrease nobody looked at would pass for one that holds. A fuel is
 /// erased and no decision reads its type, so which candidate stands in
 /// changes no verdict of this search.
-fn stand_ins(ctx: &mut Ctx, searches: &[Search], at: usize) -> Elab<Vec<MetaId>> {
+fn stand_ins<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    searches: &[Search<'r>],
+    at: usize,
+) -> Elab<'r, Vec<MetaId>> {
     let mut given = Vec::new();
     for (other, search) in searches.iter().enumerate() {
         if other == at || ctx.cx().metas().is_solved(search.meta) {
@@ -179,7 +188,7 @@ fn stand_ins(ctx: &mut Ctx, searches: &[Search], at: usize) -> Elab<Vec<MetaId>>
         let Some(first) = search.candidates.first() else {
             continue;
         };
-        let (value, term) = first.solution.clone();
+        let (value, term) = first.solution;
         ctx.cx_mut().metas_mut().solve(search.meta, value, term)?;
         given.push(search.meta);
     }
@@ -188,14 +197,14 @@ fn stand_ins(ctx: &mut Ctx, searches: &[Search], at: usize) -> Elab<Vec<MetaId>>
 
 /// Tries the candidates of one search in order and keeps the first under
 /// which every decrease of its recursion holds. None is LUS5005.
-fn choose(ctx: &mut Ctx, search: &Search) -> Elab<()> {
+fn choose<'r>(ctx: &mut Ctx<'_, 'r>, search: &Search<'r>) -> Elab<'r, ()> {
     let mut tried = Vec::new();
     // A decrease that a limit of the checker kept from being decided says
     // nothing of its candidate (`lang.md` 3.1): it is not ruled out, and the
     // first such one is the answer where no candidate holds.
     let mut at_a_limit = None;
     for candidate in &search.candidates {
-        let (value, term) = candidate.solution.clone();
+        let (value, term) = candidate.solution;
         ctx.cx_mut().metas_mut().solve(search.meta, value, term)?;
         let Some(hole) = ctx.attempt_sites(&search.sites)? else {
             return Ok(());
@@ -248,7 +257,7 @@ fn choose(ctx: &mut Ctx, search: &Search) -> Elab<()> {
 }
 
 /// What LUS5005 says about one candidate: the hole that failed with it.
-fn ruled_out(ctx: &Ctx, candidate: &Candidate, hole: &FoundHole) -> RuledOut {
+fn ruled_out<'r>(ctx: &Ctx<'_, 'r>, candidate: &Candidate<'r>, hole: &FoundHole) -> RuledOut {
     let data = hole
         .error
         .as_ref()
@@ -285,7 +294,11 @@ fn ruled_out(ctx: &Ctx, candidate: &Candidate, hole: &FoundHole) -> RuledOut {
 /// The candidates of `lang.md` 2.14 for a recursion, in order, each
 /// elaborated in the scope of its head. A candidate that is not a `Nat` there, or
 /// that reads as one already taken, is left out.
-pub fn candidates(ctx: &mut Ctx, head: &Head, meta: MetaId) -> Elab<Vec<Candidate>> {
+pub fn candidates<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    head: &Head,
+    meta: MetaId,
+) -> Elab<'r, Vec<Candidate<'r>>> {
     let mut terms: Vec<TermId> = Vec::new();
     for (lower, upper) in tests(ctx, head) {
         if let Some(term) = width(ctx, lower, upper) {
@@ -334,7 +347,7 @@ enum Kind {
 
 /// The state variables that give a candidate, in declaration order, each with
 /// its kind and its candidate.
-fn states(ctx: &mut Ctx, head: &Head) -> Elab<Vec<(Kind, TermId)>> {
+fn states<'r>(ctx: &mut Ctx<'_, 'r>, head: &Head) -> Elab<'r, Vec<(Kind, TermId)>> {
     let builtins = *ctx.cx().signature().builtins();
     let (list, length) = (
         builtins.type_con(Known::PreludeList),
@@ -386,12 +399,13 @@ fn states(ctx: &mut Ctx, head: &Head) -> Elab<Vec<(Kind, TermId)>> {
 /// values of one unsigned type where the loop's head stands: the type of the
 /// side that is no literal, as the operator takes it (`lang.md` 2.12). Two
 /// sides of any other type give no candidate.
-fn width(ctx: &mut Ctx, lower: ExprId, upper: ExprId) -> Option<TermId> {
+fn width<'r>(ctx: &mut Ctx<'_, 'r>, lower: ExprId, upper: ExprId) -> Option<TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let nat = builtins.global(Known::MachineNat)?;
     let sub = builtins.global(Known::PreludeSub)?;
-    let literal =
-        |ctx: &Ctx, expr: ExprId| matches!(ctx.expr(expr), Expr::Number(_) | Expr::Negative(_));
+    let literal = |ctx: &Ctx<'_, 'r>, expr: ExprId| {
+        matches!(ctx.expr(expr), Expr::Number(_) | Expr::Negative(_))
+    };
     let typed = match literal(ctx, lower) {
         true => upper,
         false => lower,
@@ -406,7 +420,7 @@ fn width(ctx: &mut Ctx, lower: ExprId, upper: ExprId) -> Option<TermId> {
 }
 
 /// `nat(x)`, with what `nat` takes before the integer.
-fn number(ctx: &mut Ctx, nat: GlobalId, keys: &[CtorId], x: TermId) -> TermId {
+fn number<'r>(ctx: &mut Ctx<'_, 'r>, nat: GlobalId, keys: &[CtorId], x: TermId) -> TermId {
     let mut args: Vec<TermId> = keys
         .iter()
         .map(|ctor| ctx.add(Term::Ctor(*ctor), Origin::CHECKER))
@@ -416,7 +430,7 @@ fn number(ctx: &mut Ctx, nat: GlobalId, keys: &[CtorId], x: TermId) -> TermId {
 }
 
 /// A global applied to its arguments.
-fn call(ctx: &mut Ctx, global: GlobalId, args: &[TermId]) -> TermId {
+fn call<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, args: &[TermId]) -> TermId {
     let origin = Origin::CHECKER;
     let head = ctx.add(Term::Global(global), origin);
     let range = ctx.cx_mut().store_mut().add_terms(args);
@@ -425,7 +439,7 @@ fn call(ctx: &mut Ctx, global: GlobalId, args: &[TermId]) -> TermId {
 
 /// Whether a candidate is a `Nat` in the scope it was built in, which is what
 /// a measure has to be (`lang.md` 2.14). One the core cannot type is none.
-fn is_a_nat(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
+fn is_a_nat<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
     let builtins = *ctx.cx().signature().builtins();
     let mut locals = ctx.scope_locals();
     let (cx, levels) = ctx.core_mut();
@@ -440,7 +454,7 @@ fn is_a_nat(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
 /// Every test `a < b` of the body with a side that leaves and both sides
 /// writable at the loop's head, in the order of the body, as the two
 /// expressions `a` and `b`.
-pub fn tests(ctx: &Ctx, head: &Head) -> Vec<(ExprId, ExprId)> {
+pub fn tests<'r>(ctx: &Ctx<'_, 'r>, head: &Head) -> Vec<(ExprId, ExprId)> {
     let mut walk = Walk {
         ctx,
         self_names: &head.self_names,
@@ -452,8 +466,8 @@ pub fn tests(ctx: &Ctx, head: &Head) -> Vec<(ExprId, ExprId)> {
 }
 
 /// The walk over a body that finds its tests.
-struct Walk<'c, 's> {
-    ctx: &'c Ctx<'s>,
+struct Walk<'c, 's, 'r> {
+    ctx: &'c Ctx<'s, 'r>,
     /// The names of the loop, whose calls are the back edges.
     self_names: &'c [Symbol],
     /// The names the body bound so far, where the walk stands.
@@ -462,7 +476,7 @@ struct Walk<'c, 's> {
     found: Vec<(ExprId, ExprId)>,
 }
 
-impl Walk<'_, '_> {
+impl<'r> Walk<'_, '_, 'r> {
     fn expr(&mut self, expr: ExprId, depth: u32) {
         if depth >= MAX_WALK {
             return;

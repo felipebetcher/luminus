@@ -23,12 +23,12 @@ use crate::function::{open_signature, signature_of_class};
 /// `function [label] (binders) -> T { body }` inside a definition, whose body
 /// calls itself: a `Fix`. `written` is the class written before `function`,
 /// which the roles of the binders follow (`lang.md` 2.3 and 2.5).
-pub fn infer_fix(
-    ctx: &mut Ctx,
+pub fn infer_fix<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     id: FunctionId,
     written: PiClass,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -58,10 +58,10 @@ pub fn infer_fix(
     ctx.push_self_function(
         data.label.map(|label| label.sym),
         name,
-        pi.clone(),
+        pi,
         SelfFunction::Local,
     );
-    let result_ty = signature.result_ty.clone();
+    let result_ty = signature.result_ty;
     // A parameter whose address the body takes is a cell from the start of
     // the body (`lang.md` 2.10).
     let nodes = [lus_syntax::ast::NodeId::Expr(body)];

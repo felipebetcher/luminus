@@ -20,7 +20,7 @@
 //! checkpoint. What is read while a `match` branch defines a variable is
 //! read under that definition, and is not kept. The value of a hypothesis
 //! under the binders of a hole is kept with its local
-//! ([`crate::tokens::FactKept`]).
+//! ([`crate::tokens::FactKept<'r>`]).
 //!
 //! The value of the type of each binder a hole stands under is kept too,
 //! by the term the type is written as and the place of the binder: the
@@ -58,14 +58,14 @@ use crate::tokens::FactKept;
 
 /// What was read of the scope of the holes decided so far.
 #[derive(Default)]
-pub struct Reads {
+pub struct Reads<'r> {
     /// How many solutions had been taken back when the first of it was
     /// read.
     taken_back: Cell<u64>,
     /// What was read of a hypothesis, by the local it is.
-    facts: RefCell<BTreeMap<u64, FactRead>>,
+    facts: RefCell<BTreeMap<u64, FactRead<'r>>>,
     /// The reading of the first hypotheses of the last hole.
-    reading: RefCell<Option<Reading>>,
+    reading: RefCell<Option<Reading<'r>>>,
     /// The components of the problems of 3.1 that a search found to have a
     /// solution, by what they state.
     solved: RefCell<Solved>,
@@ -73,9 +73,9 @@ pub struct Reads {
     decided: RefCell<Decided>,
     /// What was prepared of the last scope a goal was decided in, for the
     /// next goal asked there.
-    prepared: RefCell<Option<Rc<Prepared>>>,
+    prepared: RefCell<Option<Rc<Prepared<'r>>>>,
     /// The value of the type of a binder of a hole.
-    binder_types: RefCell<BinderTypes>,
+    binder_types: RefCell<BinderTypes<'r>>,
 }
 
 /// The value of the type of each binder read, by the term of the type and
@@ -83,23 +83,23 @@ pub struct Reads {
 /// before it, which tells it from a checkpoint, and with the stamp of the
 /// store when it was read.
 #[derive(Default)]
-struct BinderTypes {
-    values: BTreeMap<(TermId, u32), (Value, u64, StoreStamp)>,
+struct BinderTypes<'r> {
+    values: BTreeMap<(TermId, u32), (Value<'r>, u64, StoreStamp)>,
     kept: u64,
 }
 
 /// The reading of the first hypotheses of a hole as a problem of 3.1.
-struct Reading {
+struct Reading<'r> {
     /// The depth it was read at.
     depth: Lvl,
     /// Each hypothesis it read, by its local and the term of its proof.
     first: Vec<(u64, TermId)>,
-    kept: Kept,
+    kept: Kept<'r>,
 }
 
 /// What the decision read of one hypothesis.
 #[derive(Clone, Default)]
-pub(crate) struct FactRead {
+pub(crate) struct FactRead<'r> {
     /// Its type as a report writes it, with the names in scope it was
     /// written under: a binder of the type that one of them names is
     /// written apart from it, as `at'1`.
@@ -108,10 +108,10 @@ pub(crate) struct FactRead {
     pub no_read: Option<bool>,
     /// Its proof written with every solution, once that and its type hold
     /// no unknown: what it was written from and under how many binders.
-    proof: Option<(Rc<FactKept>, Lvl, TermId)>,
+    proof: Option<(Rc<FactKept<'r>>, Lvl, TermId)>,
 }
 
-impl Reads {
+impl<'r> Reads<'r> {
     /// Forgets everything.
     pub fn clear(&self) {
         self.clear_but_binder_types();
@@ -160,13 +160,13 @@ impl Reads {
     /// Whether what is kept may be read and added to where the decision
     /// stands: no local definition is in force. What was read before a
     /// solution was taken back is dropped here.
-    pub(crate) fn stands(&self, cx: &Cx) -> bool {
+    pub(crate) fn stands(&self, cx: &Cx<'r>) -> bool {
         self.forget_taken_back(cx);
         cx.def_count() == 0
     }
 
     /// Drops what was read before a solution was taken back.
-    fn forget_taken_back(&self, cx: &Cx) {
+    fn forget_taken_back(&self, cx: &Cx<'r>) {
         let taken_back = cx.metas().taken_back();
         if self.taken_back.get() != taken_back {
             self.clear();
@@ -178,7 +178,7 @@ impl Reads {
     /// decided in and the store stands as it was when it was last kept. It
     /// is read under the definitions of the branches of its site, which its
     /// key says.
-    pub(crate) fn prepared(&self, cx: &Cx, key: &ScopeKey) -> Option<Rc<Prepared>> {
+    pub(crate) fn prepared(&self, cx: &Cx<'r>, key: &ScopeKey) -> Option<Rc<Prepared<'r>>> {
         self.forget_taken_back(cx);
         self.prepared
             .borrow()
@@ -188,24 +188,24 @@ impl Reads {
     }
 
     /// Keeps what was prepared of a scope for the next goal.
-    pub(crate) fn keep_prepared(&self, prepared: Rc<Prepared>) {
+    pub(crate) fn keep_prepared(&self, prepared: Rc<Prepared<'r>>) {
         self.prepared.replace(Some(prepared));
     }
 
     /// The value of the type of the binder at place `at` of a hole, which
     /// the term `ty` writes under the binders before it, when it was kept.
-    pub(crate) fn binder_type(&self, cx: &Cx, ty: TermId, at: u32) -> Option<Value> {
+    pub(crate) fn binder_type(&self, cx: &Cx<'r>, ty: TermId, at: u32) -> Option<Value<'r>> {
         self.forget_taken_back(cx);
         let kept = self.binder_types.borrow();
         kept.values
             .get(&(ty, at))
             .filter(|(_, _, store)| cx.store().stands(*store))
-            .map(|(value, ..)| value.clone())
+            .map(|(value, ..)| *value)
     }
 
     /// Keeps the value of the type of a binder, whose term holds no
     /// unknown and whose reading looked at no definition of a branch.
-    pub(crate) fn keep_binder_type(&self, cx: &Cx, ty: TermId, at: u32, value: Value) {
+    pub(crate) fn keep_binder_type(&self, cx: &Cx<'r>, ty: TermId, at: u32, value: Value<'r>) {
         let mut kept = self.binder_types.borrow_mut();
         let number = kept.kept;
         kept.kept = number.saturating_add(1);
@@ -214,18 +214,18 @@ impl Reads {
     }
 
     /// What was read of the hypothesis a local is.
-    pub(crate) fn fact(&self, local: u64) -> FactRead {
+    pub(crate) fn fact(&self, local: u64) -> FactRead<'r> {
         self.facts.borrow().get(&local).cloned().unwrap_or_default()
     }
 
     /// Keeps what was read of the hypothesis a local is.
-    pub(crate) fn keep_fact(&self, local: u64, keep: impl FnOnce(&mut FactRead)) {
+    pub(crate) fn keep_fact(&self, local: u64, keep: impl FnOnce(&mut FactRead<'r>)) {
         keep(self.facts.borrow_mut().entry(local).or_default());
     }
 
     /// The proof of a hypothesis written with every solution under `arity`
     /// binders, when it was kept from these values.
-    pub(crate) fn proof(&self, fact: &Rc<FactKept>, arity: Lvl) -> Option<TermId> {
+    pub(crate) fn proof(&self, fact: &Rc<FactKept<'r>>, arity: Lvl) -> Option<TermId> {
         let facts = self.facts.borrow();
         let (from, under, term) = facts.get(&fact.local)?.proof.as_ref()?;
         (Rc::ptr_eq(from, fact) && *under == arity).then_some(*term)
@@ -234,7 +234,7 @@ impl Reads {
     /// Keeps the proof of a hypothesis written with every solution under
     /// `arity` binders. It holds no unknown, so no later solution changes
     /// it.
-    pub(crate) fn keep_proof(&self, fact: &Rc<FactKept>, arity: Lvl, term: TermId) {
+    pub(crate) fn keep_proof(&self, fact: &Rc<FactKept<'r>>, arity: Lvl, term: TermId) {
         self.keep_fact(fact.local, |read| {
             read.proof = Some((Rc::clone(fact), arity, term));
         });
@@ -245,7 +245,7 @@ impl Reads {
     /// two share at their start. A hypothesis is the same one when its
     /// local and the term of its proof are: that term is written once for
     /// the values kept with the local.
-    pub(crate) fn reading(&self, depth: Lvl, first: &[(u64, TermId)]) -> Kept {
+    pub(crate) fn reading(&self, depth: Lvl, first: &[(u64, TermId)]) -> Kept<'r> {
         let Some(Reading {
             depth: at,
             first: read,
@@ -267,7 +267,7 @@ impl Reads {
     }
 
     /// Keeps the reading of the first hypotheses of a hole for the next.
-    pub(crate) fn keep_reading(&self, depth: Lvl, mut first: Vec<(u64, TermId)>, kept: Kept) {
+    pub(crate) fn keep_reading(&self, depth: Lvl, mut first: Vec<(u64, TermId)>, kept: Kept<'r>) {
         first.truncate(kept.read());
         self.reading.replace(Some(Reading { depth, first, kept }));
     }

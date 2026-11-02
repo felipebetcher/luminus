@@ -177,7 +177,7 @@ use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::Term;
-use lus_core::value::{Args, Env, Value};
+use lus_core::value::{Env, Value};
 
 use super::body::memory::{
     Access, HeldParts, LeafPaths, held_at, held_parts, holds_held, is_unaligned, leaf_paths,
@@ -841,20 +841,20 @@ impl Prototype {
 
 /// One argument of a call of an extern, as the lowering of a body has it.
 #[derive(Clone, Debug)]
-pub struct ExternArg {
+pub struct ExternArg<'r> {
     /// What the binder is at runtime at this call.
     pub presence: Presence,
     /// The binder's type at this call, evaluated under the instance.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// The argument itself, when it is a type: `T` of `alloc(T, ..)`. The table
     /// reads nothing else of it, so `None` is fine for any other argument.
-    pub value: Option<Value>,
+    pub value: Option<Value<'r>>,
 }
 
 /// A call of an extern in a runtime position, with what the table needs to
 /// know of it before any instruction is written.
 #[derive(Clone, Copy, Debug)]
-pub struct ExternCall<'a> {
+pub struct ExternCall<'a, 'r> {
     /// The extern.
     pub extern_id: GlobalId,
     /// Where the call is written, for the errors.
@@ -864,9 +864,9 @@ pub struct ExternCall<'a> {
     /// Their names, outermost first, for printing a type.
     pub scope: &'a [Name],
     /// One entry for each binder of the extern, in order.
-    pub args: &'a [ExternArg],
+    pub args: &'a [ExternArg<'r>],
     /// The result type at this call.
-    pub result: &'a Value,
+    pub result: &'a Value<'r>,
 }
 
 /// What a call of an extern lowered to.
@@ -1013,7 +1013,7 @@ impl Externs {
     /// Finds the externs of the library among the globals of the signature,
     /// by the names of the table of the library the signature holds: an
     /// extern of a module of the program is never a row, whatever its name.
-    pub fn new(cx: &Cx) -> Externs {
+    pub fn new<'r>(cx: &Cx<'r>) -> Externs {
         let signature = cx.signature();
         let mut rows = BTreeMap::new();
         for (known, row) in Row::table() {
@@ -1049,9 +1049,9 @@ impl Externs {
     /// variant of the test that ends it, and `memset` when the bytes of `e`
     /// are one. `declared` is the extern or the definition that fills it,
     /// at `origin`.
-    pub fn fill(
+    pub fn fill<'r>(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         origin: Origin,
         declared: GlobalId,
         memset: bool,
@@ -1085,13 +1085,13 @@ impl Externs {
 
     /// Decides what a call of an extern lowers to, asking the table of leaves
     /// about its types and declaring the symbols and variants it uses.
-    pub fn plan(
+    pub fn plan<'r>(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         names: &dyn Fn(Name) -> String,
-        leaves: &mut Leaves,
-        call: &ExternCall<'_>,
+        leaves: &mut Leaves<'r>,
+        call: &ExternCall<'_, 'r>,
     ) -> Result<Plan, LowerError> {
         let mut ask = Ask {
             cx,
@@ -1113,7 +1113,7 @@ impl Externs {
     }
 
     /// The plan of a row of the table.
-    fn plan_row(&mut self, ask: &mut Ask<'_, '_>, row: Row) -> Result<Kind, LowerError> {
+    fn plan_row<'r>(&mut self, ask: &mut Ask<'_, '_, 'r>, row: Row) -> Result<Kind, LowerError> {
         Ok(match row {
             Row::Read | Row::ReadAt | Row::DeviceRead => {
                 let load = ask.load(row == Row::ReadAt, row == Row::DeviceRead)?;
@@ -1272,7 +1272,7 @@ impl Externs {
     /// value declared (`lang.md` 5): `memcpy`, or for a register of the
     /// hardware a loop of one volatile access for each leaf, in order, since
     /// `memcpy` is no volatile access.
-    fn moves(&mut self, ask: &mut Ask<'_, '_>, mut kind: Kind) -> Result<Kind, LowerError> {
+    fn moves<'r>(&mut self, ask: &mut Ask<'_, '_, 'r>, mut kind: Kind) -> Result<Kind, LowerError> {
         if let Kind::Load {
             paths,
             volatile,
@@ -1297,7 +1297,11 @@ impl Externs {
 
     /// The plan of a row of the integers: the instruction its keys choose,
     /// on the arguments in the program that are integers.
-    fn plan_integer(&mut self, ask: &mut Ask<'_, '_>, row: IntegerRow) -> Result<Kind, LowerError> {
+    fn plan_integer<'r>(
+        &mut self,
+        ask: &mut Ask<'_, '_, 'r>,
+        row: IntegerRow,
+    ) -> Result<Kind, LowerError> {
         let operands = ask.integer_operands()?;
         let (signs, widths) = ask.integer_keys()?;
         let agree = |found: bool| match found {
@@ -1318,7 +1322,7 @@ impl Externs {
             let to_signed = signs.iter().copied().find(|sign| *sign != signed);
             let to_signed = to_signed.unwrap_or(signed);
             if shape == IntegerShape::Convert {
-                let result = ask.call.result.clone();
+                let result = *ask.call.result;
                 let &[to] = ask.leaves_of(&result)?.as_slice() else {
                     return Err(ask.internal("the result of a conversion is not one integer"));
                 };
@@ -1380,10 +1384,14 @@ impl Externs {
     /// types of its operands choose. A float type is its precision, which
     /// is a key, and the integer type of a conversion is named by its sign
     /// and its width, which are keys too (`lang.md` 2.15).
-    fn plan_float(&mut self, ask: &mut Ask<'_, '_>, op: FloatOp) -> Result<FloatPlan, LowerError> {
+    fn plan_float<'r>(
+        &mut self,
+        ask: &mut Ask<'_, '_, 'r>,
+        op: FloatOp,
+    ) -> Result<FloatPlan, LowerError> {
         let mut operands = Vec::new();
         for (_, arg) in in_program(ask.call.args) {
-            let ty = arg.ty.clone();
+            let ty = arg.ty;
             match ask.leaves_of(&ty)?.as_slice() {
                 [one] => operands.push(*one),
                 _ => {
@@ -1393,11 +1401,12 @@ impl Externs {
                 }
             }
         }
-        let result = ask.call.result.clone();
+        let result = *ask.call.result;
         let results = ask.leaves_of(&result)?;
         let (signs, widths) = ask.integer_keys()?;
         let float = |ty: &Ty| ty.is_float();
-        let wrong = |ask: &Ask<'_, '_>| ask.internal("an operation on floats of other operands");
+        let wrong =
+            |ask: &Ask<'_, '_, '_>| ask.internal("an operation on floats of other operands");
         Ok(match (op, operands.as_slice(), results.as_slice()) {
             (FloatOp::ToBits, [from], [to]) if from.float_bits() == Some(*to) => {
                 FloatPlan::Bitcast {
@@ -1513,7 +1522,7 @@ impl Externs {
 
     /// The plan of `spawn(S, R, state, run)`: the layout of the block of the
     /// thread, the entry the thread starts at, and the `Result` of the call.
-    fn plan_spawn(&mut self, ask: &mut Ask<'_, '_>) -> Result<Spawn, LowerError> {
+    fn plan_spawn<'r>(&mut self, ask: &mut Ask<'_, '_, 'r>) -> Result<Spawn, LowerError> {
         let state_ty = ask.element()?;
         let state = ask.leaves_of(&state_ty)?;
         let state_lay = ask.sized_lay(ask.call.depth, &state_ty)?;
@@ -1527,7 +1536,7 @@ impl Externs {
         let result_paths = ask.cell_paths(code.result_lay.as_ref())?;
         // A `Result` that gives back a state holding a held array is held
         // whole: it is made in a new slot (`lang.md` 5).
-        let answered = ask.call.result.clone();
+        let answered = *ask.call.result;
         let held_answer = match ask.leaves_of(&answered)?.as_slice() {
             [Ty::Ptr] => {
                 let lay = ask.lay_of(&answered)?;
@@ -1652,7 +1661,11 @@ impl Externs {
 
     /// The head of the block of a thread as `join` reads it: the handle,
     /// then the result.
-    fn thread_head(&mut self, ask: &mut Ask<'_, '_>, result: Lay) -> Result<LayoutId, LowerError> {
+    fn thread_head<'r>(
+        &mut self,
+        ask: &mut Ask<'_, '_, 'r>,
+        result: Lay,
+    ) -> Result<LayoutId, LowerError> {
         if let Some(id) = self.heads.get(&result) {
             return Ok(*id);
         }
@@ -1670,7 +1683,7 @@ impl Externs {
     /// An erased argument and a token cross as nothing. A struct that holds
     /// a value held in memory crosses as its bytes in a block, and comes
     /// back into a new slot of the frame.
-    fn plan_symbol(&mut self, ask: &mut Ask<'_, '_>) -> Result<Kind, LowerError> {
+    fn plan_symbol<'r>(&mut self, ask: &mut Ask<'_, '_, 'r>) -> Result<Kind, LowerError> {
         let (name, kind) = ask
             .cx
             .signature()
@@ -1817,12 +1830,12 @@ impl Externs {
     /// array by value, which C passes none of, or a code address, which C
     /// would call with its own convention, or a struct of more leaves than
     /// cross that holds no value held in memory.
-    pub fn prototype(
-        cx: &mut Cx,
+    pub fn prototype<'r>(
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         names: &dyn Fn(Name) -> String,
-        leaves: &mut Leaves,
-        call: &ExternCall<'_>,
+        leaves: &mut Leaves<'r>,
+        call: &ExternCall<'_, 'r>,
     ) -> Result<Option<Prototype>, LowerError> {
         let mut ask = Ask {
             cx,
@@ -1854,8 +1867,8 @@ impl Externs {
     /// `func`, and writes the result into the block C passed for it, a held
     /// part of it copied there by `func` as into the slot of any caller
     /// (`lang.md` 5). Gives the role of each parameter of the function.
-    pub fn export_entry(
-        leaves: &mut Leaves,
+    pub fn export_entry<'r>(
+        leaves: &mut Leaves<'r>,
         origin: Origin,
         func: FuncId,
         prototype: &Prototype,
@@ -1960,7 +1973,11 @@ impl Externs {
     }
 
     /// The symbol of one of the fixed C functions, declared the first time.
-    fn fixed(&mut self, ask: &mut Ask<'_, '_>, which: Fixed) -> Result<SymbolId, LowerError> {
+    fn fixed<'r>(
+        &mut self,
+        ask: &mut Ask<'_, '_, 'r>,
+        which: Fixed,
+    ) -> Result<SymbolId, LowerError> {
         let (name, params, result) = which.signature();
         self.declare(ask, name, params, false, result)
     }
@@ -1969,9 +1986,9 @@ impl Externs {
     /// other C types is refused, even when they differ by a `const` alone, or
     /// by `...`: C has one prototype for a name. What a call passes after
     /// `...` is no part of it.
-    fn declare(
+    fn declare<'r>(
         &mut self,
-        ask: &mut Ask<'_, '_>,
+        ask: &mut Ask<'_, '_, 'r>,
         name: &str,
         params: Vec<CType>,
         variadic: bool,
@@ -1983,9 +2000,9 @@ impl Externs {
 
     /// The same, for the extern `declared` called at `origin`, or the
     /// definition whose body asks for the symbol.
-    fn declare_in(
+    fn declare_in<'r>(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         at: (Origin, GlobalId),
         name: &str,
         params: Vec<CType>,
@@ -1995,9 +2012,9 @@ impl Externs {
     }
 
     /// The same, with where `...` stands among the parameters, if anywhere.
-    fn declare_with(
+    fn declare_with<'r>(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         (origin, declared): (Origin, GlobalId),
         name: &str,
         (params, variadic): (Vec<CType>, bool),
@@ -2039,9 +2056,9 @@ impl Externs {
     /// `memmove`, which writes an array held in memory into a slot it may
     /// come from (`lang.md` 5), declared once for the program. `declared` is
     /// the definition whose body writes one, at `origin`.
-    pub fn memmove(
+    pub fn memmove<'r>(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         origin: Origin,
         declared: GlobalId,
     ) -> Result<SymbolId, LowerError> {
@@ -2052,9 +2069,9 @@ impl Externs {
     /// `memcpy`, which moves an array held in memory (`lang.md` 5),
     /// declared once for the program. `declared` is the definition whose
     /// body moves one, at `origin`.
-    pub fn memcpy(
+    pub fn memcpy<'r>(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         origin: Origin,
         declared: GlobalId,
     ) -> Result<SymbolId, LowerError> {
@@ -2064,7 +2081,11 @@ impl Externs {
 
     /// The variant a checked operation at an integer type gives back. The
     /// sign is in the instruction, so the two signs of one width share it.
-    fn checked_of(&mut self, ask: &mut Ask<'_, '_>, ty: Ty) -> Result<VariantId, LowerError> {
+    fn checked_of<'r>(
+        &mut self,
+        ask: &mut Ask<'_, '_, 'r>,
+        ty: Ty,
+    ) -> Result<VariantId, LowerError> {
         if let Some(id) = self.checked.get(&ty) {
             return Ok(*id);
         }
@@ -2092,12 +2113,16 @@ impl Externs {
     }
 
     /// The variant the test of two words or two addresses gives back.
-    fn test(&mut self, ask: &mut Ask<'_, '_>) -> Result<VariantId, LowerError> {
+    fn test<'r>(&mut self, ask: &mut Ask<'_, '_, 'r>) -> Result<VariantId, LowerError> {
         self.test_in(ask.leaves, ask.call.origin)
     }
 
     /// The same, asked at `origin`.
-    fn test_in(&mut self, leaves: &mut Leaves, origin: Origin) -> Result<VariantId, LowerError> {
+    fn test_in<'r>(
+        &mut self,
+        leaves: &mut Leaves<'r>,
+        origin: Origin,
+    ) -> Result<VariantId, LowerError> {
         if let Some(id) = self.test {
             return Ok(id);
         }
@@ -2121,8 +2146,8 @@ impl Externs {
 
 /// Declares a variant of the table's own under a name that no variant or
 /// struct of the program has, appending `_N` while it is taken.
-fn declare_variant(
-    ask: &mut Ask<'_, '_>,
+fn declare_variant<'r>(
+    ask: &mut Ask<'_, '_, 'r>,
     base: &str,
     ctors: Vec<CtorDef>,
 ) -> Result<VariantId, LowerError> {
@@ -2130,8 +2155,8 @@ fn declare_variant(
 }
 
 /// The same, asked at `origin`.
-fn declare_variant_in(
-    leaves: &mut Leaves,
+fn declare_variant_in<'r>(
+    leaves: &mut Leaves<'r>,
     origin: Origin,
     base: &str,
     ctors: Vec<CtorDef>,
@@ -2153,8 +2178,8 @@ fn declare_variant_in(
 /// Declares a struct of the table's own under a name that no variant or
 /// struct of the program has: `base`, or `base_N`. A name the lowering gives
 /// a record is rewritten so that no `_` of it stands before a digit.
-fn declare_struct(
-    ask: &mut Ask<'_, '_>,
+fn declare_struct<'r>(
+    ask: &mut Ask<'_, '_, 'r>,
     base: &str,
     fields: &[Lay],
 ) -> Result<LayoutId, LowerError> {
@@ -2189,7 +2214,7 @@ struct Entry {
 /// Builds the function a thread starts at: it takes the address of its
 /// block, loads the state, calls the code address the block holds with it,
 /// and stores what that gave where `join` reads it (`lang.md` 5).
-fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerError> {
+fn build_entry<'r>(ask: &mut Ask<'_, '_, 'r>, entry: &Entry) -> Result<FuncId, LowerError> {
     let origin = ask.call.origin;
     let internal = |what: &'static str| LowerError::Internal { origin, what };
     let refused = |_: BuildError| internal("the runtime IR refused the entry of a thread");
@@ -2308,7 +2333,7 @@ fn type_name_taken(builder: &Builder, name: &str) -> bool {
 /// among all its binders: the operands of a row, in order.
 /// For each binder of the type of a global, whether the checker added it
 /// for a `_` and the program did not write it: such a binder is named `_`.
-fn added_binders(cx: &Cx, names: &dyn Fn(Name) -> String, global: GlobalId) -> Vec<bool> {
+fn added_binders<'r>(cx: &Cx<'r>, names: &dyn Fn(Name) -> String, global: GlobalId) -> Vec<bool> {
     let store = cx.store();
     cx.signature()
         .global(global)
@@ -2326,22 +2351,24 @@ fn added_binders(cx: &Cx, names: &dyn Fn(Name) -> String, global: GlobalId) -> V
         .unwrap_or_default()
 }
 
-fn in_program(args: &[ExternArg]) -> impl Iterator<Item = (usize, &ExternArg)> {
+fn in_program<'a, 'r>(
+    args: &'a [ExternArg<'r>],
+) -> impl Iterator<Item = (usize, &'a ExternArg<'r>)> {
     args.iter()
         .enumerate()
         .filter(|(_, arg)| arg.presence != Presence::Erased)
 }
 
 /// What planning one call reads.
-struct Ask<'a, 'c> {
-    cx: &'a mut Cx,
+struct Ask<'a, 'c, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
     names: &'a dyn Fn(Name) -> String,
-    leaves: &'a mut Leaves,
-    call: &'a ExternCall<'c>,
+    leaves: &'a mut Leaves<'r>,
+    call: &'a ExternCall<'c, 'r>,
 }
 
-impl Ask<'_, '_> {
+impl<'r> Ask<'_, '_, 'r> {
     /// An error that only a defect of the compiler can give.
     fn internal(&self, what: &'static str) -> LowerError {
         LowerError::Internal {
@@ -2357,7 +2384,7 @@ impl Ask<'_, '_> {
 
     /// The error of the table of leaves about a type: LUS6002 when the type
     /// has no layout, and a defect of the compiler otherwise.
-    fn leaf_error(&mut self, error: LeafError, ty: &Value) -> LowerError {
+    fn leaf_error(&mut self, error: LeafError, ty: &Value<'r>) -> LowerError {
         match error {
             LeafError::NoLayout(why) => no_layout(
                 self.cx,
@@ -2382,7 +2409,7 @@ impl Ask<'_, '_> {
         }
     }
 
-    fn leaves_of(&mut self, ty: &Value) -> Result<Vec<Ty>, LowerError> {
+    fn leaves_of(&mut self, ty: &Value<'r>) -> Result<Vec<Ty>, LowerError> {
         let found = self
             .leaves
             .leaves_of(self.cx, self.levels, self.names, self.call.depth, ty);
@@ -2393,13 +2420,13 @@ impl Ask<'_, '_> {
     /// holds a value held in memory (`lang.md` 5): C reads and writes the
     /// bytes of the struct, and such a value is not its bytes. `None` when
     /// it crosses as its leaves.
-    fn in_memory(&mut self, ty: &Value) -> Result<Option<InMemory>, LowerError> {
+    fn in_memory(&mut self, ty: &Value<'r>) -> Result<Option<InMemory>, LowerError> {
         let lay = self.lay_of(ty)?;
         let paths = leaf_paths(self.leaves, &lay, self.call.origin)?;
         Ok(holds_held(&paths).then_some(InMemory { lay, paths }))
     }
 
-    fn lay_of(&mut self, ty: &Value) -> Result<Lay, LowerError> {
+    fn lay_of(&mut self, ty: &Value<'r>) -> Result<Lay, LowerError> {
         let found = self
             .leaves
             .lay_of(self.cx, self.levels, self.names, self.call.depth, ty);
@@ -2407,7 +2434,7 @@ impl Ask<'_, '_> {
     }
 
     /// The leaves of a type that stands under `depth` variables.
-    fn leaves_under(&mut self, depth: Lvl, ty: &Value) -> Result<Vec<Ty>, LowerError> {
+    fn leaves_under(&mut self, depth: Lvl, ty: &Value<'r>) -> Result<Vec<Ty>, LowerError> {
         let found = self
             .leaves
             .leaves_of(self.cx, self.levels, self.names, depth, ty);
@@ -2416,7 +2443,7 @@ impl Ask<'_, '_> {
 
     /// What a cell of a type under `depth` variables holds, or `None` when
     /// the type has no size and a cell of it takes no byte.
-    fn sized_lay(&mut self, depth: Lvl, ty: &Value) -> Result<Option<Lay>, LowerError> {
+    fn sized_lay(&mut self, depth: Lvl, ty: &Value<'r>) -> Result<Option<Lay>, LowerError> {
         let found = self
             .leaves
             .lay_of(self.cx, self.levels, self.names, depth, ty);
@@ -2433,7 +2460,7 @@ impl Ask<'_, '_> {
     fn code_of_run(&mut self) -> Result<Code, LowerError> {
         let ty = in_program(self.call.args)
             .last()
-            .map(|(_, arg)| arg.ty.clone())
+            .map(|(_, arg)| arg.ty)
             .ok_or_else(|| self.internal("an argument of an extern is missing"))?;
         let forced = force(self.cx, ty)
             .map_err(|_| self.internal("an argument of an extern whose type is no type"))?;
@@ -2442,7 +2469,7 @@ impl Ask<'_, '_> {
         };
         let origin = self.call.origin;
         let depth = self.call.depth;
-        let fields = open_fields(self.cx, self.levels, pi.telescope, pi.env.clone(), depth)
+        let fields = open_fields(self.cx, self.levels, pi.telescope, pi.env, depth)
             .map_err(|error| super::erase::core_error(origin, error))?;
         let above = fields
             .last()
@@ -2466,11 +2493,11 @@ impl Ask<'_, '_> {
     }
 
     /// The `T` of the call: its first argument, given as a value.
-    fn element(&self) -> Result<Value, LowerError> {
+    fn element(&self) -> Result<Value<'r>, LowerError> {
         self.call
             .args
             .first()
-            .and_then(|arg| arg.value.clone())
+            .and_then(|arg| arg.value)
             .ok_or_else(|| self.internal("the type argument of an extern is not given"))
     }
 
@@ -2507,9 +2534,9 @@ impl Ask<'_, '_> {
         };
         let head = self.cx.store_mut().add(Term::Global(id), origin);
         let head = eval(self.cx, &Env::empty(), head).map_err(fail)?;
-        let applied = apply(self.cx, head, Args::from(vec![element])).map_err(fail)?;
+        let applied = apply(self.cx, head, self.cx.region().run(vec![element])).map_err(fail)?;
         match force(self.cx, applied).map_err(fail)? {
-            Value::Nat(number) => u64::try_from(&number)
+            Value::Nat(number) => u64::try_from(number)
                 .map_err(|_| self.internal("a size or an alignment past 64 bits")),
             _ => Err(self.internal("the size or the alignment of a closed type does not compute")),
         }
@@ -2580,7 +2607,7 @@ impl Ask<'_, '_> {
 
     /// The decision variant of the call's result: a `Dec` is one leaf.
     fn decision(&mut self) -> Result<VariantId, LowerError> {
-        let result = self.call.result.clone();
+        let result = *self.call.result;
         match self.leaves_of(&result)?.as_slice() {
             [Ty::Variant(id)] => Ok(*id),
             _ => Err(self.internal("the result of a comparison is not one variant")),
@@ -2590,7 +2617,7 @@ impl Ask<'_, '_> {
     /// The result of `compare_exchange`: the word found, then its `Dec`,
     /// which is one tag.
     fn found_and_decision(&mut self) -> Result<VariantId, LowerError> {
-        let result = self.call.result.clone();
+        let result = *self.call.result;
         match self.leaves_of(&result)?.as_slice() {
             [Ty::I64, Ty::Variant(id)] => Ok(*id),
             _ => {
@@ -2609,7 +2636,7 @@ impl Ask<'_, '_> {
             let (Presence::Erased, Some(value)) = (arg.presence, &arg.value) else {
                 continue;
             };
-            let forced = force(self.cx, value.clone())
+            let forced = force(self.cx, *value)
                 .map_err(|_| self.internal("a key of an atomic instruction is no value"))?;
             let Value::Ctor(ctor, fields) = forced else {
                 continue;
@@ -2645,7 +2672,7 @@ impl Ask<'_, '_> {
             let (Presence::Erased, Some(value)) = (arg.presence, &arg.value) else {
                 continue;
             };
-            let forced = force(self.cx, value.clone())
+            let forced = force(self.cx, *value)
                 .map_err(|_| self.internal("a key of an atomic instruction is no value"))?;
             let Value::Ctor(ctor, fields) = forced else {
                 continue;
@@ -2753,7 +2780,7 @@ impl Ask<'_, '_> {
 
     /// The variant of the call's result and the leaves of each constructor.
     fn result_ctors(&mut self) -> Result<(VariantId, Vec<Vec<Ty>>), LowerError> {
-        let result = self.call.result.clone();
+        let result = *self.call.result;
         let [Ty::Variant(id)] = self.leaves_of(&result)?[..] else {
             return Err(self.internal("the result of an extern is not the variant it declares"));
         };
@@ -2771,7 +2798,7 @@ impl Ask<'_, '_> {
     /// with where its leaves sit in its block when it holds a value held in
     /// memory: `Some(None)` when it has no leaf and nothing crosses, and
     /// `None` when it has no C type.
-    fn crossing(&mut self, ty: &Value) -> Result<Option<Option<CPart>>, LowerError> {
+    fn crossing(&mut self, ty: &Value<'r>) -> Result<Option<Option<CPart>>, LowerError> {
         if self.leaves_of(ty)?.is_empty() {
             return Ok(Some(None));
         }
@@ -2802,7 +2829,7 @@ impl Ask<'_, '_> {
     }
 
     /// The C type of a value of a type, or `None` when it has no leaf.
-    fn ctype(&mut self, ty: &Value) -> Result<Option<CType>, LowerError> {
+    fn ctype(&mut self, ty: &Value<'r>) -> Result<Option<CType>, LowerError> {
         if self.leaves_of(ty)?.is_empty() {
             return Ok(None);
         }
@@ -2958,8 +2985,8 @@ enum FloatPlan {
 /// is the key of type `Sign`; `select` has two, the mask's and its
 /// operands', and reads neither (`lang.md` 2.15). `shuffle` has two counts,
 /// of its operands and of its result, and its indices are a key.
-fn plan_vector(ask: &mut Ask<'_, '_>, row: VectorRow) -> Result<VectorShapePlan, LowerError> {
-    let wrong = |ask: &Ask<'_, '_>| ask.internal("an operation on vectors of other operands");
+fn plan_vector(ask: &mut Ask<'_, '_, '_>, row: VectorRow) -> Result<VectorShapePlan, LowerError> {
+    let wrong = |ask: &Ask<'_, '_, '_>| ask.internal("an operation on vectors of other operands");
     // The vector type is read off the keys and not off the result, whose
     // statement of each lane is costly to compare and says nothing of it.
     let (signs, widths) = ask.integer_keys()?;
@@ -3004,7 +3031,7 @@ fn plan_vector(ask: &mut Ask<'_, '_>, row: VectorRow) -> Result<VectorShapePlan,
     let shape = row.shape(signed);
     let mut operands = Vec::new();
     for (_, arg) in in_program(ask.call.args) {
-        let arg_ty = arg.ty.clone();
+        let arg_ty = arg.ty;
         match ask.leaves_of(&arg_ty)?.as_slice() {
             [one] => operands.push(*one),
             _ => return Err(ask.internal("an operand of an operation on vectors is not one leaf")),
@@ -3039,7 +3066,7 @@ fn plan_vector(ask: &mut Ask<'_, '_>, row: VectorRow) -> Result<VectorShapePlan,
 /// The indices of a shuffle: the closed array of `u32` its key holds, as a
 /// list of literals or of full cells, or `[e; n]`; `None` for any other
 /// value.
-fn indices_of(cx: &Cx, value: &Value) -> Result<Option<Vec<u32>>, CoreError> {
+fn indices_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Vec<u32>>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(cons), Some(nil), Some(init)) = (
         builtins.ctor(Known::PreludeListCtorCons),
@@ -3048,10 +3075,10 @@ fn indices_of(cx: &Cx, value: &Value) -> Result<Option<Vec<u32>>, CoreError> {
     ) else {
         return Ok(None);
     };
-    let index = |item: &Value| -> Result<Option<u32>, CoreError> {
-        let item = match force(cx, item.clone())? {
+    let index = |item: &Value<'r>| -> Result<Option<u32>, CoreError> {
+        let item = match force(cx, *item)? {
             Value::Ctor(found, held) if found == init => match held.as_ref() {
-                [_, inner] | [inner] => force(cx, inner.clone())?,
+                [_, inner] | [inner] => force(cx, *inner)?,
                 _ => return Ok(None),
             },
             other => other,
@@ -3061,12 +3088,12 @@ fn indices_of(cx: &Cx, value: &Value) -> Result<Option<Vec<u32>>, CoreError> {
             _ => None,
         })
     };
-    let seen = force(cx, value.clone())?;
+    let seen = force(cx, *value)?;
     if let Some((id, args)) = seen.call()
         && builtins.global(Known::PreludeReplicate) == Some(id)
         && let [_, Value::Nat(count), item] = args
     {
-        let (Ok(count), Some(item)) = (usize::try_from(count), index(item)?) else {
+        let (Ok(count), Some(item)) = (usize::try_from(*count), index(item)?) else {
             return Ok(None);
         };
         return Ok(Some(vec![item; count]));
@@ -3086,7 +3113,7 @@ fn indices_of(cx: &Cx, value: &Value) -> Result<Option<Vec<u32>>, CoreError> {
             return Ok(None);
         }
         let (item, rest) = match args.as_ref() {
-            [_, item, rest] | [item, rest] => (item.clone(), rest.clone()),
+            [_, item, rest] | [item, rest] => (*item, *rest),
             _ => return Ok(None),
         };
         match index(&item)? {

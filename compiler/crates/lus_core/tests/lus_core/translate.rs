@@ -21,9 +21,10 @@ use lus_core::ids::{GlobalId, Lvl, Mark, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
 use lus_core::nat::BigUint;
+use lus_core::region::Region;
 use lus_core::term::Unfold;
 use lus_core::testing::Prelude;
-use lus_core::value::{Args, Elim, Env, Head, Spine, Value};
+use lus_core::value::{Elim, Env, Head, Spine, Value};
 
 // ---- the fixture ------------------------------------------------------------
 
@@ -344,9 +345,9 @@ impl Fixture {
 
     /// The context the terms are read in, with the levels of every `Sort` it
     /// made. The builder makes no more terms after it.
-    fn take_cx(&mut self) -> (Cx, LevelGraph) {
+    fn take_cx<'r>(&mut self, region: &'r Region) -> (Cx<'r>, LevelGraph) {
         let levels = self.p.b.level_graph();
-        (self.p.b.take_cx(), levels)
+        (self.p.b.take_cx(region), levels)
     }
 }
 
@@ -428,8 +429,10 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 }
 
 /// The value of a term that stands under `depth` variables.
-fn value(cx: &Cx, term: TermId, depth: u32) -> Value {
-    let env = (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))));
+fn value<'r>(cx: &Cx<'r>, term: TermId, depth: u32) -> Value<'r> {
+    let env = (0..depth).fold(Env::empty(), |env, level| {
+        env.push(cx.region(), Value::var(Lvl(level)))
+    });
     ok(eval(cx, &env, term))
 }
 
@@ -455,13 +458,13 @@ fn bound(unknown: u32) -> Linear {
 /// The problem of a goal and the types of its hypotheses, every value read
 /// under `depth` variables. The problem is checked before it is handed back:
 /// nothing here may build one that `Problem::check` refuses.
-fn run(
-    cx: &mut Cx,
+fn run<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: u32,
     goal: TermId,
     hypotheses: &[TermId],
-) -> Translated {
+) -> Translated<'r> {
     let answer = try_run(cx, levels, depth, goal, hypotheses);
     match answer {
         Ok(translated) => {
@@ -481,17 +484,17 @@ fn run(
 }
 
 /// The same, keeping the answer that says the goal is out of the fragment.
-fn try_run(
-    cx: &mut Cx,
+fn try_run<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: u32,
     goal: TermId,
     hypotheses: &[TermId],
-) -> Result<Translated, NotInFragment> {
+) -> Result<Translated<'r>, NotInFragment> {
     let goal = value(cx, goal, depth);
     // The proof term of a hypothesis is not read here, so any term stands for
     // it; what is translated is its type.
-    let hypotheses: Vec<(TermId, Value)> = hypotheses
+    let hypotheses: Vec<(TermId, Value<'r>)> = hypotheses
         .iter()
         .map(|ty| (*ty, value(cx, *ty, depth)))
         .collect();
@@ -511,12 +514,13 @@ fn trivial_goal(f: &mut Fixture) -> TermId {
 
 #[test]
 fn le_as_a_hypothesis_is_one_fact() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let hypothesis = f.le(a, b);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
     // `Le(a, b)` is `b - a >= 0`, then the negated goal, then the bounds.
     assert_eq!(
@@ -529,12 +533,13 @@ fn le_as_a_hypothesis_is_one_fact() {
 
 #[test]
 fn lt_as_a_hypothesis_unfolds_to_le_of_succ() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let hypothesis = f.lt(a, b);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
     // `Lt(a, b)` is `Le(succ(a), b)`, which is `b - a - 1 >= 0`.
     assert_eq!(
@@ -546,12 +551,13 @@ fn lt_as_a_hypothesis_unfolds_to_le_of_succ() {
 
 #[test]
 fn eq_at_nat_as_a_hypothesis_is_two_facts() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let hypothesis = f.eq_nat(a, b);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
     assert_eq!(
         out.problem.facts,
@@ -569,13 +575,14 @@ fn eq_at_nat_as_a_hypothesis_is_two_facts() {
 
 #[test]
 fn not_le_as_a_hypothesis_is_the_other_way_round() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let inner = f.le(a, b);
     let hypothesis = f.not(inner);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
     // Not `a <= b` is `a > b`, which on whole numbers is `a - b - 1 >= 0`.
     assert_eq!(
@@ -586,13 +593,14 @@ fn not_le_as_a_hypothesis_is_the_other_way_round() {
 
 #[test]
 fn not_eq_at_nat_as_a_hypothesis_is_a_difference() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let inner = f.eq_nat(a, b);
     let hypothesis = f.not(inner);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
     assert_eq!(out.problem.differ, vec![lin(0, &[(0, 1), (1, -1)])]);
     assert_eq!(out.differ_from, vec![Some(0)]);
@@ -603,11 +611,12 @@ fn not_eq_at_nat_as_a_hypothesis_is_a_difference() {
 
 #[test]
 fn le_as_a_goal_is_negated() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let goal = f.le(a, b);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
     // To prove `a <= b` the problem holds `a > b`.
     assert_eq!(
@@ -619,11 +628,12 @@ fn le_as_a_goal_is_negated() {
 
 #[test]
 fn lt_as_a_goal_is_negated() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let goal = f.lt(a, b);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
     // `Lt(a, b)` is `succ(a) <= b`, and negated it is `a - b >= 0`.
     assert_eq!(out.problem.facts.first(), Some(&lin(0, &[(0, 1), (1, -1)])));
@@ -631,11 +641,12 @@ fn lt_as_a_goal_is_negated() {
 
 #[test]
 fn eq_as_a_goal_is_one_difference() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let goal = f.eq_nat(a, b);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
     assert_eq!(out.problem.differ, vec![lin(0, &[(0, 1), (1, -1)])]);
     assert_eq!(out.differ_from, vec![None]);
@@ -644,24 +655,26 @@ fn eq_as_a_goal_is_one_difference() {
 
 #[test]
 fn not_le_as_a_goal_is_the_le_itself() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let inner = f.le(a, b);
     let goal = f.not(inner);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
     assert_eq!(out.problem.facts.first(), Some(&lin(0, &[(0, -1), (1, 1)])));
 }
 
 #[test]
 fn not_eq_as_a_goal_is_two_facts() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let inner = f.eq_nat(a, b);
     let goal = f.not(inner);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
     assert_eq!(
         out.problem.facts,
@@ -679,7 +692,7 @@ fn not_eq_as_a_goal_is_two_facts() {
 
 /// The one fact of a goal `Le(term, 0)`, negated: `term - 1 >= 0`. It is how
 /// a test reads one term with nothing else in the problem.
-fn only_fact(out: &Translated) -> &Linear {
+fn only_fact<'a>(out: &'a Translated<'_>) -> &'a Linear {
     match out.problem.facts.first() {
         Some(fact) => fact,
         None => panic!("the problem has no fact"),
@@ -688,11 +701,12 @@ fn only_fact(out: &Translated) -> &Linear {
 
 #[test]
 fn a_literal_is_its_number() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let five = f.p.b.nat_lit(5);
     let zero = f.p.b.nat_lit(0);
     let goal = f.le(five, zero);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 0, goal, &[]);
     // `5 <= 0` negated is `5 - 0 - 1 >= 0`.
     assert_eq!(only_fact(&out), &lin(4, &[]));
@@ -701,26 +715,28 @@ fn a_literal_is_its_number() {
 
 #[test]
 fn zero_and_succ_are_numbers() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let zero = f.p.b.ctor(f.p.zero);
     let one = f.p.successor(zero);
     let two = f.p.successor(one);
     let other = f.p.b.nat_lit(0);
     let goal = f.le(two, other);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 0, goal, &[]);
     assert_eq!(only_fact(&out), &lin(1, &[]));
 }
 
 #[test]
 fn succ_of_an_atom_adds_one() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let a = f.nat_of(x);
     let a = f.p.successor(a);
     let zero = f.p.b.nat_lit(0);
     let goal = f.le(a, zero);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 1, goal, &[]);
     // `succ(nat(x)) <= 0` negated is `nat(x) + 1 - 0 - 1 >= 0`.
     assert_eq!(only_fact(&out), &lin(0, &[(0, 1)]));
@@ -728,13 +744,14 @@ fn succ_of_an_atom_adds_one() {
 
 #[test]
 fn add_is_the_sum_of_its_arguments() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let sum = f.add_of(a, b);
     let zero = f.p.b.nat_lit(0);
     let goal = f.le(sum, zero);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
     assert_eq!(only_fact(&out), &lin(-1, &[(0, 1), (1, 1)]));
     assert_eq!(out.problem.unknowns, 2);
@@ -742,13 +759,14 @@ fn add_is_the_sum_of_its_arguments() {
 
 #[test]
 fn sub_is_an_unknown_with_two_guarded_facts() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let difference = f.sub_of(a, b);
     let zero = f.p.b.nat_lit(0);
     let goal = f.le(difference, zero);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
     // The unknowns are `nat(x)`, `nat(y)` and the `sub` itself.
     assert_eq!(out.problem.unknowns, 3);
@@ -781,13 +799,14 @@ fn sub_is_an_unknown_with_two_guarded_facts() {
 
 #[test]
 fn half_is_an_unknown_with_two_plain_facts() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let a = f.nat_of(x);
     let halved = f.half_of(a);
     let zero = f.p.b.nat_lit(0);
     let goal = f.le(halved, zero);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 1, goal, &[]);
     assert_eq!(out.problem.unknowns, 2);
     assert_eq!(
@@ -808,13 +827,14 @@ fn half_is_an_unknown_with_two_plain_facts() {
 
 #[test]
 fn a_call_of_closed_numbers_is_its_number_and_no_unknown() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (three, five) = (f.p.b.nat_lit(3), f.p.b.nat_lit(5));
     let truncated = f.sub_of(three, five);
     let seven = f.p.b.nat_lit(7);
     let halved = f.half_of(seven);
     let goal = f.le(truncated, halved);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 0, goal, &[]);
     // `sub(3, 5)` is `0` and `half(7)` is `3`: no unknown, no guarded fact
     // and no fact of a `half`. The negated goal is `0 - 3 - 1 >= 0`.
@@ -825,6 +845,7 @@ fn a_call_of_closed_numbers_is_its_number_and_no_unknown() {
 
 #[test]
 fn a_sub_written_twice_is_one_unknown() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
@@ -834,7 +855,7 @@ fn a_sub_written_twice_is_one_unknown() {
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let second = f.sub_of(a, b);
     let goal = f.le(first, second);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
     assert_eq!(out.problem.unknowns, 3);
     // Both sides are the same unknown, so the negated goal is `-1 >= 0`.
@@ -844,13 +865,14 @@ fn a_sub_written_twice_is_one_unknown() {
 
 #[test]
 fn two_convertible_atoms_are_one_unknown() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let a = f.alias_of(x);
     let x = f.var(0);
     let b = f.nat_of(x);
     let goal = f.le(a, b);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 1, goal, &[]);
     // `as_nat(x)` is `nat(x)` once it is unfolded, so there is one unknown,
     // and the bound of `nat(x)` holds for it.
@@ -860,12 +882,13 @@ fn two_convertible_atoms_are_one_unknown() {
 
 #[test]
 fn a_nat_of_a_literal_is_that_number() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let five = f.p.b.u64_lit(5);
     let a = f.nat_of(five);
     let zero = f.p.b.nat_lit(0);
     let goal = f.le(a, zero);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 0, goal, &[]);
     // `nat(5)` is `5`, so it is no atom and carries no bound.
     assert_eq!(only_fact(&out), &lin(4, &[]));
@@ -874,11 +897,12 @@ fn a_nat_of_a_literal_is_that_number() {
 
 #[test]
 fn a_name_that_hides_a_literal_is_that_literal() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let big = f.p.b.global(f.pow2_64);
     let zero = f.p.b.nat_lit(0);
     let goal = f.le(big, zero);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 0, goal, &[]);
     // `pow2_64` is a definition whose body is `2^64`.
     let expected = Linear::constant(BigInt::from(u64::MAX));
@@ -888,12 +912,13 @@ fn a_name_that_hides_a_literal_is_that_literal() {
 
 #[test]
 fn an_atom_that_is_no_call_is_one_unknown() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // A variable of type `Nat` is an atom, and it carries no bound.
     let a = f.var(0);
     let zero = f.p.b.nat_lit(0);
     let goal = f.le(a, zero);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 1, goal, &[]);
     assert_eq!(out.problem.unknowns, 1);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)])]);
@@ -903,6 +928,7 @@ fn an_atom_that_is_no_call_is_one_unknown() {
 
 #[test]
 fn a_hypothesis_that_is_no_goal_form_is_skipped() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // A local of type `Nat` says nothing about the goal.
     let plain = f.nat_ty;
@@ -910,7 +936,7 @@ fn a_hypothesis_that_is_no_goal_form_is_skipped() {
     let (x, y) = (f.var(0), f.var(1));
     let of_a_list = f.eq_at(list, x, y);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[plain, of_a_list]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
     assert_eq!(out.facts, vec![None]);
@@ -919,13 +945,14 @@ fn a_hypothesis_that_is_no_goal_form_is_skipped() {
 
 #[test]
 fn a_not_of_an_eq_at_another_type_is_skipped_too() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let list = f.list_of_nat();
     let (x, y) = (f.var(0), f.var(1));
     let inner = f.eq_at(list, x, y);
     let hypothesis = f.not(inner);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
     assert!(out.problem.differ.is_empty());
@@ -933,9 +960,10 @@ fn a_not_of_an_eq_at_another_type_is_skipped_too() {
 
 #[test]
 fn a_goal_that_is_no_goal_form_is_out_of_the_fragment() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let goal = f.nat_ty;
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let answer = try_run(&mut cx, &mut levels, 0, goal, &[]);
     let reason = match answer {
         Err(NotInFragment::Goal(reason)) => reason,
@@ -946,11 +974,12 @@ fn a_goal_that_is_no_goal_form_is_out_of_the_fragment() {
 
 #[test]
 fn an_eq_at_another_type_as_a_goal_is_out_of_the_fragment() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let list = f.list_of_nat();
     let (x, y) = (f.var(0), f.var(1));
     let goal = f.eq_at(list, x, y);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let answer = try_run(&mut cx, &mut levels, 2, goal, &[]);
     let reason = match answer {
         Err(NotInFragment::Goal(reason)) => reason,
@@ -964,12 +993,13 @@ fn an_eq_at_another_type_as_a_goal_is_out_of_the_fragment() {
 
 #[test]
 fn a_not_of_an_eq_at_another_type_as_a_goal_says_so() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let list = f.list_of_nat();
     let (x, y) = (f.var(0), f.var(1));
     let inner = f.eq_at(list, x, y);
     let goal = f.not(inner);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let answer = try_run(&mut cx, &mut levels, 2, goal, &[]);
     let reason = match answer {
         Err(NotInFragment::Goal(reason)) => reason,
@@ -985,6 +1015,7 @@ fn a_not_of_an_eq_at_another_type_as_a_goal_says_so() {
 
 #[test]
 fn every_fact_names_the_hypothesis_it_came_from() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
@@ -995,7 +1026,7 @@ fn every_fact_names_the_hypothesis_it_came_from() {
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let goal = f.lt(a, b);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[first, second]);
     // One fact for the first hypothesis, two for the second, one for the
     // negated goal, and one bound for each of the two atoms.
@@ -1006,6 +1037,7 @@ fn every_fact_names_the_hypothesis_it_came_from() {
 
 #[test]
 fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // The variables, outermost first: lower, upper, mid, h, diff. Under five
     // binders the index of `lower` is 4 and the index of `diff` is 0.
@@ -1056,7 +1088,7 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
     let right = f.sub_of(upper, lower);
     let goal = f.lt(left, right);
 
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(
         &mut cx,
         &mut levels,
@@ -1155,19 +1187,23 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
 
 #[test]
 fn a_term_deeper_than_the_checker_allows_is_an_error() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let add = f.p.add;
     let le_con = f.le_con;
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     // A chain of `add` built as a value, so that nothing evaluates it on the
     // way in. What is tested is that the reading stops and says so. A chain
     // of `succ` is one number added, read in a loop, and is no depth.
     let mut deep = Value::var(Lvl(0));
     for _ in 0..(MAX_DEPTH + 16) {
-        let args = Args::from(vec![Value::var(Lvl(0)), deep]);
-        deep = Value::Rigid(Head::Global(add), Spine::from(vec![Elim::App(args)]));
+        let args = region.run([Value::var(Lvl(0)), deep]);
+        deep = Value::Rigid(Head::Global(add), Spine::one(Elim::App(args)));
     }
-    let goal = Value::TypeCon(le_con, Args::from(vec![deep, Value::Nat(BigUint::ZERO)]));
+    let goal = Value::TypeCon(
+        le_con,
+        region.run([deep, Value::Nat(region.nat(BigUint::ZERO))]),
+    );
     let answer = translate(&mut cx, &mut levels, Lvl(1), &goal, &[]);
     assert_eq!(answer.err(), Some(CoreError::TooDeep));
 }
@@ -1176,16 +1212,20 @@ fn a_term_deeper_than_the_checker_allows_is_an_error() {
 /// added: the closed length of a long list is such a chain.
 #[test]
 fn a_long_chain_of_succ_is_one_number_added() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let succ = f.p.succ;
     let le_con = f.le_con;
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let links = MAX_DEPTH + 16;
     let mut long = Value::var(Lvl(0));
     for _ in 0..links {
-        long = Value::Ctor(succ, Args::from(vec![long]));
+        long = Value::Ctor(succ, region.run([long]));
     }
-    let goal = Value::TypeCon(le_con, Args::from(vec![long, Value::Nat(BigUint::ZERO)]));
+    let goal = Value::TypeCon(
+        le_con,
+        region.run([long, Value::Nat(region.nat(BigUint::ZERO))]),
+    );
     let answer = translate(&mut cx, &mut levels, Lvl(1), &goal, &[]);
     let Ok(Ok(read)) = answer else {
         panic!("the chain is not read: {answer:?}");
@@ -1196,6 +1236,7 @@ fn a_long_chain_of_succ_is_one_number_added() {
 
 #[test]
 fn a_chain_reads_the_same_deep_inside_as_at_the_top() {
+    let region = Region::new();
     // How many terms the chain holds. The deepest one stands under as many
     // steps of the walk, and has to be read exactly as the first one is.
     const LINKS: i64 = 400;
@@ -1217,7 +1258,7 @@ fn a_chain_reads_the_same_deep_inside_as_at_the_top() {
     let zero = f.p.b.nat_lit(0);
     let whole = f.le(chain, zero);
 
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let top = run(&mut cx, &mut levels, 1, top, &[]);
     let whole = run(&mut cx, &mut levels, 1, whole, &[]);
     // One link is `nat(x) + 1`, so the negated goal is `nat(x) >= 0`.
@@ -1231,6 +1272,7 @@ fn a_chain_reads_the_same_deep_inside_as_at_the_top() {
 
 #[test]
 fn every_unknown_says_which_rule_made_it() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
@@ -1238,7 +1280,7 @@ fn every_unknown_says_which_rule_made_it() {
     let halved = f.half_of(difference);
     let zero = f.p.b.nat_lit(0);
     let goal = f.le(halved, zero);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
     // `nat(x)`, `nat(y)`, the `sub` and the `half` over it.
     assert_eq!(
@@ -1249,13 +1291,14 @@ fn every_unknown_says_which_rule_made_it() {
 
 #[test]
 fn an_atom_that_holds_a_type_written_twice_is_one_unknown() {
+    let region = Region::new();
     let mut f = Fixture::new();
     // The two `Type`s are written apart, so they are two universe levels and
     // comparing them records that they are one (`lang.md` 1.4).
     let first = f.size_of_a_type();
     let second = f.size_of_a_type();
     let goal = f.le(first, second);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 0, goal, &[]);
     assert_eq!(out.problem.unknowns, 1);
     assert_eq!(out.kinds, vec![Kind::Atom]);
@@ -1267,12 +1310,13 @@ fn an_atom_that_holds_a_type_written_twice_is_one_unknown() {
 
 #[test]
 fn an_atom_whose_normal_form_is_nat_carries_the_bound() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let a = f.alias_of(x);
     let zero = f.p.b.nat_lit(0);
     let goal = f.le(a, zero);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 1, goal, &[]);
     // `as_nat(x)` is `nat(x)` in normal form, and nothing else in the problem
     // is, so the bound is there on its own account.
@@ -1282,10 +1326,11 @@ fn an_atom_whose_normal_form_is_nat_carries_the_bound() {
 
 #[test]
 fn two_atoms_that_are_not_convertible_stay_two_unknowns() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let goal = f.le(x, y);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
     assert_eq!(out.problem.unknowns, 2);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
@@ -1293,6 +1338,7 @@ fn two_atoms_that_are_not_convertible_stay_two_unknowns() {
 
 #[test]
 fn le_of_succ_written_by_hand_is_lt() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
@@ -1301,7 +1347,7 @@ fn le_of_succ_written_by_hand_is_lt() {
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let by_name = f.lt(a, b);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let by_hand = run(&mut cx, &mut levels, 2, by_hand, &[]);
     let by_name = run(&mut cx, &mut levels, 2, by_name, &[]);
     assert_eq!(by_hand.problem, by_name.problem);
@@ -1309,6 +1355,7 @@ fn le_of_succ_written_by_hand_is_lt() {
 
 #[test]
 fn a_skipped_hypothesis_does_not_shift_the_numbering() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
@@ -1319,7 +1366,7 @@ fn a_skipped_hypothesis_does_not_shift_the_numbering() {
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let third = f.eq_nat(a, b);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[first, skipped, third]);
     // The third hypothesis is still the third, not the second.
     assert_eq!(out.facts, vec![Some(0), Some(2), Some(2), None, None, None]);
@@ -1327,6 +1374,7 @@ fn a_skipped_hypothesis_does_not_shift_the_numbering() {
 
 #[test]
 fn a_differ_from_the_goal_and_one_from_a_hypothesis_stand_together() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
@@ -1335,7 +1383,7 @@ fn a_differ_from_the_goal_and_one_from_a_hypothesis_stand_together() {
     let (x, z) = (f.var(0), f.var(2));
     let (a, c) = (f.nat_of(x), f.nat_of(z));
     let goal = f.eq_nat(a, c);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 3, goal, &[hypothesis]);
     assert_eq!(
         out.problem.differ,
@@ -1348,13 +1396,14 @@ fn a_differ_from_the_goal_and_one_from_a_hypothesis_stand_together() {
 
 #[test]
 fn a_not_of_a_not_is_out_of_the_fragment_and_reads_as_a_sentence() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let inner = f.le(a, b);
     let inner = f.not(inner);
     let goal = f.not(inner);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let answer = try_run(&mut cx, &mut levels, 2, goal, &[]);
     let reason = match answer {
         Err(NotInFragment::Goal(reason)) => reason,
@@ -1381,12 +1430,13 @@ fn strict(out: &Translated) -> Vec<u32> {
 
 #[test]
 fn a_part_that_is_at_most_a_half_is_one_fact_in_whole_numbers() {
+    let region = Region::new();
     // `PartLe(p, 1/2)` is `1/2 - p >= 0`, stated as `1 - 2p >= 0`.
     let mut f = Fixture::new();
     let (p, half) = (f.var(0), f.part(1, 2));
     let hypothesis = f.part_le(p, half);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 1, goal, &[hypothesis]);
     assert_eq!(out.kinds, vec![Kind::Part]);
     assert_eq!(rational(&out), vec![0]);
@@ -1401,13 +1451,14 @@ fn a_part_that_is_at_most_a_half_is_one_fact_in_whole_numbers() {
 
 #[test]
 fn a_strict_order_of_parts_is_a_strict_fact() {
+    let region = Region::new();
     // `PartLt(part_half(p), q)` is `q - p/2 > 0`, stated as `2q - p > 0`.
     let mut f = Fixture::new();
     let (p, q) = (f.var(1), f.var(0));
     let half = f.part_half(p);
     let hypothesis = f.part_lt(half, q);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
     assert_eq!(out.kinds, vec![Kind::Part, Kind::Part]);
     assert_eq!(
@@ -1424,6 +1475,7 @@ fn a_strict_order_of_parts_is_a_strict_fact() {
 
 #[test]
 fn the_not_of_an_order_of_parts_turns_it_around_and_adds_nothing() {
+    let region = Region::new();
     // The goal `PartLe(p, q)` is negated to `p - q > 0`, and the goal
     // `PartLt(p, q)` to `p - q >= 0`: there is no next rational.
     let mut f = Fixture::new();
@@ -1434,7 +1486,7 @@ fn the_not_of_an_order_of_parts_turns_it_around_and_adds_nothing() {
     let (p, q) = (f.var(1), f.var(0));
     let inner = f.part_lt(p, q);
     let written = f.not(inner);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
     assert_eq!(out.problem.facts[0], lin(0, &[(0, 1), (1, -1)]));
     assert_eq!(strict(&out), vec![0, 1, 2]);
@@ -1451,6 +1503,7 @@ fn the_not_of_an_order_of_parts_turns_it_around_and_adds_nothing() {
 
 #[test]
 fn an_equation_between_parts_is_two_facts_and_its_not_is_a_difference() {
+    let region = Region::new();
     // `Eq(Part, part_sum(p, q), 1)` is `p + q - 1 >= 0` and its negation.
     let mut f = Fixture::new();
     let (p, q, one) = (f.var(1), f.var(0), f.part(1, 1));
@@ -1460,7 +1513,7 @@ fn an_equation_between_parts_is_two_facts_and_its_not_is_a_difference() {
     let inner = f.eq_part(p, q);
     let differs = f.not(inner);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis, differs]);
     assert_eq!(
         out.problem.facts,
@@ -1479,6 +1532,7 @@ fn an_equation_between_parts_is_two_facts_and_its_not_is_a_difference() {
 
 #[test]
 fn a_fact_over_parts_is_multiplied_by_the_least_common_multiple_and_no_more() {
+    let region = Region::new();
     // `PartLe(part_sum(part_of(1/6, p), part_of(q, 1/4)), 2/3)` is
     // `2/3 - p/6 - q/4 >= 0`, times twelve: `8 - 2p - 3q >= 0`. The common
     // factor of a fact is left in: `PartLe(part_sum(p, p), 1)` is
@@ -1494,7 +1548,7 @@ fn a_fact_over_parts_is_multiplied_by_the_least_common_multiple_and_no_more() {
     let (twice_p, twice_q) = (f.part_sum(p, again), f.part_sum(q, more));
     let second = f.part_le(twice_p, twice_q);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[first, second]);
     assert_eq!(out.kinds, vec![Kind::Part, Kind::Part]);
     assert_eq!(out.problem.facts[0], lin(8, &[(0, -2), (1, -3)]));
@@ -1503,13 +1557,14 @@ fn a_fact_over_parts_is_multiplied_by_the_least_common_multiple_and_no_more() {
 
 #[test]
 fn a_product_with_a_literal_is_a_multiple_and_half_of_it_is_the_same_term() {
+    let region = Region::new();
     // `Eq(Part, part_of(1/2, p), part_half(p))`: both sides are `p/2`, so the
     // goal negated is the difference `0`, over the one unknown `p`.
     let mut f = Fixture::new();
     let (half, p, again) = (f.part(1, 2), f.var(0), f.var(0));
     let (left, right) = (f.part_of(half, p), f.part_half(again));
     let goal = f.eq_part(left, right);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 1, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Part]);
     assert_eq!(out.problem.differ, vec![lin(0, &[])]);
@@ -1519,6 +1574,7 @@ fn a_product_with_a_literal_is_a_multiple_and_half_of_it_is_the_same_term() {
 
 #[test]
 fn a_product_of_two_parts_is_one_unknown_and_the_same_product_is_the_same_one() {
+    let region = Region::new();
     // `PartLe(part_of(p, q), r)` and `PartLt(r, part_sum(part_of(p, q), q))`:
     // the product is unknown 0 both times, `r` is 1 and `q` is 2. `p` is met
     // only inside the product, so it is no unknown at all.
@@ -1531,7 +1587,7 @@ fn a_product_of_two_parts_is_one_unknown_and_the_same_product_is_the_same_one() 
     let sum = f.part_sum(product, more);
     let second = f.part_lt(r, sum);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 3, goal, &[first, second]);
     assert_eq!(out.kinds, vec![Kind::Product, Kind::Part, Kind::Part]);
     assert_eq!(rational(&out), vec![0, 1, 2]);
@@ -1551,6 +1607,7 @@ fn a_product_of_two_parts_is_one_unknown_and_the_same_product_is_the_same_one() 
 
 #[test]
 fn the_functions_of_parts_are_read_on_literals() {
+    let region = Region::new();
     // `part_sum(1/3, 2/3)` is `1`, `part_half(1/2)` is `1/4`, and
     // `part_of(2/3, 3/4)` is `1/2`: a goal of literals has no unknown, and
     // its negation is one fact with no unknown.
@@ -1564,7 +1621,7 @@ fn the_functions_of_parts_are_read_on_literals() {
     let (two_thirds, three_fourths, half) = (f.part(2, 3), f.part(3, 4), f.part(1, 2));
     let product = f.part_of(two_thirds, three_fourths);
     let below = f.part_lt(product, half);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 0, whole, &[]);
     assert_eq!(out.problem.unknowns, 0);
     assert_eq!(out.problem.differ, vec![lin(0, &[])]);
@@ -1579,6 +1636,7 @@ fn the_functions_of_parts_are_read_on_literals() {
 
 #[test]
 fn the_facts_that_are_built_in_are_stated_in_the_order_of_the_unknowns() {
+    let region = Region::new();
     // `Le(nat(x), n)`, `PartLe(p, 1)`, `Le(nat(y), n)`: the unknowns are
     // `nat(x)`, `n`, `p`, `nat(y)`, and after the negated goal come the bound
     // of `nat(x)`, then `p > 0`, then the bound of `nat(y)`.
@@ -1592,7 +1650,7 @@ fn the_facts_that_are_built_in_are_stated_in_the_order_of_the_unknowns() {
     let b = f.nat_of(y);
     let third = f.le(b, n);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 4, goal, &[first, second, third]);
     assert_eq!(
         out.kinds,
@@ -1618,6 +1676,7 @@ fn the_facts_that_are_built_in_are_stated_in_the_order_of_the_unknowns() {
 
 #[test]
 fn the_size_of_an_array_is_an_atom_with_two_guarded_facts() {
+    let region = Region::new();
     // `Lt(0, size(Array(T, n)))`: `size(T)` is unknown 0, `n` is 1 and the
     // size of the array is 2. When it is above zero so are `n` and
     // `size(T)`, and when `n` is above zero it is at least `size(T)`.
@@ -1627,7 +1686,7 @@ fn the_size_of_an_array_is_an_atom_with_two_guarded_facts() {
     let size = f.size_of(array);
     let hypothesis = f.lt(zero, size);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
     assert_eq!(out.kinds, vec![Kind::Atom, Kind::Atom, Kind::Atom]);
     assert_eq!(rational(&out), Vec::<u32>::new());
@@ -1649,6 +1708,7 @@ fn the_size_of_an_array_is_an_atom_with_two_guarded_facts() {
 
 #[test]
 fn the_size_of_an_array_met_twice_states_its_facts_once() {
+    let region = Region::new();
     // An array of arrays: each size is one atom, with its own two facts.
     let mut f = Fixture::new();
     let (ty, n, m) = (f.var(2), f.var(1), f.var(0));
@@ -1662,7 +1722,7 @@ fn the_size_of_an_array_met_twice_states_its_facts_once() {
     let (size, one) = (f.size_of(outer), f.p.b.nat_lit(1));
     let second = f.le(one, size);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 3, goal, &[first, second]);
     // `size(T)`, `n`, `size(Array(T, n))`, `m`, and the size of the whole.
     assert_eq!(out.problem.unknowns, 5);
@@ -1676,12 +1736,13 @@ fn the_size_of_an_array_met_twice_states_its_facts_once() {
 
 #[test]
 fn the_size_of_a_type_that_is_no_array_is_an_atom_and_no_more() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (ty, zero) = (f.var(0), f.p.b.nat_lit(0));
     let size = f.size_of(ty);
     let hypothesis = f.lt(zero, size);
     let goal = trivial_goal(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 1, goal, &[hypothesis]);
     assert_eq!(out.kinds, vec![Kind::Atom]);
     assert!(out.problem.guarded.is_empty());
@@ -1691,6 +1752,7 @@ fn the_size_of_a_type_that_is_no_array_is_an_atom_and_no_more() {
 
 #[test]
 fn terms_read_after_the_hypotheses_share_their_unknowns() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (x, y, z) = (f.var(0), f.var(1), f.var(2));
     let (a, b, c) = (f.nat_of(x), f.nat_of(y), f.nat_of(z));
@@ -1698,7 +1760,7 @@ fn terms_read_after_the_hypotheses_share_their_unknowns() {
     // `nat(x)`, `succ(nat(y))` and `nat(z)`, each named by `Eq(Nat, t, t)`.
     let succ = f.p.successor(b);
     let terms = [f.eq_nat(a, a), f.eq_nat(succ, succ), f.eq_nat(c, c)];
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let hypotheses = vec![(hypothesis, value(&cx, hypothesis, 3))];
     let terms: Vec<Value> = terms.iter().map(|term| value(&cx, *term, 3)).collect();
     let read = ok(translate_terms(
@@ -1746,12 +1808,13 @@ fn terms_read_after_the_hypotheses_share_their_unknowns() {
 
 #[test]
 fn a_term_that_is_no_equation_is_not_read() {
+    let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(0);
     let a = f.nat_of(x);
     let zero = f.p.b.nat_lit(0);
     let not_an_equation = f.le(a, zero);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let terms = vec![value(&cx, not_an_equation, 1)];
     let read = ok(translate_terms(&mut cx, &mut levels, Lvl(1), &[], &terms));
     assert!(read.is_none());

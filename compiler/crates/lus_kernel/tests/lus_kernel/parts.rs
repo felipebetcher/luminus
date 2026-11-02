@@ -23,6 +23,7 @@ use lus_core::eval::{Cx, eval as core_eval};
 use lus_core::ids::{GlobalId, Lvl, Mark, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
+use lus_core::region::Region;
 use lus_core::testing::Prelude;
 use lus_core::value::{Env as CoreEnv, Value as CoreValue};
 use lus_decide::omega::{Decision, decide};
@@ -236,7 +237,7 @@ impl Fixture {
 
     /// The terms as both checkers read them. The builder makes no more
     /// terms after it.
-    fn done(mut self) -> Terms {
+    fn done(mut self, region: &Region) -> Terms<'_> {
         let scope = [
             self.part_ty,
             self.part_ty,
@@ -246,7 +247,7 @@ impl Fixture {
             self.p.nat_ty,
         ];
         let levels = self.p.b.level_graph();
-        let cx = self.p.b.take_cx();
+        let cx = self.p.b.take_cx(region);
         let count = cx.signature().global_count() as usize;
         let mut info = CheckInfo {
             erased: vec![Kind::Runs; count],
@@ -267,15 +268,15 @@ impl Fixture {
 }
 
 /// The terms of a fixture, with what each checker reads them in.
-struct Terms {
-    cx: Cx,
+struct Terms<'r> {
+    cx: Cx<'r>,
     levels: LevelGraph,
     info: CheckInfo,
     /// The types of the six names, each closed.
     scope: [TermId; DEPTH as usize],
 }
 
-impl Terms {
+impl<'r> Terms<'r> {
     /// The problem the kernel makes of a goal under its hypotheses.
     fn kernel_reads(&self, goal: TermId, hypotheses: &[TermId]) -> Problem {
         let mut kernel = Kernel::new(self.cx.store(), self.cx.signature(), &self.info);
@@ -300,15 +301,16 @@ impl Terms {
     }
 
     /// The problem the checker makes of the same goal.
-    fn checker_reads(&mut self, goal: TermId, hypotheses: &[TermId]) -> Translated {
+    fn checker_reads(&mut self, goal: TermId, hypotheses: &[TermId]) -> Translated<'r> {
+        let region = self.cx.region();
         let env = (0..DEPTH).fold(CoreEnv::empty(), |env, level| {
-            env.push(CoreValue::var(Lvl(level)))
+            env.push(region, CoreValue::var(Lvl(level)))
         });
-        let value = |cx: &Cx, term: TermId| {
+        let value = |cx: &Cx<'r>, term: TermId| {
             core_eval(cx, &env, term).unwrap_or_else(|error| panic!("{error}"))
         };
         let goal = value(&self.cx, goal);
-        let hypotheses: Vec<(TermId, CoreValue)> = hypotheses
+        let hypotheses: Vec<(TermId, CoreValue<'r>)> = hypotheses
             .iter()
             .map(|ty| (*ty, value(&self.cx, *ty)))
             .collect();
@@ -478,7 +480,8 @@ fn proved_of(goal: &Prop, hypotheses: &[Prop]) -> Problem {
     let mut f = Fixture::new();
     let goal = f.prop(goal);
     let hypotheses: Vec<TermId> = hypotheses.iter().map(|prop| f.prop(prop)).collect();
-    proved(&f.done(), goal, &hypotheses)
+    let region = Region::new();
+    proved(&f.done(&region), goal, &hypotheses)
 }
 
 fn linear(constant: i64, terms: &[(u32, i64)]) -> Linear {
@@ -528,7 +531,8 @@ fn a_fact_over_parts_is_stated_in_whole_numbers() {
     let goal = Prop::Lt(half(name(P)), name(Q));
     let mut f = Fixture::new();
     let (goal, known) = (f.prop(&goal), f.prop(&known));
-    let problem = f.done().kernel_reads(goal, &[known]);
+    let region = Region::new();
+    let problem = f.done(&region).kernel_reads(goal, &[known]);
     assert_eq!(
         problem.facts,
         vec![
@@ -577,7 +581,8 @@ fn a_product_says_nothing_of_what_it_is_a_product_of() {
     let goal = Prop::Le(of(name(P), name(Q)), name(P));
     let mut f = Fixture::new();
     let goal = f.prop(&goal);
-    let problem = f.done().kernel_reads(goal, &[]);
+    let region = Region::new();
+    let problem = f.done(&region).kernel_reads(goal, &[]);
     assert_eq!(problem.unknowns, 2);
     assert!(matches!(decide(&problem, &[]), Decision::Counterexample(_)));
 }
@@ -616,7 +621,8 @@ fn two_parts_that_differ_and_are_ordered_are_in_a_strict_order() {
 fn a_goal_over_parts_that_does_not_hold_has_no_certificate() {
     let mut f = Fixture::new();
     let goal = f.prop(&Prop::Le(name(P), name(Q)));
-    let problem = f.done().kernel_reads(goal, &[]);
+    let region = Region::new();
+    let problem = f.done(&region).kernel_reads(goal, &[]);
     assert!(matches!(decide(&problem, &[]), Decision::Counterexample(_)));
 }
 
@@ -640,7 +646,8 @@ fn the_size_of_an_array_has_its_two_guarded_facts() {
     let (mut f, whole, length, _) = array();
     let known = f.above_zero(whole);
     let goal = f.above_zero(length);
-    let problem = f.done().kernel_reads(goal, &[known]);
+    let region = Region::new();
+    let problem = f.done(&region).kernel_reads(goal, &[known]);
     assert_eq!(problem.unknowns, 3);
     assert_eq!(problem.rational, BTreeSet::new());
     assert_eq!(
@@ -663,7 +670,8 @@ fn an_array_with_a_size_has_a_length_above_zero() {
     let (mut f, whole, length, _) = array();
     let known = f.above_zero(whole);
     let goal = f.above_zero(length);
-    proved(&f.done(), goal, &[known]);
+    let region = Region::new();
+    proved(&f.done(&region), goal, &[known]);
 }
 
 #[test]
@@ -671,7 +679,8 @@ fn an_array_with_a_size_has_cells_with_a_size() {
     let (mut f, whole, _, cell) = array();
     let known = f.above_zero(whole);
     let goal = f.above_zero(cell);
-    proved(&f.done(), goal, &[known]);
+    let region = Region::new();
+    proved(&f.done(&region), goal, &[known]);
 }
 
 #[test]
@@ -679,7 +688,8 @@ fn an_array_of_cells_with_a_size_and_a_length_above_zero_has_a_size() {
     let (mut f, whole, length, cell) = array();
     let known = [f.above_zero(length), f.above_zero(cell)];
     let goal = f.above_zero(whole);
-    proved(&f.done(), goal, &known);
+    let region = Region::new();
+    proved(&f.done(&region), goal, &known);
 }
 
 #[test]
@@ -687,7 +697,8 @@ fn an_array_of_no_cell_has_no_size_known() {
     let (mut f, whole, _, cell) = array();
     let known = f.above_zero(cell);
     let goal = f.above_zero(whole);
-    let problem = f.done().kernel_reads(goal, &[known]);
+    let region = Region::new();
+    let problem = f.done(&region).kernel_reads(goal, &[known]);
     assert!(matches!(decide(&problem, &[]), Decision::Counterexample(_)));
 }
 
@@ -698,7 +709,8 @@ fn the_size_of_one_array_met_twice_is_one_unknown_with_its_facts_once() {
     let again = f.size_of_array(ty, length);
     let known = f.above_zero(whole);
     let goal = f.above_zero(again);
-    let problem = proved(&f.done(), goal, &[known]);
+    let region = Region::new();
+    let problem = proved(&f.done(&region), goal, &[known]);
     assert_eq!(problem.unknowns, 3);
     assert_eq!(problem.guarded.len(), 2);
 }
@@ -716,7 +728,8 @@ fn the_two_translations_make_the_same_problem_of_the_size_of_an_array() {
         f.above_zero(cell),
         f.above_zero(nested),
     ];
-    let mut terms = f.done();
+    let region = Region::new();
+    let mut terms = f.done(&region);
     for goal in facts {
         for known in facts {
             let translated = terms.checker_reads(goal, &[known]);
@@ -806,7 +819,7 @@ struct Goal {
 
 /// The random goals, each with up to three hypotheses, built in one
 /// fixture.
-fn goals() -> (Terms, Vec<Goal>) {
+fn goals(region: &Region) -> (Terms<'_>, Vec<Goal>) {
     let mut numbers = Numbers(0x2545_F491_4F6C_DD1D);
     let mut f = Fixture::new();
     let mut goals = Vec::with_capacity(GOALS);
@@ -824,12 +837,13 @@ fn goals() -> (Terms, Vec<Goal>) {
             hypothesis_terms,
         });
     }
-    (f.done(), goals)
+    (f.done(region), goals)
 }
 
 #[test]
 fn every_certificate_found_for_the_checkers_problem_refutes_the_kernels_problem() {
-    let (mut terms, goals) = goals();
+    let region = Region::new();
+    let (mut terms, goals) = goals(&region);
     let mut proved = 0usize;
     let mut solved = 0usize;
     for Goal {
@@ -865,7 +879,8 @@ fn every_certificate_found_for_the_checkers_problem_refutes_the_kernels_problem(
 
 #[test]
 fn the_two_translations_make_the_same_problem_of_a_goal_over_parts() {
-    let (mut terms, goals) = goals();
+    let region = Region::new();
+    let (mut terms, goals) = goals(&region);
     for Goal {
         goal,
         hypotheses,

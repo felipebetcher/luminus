@@ -11,7 +11,7 @@ use super::super::leaves::Leaves;
 use super::{Lowering, internal};
 use crate::rir::{Ty, VectorTy};
 
-impl Lowering<'_> {
+impl<'r> Lowering<'_, 'r> {
     /// The vector type and the bits of each lane, lane 0 first, of a term
     /// that is a vector constant, or `None` for a term that is none.
     ///
@@ -19,7 +19,7 @@ impl Lowering<'_> {
     /// the vector alone: what it states of the lanes is a proof.
     pub(super) fn vector_constant(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         term: TermId,
         origin: Origin,
     ) -> Result<Option<(VectorTy, Vec<u64>)>, LowerError> {

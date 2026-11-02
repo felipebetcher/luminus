@@ -12,7 +12,7 @@ use lus_core::integer::{IntegerType, Sign, Width};
 use lus_core::library::Known;
 use lus_core::simd::{Vector, vector_at};
 use lus_core::term::{Term, Written};
-use lus_core::value::{Args, Elim, Head, Value};
+use lus_core::value::{Elim, Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::ExprId;
@@ -25,13 +25,13 @@ use crate::path::{self, Field};
 
 /// The vector a literal builds where `forced`, the expected type forced, is
 /// a `Vector`, and `None` where it is no vector.
-pub(crate) fn check_literal(
-    ctx: &mut Ctx,
+pub(crate) fn check_literal<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     literal: Literal,
-    forced: &Value,
-    expected: &Value,
-) -> Elab<Option<TermId>> {
+    forced: &Value<'r>,
+    expected: &Value<'r>,
+) -> Elab<'r, Option<TermId>> {
     let builtins = *ctx.cx().signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = forced else {
         return Ok(None);
@@ -113,10 +113,10 @@ pub(crate) fn check_literal(
     let usize_value = lus_core::integer::integer_type_value(ctx.cx(), usize_type, 0)?;
     // The types of the three keys, each a type of the library with no
     // parameter.
-    let key_type = |known: Known| -> Elab<Value> {
+    let key_type = |known: Known| -> Elab<'r, Value<'r>> {
         builtins
             .type_con(known)
-            .map(|id| Value::TypeCon(id, Args::from(Vec::new())))
+            .map(|id| Value::TypeCon(id, lus_core::region::Thin::empty()))
             .ok_or_else(|| ElabError::never_reached(loc, "a key of `Vector` has no type"))
     };
     let keys = [
@@ -128,7 +128,7 @@ pub(crate) fn check_literal(
     for (at, item) in items.into_iter().enumerate() {
         let mut entries: Vec<(&str, Entry)> = keys
             .iter()
-            .map(|(name, term, ty)| (*name, Entry::Term(*term, ty.clone())))
+            .map(|(name, term, ty)| (*name, Entry::Term(*term, *ty)))
             .collect();
         entries.push(("x", Entry::Expr(item)));
         let (global, name, field) = match vector {
@@ -136,8 +136,8 @@ pub(crate) fn check_literal(
             Some(before) => {
                 let lane = u64::try_from(at).unwrap_or(u64::MAX);
                 let index = ctx.add(Term::Integer(usize_type, lane), origin);
-                entries.push(("v", Entry::Term(before, forced.clone())));
-                entries.push(("i", Entry::Term(index, usize_value.clone())));
+                entries.push(("v", Entry::Term(before, *forced)));
+                entries.push(("i", Entry::Term(index, usize_value)));
                 (insert, "insert", "result")
             }
         };
@@ -145,7 +145,7 @@ pub(crate) fn check_literal(
         let field = Field {
             number: 0,
             name: ctx.made_name(field),
-            ty: forced.clone(),
+            ty: *forced,
             written: Written::None,
         };
         // Up to an item that is no integer literal, the literal is a value
@@ -166,13 +166,13 @@ pub(crate) fn check_literal(
 }
 
 /// The expected type as an error writes it.
-fn shown(ctx: &mut Ctx, expected: &Value) -> String {
+fn shown<'r>(ctx: &mut Ctx<'_, 'r>, expected: &Value<'r>) -> String {
     let names = ctx.names();
     ctx.show(expected, &names)
 }
 
 /// LUS2001 for a vector literal that does not fit its type (`lang.md`
 /// 2.10).
-fn mismatch(loc: lus_diag::span::Loc, message: String) -> ElabError {
+fn mismatch<'r>(loc: lus_diag::span::Loc, message: String) -> ElabError<'r> {
     ElabError::of(Diagnostic::new(codes::TYPE_MISMATCH, loc, message))
 }

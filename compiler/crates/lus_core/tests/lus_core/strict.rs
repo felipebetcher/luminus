@@ -510,17 +510,17 @@ impl Fx {
 
 /// The scope of a strict evaluation: its variables, their types, which
 /// globals may not end, and the limit.
-struct At {
-    env: Env,
-    types: Vec<Value>,
+struct At<'r> {
+    env: Env<'r>,
+    types: Vec<Value<'r>>,
     spin: Vec<GlobalId>,
     limit: u64,
 }
 
-impl At {
+impl<'r> At<'r> {
     /// A closed scope, no global that may not end, the limit of `lang.md`
     /// 2.15.
-    fn closed() -> At {
+    fn closed() -> At<'r> {
         At {
             env: Env::empty(),
             types: Vec::new(),
@@ -530,17 +530,17 @@ impl At {
     }
 
     /// A scope of variables, each with its type as a closed term.
-    fn of(cx: &Cx, types: &[TermId]) -> At {
+    fn of(cx: &Cx<'r>, types: &[TermId]) -> At<'r> {
         let mut at = At::closed();
         for (level, &ty) in types.iter().enumerate() {
             let level = Lvl(u32::try_from(level).unwrap_or(u32::MAX));
-            at.env = at.env.push(Value::var(level));
+            at.env = at.env.push(cx.region(), Value::var(level));
             at.types.push(ok(eval(cx, &Env::empty(), ty)));
         }
         at
     }
 
-    fn run(&self, cx: &Cx, term: TermId) -> Result<(Value, u64), Stop> {
+    fn run(&self, cx: &Cx<'r>, term: TermId) -> Result<(Value<'r>, u64), Stop> {
         let spin = |id| self.spin.contains(&id);
         let scope = Scope {
             env: &self.env,
@@ -551,9 +551,9 @@ impl At {
         strict::evaluate(cx, &scope, term)
     }
 
-    fn written(&self, cx: &mut Cx, term: TermId) -> Result<strict::Normal, Stop> {
+    fn written(&self, cx: &mut Cx<'r>, term: TermId) -> Result<strict::Normal, Stop> {
         let spin = |id| self.spin.contains(&id);
-        let env = self.env.clone();
+        let env = self.env;
         let types = self.types.clone();
         let scope = Scope {
             env: &env,
@@ -597,7 +597,8 @@ fn count_with_fuel(turns: u64) -> (u64, u64) {
     let mut fx = Fx::new();
     let term = fx.counting_loop(turns, 0);
     let fuel_ty = fx.fuel_type();
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let at = At::of(&cx, &[fuel_ty]);
     number(at.run(&cx, term))
 }
@@ -628,7 +629,8 @@ fn an_erased_fuel_is_made_only_when_the_value_written_back_holds_it() {
     let mut fx = Fx::new();
     let term = fx.counting_loop_giving(3, 0, true);
     let fuel_ty = fx.fuel_type();
-    let mut cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = fx.b.take_cx(&region);
     let at = At::of(&cx, &[fuel_ty]);
     let normal = match at.written(&mut cx, term) {
         Ok(normal) => normal,
@@ -649,7 +651,8 @@ fn a_match_on_an_erased_fuel_takes_its_one_branch_without_running_it() {
     let mut fx = Fx::new();
     let term = fx.taking_fuel_apart(10_000, 0);
     let fuel_ty = fx.fuel_type();
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let at = At::of(&cx, &[fuel_ty]);
     let (left, steps) = number(at.run(&cx, term));
     assert_eq!(left, 0);
@@ -666,7 +669,8 @@ fn a_recursion_that_is_not_in_tail_position_is_linear_in_its_steps() {
     for depth in [100, 200, 400] {
         let mut fx = Fx::new();
         let term = fx.sum_down(depth);
-        let cx = fx.b.take_cx();
+        let region = lus_core::region::Region::new();
+        let cx = fx.b.take_cx(&region);
         let (total, steps) = number(At::closed().run(&cx, term));
         assert_eq!(total, depth * (depth + 1) / 2);
         counts.push(steps);
@@ -683,7 +687,8 @@ fn a_recursion_deeper_than_the_nesting_limit_is_cut_short() {
     let stopped = with_big_stack(|| {
         let mut fx = Fx::new();
         let term = fx.sum_down(u64::from(NESTING_LIMIT));
-        let cx = fx.b.take_cx();
+        let region = lus_core::region::Region::new();
+        let cx = fx.b.take_cx(&region);
         stop(At::closed().run(&cx, term))
     });
     assert_eq!(stopped, Stop::CutShort(Limit::Calls));
@@ -697,7 +702,8 @@ fn a_recursion_just_under_the_nesting_limit_runs() {
     let (total, _) = with_big_stack(|| {
         let mut fx = Fx::new();
         let term = fx.sum_down(depth);
-        let cx = fx.b.take_cx();
+        let region = lus_core::region::Region::new();
+        let cx = fx.b.take_cx(&region);
         number(At::closed().run(&cx, term))
     });
     assert_eq!(total, depth * (depth + 1) / 2);
@@ -714,7 +720,8 @@ fn a_recursion_just_under_the_nesting_limit_runs() {
 /// The steps a closed term takes.
 fn steps_of(fx: Fx, term: TermId) -> u64 {
     let mut fx = fx;
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     match At::closed().run(&cx, term) {
         Ok((_, steps)) => steps,
         Err(stop) => panic!("the run stopped: {stop:?}"),
@@ -819,7 +826,8 @@ fn a_binding_takes_no_step_and_an_erased_one_is_not_run() {
     let inner = erased_let(&mut fx.b, "y", word_again, stuck, body);
     let term = fx.b.let_in("x", word, value, inner);
     let mut fx = fx;
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let (total, steps) = number(At::closed().run(&cx, term));
     assert_eq!(total, 5);
     assert_eq!(steps, 2);
@@ -866,7 +874,8 @@ fn a_function_that_captures_a_runtime_variable_is_stuck_at_it() {
     let body = fx.b.var(1);
     let lam = fx.b.lam(&[y], body);
     let word = fx.word();
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let at = At::of(&cx, &[word]);
     assert_eq!(stop(at.run(&cx, lam)), Stop::Stuck(Stuck::Var(Lvl(0))));
 }
@@ -894,7 +903,8 @@ fn a_function_made_by_a_call_on_a_runtime_variable_is_stuck_at_it() {
     let x = fx.b.var(0);
     let call = fx.call(make, &[x]);
     let word = fx.word();
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let at = At::of(&cx, &[word]);
     assert_eq!(stop(at.run(&cx, call)), Stop::Stuck(Stuck::Var(Lvl(0))));
 }
@@ -915,7 +925,8 @@ fn a_function_that_captures_a_computed_value_is_a_value_form() {
     let call = fx.b.app(outer, &[five]);
     let word = fx.word();
     let mut fx = fx;
-    let mut cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = fx.b.take_cx(&region);
     let at = At::of(&cx, &[word]);
     let normal = match at.written(&mut cx, call) {
         Ok(normal) => normal,
@@ -933,7 +944,8 @@ fn a_function_that_captures_an_erased_variable_is_a_value_form() {
     let body = fx.b.var(1);
     let lam = fx.b.lam(&[y], body);
     let fuel_ty = fx.fuel_type();
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let at = At::of(&cx, &[fuel_ty]);
     assert!(at.run(&cx, lam).is_ok());
 }
@@ -949,7 +961,8 @@ fn a_local_function_that_captures_a_runtime_variable_is_stuck_at_it() {
     let result = fx.word();
     let fix = fx.b.fix("f", &[y], result, body, Unfold::Transparent);
     let word = fx.word();
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let at = At::of(&cx, &[word]);
     assert_eq!(stop(at.run(&cx, fix)), Stop::Stuck(Stuck::Var(Lvl(0))));
 }
@@ -974,7 +987,8 @@ fn a_function_that_captures_a_function_that_captures_is_stuck_too() {
     let g_ty = fx.b.pi(&[y2], word);
     let term = fx.b.let_in("g", g_ty, g, outer);
     let word = fx.word();
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let at = At::of(&cx, &[word]);
     assert_eq!(stop(at.run(&cx, term)), Stop::Stuck(Stuck::Var(Lvl(0))));
 }
@@ -1007,7 +1021,8 @@ fn an_erased_binding_whose_value_may_not_end_is_run_and_stuck_there() {
     let word = fx.word();
     let two = fx.lit(2);
     let term = erased_let(&mut fx.b, "y", word, value, two);
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let mut at = At::closed();
     at.spin.push(spin);
     assert_eq!(stop(at.run(&cx, term)), Stop::Stuck(Stuck::MayNotEnd(spin)));
@@ -1024,7 +1039,8 @@ fn an_erased_binding_that_only_names_what_may_not_end_is_stuck_there() {
     let ty = fx.b.pi(&[x], word);
     let two = fx.lit(2);
     let term = erased_let(&mut fx.b, "f", ty, value, two);
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let mut at = At::closed();
     at.spin.push(spin);
     assert_eq!(stop(at.run(&cx, term)), Stop::Stuck(Stuck::MayNotEnd(spin)));
@@ -1038,7 +1054,8 @@ fn a_binding_whose_value_may_not_end_is_stuck_there() {
     let word = fx.word();
     let two = fx.lit(2);
     let term = fx.b.let_in("y", word, value, two);
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let mut at = At::closed();
     at.spin.push(spin);
     assert_eq!(stop(at.run(&cx, term)), Stop::Stuck(Stuck::MayNotEnd(spin)));
@@ -1058,7 +1075,8 @@ fn an_erased_argument_that_may_not_end_is_not_run() {
     let (one, two) = (fx.lit(1), fx.lit(2));
     let never = fx.call(spin, &[two]);
     let call = fx.b.app(first, &[one, never]);
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let mut at = At::closed();
     at.spin.push(spin);
     assert_eq!(number(at.run(&cx, call)).0, 1);
@@ -1072,7 +1090,8 @@ fn an_extern_with_no_equation_stops_it() {
     let two = fx.lit(2);
     let call = fx.call(fx.puts, &[two]);
     let puts = fx.puts;
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     assert_eq!(
         stop(At::closed().run(&cx, call)),
         Stop::Stuck(Stuck::Extern(puts))
@@ -1086,7 +1105,8 @@ fn a_rule_on_a_runtime_variable_stops_at_the_variable() {
     let (x, one) = (fx.b.var(0), fx.lit(1));
     let sum = fx.plus(x, one);
     let word = fx.word();
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let at = At::of(&cx, &[word]);
     assert_eq!(stop(at.run(&cx, sum)), Stop::Stuck(Stuck::Var(Lvl(0))));
 }
@@ -1096,7 +1116,8 @@ fn a_run_past_its_limit_is_cut_short() {
     let mut fx = Fx::new();
     let term = fx.counting_loop(1_000, 0);
     let fuel_ty = fx.fuel_type();
-    let cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let cx = fx.b.take_cx(&region);
     let mut at = At::of(&cx, &[fuel_ty]);
     at.limit = 7 * 1_000 + 2;
     assert_eq!(stop(at.run(&cx, term)), Stop::CutShort(Limit::Steps));
@@ -1116,7 +1137,8 @@ fn a_rule_that_gives_a_decision_writes_back_its_proof() {
     let (max, one) = (fx.lit(u64::MAX), fx.lit(1));
     let over = fx.operation(fx.add_checked, max, one, &[]);
     let mut fx = fx;
-    let mut cx = fx.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = fx.b.take_cx(&region);
     let mut show = |term| match At::closed().written(&mut cx, term) {
         Ok(normal) => normal.term,
         Err(stop) => panic!("the run stopped: {stop:?}"),

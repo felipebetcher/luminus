@@ -156,26 +156,29 @@ struct Slot {
 /// A `Type` binder of the instance and every transparent binding are defined,
 /// so evaluation sees through them; every other binder is a variable. The
 /// binders of the definition come first, at levels `0..n`.
-#[derive(Clone, Default, Debug)]
-pub struct Scope {
-    locals: Locals,
+#[derive(Clone, Debug)]
+pub struct Scope<'r> {
+    locals: Locals<'r>,
     slots: Vec<Slot>,
 }
 
-impl Scope {
+impl<'r> Scope<'r> {
     /// A scope with no binder, which is where a closed term stands.
-    pub fn new() -> Scope {
-        Scope::default()
+    pub fn new(region: &'r lus_core::region::Region) -> Scope<'r> {
+        Scope {
+            locals: Locals::new(region),
+            slots: Vec::new(),
+        }
     }
 
     /// The typing context of the core, for `type_of` and its kin.
-    pub fn locals(&self) -> &Locals {
+    pub fn locals(&self) -> &Locals<'r> {
         &self.locals
     }
 
     /// What the binders stand for, which is what a term of this scope is
     /// evaluated in.
-    pub fn env(&self) -> &Env {
+    pub fn env(&self) -> &Env<'r> {
         self.locals.env()
     }
 
@@ -241,7 +244,7 @@ impl Scope {
 
     /// Brings a variable into scope and gives its level: a parameter, a
     /// state of a loop, the self name of a local function.
-    pub fn bind(&mut self, ty: Value, mark: Mark, presence: Presence) -> Lvl {
+    pub fn bind(&mut self, ty: Value<'r>, mark: Mark, presence: Presence) -> Lvl {
         self.slots.push(Slot {
             presence,
             mark: Some(mark),
@@ -252,7 +255,7 @@ impl Scope {
 
     /// Brings a transparent binding into scope and gives its level: a `Let`,
     /// or a `Type` binder of an instance defined as its closed type.
-    pub fn define(&mut self, ty: Value, value: Value, presence: Presence) -> Lvl {
+    pub fn define(&mut self, ty: Value<'r>, value: Value<'r>, presence: Presence) -> Lvl {
         self.slots.push(Slot {
             presence,
             mark: None,
@@ -279,7 +282,7 @@ impl Scope {
     /// variable, could not (`lang.md` 2.15).
     pub fn enter_branch(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         data: &MatchData,
         branch: &BranchData,
@@ -343,7 +346,7 @@ impl Scope {
     }
 
     /// Leaves a branch: its fields and what it taught go away.
-    pub fn leave_branch(&mut self, cx: &mut Cx, entered: Entered) {
+    pub fn leave_branch(&mut self, cx: &mut Cx<'r>, entered: Entered) {
         let len = entered.locals;
         leave_branch(cx, &mut self.locals, entered);
         self.slots.truncate(len);
@@ -360,11 +363,11 @@ impl Scope {
     /// a caller that a type argument named (`types.rs`). Nothing of the
     /// definition names it, since its body is closed.
     pub fn of_instance(
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        keys: &TypeKeys,
+        keys: &TypeKeys<'r>,
         instance: &Instance,
-    ) -> Result<(Scope, Value), LowerError> {
+    ) -> Result<(Scope<'r>, Value<'r>), LowerError> {
         let decl = *cx.signature().global(instance.global).ok_or(internal(
             Origin::CHECKER,
             "a global the signature does not hold",
@@ -372,7 +375,7 @@ impl Scope {
         let origin = origin_of(cx, decl.ty);
         let fail = |error| core_error(origin, error);
         let ty = force(cx, eval(cx, &Env::empty(), decl.ty).map_err(fail)?).map_err(fail)?;
-        let mut scope = Scope::new();
+        let mut scope = Scope::new(cx.region());
         // The placeholder stands for values of any type; `Type` is the one a
         // judgment reads as nothing at runtime.
         let placeholder = Value::Sort(levels.fresh(), SortClass::Any);
@@ -399,7 +402,7 @@ impl Scope {
         // The environment of the signature: its own, then one value for each
         // binder. The scope's holds the placeholder in front, which no term
         // of the signature names.
-        let mut env = closure.env.clone();
+        let mut env = closure.env;
         let first = scope.len();
         for (binder, arg) in binders.iter().zip(instance.args.iter()) {
             let binder_ty = eval(cx, &env, binder.ty).map_err(fail)?;
@@ -416,14 +419,14 @@ impl Scope {
                     let value = value
                         .cloned()
                         .ok_or(internal(origin, "a type key of another table"))?;
-                    scope.define(binder_ty, value.clone(), Presence::Erased);
+                    scope.define(binder_ty, value, Presence::Erased);
                     value
                 }
                 InstanceArg::Plain => {
                     Value::var(scope.bind(binder_ty, Mark::Erased, Presence::Erased))
                 }
             };
-            env = env.push(value);
+            env = env.push(cx.region(), value);
         }
         // Each binder that is not defined is asked above every binder.
         let above = scope.depth();
@@ -470,8 +473,8 @@ impl Scope {
 /// A `0 function`, a `tracked function`, a family, a declared type and a
 /// ghost constant do not, and neither does a global the signature does not
 /// hold.
-pub fn global_exists(
-    cx: &mut Cx,
+pub fn global_exists<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &CheckInfo,
     id: GlobalId,
@@ -521,13 +524,13 @@ pub fn definition_runs(info: &CheckInfo, id: GlobalId, origin: Origin) -> Result
 /// leaves when it has one. The size
 /// is asked of `lang.md` 3.3 with no hypothesis, since at an instance the
 /// rules decide it.
-pub fn presence(
-    cx: &mut Cx,
+pub fn presence<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &Locals,
-    above: &[Value],
+    locals: &Locals<'r>,
+    above: &[Value<'r>],
     written: Written,
-    ty: &Value,
+    ty: &Value<'r>,
 ) -> Result<(Class, Presence), LowerError> {
     let fail = |error| core_error(Origin::CHECKER, error);
     let class = class_above(cx, locals, above, written, ty).map_err(fail)?;
@@ -548,10 +551,10 @@ pub fn mark_of(class: Class) -> Mark {
 }
 
 /// What a binder of a telescope is at runtime, its type read in the scope.
-pub fn binder_presence(
-    cx: &mut Cx,
+pub fn binder_presence<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    scope: &Scope,
+    scope: &Scope<'r>,
     binder: &Binder,
 ) -> Result<Presence, LowerError> {
     let origin = origin_of(cx, binder.ty);
@@ -564,10 +567,10 @@ pub fn binder_presence(
 /// One field of a constructor or of a tuple type, opened over fresh
 /// variables: what [`open_fields`] gives.
 #[derive(Clone, Debug)]
-pub struct Field {
+pub struct Field<'r> {
     /// Its type, forced, with the parameters and the fields before it in
     /// force, the fields as variables.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// The mark its class at these parameters stands for.
     pub mark: Mark,
     /// The level of its variable: its type stands under this many.
@@ -589,13 +592,13 @@ pub struct Field {
 /// below the fields, whose type is not known here, is of unknown class, which
 /// counts as `1`. [`open_fields_in`] knows the caller's variables. This is
 /// the one rule both erasure and layout read a field by.
-pub fn open_fields(
-    cx: &mut Cx,
+pub fn open_fields<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     telescope_id: TelescopeId,
-    env: Env,
+    env: Env<'r>,
     depth: Lvl,
-) -> Result<Vec<Field>, CoreError> {
+) -> Result<Vec<Field<'r>>, CoreError> {
     open_with(cx, levels, telescope_id, env, depth, &|_| None, None)
 }
 
@@ -607,14 +610,14 @@ pub fn open_fields(
 /// argument (`lang.md` 1.3, rule 2), and has no byte. So `alloc:
 /// A.Owned(buf, 1)` has none where `A` is a variable no scope types, as an
 /// erased parameter folded into a key is.
-pub fn open_ctor_fields(
-    cx: &mut Cx,
+pub fn open_ctor_fields<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     params: TelescopeId,
     telescope_id: TelescopeId,
-    env: Env,
+    env: Env<'r>,
     depth: Lvl,
-) -> Result<Vec<Field>, CoreError> {
+) -> Result<Vec<Field<'r>>, CoreError> {
     open_with(
         cx,
         levels,
@@ -630,13 +633,13 @@ pub fn open_ctor_fields(
 /// the scope, or mentions one, is read by the type that variable has there.
 /// A field of type `P`, with `P: 0 Type` of the scope, is then erased, as
 /// the same type is for a binder (`lang.md` 1.3 rule 3).
-pub fn open_fields_in(
-    cx: &mut Cx,
+pub fn open_fields_in<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &Locals,
+    locals: &Locals<'r>,
     telescope_id: TelescopeId,
-    env: Env,
-) -> Result<Vec<Field>, CoreError> {
+    env: Env<'r>,
+) -> Result<Vec<Field<'r>>, CoreError> {
     let outer = |level: Lvl| locals.ty(level).cloned();
     open_with(cx, levels, telescope_id, env, locals.depth(), &outer, None)
 }
@@ -644,15 +647,15 @@ pub fn open_fields_in(
 /// The fields of a telescope, with `outer` giving the type of a variable
 /// below them, and `declared` the parameters of the `type` whose
 /// constructor they are, when they are.
-fn open_with(
-    cx: &mut Cx,
+fn open_with<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     telescope_id: TelescopeId,
-    env: Env,
+    env: Env<'r>,
     depth: Lvl,
-    outer: &dyn Fn(Lvl) -> Option<Value>,
+    outer: &dyn Fn(Lvl) -> Option<Value<'r>>,
     declared: Option<TelescopeId>,
-) -> Result<Vec<Field>, CoreError> {
+) -> Result<Vec<Field<'r>>, CoreError> {
     let binders = cx
         .store()
         .telescope(telescope_id)
@@ -672,13 +675,13 @@ fn open_with(
     for (place, binder) in binders.iter().enumerate() {
         let level = Lvl(base.saturating_add(count(place)));
         let value = eval(cx, &env, binder.ty)?;
-        let ty = force(cx, value.clone())?;
+        let ty = force(cx, value)?;
         evaluated.push(value);
         opened.push((ty, binder.written, level));
-        env = env.push(Value::var(level));
+        env = env.push(cx.region(), Value::var(level));
     }
     let above = Lvl(base.saturating_add(count(binders.len())));
-    let types: Vec<Value> = opened.iter().map(|(ty, _, _)| ty.clone()).collect();
+    let types: Vec<Value> = opened.iter().map(|(ty, _, _)| *ty).collect();
     let lookup = |level: Lvl| match level.0.checked_sub(base) {
         Some(at) => types.get(at as usize).cloned(),
         None => outer(level),
@@ -736,8 +739,8 @@ fn open_with(
 /// # Called by
 ///
 /// `open_with`, for [`open_ctor_fields`] and [`ctor_fields`].
-fn declared_classes(
-    cx: &mut Cx,
+fn declared_classes<'r>(
+    cx: &mut Cx<'r>,
     params: TelescopeId,
     fields: &[Binder],
 ) -> Result<Vec<Class4>, CoreError> {
@@ -753,7 +756,7 @@ fn declared_classes(
     for binder in &declared {
         let ty = eval(cx, &env, binder.ty)?;
         types.push(force(cx, ty)?);
-        env = env.push(Value::var(at(types.len().saturating_sub(1))));
+        env = env.push(cx.region(), Value::var(at(types.len().saturating_sub(1))));
     }
     let mut classes = Vec::with_capacity(fields.len());
     for binder in fields {
@@ -767,7 +770,7 @@ fn declared_classes(
         let above = at(types.len());
         classes.push(class_of(cx, class::Locals::Lookup(above, &lookup), &ty)?);
         types.push(force(cx, ty)?);
-        env = env.push(Value::var(at(types.len().saturating_sub(1))));
+        env = env.push(cx.region(), Value::var(at(types.len().saturating_sub(1))));
     }
     Ok(classes)
 }
@@ -777,12 +780,12 @@ fn declared_classes(
 /// variables above the scope, so each one's type sees the fields before it,
 /// and a field's class not known there is read as the type declares it, as
 /// [`open_ctor_fields`] reads it.
-pub fn ctor_fields(
-    cx: &mut Cx,
+pub fn ctor_fields<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &Locals,
+    locals: &Locals<'r>,
     ctor: CtorId,
-    params: &[Value],
+    params: &[Value<'r>],
 ) -> Result<Vec<Presence>, LowerError> {
     let decl = *cx.signature().ctor(ctor).ok_or(internal(
         Origin::CHECKER,
@@ -796,7 +799,7 @@ pub fn ctor_fields(
             "a type the signature does not hold",
         ))?
         .params;
-    let env = Env::empty().extend(params.iter().cloned());
+    let env = Env::empty().extend(cx.region(), params.iter().cloned());
     let outer = |level: Lvl| locals.ty(level).cloned();
     let opened = open_with(
         cx,
@@ -814,43 +817,43 @@ pub fn ctor_fields(
 /// What each field of a tuple type is at runtime, the type standing in the
 /// scope of `locals`. The fields are fresh variables above both the scope
 /// and the environment of the type.
-pub fn tuple_fields(
-    cx: &mut Cx,
+pub fn tuple_fields<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &Locals,
-    closure: &Closure,
+    locals: &Locals<'r>,
+    closure: &Closure<'r>,
 ) -> Result<Vec<Presence>, LowerError> {
-    let opened = open_fields_in(cx, levels, locals, closure.telescope, closure.env.clone())
+    let opened = open_fields_in(cx, levels, locals, closure.telescope, closure.env)
         .map_err(|error| core_error(Origin::CHECKER, error))?;
     Ok(opened.iter().map(|field| field.presence).collect())
 }
 
 /// What is called at a call: an instance of a global, or a function value
 /// of this function type, standing in the caller's scope.
-pub enum Callee<'a> {
+pub enum Callee<'a, 'r> {
     /// An instance of a global, its keys read in `keys`.
     Instance {
         /// The table the instance's keys come from.
-        keys: &'a TypeKeys,
+        keys: &'a TypeKeys<'r>,
         /// The instance.
         instance: &'a Instance,
     },
     /// A function value, by its type.
     Function {
         /// The function type, a `Pi`.
-        pi: &'a Closure,
+        pi: &'a Closure<'r>,
         /// The caller's scope, which the type's variables name.
-        locals: &'a Locals,
+        locals: &'a Locals<'r>,
     },
 }
 
 /// What each binder of a callee is at a call, in order: an `Erased`
 /// argument is not lowered, an `Empty` one is lowered for its effects and
 /// gives no leaf, and a `Leaves` one gives its leaves.
-pub fn call_presences(
-    cx: &mut Cx,
+pub fn call_presences<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    callee: &Callee<'_>,
+    callee: &Callee<'_, 'r>,
 ) -> Result<Vec<Presence>, LowerError> {
     match callee {
         Callee::Instance { keys, instance } => {
@@ -858,7 +861,7 @@ pub fn call_presences(
             Ok(scope.binder_presences())
         }
         Callee::Function { pi, locals } => {
-            let opened = open_fields_in(cx, levels, locals, pi.telescope, pi.env.clone())
+            let opened = open_fields_in(cx, levels, locals, pi.telescope, pi.env)
                 .map_err(|error| core_error(Origin::CHECKER, error))?;
             Ok(opened.iter().map(|field| field.presence).collect())
         }
@@ -876,13 +879,13 @@ pub fn call_presences(
 /// of its result is kept. A call of a tracked function is nothing, and what
 /// it binds is held as the fields of a value held `tracked` are, whatever
 /// its type (`lang.md` 2.5): the binding is erased.
-pub fn let_presence(
-    cx: &mut Cx,
+pub fn let_presence<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &CheckInfo,
-    scope: &Scope,
+    scope: &Scope<'r>,
     id: LetId,
-    ty: &Value,
+    ty: &Value<'r>,
 ) -> Result<(Class, Presence), LowerError> {
     let data = cx.store().let_data(id).ok_or(internal(
         Origin::CHECKER,
@@ -920,10 +923,10 @@ pub fn let_presence(
 /// Whether a term is a call of a tracked function: of a global or of a
 /// function value whose type is written `tracked function` (`lang.md` 2.5).
 /// Such a call takes tokens and gives tokens, and is nothing at runtime.
-fn calls_tracked(
-    cx: &mut Cx,
+fn calls_tracked<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    scope: &Scope,
+    scope: &Scope<'r>,
     term: TermId,
 ) -> Result<bool, CoreError> {
     let Some(Term::App(fun, _)) = cx.store().term(term) else {
@@ -949,7 +952,7 @@ fn calls_tracked(
 /// term, by the core's own test, or a call through a function value that a
 /// variable of the program holds, which is no term either (rule 6 of
 /// `lang.md` 1.3). The scope knows which variables the program holds.
-fn stands_in_code(cx: &Cx, scope: &Scope, value: TermId) -> Result<bool, CoreError> {
+fn stands_in_code<'r>(cx: &Cx<'r>, scope: &Scope<'r>, value: TermId) -> Result<bool, CoreError> {
     if binds_a_new_value(cx, scope.locals(), value, 0)? {
         return Ok(true);
     }
@@ -973,19 +976,19 @@ fn stands_in_code(cx: &Cx, scope: &Scope, value: TermId) -> Result<bool, CoreErr
 /// binder holds it, a field where the table says a value held as its record
 /// is holds a field of that class, and anything else where the class of its
 /// type says. A field through an address is an address, read by its type.
-pub fn held(
-    cx: &mut Cx,
+pub fn held<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    scope: &mut Scope,
+    scope: &mut Scope<'r>,
     term: TermId,
 ) -> Result<Held, CoreError> {
     held_at_depth(cx, levels, scope, term, 0)
 }
 
-fn held_at_depth(
-    cx: &mut Cx,
+fn held_at_depth<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    scope: &mut Scope,
+    scope: &mut Scope<'r>,
     term: TermId,
     rec: u32,
 ) -> Result<Held, CoreError> {
@@ -1017,10 +1020,10 @@ fn held_at_depth(
 }
 
 /// Where a value that is no path is held: where the class of its type says.
-fn held_by_type(
-    cx: &mut Cx,
+fn held_by_type<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    scope: &mut Scope,
+    scope: &mut Scope<'r>,
     term: TermId,
     rec: u32,
 ) -> Result<Held, CoreError> {
@@ -1043,10 +1046,10 @@ fn held_by_type(
 /// read, which is lowered as `OneBranch` whatever the answer. A `match` on an
 /// address is judged as one on a value in the program: its cell holds the
 /// tag (`lang.md` 2.6).
-pub fn match_kind(
-    cx: &mut Cx,
+pub fn match_kind<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    scope: &mut Scope,
+    scope: &mut Scope<'r>,
     data: &MatchData,
 ) -> Result<MatchKind, LowerError> {
     let origin = origin_of(cx, data.scrutinee);
@@ -1077,7 +1080,7 @@ pub fn match_kind(
     let erased = !in_cell && !tracked && erased_scrutinee(cx, scope, data.scrutinee);
     let (id, args) = match &forced {
         Value::TupleTy(..) => return Ok(MatchKind::OneBranch),
-        Value::TypeCon(id, args) => (*id, args.clone()),
+        Value::TypeCon(id, args) => (*id, *args),
         _ => return Err(internal(origin, "a match on a value that is not a type")),
     };
     let decl = cx
@@ -1160,7 +1163,11 @@ pub fn match_kind(
 /// runtime code may name. A binder held `tracked` is one: the body names it
 /// where a token goes, and the mention is nothing. It looks at the one node;
 /// the lowering calls it on each node it lowers.
-pub fn runtime_position_check(cx: &Cx, scope: &Scope, term: TermId) -> Result<(), LowerError> {
+pub fn runtime_position_check<'r>(
+    cx: &Cx<'r>,
+    scope: &Scope<'r>,
+    term: TermId,
+) -> Result<(), LowerError> {
     let origin = origin_of(cx, term);
     let node = cx
         .store()
@@ -1203,17 +1210,17 @@ pub fn runtime_position_check(cx: &Cx, scope: &Scope, term: TermId) -> Result<()
 /// own error: what is held at `0` or `tracked` is not in the program
 /// (`lang.md` 1.1 and 5). A type or a family is of class `0` already; it is
 /// asked again so that no type ever reaches the table of leaves.
-fn presence_of_class(
-    cx: &mut Cx,
+fn presence_of_class<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
     class: Class,
-    ty: &Value,
+    ty: &Value<'r>,
 ) -> Result<Presence, CoreError> {
     if !class.in_program() {
         return Ok(Presence::Erased);
     }
-    let forced = force(cx, ty.clone())?;
+    let forced = force(cx, *ty)?;
     if is_type_or_family(cx, depth, &forced)? {
         return Ok(Presence::Erased);
     }
@@ -1227,13 +1234,13 @@ fn presence_of_class(
 /// as a branch asks it (`lang.md` 2.6): its result indices against the
 /// type's, with its fields as fresh variables. An equation left open is an
 /// error of the compiler, since the checker settled every such question.
-fn fits(
-    cx: &mut Cx,
+fn fits<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
     ctor: CtorId,
-    params: &[Value],
-    indices: &[Value],
+    params: &[Value<'r>],
+    indices: &[Value<'r>],
 ) -> Result<bool, CoreError> {
     let decl = *cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
     let binders = cx
@@ -1241,9 +1248,12 @@ fn fits(
         .telescope(decl.fields)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let mut env = Env::empty().extend(params.iter().cloned());
+    let mut env = Env::empty().extend(cx.region(), params.iter().cloned());
     for place in 0..binders.len() {
-        env = env.push(Value::var(Lvl(depth.0.saturating_add(count(place)))));
+        env = env.push(
+            cx.region(),
+            Value::var(Lvl(depth.0.saturating_add(count(place)))),
+        );
     }
     let written = cx.store().terms(decl.result_indices).to_vec();
     if written.len() != indices.len() {
@@ -1251,7 +1261,7 @@ fn fits(
     }
     let mut equations = Vec::with_capacity(written.len());
     for (term, index) in written.iter().zip(indices.iter()) {
-        equations.push((eval(cx, &env, *term)?, index.clone()));
+        equations.push((eval(cx, &env, *term)?, *index));
     }
     let above = Lvl(depth.0.saturating_add(count(binders.len())));
     let before = cx.def_count();
@@ -1266,7 +1276,7 @@ fn fits(
 }
 
 /// The binders of a telescope, or an error of the compiler.
-fn telescope(cx: &Cx, id: TelescopeId, origin: Origin) -> Result<Vec<Binder>, LowerError> {
+fn telescope<'r>(cx: &Cx<'r>, id: TelescopeId, origin: Origin) -> Result<Vec<Binder>, LowerError> {
     cx.store()
         .telescope(id)
         .map(<[Binder]>::to_vec)
@@ -1275,8 +1285,8 @@ fn telescope(cx: &Cx, id: TelescopeId, origin: Origin) -> Result<Vec<Binder>, Lo
 
 /// Whether a type is `Type`, or a family of types: a function type whose
 /// result, under fresh variables from `depth`, is again one of the two.
-pub fn is_type_or_family(cx: &Cx, depth: Lvl, ty: &Value) -> Result<bool, CoreError> {
-    let mut current = force(cx, ty.clone())?;
+pub fn is_type_or_family<'r>(cx: &Cx<'r>, depth: Lvl, ty: &Value<'r>) -> Result<bool, CoreError> {
+    let mut current = force(cx, *ty)?;
     let mut depth = depth;
     loop {
         match current {
@@ -1300,7 +1310,7 @@ pub fn is_type_or_family(cx: &Cx, depth: Lvl, ty: &Value) -> Result<bool, CoreEr
 /// apart without reading it (`lang.md` 1.3 rule 5). Only the head of the
 /// path is followed: an erased variable among the arguments of a call says
 /// nothing, since an argument at an erased binder is never lowered.
-pub fn erased_scrutinee(cx: &Cx, scope: &Scope, term: TermId) -> bool {
+pub fn erased_scrutinee<'r>(cx: &Cx<'r>, scope: &Scope<'r>, term: TermId) -> bool {
     let mut at = term;
     // A path is no deeper than the term that holds it, and the store refuses
     // a term deeper than the checker walks, so the bound is never reached.
@@ -1319,7 +1329,7 @@ pub fn erased_scrutinee(cx: &Cx, scope: &Scope, term: TermId) -> bool {
 }
 
 /// Where a term stands, or the checker's place when the store has no record.
-pub(crate) fn origin_of(cx: &Cx, term: TermId) -> Origin {
+pub(crate) fn origin_of<'r>(cx: &Cx<'r>, term: TermId) -> Origin {
     cx.store().origin(term).unwrap_or(Origin::CHECKER)
 }
 

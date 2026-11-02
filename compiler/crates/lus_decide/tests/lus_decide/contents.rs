@@ -16,6 +16,7 @@ use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::testing::Builder;
 use lus_core::value::Value;
 use lus_decide::contents::{
@@ -770,19 +771,19 @@ impl Sig {
 
 /// The signature moved into a context, the ids of the steps, and the binders
 /// of one test.
-struct Fx {
+struct Fx<'r> {
     s: Sig,
-    cx: Cx,
+    cx: Cx<'r>,
     levels: LevelGraph,
     names: ContentNames,
-    locals: Locals,
+    locals: Locals<'r>,
     bound: Vec<&'static str>,
-    hypotheses: Vec<(TermId, Value)>,
+    hypotheses: Vec<(TermId, Value<'r>)>,
 }
 
-impl Fx {
+impl<'r> Fx<'r> {
     /// A context under `binders`; the ones marked `true` are hypotheses.
-    fn with(mut s: Sig, binders: &[(&'static str, E, bool)]) -> Fx {
+    fn with(region: &'r Region, mut s: Sig, binders: &[(&'static str, E, bool)]) -> Fx<'r> {
         let mut bound: Vec<&'static str> = Vec::new();
         let mut types = Vec::new();
         for (name, ty, _) in binders {
@@ -790,10 +791,10 @@ impl Fx {
             bound.push(name);
         }
         let levels = s.b.level_graph();
-        let cx = s.b.take_cx();
+        let cx = s.b.take_cx(region);
         let names = ContentNames::from_builtins(cx.signature().builtins())
             .unwrap_or_else(|| panic!("the names of the steps are not all set"));
-        let mut locals = Locals::new();
+        let mut locals = Locals::new(region);
         for ty in &types {
             let value = ok(eval(&cx, locals.env(), *ty));
             locals.push_bound(value);
@@ -824,12 +825,12 @@ impl Fx {
         term_in(&mut self.cx, &mut names, e)
     }
 
-    fn value(&mut self, e: &E) -> Value {
+    fn value(&mut self, e: &E) -> Value<'r> {
         let term = self.term(e);
         ok(eval(&self.cx, self.locals.env(), term))
     }
 
-    fn show(&mut self, value: &Value) -> String {
+    fn show(&mut self, value: &Value<'r>) -> String {
         let term = ok(quote(
             &mut self.cx,
             self.locals.depth(),
@@ -839,7 +840,7 @@ impl Fx {
         self.s.b.print_in(&self.cx, term)
     }
 
-    fn same(&mut self, a: &Value, b: &Value) -> bool {
+    fn same(&mut self, a: &Value<'r>, b: &Value<'r>) -> bool {
         let at = ConvAt {
             depth: self.locals.depth(),
             mode: ConvMode::Full,
@@ -859,7 +860,7 @@ impl Fx {
     /// Runs `inside` with the scope of the test.
     fn scoped<X>(
         &mut self,
-        inside: impl FnOnce(&mut Cx, &mut Scope<'_>) -> Result<X, CoreError>,
+        inside: impl FnOnce(&mut Cx<'r>, &mut Scope<'_, 'r>) -> Result<X, CoreError>,
     ) -> X {
         let mut scope = ok(Scope::new(
             &self.cx,
@@ -871,26 +872,26 @@ impl Fx {
         ok(inside(&mut self.cx, &mut scope))
     }
 
-    fn normalize(&mut self, e: &E) -> Normal {
+    fn normalize(&mut self, e: &E) -> Normal<'r> {
         let value = self.value(e);
         self.scoped(|cx, scope| normalize(cx, scope, &value))
     }
 
     /// The proof of a normal form, typed and compared with the equation it
     /// proves.
-    fn proved(&mut self, normal: &Normal) {
+    fn proved(&mut self, normal: &Normal<'r>) {
         let proof = self.scoped(|cx, scope| proof_of(cx, scope, normal));
         let Some(proof) = proof else {
             panic!("no proof term");
         };
-        let from = normal.from.clone();
-        let to = normal.term.clone();
+        let from = normal.from;
+        let to = normal.term;
         self.typed(proof, &from, &to);
     }
 
     /// Checks that `proof` has the type `Eq(A, from, to)` for the `A` of
     /// `from`.
-    fn typed(&mut self, proof: TermId, from: &Value, to: &Value) {
+    fn typed(&mut self, proof: TermId, from: &Value<'r>, to: &Value<'r>) {
         let proved = ok(type_of(
             &mut self.cx,
             &mut self.levels,
@@ -941,13 +942,13 @@ impl Fx {
     }
 
     /// Every step's own proof, typed against its redex and its contractum.
-    fn steps_typed(&mut self, normal: &Normal) {
+    fn steps_typed(&mut self, normal: &Normal<'r>) {
         for step in &normal.steps {
             self.typed(step.proof, &step.redex, &step.contractum);
         }
     }
 
-    fn rules(normal: &Normal) -> Vec<Rule> {
+    fn rules(normal: &Normal<'r>) -> Vec<Rule> {
         normal.steps.iter().map(|step| step.rule).collect()
     }
 }
@@ -1120,7 +1121,7 @@ fn start() -> (Sig, W) {
 }
 
 /// True when the value is a call of `nth`.
-fn is_nth(fx: &mut Fx, value: &Value) -> bool {
+fn is_nth<'r>(fx: &mut Fx<'r>, value: &Value<'r>) -> bool {
     fx.show(value).starts_with("nth(")
 }
 
@@ -1128,8 +1129,9 @@ fn is_nth(fx: &mut Fx, value: &Value) -> bool {
 
 #[test]
 fn every_name_of_the_steps_is_read_from_the_signature() {
+    let region = Region::new();
     let (s, w) = start();
-    let fx = Fx::with(s, &[]);
+    let fx = Fx::with(&region, s, &[]);
     assert_eq!(fx.names.content_at, w.content_at);
     assert_eq!(fx.names.update, w.update);
     assert_eq!(fx.names.length, w.length);
@@ -1160,8 +1162,10 @@ fn a_signature_without_the_lemmas_gives_no_names() {
 
 #[test]
 fn a_read_over_a_write_at_the_same_index_is_the_value_written() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -1185,8 +1189,10 @@ fn a_read_over_a_write_at_the_same_index_is_the_value_written() {
 
 #[test]
 fn a_read_over_a_write_at_an_index_decided_equal_goes_through_cong() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -1208,8 +1214,10 @@ fn a_read_over_a_write_at_an_index_decided_equal_goes_through_cong() {
 
 #[test]
 fn a_read_over_a_write_at_another_index_is_the_cell_before() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -1238,11 +1246,13 @@ fn a_read_over_a_write_at_another_index_is_the_cell_before() {
 /// `Not(Eq(k, j))` from `h` (`lang.md` 3.1).
 #[test]
 fn a_closed_condition_its_terms_do_not_decide_reads_the_hypotheses() {
+    let region = Region::new();
     let (mut s, w) = start();
     let k = s.declare("k", w.nat());
     let j = s.declare("j", w.nat());
     let (k, j) = (G(k, vec![]), G(j, vec![]));
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -1264,8 +1274,10 @@ fn a_closed_condition_its_terms_do_not_decide_reads_the_hypotheses() {
 
 #[test]
 fn a_read_whose_index_is_decided_neither_way_takes_no_step_and_says_so() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -1277,7 +1289,7 @@ fn a_read_whose_index_is_decided_neither_way_takes_no_step_and_says_so() {
     );
     let normal = fx.normalize(&w.at(w.update(V("c"), V("i"), V("v")), V("j")));
     assert!(normal.steps.is_empty());
-    let Some((written, read)) = normal.undecided.clone() else {
+    let Some((written, read)) = normal.undecided else {
         panic!("the undecided pair is not reported");
     };
     let (i, j) = (fx.value(&V("i")), fx.value(&V("j")));
@@ -1289,7 +1301,7 @@ fn a_read_whose_index_is_decided_neither_way_takes_no_step_and_says_so() {
 
 /// Checks the proof of every leaf of a tree under the hypotheses of the
 /// splits above it.
-fn leaves_typed(fx: &mut Fx, w: &W, tree: &Tree) -> usize {
+fn leaves_typed<'r>(fx: &mut Fx<'r>, w: &W, tree: &Tree<'r>) -> usize {
     match tree {
         Tree::Leaf { normal, proof } => {
             fx.typed(*proof, &normal.from, &normal.term);
@@ -1303,7 +1315,7 @@ fn leaves_typed(fx: &mut Fx, w: &W, tree: &Tree) -> usize {
         } => {
             let mut count = 0;
             for (holds, side) in [(true, same), (false, other)] {
-                let (a, b) = (left.clone(), right.clone());
+                let (a, b) = (*left, *right);
                 let ty = {
                     let nat = fx.value(&w.nat());
                     let eq_head = lus_core::term::Term::TypeCon(w.eq);
@@ -1390,8 +1402,10 @@ fn leaves_typed(fx: &mut Fx, w: &W, tree: &Tree) -> usize {
 
 #[test]
 fn a_swap_of_two_cells_is_full_at_both_by_a_split() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -1443,8 +1457,10 @@ fn a_swap_of_two_cells_is_full_at_both_by_a_split() {
 
 #[test]
 fn a_swap_leaves_a_third_cell_as_it_was() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -1475,9 +1491,11 @@ fn a_swap_leaves_a_third_cell_as_it_was() {
 
 #[test]
 fn a_write_of_a_cell_read_through_another_is_read_back() {
+    let region = Region::new();
     let (s, w) = start();
     let len = |w: &W| w.length(V("T"), V("items"));
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -1577,7 +1595,7 @@ fn vec_after_set(w: &W) -> E {
     )
 }
 
-fn vec_scope(s: Sig, w: &W, more: &[(&'static str, E, bool)]) -> Fx {
+fn vec_scope<'r>(region: &'r Region, s: Sig, w: &W, more: &[(&'static str, E, bool)]) -> Fx<'r> {
     let mut binders = vec![
         ("T", Sort, false),
         ("items", w.list(V("T")), false),
@@ -1591,13 +1609,14 @@ fn vec_scope(s: Sig, w: &W, more: &[(&'static str, E, bool)]) -> Fx {
         ),
     ];
     binders.extend_from_slice(more);
-    Fx::with(s, &binders)
+    Fx::with(region, s, &binders)
 }
 
 #[test]
 fn get_after_set_on_a_vec_reads_what_was_set() {
+    let region = Region::new();
     let (s, w) = start();
-    let mut fx = vec_scope(s, &w, &[]);
+    let mut fx = vec_scope(&region, s, &w, &[]);
     let content = fx.value(&vec_after_set(&w));
     let index = fx.value(&V("index"));
     let got = fx.scoped(|cx, scope| full(cx, scope, &content, &index));
@@ -1613,8 +1632,10 @@ fn get_after_set_on_a_vec_reads_what_was_set() {
 
 #[test]
 fn get_after_set_at_another_index_reads_the_item() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = vec_scope(
+        &region,
         s,
         &w,
         &[
@@ -1645,9 +1666,11 @@ fn get_after_set_at_another_index_reads_the_item() {
 
 #[test]
 fn a_read_past_the_items_of_a_vec_is_uninit() {
+    let region = Region::new();
     let (s, w) = start();
     let len = w.length(V("T"), V("items"));
     let mut fx = vec_scope(
+        &region,
         s,
         &w,
         &[
@@ -1676,8 +1699,9 @@ fn a_read_past_the_items_of_a_vec_is_uninit() {
 
 #[test]
 fn a_store_in_the_items_of_a_vec_is_a_set_nth() {
+    let region = Region::new();
     let (s, w) = start();
-    let mut fx = vec_scope(s, &w, &[]);
+    let mut fx = vec_scope(&region, s, &w, &[]);
     let normal = fx.normalize(&vec_after_set(&w));
     assert_eq!(Fx::rules(&normal), vec![Rule::Lemma(Lemma::SetNthAppend)]);
     let wanted = fx.value(&w.append(
@@ -1690,8 +1714,9 @@ fn a_store_in_the_items_of_a_vec_is_a_set_nth() {
 
 #[test]
 fn the_length_of_a_vec_after_set_is_its_items_and_its_spare() {
+    let region = Region::new();
     let (s, w) = start();
-    let mut fx = vec_scope(s, &w, &[]);
+    let mut fx = vec_scope(&region, s, &w, &[]);
     let normal = fx.normalize(&w.length(w.cell(V("T")), vec_after_set(&w)));
     let wanted = fx.value(&w.add(w.length(V("T"), V("items")), V("spare")));
     assert!(fx.same(&normal.term, &wanted), "{}", fx.show(&normal.term));
@@ -1710,8 +1735,9 @@ fn the_length_of_a_vec_after_set_is_its_items_and_its_spare() {
 
 #[test]
 fn the_length_of_a_set_nth_is_the_length_of_the_items() {
+    let region = Region::new();
     let (s, w) = start();
-    let mut fx = vec_scope(s, &w, &[]);
+    let mut fx = vec_scope(&region, s, &w, &[]);
     let normal = fx.normalize(&w.length(V("T"), w.set_nth(V("items"), V("index"), V("x"))));
     let wanted = fx.value(&w.length(V("T"), V("items")));
     assert!(fx.same(&normal.term, &wanted));
@@ -1721,7 +1747,7 @@ fn the_length_of_a_set_nth_is_the_length_of_the_items() {
 
 // ---- the pieces of a split ----------------------------------------------------------------
 
-fn pieces_scope(s: Sig, w: &W, more: &[(&'static str, E, bool)]) -> Fx {
+fn pieces_scope<'r>(region: &'r Region, s: Sig, w: &W, more: &[(&'static str, E, bool)]) -> Fx<'r> {
     let mut binders = vec![
         ("T", Sort, false),
         ("items", w.list(V("T")), false),
@@ -1730,14 +1756,15 @@ fn pieces_scope(s: Sig, w: &W, more: &[(&'static str, E, bool)]) -> Fx {
         ("i", w.nat(), false),
     ];
     binders.extend_from_slice(more);
-    Fx::with(s, &binders)
+    Fx::with(region, s, &binders)
 }
 
 #[test]
 fn a_read_of_the_right_piece_of_a_split_reads_past_the_cut() {
+    let region = Region::new();
     let (s, w) = start();
     let rest = w.sub(w.length(V("T"), V("items")), V("cut"));
-    let mut fx = pieces_scope(s, &w, &[("in_right", w.lt(V("i"), rest), true)]);
+    let mut fx = pieces_scope(&region, s, &w, &[("in_right", w.lt(V("i"), rest), true)]);
     let right = fx.value(&w.drop(V("cut"), w.cells(V("items"))));
     let i = fx.value(&V("i"));
     let got = fx.scoped(|cx, scope| full(cx, scope, &right, &i));
@@ -1773,8 +1800,9 @@ fn a_read_of_the_right_piece_of_a_split_reads_past_the_cut() {
 
 #[test]
 fn a_read_of_the_left_piece_of_a_split_reads_the_same_cell() {
+    let region = Region::new();
     let (s, w) = start();
-    let mut fx = pieces_scope(s, &w, &[("in_left", w.lt(V("i"), V("cut")), true)]);
+    let mut fx = pieces_scope(&region, s, &w, &[("in_left", w.lt(V("i"), V("cut")), true)]);
     let normal = fx.normalize(&w.at(w.take(V("cut"), w.cells(V("items"))), V("i")));
     assert_eq!(
         Fx::rules(&normal),
@@ -1789,8 +1817,9 @@ fn a_read_of_the_left_piece_of_a_split_reads_the_same_cell() {
 
 #[test]
 fn the_lengths_of_the_pieces_are_the_cut_and_the_rest() {
+    let region = Region::new();
     let (s, w) = start();
-    let mut fx = pieces_scope(s, &w, &[]);
+    let mut fx = pieces_scope(&region, s, &w, &[]);
     let left = fx.normalize(&w.length(w.cell(V("T")), w.take(V("cut"), w.cells(V("items")))));
     let cut = fx.value(&V("cut"));
     assert!(fx.same(&left.term, &cut), "{}", fx.show(&left.term));
@@ -1809,8 +1838,10 @@ fn the_lengths_of_the_pieces_are_the_cut_and_the_rest() {
 
 #[test]
 fn a_content_stated_by_a_hypothesis_is_read_through_it() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -1836,8 +1867,10 @@ fn a_content_stated_by_a_hypothesis_is_read_through_it() {
 
 #[test]
 fn an_uninit_cell_is_not_full() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -1856,7 +1889,7 @@ fn an_uninit_cell_is_not_full() {
 
 /// Writes of `a` at `count` indices that nothing decides, over a full array,
 /// read at `j`.
-fn many_writes(count: usize) -> (Fx, Value, CtorId) {
+fn many_writes(region: &Region, count: usize) -> (Fx<'_>, Value<'_>, CtorId) {
     const INDICES: [&str; 10] = ["i0", "i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8", "i9"];
     let (s, w) = start();
     let mut binders = vec![
@@ -1872,7 +1905,7 @@ fn many_writes(count: usize) -> (Fx, Value, CtorId) {
         content = w.update(content, V(name), w.init(V("a")));
     }
     let init = w.init;
-    let mut fx = Fx::with(s, &binders);
+    let mut fx = Fx::with(region, s, &binders);
     let read = fx.value(&w.at(content, V("j")));
     (fx, read, init)
 }
@@ -1886,7 +1919,8 @@ fn splits_of(tree: &Tree) -> u32 {
 
 #[test]
 fn eight_splits_are_allowed() {
-    let (mut fx, read, init) = many_writes(MAX_SPLITS as usize);
+    let region = Region::new();
+    let (mut fx, read, init) = many_writes(&region, MAX_SPLITS as usize);
     let answer = fx.scoped(|cx, scope| reach(cx, scope, &read, init));
     let Reach::Holds { tree, .. } = answer else {
         panic!("eight splits are refused: {answer:?}");
@@ -1896,7 +1930,8 @@ fn eight_splits_are_allowed() {
 
 #[test]
 fn a_ninth_split_is_the_limit() {
-    let (mut fx, read, init) = many_writes(MAX_SPLITS as usize + 1);
+    let region = Region::new();
+    let (mut fx, read, init) = many_writes(&region, MAX_SPLITS as usize + 1);
     let answer = fx.scoped(|cx, scope| reach(cx, scope, &read, init));
     let Reach::Limit { pairs } = answer else {
         panic!("a ninth split is taken: {answer:?}");
@@ -1906,8 +1941,10 @@ fn a_ninth_split_is_the_limit() {
 
 #[test]
 fn a_side_that_does_not_give_the_constructor_fails_with_its_cases() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -1931,10 +1968,12 @@ fn a_side_that_does_not_give_the_constructor_fails_with_its_cases() {
 
 #[test]
 fn two_stores_then_a_read_of_the_first_reads_what_it_stored() {
+    let region = Region::new();
     // The inner store is read over, not turned into a `set_nth`, which would
     // leave `nth(set_nth(items, index, x), index, _)` where `x` is known.
     let (s, w) = start();
     let mut fx = vec_scope(
+        &region,
         s,
         &w,
         &[
@@ -1961,7 +2000,7 @@ fn two_stores_then_a_read_of_the_first_reads_what_it_stored() {
 // ---- the proof of a split -----------------------------------------------------------------
 
 /// `.Init(v)` as a value of the test, for a value `v` of the scope.
-fn init_of(fx: &mut Fx, w: &W, v: &Value) -> Value {
+fn init_of<'r>(fx: &mut Fx<'r>, w: &W, v: &Value<'r>) -> Value<'r> {
     let t = fx.value(&V("T"));
     let d = fx.locals.depth();
     let head = fx
@@ -1980,7 +2019,7 @@ fn init_of(fx: &mut Fx, w: &W, v: &Value) -> Value {
     ok(eval(&fx.cx, fx.locals.env(), term))
 }
 
-fn is_match(fx: &Fx, proof: TermId) -> bool {
+fn is_match(fx: &Fx<'_>, proof: TermId) -> bool {
     matches!(
         fx.cx.store().term(proof),
         Some(lus_core::term::Term::Match(_))
@@ -1989,8 +2028,10 @@ fn is_match(fx: &Fx, proof: TermId) -> bool {
 
 #[test]
 fn a_split_whose_sides_agree_has_one_proof_typed_by_the_core() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -2034,8 +2075,10 @@ fn a_split_whose_sides_agree_has_one_proof_typed_by_the_core() {
 
 #[test]
 fn a_split_whose_sides_differ_has_no_single_value() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -2065,9 +2108,11 @@ fn a_split_whose_sides_differ_has_no_single_value() {
 
 #[test]
 fn a_read_after_a_swap_at_an_index_undecided_against_both() {
+    let region = Region::new();
     let (s, w) = start();
     let len = w.length(V("T"), V("items"));
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -2103,8 +2148,10 @@ fn a_read_after_a_swap_at_an_index_undecided_against_both() {
 
 #[test]
 fn a_swap_of_equal_cells_read_at_an_undecided_index_is_full() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -2137,12 +2184,14 @@ fn a_swap_of_equal_cells_read_at_an_undecided_index_is_full() {
 
 #[test]
 fn a_value_read_and_written_at_an_undecided_index_is_read_again() {
+    let region = Region::new();
     // x = a[k]; a[i] = x; a[k] is x on both sides of `i == k`: the bound of
     // the read under `i != k` is decided without the split, so it is the
     // bound of the first read.
     let (s, w) = start();
     let len = || w.length(V("T"), V("items"));
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -2206,8 +2255,10 @@ fn a_value_read_and_written_at_an_undecided_index_is_read_again() {
 
 #[test]
 fn full_content_reads_a_hypothesis_brought_to_normal_form() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -2235,8 +2286,10 @@ fn full_content_reads_a_hypothesis_brought_to_normal_form() {
 
 #[test]
 fn full_content_reads_a_hypothesis_whose_left_side_takes_a_step() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -2275,7 +2328,7 @@ fn full_content_reads_a_hypothesis_whose_left_side_takes_a_step() {
 
 /// The goal `Full(T, content)` decided where the test stands: its proof,
 /// typed by the core and compared with the goal.
-fn decided_full(fx: &mut Fx, content: &E) -> Option<TermId> {
+fn decided_full(fx: &mut Fx<'_>, content: &E) -> Option<TermId> {
     let full = fx.s.full;
     let goal = fx.value(&T(full, vec![V("T"), content.clone()]));
     let found = fx.scoped(|cx, scope| lus_decide::full::decide(cx, scope, &goal))?;
@@ -2290,15 +2343,18 @@ fn decided_full(fx: &mut Fx, content: &E) -> Option<TermId> {
 
 #[test]
 fn a_content_that_is_a_value_is_full() {
+    let region = Region::new();
     let (s, w) = start();
-    let mut fx = Fx::with(s, &[("T", Sort, false), ("v", V("T"), false)]);
+    let mut fx = Fx::with(&region, s, &[("T", Sort, false), ("v", V("T"), false)]);
     assert!(decided_full(&mut fx, &w.init(V("v"))).is_some());
 }
 
 #[test]
 fn a_content_the_steps_bring_to_a_value_is_full() {
+    let region = Region::new();
     let (s, w) = start();
     let mut fx = Fx::with(
+        &region,
         s,
         &[
             ("T", Sort, false),
@@ -2317,8 +2373,13 @@ fn a_content_the_steps_bring_to_a_value_is_full() {
 
 #[test]
 fn a_content_that_is_empty_or_stuck_is_not_full() {
+    let region = Region::new();
     let (s, w) = start();
-    let mut fx = Fx::with(s, &[("T", Sort, false), ("held", w.cell(V("T")), false)]);
+    let mut fx = Fx::with(
+        &region,
+        s,
+        &[("T", Sort, false), ("held", w.cell(V("T")), false)],
+    );
     assert!(decided_full(&mut fx, &w.uninit()).is_none());
     assert!(decided_full(&mut fx, &V("held")).is_none());
     // A type that is no `Full` is no goal of this form.

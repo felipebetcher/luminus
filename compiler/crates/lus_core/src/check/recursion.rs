@@ -26,6 +26,7 @@
 //! `argument` the argument that is not a piece. LUS5002 points at what runs
 //! after a call that is not in tail position as a related place.
 
+use crate::region::Region;
 use std::collections::BTreeSet;
 
 use super::typing::{Entered, Locals, enter_branch_at, type_of_at};
@@ -70,8 +71,8 @@ const MAX_CHOICES: u32 = 100_000;
 /// # Called by
 ///
 /// `lus_elab::passes::one_group`.
-pub fn check_globals(
-    cx: &mut Cx,
+pub fn check_globals<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     cycle: &[GlobalId],
 ) -> Result<Vec<CheckError>, CoreError> {
@@ -95,8 +96,8 @@ pub fn check_globals(
 /// # Called by
 ///
 /// `lus_elab::top::unproved`.
-pub fn unproved(
-    cx: &mut Cx,
+pub fn unproved<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     cycle: &[GlobalId],
 ) -> Result<Vec<Unproved>, CoreError> {
@@ -129,8 +130,8 @@ struct Found {
 /// a local function written in it owes its end as one in a body does
 /// (`lang.md` 2.8): an `extern`, a forward declaration and `name: T = ...`
 /// all write one. A type stands under no binder and has no self name.
-fn run_globals(
-    cx: &mut Cx,
+fn run_globals<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     cycle: &[GlobalId],
     found: &mut Found,
@@ -139,7 +140,7 @@ fn run_globals(
     let mut fixes = check_group(cx, levels, &group, true, found)?;
     for &id in cycle {
         let ty = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
-        let group = term_group(ty);
+        let group = term_group(cx.region(), ty);
         fixes.extend(check_group(cx, levels, &group, true, found)?);
     }
     check_fixes(cx, levels, fixes, found)
@@ -154,12 +155,12 @@ fn run_globals(
 /// [`check_fixes`] for the `Fix`es found, each of them walked again as a pass
 /// of its own. Nothing is replayed that holds no `Fix`: the walk looks for
 /// one first with `finds_in`, which reads the term once.
-pub fn check_term(
-    cx: &mut Cx,
+pub fn check_term<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     term: TermId,
 ) -> Result<Vec<CheckError>, CoreError> {
-    let group = term_group(term);
+    let group = term_group(cx.region(), term);
     let mut found = Found::default();
     let fixes = check_group(cx, levels, &group, true, &mut found)?;
     check_fixes(cx, levels, fixes, &mut found)?;
@@ -186,7 +187,11 @@ pub fn check_term(
 /// # Called by
 ///
 /// `lus_elab::top::made_unproved`.
-pub fn fix_unproved(cx: &mut Cx, levels: &mut LevelGraph, term: TermId) -> Result<bool, CoreError> {
+pub fn fix_unproved<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    term: TermId,
+) -> Result<bool, CoreError> {
     let Some(Term::Fix(id)) = cx.store().term(term) else {
         return Ok(false);
     };
@@ -204,7 +209,7 @@ pub fn fix_unproved(cx: &mut Cx, levels: &mut LevelGraph, term: TermId) -> Resul
 
 /// The group of a term that no name calls: one member with no parameter and
 /// no self name, which only gathers the `Fix`es in it.
-fn term_group(term: TermId) -> Group {
+fn term_group<'r>(region: &'r Region, term: TermId) -> Group<'r> {
     Group {
         globals: Vec::new(),
         term: None,
@@ -216,7 +221,7 @@ fn term_group(term: TermId) -> Group {
             arity: 0,
             root: term,
             scope: 0,
-            locals: Some(Locals::new()),
+            locals: Some(Locals::new(region)),
             self_level: None,
             params: Vec::new(),
         }],
@@ -226,7 +231,7 @@ fn term_group(term: TermId) -> Group {
 // ---- the group being checked ------------------------------------------------
 
 /// One function of the group: a global of the cycle, or the `Fix` itself.
-struct Member {
+struct Member<'r> {
     /// Its name, for an error.
     name: Name,
     /// How many arguments a full call of it carries.
@@ -238,7 +243,7 @@ struct Member {
     /// Those binders with their types, which is what the replay of a `match`
     /// reads. Nothing when the pass could not type them, and the walk then
     /// reads no refinement at all.
-    locals: Option<Locals>,
+    locals: Option<Locals<'r>>,
     /// The level of the self name, when the name is a variable and not a
     /// global.
     self_level: Option<Lvl>,
@@ -248,7 +253,7 @@ struct Member {
 }
 
 /// What one run of the pass is about: a cycle of globals, or one `Fix`.
-struct Group {
+struct Group<'r> {
     /// The globals of the cycle, in the order of `members`. Empty for a `Fix`.
     globals: Vec<GlobalId>,
     /// The term that holds the `Fix`, for a group of one `Fix`.
@@ -259,13 +264,13 @@ struct Group {
     /// True for an `unbounded` loop, which owes no structural recursion.
     opaque: bool,
     /// The functions of the group, in the order the caller gave them.
-    members: Vec<Member>,
+    members: Vec<Member<'r>>,
 }
 
 /// The group of one cycle of forward declarations. A global with no body
 /// (an `extern`, an `axiom`, a declaration whose definition has not come) is
 /// no member of it.
-fn globals_group(cx: &Cx, cycle: &[GlobalId]) -> Result<Group, CoreError> {
+fn globals_group<'r>(cx: &Cx<'r>, cycle: &[GlobalId]) -> Result<Group<'r>, CoreError> {
     let mut globals = Vec::new();
     let mut members = Vec::new();
     for &id in cycle {
@@ -283,7 +288,7 @@ fn globals_group(cx: &Cx, cycle: &[GlobalId]) -> Result<Group, CoreError> {
             root: body,
             // The body of a global stands under no binder.
             scope: 0,
-            locals: Some(Locals::new()),
+            locals: Some(Locals::new(cx.region())),
             self_level: None,
             params,
         });
@@ -299,7 +304,7 @@ fn globals_group(cx: &Cx, cycle: &[GlobalId]) -> Result<Group, CoreError> {
 
 /// How many arguments a call of a global carries: the binders of the function
 /// type it was declared with.
-fn arity_of(cx: &Cx, ty: TermId) -> u32 {
+fn arity_of<'r>(cx: &Cx<'r>, ty: TermId) -> u32 {
     match cx.store().term(ty) {
         Some(Term::Pi(telescope, _, _)) => cx.store().telescope_len(telescope),
         _ => 0,
@@ -309,7 +314,7 @@ fn arity_of(cx: &Cx, ty: TermId) -> u32 {
 /// The parameters of a global: the binders of the lambdas and local functions
 /// its body opens with, up to the arity of its type. They are what a call of
 /// it passes its arguments to.
-fn parameters(cx: &Cx, body: TermId, arity: u32) -> Result<Vec<Lvl>, CoreError> {
+fn parameters<'r>(cx: &Cx<'r>, body: TermId, arity: u32) -> Result<Vec<Lvl>, CoreError> {
     let mut levels: Vec<Lvl> = Vec::new();
     let mut term = body;
     let mut depth = 0u32;
@@ -339,23 +344,27 @@ fn parameters(cx: &Cx, body: TermId, arity: u32) -> Result<Vec<Lvl>, CoreError> 
 }
 
 /// One `Fix` the walk met, with the scope it stands in.
-struct Inner {
+struct Inner<'r> {
     /// Which `Fix` it is.
     id: FixId,
     /// The node that holds it, whose type is the type of its name.
     term: TermId,
     /// The binders in scope where it stands, or nothing when the walk around
     /// it could not type them.
-    outer: Option<Locals>,
+    outer: Option<Locals<'r>>,
     /// What the branches around it made equal. The types in `outer` were
     /// evaluated under these and mean what they mean under these, so the check
     /// of the `Fix` puts them back in force before it reads them.
-    defs: SavedDefs,
+    defs: SavedDefs<'r>,
 }
 
 /// The group of one `Fix`: its own binders and its name come into the scope
 /// it stands in, which is where its body is walked.
-fn fix_group(cx: &mut Cx, levels: &mut LevelGraph, inner: &Inner) -> Result<Group, CoreError> {
+fn fix_group<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    inner: &Inner<'r>,
+) -> Result<Group<'r>, CoreError> {
     let data = cx.store().fix_data(inner.id).ok_or(CoreError::BadId)?;
     let arity = cx.store().telescope_len(data.telescope);
     let locals = fix_locals(cx, levels, inner, data.telescope);
@@ -390,12 +399,12 @@ fn fix_group(cx: &mut Cx, levels: &mut LevelGraph, inner: &Inner) -> Result<Grou
 /// The scope the body of a `Fix` stands in: what stands around it, its own
 /// binders, and then its name, whose type is the function type the `Fix`
 /// writes. Nothing when any of that does not evaluate.
-fn fix_locals(
-    cx: &mut Cx,
+fn fix_locals<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    inner: &Inner,
+    inner: &Inner<'r>,
     telescope: TelescopeId,
-) -> Option<Locals> {
+) -> Option<Locals<'r>> {
     let outer = inner.outer.clone()?;
     let name_type = type_of_at(cx, levels, &mut outer.clone(), inner.term, 0).ok()?;
     let mut locals = outer;
@@ -406,10 +415,14 @@ fn fix_locals(
 
 /// Brings every binder of a telescope into scope, each under the ones before
 /// it. Nothing when a type does not evaluate.
-fn open_telescope_into(cx: &Cx, locals: &mut Locals, telescope: TelescopeId) -> Option<()> {
+fn open_telescope_into<'r>(
+    cx: &Cx<'r>,
+    locals: &mut Locals<'r>,
+    telescope: TelescopeId,
+) -> Option<()> {
     let binders = cx.store().telescope(telescope)?.to_vec();
     for binder in binders {
-        let env = locals.env().clone();
+        let env = *locals.env();
         let ty = eval_at(cx, &env, binder.ty, 0).ok()?;
         locals.push_bound(ty);
     }
@@ -418,10 +431,10 @@ fn open_telescope_into(cx: &Cx, locals: &mut Locals, telescope: TelescopeId) -> 
 
 /// Checks one `Fix`. The `Fix`es inside it were gathered already by the walk
 /// of the definition around it, so this one gathers nothing.
-fn check_fix(
-    cx: &mut Cx,
+fn check_fix<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    inner: Inner,
+    inner: Inner<'r>,
     found: &mut Found,
 ) -> Result<(), CoreError> {
     let group = fix_group(cx, levels, &inner)?;
@@ -432,10 +445,10 @@ fn check_fix(
 /// Checks each local function where it was met: the branches around it made
 /// their equations, and the types the walk kept of the scope there were
 /// evaluated under them.
-fn check_fixes(
-    cx: &mut Cx,
+fn check_fixes<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    fixes: Vec<Inner>,
+    fixes: Vec<Inner<'r>>,
     found: &mut Found,
 ) -> Result<(), CoreError> {
     // One `Fix` may be met twice: a function's parameters stand in its type
@@ -458,13 +471,13 @@ fn check_fixes(
 /// Walks the body of every member, then asks whether one parameter for each
 /// makes every call structural. Gives the `Fix`es the walk met when it
 /// gathers them.
-fn check_group(
-    cx: &mut Cx,
+fn check_group<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    group: &Group,
+    group: &Group<'r>,
     gather: bool,
     found: &mut Found,
-) -> Result<Vec<Inner>, CoreError> {
+) -> Result<Vec<Inner<'r>>, CoreError> {
     let mut fixes = Vec::new();
     // For each member, the calls of one walk for each run of at most
     // `TRIED` of its parameters: each argument says of which of them it is a
@@ -550,7 +563,7 @@ fn passes(call: &Call, position: usize, bit: Option<u32>) -> bool {
 /// The error when no parameter of the group works, and nothing when one does.
 /// `walks` holds the calls of each member's walks, as [`check_group`] made
 /// them; the first walk of each says whether the group recurses at all.
-fn structural(group: &Group, walks: &[Vec<Vec<Call>>]) -> Option<CheckError> {
+fn structural<'r>(group: &Group<'r>, walks: &[Vec<Vec<Call>>]) -> Option<CheckError> {
     let first = |made: &Vec<Vec<Call>>| made.first().is_none_or(|calls| calls.is_empty());
     if walks.iter().all(first) {
         return None;
@@ -639,7 +652,11 @@ fn fits(tables: &[Vec<Choice>], choice: &[usize], at: usize) -> bool {
 
 /// The first call that fails under `choice`, as LUS5001. Nothing when that
 /// choice happens to work, which only the budget of `search` leaves open.
-fn first_failure(group: &Group, tables: &[Vec<Choice>], choice: &[usize]) -> Option<CheckError> {
+fn first_failure<'r>(
+    group: &Group<'r>,
+    tables: &[Vec<Choice>],
+    choice: &[usize],
+) -> Option<CheckError> {
     for (from, under) in tables.iter().enumerate() {
         let made = choice.get(from).and_then(|&taken| under.get(taken))?;
         for call in made.calls {
@@ -739,10 +756,10 @@ enum Tail {
 }
 
 /// One walk over the body of one member.
-struct Walk<'a> {
-    cx: &'a mut Cx,
+struct Walk<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
-    group: &'a Group,
+    group: &'a Group<'r>,
     /// Which member's body is walked.
     at: usize,
     /// The term to start at.
@@ -751,7 +768,7 @@ struct Walk<'a> {
     scope: u32,
     /// Those binders with their types. Nothing once the walk has met something
     /// it cannot type, and it then reads no refinement.
-    locals: Option<Locals>,
+    locals: Option<Locals<'r>>,
     /// The level of the self name inside the body, when it is a variable.
     self_level: Option<Lvl>,
     /// True in the pass that reports what it finds. The passes that try a
@@ -771,20 +788,20 @@ struct Walk<'a> {
     /// What the walk found, in the order it found it.
     errors: Vec<CheckError>,
     calls: Vec<Call>,
-    fixes: Vec<Inner>,
+    fixes: Vec<Inner<'r>>,
 }
 
-impl<'a> Walk<'a> {
+impl<'a, 'r> Walk<'a, 'r> {
     /// A walk over the body of member `at`.
     fn new(
-        cx: &'a mut Cx,
+        cx: &'a mut Cx<'r>,
         levels: &'a mut LevelGraph,
-        group: &'a Group,
+        group: &'a Group<'r>,
         at: usize,
         report: bool,
         gather: bool,
         tried: &'a [Lvl],
-    ) -> Result<Walk<'a>, CoreError> {
+    ) -> Result<Walk<'a, 'r>, CoreError> {
         let member = group.members.get(at).ok_or(CoreError::BadId)?;
         Ok(Walk {
             cx,
@@ -807,7 +824,7 @@ impl<'a> Walk<'a> {
     }
 
     /// What the walk found, once it is done.
-    fn take(self) -> (Vec<CheckError>, Vec<Inner>, Vec<Call>) {
+    fn take(self) -> (Vec<CheckError>, Vec<Inner<'r>>, Vec<Call>) {
         (self.errors, self.fixes, self.calls)
     }
 
@@ -917,7 +934,7 @@ impl<'a> Walk<'a> {
         let Some(mut locals) = self.locals.take() else {
             return;
         };
-        let env = locals.env().clone();
+        let env = *locals.env();
         if let Ok(value) = eval_at(self.cx, &env, ty, rec) {
             locals.push_bound(value);
             self.locals = Some(locals);
@@ -926,7 +943,7 @@ impl<'a> Walk<'a> {
 
     /// The same for a value the walk already has, which is the name of a local
     /// function or the binder of a motive.
-    fn push_value(&mut self, rank: Rank, ty: Option<Value>) {
+    fn push_value(&mut self, rank: Rank, ty: Option<Value<'r>>) {
         self.ranks.push(rank);
         let (Some(mut locals), Some(ty)) = (self.locals.take(), ty) else {
             return;
@@ -942,7 +959,7 @@ impl<'a> Walk<'a> {
         let Some(mut locals) = self.locals.take() else {
             return;
         };
-        let env = locals.env().clone();
+        let env = *locals.env();
         let (Ok(ty), Ok(value)) = (
             eval_at(self.cx, &env, ty, rec),
             eval_at(self.cx, &env, value, rec),
@@ -963,7 +980,7 @@ impl<'a> Walk<'a> {
 
     /// The type of a term where the walk stands, or nothing when the walk
     /// cannot find one.
-    fn type_of(&mut self, term: TermId, rec: u32) -> Option<Value> {
+    fn type_of(&mut self, term: TermId, rec: u32) -> Option<Value<'r>> {
         // On its own copy of the scope: a question that fails leaves nothing
         // behind, and the walk goes on where it was.
         let mut scratch = self.locals.clone()?;
@@ -1482,7 +1499,7 @@ impl<'a> Walk<'a> {
     /// What a value is worth, by the same rules as [`Walk::classify`] reads a
     /// term. Only a variable, with fields taken of it and calls made on it,
     /// can be a piece.
-    fn rank_of_value(&self, value: &Value) -> Rank {
+    fn rank_of_value(&self, value: &Value<'r>) -> Rank {
         let Value::Rigid(Head::Var(level), spine) = value else {
             return Rank::PLAIN;
         };

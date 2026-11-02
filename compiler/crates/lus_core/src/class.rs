@@ -215,14 +215,14 @@ pub fn fits(class: Class4, sort: SortClass) -> bool {
 
 /// The types of the variables a type stands under.
 #[derive(Clone, Copy)]
-pub enum Locals<'a> {
+pub enum Locals<'a, 'r> {
     /// The type of each variable by its level, the outermost first.
-    Types(&'a [Value]),
+    Types(&'a [Value<'r>]),
     /// How many variables there are, and the type of one by its level.
-    Lookup(Lvl, &'a dyn Fn(Lvl) -> Option<Value>),
+    Lookup(Lvl, &'a dyn Fn(Lvl) -> Option<Value<'r>>),
 }
 
-impl Locals<'_> {
+impl<'r> Locals<'_, 'r> {
     /// No variable: the type is closed, and its binders are opened from the
     /// first level. It is for a reader that runs with no definition of a
     /// branch in force; any other takes [`Locals::closed_in`].
@@ -230,7 +230,7 @@ impl Locals<'_> {
     /// # Cost
     ///
     /// Constant.
-    pub fn closed() -> Locals<'static> {
+    pub fn closed() -> Locals<'r, 'r> {
         Locals::Types(&[])
     }
 
@@ -243,7 +243,7 @@ impl Locals<'_> {
     ///
     /// Constant: reads the depth the checker is past the local definitions of a
     /// branch.
-    pub fn closed_in(cx: &Cx) -> Locals<'static> {
+    pub fn closed_in(cx: &Cx<'r>) -> Locals<'r, 'r> {
         Locals::Lookup(cx.past_defs(), &no_local)
     }
 
@@ -265,7 +265,7 @@ impl Locals<'_> {
     ///
     /// Constant for [`Locals::Types`]: one clone of the type, which shares it. For
     /// [`Locals::Lookup`] it is one call of the caller's lookup.
-    pub(crate) fn type_of(&self, level: Lvl) -> Option<Value> {
+    pub(crate) fn type_of(&self, level: Lvl) -> Option<Value<'r>> {
         match self {
             Locals::Types(types) => types.get(level.0 as usize).cloned(),
             Locals::Lookup(_, lookup) => lookup(level),
@@ -274,7 +274,7 @@ impl Locals<'_> {
 }
 
 /// The type of no local: a closed type stands under none.
-fn no_local(_: Lvl) -> Option<Value> {
+fn no_local<'r>(_: Lvl) -> Option<Value<'r>> {
     None
 }
 
@@ -311,9 +311,13 @@ fn no_local(_: Lvl) -> Option<Value> {
 /// `crate::valid::Walk::class`, `crate::layout::Walk::class`,
 /// `crate::filled::Types::class`, `crate::walk::Walk::class`,
 /// [`known_class_of`].
-pub fn class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreError> {
+pub fn class_of<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+) -> Result<Class4, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
-    let found = walk.class(ty.clone(), 0)?;
+    let found = walk.class(*ty, 0)?;
     // No parameter is an unknown here, so the formula holds none.
     Ok(found.base)
 }
@@ -339,11 +343,11 @@ pub fn class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreE
 /// # Called by
 ///
 /// `crate::layout::Walk::former`, `crate::check::usage::Walk::no_tag`.
-pub fn needs_tag(
-    cx: &Cx,
-    locals: Locals<'_>,
+pub fn needs_tag<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
     id: TypeConId,
-    args: &[Value],
+    args: &[Value<'r>],
 ) -> Result<bool, CoreError> {
     Walk::new(cx, locals, None).needs_tag(id, args, 0)
 }
@@ -351,7 +355,7 @@ pub fn needs_tag(
 /// What the unification of the result indices of two constructors comes
 /// to, with the fields of both as the only unknowns (`lang.md` 2.10).
 #[derive(Clone, Debug)]
-pub(crate) enum Unified {
+pub(crate) enum Unified<'r> {
     /// Two different constructors or numbers meet, or a field is set against
     /// a term that holds it under a constructor: the two never unify.
     Clash,
@@ -359,7 +363,7 @@ pub(crate) enum Unified {
     Done,
     /// The first equation no rule decides, its two sides, and the fields
     /// solved before it, each by its level.
-    Stopped(Value, Value, BTreeMap<Lvl, Value>),
+    Stopped(Value<'r>, Value<'r>, BTreeMap<Lvl, Value<'r>>),
 }
 
 /// The unification of two lists of result indices by the rules of `lang.md`
@@ -385,18 +389,18 @@ pub(crate) enum Unified {
 ///
 /// [`crate::layout::decided`], whose mirror in the kernel checks this
 /// again.
-pub(crate) fn unify_fields(
-    cx: &Cx,
-    left: &[Value],
-    right: &[Value],
+pub(crate) fn unify_fields<'r>(
+    cx: &Cx<'r>,
+    left: &[Value<'r>],
+    right: &[Value<'r>],
     fields: Lvl,
     depth: Lvl,
-) -> Result<Unified, CoreError> {
+) -> Result<Unified<'r>, CoreError> {
     let walk = Walk::new(cx, Locals::closed(), None);
     let mut made: BTreeMap<Lvl, Value> = BTreeMap::new();
     let mut queue: std::collections::VecDeque<(Value, Value)> =
         left.iter().cloned().zip(right.iter().cloned()).collect();
-    let solvable = |value: &Value| variable(value).filter(|level| level.0 >= fields.0);
+    let solvable = |value: &Value<'r>| variable(value).filter(|level| level.0 >= fields.0);
     let mut steps = 0u32;
     while let Some((one, other)) = queue.pop_front() {
         if steps >= MAX_DEPTH {
@@ -461,10 +465,10 @@ pub(crate) fn unify_fields(
 
 /// A type that a sort does not hold, where a type of that sort is expected.
 #[derive(Clone, Debug)]
-pub struct Misfit {
+pub struct Misfit<'r> {
     /// The type: the one that was asked about, or a branch of it when it is
     /// a `match` that does not reduce.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// Its class.
     pub class: Class4,
     /// The names of the variables the branch stands under, past the ones
@@ -490,14 +494,14 @@ pub struct Misfit {
 /// # Called by
 ///
 /// `lus_elab::top::check_classes`.
-pub fn misfit(
-    cx: &Cx,
-    locals: Locals<'_>,
-    ty: &Value,
+pub fn misfit<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
     sort: SortClass,
-) -> Result<Option<Misfit>, CoreError> {
+) -> Result<Option<Misfit<'r>>, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
-    walk.misfit(ty.clone(), sort, &[], None, 0)
+    walk.misfit(*ty, sort, &[], None, 0)
 }
 
 /// The class of a type as far as it is known: what rule 2 of `lang.md` 1.3
@@ -521,10 +525,14 @@ pub fn misfit(
 /// # Called by
 ///
 /// `crate::check::erased::used_once_under`, `lus_elab::roles::known_once`.
-pub fn known_class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class, CoreError> {
+pub fn known_class_of<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+) -> Result<Class, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     walk.known = true;
-    let found = walk.class(ty.clone(), 0)?;
+    let found = walk.class(*ty, 0)?;
     Ok(found.base.counts_as())
 }
 
@@ -548,10 +556,14 @@ pub fn known_class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class, 
 /// # Called by
 ///
 /// [`crate::check::typing::class_above`], [`crate::check::typing::held_at`].
-pub fn class_held_tracked(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreError> {
+pub fn class_held_tracked<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+) -> Result<Class4, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     walk.held = true;
-    let found = walk.class(ty.clone(), 0)?;
+    let found = walk.class(*ty, 0)?;
     Ok(found.base)
 }
 
@@ -576,10 +588,14 @@ pub fn class_held_tracked(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Cla
 /// # Called by
 ///
 /// `crate::eval::code_binders`.
-pub fn holds_code_address(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<bool, CoreError> {
+pub fn holds_code_address<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+) -> Result<bool, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     let mut seen = Vec::new();
-    walk.holds_code(ty.clone(), &mut seen, 0)
+    walk.holds_code(*ty, &mut seen, 0)
 }
 
 /// The class of the field at `place` of the constructor `ctor`, with the
@@ -595,12 +611,12 @@ pub fn holds_code_address(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<boo
 /// # Called by
 ///
 /// `lus_elab::roles::structural_class`.
-pub fn field_class(
-    cx: &Cx,
-    locals: Locals<'_>,
+pub fn field_class<'r>(
+    cx: &Cx<'r>,
+    locals: Locals<'_, 'r>,
     ctor: CtorId,
     place: u32,
-    args: &[Value],
+    args: &[Value<'r>],
 ) -> Result<Class4, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     Ok(walk.field_at(ctor, place, args, 0)?.base)
@@ -616,7 +632,7 @@ pub fn field_class(
 /// signature. Otherwise one [`structural`], which is a fixed point over the
 /// former and every former its fields reach, and is kept afterwards unless it
 /// read something that may still change.
-pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
+pub fn formula<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<ClassFormula, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     if let Some(class) = decl.class {
         return Ok(ClassFormula::Constant(class));
@@ -649,15 +665,15 @@ pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
 /// # Called by
 ///
 /// [`formula`], `lus_elab::roles::structural_class`.
-pub fn structural(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
+pub fn structural<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<ClassFormula, CoreError> {
     structural_as(cx, id, false, false)
 }
 
 /// [`structural`], read as a value in the program reads the fields, or as
 /// one held `tracked` does, and with every class counted or only what is
 /// known.
-fn structural_as(
-    cx: &Cx,
+fn structural_as<'r>(
+    cx: &Cx<'r>,
     id: TypeConId,
     held: bool,
     known: bool,
@@ -734,7 +750,7 @@ struct Fixpoint {
 /// variables for its parameters, which stand for themselves. A field whose
 /// class waits on a parameter itself is the part that reads it at the
 /// instance (rule 2 of `lang.md` 1.3).
-fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, CoreError> {
+fn fields_class<'r>(cx: &Cx<'r>, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let params = cx
         .store()
@@ -751,7 +767,7 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
     let mut env = Env::empty();
     for binder in &params {
         let ty = eval_at(cx, &env, binder.ty, 0)?;
-        env = env.push(Value::var(walk.level()));
+        env = env.push(cx.region(), Value::var(walk.level()));
         walk.inner.push(Some(ty));
     }
     let mut found = Sym::zero();
@@ -763,7 +779,7 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
             .ok_or(CoreError::BadId)?
             .to_vec();
         let mut pushed = 0;
-        let class = walk.ctor_fields(ctor, &fields, env.clone(), &mut pushed);
+        let class = walk.ctor_fields(ctor, &fields, env, &mut pushed);
         walk.close(pushed);
         found = found.join(class?);
     }
@@ -1004,12 +1020,12 @@ impl Sym {
 /// caller's; the ones above are what the walk opened, and `inner` holds
 /// their types. During a structural computation the first `params` of them
 /// are the parameters of the former, which stand for themselves.
-struct Walk<'a, 'f> {
-    cx: &'a Cx,
-    outer: Locals<'a>,
+struct Walk<'a, 'f, 'r> {
+    cx: &'a Cx<'r>,
+    outer: Locals<'a, 'r>,
     /// `None` for a variable whose type the walk does not have: a field or
     /// a hypothesis a branch of a `match` binds.
-    inner: Vec<Option<Value>>,
+    inner: Vec<Option<Value<'r>>>,
     params: u32,
     fixpoint: Option<&'f mut Fixpoint>,
     /// Whether the type is read as a value held `tracked` reads its fields:
@@ -1032,8 +1048,8 @@ struct Walk<'a, 'f> {
     reading: Vec<(CtorId, u32)>,
 }
 
-impl<'a, 'f> Walk<'a, 'f> {
-    fn new(cx: &'a Cx, outer: Locals<'a>, fixpoint: Option<&'f mut Fixpoint>) -> Self {
+impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
+    fn new(cx: &'a Cx<'r>, outer: Locals<'a, 'r>, fixpoint: Option<&'f mut Fixpoint>) -> Self {
         Walk {
             cx,
             outer,
@@ -1060,7 +1076,7 @@ impl<'a, 'f> Walk<'a, 'f> {
 
     /// The class of a type with only what is known counted, whatever the
     /// walk counts around it.
-    fn known_class(&mut self, ty: Value, rec: u32) -> Result<Sym, CoreError> {
+    fn known_class(&mut self, ty: Value<'r>, rec: u32) -> Result<Sym, CoreError> {
         let around = std::mem::replace(&mut self.known, true);
         let found = self.class(ty, rec);
         self.known = around;
@@ -1072,7 +1088,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         Lvl(self.outer.depth().saturating_add(count(self.inner.len())))
     }
 
-    fn type_of(&self, level: Lvl) -> Option<Value> {
+    fn type_of(&self, level: Lvl) -> Option<Value<'r>> {
         let depth = self.outer.depth();
         if level.0 >= depth {
             return self
@@ -1100,7 +1116,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         (self.fixpoint.is_some() && index < self.params).then_some(index)
     }
 
-    fn class(&mut self, ty: Value, rec: u32) -> Result<Sym, CoreError> {
+    fn class(&mut self, ty: Value<'r>, rec: u32) -> Result<Sym, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -1146,20 +1162,20 @@ impl<'a, 'f> Walk<'a, 'f> {
             // parameters is not known: the class waits on it, as it does on
             // the class of `T`.
             Value::Array(parts) => {
-                let (elem, len) = &*parts;
-                let len = force_at(self.cx, len.clone(), next)?;
+                let (elem, len) = parts;
+                let len = force_at(self.cx, *len, next)?;
                 if let Value::Rigid(Head::Var(level), spine) = &len
                     && spine.is_empty()
                     && let Some(index) = self.param_of(*level)
                 {
-                    let elem = self.class(elem.clone(), next)?;
+                    let elem = self.class(*elem, next)?;
                     return Ok(Sym::array(index, elem));
                 }
                 match len {
-                    Value::Nat(len) if len == BigUint::from(0u32) => {
+                    Value::Nat(len) if *len == BigUint::from(0u32) => {
                         Ok(Sym::constant(Class4::Many))
                     }
-                    _ => self.class(elem.clone(), next),
+                    _ => self.class(*elem, next),
                 }
             }
         }
@@ -1170,7 +1186,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// is read once.
     fn holds_code(
         &mut self,
-        ty: Value,
+        ty: Value<'r>,
         seen: &mut Vec<TypeConId>,
         rec: u32,
     ) -> Result<bool, CoreError> {
@@ -1215,7 +1231,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                         .and_then(|decl| self.cx.store().telescope(decl.fields))
                         .ok_or(CoreError::BadId)?
                         .to_vec();
-                    let env = Env::empty().extend(given.iter().cloned());
+                    let env = Env::empty().extend(self.cx.region(), given.iter().cloned());
                     let mut pushed = 0;
                     let held = self.fields_hold_code(&fields, env, &mut pushed, seen, next);
                     self.close(pushed);
@@ -1227,7 +1243,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 seen.pop();
                 Ok(found)
             }
-            Value::Array(parts) => self.holds_code(parts.0.clone(), seen, next),
+            Value::Array(parts) => self.holds_code(parts.0, seen, next),
             _ => Ok(false),
         }
     }
@@ -1237,7 +1253,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     fn fields_hold_code(
         &mut self,
         binders: &[Binder],
-        mut env: Env,
+        mut env: Env<'r>,
         pushed: &mut usize,
         seen: &mut Vec<TypeConId>,
         rec: u32,
@@ -1245,10 +1261,10 @@ impl<'a, 'f> Walk<'a, 'f> {
         for binder in binders {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
             let in_program = !matches!(binder.written, Written::Ghost | Written::Tracked);
-            if in_program && self.holds_code(ty.clone(), seen, rec)? {
+            if in_program && self.holds_code(ty, seen, rec)? {
                 return Ok(true);
             }
-            env = env.push(Value::var(self.level()));
+            env = env.push(self.cx.region(), Value::var(self.level()));
             self.inner.push(Some(ty));
             *pushed = pushed.saturating_add(1);
         }
@@ -1261,7 +1277,12 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// former gives `Runs` of it, so that the function type is `0` at an
     /// instance where that parameter is `0`; a binder that waits on one
     /// gives `Takes` of it.
-    fn function(&mut self, closure: &Closure, class: PiClass, rec: u32) -> Result<Sym, CoreError> {
+    fn function(
+        &mut self,
+        closure: &Closure<'r>,
+        class: PiClass,
+        rec: u32,
+    ) -> Result<Sym, CoreError> {
         match class {
             // A tracked function emits no code, so nothing of it is in the
             // program, as nothing of an erased one is (`lang.md` 2.5).
@@ -1285,9 +1306,9 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// answer to them.
     fn function_under(
         &mut self,
-        closure: &Closure,
+        closure: &Closure<'r>,
         binders: &[Binder],
-        fresh: &[Value],
+        fresh: &[Value<'r>],
         rec: u32,
     ) -> Result<Sym, CoreError> {
         let result = force_at(self.cx, close_body(self.cx, closure, fresh, rec)?, rec)?;
@@ -1326,7 +1347,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// field written `0` adds nothing, one written `1` adds `1`, and one
     /// written `tracked` adds `tracked`. It has one constructor, so it needs
     /// no tag.
-    fn tuple(&mut self, closure: &Closure, rec: u32) -> Result<Sym, CoreError> {
+    fn tuple(&mut self, closure: &Closure<'r>, rec: u32) -> Result<Sym, CoreError> {
         let binders = self
             .cx
             .store()
@@ -1334,7 +1355,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             .ok_or(CoreError::BadId)?
             .to_vec();
         let mut pushed = 0;
-        let found = self.fields(&binders, closure.env.clone(), &mut pushed, rec);
+        let found = self.fields(&binders, closure.env, &mut pushed, rec);
         self.close(pushed);
         found
     }
@@ -1344,15 +1365,15 @@ impl<'a, 'f> Walk<'a, 'f> {
     fn fields(
         &mut self,
         binders: &[crate::term::Binder],
-        mut env: Env,
+        mut env: Env<'r>,
         pushed: &mut usize,
         rec: u32,
     ) -> Result<Sym, CoreError> {
         let mut found = Sym::zero();
         for binder in binders {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
-            found = found.join(self.field_class(binder.written, ty.clone(), rec)?);
-            env = env.push(Value::var(self.level()));
+            found = found.join(self.field_class(binder.written, ty, rec)?);
+            env = env.push(self.cx.region(), Value::var(self.level()));
             self.inner.push(Some(ty));
             *pushed = pushed.saturating_add(1);
         }
@@ -1362,7 +1383,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// The class one field adds under the mark written on it: a field
     /// written `0` adds nothing, one written `1` adds `1`, and one written
     /// `tracked` adds what [`Walk::marked_tracked`] says.
-    fn field_class(&mut self, written: Written, ty: Value, rec: u32) -> Result<Sym, CoreError> {
+    fn field_class(&mut self, written: Written, ty: Value<'r>, rec: u32) -> Result<Sym, CoreError> {
         match written {
             Written::Ghost => Ok(Sym::zero()),
             Written::Once => Ok(Sym::constant(Class4::One)),
@@ -1379,18 +1400,18 @@ impl<'a, 'f> Walk<'a, 'f> {
         &mut self,
         ctor: CtorId,
         binders: &[Binder],
-        mut env: Env,
+        mut env: Env<'r>,
         pushed: &mut usize,
     ) -> Result<Sym, CoreError> {
         let mut found = Sym::zero();
         for (place, binder) in binders.iter().enumerate() {
             let ty = eval_at(self.cx, &env, binder.ty, 0)?;
-            let class = self.field_class(binder.written, ty.clone(), 0)?;
+            let class = self.field_class(binder.written, ty, 0)?;
             found = found.join(match class.open {
                 true => Sym::field(ctor, count(place)),
                 false => class,
             });
-            env = env.push(Value::var(self.level()));
+            env = env.push(self.cx.region(), Value::var(self.level()));
             self.inner.push(Some(ty));
             *pushed = pushed.saturating_add(1);
         }
@@ -1417,7 +1438,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         &mut self,
         ctor: CtorId,
         place: u32,
-        args: &[Value],
+        args: &[Value<'r>],
         rec: u32,
     ) -> Result<Sym, CoreError> {
         if self.reading.contains(&(ctor, place)) {
@@ -1443,13 +1464,13 @@ impl<'a, 'f> Walk<'a, 'f> {
         let Some((last, before)) = fields.get(..=place as usize).and_then(<[_]>::split_last) else {
             return Err(CoreError::BadId);
         };
-        let mut env = Env::empty().extend(given.iter().cloned());
+        let mut env = Env::empty().extend(self.cx.region(), given.iter().cloned());
         let mut pushed = 0;
         let mut found = Ok(());
         for binder in before {
             match eval_at(self.cx, &env, binder.ty, rec) {
                 Ok(ty) => {
-                    env = env.push(Value::var(self.level()));
+                    env = env.push(self.cx.region(), Value::var(self.level()));
                     self.inner.push(Some(ty));
                     pushed += 1;
                 }
@@ -1476,7 +1497,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// mark says the field is used once, so the class its type counts as
     /// answers even where only what is known counts (rule 6 of `lang.md`
     /// 1.3).
-    fn marked_tracked(&mut self, ty: Value, rec: u32) -> Result<Sym, CoreError> {
+    fn marked_tracked(&mut self, ty: Value<'r>, rec: u32) -> Result<Sym, CoreError> {
         let around = std::mem::replace(&mut self.held, true);
         let known = std::mem::replace(&mut self.known, false);
         let found = self.class(ty, rec);
@@ -1494,7 +1515,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// A type former applied to its arguments: its declared class, or what
     /// its fields give at the arguments, in the program too when it is used
     /// once and needs a tag (`lang.md` 2.4).
-    fn type_con(&mut self, id: TypeConId, args: &[Value], rec: u32) -> Result<Sym, CoreError> {
+    fn type_con(&mut self, id: TypeConId, args: &[Value<'r>], rec: u32) -> Result<Sym, CoreError> {
         let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         match decl.class {
             // A value held `tracked` reads a `0 type` by its fields.
@@ -1564,7 +1585,12 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// constructor whose result types unify or may unify, with the
     /// parameters replaced by the arguments and the fields of each as
     /// variables (`lang.md` 2.4 and 3.3), asked as in 2.6.
-    fn needs_tag(&mut self, id: TypeConId, args: &[Value], rec: u32) -> Result<bool, CoreError> {
+    fn needs_tag(
+        &mut self,
+        id: TypeConId,
+        args: &[Value<'r>],
+        rec: u32,
+    ) -> Result<bool, CoreError> {
         let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let ctors = decl.ctors.clone();
         if ctors.len() < 2 {
@@ -1596,14 +1622,14 @@ impl<'a, 'f> Walk<'a, 'f> {
     fn results_of(
         &self,
         ctor: CtorId,
-        given: &[Value],
+        given: &[Value<'r>],
         level: &mut u32,
         rec: u32,
-    ) -> Result<Vec<Value>, CoreError> {
+    ) -> Result<Vec<Value<'r>>, CoreError> {
         let decl = *self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-        let mut env = Env::empty().extend(given.iter().cloned());
+        let mut env = Env::empty().extend(self.cx.region(), given.iter().cloned());
         for _ in 0..self.cx.store().telescope_len(decl.fields) {
-            env = env.push(Value::var(Lvl(*level)));
+            env = env.push(self.cx.region(), Value::var(Lvl(*level)));
             *level = level.saturating_add(1);
         }
         let mut found = Vec::new();
@@ -1632,8 +1658,8 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// two constructors unify or may unify (`lang.md` 2.6).
     fn may_unify(
         &self,
-        left: &[Value],
-        right: &[Value],
+        left: &[Value<'r>],
+        right: &[Value<'r>],
         depth: Lvl,
         rec: u32,
     ) -> Result<bool, CoreError> {
@@ -1699,15 +1725,15 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// constructors that hold them.
     fn put_in(
         &self,
-        value: &Value,
-        made: &BTreeMap<Lvl, Value>,
+        value: &Value<'r>,
+        made: &BTreeMap<Lvl, Value<'r>>,
         rec: u32,
-    ) -> Result<Value, CoreError> {
+    ) -> Result<Value<'r>, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
-        match force_at(self.cx, value.clone(), next)? {
+        match force_at(self.cx, *value, next)? {
             Value::Rigid(Head::Var(level), spine) if spine.is_empty() => match made.get(&level) {
                 Some(defined) => self.put_in(defined, made, next),
                 None => Ok(Value::var(level)),
@@ -1717,7 +1743,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 for arg in args.iter() {
                     held.push(self.put_in(arg, made, next)?);
                 }
-                Ok(Value::Ctor(id, held.into()))
+                Ok(Value::Ctor(id, self.cx.region().run(held)))
             }
             other => Ok(other),
         }
@@ -1726,7 +1752,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// Whether two values are one by what the rules of `lang.md` 2.6 read: the
     /// same variable, the same number, or one constructor over fields that
     /// are. A closed number is read as its constructors (`lang.md` 2.11).
-    fn equal(&self, left: &Value, right: &Value, rec: u32) -> Result<bool, CoreError> {
+    fn equal(&self, left: &Value<'r>, right: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -1764,7 +1790,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     fn instance(
         &mut self,
         formula: &ClassFormula,
-        args: &[Value],
+        args: &[Value<'r>],
         rec: u32,
     ) -> Result<Sym, CoreError> {
         if rec >= MAX_DEPTH {
@@ -1774,7 +1800,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         match formula {
             ClassFormula::Constant(class) => Ok(Sym::constant((*class).into())),
             ClassFormula::Param(param) => match args.get(*param as usize) {
-                Some(arg) => self.class(arg.clone(), next),
+                Some(arg) => self.class(*arg, next),
                 None => Ok(Sym::constant(Class4::One)),
             },
             ClassFormula::Max(parts) => {
@@ -1796,7 +1822,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 let Some(length) = args.get(*param as usize) else {
                     return Ok(Sym::constant(Class4::One));
                 };
-                let length = force_at(self.cx, length.clone(), next)?;
+                let length = force_at(self.cx, *length, next)?;
                 if let Value::Rigid(Head::Var(level), spine) = &length
                     && spine.is_empty()
                     && let Some(index) = self.param_of(*level)
@@ -1805,7 +1831,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                     return Ok(Sym::array(index, elem));
                 }
                 match length {
-                    Value::Nat(length) if length == BigUint::from(0u32) => {
+                    Value::Nat(length) if *length == BigUint::from(0u32) => {
                         Ok(Sym::constant(Class4::Many))
                     }
                     _ => self.instance(inner, args, next),
@@ -1817,7 +1843,7 @@ impl<'a, 'f> Walk<'a, 'f> {
 
     /// A value stuck on a variable, a global with no body, or a definition
     /// that does not unfold.
-    fn stuck(&mut self, head: Head, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
+    fn stuck(&mut self, head: Head<'r>, spine: &Spine<'r>, rec: u32) -> Result<Sym, CoreError> {
         // A parameter of the former being computed, applied, projected or
         // taken apart, is a type only once the parameter is given: what it
         // is here is only what it counts as, and the field that holds it is
@@ -1828,7 +1854,12 @@ impl<'a, 'f> Walk<'a, 'f> {
     }
 
     /// [`Walk::stuck`], as the value stands.
-    fn stuck_here(&mut self, head: Head, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
+    fn stuck_here(
+        &mut self,
+        head: Head<'r>,
+        spine: &Spine<'r>,
+        rec: u32,
+    ) -> Result<Sym, CoreError> {
         // A `match` that does not reduce has the class its branches share.
         if let Some(Elim::Match(id, env)) = spine.last() {
             return self.branches(*id, env, rec);
@@ -1859,7 +1890,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             Head::Fix(..) | Head::Decided(_) | Head::Bound(..) => Ok(self.taken(Class4::One)),
             // The frame mark of a cell is a token: it is counted, and it is
             // not in the program (`lang.md` 2.10). No other form is a type.
-            Head::Form(form) => match &*form {
+            Head::Form(form) => match form {
                 FormValue::Frame(_) => Ok(Sym::constant(Class4::Tracked)),
                 _ => Ok(self.taken(Class4::One)),
             },
@@ -1872,7 +1903,12 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// says, as a type variable does, so `A.State` with `State: tracked
     /// Type` a field of `A` counts as `tracked`. A field of bare `Type`, a
     /// step whose type is not read and a `match` are `1`.
-    fn projection(&mut self, head: Head, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
+    fn projection(
+        &mut self,
+        head: Head<'r>,
+        spine: &Spine<'r>,
+        rec: u32,
+    ) -> Result<Sym, CoreError> {
         // The sort of a field says what the class counts as, and not what
         // it is.
         if self.known {
@@ -1898,8 +1934,8 @@ impl<'a, 'f> Walk<'a, 'f> {
                     _ => return Ok(self.taken(Class4::One)),
                 },
                 Elim::Proj(field, _) => {
-                    let before = Spine::from(spine.get(..at).unwrap_or_default().to_vec());
-                    let base = Value::Rigid(head.clone(), before);
+                    let before = Spine::of(self.cx.region(), spine.get(..at).unwrap_or_default());
+                    let base = Value::Rigid(head, before);
                     match field_type_at(self.cx, &base, &ty, *field, rec) {
                         Ok((_, found)) => found,
                         // The base is no record the core reads a field of.
@@ -1945,7 +1981,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// A global applied to what the spine holds: `Str` by its
     /// rule, a declared former by its sort, a definition that does not
     /// unfold as `1`.
-    fn global(&mut self, id: GlobalId, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
+    fn global(&mut self, id: GlobalId, spine: &Spine<'r>, rec: u32) -> Result<Sym, CoreError> {
         let builtins = self.cx.signature().builtins();
         if builtins.global(Known::EffectsStr) == Some(id) {
             return Ok(Sym::constant(Class4::Many));
@@ -1969,7 +2005,12 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// spine holds: `* Type` gives `*`, `tracked Type` counts as `tracked`,
     /// bare `Type` gives an unknown class.
     /// A head whose type ends in no sort there is no type, and is `1`.
-    fn ending_sort(&mut self, ty: Value, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
+    fn ending_sort(
+        &mut self,
+        ty: Value<'r>,
+        spine: &Spine<'r>,
+        rec: u32,
+    ) -> Result<Sym, CoreError> {
         let mut current = force_at(self.cx, ty, rec)?;
         for elim in spine {
             let Elim::App(args) = elim else {
@@ -2002,7 +2043,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     fn declared(
         &mut self,
         id: GlobalId,
-        spine: &Spine,
+        spine: &Spine<'r>,
         rec: u32,
     ) -> Result<Option<Sym>, CoreError> {
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
@@ -2033,7 +2074,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// share, and where they differ a class that is not known, which counts
     /// as `1` (rule 2 of `lang.md` 1.3). A branch that is the same `match`
     /// again is read at the class the others share, so it adds nothing.
-    fn branches(&mut self, id: MatchId, env: &Env, rec: u32) -> Result<Sym, CoreError> {
+    fn branches(&mut self, id: MatchId, env: &Env<'r>, rec: u32) -> Result<Sym, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -2085,8 +2126,8 @@ impl<'a, 'f> Walk<'a, 'f> {
 
     /// Whether a type is, once forced, one of the `match`es whose branches
     /// the walk is reading.
-    fn is_open_match(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-        Ok(match force_at(self.cx, ty.clone(), rec)? {
+    fn is_open_match(&self, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
+        Ok(match force_at(self.cx, *ty, rec)? {
             Value::Rigid(_, spine) => matches!(
                 spine.last(),
                 Some(Elim::Match(id, _)) if self.matches.contains(id)
@@ -2103,22 +2144,22 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// `term` the branch it is the body of.
     fn misfit(
         &mut self,
-        ty: Value,
+        ty: Value<'r>,
         sort: SortClass,
         under: &[Name],
         term: Option<TermId>,
         rec: u32,
-    ) -> Result<Option<Misfit>, CoreError> {
+    ) -> Result<Option<Misfit<'r>>, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
-        let glued = force_at_with(self.cx, ty.clone(), rec, Unfolding::No)?;
+        let glued = force_at_with(self.cx, ty, rec, Unfolding::No)?;
         let call = a_call(&glued).is_some();
         let forced = force_at(self.cx, glued, rec)?;
         let (id, env) = match &forced {
             Value::Rigid(_, spine) if !call => match spine.last() {
-                Some(Elim::Match(id, env)) => (*id, env.clone()),
+                Some(Elim::Match(id, env)) => (*id, *env),
                 _ => return self.whole_misfit(ty, sort, under, term, rec),
             },
             _ => return self.whole_misfit(ty, sort, under, term, rec),
@@ -2148,13 +2189,13 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// The type itself as what a sort does not hold, by its class.
     fn whole_misfit(
         &mut self,
-        ty: Value,
+        ty: Value<'r>,
         sort: SortClass,
         under: &[Name],
         term: Option<TermId>,
         rec: u32,
-    ) -> Result<Option<Misfit>, CoreError> {
-        let class = self.class(ty.clone(), rec)?.base;
+    ) -> Result<Option<Misfit<'r>>, CoreError> {
+        let class = self.class(ty, rec)?.base;
         if fits(class, sort) {
             return Ok(None);
         }
@@ -2169,14 +2210,14 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// Opens a telescope over fresh variables, with the type of each in
     /// scope for the ones after it, and gives the variables. The caller
     /// closes as many as it got.
-    fn open(&mut self, closure: &Closure, rec: u32) -> Result<Vec<Value>, CoreError> {
+    fn open(&mut self, closure: &Closure<'r>, rec: u32) -> Result<Vec<Value<'r>>, CoreError> {
         let binders = self
             .cx
             .store()
             .telescope(closure.telescope)
             .ok_or(CoreError::BadId)?
             .to_vec();
-        let mut env = closure.env.clone();
+        let mut env = closure.env;
         let mut fresh = Vec::with_capacity(binders.len());
         for binder in &binders {
             let ty = match eval_at(self.cx, &env, binder.ty, rec) {
@@ -2187,7 +2228,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 }
             };
             let var = Value::var(self.level());
-            env = env.push(var.clone());
+            env = env.push(self.cx.region(), var);
             fresh.push(var);
             self.inner.push(Some(ty));
         }
@@ -2202,8 +2243,8 @@ impl<'a, 'f> Walk<'a, 'f> {
 }
 
 /// The body of one branch of a `match` under fresh variables.
-pub(crate) struct Body {
-    pub(crate) value: Value,
+pub(crate) struct Body<'r> {
+    pub(crate) value: Value<'r>,
     /// The names of the variables the branch binds, the outermost first.
     pub(crate) under: Vec<Name>,
     /// The body as the `match` holds it.
@@ -2224,13 +2265,13 @@ pub(crate) struct Body {
 /// # Called by
 ///
 /// `crate::walk::Walk::branches`, [`Walk::branches`].
-pub(crate) fn branch_bodies(
-    cx: &Cx,
+pub(crate) fn branch_bodies<'r>(
+    cx: &Cx<'r>,
     level: Lvl,
     id: MatchId,
-    env: &Env,
+    env: &Env<'r>,
     rec: u32,
-) -> Result<Vec<Body>, CoreError> {
+) -> Result<Vec<Body<'r>>, CoreError> {
     let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
     let branches: Vec<BranchData> = cx.store().branches(data.branches).to_vec();
     let mut found = Vec::with_capacity(branches.len().saturating_add(1));
@@ -2250,10 +2291,10 @@ pub(crate) fn branch_bodies(
             fresh.push(Value::var(Lvl(level)));
             level = level.saturating_add(1);
         }
-        let mut inner = env.extend(fresh.iter().cloned());
+        let mut inner = env.extend(cx.region(), fresh.iter().cloned());
         let hypotheses = cx.store().telescope(branch.hypotheses);
         for binder in hypotheses.ok_or(CoreError::BadId)? {
-            inner = inner.push(Value::var(Lvl(level)));
+            inner = inner.push(cx.region(), Value::var(Lvl(level)));
             level = level.saturating_add(1);
             under.push(binder.name);
         }
@@ -2276,12 +2317,12 @@ pub(crate) fn branch_bodies(
 
 /// The definition a glued value is a call of, with its arguments, when
 /// nothing but arguments waits on it.
-fn a_call(glued: &Value) -> Option<(GlobalId, Spine)> {
+fn a_call<'r>(glued: &Value<'r>) -> Option<(GlobalId, Spine<'r>)> {
     match glued {
         Value::Unfold(UnfoldHead::Global(id), spine, _)
             if spine.iter().all(|elim| matches!(elim, Elim::App(_))) =>
         {
-            Some((*id, spine.clone()))
+            Some((*id, *spine))
         }
         _ => None,
     }
@@ -2290,7 +2331,7 @@ fn a_call(glued: &Value) -> Option<(GlobalId, Spine)> {
 /// Whether what a call unfolded to did not reduce: it waits on a `match`,
 /// or on a loop, a decided hole, a memory operation or a bound call, none
 /// of which is a type.
-fn does_not_reduce(forced: &Value) -> bool {
+fn does_not_reduce<'r>(forced: &Value<'r>) -> bool {
     match forced {
         Value::Rigid(head, spine) => {
             matches!(spine.last(), Some(Elim::Match(..)))
@@ -2302,7 +2343,7 @@ fn does_not_reduce(forced: &Value) -> bool {
 
 /// The level of a variable with nothing applied to it, the one form the rules
 /// of `lang.md` 2.6 solve.
-fn variable(value: &Value) -> Option<Lvl> {
+fn variable<'r>(value: &Value<'r>) -> Option<Lvl> {
     match value {
         Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
         _ => None,

@@ -116,18 +116,18 @@ use E::{C, G, T, V};
 
 /// What one question needs: the core of the run, the ids, and the scope of
 /// the parameters of `probe`.
-struct Fx<'a> {
-    cx: &'a mut Cx,
+struct Fx<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
     names: ContentNames,
     b: Builtins,
-    locals: Locals,
-    hypotheses: Vec<(TermId, Value)>,
+    locals: Locals<'r>,
+    hypotheses: Vec<(TermId, Value<'r>)>,
 }
 
-impl Fx<'_> {
+impl<'r> Fx<'_, 'r> {
     fn term(&mut self, e: &E) -> TermId {
-        let add = |cx: &mut Cx, term: Term| cx.store_mut().add(term, Origin::CHECKER);
+        let add = |cx: &mut Cx<'r>, term: Term| cx.store_mut().add(term, Origin::CHECKER);
         let (head, args) = match e {
             V(name) => {
                 let at = BINDERS.iter().position(|b| b == name);
@@ -149,14 +149,14 @@ impl Fx<'_> {
         add(self.cx, Term::App(head, range))
     }
 
-    fn value(&mut self, e: &E) -> Value {
+    fn value(&mut self, e: &E) -> Value<'r> {
         let term = self.term(e);
         ok(eval(self.cx, self.locals.env(), term))
     }
 
     fn scoped<X>(
         &mut self,
-        inside: impl FnOnce(&mut Cx, &mut Scope<'_>) -> Result<X, CoreError>,
+        inside: impl FnOnce(&mut Cx<'r>, &mut Scope<'_, 'r>) -> Result<X, CoreError>,
     ) -> X {
         let mut scope = ok(Scope::new(
             self.cx,
@@ -168,7 +168,7 @@ impl Fx<'_> {
         ok(inside(self.cx, &mut scope))
     }
 
-    fn same(&mut self, a: &Value, b: &Value) -> bool {
+    fn same(&mut self, a: &Value<'r>, b: &Value<'r>) -> bool {
         let at = ConvAt {
             depth: self.locals.depth(),
             mode: ConvMode::Full,
@@ -179,7 +179,7 @@ impl Fx<'_> {
 
     /// Checks that the core types `proof` as `Eq(A, from, to)`, `A` the type
     /// of `from`.
-    fn typed(&mut self, proof: TermId, from: &Value, to: &Value) {
+    fn typed(&mut self, proof: TermId, from: &Value<'r>, to: &Value<'r>) {
         let proved = ok(type_of(self.cx, self.levels, &mut self.locals, proof));
         let depth = self.locals.depth();
         let from_term = ok(quote(self.cx, depth, from, QuoteMode::Folded));
@@ -252,7 +252,7 @@ impl Fx<'_> {
 
 /// Elaborates the library with `probe` beside it and runs `test` in the scope
 /// of the parameters of `probe`.
-fn with_prelude(test: impl FnOnce(&mut Fx<'_>) + Send) {
+fn with_prelude(test: impl FnOnce(&mut Fx<'_, '_>) + Send) {
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
         let library = root.join("std").to_string_lossy().to_string();
@@ -289,7 +289,7 @@ fn with_prelude(test: impl FnOnce(&mut Fx<'_>) + Send) {
         };
         let binders = set(cx.store().telescope(telescope), "telescope").to_vec();
         assert_eq!(binders.len(), BINDERS.len());
-        let mut locals = Locals::new();
+        let mut locals = Locals::new(cx.region());
         for binder in &binders {
             let ty = ok(eval(cx, locals.env(), binder.ty));
             locals.push_bound(ty);

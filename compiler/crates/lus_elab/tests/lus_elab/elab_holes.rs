@@ -272,7 +272,7 @@ fn stored_hypotheses(run: &mut top::Elaboration, from: u32) -> Vec<Stored> {
                 break;
             };
             let hypotheses = cx.store().terms(data.hypotheses).to_vec();
-            let mut locals = Locals::new();
+            let mut locals = Locals::new(cx.region());
             let mut names = Vec::new();
             if let Ok(Value::Pi(closure, _)) = eval(cx, &Env::empty(), data.goal) {
                 let count = cx.store().telescope_len(closure.telescope);

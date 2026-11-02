@@ -47,7 +47,8 @@ fn function_of(t: &mut Tokens, body: TermId) -> TermId {
 /// Where the closed computations of a definition's value are written.
 fn found(mut t: Tokens, value: TermId) -> Vec<Origin> {
     let mut levels = t.b.level_graph();
-    let mut cx = t.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = t.b.take_cx(&region);
     let mut table = Table::new();
     let skip = |_: Origin| false;
     let found = ok(closed_computations(
@@ -134,7 +135,8 @@ fn program(make: impl FnOnce(&mut Builder, TermId, TermId) -> TermId) -> (Builde
 
 /// How many closed computations the search finds in `value`.
 fn how_many(mut b: Builder, value: TermId) -> usize {
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     let mut levels = LevelGraph::new();
     let mut table = Table::new();
     let found = ok(closed_computations(

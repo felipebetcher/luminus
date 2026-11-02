@@ -28,7 +28,7 @@ use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl, Visible};
 use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
-use lus_core::value::{Args, Env, Value};
+use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -48,13 +48,13 @@ use crate::top::{self, Builtin};
 
 /// One parameter of a `type`, kept so that the walk can bring it back into
 /// scope behind the self name.
-struct Param {
+struct Param<'r> {
     /// Its name as the source wrote it.
     sym: Option<Symbol>,
     /// Its name, for printing.
     name: Name,
     /// Its type, under the parameters before it.
-    ty: Value,
+    ty: Value<'r>,
     /// Its mark.
     mark: Mark,
     /// Its de Bruijn level, which is the same every time it is pushed.
@@ -62,7 +62,7 @@ struct Param {
 }
 
 /// One constructor, elaborated but not yet in the signature.
-struct Made {
+struct Made<'r> {
     /// Its name as the source wrote it.
     sym: Symbol,
     /// Its name, for printing.
@@ -80,24 +80,28 @@ struct Made {
     defaults: Vec<Option<Loc>>,
     /// The first error a default of a field gave, which waits for the roles
     /// (`lang.md` 2.3).
-    pending: Option<ElabError>,
+    pending: Option<ElabError<'r>>,
 }
 
 /// `type Self(params) { ctors }`: the type former, its constructors, and the
 /// `Lam` over the parameters that the expression stands for.
-pub fn infer_type_def(ctx: &mut Ctx, expr: ExprId, id: TypeDefId) -> Elab<(TermId, Value)> {
+pub fn infer_type_def<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    id: TypeDefId,
+) -> Elab<'r, (TermId, Value<'r>)> {
     infer_type_def_of_class(ctx, expr, id, None)
 }
 
 /// The same, with the class written before `type`, which the type declares
 /// (`lang.md` 2.4). `expr` is the whole expression, the mark included, which
 /// is what a top-level definition's value is.
-pub fn infer_type_def_of_class(
-    ctx: &mut Ctx,
+pub fn infer_type_def_of_class<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     id: TypeDefId,
     class: Option<Class>,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let Some(data) = ctx.ast().and_then(|ast| ast.type_def(id)).copied() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -113,8 +117,8 @@ pub fn infer_type_def_of_class(
 
 /// What one reading of a `type` made: the former, or the locals of the scope
 /// that the solutions of its holes read and that are no parameter of it yet.
-enum Former {
-    Done(TermId, Value),
+enum Former<'r> {
+    Done(TermId, Value<'r>),
     Reads(Vec<Lvl>),
 }
 
@@ -138,13 +142,13 @@ enum Taken {
 /// that fails or reads the scope, the `type` is read with each parameter
 /// defined as its name, and its holes say there what they read. The former
 /// is then made again with those as parameters, from where it began.
-fn with_what_holes_read(
-    ctx: &mut Ctx,
+fn with_what_holes_read<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (expr, id): (ExprId, TypeDefId),
     data: &TypeDefData,
     outer: usize,
     class: Option<Class>,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let mut extra: Vec<Lvl> = Vec::new();
     let mut opened = false;
     loop {
@@ -184,14 +188,14 @@ fn with_what_holes_read(
 }
 
 /// The walk for a type definition, with the locals of the caller already noted.
-fn type_def(
-    ctx: &mut Ctx,
+fn type_def<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (expr, id): (ExprId, TypeDefId),
     data: &TypeDefData,
     outer: usize,
     class: Option<Class>,
     (extra, taken): (&[Lvl], Taken),
-) -> Elab<Former> {
+) -> Elab<'r, Former<'r>> {
     let origin = ctx.origin_of_expr(expr);
     let level = ctx.fresh_level();
     let base = ctx.depth();
@@ -256,15 +260,15 @@ fn type_def(
 /// The rest of a `type` once its parameters are read: its constructors, the
 /// former with them, and the value of the expression.
 #[allow(clippy::too_many_arguments)]
-fn type_body(
-    ctx: &mut Ctx,
+fn type_body<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (expr, origin, item, name): (ExprId, Origin, Option<ItemRef>, Name),
     data: &TypeDefData,
-    (binders, params, held, all): (&[Binder], &[Param], &[Binder], TelescopeId),
-    (sort, self_ty, self_value, level): (TermId, TermId, &Value, LevelId),
-    (outer, base, captured): (usize, Lvl, &[Captured]),
+    (binders, params, held, all): (&[Binder], &[Param<'r>], &[Binder], TelescopeId),
+    (sort, self_ty, self_value, level): (TermId, TermId, &Value<'r>, LevelId),
+    (outer, base, captured): (usize, Lvl, &[Captured<'r>]),
     (class, first_site, taken): (Option<Class>, usize, Taken),
-) -> Elab<Former> {
+) -> Elab<'r, Former<'r>> {
     let count = u32::try_from(captured.len()).unwrap_or(u32::MAX);
     // A `type` that names itself, by `Self` or by its label, has a self name
     // (`lang.md` 2.1).
@@ -280,7 +284,7 @@ fn type_body(
         // former applied to them, and its type takes the declared ones
         // (`lang.md` 2.4).
         let ty = match count {
-            0 => self_value.clone(),
+            0 => *self_value,
             _ => {
                 let scope: Vec<Value> = (0..count)
                     .map(|at| Value::var(Lvl(base.0.saturating_add(at))))
@@ -309,15 +313,10 @@ fn type_body(
     for (at, param) in params.iter().take(kept).enumerate() {
         match captured.get(at) {
             Some(one) if taken == Taken::Open => {
-                ctx.push_defined(
-                    param.sym,
-                    param.name,
-                    param.ty.clone(),
-                    Value::var(one.level),
-                );
+                ctx.push_defined(param.sym, param.name, param.ty, Value::var(one.level));
             }
             _ => {
-                ctx.push_bound(param.sym, param.name, param.ty.clone(), Some(param.mark));
+                ctx.push_bound(param.sym, param.name, param.ty, Some(param.mark));
             }
         }
     }
@@ -416,7 +415,7 @@ fn type_body(
         },
     );
     if captured.is_empty() {
-        return Ok(Former::Done(body, self_value.clone()));
+        return Ok(Former::Done(body, *self_value));
     }
     let (term, value) = applied_to_scope(ctx, type_con, held, sort, captured, origin)?;
     Ok(Former::Done(term, value))
@@ -428,7 +427,12 @@ fn type_body(
 /// have result types that unify needs them elaborated, so it is read here,
 /// with the parameters as variables: an equation left open counts as "may
 /// unify" (`lang.md` 3.3). A `type` that needs no tag is LUS1015.
-fn tagged(ctx: &mut Ctx, item: Option<ItemRef>, type_con: TypeConId, kept: usize) -> Elab<()> {
+fn tagged<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    item: Option<ItemRef>,
+    type_con: TypeConId,
+    kept: usize,
+) -> Elab<'r, ()> {
     let Some(item) = item else {
         return Ok(());
     };
@@ -492,7 +496,12 @@ fn tagged(ctx: &mut Ctx, item: Option<ItemRef>, type_con: TypeConId, kept: usize
 
 /// LUS2037: a field of a constructor has the name of a parameter of its
 /// `type` (`lang.md` 2.4).
-fn shares_a_name(ctx: &mut Ctx, owner: Name, ctor: &AstCtor, field: Ident) -> ElabError {
+fn shares_a_name<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    owner: Name,
+    ctor: &AstCtor,
+    field: Ident,
+) -> ElabError<'r> {
     let text = ctx.text(field.sym).to_string();
     let owner = ctx.text_of(owner);
     let ctor = ctx.text(ctor.name.sym).to_string();
@@ -517,12 +526,12 @@ fn shares_a_name(ctx: &mut Ctx, owner: Name, ctor: &AstCtor, field: Ident) -> El
 /// edge. A `type` is an erased callee, so a parameter that a later one
 /// mentions where unification finds it is implicit, and any may have a
 /// default (`lang.md` 2.3 and 2.4).
-fn parameters(
-    ctx: &mut Ctx,
+fn parameters<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     data: &TypeDefData,
-    captured: &[Captured],
+    captured: &[Captured<'r>],
     taken: Taken,
-) -> Elab<(Vec<Binder>, Vec<Param>)> {
+) -> Elab<'r, (Vec<Binder>, Vec<Param<'r>>)> {
     let written = ctx.binders(data.params);
     let size = written.len().saturating_add(captured.len());
     let mut binders = Vec::with_capacity(size);
@@ -535,13 +544,13 @@ fn parameters(
         let ty = over_parameters(ctx, &one.ty, captured.get(..at).unwrap_or(&[]), base)?;
         let term = ctx.quote(&ty)?;
         let level = match taken {
-            Taken::Closed => ctx.push_bound(one.sym, one.name, ty.clone(), Some(Mark::Erased)),
-            Taken::Open => ctx.push_defined(one.sym, one.name, ty.clone(), Value::var(one.level)),
+            Taken::Closed => ctx.push_bound(one.sym, one.name, ty, Some(Mark::Erased)),
+            Taken::Open => ctx.push_defined(one.sym, one.name, ty, Value::var(one.level)),
         };
         params.push(Param {
             sym: one.sym,
             name: one.name,
-            ty: ty.clone(),
+            ty,
             mark: Mark::Erased,
             level,
         });
@@ -556,11 +565,11 @@ fn parameters(
         let made = elab_binder(ctx, binder, None)?;
         let mark = made.mark();
         let name = made.binder.name;
-        let level = ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
+        let level = ctx.push_bound(Some(binder.name.sym), name, made.value, Some(mark));
         params.push(Param {
             sym: Some(binder.name.sym),
             name,
-            ty: made.value.clone(),
+            ty: made.value,
             mark,
             level,
         });
@@ -579,14 +588,14 @@ fn parameters(
 
 /// One constructor: its fields with the parameters in scope, and the arguments
 /// of its result.
-fn constructor(
-    ctx: &mut Ctx,
+fn constructor<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     ctor: &AstCtor,
-    params: &[Param],
+    params: &[Param<'r>],
     declared: &[Binder],
     global: Option<GlobalId>,
     level: LevelId,
-) -> Elab<Made> {
+) -> Elab<'r, Made<'r>> {
     let written = ctx.binders(ctor.fields);
     let outer = ctx.locals_len();
     let mut fields = Vec::with_capacity(written.len());
@@ -598,13 +607,13 @@ fn constructor(
         let mut made = elab_binder_waiting(ctx, binder, Some(level))?;
         pending = pending.or(made.pending.take());
         let mark = made.mark();
-        let ty = made.value.clone();
+        let ty = made.value;
         // A field holds no mask and no open invariant (`lang.md` 4.8).
         let types: Vec<Value> = ctx
             .locals()
             .iter()
             .filter(|local| local.kind.binds())
-            .map(|local| local.ty.clone())
+            .map(|local| local.ty)
             .collect();
         let names = ctx.names().to_vec();
         let loc = ctx.expr_loc(binder.ty);
@@ -641,13 +650,13 @@ fn constructor(
 /// checked to be the self name applied to as many arguments as the type has
 /// parameters; the call itself reports a wrong count (LUS2008). A result that
 /// is not written is the self name applied to the parameters.
-fn result(
-    ctx: &mut Ctx,
+fn result<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     ctor: &AstCtor,
-    params: &[Param],
+    params: &[Param<'r>],
     declared: &[Binder],
     global: Option<GlobalId>,
-) -> Elab<Vec<TermId>> {
+) -> Elab<'r, Vec<TermId>> {
     let Some(written) = ctor.ty else {
         if declared.len() != params.len() {
             // Some place of the type is an index, and only a written result
@@ -710,7 +719,12 @@ fn result(
 /// parameters (`lang.md` 2.3): an implicit parameter left out is found, and
 /// found from the others it is that parameter; one written is written by
 /// name.
-fn parameter_count(ctx: &Ctx, data: &TypeDefData, params: &[Param], binders: &[Binder]) -> usize {
+fn parameter_count<'r>(
+    ctx: &Ctx<'_, 'r>,
+    data: &TypeDefData,
+    params: &[Param<'r>],
+    binders: &[Binder],
+) -> usize {
     let Some(ast) = ctx.ast() else {
         return 0;
     };
@@ -766,7 +780,7 @@ fn parameter_count(ctx: &Ctx, data: &TypeDefData, params: &[Param], binders: &[B
 
 /// Whether one argument of a written result is the name of that parameter,
 /// with no binder of the constructor hiding it.
-fn gives_back(ast: &Ast, arg: Option<&Arg>, fields: &[AstBinder], param: &Param) -> bool {
+fn gives_back<'r>(ast: &Ast, arg: Option<&Arg>, fields: &[AstBinder], param: &Param<'r>) -> bool {
     let Some(sym) = param.sym else {
         return false;
     };
@@ -784,8 +798,8 @@ fn gives_back(ast: &Ast, arg: Option<&Arg>, fields: &[AstBinder], param: &Param)
 /// Adds the type former, with the parameters it keeps and the indices that are
 /// left. The type of binder `i` is under binders `0..i`, so the indices are
 /// under the parameters without anything to move.
-fn declare(
-    ctx: &mut Ctx,
+fn declare<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     binders: &[Binder],
     kept: usize,
     level: LevelId,
@@ -808,12 +822,12 @@ fn declare(
 
 /// Adds every constructor to the type former, in declaration order, and gives
 /// what the side tables keep about them.
-fn add_constructors(
-    ctx: &mut Ctx,
+fn add_constructors<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     type_con: TypeConId,
-    made: &[Made],
+    made: &[Made<'r>],
     (kept, type_pub): (usize, bool),
-) -> Elab<Vec<CtorInfo>> {
+) -> Elab<'r, Vec<CtorInfo>> {
     let mut ctors = Vec::with_capacity(made.len());
     let module = ctx.module().index();
     for ctor in made {
@@ -851,12 +865,12 @@ fn add_constructors(
 ///
 /// `lus_kernel::class::check_declared` checks this again: the class written
 /// before a type former against the structural class (`lang.md` 2.4).
-fn declared_class(
-    ctx: &mut Ctx,
+fn declared_class<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     type_con: TypeConId,
     class: Option<Class>,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     if class != Some(Class::Many) {
         return Ok(());
     }
@@ -874,13 +888,13 @@ fn declared_class(
 /// What the `type` expression stands for: the type former applied to the
 /// parameters, under a `Lam` over them, or the bare type former when there are
 /// none.
-fn value_of(
-    ctx: &mut Ctx,
+fn value_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     type_con: TypeConId,
     all: TelescopeId,
     binders: &[Binder],
     origin: Origin,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let head = ctx.add(Term::TypeCon(type_con), origin);
     if binders.is_empty() {
         return Ok(head);
@@ -903,7 +917,12 @@ fn value_of(
 
 /// The name of the type former: the name of the top-level definition when the
 /// `type` expression is its value, else the self name.
-fn type_name(ctx: &mut Ctx, data: &TypeDefData, item: Option<ItemRef>, id: TypeDefId) -> Name {
+fn type_name<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    data: &TypeDefData,
+    item: Option<ItemRef>,
+    id: TypeDefId,
+) -> Name {
     if item.is_some()
         && let Some(definition) = ctx.definition()
     {
@@ -921,7 +940,7 @@ fn type_name(ctx: &mut Ctx, data: &TypeDefData, item: Option<ItemRef>, id: TypeD
 
 /// Notes the name of a binding whose value is a `type`, marked or not, for
 /// its former to take (`lang.md` 2.4).
-pub fn note_binding_name(ctx: &mut Ctx, value: ExprId, name: Symbol) {
+pub fn note_binding_name<'r>(ctx: &mut Ctx<'_, 'r>, value: ExprId, name: Symbol) {
     let inner = match ctx.expr(value) {
         Expr::Marked { inner, .. } => inner,
         _ => value,
@@ -957,7 +976,12 @@ fn mentions_self_type(ast: &Ast, data: &TypeDefData) -> bool {
 /// The global the self name stands for. A `type` that is the value of a
 /// top-level definition takes that definition's global, which `top.rs` gives a
 /// body; any other one gets a global of its own.
-fn self_global(ctx: &mut Ctx, item: Option<ItemRef>, name: Name, ty: TermId) -> GlobalId {
+fn self_global<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    item: Option<ItemRef>,
+    name: Name,
+    ty: TermId,
+) -> GlobalId {
     if item.is_some()
         && let Some(global) = ctx.definition().and_then(|definition| definition.global)
     {
@@ -981,7 +1005,7 @@ fn self_global(ctx: &mut Ctx, item: Option<ItemRef>, name: Name, ty: TermId) -> 
 
 /// The item of the top-level definition whose value this very expression is,
 /// and `None` for a `type` anywhere else.
-fn definition_item(ctx: &Ctx, expr: ExprId) -> Option<ItemRef> {
+fn definition_item<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<ItemRef> {
     let item = ctx.definition()?.item;
     if item.module != ctx.module() {
         return None;
@@ -1002,7 +1026,7 @@ fn definition_item(ctx: &Ctx, expr: ExprId) -> Option<ItemRef> {
 
 /// True when the item of the type is `pub`, which is what lets another module
 /// see its constructors (`lang.md` 2.9).
-fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
+fn item_is_pub<'r>(ctx: &Ctx<'_, 'r>, item: ItemRef) -> bool {
     ctx.session()
         .items(item.module)
         .get(item.index as usize)
@@ -1015,7 +1039,7 @@ fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
 /// `top::note_builtin` reads the name of the definition, which is the name of
 /// the type; a constructor has no definition of its own, so the constructors
 /// of the type are found here by their names.
-fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) -> Elab<()> {
+fn builtins<'r>(ctx: &mut Ctx<'_, 'r>, type_con: TypeConId, ctors: &[CtorInfo]) -> Elab<'r, ()> {
     let Some(known) = top::note_builtin(ctx, Builtin::Type(type_con)) else {
         return Ok(());
     };
@@ -1037,7 +1061,7 @@ fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) -> Elab<()> 
 
 /// One name of the scope a `type` mentions, which is a parameter of its
 /// former (`lang.md` 2.4).
-struct Captured {
+struct Captured<'r> {
     /// Its de Bruijn level in the scope around the `type`.
     level: Lvl,
     /// Its name as the source wrote it, when it has one.
@@ -1045,7 +1069,7 @@ struct Captured {
     /// Its name, for printing.
     name: Name,
     /// Its type, in the scope around the `type`.
-    ty: Value,
+    ty: Value<'r>,
 }
 
 /// The names of the scope around a `type` that it mentions, and those that
@@ -1056,7 +1080,12 @@ struct Captured {
 /// parameter or a field hides adds a parameter nothing reads, which changes
 /// no type. The types of what is taken are read on the core, since they hold
 /// what the checker found too.
-fn captured(ctx: &mut Ctx, expr: ExprId, outer: usize, extra: &[Lvl]) -> Elab<Vec<Captured>> {
+fn captured<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    outer: usize,
+    extra: &[Lvl],
+) -> Elab<'r, Vec<Captured<'r>>> {
     if outer == 0 {
         return Ok(Vec::new());
     }
@@ -1094,7 +1123,11 @@ fn captured(ctx: &mut Ctx, expr: ExprId, outer: usize, extra: &[Lvl]) -> Elab<Ve
 }
 
 /// The levels, and those that their types mention, at any depth.
-fn with_their_types(ctx: &mut Ctx, mut levels: BTreeSet<Lvl>, outer: usize) -> Elab<BTreeSet<Lvl>> {
+fn with_their_types<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    mut levels: BTreeSet<Lvl>,
+    outer: usize,
+) -> Elab<'r, BTreeSet<Lvl>> {
     let mut todo: Vec<Lvl> = levels.iter().copied().collect();
     while let Some(level) = todo.pop() {
         let Some(local) = binder_at(ctx, level, outer) else {
@@ -1111,7 +1144,7 @@ fn with_their_types(ctx: &mut Ctx, mut levels: BTreeSet<Lvl>, outer: usize) -> E
 }
 
 /// The binder of the scope at a level, among the first `outer` locals.
-fn binder_at(ctx: &Ctx, level: Lvl, outer: usize) -> Option<Captured> {
+fn binder_at<'r>(ctx: &Ctx<'_, 'r>, level: Lvl, outer: usize) -> Option<Captured<'r>> {
     (0..outer)
         .filter_map(|at| ctx.local(at))
         .find(|local| local.kind.binds() && local.level == level)
@@ -1119,12 +1152,12 @@ fn binder_at(ctx: &Ctx, level: Lvl, outer: usize) -> Option<Captured> {
             level,
             sym: local.sym,
             name: local.name,
-            ty: local.ty.clone(),
+            ty: local.ty,
         })
 }
 
 /// The levels below `depth` that a term standing at `depth` mentions.
-fn free_levels(ctx: &Ctx, term: TermId, depth: Lvl) -> BTreeSet<Lvl> {
+fn free_levels<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: Lvl) -> BTreeSet<Lvl> {
     let store = ctx.cx().store();
     let mut found = BTreeSet::new();
     let mut todo = vec![(term, 0u32)];
@@ -1156,31 +1189,39 @@ fn free_levels(ctx: &Ctx, term: TermId, depth: Lvl) -> BTreeSet<Lvl> {
 /// A type of the scope around a `type`, written where the parameters of the
 /// names before it stand: each name taken is that parameter. The parameters
 /// start at `base`, in the order of `before`.
-fn over_parameters(ctx: &mut Ctx, ty: &Value, before: &[Captured], base: Lvl) -> Elab<Value> {
+fn over_parameters<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    before: &[Captured<'r>],
+    base: Lvl,
+) -> Elab<'r, Value<'r>> {
     let term = ctx.quote(ty)?;
     let depth = ctx.depth();
-    let env = Env::empty().extend((0..depth.0).map(|level| {
-        match before.iter().position(|one| one.level.0 == level) {
-            Some(at) => {
-                let at = u32::try_from(at).unwrap_or(u32::MAX);
-                Value::var(Lvl(base.0.saturating_add(at)))
-            }
-            None => Value::var(Lvl(level)),
-        }
-    }));
+    let env = Env::empty().extend(
+        ctx.cx().region(),
+        (0..depth.0).map(
+            |level| match before.iter().position(|one| one.level.0 == level) {
+                Some(at) => {
+                    let at = u32::try_from(at).unwrap_or(u32::MAX);
+                    Value::var(Lvl(base.0.saturating_add(at)))
+                }
+                None => Value::var(Lvl(level)),
+            },
+        ),
+    );
     ctx.eval_in(&env, term)
 }
 
 /// The type of the former with the names of the scope given: a function of
 /// the declared parameters, or the sort when there are none. `held` is every
 /// parameter, the names of the scope first, and `scope` the values of those.
-fn declared_type(
-    ctx: &mut Ctx,
+fn declared_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     held: &[Binder],
     sort: TermId,
-    scope: &[Value],
+    scope: &[Value<'r>],
     origin: Origin,
-) -> Elab<Value> {
+) -> Elab<'r, Value<'r>> {
     let declared = held.get(scope.len()..).unwrap_or(&[]);
     let term = if declared.is_empty() {
         sort
@@ -1188,21 +1229,21 @@ fn declared_type(
         let telescope = ctx.cx_mut().store_mut().add_telescope(declared);
         ctx.add(Term::Pi(telescope, sort, PiClass::Computed), origin)
     };
-    let env = Env::empty().extend(scope.iter().cloned());
+    let env = Env::empty().extend(ctx.cx().region(), scope.iter().cloned());
     ctx.eval_in(&env, term)
 }
 
 /// What a `type` over names of its scope stands for, and its type: the former
 /// applied to those names as they are in scope, and to the declared
 /// parameters under a `Lam` over them when it has some (`lang.md` 2.4).
-fn applied_to_scope(
-    ctx: &mut Ctx,
+fn applied_to_scope<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     type_con: TypeConId,
     held: &[Binder],
     sort: TermId,
-    captured: &[Captured],
+    captured: &[Captured<'r>],
     origin: Origin,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     let scope: Vec<Value> = captured.iter().map(|one| Value::var(one.level)).collect();
     let ty = declared_type(ctx, held, sort, &scope, origin)?;
     let declared = held.len().saturating_sub(captured.len());
@@ -1245,12 +1286,12 @@ fn applied_to_scope(
 /// decided at its end with the hypotheses in scope: the former is closed, so
 /// what they read has to be known before it is made (`lang.md` 2.4 and 3.1,
 /// "When").
-fn constructors_and_holes(
-    ctx: &mut Ctx,
+fn constructors_and_holes<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     written: &[AstCtor],
-    (params, binders, global, level): (&[Param], &[Binder], Option<GlobalId>, LevelId),
+    (params, binders, global, level): (&[Param<'r>], &[Binder], Option<GlobalId>, LevelId),
     (base, first_site): (Lvl, usize),
-) -> Elab<Vec<Made>> {
+) -> Elab<'r, Vec<Made<'r>>> {
     let mut made = Vec::with_capacity(written.len());
     for ctor in written {
         made.push(constructor(ctx, ctor, params, binders, global, level)?);
@@ -1277,13 +1318,13 @@ fn constructors_and_holes(
 /// parameters alone, so such a term has nowhere to be kept. Nothing of a
 /// `type` at the top level is walked, since there is no binder for it to
 /// reach.
-fn escaping(
-    ctx: &mut Ctx,
+fn escaping<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     self_ty: TermId,
     sort: TermId,
-    made: &[Made],
+    made: &[Made<'r>],
     params: usize,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     let params = u32::try_from(params).unwrap_or(u32::MAX);
     let mut out_of_scope = escapes(ctx, self_ty, 0);
     for ctor in made {
@@ -1309,12 +1350,12 @@ fn escaping(
 /// parameters, its fields or the indices of its results mention once its
 /// holes are decided. An unknown left open is the error of an unknown
 /// (`lang.md` 3.1): nothing says what it reads.
-fn read_outside(
-    ctx: &mut Ctx,
+fn read_outside<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (self_ty, sort): (TermId, TermId),
-    made: &[Made],
-    (base, captured): (Lvl, &[Captured]),
-) -> Elab<Vec<Lvl>> {
+    made: &[Made<'r>],
+    (base, captured): (Lvl, &[Captured<'r>]),
+) -> Elab<'r, Vec<Lvl>> {
     let depth = ctx.depth();
     let mut terms = vec![(zonk(ctx.cx_mut(), base, self_ty)?, base)];
     for ctor in made {
@@ -1345,7 +1386,7 @@ fn read_outside(
 /// a solution reads is made one, and while the `type` is read over them no
 /// hole reads a fact of a local a parameter stands for (`lang.md` 2.4). So
 /// a term that still mentions the scope is the compiler's own fault.
-fn escaped() -> ElabError {
+fn escaped<'r>() -> ElabError<'r> {
     ElabError::Core(CoreError::Malformed)
 }
 
@@ -1353,8 +1394,11 @@ fn escaped() -> ElabError {
 /// read under that many fresh variables and written out again, which walks all
 /// of it: a variable with nowhere to stand is `BadId` on the way in or on the
 /// way out.
-fn escapes(ctx: &mut Ctx, term: TermId, depth: u32) -> bool {
-    let env = Env::empty().extend((0..depth).map(|level| Value::var(Lvl(level))));
+fn escapes<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId, depth: u32) -> bool {
+    let env = Env::empty().extend(
+        ctx.cx().region(),
+        (0..depth).map(|level| Value::var(Lvl(level))),
+    );
     let Ok(value) = ctx.eval_in(&env, term) else {
         return true;
     };
@@ -1365,13 +1409,13 @@ fn escapes(ctx: &mut Ctx, term: TermId, depth: u32) -> bool {
 
 /// A constructor in an expression, `c` or `c(args)`, whose parameters come
 /// from the expected type.
-pub fn check_constructor(
-    ctx: &mut Ctx,
+pub fn check_constructor<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     ctor: CtorId,
     args: Range<Arg>,
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     let origin = ctx.origin_of_expr(expr);
     let written = ctx.args(args);
     apply_constructor(ctx, origin, ctor, &written, expected)
@@ -1380,13 +1424,13 @@ pub fn check_constructor(
 /// A constructor applied to these entries, against the type its place asks
 /// for. With no entry it is the constructor the search builds, each field
 /// found (`lang.md` 4.6).
-pub fn apply_constructor(
-    ctx: &mut Ctx,
+pub fn apply_constructor<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     ctor: CtorId,
     written: &[Arg],
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     let Some(decl) = ctx.cx().signature().ctor(ctor).copied() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -1412,18 +1456,18 @@ pub fn apply_constructor(
         // step of it for good.
         let seen = match param {
             Value::Flex(..) => ctx.force(param)?,
-            other => other.clone(),
+            other => *other,
         };
         forced.push(match seen {
             var @ Value::Rigid(lus_core::value::Head::Var(_), _) => var,
-            _ => param.clone(),
+            _ => *param,
         });
     }
-    let env = Env::empty().extend(forced);
+    let env = Env::empty().extend(ctx.cx().region(), forced);
     let result_indices = ctx.cx().store().terms(decl.result_indices).to_vec();
     let binders = Binders {
         results: result_indices.clone(),
-        env: env.clone(),
+        env,
         telescope: decl.fields,
     };
     // Between choosing the constructor and checking its fields: the indices of the constructor's
@@ -1433,8 +1477,8 @@ pub fn apply_constructor(
     // asks for, which makes the two types one former at arguments that differ
     // and so a cast of `lang.md` 3.4 around the whole call.
     let differs = Cell::new(false);
-    let mut between = |ctx: &mut Ctx, fields: &[Value]| -> Elab<()> {
-        let inner = env.extend(fields.iter().cloned());
+    let mut between = |ctx: &mut Ctx<'_, 'r>, fields: &[Value<'r>]| -> Elab<'r, ()> {
+        let inner = env.extend(ctx.cx().region(), fields.iter().cloned());
         for (term, expected) in result_indices.iter().zip(indices.iter()) {
             let found = ctx.eval_in(&inner, *term)?;
             match ctx.unify(origin, &found, expected) {
@@ -1472,19 +1516,24 @@ pub fn apply_constructor(
     // The type the constructor gives back: its own indices under the fields as
     // they were checked. A cast of `lang.md` 3.4 goes from it to the one the
     // place asks for.
-    let inner = env.extend(matched.values.iter().cloned());
+    let inner = env.extend(ctx.cx().region(), matched.values.iter().cloned());
     let mut args: Vec<Value> = params;
     for index in &result_indices {
         args.push(ctx.eval_in(&inner, *index)?);
     }
-    let found = Value::TypeCon(type_con, Args::from(args));
+    let found = Value::TypeCon(type_con, ctx.cx().region().run(args));
     crate::expr::check_against(ctx, term, &found, expected, origin)
 }
 
 /// LUS2008: the written result names the type with the wrong number of
 /// arguments. A result that is a call reports this from the call itself; what
 /// reaches here is the self name written bare where the type takes parameters.
-fn wrong_count(ctx: &mut Ctx, written: ExprId, declared: &[Binder], found: usize) -> ElabError {
+fn wrong_count<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    written: ExprId,
+    declared: &[Binder],
+    found: usize,
+) -> ElabError<'r> {
     let names: Vec<Data> = declared
         .iter()
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
@@ -1503,7 +1552,7 @@ fn wrong_count(ctx: &mut Ctx, written: ExprId, declared: &[Binder], found: usize
 }
 
 /// LUS2001: the written result of a constructor is not the type being defined.
-fn not_the_type(ctx: &mut Ctx, written: ExprId, term: TermId) -> ElabError {
+fn not_the_type<'r>(ctx: &mut Ctx<'_, 'r>, written: ExprId, term: TermId) -> ElabError<'r> {
     let names = ctx.names();
     let found = ctx.print(term, &names);
     let loc = ctx.expr_loc(written);

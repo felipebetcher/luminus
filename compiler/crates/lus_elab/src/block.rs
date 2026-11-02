@@ -41,7 +41,6 @@ use crate::path::Selector;
 use crate::pattern;
 use lus_core::ids::Lvl;
 use lus_core::library::Known;
-use lus_core::thin::ThinRc;
 
 /// `{ stmts tail }` against the type its place asks for. The expected type
 /// goes to the tail, or to the `Unit` of a block with no tail.
@@ -86,13 +85,13 @@ use lus_core::thin::ThinRc;
 /// # Called by
 ///
 /// [`infer_block`], `crate::expr::check_form`.
-pub fn check_block(
-    ctx: &mut Ctx,
+pub fn check_block<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     stmts: Range<StmtId>,
     tail: Option<ExprId>,
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     if let Some((term, found)) = in_front_value(ctx, expr)? {
         let origin = ctx.origin_of_expr(expr);
         return check_against(ctx, term, &found, expected, origin);
@@ -265,7 +264,7 @@ const STALE_IN_A_STATEMENT: &str =
 /// body, which `left` of that frame hears. `outer` and `depth` are the number of
 /// locals and the depth where it started: anything past them is its own.
 #[derive(Clone)]
-pub struct TupleFrame {
+pub struct TupleFrame<'r> {
     /// The block.
     pub block: ExprId,
     /// The locals in scope where it starts.
@@ -273,15 +272,15 @@ pub struct TupleFrame {
     /// The depth where it starts: a local under it is the block's own.
     depth: Lvl,
     /// What its value made, once it is reached.
-    made: Option<Tupled>,
+    made: Option<Tupled<'r>>,
     /// For a `match` and for each of its branches: the locals every branch
     /// leaves in its tuple, in order.
-    fixed: Option<Vec<crate::loops::Carried>>,
+    fixed: Option<Vec<crate::loops::Carried<'r>>>,
     /// For a `match`: the bodies of its branches. For a block: the block,
     /// and the branches after `else` of its bindings with exits.
     branches: Vec<ExprId>,
     /// For a `match`: what each branch left in each field after the value.
-    left: Vec<Vec<Value>>,
+    left: Vec<Vec<Value<'r>>>,
     /// For a branch: the place in the stack of the frame that lists it,
     /// which hears what the branch left.
     owner: Option<usize>,
@@ -290,7 +289,7 @@ pub struct TupleFrame {
 /// The ends of a block that each give a value of it: the block itself, its
 /// last expression, and each branch after `else` of a binding with exits
 /// among its statements (`lang.md` 2.7).
-fn block_ends(ctx: &Ctx, block: ExprId, stmts: Range<StmtId>) -> Vec<ExprId> {
+fn block_ends<'r>(ctx: &Ctx<'_, 'r>, block: ExprId, stmts: Range<StmtId>) -> Vec<ExprId> {
     let mut ends = vec![block];
     let Some(ast) = ctx.ast() else {
         return ends;
@@ -319,10 +318,10 @@ fn block_ends(ctx: &Ctx, block: ExprId, stmts: Range<StmtId>) -> Vec<ExprId> {
 /// where an end of the block was reached; the entry of a block is on the stack
 /// only while its statements are elaborated, and the last entry is the
 /// innermost.
-pub struct BlockEnd {
+pub struct BlockEnd<'r> {
     block: ExprId,
     outer: usize,
-    written: Vec<(Symbol, Value)>,
+    written: Vec<(Symbol, Value<'r>)>,
 }
 
 /// The innermost block whose statements are being elaborated.
@@ -330,14 +329,14 @@ pub struct BlockEnd {
 /// # Called by
 ///
 /// `crate::memory::bind_alloca`, `crate::hoist::cells_of_binding`.
-pub fn innermost_block(ctx: &mut Ctx) -> Option<ExprId> {
+pub fn innermost_block<'r>(ctx: &mut Ctx<'_, 'r>) -> Option<ExprId> {
     ctx.block_ends().last().map(|end| end.block)
 }
 
 /// Notes, at an end of `block`, the locals from outside it that it wrote,
 /// with the type each has there. Not what it holds: that is read where the
 /// block's tuple is built, and reading it here would count a use of it.
-fn note_block_end(ctx: &mut Ctx, block: ExprId) {
+fn note_block_end<'r>(ctx: &mut Ctx<'_, 'r>, block: ExprId) {
     let Some(outer) = ctx
         .block_ends()
         .last()
@@ -351,7 +350,7 @@ fn note_block_end(ctx: &mut Ctx, block: ExprId) {
         let ty = ctx
             .lookup_local(sym)
             .and_then(|index| ctx.local(index))
-            .map(|local| local.ty.clone());
+            .map(|local| local.ty);
         if let Some(ty) = ty {
             found.push((sym, ty));
         }
@@ -370,7 +369,7 @@ fn note_block_end(ctx: &mut Ctx, block: ExprId) {
 /// (LUS2032), so each is a write, the newest first. A token the checker
 /// gave back under the name of the one it took is no write
 /// ([`crate::ctx::Local::given_back`]).
-fn names_written(ctx: &Ctx, outer: usize) -> Vec<Symbol> {
+fn names_written<'r>(ctx: &Ctx<'_, 'r>, outer: usize) -> Vec<Symbol> {
     let mut found: Vec<Symbol> = Vec::new();
     let inner = ctx.locals().get(outer..).unwrap_or_default();
     for local in inner.iter().rev() {
@@ -399,18 +398,18 @@ fn names_written(ctx: &Ctx, outer: usize) -> Vec<Symbol> {
 /// The tuple a block left: its type, and what each field after the value
 /// is the new content of.
 #[derive(Clone)]
-struct Tupled {
-    ty: Value,
-    fields: Vec<crate::changes::Rebind>,
+struct Tupled<'r> {
+    ty: Value<'r>,
+    fields: Vec<crate::changes::Rebind<'r>>,
 }
 
 /// The type a block in front of its statement is checked against.
 #[derive(Clone)]
-enum Front {
+enum Front<'r> {
     /// The type a binding declares.
     Declared(ExprId),
     /// The type its place asks for.
-    Expected(Value),
+    Expected(Value<'r>),
     /// None: the block gives it.
     Inferred,
 }
@@ -418,7 +417,7 @@ enum Front {
 /// The block that is the whole value of a statement: it runs first, so it
 /// can be bound in front of the statement with no change of order
 /// (`lang.md` 2.7).
-fn front_of(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Front)> {
+fn front_of<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<(ExprId, Front<'r>)> {
     let (value, front) = match ctx.stmt(stmt) {
         // A pattern takes the value apart after the block gave it, and the
         // `else` branches run after it too.
@@ -442,19 +441,19 @@ fn front_of(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Front)> {
 /// each is then bound again from its field, so it runs once, and the use of
 /// the block is the first field (`lang.md` 2.7). When it
 /// changes none, it is elaborated where it stands.
-fn block_in_front(
-    ctx: &mut Ctx,
-    (block, whole): (ExprId, &Value),
-    front: Front,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+fn block_in_front<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (block, whole): (ExprId, &Value<'r>),
+    front: Front<'r>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     // The operators in the start values of a loop, and in the scrutinee of
     // a `match`, are bound in front of the statement before the loop or the
     // `match` is (`lang.md` 2.12), and the statement's own point finds them
     // bound.
     if matches!(ctx.expr(block), Expr::Loop(_) | Expr::Match { .. }) {
         // The point may be elaborated again, with a call bound in front.
-        let mut inner = |ctx: &mut Ctx| in_front(ctx, block, front.clone(), body);
+        let mut inner = |ctx: &mut Ctx<'_, 'r>| in_front(ctx, block, front.clone(), body);
         return hoist::point(ctx, &[block], None, Some(whole), &mut inner);
     }
     in_front(ctx, block, front, body)
@@ -462,12 +461,12 @@ fn block_in_front(
 
 /// The block or the loop in front of its statement, once the operators of
 /// a loop are bound.
-fn in_front(
-    ctx: &mut Ctx,
+fn in_front<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     block: ExprId,
-    front: Front,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    front: Front<'r>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let shape = match ctx.expr(block) {
         Expr::Block { stmts, tail } => Some((stmts, tail)),
         Expr::Loop(_) | Expr::Match { .. } => None,
@@ -509,7 +508,7 @@ fn in_front(
     // Each branch of a `match` leaves the same tuple: its value and every
     // local from outside that any branch changes, as it leaves
     // them (`lang.md` 2.6 and 2.7).
-    let mut asked = expected.clone();
+    let mut asked = expected;
     let mut carried = None;
     // Whether the branches are held to the tokens the first one leaves
     // (`lang.md` 2.6).
@@ -541,7 +540,7 @@ fn in_front(
         if changed.is_empty() && leaving.is_empty() {
             // The walk is the elaboration: the statement reads its term.
             if let Some(term) = kept {
-                ctx.set_in_front(block, Some(InFront::Made(term, expected.clone())));
+                ctx.set_in_front(block, Some(InFront::Made(term, expected)));
                 let made = body(ctx);
                 ctx.set_in_front(block, None);
                 return made;
@@ -562,7 +561,7 @@ fn in_front(
         let tuple_ty = crate::loops::carried_tuple(ctx, first, &changed, &leaving, origin)?;
         asked = ctx.eval(tuple_ty)?;
         frame.made = Some(Tupled {
-            ty: asked.clone(),
+            ty: asked,
             fields: changed.iter().map(crate::loops::Carried::rebind).collect(),
         });
         match found {
@@ -608,7 +607,7 @@ fn in_front(
     let defaulted = inferred && matches!(ctx.force(&expected)?, Value::Flex(..));
     if defaulted {
         let (unit, _) = unit_of(ctx, ctx.expr_loc(block))?;
-        let none = lus_core::value::Args::from(Vec::new());
+        let none = ctx.cx().region().run(Vec::new());
         ctx.unify(origin, &expected, &Value::TypeCon(unit, none))?;
     }
     let Some(Tupled { ty, fields }) = frame.and_then(|frame| frame.made) else {
@@ -622,7 +621,7 @@ fn in_front(
             && matches!(ctx.expr(block), Expr::Loop(_))
             && !crate::hoist::binds_before(ctx, block)
         {
-            ctx.set_in_front(block, Some(InFront::Made(term, expected.clone())));
+            ctx.set_in_front(block, Some(InFront::Made(term, expected)));
             let made = body(ctx);
             ctx.set_in_front(block, None);
             return made;
@@ -679,7 +678,7 @@ fn in_front(
 
 /// Marks each field of a `match`'s tuple that every branch left the same,
 /// written in scope here, with that content: the field needs no read.
-fn agreed(ctx: &mut Ctx, frame: &mut TupleFrame) -> Elab<()> {
+fn agreed<'r>(ctx: &mut Ctx<'_, 'r>, frame: &mut TupleFrame<'r>) -> Elab<'r, ()> {
     let Some(made) = frame.made.as_mut() else {
         return Ok(());
     };
@@ -762,12 +761,12 @@ fn agreed(ctx: &mut Ctx, frame: &mut TupleFrame) -> Elab<()> {
 /// # Called by
 ///
 /// `crate::expr::infer`, `crate::expr::check_form`.
-pub fn nested(
-    ctx: &mut Ctx,
+pub fn nested<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
-    expected: Option<&Value>,
-    make: &mut dyn FnMut(&mut Ctx) -> Elab<(TermId, Value)>,
-) -> Elab<(TermId, Value)> {
+    expected: Option<&Value<'r>>,
+    make: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, (TermId, Value<'r>)>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let bindable = !ctx.binds_first(expr)
         && ctx.point_binds(expr)
         && !ctx.is_point_root(expr)
@@ -838,11 +837,11 @@ const NESTED_UNBOUND: &str =
 /// # Called by
 ///
 /// `crate::hoist::bindings`.
-pub fn bound_in_front(
-    ctx: &mut Ctx,
+pub fn bound_in_front<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let front = match ctx.bind_type(expr) {
         Some(ty) => Front::Expected(ty),
         None => Front::Inferred,
@@ -862,24 +861,17 @@ pub fn bound_in_front(
 /// # Called by
 ///
 /// `crate::hoist::bindings`.
-pub fn read_in_front(
-    ctx: &mut Ctx,
+pub fn read_in_front<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let origin = ctx.origin_of_expr(expr);
     let (term, found) = infer(ctx, expr)?;
     let ty_term = ctx.quote(&found)?;
     let value = ctx.eval(term)?;
     let locals = ctx.locals_len();
-    let level = bring(
-        ctx,
-        None,
-        crate::content::HIDDEN,
-        found.clone(),
-        term,
-        value,
-    )?;
+    let level = bring(ctx, None, crate::content::HIDDEN, found, term, value)?;
     ctx.set_in_front(expr, Some(InFront::Part(level, found)));
     let made = body(ctx);
     ctx.set_in_front(expr, None);
@@ -898,7 +890,7 @@ pub fn read_in_front(
 /// A block in front of its statement, elaborated as the one branch of a
 /// `match` whose body it is (`lang.md` 2.7): its ends give what the branch
 /// gives.
-fn one_branch(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
+fn one_branch<'r>(ctx: &mut Ctx<'_, 'r>, block: ExprId, expected: &Value<'r>) -> Elab<'r, TermId> {
     let was = ctx.set_own_path(Some(block));
     let made = check(ctx, block, expected);
     ctx.set_own_path(was);
@@ -912,12 +904,12 @@ fn one_branch(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
 /// there is a token to leave: one in scope where the `match` starts, or one
 /// that a branch brings into scope. A `match` with neither is walked as it
 /// was before there were tokens.
-fn match_changes(
-    ctx: &mut Ctx,
+fn match_changes<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     block: ExprId,
     bodies: &[ExprId],
-    expected: &Value,
-) -> Elab<Walked> {
+    expected: &Value<'r>,
+) -> Elab<'r, Walked<'r>> {
     let around = crate::meets::tokens_around(ctx)?;
     let walked = match_walk(ctx, block, bodies, expected, around)?;
     if walked.kept.is_some() || around || !walked.brought {
@@ -927,11 +919,11 @@ fn match_changes(
 }
 
 /// What one walk of a `match` found.
-struct Walked {
+struct Walked<'r> {
     /// The locals from outside that the branches change.
-    carried: Vec<crate::loops::Carried>,
+    carried: Vec<crate::loops::Carried<'r>>,
     /// What the branches leave, when the walk probed.
-    found: Option<crate::meets::Found>,
+    found: Option<crate::meets::Found<'r>>,
     /// Whether the walk brought a token into scope.
     brought: bool,
     /// The term of the `match`, when the walk was kept as its elaboration.
@@ -946,13 +938,13 @@ struct Walked {
 /// the branches leave nothing beside their value, no end of a path holds
 /// what the branches, held to that, would refuse (`lang.md` 2.6), and the
 /// statement binds nothing in front of the `match`.
-fn match_walk(
-    ctx: &mut Ctx,
+fn match_walk<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     block: ExprId,
     bodies: &[ExprId],
-    expected: &Value,
+    expected: &Value<'r>,
     probes: bool,
-) -> Elab<Walked> {
+) -> Elab<'r, Walked<'r>> {
     ctx.counts_mut().walks += 1;
     let checkpoint = ctx.checkpoint();
     let marks = ctx.changes_mark();
@@ -1022,13 +1014,13 @@ fn match_walk(
 /// in scope where the `match` starts; one that names what only a branch
 /// has does not leave it (`lang.md` 2.6). Every branch gives that type,
 /// which [`branch_tuple`] checks.
-fn left_types(
-    ctx: &mut Ctx,
+fn left_types<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     block: ExprId,
     depth: Lvl,
-    mut carried: Vec<crate::loops::Carried>,
-    changes: &[crate::changes::Rebind],
-) -> Elab<Vec<crate::loops::Carried>> {
+    mut carried: Vec<crate::loops::Carried<'r>>,
+    changes: &[crate::changes::Rebind<'r>],
+) -> Elab<'r, Vec<crate::loops::Carried<'r>>> {
     for one in &mut carried {
         let Some(rebind) = changes.iter().find(|rebind| rebind.local == one.sym) else {
             continue;
@@ -1056,7 +1048,11 @@ fn left_types(
 
 /// LUS4023: a local whose type, as a branch or a block leaves it, names
 /// what only that branch has (`lang.md` 2.6).
-fn type_names_the_branch(ctx: &mut Ctx, block: ExprId, one: &crate::loops::Carried) -> ElabError {
+fn type_names_the_branch<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    block: ExprId,
+    one: &crate::loops::Carried<'r>,
+) -> ElabError<'r> {
     let text = ctx.text(one.sym).to_string();
     let message = format!(
         "`{text}` leaves with a type that names what only the branch has: give it in the value of the branch"
@@ -1085,7 +1081,11 @@ fn type_names_the_branch(ctx: &mut Ctx, block: ExprId, one: &crate::loops::Carri
 /// # Called by
 ///
 /// `crate::matching::body_of`.
-pub fn enter_branch(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> Elab<Option<Value>> {
+pub fn enter_branch<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    body: Option<ExprId>,
+    expected: &Value<'r>,
+) -> Elab<'r, Option<Value<'r>>> {
     let Some(body) = body else {
         return Ok(None);
     };
@@ -1131,7 +1131,7 @@ pub fn enter_branch(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> El
 /// # Called by
 ///
 /// `crate::matching::body_of`.
-pub fn leave_branch(ctx: &mut Ctx) {
+pub fn leave_branch<'r>(ctx: &mut Ctx<'_, 'r>) {
     ctx.tuple_frames().pop();
 }
 
@@ -1147,7 +1147,10 @@ pub fn leave_branch(ctx: &mut Ctx) {
 /// [`check_block`], [`infer_block`], `crate::matching::infer_match`,
 /// `crate::matching::check_match`, `crate::loops::infer_loop`,
 /// `crate::loops::check_loop`.
-pub fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Value)>> {
+pub fn in_front_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    block: ExprId,
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     let (level, ty) = match ctx.in_front(block) {
         Some(InFront::Block(level, ty)) => (level, ty),
         Some(InFront::Made(term, ty)) => return Ok(Some((term, ty))),
@@ -1176,7 +1179,10 @@ pub fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Valu
 /// # Called by
 ///
 /// `crate::expr::infer`, `crate::expr::check`.
-pub fn bound_part_use(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
+pub fn bound_part_use<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     let Some(InFront::Part(level, ty)) = ctx.in_front(expr) else {
         return Ok(None);
     };
@@ -1209,7 +1215,12 @@ pub fn bound_part_use(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value
 /// [`nested`], [`left_types`], `crate::meets::end_of_probed_path`,
 /// `crate::meets::held_at_this_end`, `crate::meets::end_of_branch`,
 /// `crate::memory::side_not_full_by_case`.
-pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<Option<Value>> {
+pub(crate) fn settled<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    depth: Lvl,
+    rec: u32,
+) -> Elab<'r, Option<Value<'r>>> {
     use lus_core::value::{Elim, Head, Spine};
     if rec >= lus_core::error::MAX_DEPTH {
         return Err(ElabError::Core(CoreError::TooDeep));
@@ -1224,17 +1235,15 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
     }
     let forced = ctx.force(ty)?;
     Ok(match &forced {
-        Value::TypeCon(id, list) => {
-            settled_all(ctx, list, depth, rec)?.map(|made| Value::TypeCon(*id, made.into()))
-        }
-        Value::Ctor(id, list) => {
-            settled_all(ctx, list, depth, rec)?.map(|made| Value::Ctor(*id, made.into()))
-        }
-        Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Some(forced.clone()),
+        Value::TypeCon(id, list) => settled_all(ctx, list, depth, rec)?
+            .map(|made| Value::TypeCon(*id, ctx.cx().region().run(made))),
+        Value::Ctor(id, list) => settled_all(ctx, list, depth, rec)?
+            .map(|made| Value::Ctor(*id, ctx.cx().region().run(made))),
+        Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Some(forced),
         // A part is a number, and the bytes of a literal are a constant: a
         // built-in form that holds no value names nothing (`lang.md` 2.10).
         Value::Rigid(Head::Form(form), spine) if spine.is_empty() && form.values().is_empty() => {
-            Some(forced.clone())
+            Some(forced)
         }
         Value::Rigid(head, spine) => {
             let below = match head {
@@ -1259,17 +1268,17 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
                     _ => return Ok(None),
                 };
                 match settled_all(ctx, list, depth, rec)? {
-                    Some(list) => made.push(Elim::App(list.into())),
+                    Some(list) => made.push(Elim::App(ctx.cx().region().run(list))),
                     None => return Ok(None),
                 }
             }
-            Some(Value::Rigid(head.clone(), Spine::from(made)))
+            Some(Value::Rigid(*head, Spine::of(ctx.cx().region(), &made)))
         }
         Value::Array(parts) => {
             let elem = settled(ctx, &parts.0, depth, rec + 1)?;
             let len = settled(ctx, &parts.1, depth, rec + 1)?;
             match (elem, len) {
-                (Some(elem), Some(len)) => Some(Value::Array(std::rc::Rc::new((elem, len)))),
+                (Some(elem), Some(len)) => Some(Value::Array(ctx.cx().region().alloc((elem, len)))),
                 _ => None,
             }
         }
@@ -1286,7 +1295,11 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
 /// it made. Its terms are in the store, and [`Ctx::rewind_keeping_terms`]
 /// keeps them when that walk is undone: [`Ctx::kept_terms`] counts each
 /// such value.
-fn settled_match(ctx: &mut Ctx, value: &Value, depth: Lvl) -> Elab<Option<Value>> {
+fn settled_match<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    value: &Value<'r>,
+    depth: Lvl,
+) -> Elab<'r, Option<Value<'r>>> {
     let here = ctx.depth();
     let term = ctx.quote(value)?;
     if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some() {
@@ -1308,13 +1321,13 @@ fn settled_match(ctx: &mut Ctx, value: &Value, depth: Lvl) -> Elab<Option<Value>
 
 /// A call of the global `id` with the arguments of `spine`, each
 /// [`settled`], or `None` when one is not or the spine is no list of calls.
-fn settled_call(
-    ctx: &mut Ctx,
+fn settled_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     id: lus_core::ids::GlobalId,
-    spine: &[lus_core::value::Elim],
+    spine: &[lus_core::value::Elim<'r>],
     depth: Lvl,
     rec: u32,
-) -> Elab<Option<Value>> {
+) -> Elab<'r, Option<Value<'r>>> {
     let head = ctx.add(Term::Global(id), Origin::CHECKER);
     let mut made = ctx.eval(head)?;
     for elim in spine {
@@ -1324,13 +1337,18 @@ fn settled_call(
         let Some(list) = settled_all(ctx, list, depth, rec)? else {
             return Ok(None);
         };
-        made = lus_core::eval::apply(ctx.cx(), made, list.into())?;
+        made = lus_core::eval::apply(ctx.cx(), made, ctx.cx().region().run(list))?;
     }
     Ok(Some(made))
 }
 
 /// [`settled`] of each value of a list, or `None` when one is not.
-fn settled_all(ctx: &mut Ctx, list: &[Value], depth: Lvl, rec: u32) -> Elab<Option<Vec<Value>>> {
+fn settled_all<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    list: &[Value<'r>],
+    depth: Lvl,
+    rec: u32,
+) -> Elab<'r, Option<Vec<Value<'r>>>> {
     let mut made = Vec::with_capacity(list.len());
     for one in list {
         match settled(ctx, one, depth, rec + 1)? {
@@ -1344,7 +1362,12 @@ fn settled_all(ctx: &mut Ctx, list: &[Value], depth: Lvl, rec: u32) -> Elab<Opti
 /// The value of a block whose changes leave in a tuple: the tuple of `value`
 /// and of the locals from outside it as it leaves them (`lang.md` 2.7). Any
 /// other block's value is `value` itself.
-fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab<TermId> {
+fn tupled<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    block: ExprId,
+    value: TermId,
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     let Some(frame) = ctx
         .tuple_frames()
         .last()
@@ -1377,7 +1400,7 @@ fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab
     let first = ctx.quote(expected)?;
     binders.push(Binder::new(ctx.no_name(), first, Written::None, false));
     terms.push(value);
-    ctx.push_bound(None, crate::content::HIDDEN, expected.clone(), None);
+    ctx.push_bound(None, crate::content::HIDDEN, *expected, None);
     // Each field's type is read under the fields before it, as a telescope's
     // binder is.
     let mut made = Ok(());
@@ -1391,7 +1414,7 @@ fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab
         };
         binders.push(Binder::new(rebind.name, ty, Written::None, false));
         terms.push(*term);
-        ctx.push_bound(None, rebind.name, rebind.ty.clone(), None);
+        ctx.push_bound(None, rebind.name, rebind.ty, None);
     }
     ctx.truncate_locals(locals);
     made?;
@@ -1414,13 +1437,13 @@ fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab
 
 /// The tuple a branch of a `match` leaves: its value, then each local the
 /// branches change as this one leaves it (`lang.md` 2.7).
-fn branch_tuple(
-    ctx: &mut Ctx,
+fn branch_tuple<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     value: TermId,
-    expected: &Value,
-    fixed: &[crate::loops::Carried],
+    expected: &Value<'r>,
+    fixed: &[crate::loops::Carried<'r>],
     origin: Origin,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let mut terms = Vec::with_capacity(fixed.len() + 1);
     terms.push(value);
     for one in fixed {
@@ -1464,11 +1487,11 @@ fn branch_tuple(
 /// # Called by
 ///
 /// `crate::loops::loop_term`.
-pub fn front_made(
-    ctx: &mut Ctx,
+pub fn front_made<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
-    ty: Value,
-    fields: Vec<crate::changes::Rebind>,
+    ty: Value<'r>,
+    fields: Vec<crate::changes::Rebind<'r>>,
 ) -> bool {
     match ctx
         .tuple_frames()
@@ -1489,7 +1512,7 @@ pub fn front_made(
 /// # Cost
 ///
 /// Constant time: it clears the tuple of the innermost frame.
-pub fn front_unmade(ctx: &mut Ctx, expr: ExprId) {
+pub fn front_unmade<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) {
     if let Some(frame) = ctx
         .tuple_frames()
         .last_mut()
@@ -1500,7 +1523,10 @@ pub fn front_unmade(ctx: &mut Ctx, expr: ExprId) {
 }
 
 /// Whether a change a block leaves is one its tuple carries.
-fn in_the_tuple(carried: &[crate::changes::Rebind], rebind: &crate::changes::Rebind) -> bool {
+fn in_the_tuple<'r>(
+    carried: &[crate::changes::Rebind<'r>],
+    rebind: &crate::changes::Rebind<'r>,
+) -> bool {
     carried.iter().any(|field| field.local == rebind.local)
 }
 
@@ -1511,7 +1537,7 @@ const NOT_A_COPY: &str =
     "a value written inside a block to a local from outside it that is not a name or a literal";
 
 /// The level of the local of that name in scope, when it binds one.
-fn local_level(ctx: &Ctx, sym: Symbol) -> Option<Lvl> {
+fn local_level<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol) -> Option<Lvl> {
     let local = ctx.local(ctx.lookup_local(sym)?)?;
     local.kind.binds().then_some(local.level)
 }
@@ -1520,12 +1546,12 @@ fn local_level(ctx: &Ctx, sym: Symbol) -> Option<Lvl> {
 /// wrote, as rebinds of those locals, read where the block ends. A value
 /// the block's last statement left for its statement to bind is in `left`
 /// already, and newer.
-fn written_outside(
-    ctx: &mut Ctx,
+fn written_outside<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (outer, depth): (usize, Lvl),
-    left: &[crate::changes::Rebind],
+    left: &[crate::changes::Rebind<'r>],
     at: Loc,
-) -> Elab<Vec<(crate::changes::Rebind, Option<TermId>)>> {
+) -> Elab<'r, Vec<(crate::changes::Rebind<'r>, Option<TermId>)>> {
     let found = names_written(ctx, outer);
     // A record from outside the block with a field written in it.
     let opened = ctx.opened_since(outer);
@@ -1540,7 +1566,7 @@ fn written_outside(
         let origin = Origin::CHECKER;
         let (term, _) = ctx.local_use(index, origin)?;
         let value = ctx.eval(term)?;
-        let ty = ctx.local(index).map(|local| local.ty.clone());
+        let ty = ctx.local(index).map(|local| local.ty);
         let Some(ty) = ty else {
             continue;
         };
@@ -1580,7 +1606,7 @@ fn written_outside(
                     .locals()
                     .iter()
                     .find(|local| local.kind.binds() && local.level == level)
-                    .map(|local| local.ty.clone())
+                    .map(|local| local.ty)
                     .ok_or(ElabError::Core(CoreError::BadId))?;
                 (ty, Value::var(level), None)
             }
@@ -1601,13 +1627,13 @@ fn written_outside(
 /// in it. It runs again after the statement, so only a value that copies
 /// with no effect and names nothing of the block is bound there; any other
 /// is not built, and a read of the local after it is refused.
-fn local_rebind(
-    ctx: &mut Ctx,
+fn local_rebind<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     sym: Symbol,
-    (ty, value): (Value, Value),
+    (ty, value): (Value<'r>, Value<'r>),
     depth: Lvl,
     at: Loc,
-) -> crate::changes::Rebind {
+) -> crate::changes::Rebind<'r> {
     let name = ctx.name(sym);
     let branch = (!copies(&value, depth)).then_some(Branched {
         at,
@@ -1626,7 +1652,7 @@ fn local_rebind(
 /// Whether a value is a copy of what is in scope outside the block, which
 /// runs again at no cost and with no effect: a variable from outside, a
 /// literal, a type, or a constructor or a tuple of those.
-fn copies(value: &Value, depth: Lvl) -> bool {
+fn copies<'r>(value: &Value<'r>, depth: Lvl) -> bool {
     match value {
         Value::Rigid(lus_core::value::Head::Var(level), spine) => {
             *level < depth && spine.is_empty()
@@ -1646,8 +1672,8 @@ fn copies(value: &Value, depth: Lvl) -> bool {
 /// Whether the type and the value of a change read only what is in scope
 /// here: a value a block left can name a local of that block, which the
 /// statement after it cannot bind.
-fn reads_outside(ctx: &mut Ctx, rebind: &crate::changes::Rebind) -> Elab<bool> {
-    let fits = |ctx: &mut Ctx, value: &Value| match ctx.quote(value) {
+fn reads_outside<'r>(ctx: &mut Ctx<'_, 'r>, rebind: &crate::changes::Rebind<'r>) -> Elab<'r, bool> {
+    let fits = |ctx: &mut Ctx<'_, 'r>, value: &Value<'r>| match ctx.quote(value) {
         Ok(_) => Ok(true),
         Err(ElabError::Core(lus_core::error::CoreError::BadId)) => Ok(false),
         Err(error) => Err(error),
@@ -1664,7 +1690,7 @@ fn reads_outside(ctx: &mut Ctx, rebind: &crate::changes::Rebind) -> Elab<bool> {
 /// # Called by
 ///
 /// [`check_block`], `crate::checker_call::stand`.
-pub(crate) fn innermost_loop(ctx: &Ctx) -> Option<lus_core::ids::Lvl> {
+pub(crate) fn innermost_loop<'r>(ctx: &Ctx<'_, 'r>) -> Option<lus_core::ids::Lvl> {
     ctx.locals()
         .iter()
         .rev()
@@ -1682,12 +1708,12 @@ pub(crate) fn innermost_loop(ctx: &Ctx) -> Option<lus_core::ids::Lvl> {
 /// # Called by
 ///
 /// `crate::expr::infer`.
-pub fn infer_block(
-    ctx: &mut Ctx,
+pub fn infer_block<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     stmts: Range<StmtId>,
     tail: Option<ExprId>,
-) -> Elab<(TermId, Value)> {
+) -> Elab<'r, (TermId, Value<'r>)> {
     if let Some(found) = in_front_value(ctx, expr)? {
         return Ok(found);
     }
@@ -1703,13 +1729,13 @@ pub fn infer_block(
 /// or a move of the checker (`lang.md` 4.6). That is written in front of
 /// the statement, so the statement is elaborated again under it, from the
 /// scope as it stood before the first attempt.
-fn statements(
-    ctx: &mut Ctx,
+fn statements<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     block: ExprId,
     stmts: &[StmtId],
     tail: Option<ExprId>,
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     // What holds of the tokens in scope is stated in front of the statement
     // (`lang.md` 4.6), at the place of what comes next.
     let origin = match (stmts.first(), tail) {
@@ -1753,14 +1779,18 @@ fn statements(
 ///
 /// [`statements`], [`statements_in_scope`], [`one_statement`],
 /// `crate::matching::branch_body`.
-pub(crate) fn made_type(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<Value> {
+pub(crate) fn made_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    block: ExprId,
+    expected: &Value<'r>,
+) -> Elab<'r, Value<'r>> {
     let fixed = ctx
         .tuple_frames()
         .last()
         .filter(|frame| frame.block == block && frame.made.is_none())
         .and_then(|frame| frame.fixed.clone());
     let Some(fixed) = fixed else {
-        return Ok(expected.clone());
+        return Ok(*expected);
     };
     let origin = ctx.origin_of_expr(block);
     let first = ctx.quote(expected)?;
@@ -1774,13 +1804,13 @@ pub(crate) fn made_type(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<
 /// rest together.
 ///
 /// The tail is a hoist point of its own, after the last statement.
-fn statements_in_scope(
-    ctx: &mut Ctx,
+fn statements_in_scope<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     block: ExprId,
     stmts: &[StmtId],
     tail: Option<ExprId>,
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     // The statement before ends here: a token it asks that waited on an
     // unknown is found now (`lang.md` 4.6).
     let floor = ctx.request_floor();
@@ -1836,7 +1866,8 @@ fn statements_in_scope(
             // block gives what it gives (`lang.md` 2.10).
             return crate::memory::end_cells(ctx, block, expected, &mut |ctx| {
                 note_block_end(ctx, block);
-                let mut unit = |ctx: &mut Ctx, expected: &Value| no_value(ctx, block, expected);
+                let mut unit =
+                    |ctx: &mut Ctx<'_, 'r>, expected: &Value<'r>| no_value(ctx, block, expected);
                 if let Some(made) = crate::loops::exit_no_value(ctx, block, expected, &mut unit)? {
                     return Ok(made);
                 }
@@ -1845,7 +1876,7 @@ fn statements_in_scope(
                 tupled(ctx, block, made, expected)
             });
         };
-        let mut inner = |ctx: &mut Ctx| {
+        let mut inner = |ctx: &mut Ctx<'_, 'r>| {
             // The cells of the locals whose scope gives its value here end
             // before it is given (`lang.md` 2.10).
             crate::memory::end_cells(ctx, tail, expected, &mut |ctx| {
@@ -1864,9 +1895,10 @@ fn statements_in_scope(
         // The bindings in front of the tail wrap the tuple the block ends
         // in, and an operator of two literals there is still of the type of
         // the value (`lang.md` 2.12).
-        let mut whole =
-            |ctx: &mut Ctx| hoist::tail_point_of(ctx, tail, (Some(&rest_ty), expected), &mut inner);
-        let front = Front::Expected(expected.clone());
+        let mut whole = |ctx: &mut Ctx<'_, 'r>| {
+            hoist::tail_point_of(ctx, tail, (Some(&rest_ty), expected), &mut inner)
+        };
+        let front = Front::Expected(*expected);
         return block_in_front(ctx, (tail, &rest_ty), front, &mut whole);
     };
     written_local(ctx, stmt)?;
@@ -1879,7 +1911,7 @@ fn statements_in_scope(
         roots = parts;
     }
     let names = operator_binding(ctx, stmt);
-    let mut inner = |ctx: &mut Ctx| one_statement(ctx, block, stmt, rest, tail, expected);
+    let mut inner = |ctx: &mut Ctx<'_, 'r>| one_statement(ctx, block, stmt, rest, tail, expected);
     let own = own_value(ctx, stmt);
     // The value of a binding that declares its type has that type.
     let root = match ctx.stmt(stmt) {
@@ -1888,7 +1920,7 @@ fn statements_in_scope(
         } => hoist::Root::Declared(declared),
         _ => hoist::Root::None,
     };
-    let mut whole = |ctx: &mut Ctx| {
+    let mut whole = |ctx: &mut Ctx<'_, 'r>| {
         hoist::point_of(ctx, &roots, (names, root), own, Some(&rest_ty), &mut inner)
     };
     match front_of(ctx, stmt) {
@@ -1900,7 +1932,7 @@ fn statements_in_scope(
 /// The value of a block with no tail: the one value of the `Unit` of the
 /// prelude. A place that asks for a value of another type gets LUS2012
 /// (`lang.md` 2.7).
-fn no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
+fn no_value<'r>(ctx: &mut Ctx<'_, 'r>, block: ExprId, expected: &Value<'r>) -> Elab<'r, TermId> {
     let origin = ctx.origin_of_expr(block);
     // A result with no field in the program has nothing to write: the body
     // has no value, and the result is found at this exit (`lang.md` 2.5).
@@ -1927,7 +1959,7 @@ fn no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
 /// # Called by
 ///
 /// [`in_front`], `crate::memory::ends`, `crate::function::unit_type`.
-pub fn unit_of(ctx: &Ctx, at: Loc) -> Elab<(TypeConId, lus_core::ids::CtorId)> {
+pub fn unit_of<'r>(ctx: &Ctx<'_, 'r>, at: Loc) -> Elab<'r, (TypeConId, lus_core::ids::CtorId)> {
     let unit = ctx.cx().signature().builtins().type_con(Known::PreludeUnit);
     let ctor = unit.and_then(|unit| {
         let decl = ctx.cx().signature().type_con(unit)?;
@@ -1949,7 +1981,11 @@ pub fn unit_of(ctx: &Ctx, at: Loc) -> Elab<(TypeConId, lus_core::ids::CtorId)> {
 
 /// Whether the place asks for a value: its type is known and is not `Unit`.
 /// An unknown is settled by what the block gives.
-fn asks_for_a_value(ctx: &mut Ctx, expected: &Value, unit: TypeConId) -> Elab<bool> {
+fn asks_for_a_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expected: &Value<'r>,
+    unit: TypeConId,
+) -> Elab<'r, bool> {
     Ok(match ctx.force(expected)? {
         Value::Flex(..) => false,
         Value::TypeCon(id, args) => id != unit || !args.is_empty(),
@@ -1958,7 +1994,7 @@ fn asks_for_a_value(ctx: &mut Ctx, expected: &Value, unit: TypeConId) -> Elab<bo
 }
 
 /// Whether the place asks for no value: its type is `Unit`.
-fn asks_for_no_value(ctx: &mut Ctx, expected: &Value) -> Elab<bool> {
+fn asks_for_no_value<'r>(ctx: &mut Ctx<'_, 'r>, expected: &Value<'r>) -> Elab<'r, bool> {
     let unit = ctx.cx().signature().builtins().type_con(Known::PreludeUnit);
     Ok(match ctx.force(expected)? {
         Value::TypeCon(id, args) => Some(id) == unit && args.is_empty(),
@@ -1967,14 +2003,18 @@ fn asks_for_no_value(ctx: &mut Ctx, expected: &Value) -> Elab<bool> {
 }
 
 /// Whether a type is `Unit`: what a function with no `->` gives.
-fn is_unit(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+fn is_unit<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     asks_for_no_value(ctx, ty)
 }
 
 /// LUS2012: the block ends with `;`, a binding or nothing, and the place
 /// asks for a value (`lang.md` 2.7). The error points at what the block ends
 /// with.
-fn block_has_no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> ElabError {
+fn block_has_no_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    block: ExprId,
+    expected: &Value<'r>,
+) -> ElabError<'r> {
     let ends = match ctx.expr(block) {
         Expr::Block { stmts, .. } => ctx.stmt_list(stmts).last().copied(),
         _ => None,
@@ -2018,7 +2058,11 @@ fn block_has_no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> ElabErr
 /// # Called by
 ///
 /// [`statements_in_scope`], [`in_front`], `crate::loops::exit_leaf`.
-pub(crate) fn tail_value(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<TermId> {
+pub(crate) fn tail_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    tail: ExprId,
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     // The end of a path is asked what the path leaves, whatever the place
     // asks of its value (`lang.md` 2.6 and 2.14).
     if let Some(term) = crate::loops::exit_leaf(ctx, tail, expected)? {
@@ -2066,7 +2110,7 @@ pub(crate) fn tail_value(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<
 /// One [`check`]; where the tail is a call and the place hides a trace, one
 /// [`Ctx::checkpoint`] before it, and on the failure that it reads, one
 /// [`Ctx::rewind`] and one [`crate::trace::tail_call`].
-fn checked_tail(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<TermId> {
+fn checked_tail<'r>(ctx: &mut Ctx<'_, 'r>, tail: ExprId, expected: &Value<'r>) -> Elab<'r, TermId> {
     if !crate::trace::is_tail_call(ctx, tail, expected)? {
         return check(ctx, tail, expected);
     }
@@ -2109,13 +2153,13 @@ fn checked_tail(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<TermId> {
 ///
 /// [`tail_value`], `crate::loops::exit_leaf`, `crate::memory::end_cells`,
 /// `crate::ctx::Ctx::make_end`.
-pub(crate) fn exited_end(
-    ctx: &mut Ctx,
+pub(crate) fn exited_end<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     term: TermId,
-    ty: &Value,
-    stated: &Value,
+    ty: &Value<'r>,
+    stated: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     let Some(exited) = ctx
         .cx()
         .signature()
@@ -2145,7 +2189,7 @@ pub(crate) fn exited_end(
         // A call is bound first, as a scrutinee that runs is (`lang.md`
         // 2.6).
         _ if bare => {
-            let ty = ctx.quote(&Value::TypeCon(exited, ThinRc::from(Vec::new())))?;
+            let ty = ctx.quote(&Value::TypeCon(exited, ctx.cx().region().run(Vec::new())))?;
             let var = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
             let body = no_branch_on(
                 ctx,
@@ -2183,7 +2227,7 @@ pub(crate) fn exited_end(
 }
 
 /// The bindings in front of a value, the outermost first.
-fn lets_of(ctx: &Ctx, term: TermId) -> Elab<Vec<LetData>> {
+fn lets_of<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> Elab<'r, Vec<LetData>> {
     let store = ctx.cx().store();
     let mut lets = Vec::new();
     let mut at = term;
@@ -2199,11 +2243,11 @@ fn lets_of(ctx: &Ctx, term: TermId) -> Elab<Vec<LetData>> {
 /// tuples and its constructors at any depth: the value holds what `exit`
 /// gave. `lets` are the bindings in front of the value, under which it
 /// stands.
-fn exited_inside(
-    ctx: &Ctx,
+fn exited_inside<'r>(
+    ctx: &Ctx<'_, 'r>,
     term: TermId,
     (exited, lets): (TypeConId, &[LetData]),
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     let store = ctx.cx().store();
     let fields = match store.term(term) {
         Some(Term::Var(ix)) => {
@@ -2224,7 +2268,11 @@ fn exited_inside(
 /// Whether the variable `ix`, under the bindings `lets` in front of the
 /// value, is of type `Exited`: a binding of them by the type it is written
 /// with, a local of the scope by its type.
-fn is_exited_var(ctx: &Ctx, ix: Ix, (exited, lets): (TypeConId, &[LetData])) -> Elab<bool> {
+fn is_exited_var<'r>(
+    ctx: &Ctx<'_, 'r>,
+    ix: Ix,
+    (exited, lets): (TypeConId, &[LetData]),
+) -> Elab<'r, bool> {
     let store = ctx.cx().store();
     let Some(from_inner) = (ix.0 as usize).checked_add(1) else {
         return Ok(false);
@@ -2265,7 +2313,7 @@ fn is_exited_var(ctx: &Ctx, ix: Ix, (exited, lets): (TypeConId, &[LetData])) -> 
 /// # Called by
 ///
 /// `crate::memory::end_cells`, `crate::ctx::Ctx::make_end`.
-pub(crate) fn is_exited_end(ctx: &Ctx, term: TermId) -> bool {
+pub(crate) fn is_exited_end<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     let exited = ctx
         .cx()
         .signature()
@@ -2292,13 +2340,13 @@ pub(crate) fn is_exited_end(ctx: &Ctx, term: TermId) -> bool {
 
 /// The `match` with no branch on an `Exited`, at the type `stated`, under
 /// `depth` binders.
-fn no_branch_on(
-    ctx: &mut Ctx,
+fn no_branch_on<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     (exited, scrutinee): (TypeConId, TermId),
     depth: Lvl,
-    stated: &Value,
+    stated: &Value<'r>,
     origin: Origin,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let under = Lvl(depth.0.saturating_add(1));
     let motive = quote(ctx.cx_mut(), under, stated, QuoteMode::Folded)?;
     let motive_name = ctx.no_name();
@@ -2319,7 +2367,11 @@ fn no_branch_on(
 
 /// LUS2027: the last expression has a value where none is asked for
 /// (`lang.md` 2.7).
-fn block_has_a_value(ctx: &mut Ctx, tail: ExprId, found: Option<&Value>) -> ElabError {
+fn block_has_a_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    tail: ExprId,
+    found: Option<&Value<'r>>,
+) -> ElabError<'r> {
     let loc = ctx.expr_loc(tail);
     let fix = "add a `;`, or write `-> T` on the function";
     let found = found.map(|found| {
@@ -2340,7 +2392,7 @@ fn block_has_a_value(ctx: &mut Ctx, tail: ExprId, found: Option<&Value>) -> Elab
 
 /// LUS2027: a binding of a call of a function with no `->`, which has no
 /// value to bind (`lang.md` 2.5).
-fn binding_of_no_value(ctx: &mut Ctx, value: ExprId, ty: &Value) -> Elab<()> {
+fn binding_of_no_value<'r>(ctx: &mut Ctx<'_, 'r>, value: ExprId, ty: &Value<'r>) -> Elab<'r, ()> {
     let Expr::Call { head, .. } = ctx.expr(value) else {
         return Ok(());
     };
@@ -2368,7 +2420,7 @@ fn binding_of_no_value(ctx: &mut Ctx, value: ExprId, ty: &Value) -> Elab<()> {
 /// A declared type, an `else`, or a pattern that is no plain name each make the
 /// statement more than the operator, and `<` and `==` give a `Dec`, whose
 /// binding may take the value apart. Those keep the statement of their own.
-fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
+fn operator_binding<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<(ExprId, Ident)> {
     let (name, value) = match ctx.stmt(stmt) {
         Stmt::Let {
             pat,
@@ -2410,7 +2462,7 @@ fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
 /// the source (`lang.md` 2.7). The value of a binding with a pattern or
 /// with exits is the scrutinee of a `match`, which is a path, so a call
 /// there is bound in front like any other.
-fn own_value(ctx: &Ctx, stmt: StmtId) -> Option<ExprId> {
+fn own_value<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<ExprId> {
     match ctx.stmt(stmt) {
         Stmt::Let {
             pat,
@@ -2443,14 +2495,14 @@ fn own_value(ctx: &Ctx, stmt: StmtId) -> Option<ExprId> {
 /// # Called by
 ///
 /// [`in_front`], [`read_in_front`], [`one_statement`], [`fact_of_statement`].
-pub(crate) fn bring(
-    ctx: &mut Ctx,
+pub(crate) fn bring<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     sym: Option<Symbol>,
     name: lus_core::ids::Name,
-    ty: Value,
+    ty: Value<'r>,
     term: TermId,
-    made: Value,
-) -> Elab<Lvl> {
+    made: Value<'r>,
+) -> Elab<'r, Lvl> {
     if lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)? {
         return Ok(ctx.push_bound(sym, name, ty, None));
     }
@@ -2470,7 +2522,7 @@ pub(crate) fn bring(
 /// The expressions of a statement that a hoist point covers. The declared type
 /// of a binding is not one of them: it stands in an erased position, where an
 /// operator is LUS2016.
-fn roots_of(ctx: &Ctx, stmt: StmtId) -> Vec<ExprId> {
+fn roots_of<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Vec<ExprId> {
     match ctx.stmt(stmt) {
         // The value of a constant is computed by the checker, and is a point
         // of its own, as a `const` is (`lang.md` 2.15).
@@ -2489,14 +2541,14 @@ fn roots_of(ctx: &Ctx, stmt: StmtId) -> Vec<ExprId> {
 }
 
 /// One statement and the rest of the block under it.
-fn one_statement(
-    ctx: &mut Ctx,
+fn one_statement<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     block: ExprId,
     stmt: StmtId,
     rest: &[StmtId],
     tail: Option<ExprId>,
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     let origin = ctx.origin_of_stmt(stmt);
     // What a statement wraps around the rest of the block is of the type the
     // rest makes.
@@ -2570,7 +2622,7 @@ fn one_statement(
                 crate::tokens::settle_statement(ctx, floor)?;
                 let first = ctx.locals_len();
                 let nodes = scope_nodes(rest, tail);
-                let mut body = |ctx: &mut Ctx| {
+                let mut body = |ctx: &mut Ctx<'_, 'r>| {
                     crate::memory::with_cells(ctx, first, &nodes, block, origin, &mut |ctx| {
                         statements(ctx, block, rest, tail, expected)
                     })
@@ -2590,7 +2642,7 @@ fn one_statement(
             let written_value = ctx.eval(scrutinee)?;
             // A binding is its value, and a literal where a type names it
             // is the list of its full cells (`lang.md` 2.10).
-            let made = crate::content::as_named(ctx, &scrutinee_ty, written_value.clone())?;
+            let made = crate::content::as_named(ctx, &scrutinee_ty, written_value)?;
             bring(ctx, Some(bound.sym), text, scrutinee_ty, scrutinee, made)?;
             if written == Written::Ghost {
                 ctx.mark_erased();
@@ -2677,7 +2729,7 @@ fn one_statement(
             };
             binding_of_no_value(ctx, value, &scrutinee_ty)?;
             if !steps.is_empty() {
-                let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, tail, expected);
+                let mut body = |ctx: &mut Ctx<'_, 'r>| statements(ctx, block, rest, tail, expected);
                 let written = (scrutinee, &scrutinee_ty);
                 return opened::rebind_target(ctx, stmt, (base, &steps), written, &mut body);
             }
@@ -2689,7 +2741,7 @@ fn one_statement(
                 .filter(|local| {
                     local.kind.binds() && local.mark != Some(lus_core::ids::Mark::Erased)
                 })
-                .map(|local| local.ty.clone());
+                .map(|local| local.ty);
             if let Some(before) = before
                 && crate::roles::class_here(ctx, &before)? != lus_core::class::Class4::Zero
                 && !fits(ctx, &before, &scrutinee_ty)?
@@ -2700,14 +2752,7 @@ fn one_statement(
             let text = ctx.name(base.sym);
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
-            bring(
-                ctx,
-                Some(base.sym),
-                text,
-                scrutinee_ty,
-                scrutinee,
-                made.clone(),
-            )?;
+            bring(ctx, Some(base.sym), text, scrutinee_ty, scrutinee, made)?;
             if constant {
                 ctx.mark_constant(made);
             }
@@ -2737,7 +2782,7 @@ fn one_statement(
 /// Whether a value of type `to` fits a local of type `from`: the two have one
 /// layout (`lang.md` 2.10), as 3.1 decides the lengths of their arrays. A type
 /// that still holds an unknown fits, and its check is left to the core.
-fn fits(ctx: &mut Ctx, from: &Value, to: &Value) -> Elab<bool> {
+fn fits<'r>(ctx: &mut Ctx<'_, 'r>, from: &Value<'r>, to: &Value<'r>) -> Elab<'r, bool> {
     let mut locals = ctx.scope_locals();
     let (cx, levels) = ctx.core_mut();
     match lus_core::check::typing::same_layout(cx, levels, &mut locals, from, to) {
@@ -2749,7 +2794,12 @@ fn fits(ctx: &mut Ctx, from: &Value, to: &Value) -> Elab<bool> {
 
 /// LUS4016: a value written to a local whose type has another layout
 /// (`lang.md` 2.10).
-fn does_not_fit(ctx: &mut Ctx, at: Loc, from: &Value, to: &Value) -> ElabError {
+fn does_not_fit<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: Loc,
+    from: &Value<'r>,
+    to: &Value<'r>,
+) -> ElabError<'r> {
     let names = ctx.names();
     let from = ctx.show(from, &names);
     let to = ctx.show(to, &names);
@@ -2777,7 +2827,7 @@ fn scope_nodes(rest: &[StmtId], tail: Option<ExprId>) -> Vec<NodeId> {
 /// target has now; any other value keeps its own, which may differ from
 /// the target's where the layout does not (`lang.md` 2.7 "Writes").
 /// Whether a binding statement declares a type `const T`.
-fn ty_declares_a_constant(ctx: &Ctx, stmt: StmtId) -> bool {
+fn ty_declares_a_constant<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> bool {
     let Stmt::Let {
         ty: Some(declared), ..
     } = ctx.stmt(stmt)
@@ -2790,7 +2840,7 @@ fn ty_declares_a_constant(ctx: &Ctx, stmt: StmtId) -> bool {
 
 /// Whether a write names a constant: a local of type `const T`, or a key
 /// (`lang.md` 2.15).
-fn writes_a_constant(ctx: &Ctx, target: ExprId) -> bool {
+fn writes_a_constant<'r>(ctx: &Ctx<'_, 'r>, target: ExprId) -> bool {
     let Expr::Name(name) = ctx.expr(target) else {
         return false;
     };
@@ -2802,7 +2852,11 @@ fn writes_a_constant(ctx: &Ctx, target: ExprId) -> bool {
 /// The new value of a constant: closed, and computed by the checker, on a
 /// path the checker decides, and not in the body of a loop that runs
 /// (`lang.md` 2.15).
-fn constant_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId, Value)> {
+fn constant_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    target: ExprId,
+    value: ExprId,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let text = crate::path::text_of(ctx, target);
     let around = if crate::block::innermost_loop(ctx).is_some() {
         Some("in the body of a loop that runs: write it before the loop")
@@ -2827,7 +2881,11 @@ fn constant_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId,
     Ok((term, ty))
 }
 
-fn written_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId, Value)> {
+fn written_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    target: ExprId,
+    value: ExprId,
+) -> Elab<'r, (TermId, Value<'r>)> {
     if !takes_the_target_type(ctx, value) {
         return infer(ctx, value);
     }
@@ -2838,7 +2896,7 @@ fn written_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId, 
 
 /// Whether an expression has no type of its own, so a write gives it the
 /// type of the target (`lang.md` 2.3).
-fn takes_the_target_type(ctx: &Ctx, expr: ExprId) -> bool {
+fn takes_the_target_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
     match ctx.expr(expr) {
         Expr::Number(_)
         | Expr::Negative(_)
@@ -2863,7 +2921,7 @@ enum Target {
 
 /// Reads the target of a write: a name followed by field, index and `.deref`
 /// steps.
-fn write_target(ctx: &Ctx, target: ExprId) -> Target {
+fn write_target<'r>(ctx: &Ctx<'_, 'r>, target: ExprId) -> Target {
     let mut steps = Vec::new();
     let mut at = target;
     // A path is as deep as the parser allows, which is far less than this.
@@ -2893,7 +2951,7 @@ fn write_target(ctx: &Ctx, target: ExprId) -> Target {
 /// Nothing in an erased position runs, so a write there changes nothing
 /// after it; a change the program wants is a statement of its own (`lang.md`
 /// 2.7). A local bound in the erased position is the position's own.
-fn erased_write(ctx: &Ctx, target: ExprId) -> Elab<()> {
+fn erased_write<'r>(ctx: &Ctx<'_, 'r>, target: ExprId) -> Elab<'r, ()> {
     if ctx.position() != Position::Erased {
         return Ok(());
     }
@@ -2939,7 +2997,7 @@ fn erased_write(ctx: &Ctx, target: ExprId) -> Elab<()> {
 /// # Called by
 ///
 /// [`statements_in_scope`], `crate::ctx::Ctx::read_of_local`.
-pub(crate) fn unbound_change(at: Loc, why: &str) -> ElabError {
+pub(crate) fn unbound_change<'r>(at: Loc, why: &str) -> ElabError<'r> {
     ElabError::at(
         codes::INTERNAL_ERROR,
         at,
@@ -2950,7 +3008,7 @@ pub(crate) fn unbound_change(at: Loc, why: &str) -> ElabError {
 /// The name a write gives a new value must be a local that is in scope
 /// already: `mut x = e;` writes and never creates (`lang.md` 2.7). Any other
 /// name is what a read of it would say.
-fn written_local(ctx: &mut Ctx, stmt: StmtId) -> Elab<()> {
+fn written_local<'r>(ctx: &mut Ctx<'_, 'r>, stmt: StmtId) -> Elab<'r, ()> {
     let Stmt::Write { target, .. } = ctx.stmt(stmt) else {
         return Ok(());
     };
@@ -2984,7 +3042,7 @@ fn written_local(ctx: &mut Ctx, stmt: StmtId) -> Elab<()> {
 /// A binding only creates: a name it binds that is already a local in scope
 /// is LUS2032, since there is no shadowing and a change is a write (`lang.md`
 /// 2.7).
-fn created_local(ctx: &mut Ctx, stmt: StmtId) -> Elab<()> {
+fn created_local<'r>(ctx: &mut Ctx<'_, 'r>, stmt: StmtId) -> Elab<'r, ()> {
     let Stmt::Let { pat, .. } = ctx.stmt(stmt) else {
         return Ok(());
     };
@@ -3021,12 +3079,12 @@ fn mentioned_after(ast: &Ast, name: Symbol, rest: &[StmtId], tail: Option<ExprId
 /// block. When the value is a fact of a goal form, that binding is the fact in
 /// scope, as `_ = e;` would be (`lang.md` 2.7 and 3.1), and an error names it
 /// by the statement.
-fn fact_of_statement(
-    ctx: &mut Ctx,
-    value: (ExprId, TermId, Value),
+fn fact_of_statement<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    value: (ExprId, TermId, Value<'r>),
     (origin, name): (Origin, Name),
-    rest: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    rest: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let (expr, term, ty) = value;
     let ty_term = ctx.quote(&ty)?;
     let made = ctx.eval(term)?;
@@ -3048,13 +3106,13 @@ fn fact_of_statement(
 /// Whether `_ = e;` binds a fact: its value is of a goal form of 3.1. Such a
 /// value is erased, so the pattern takes nothing apart, and the statement is
 /// `e;` (`lang.md` 2.7).
-fn is_fact(ctx: &Ctx, ty: &Value) -> bool {
+fn is_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
     decides_a_hole(ctx.cx(), ty, 0).is_some()
 }
 
 /// One binding around the rest of the block.
-fn binding_term(
-    ctx: &mut Ctx,
+fn binding_term<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     name: Name,
     ty: TermId,
     written: Written,
@@ -3076,12 +3134,12 @@ fn binding_term(
 /// declared type the type comes first and the value is checked against it.
 /// The value of a ghost binding is not in the running program (`lang.md`
 /// 1.2).
-fn binding(
-    ctx: &mut Ctx,
+fn binding<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     name: Option<Symbol>,
     ty: Option<ExprId>,
     value: ExprId,
-) -> Elab<(TermId, Value, Written)> {
+) -> Elab<'r, (TermId, Value<'r>, Written)> {
     // A `type` bound to a name is named after it (`lang.md` 2.4).
     if let Some(name) = name {
         crate::inductive::note_binding_name(ctx, value, name);

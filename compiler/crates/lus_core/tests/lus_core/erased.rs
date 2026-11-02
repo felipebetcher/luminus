@@ -28,6 +28,7 @@ use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId
 use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
     Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
@@ -352,19 +353,19 @@ impl Setup {
 
 /// The fixture moved into a context, with the tables the pass reads and
 /// writes.
-struct Run {
-    cx: Cx,
+struct Run<'r> {
+    cx: Cx<'r>,
     levels: LevelGraph,
     info: CheckInfo,
     /// The globals whose type has no size.
     no_size: Vec<GlobalId>,
 }
 
-impl Run {
-    fn of(mut s: Setup) -> Run {
+impl<'r> Run<'r> {
+    fn of(region: &'r Region, mut s: Setup) -> Run<'r> {
         let levels = s.b.level_graph();
         let no_size = vec![s.heap_id];
-        let cx = s.b.take_cx();
+        let cx = s.b.take_cx(region);
         Run {
             cx,
             levels,
@@ -386,11 +387,11 @@ impl Run {
         // A type of no size is one of the tokens, or one that a hypothesis in
         // scope covers (`lang.md` 3.3, the last rule), which the judgment
         // itself reads. Anything else has a size here.
-        let no_size = move |cx: &mut Cx,
+        let no_size = move |cx: &mut Cx<'r>,
                             levels: &mut LevelGraph,
                             depth: Lvl,
-                            value: &Value,
-                            known: &[Value]| {
+                            value: &Value<'r>,
+                            known: &[Value<'r>]| {
             for hypothesis in known {
                 if covers(cx, levels, depth, hypothesis, value, 0)? {
                     return Ok(None);
@@ -478,7 +479,8 @@ fn a_zero_function_written_to_run_whose_parameter_has_a_size_says_so_and_is_not_
     let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi_of(&[x], s.heap, PiClass::Zero);
     let take = s.b.declare("take", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[take]);
     // A result of class `1` says it was written to run, so handling a `u64`
     // is an error of its own at the declaration (`lang.md` 2.2): LUS6001,
@@ -514,7 +516,8 @@ fn where_an_address_is_a_value_a_zero_function_that_gives_one_is_erased() {
     let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi_of(&[x], s.num, PiClass::Zero);
     let at_cell = s.b.declare("at_cell", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[at_cell]);
     // It names an address in a type, and is mentioned in erased positions
     // only (`lang.md` 1.2 and 2.10): no error, and it is erased.
@@ -529,7 +532,8 @@ fn a_zero_function_written_to_run_whose_result_has_a_size_says_so() {
     let h = s.b.written(Written::Ghost, "h", s.heap);
     let ty = s.b.pi_of(&[h], s.num, PiClass::Zero);
     let give = s.b.declare("give", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[give]);
     assert!(!run.erased(give));
     let error = only(&answer, give);
@@ -554,7 +558,8 @@ fn a_caller_of_a_zero_function_that_fails_its_size_check_reports_nothing_of_it()
     let binder = s.b.written(Written::Ghost, "h", s.heap);
     let body = s.b.lam(&[binder], call);
     let runner = s.b.define("runner", ty, body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[give]);
     assert_eq!(only(&answer, give).code, CheckCode::HandlesAValueWithASize);
     // The declaration keeps its declared type and is read as if it produced
@@ -573,7 +578,8 @@ fn a_zero_function_of_tokens_with_no_size_is_not_erased() {
     let h = s.b.written(Written::Ghost, "h", s.heap);
     let ty = s.b.pi_of(&[h], s.heap, PiClass::Zero);
     let split = s.b.declare("split", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[split]);
     assert!(!run.erased(split));
     assert!(errors_of(&answer, split).is_empty());
@@ -587,7 +593,8 @@ fn a_parameter_written_zero_is_no_runtime_parameter() {
     let x = s.b.erased("x", s.num);
     let ty = s.b.pi_of(&[x], s.heap, PiClass::Zero);
     let named = s.b.declare("named", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[named]);
     assert!(!run.erased(named));
     assert!(errors_of(&answer, named).is_empty());
@@ -602,7 +609,8 @@ fn a_parameter_of_class_zero_is_no_runtime_parameter() {
     let f = s.b.written(Written::None, "f", s.fact_ty);
     let ty = s.b.pi_of(&[f], s.heap, PiClass::Zero);
     let given = s.b.declare("given", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[given]);
     assert!(!run.erased(given));
     assert!(errors_of(&answer, given).is_empty());
@@ -612,7 +620,8 @@ fn a_parameter_of_class_zero_is_no_runtime_parameter() {
 fn a_zero_function_whose_result_is_of_class_zero_is_erased_by_a_parameter_with_a_size() {
     let s = Setup::new();
     let fact = s.fact;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[fact]);
     // `function (x: u64) -> Fact` is a `0 function` by its result, and `x`
     // has a size: a specification function, erased positions only
@@ -629,7 +638,8 @@ fn a_declared_function_that_runs_is_never_erased() {
     let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi(&[x], s.heap);
     let take = s.b.declare("take", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[take]);
     assert!(!run.erased(take));
     assert!(errors_of(&answer, take).is_empty());
@@ -641,7 +651,8 @@ fn a_declared_value_of_class_many_is_a_symbol_and_never_erased() {
     // A declared value of a type in the program is a symbol: it has a
     // size, as `extern port: Ref(u64);` has (`lang.md` 2.2).
     let limit = s.b.declare("limit", s.num);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[limit]);
     assert!(!run.erased(limit));
     assert!(errors_of(&answer, limit).is_empty());
@@ -657,7 +668,8 @@ fn a_declared_value_of_class_zero_is_a_ghost_constant_and_erased() {
     let known = s.b.declare("known", fact_at);
     let mention = global_at(&mut s.b, known, 25);
     let runner = s.runner(mention);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[known, runner]);
     assert!(run.erased(known));
     assert!(errors_of(&answer, known).is_empty());
@@ -671,7 +683,8 @@ fn a_declared_value_of_class_zero_is_a_ghost_constant_and_erased() {
 fn a_declared_type_is_no_ghost_constant() {
     let s = Setup::new();
     let heap = s.heap_id;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.check(&[heap]);
     assert!(!run.erased(heap));
 }
@@ -686,7 +699,8 @@ fn a_definition_of_type_type_is_erased_with_no_count() {
     let body = let_in(&mut s.b, "held", sort, s.two_ty, s.two_ty);
     let sort = s.b.sort();
     let wrapper = s.b.define("Wrapper", sort, body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[wrapper]);
     assert!(run.erased(wrapper));
     assert!(errors_of(&answer, wrapper).is_empty());
@@ -706,7 +720,8 @@ fn a_definition_that_gives_a_type_under_a_parameter_is_erased() {
     let t = s.b.erased("T", sort);
     let body = s.b.lam(&[t], s.two_ty);
     let holder = s.b.define("Holder", ty, body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.check(&[holder]);
     assert!(run.erased(holder));
 }
@@ -726,7 +741,8 @@ fn a_definition_whose_result_is_of_class_zero_is_erased_with_no_count() {
     let body = s.b.lam(&[binder], body);
     let proof = s.b.define("proof", ty, body);
     let fact = s.fact;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[fact, proof]);
     assert!(run.erased(proof));
     assert!(errors_of(&answer, proof).is_empty());
@@ -748,7 +764,8 @@ fn a_zero_function_is_erased_whatever_its_result_and_says_so_to_a_caller() {
     let zero = s.b.u64_lit(0);
     let call = s.b.app(head, &[zero]);
     let runner = s.runner(call);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[pick, runner]);
     assert!(run.erased(pick));
     assert!(errors_of(&answer, pick).is_empty());
@@ -770,7 +787,8 @@ fn a_caller_of_a_definition_whose_result_is_of_class_zero_is_told_why() {
     let proof = s.b.define("proof", ty, body);
     let mention = global_at(&mut s.b, proof, 23);
     let runner = s.runner(mention);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[proof, runner]);
     assert!(run.erased(proof));
     let error = only(&answer, runner);
@@ -786,7 +804,8 @@ fn a_result_of_class_many_runs_and_reports_a_mention() {
     let body = global_at(&mut s.b, s.fact, 30);
     let lemma = s.b.define("lemma", s.num, body);
     let fact = s.fact;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[fact, lemma]);
     assert!(!run.erased(lemma));
     let error = only(&answer, lemma);
@@ -821,7 +840,8 @@ fn the_result_of_a_curried_type_decides() {
     let runner = s.b.define("runner", ty, body);
 
     let fact = s.fact;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[fact, runner]);
     // The last result is a `Heap`, of class `1`: it runs.
     assert!(!run.erased(runner));
@@ -843,7 +863,8 @@ fn a_curried_type_whose_last_result_is_of_class_zero_is_erased() {
     let t = s.b.erased("T", sort);
     let body = s.b.lam(&[t], body);
     let later = s.b.define("later", ty, body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.check(&[later]);
     assert!(run.erased(later));
 }
@@ -864,7 +885,8 @@ fn a_zero_function_inside_a_curried_type_is_erased() {
     let t = s.b.erased("T", sort);
     let body = s.b.lam(&[t], body);
     let later = s.b.define("later", ty, body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.check(&[later]);
     assert!(run.erased(later));
 }
@@ -879,7 +901,8 @@ fn a_definition_of_unknown_result_runs_and_reports_a_mention_of_an_erased_declar
     let mention = global_at(&mut s.b, s.fact, 30);
     let lemma = s.tried("lemma", mention);
     let fact = s.fact;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[fact, lemma]);
     assert!(!run.erased(lemma));
     let error = only(&answer, lemma);
@@ -896,7 +919,8 @@ fn a_definition_of_unknown_result_that_uses_nothing_erased_runs() {
     let mut s = Setup::new();
     let zero = s.b.u64_lit(0);
     let plain = s.tried("plain", zero);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[plain]);
     assert!(!run.erased(plain));
     assert!(errors_of(&answer, plain).is_empty());
@@ -940,7 +964,8 @@ fn a_definition_of_unknown_result_runs_and_reports_a_match_on_an_erased_value() 
     let d = s.b.erased("d", s.two_ty);
     let body = s.b.lam(&[big, small, d], body);
     let peek = s.b.define("peek", ty, body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[peek]);
     assert!(!run.erased(peek));
     let codes: Vec<CheckCode> = errors_of(&answer, peek)
@@ -978,7 +1003,8 @@ fn a_definition_that_runs_keeps_the_error_of_a_match_on_an_erased_value() {
     let d = s.b.erased("d", s.two_ty);
     let body = s.b.lam(&[d], body);
     let peek = s.b.define("peek", ty, body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[peek]);
     assert!(!run.erased(peek));
     let codes: Vec<CheckCode> = errors_of(&answer, peek)
@@ -1013,7 +1039,8 @@ fn a_mention_of_a_zero_function_names_its_type() {
     let mut s = Setup::new();
     let (lemma, runner) = lemma_and_runner(&mut s);
     let fact = s.fact;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[fact, lemma, runner]);
     assert!(run.erased(lemma));
     assert!(errors_of(&answer, lemma).is_empty());
@@ -1029,7 +1056,8 @@ fn the_type_of_an_erased_definition_of_another_group_is_named() {
     let mut s = Setup::new();
     let (lemma, runner) = lemma_and_runner(&mut s);
     let fact = s.fact;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     // The groups as the driver gives them: callees first, each on its own.
     run.check(&[fact]);
     run.check(&[lemma]);
@@ -1059,7 +1087,9 @@ fn a_mention_of_a_definition_of_a_type_counts_nothing_in_it() {
     let mention = global_at(&mut s.b, holder, 91);
     let runner = s.runner(mention);
 
-    let mut run = Run::of(s);
+    let region = Region::new();
+
+    let mut run = Run::of(&region, s);
     run.check(&[holder]);
     let answer = run.check(&[runner]);
     assert_eq!(
@@ -1080,7 +1110,8 @@ fn a_definition_that_may_not_end_is_never_erased() {
     let body = global_at(&mut s.b, s.fact, 30);
     let lemma = s.b.define("lemma", s.fact_ty, body);
     let fact = s.fact;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.check(&[fact]);
     // `lang.md` 2.8: what may not end is never erased, so it runs and the
     // mention is reported instead.
@@ -1101,7 +1132,8 @@ fn a_zero_function_that_may_not_end_is_never_erased() {
     let used = var(&mut s.b, 0);
     let body = s.b.lam(&[n], used);
     let pick = s.b.define("pick", ty, body);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.may_not_end(pick);
     run.check(&[pick]);
     assert!(!run.erased(pick));
@@ -1124,7 +1156,8 @@ fn every_member_of_a_cycle_of_unknown_result_runs_and_keeps_its_errors() {
     let value = s.b.app(head, &[fact_at, mention]);
     s.set_tried(pong, value);
     let fact = s.fact;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.check(&[fact]);
     let answer = run.check(&[ping, pong]);
     assert!(!run.erased(ping));
@@ -1174,7 +1207,9 @@ fn an_alias_that_one_branch_does_not_use_is_not_blamed_on_a_branch() {
     let body = s.b.lam(&[h, d], body);
     let picky = s.b.define("picky", ty, body);
 
-    let mut run = Run::of(s);
+    let region = Region::new();
+
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[picky]);
     let error = only(&answer, picky);
     // `held` is a `Heap`, owned, and the branches disagree on it: the error
@@ -1203,7 +1238,9 @@ fn one_binding_is_named_when_aliases_stand_on_one_another() {
     let body = s.b.lam(&[binder], body);
     let twice = s.b.define("twice", ty, body);
 
-    let mut run = Run::of(s);
+    let region = Region::new();
+
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[twice]);
     let error = only(&answer, twice);
     // `b` is a `Heap`, owned, and its name is what was read twice. The
@@ -1227,7 +1264,8 @@ fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
     let t = s.b.written(Written::None, "t", named);
     let ty = s.b.pi_of(&[t], s.heap, PiClass::Zero);
     let pass = s.b.declare("pass", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.check(&[token]);
     let answer = run.check(&[pass]);
     assert!(!run.erased(pass));
@@ -1242,7 +1280,8 @@ fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
     let n = s.b.written(Written::None, "n", named);
     let ty = s.b.pi_of(&[n], s.heap, PiClass::Zero);
     let take = s.b.declare("take", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.check(&[count]);
     let answer = run.check(&[take]);
     assert!(!run.erased(take));
@@ -1266,7 +1305,8 @@ fn an_erased_kind_beside_a_usage_error_is_reported() {
     let mixed = s.b.define("mixed", ty, body);
 
     let fact = s.fact;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     run.ends(&[spin]);
     run.check(&[fact]);
     let answer = run.check(&[mixed]);
@@ -1294,7 +1334,9 @@ fn what_may_not_end_in_an_erased_position_is_no_reason_to_erase() {
     let value = s.b.app(head, &[mention, zero]);
     let lemma = s.tried("lemma", value);
 
-    let mut run = Run::of(s);
+    let region = Region::new();
+
+    let mut run = Run::of(&region, s);
     run.ends(&[spin]);
     let answer = run.check(&[lemma]);
     assert!(!run.erased(lemma));
@@ -1309,7 +1351,8 @@ fn a_definition_that_runs_is_left_alone() {
     // `clean: function (h: Heap) -> Heap = function (h) { hold(0, h) };`
     let zero = s.b.u64_lit(0);
     let clean = s.runner(zero);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[clean]);
     assert!(!run.erased(clean));
     assert!(errors_of(&answer, clean).is_empty());
@@ -1322,7 +1365,8 @@ fn the_answer_holds_every_global_in_the_order_of_the_group() {
     let mut s = Setup::new();
     let (lemma, runner) = lemma_and_runner(&mut s);
     let fact = s.fact;
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[runner, fact, lemma]);
     assert_eq!(ids(&answer), vec![runner, fact, lemma]);
 }
@@ -1330,7 +1374,8 @@ fn the_answer_holds_every_global_in_the_order_of_the_group() {
 #[test]
 fn a_global_the_signature_does_not_hold_is_an_error_and_not_a_crash() {
     let s = Setup::new();
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let missing = GlobalId::new(4_000);
     assert_eq!(run.run(&[missing]).err(), Some(CoreError::BadId));
 }
@@ -1341,11 +1386,12 @@ fn a_global_the_signature_does_not_hold_is_an_error_and_not_a_crash() {
 fn the_binders_of_a_callee_are_read_at_the_depth_it_was_found() {
     let mut s = Setup::new();
     let ty = s.takes_a_heap(s.num);
-    let run = Run::of(s);
+    let region = Region::new();
+    let run = Run::of(&region, s);
     let value = ok(eval_at(&run.cx, &Env::empty(), ty, 0));
     // `h: Heap` is `1` whatever the argument is.
     let args = [Value::Integer(IntegerType::U64, 0)];
-    let locals = Locals::new();
+    let locals = Locals::new(&region);
     assert_eq!(
         ok(callee_binders_at(&run.cx, &locals, &value, &args, 1)),
         vec![Class::One]
@@ -1391,7 +1437,8 @@ fn a_hypothesis_before_a_parameter_says_its_type_has_no_size() {
     let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi_of(&[flat, x], s.heap, PiClass::Zero);
     let take = s.b.declare("take", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[take]);
     assert!(!run.erased(take));
     assert!(errors_of(&answer, take).is_empty());
@@ -1408,7 +1455,8 @@ fn a_hypothesis_after_the_parameter_it_speaks_of_is_read() {
     let flat = s.b.written(Written::None, "flat", said);
     let ty = s.b.pi_of(&[x, flat], s.heap, PiClass::Zero);
     let take = s.b.declare("take", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[take]);
     assert!(!run.erased(take));
     assert!(errors_of(&answer, take).is_empty());
@@ -1426,7 +1474,8 @@ fn a_hypothesis_in_an_earlier_list_is_read_in_a_later_one() {
     let flat = s.b.written(Written::None, "flat", said);
     let ty = s.b.pi_of(&[flat], inner, PiClass::Zero);
     let take = s.b.declare("take", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[take]);
     assert!(!run.erased(take));
     assert!(errors_of(&answer, take).is_empty());
@@ -1468,7 +1517,8 @@ fn a_hypothesis_about_a_family_covers_the_member_a_match_finds() {
         let n = b.var(0);
         b.app(f, &[n])
     });
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[take]);
     assert!(!run.erased(take));
     assert!(errors_of(&answer, take).is_empty());
@@ -1486,7 +1536,8 @@ fn a_hypothesis_whose_parameter_the_match_leaves_unbound_says_nothing() {
         let k = b.var(2);
         b.app(f, &[k])
     });
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[take]);
     assert!(!run.erased(take));
     assert_eq!(only(&answer, take).code, CheckCode::HandlesAValueWithASize);
@@ -1505,7 +1556,8 @@ fn a_hypothesis_in_a_later_list_is_not_read_in_an_earlier_one() {
     let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi_of(&[x], inner, PiClass::Zero);
     let take = s.b.declare("take", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[take]);
     let error = only(&answer, take);
     assert_eq!(error.code, CheckCode::HandlesAValueWithASize);
@@ -1520,7 +1572,8 @@ fn a_hypothesis_before_the_result_says_the_result_has_no_size() {
     let flat = s.b.written(Written::None, "flat", said);
     let ty = s.b.pi_of(&[flat], s.num, PiClass::Zero);
     let give = s.b.declare("give", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[give]);
     assert!(!run.erased(give));
     assert!(errors_of(&answer, give).is_empty());
@@ -1535,7 +1588,8 @@ fn a_mark_that_is_no_prefix_of_a_parameter_is_read_from_its_type() {
     let x = s.b.binder(Mark::One, "x", s.num);
     let ty = s.b.pi_of(&[x], s.heap, PiClass::Zero);
     let take = s.b.declare("take", ty);
-    let mut run = Run::of(s);
+    let region = Region::new();
+    let mut run = Run::of(&region, s);
     let answer = run.check(&[take]);
     assert_eq!(only(&answer, take).code, CheckCode::HandlesAValueWithASize);
 }
@@ -1546,7 +1600,8 @@ fn a_mark_that_is_no_prefix_of_a_parameter_is_read_from_its_type() {
 /// tables it wrote. Nothing has a size there: the tests are about kinds.
 fn kinds(t: &mut Tokens, group: &[GlobalId]) -> (Vec<(GlobalId, Vec<CheckError>)>, CheckInfo) {
     let mut levels = t.b.level_graph();
-    let mut cx = t.b.take_cx();
+    let region = Region::new();
+    let mut cx = t.b.take_cx(&region);
     let mut info = CheckInfo::default();
     ok(fill_may_not_end(&cx, group, &mut info));
     let no_size =
@@ -1644,7 +1699,8 @@ fn a_definition_is_erased_tracked_or_runs_by_its_type() {
     let group: Vec<GlobalId> = defined.iter().map(|(id, _)| *id).collect();
     let mut found = Vec::new();
     let mut levels = t.b.level_graph();
-    let mut cx = t.b.take_cx();
+    let region = Region::new();
+    let mut cx = t.b.take_cx(&region);
     let mut info = CheckInfo::default();
     let no_size =
         |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
@@ -1883,7 +1939,8 @@ fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
     let body = t.b.lam(&[heap, at], body);
     let both = t.b.define("both", ty, body);
     let mut levels = t.b.level_graph();
-    let mut cx = t.b.take_cx();
+    let region = Region::new();
+    let mut cx = t.b.take_cx(&region);
     let mut info = CheckInfo::default();
     let no_size =
         |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);

@@ -38,7 +38,7 @@ use crate::roles;
 /// written, since the key has a value at each instance and none here; the
 /// origins of those are given back, so that the rule of closed computations
 /// passes them.
-pub fn settle(ctx: &mut Ctx, table: &mut Table) -> Elab<BTreeSet<Origin>> {
+pub fn settle<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table) -> Elab<'r, BTreeSet<Origin>> {
     // A literal whose integer type waited is typed first: a `const` runs
     // the value it gives (`lang.md` 2.3, 2.15).
     crate::literal::settle(ctx)?;
@@ -59,7 +59,7 @@ pub fn settle(ctx: &mut Ctx, table: &mut Table) -> Elab<BTreeSet<Origin>> {
 /// what reads the `const` after it knows it there: a read of a cell of an
 /// array it fills takes the cell apart by its value (`lang.md` 2.10, 2.15).
 /// Any other waits for the end of the definition. True when it was computed.
-pub fn settle_now(ctx: &mut Ctx, site: &ConstSite) -> Elab<bool> {
+pub fn settle_now<'r>(ctx: &mut Ctx<'_, 'r>, site: &ConstSite<'r>) -> Elab<'r, bool> {
     let depth = ctx.depth();
     let term = zonk(ctx.cx_mut(), depth, site.term)?;
     if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
@@ -72,7 +72,11 @@ pub fn settle_now(ctx: &mut Ctx, site: &ConstSite) -> Elab<bool> {
 }
 
 /// One `const`, in its own scope.
-fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option<Origin>> {
+fn settle_one<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    table: &mut Table,
+    site: &ConstSite<'r>,
+) -> Elab<'r, Option<Origin>> {
     // A key given inside the term is computed first, so that the term holds
     // its value form where code that runs would receive it (`lang.md` 2.15).
     let inner: Vec<KeySite> = {
@@ -154,7 +158,7 @@ fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option
 }
 
 /// True when `node` is a part of `term`, at any depth.
-fn holds(ctx: &Ctx, term: TermId, node: TermId) -> bool {
+fn holds<'r>(ctx: &Ctx<'_, 'r>, term: TermId, node: TermId) -> bool {
     let store = ctx.cx().store();
     let mut todo = vec![term];
     let mut seen = BTreeSet::new();
@@ -184,7 +188,7 @@ fn holds(ctx: &Ctx, term: TermId, node: TermId) -> bool {
 /// The value a written `cast` wraps: a `cast` is its value (`lang.md` 3.4),
 /// and one that the strict run leaves, stuck on its decided proof, is no
 /// part of a value form.
-fn cast_value(ctx: &Ctx, form: TermId) -> TermId {
+fn cast_value<'r>(ctx: &Ctx<'_, 'r>, form: TermId) -> TermId {
     let store = ctx.cx().store();
     let Some(cast) = ctx.cx().signature().builtins().global(Known::PreludeCast) else {
         return form;
@@ -205,12 +209,12 @@ fn cast_value(ctx: &Ctx, form: TermId) -> TermId {
 /// The value form of an array is its literal (`lang.md` 2.15): where the
 /// type is `Array(T, n)`, the list of elements the checker computed is
 /// written `[a, b]`, and each element the same way. Any other form is kept.
-fn array_form(ctx: &mut Ctx, form: TermId, ty: &Value) -> Elab<TermId> {
+fn array_form<'r>(ctx: &mut Ctx<'_, 'r>, form: TermId, ty: &Value<'r>) -> Elab<'r, TermId> {
     let Value::Array(parts) = ctx.force(ty)? else {
         return Ok(form);
     };
     let form = cast_value(ctx, form);
-    let elem = parts.0.clone();
+    let elem = parts.0;
     let builtins = ctx.cx().signature().builtins();
     let (Some(nil), Some(cons)) = (
         builtins.ctor(Known::PreludeListCtorNil),
@@ -265,7 +269,7 @@ pub(crate) enum Subject<'a> {
 
 /// Writes a node into the core under an id that is already in the terms that
 /// hold it.
-fn put(ctx: &mut Ctx, node: TermId, term: Term, origin: Origin) -> Elab<()> {
+fn put<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId, term: Term, origin: Origin) -> Elab<'r, ()> {
     if ctx.overwrite(node, term, origin) {
         Ok(())
     } else {
@@ -274,7 +278,7 @@ fn put(ctx: &mut Ctx, node: TermId, term: Term, origin: Origin) -> Elab<()> {
 }
 
 /// Writes the node of `term` under an id that stands where it goes.
-fn put_as(ctx: &mut Ctx, node: TermId, term: TermId) -> Elab<()> {
+fn put_as<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId, term: TermId) -> Elab<'r, ()> {
     let store = ctx.cx().store();
     let (Some(found), Some(origin)) = (store.term(term), store.origin(term)) else {
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
@@ -283,17 +287,17 @@ fn put_as(ctx: &mut Ctx, node: TermId, term: TermId) -> Elab<()> {
 }
 
 /// Runs a term of the scope strictly to its value form (`lang.md` 2.15).
-fn run(ctx: &mut Ctx, table: &mut Table, term: TermId) -> Result<Value, Stop> {
+fn run<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table, term: TermId) -> Result<Value<'r>, Stop> {
     let depth = ctx.depth();
     let mut types = vec![Value::Integer(IntegerType::U64, 0); depth.0 as usize];
     for local in ctx.locals() {
         if local.kind.binds()
             && let Some(slot) = types.get_mut(local.level.0 as usize)
         {
-            *slot = local.ty.clone();
+            *slot = local.ty;
         }
     }
-    let env = ctx.env().clone();
+    let env = *ctx.env();
     let cell = RefCell::new(std::mem::take(table));
     let outcome = {
         let cx = ctx.cx();
@@ -311,7 +315,7 @@ fn run(ctx: &mut Ctx, table: &mut Table, term: TermId) -> Result<Value, Stop> {
 }
 
 /// A failure of writing back, which can only be the core's.
-fn stop_error(stop: Stop) -> ElabError {
+fn stop_error<'r>(stop: Stop) -> ElabError<'r> {
     match stop {
         Stop::Core(error) => ElabError::Core(error),
         _ => ElabError::Core(lus_core::error::CoreError::TooDeep),
@@ -321,7 +325,7 @@ fn stop_error(stop: Stop) -> ElabError {
 /// The error of an evaluation that gave no value form: the head it is stuck
 /// at (LUS2029), or the limit (LUS9005). `key` names the key whose argument
 /// it was, for an argument given to a key.
-fn stopped(ctx: &Ctx, loc: Loc, stop: Stop, key: Subject<'_>) -> ElabError {
+fn stopped<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stop: Stop, key: Subject<'_>) -> ElabError<'r> {
     match stop {
         // An address of the checker's memory, or a token of it, in what
         // leaves: it is allowed in what the checker runs and nowhere else
@@ -370,7 +374,7 @@ fn stopped(ctx: &Ctx, loc: Loc, stop: Stop, key: Subject<'_>) -> ElabError {
 }
 
 /// LUS2018 at a `const`.
-fn prefix(loc: Loc, why: &str) -> ElabError {
+fn prefix<'r>(loc: Loc, why: &str) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
             .with_data("reason", Data::str(why)),
@@ -382,7 +386,7 @@ fn prefix(loc: Loc, why: &str) -> ElabError {
 /// constructor with nothing given. A `const` on one adds nothing (`lang.md`
 /// 2.15). A variable is none: a `const` on one is computed, and is stuck
 /// when the variable runs.
-fn is_value_form(ctx: &Ctx, term: TermId) -> bool {
+fn is_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     matches!(
         ctx.cx().store().term(term),
         Some(
@@ -399,7 +403,7 @@ fn is_value_form(ctx: &Ctx, term: TermId) -> bool {
 /// True when a `const` may be stuck at the variable at that level: a key, or
 /// a `Type` binder, which is a key without the word. Each has a value at
 /// every instance and none in the generic body (`lang.md` 2.15).
-fn known_per_instance(ctx: &mut Ctx, level: Lvl) -> Elab<bool> {
+fn known_per_instance<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, bool> {
     let Some(local) = local_at(ctx, level).cloned() else {
         return Ok(false);
     };
@@ -413,7 +417,7 @@ fn known_per_instance(ctx: &mut Ctx, level: Lvl) -> Elab<bool> {
 }
 
 /// The local at a level, when it binds one.
-fn local_at<'a>(ctx: &'a Ctx<'_>, level: Lvl) -> Option<&'a crate::ctx::Local> {
+fn local_at<'a, 'r>(ctx: &'a Ctx<'_, 'r>, level: Lvl) -> Option<&'a crate::ctx::Local<'r>> {
     ctx.locals()
         .iter()
         .rev()
@@ -423,7 +427,7 @@ fn local_at<'a>(ctx: &'a Ctx<'_>, level: Lvl) -> Option<&'a crate::ctx::Local> {
 /// True when the variable at that level is a runtime variable of the scope:
 /// a parameter, a state or a pattern name that is no key, is not written
 /// `0` and whose type is not of class `0` (`lang.md` 2.15).
-fn runs(ctx: &mut Ctx, level: Lvl) -> Elab<bool> {
+fn runs<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, bool> {
     let Some(local) = local_at(ctx, level).cloned() else {
         return Ok(false);
     };
@@ -437,7 +441,7 @@ fn runs(ctx: &mut Ctx, level: Lvl) -> Elab<bool> {
 }
 
 /// The name of the local at a level, as the source wrote it.
-fn local_name(ctx: &Ctx, level: Lvl) -> String {
+fn local_name<'r>(ctx: &Ctx<'_, 'r>, level: Lvl) -> String {
     local_at(ctx, level)
         .map(|local| ctx.text_of(local.name))
         .unwrap_or_else(|| "_".to_string())
@@ -445,7 +449,7 @@ fn local_name(ctx: &Ctx, level: Lvl) -> String {
 
 /// LUS2029: a `const`, or the argument of a key, stuck at a head, named with
 /// what it is.
-fn stuck_error(ctx: &Ctx, loc: Loc, stuck: Stuck, key: Subject<'_>) -> ElabError {
+fn stuck_error<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stuck: Stuck, key: Subject<'_>) -> ElabError<'r> {
     let (head, what) = describe(ctx, loc, stuck);
     let message = match key {
         Subject::Key(name) => format!(
@@ -469,7 +473,7 @@ fn stuck_error(ctx: &Ctx, loc: Loc, stuck: Stuck, key: Subject<'_>) -> ElabError
 }
 
 /// The head an evaluation stopped at, and what it is, in words.
-fn describe(ctx: &Ctx, loc: Loc, stuck: Stuck) -> (String, String) {
+fn describe<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stuck: Stuck) -> (String, String) {
     let global = |id: GlobalId| {
         ctx.cx()
             .signature()
@@ -527,7 +531,7 @@ fn describe(ctx: &Ctx, loc: Loc, stuck: Stuck) -> (String, String) {
 /// What an operation of `machine.lus` owes that did not hold of the literals
 /// it was given, or a function of the checker's memory of its arguments, in
 /// words (`lang.md` 2.12, 2.15).
-fn owes(ctx: &Ctx, id: GlobalId) -> &'static str {
+fn owes<'r>(ctx: &Ctx<'_, 'r>, id: GlobalId) -> &'static str {
     use lus_core::integer::Operation;
     match ctx.cx().signature().builtins().computed(id) {
         Some(Computed::Operation(Operation::Add | Operation::Sub | Operation::Mul)) => {
@@ -547,14 +551,14 @@ fn owes(ctx: &Ctx, id: GlobalId) -> &'static str {
 
 /// True when the global is the top-level function whose body is being
 /// elaborated: a call of it is a self call.
-fn is_self_definition(ctx: &Ctx, id: GlobalId) -> bool {
+fn is_self_definition<'r>(ctx: &Ctx<'_, 'r>, id: GlobalId) -> bool {
     ctx.locals().iter().any(|local| {
         matches!(local.kind, LocalKind::SelfFunction(SelfFunction::Definition(global)) if global == id)
     })
 }
 
 /// The line of the source a local loop is written on.
-fn fix_line(ctx: &Ctx, id: lus_core::ids::FixId) -> Option<u32> {
+fn fix_line<'r>(ctx: &Ctx<'_, 'r>, id: lus_core::ids::FixId) -> Option<u32> {
     let store = ctx.cx().store();
     let term = (0..store.term_count())
         .map(TermId::new)
@@ -574,7 +578,7 @@ fn fix_line(ctx: &Ctx, id: lus_core::ids::FixId) -> Option<u32> {
 
 /// A variable an evaluation stopped at: a parameter, a loop state, a name a
 /// pattern binds, or the function or loop the `const` stands in.
-fn describe_local(ctx: &Ctx, loc: Loc, level: Lvl) -> (String, String) {
+fn describe_local<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, level: Lvl) -> (String, String) {
     let Some(local) = local_at(ctx, level) else {
         return ("_".to_string(), "a parameter".to_string());
     };
@@ -603,7 +607,7 @@ fn describe_local(ctx: &Ctx, loc: Loc, level: Lvl) -> (String, String) {
 
 /// True when the level is a state of a `loop` in scope: its states stand
 /// right under its name, after the fuel when it has one.
-fn is_loop_state(ctx: &Ctx, level: Lvl) -> bool {
+fn is_loop_state<'r>(ctx: &Ctx<'_, 'r>, level: Lvl) -> bool {
     ctx.locals().iter().any(|local| {
         let LocalKind::SelfLoop(data) = &local.kind else {
             return false;
@@ -618,7 +622,7 @@ fn is_loop_state(ctx: &Ctx, level: Lvl) -> bool {
 
 /// True when the innermost binder of `sym` around `loc` in the source is a
 /// parameter of a function or a lambda, and not a pattern.
-fn is_parameter(ctx: &Ctx, sym: Symbol, loc: Loc) -> bool {
+fn is_parameter<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol, loc: Loc) -> bool {
     let Some(ast) = ctx.ast() else {
         return true;
     };
@@ -693,7 +697,7 @@ fn is_parameter(ctx: &Ctx, sym: Symbol, loc: Loc) -> bool {
 /// Every argument given to a key is closed as it is written (LUS2030), and
 /// the checker computes it as it computes a `const` (LUS2029, `lang.md`
 /// 2.15).
-pub fn check_keys(ctx: &mut Ctx) -> Elab<()> {
+pub fn check_keys<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     let sites = ctx.take_key_sites();
     if sites.is_empty() {
         return Ok(());
@@ -709,12 +713,12 @@ pub fn check_keys(ctx: &mut Ctx) -> Elab<()> {
 }
 
 /// One argument given to a key, in the scope of its call.
-fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
+fn check_key<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table, site: &KeySite<'r>) -> Elab<'r, ()> {
     // The value as written: every call glued as it was made, and every
     // binding read through, since a binding is transparent (`lang.md` 2.7).
     // The types read an array in it as the list of its full cells; the key
     // is given the array's values (`lang.md` 2.10, 2.15).
-    let value = crate::content::as_written(ctx, &site.ty, site.value.clone())?;
+    let value = crate::content::as_written(ctx, &site.ty, site.value)?;
     let written = ctx.quote(&value)?;
     if let Some(level) = runtime_variable(ctx, written)? {
         return Err(not_closed(ctx, site, level));
@@ -757,7 +761,12 @@ fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
 /// holding a lambda whose body runs an action is its own value form: such a
 /// body is code that is not run again to write it back, and the call
 /// computes to that value wherever it is read (`lang.md` 1.3, 2.15).
-fn form_of(ctx: &mut Ctx, term: TermId, value: &Value, ty: &Value) -> Elab<TermId> {
+fn form_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    term: TermId,
+    value: &Value<'r>,
+    ty: &Value<'r>,
+) -> Elab<'r, TermId> {
     if calls_a_checker_function(ctx, term) && strict::holds_acting_lambda(ctx.cx(), value, 0)? {
         return Ok(term);
     }
@@ -767,7 +776,7 @@ fn form_of(ctx: &mut Ctx, term: TermId, value: &Value, ty: &Value) -> Elab<TermI
 }
 
 /// Whether a term is a call of a function the checker runs.
-fn calls_a_checker_function(ctx: &Ctx, term: TermId) -> bool {
+fn calls_a_checker_function<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     let store = ctx.cx().store();
     let Some(Term::App(head, _)) = store.term(term) else {
         return false;
@@ -776,7 +785,7 @@ fn calls_a_checker_function(ctx: &Ctx, term: TermId) -> bool {
 }
 
 /// The term of an argument a key was given, as the node that holds it says.
-fn held_term(ctx: &mut Ctx, node: TermId) -> Elab<TermId> {
+fn held_term<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId) -> Elab<'r, TermId> {
     let Some(Term::Const(term, _)) = ctx.cx().store().term(node) else {
         return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
     };
@@ -787,7 +796,7 @@ fn held_term(ctx: &mut Ctx, node: TermId) -> Elab<TermId> {
 /// True when a key can be given the term as it is written, with no `const`
 /// around it: a value form, a constructor or a tuple of such, or a key of
 /// the definition (`lang.md` 2.15).
-fn is_key_form(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
+fn is_key_form<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
     let depth = ctx.depth();
     let mut todo = vec![term];
     while let Some(at) = todo.pop() {
@@ -842,7 +851,7 @@ fn is_key_form(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
 /// evaluates to a call of `replicate`, an erased function the checker does
 /// not run, and is written back as the repeat it was, at any depth of
 /// constructors, tuples and literals (`lang.md` 2.11, 2.15).
-fn repeats_written(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
+fn repeats_written<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, TermId> {
     let Some(replicate) = ctx
         .cx()
         .signature()
@@ -892,7 +901,7 @@ fn repeats_written(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
 
 /// LUS2030: the value of a binding of type `const T` mentions a variable of
 /// the program (`lang.md` 2.15).
-fn binding_not_closed(ctx: &Ctx, loc: Loc, name: &str, level: Lvl) -> ElabError {
+fn binding_not_closed<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, name: &str, level: Lvl) -> ElabError<'r> {
     let variable = local_name(ctx, level);
     ElabError::of(
         Diagnostic::new(
@@ -906,7 +915,7 @@ fn binding_not_closed(ctx: &Ctx, loc: Loc, name: &str, level: Lvl) -> ElabError 
 }
 
 /// LUS2030: a key given a term that mentions a runtime variable.
-fn not_closed(ctx: &mut Ctx, site: &KeySite, level: Lvl) -> ElabError {
+fn not_closed<'r>(ctx: &mut Ctx<'_, 'r>, site: &KeySite<'r>, level: Lvl) -> ElabError<'r> {
     let variable = local_name(ctx, level);
     let instances = instances_of(ctx, &site.ty).unwrap_or_default();
     let name = &site.name;
@@ -934,7 +943,7 @@ fn not_closed(ctx: &mut Ctx, site: &KeySite, level: Lvl) -> ElabError {
 /// stands in are none, and a binding is read through. The parts of a
 /// decided hole are closed on their own. The walk keeps its own list, so a
 /// deep term costs no stack.
-pub(crate) fn runtime_variable(ctx: &mut Ctx, term: TermId) -> Elab<Option<Lvl>> {
+pub(crate) fn runtime_variable<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, Option<Lvl>> {
     let depth = ctx.depth();
     let mut todo: Vec<(TermId, u32)> = vec![(term, 0)];
     let mut read: BTreeSet<Lvl> = BTreeSet::new();
@@ -976,7 +985,7 @@ pub(crate) fn runtime_variable(ctx: &mut Ctx, term: TermId) -> Elab<Option<Lvl>>
 
 /// The parts of a term, each with how many binders of the term stand around
 /// it.
-fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
+fn parts<'r>(ctx: &Ctx<'_, 'r>, node: Term) -> Vec<(TermId, u32)> {
     let store = ctx.cx().store();
     if let Term::MetaIn(meta, _) = node
         && !ctx.cx().metas().is_solved(meta)
@@ -1012,7 +1021,7 @@ fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
 /// names a program writes them with: the instances a message about a key
 /// lists (`lang.md` 4.7). A definition of another module is in scope when it
 /// is `pub`.
-fn instances_of(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<String>> {
+fn instances_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Vec<String>> {
     let wanted = ctx.force(ty)?;
     if !matches!(wanted, Value::TypeCon(..)) {
         return Ok(Vec::new());
@@ -1069,12 +1078,12 @@ fn instances_of(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<String>> {
 
 /// LUS2028: the first closed computation of the runtime code of a definition
 /// written without `const` (`lang.md` 2.15).
-pub fn closed_computations(
-    ctx: &mut Ctx,
+pub fn closed_computations<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     table: &mut Table,
     (term, root): (TermId, ExprId),
     kept: &BTreeSet<Origin>,
-) -> Elab<()> {
+) -> Elab<'r, ()> {
     let skip = |origin: Origin| origin.is_checker() || kept.contains(&origin);
     let found = {
         let (cx, levels) = ctx.core_mut();
@@ -1182,7 +1191,7 @@ fn one_block(text: &str) -> bool {
 /// `start`, in the definition whose value is `root`. The braces of a body, of
 /// a function, of a loop or of a branch, are no expression: a `const` does
 /// not stand there.
-fn expression_block(ctx: &Ctx, root: ExprId, start: u32) -> Option<ExprId> {
+fn expression_block<'r>(ctx: &Ctx<'_, 'r>, root: ExprId, start: u32) -> Option<ExprId> {
     let ast = ctx.ast()?;
     let mut todo = vec![(NodeId::Expr(root), None)];
     while let Some((node, parent)) = todo.pop() {
@@ -1211,7 +1220,7 @@ fn expression_block(ctx: &Ctx, root: ExprId, start: u32) -> Option<ExprId> {
 
 /// Where the loop stands that a closed computation is a call of, through the
 /// bindings of its start values in front of it, when it is one.
-fn loop_called_at_the_end(ctx: &Ctx, term: TermId) -> Option<Origin> {
+fn loop_called_at_the_end<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> Option<Origin> {
     let store = ctx.cx().store();
     let mut at = term;
     for _ in 0..lus_core::error::MAX_DEPTH {
@@ -1231,7 +1240,12 @@ fn loop_called_at_the_end(ctx: &Ctx, term: TermId) -> Option<Origin> {
 /// such a call runs as it is written; at the top level nothing runs, so the
 /// value is the checker's and it stops there (`lang.md` 2.2). A function is
 /// a value form whatever its body calls, and is not run.
-pub fn top_level_value(ctx: &mut Ctx, table: &mut Table, term: TermId, loc: Loc) -> Elab<()> {
+pub fn top_level_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    table: &mut Table,
+    term: TermId,
+    loc: Loc,
+) -> Elab<'r, ()> {
     if matches!(ctx.cx().store().term(term), Some(Term::Lam(..))) {
         return Ok(());
     }
@@ -1257,7 +1271,7 @@ pub fn top_level_value(ctx: &mut Ctx, table: &mut Table, term: TermId, loc: Loc)
 }
 
 /// The text of the source at a place, on one line, with no comment.
-pub(crate) fn source_text(ctx: &Ctx, loc: Loc) -> String {
+pub(crate) fn source_text<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> String {
     let text = ctx.session().sources.text(loc.file);
     let start = loc.span.start as usize;
     let end = loc.span.end as usize;

@@ -56,7 +56,13 @@ use crate::value::{Env, Value};
 /// under that many variables, with the type of each hypothesis in scope. The
 /// answer is `None` when it has none, and why it has one otherwise. The
 /// driver answers it, and the pass never looks inside a type for it.
-pub type NoSize<'a> = dyn Fn(&mut Cx, &mut LevelGraph, Lvl, &Value, &[Value]) -> Result<Option<SizeReason>, CoreError>
+pub type NoSize<'a, 'r> = dyn Fn(
+        &mut Cx<'r>,
+        &mut LevelGraph,
+        Lvl,
+        &Value<'r>,
+        &[Value<'r>],
+    ) -> Result<Option<SizeReason>, CoreError>
     + 'a;
 
 /// What LUS4002 says about a `0 function` that handles a value with a size.
@@ -157,12 +163,12 @@ enum ByType {
 /// # Called by
 ///
 /// `lus_elab::passes::one_group`.
-pub fn check_group(
-    cx: &mut Cx,
+pub fn check_group<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     group: &[GlobalId],
-    no_size: &NoSize<'_>,
+    no_size: &NoSize<'_, 'r>,
 ) -> Result<Vec<(GlobalId, Vec<CheckError>)>, CoreError> {
     let mut causes: Vec<(GlobalId, Cause)> = Vec::new();
     let mut members: Vec<Member> = Vec::with_capacity(group.len());
@@ -310,13 +316,13 @@ pub fn check_group(
 
 /// LUS4021 for the first call that is no term in the body of an erased
 /// definition: nothing runs there (rule 6 of `lang.md` 1.3).
-fn action_in_erased(cx: &Cx, id: GlobalId) -> Result<Option<CheckError>, CoreError> {
+fn action_in_erased<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Option<CheckError>, CoreError> {
     let Some(body) = cx.signature().global(id).ok_or(CoreError::BadId)?.body else {
         return Ok(None);
     };
     // An erased function holds every binder at `0`, so no variable of the
     // program is in scope.
-    let Some(found) = call_in_erased(cx, &Locals::new(), body, 0)? else {
+    let Some(found) = call_in_erased(cx, &Locals::new(cx.region()), body, 0)? else {
         return Ok(None);
     };
     let mut error = CheckError::new(found.origin, CheckCode::ActionNotInCode);
@@ -342,7 +348,7 @@ fn action_in_erased(cx: &Cx, id: GlobalId) -> Result<Option<CheckError>, CoreErr
 /// # Called by
 ///
 /// `crate::check::usage::Walk::no_address`, `crate::check::usage::Walk::runs`.
-pub fn is_zero_function(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
+pub fn is_zero_function<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<bool, CoreError> {
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
     let ty = force_at(cx, eval_at(cx, &Env::empty(), decl.ty, 0)?, 0)?;
     if !matches!(ty, Value::Pi(..)) {
@@ -355,13 +361,13 @@ pub fn is_zero_function(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
 
 /// One error to report. A mention of an erased definition also names why that
 /// definition is erased (`lang.md` section 8).
-fn with_cause(
-    cx: &mut Cx,
+fn with_cause<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     causes: &[(GlobalId, Cause)],
     found: &UsageError,
-    no_size: &NoSize<'_>,
+    no_size: &NoSize<'_, 'r>,
 ) -> Result<CheckError, CoreError> {
     let mut error = found.error.clone();
     if error.code != CheckCode::ErasedDefinitionAtRuntime {
@@ -388,12 +394,12 @@ fn with_cause(
 ///
 /// The globals of this group answered it as they were decided. One of an
 /// earlier group is answered again here, from its type.
-fn cause_of(
-    cx: &mut Cx,
+fn cause_of<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     causes: &[(GlobalId, Cause)],
     id: GlobalId,
-    no_size: &NoSize<'_>,
+    no_size: &NoSize<'_, 'r>,
 ) -> Result<Option<Cause>, CoreError> {
     if let Some((_, cause)) = causes.iter().find(|(had, _)| *had == id) {
         return Ok(Some(*cause));
@@ -418,7 +424,7 @@ fn cause_of(
 
 /// Why a definition that gives a type is erased: its declared type, which is
 /// where it is written.
-fn a_type(cx: &Cx, ty: TermId) -> Cause {
+fn a_type<'r>(cx: &Cx<'r>, ty: TermId) -> Cause {
     Cause {
         at: cx.store().origin(ty).unwrap_or_default(),
         what: A_TYPE,
@@ -430,7 +436,7 @@ fn a_type(cx: &Cx, ty: TermId) -> Cause {
 /// Why a declaration is a ghost constant: a declared value, neither a type
 /// nor a function, whose type is of class `0` (`lang.md` 2.2). Nothing when it
 /// is not one.
-fn ghost_constant(cx: &Cx, ty: TermId) -> Result<Option<Cause>, CoreError> {
+fn ghost_constant<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Option<Cause>, CoreError> {
     let value = force_at(cx, eval_at(cx, &Env::empty(), ty, 0)?, 0)?;
     if matches!(value, Value::Sort(..) | Value::Pi(..)) {
         return Ok(None);
@@ -463,14 +469,14 @@ fn ghost_constant(cx: &Cx, ty: TermId) -> Result<Option<Cause>, CoreError> {
 /// function type (`lang.md` 1.2).
 /// `lus_kernel::class::kind_of_global` checks this again: the kind of a
 /// declared function (`lang.md` 1.2).
-fn by_type(cx: &Cx, ty: TermId) -> Result<ByType, CoreError> {
+fn by_type<'r>(cx: &Cx<'r>, ty: TermId) -> Result<ByType, CoreError> {
     by_type_written(cx, ty, true)
 }
 
 /// [`by_type`], with the `0` of a `0 function` read when `zero` is set, and
 /// left out when it is not: the kind the type gives with no such mark on the
 /// function itself.
-fn by_type_written(cx: &Cx, ty: TermId, zero: bool) -> Result<ByType, CoreError> {
+fn by_type_written<'r>(cx: &Cx<'r>, ty: TermId, zero: bool) -> Result<ByType, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
     let mut reading = Reading::closed(cx.past_defs(), value);
     let mut term = ty;
@@ -550,7 +556,7 @@ fn by_type_written(cx: &Cx, ty: TermId, zero: bool) -> Result<ByType, CoreError>
 /// [`crate::check::action::fill_actions`],
 /// `crate::check::action::erased_arguments`,
 /// `crate::check::closed::Walk::visit`.
-pub(super) fn erased_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
+pub(super) fn erased_by_type<'r>(cx: &Cx<'r>, ty: TermId) -> Result<bool, CoreError> {
     Ok(matches!(by_type(cx, ty)?, ByType::Erased(_)))
 }
 
@@ -565,7 +571,7 @@ pub(super) fn erased_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
 /// # Called by
 ///
 /// [`crate::check::ends::fill_may_not_end`].
-pub(super) fn runs_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
+pub(super) fn runs_by_type<'r>(cx: &Cx<'r>, ty: TermId) -> Result<bool, CoreError> {
     Ok(matches!(by_type(cx, ty)?, ByType::Runs))
 }
 
@@ -583,11 +589,11 @@ pub(super) fn runs_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
 /// # Called by
 ///
 /// `crate::check::function_type::Reading::used_once`.
-pub(super) fn used_once_under(
-    cx: &Cx,
-    locals: class::Locals<'_>,
+pub(super) fn used_once_under<'r>(
+    cx: &Cx<'r>,
+    locals: class::Locals<'_, 'r>,
     written: Written,
-    ty: &Value,
+    ty: &Value<'r>,
 ) -> Result<Option<Mark>, CoreError> {
     let declared = match written {
         Written::Ghost => Class::Zero,
@@ -617,7 +623,7 @@ pub(super) fn used_once_under(
 ///
 /// `lus_kernel::class::erased_unwritten` checks this again: a function marked
 /// erased that its result already erases is refused (`lang.md` 1.2).
-fn says_nothing(cx: &Cx, ty: TermId) -> Result<Option<CheckError>, CoreError> {
+fn says_nothing<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Option<CheckError>, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
     let Value::Pi(_, PiClass::Zero) = force_at(cx, value, 0)? else {
         return Ok(None);
@@ -634,7 +640,7 @@ fn says_nothing(cx: &Cx, ty: TermId) -> Result<Option<CheckError>, CoreError> {
 /// LUS2018 for each binder of a `0 function` with nothing written whose type
 /// is of class `1` or `tracked`: an erased function counts nothing, so the
 /// binder writes its `0` (`lang.md` 1.2).
-fn unmarked(cx: &Cx, ty: TermId) -> Result<Vec<CheckError>, CoreError> {
+fn unmarked<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Vec<CheckError>, CoreError> {
     let mut found = Vec::new();
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
     let mut reading = Reading::closed(Lvl(0), value);
@@ -666,7 +672,7 @@ fn unmarked(cx: &Cx, ty: TermId) -> Result<Vec<CheckError>, CoreError> {
 
 /// A cause at a part of a declared type, or at the whole type when the part
 /// is one the checker wrote.
-fn cause_at(cx: &Cx, part: TermId, whole: TermId, what: &'static str) -> Cause {
+fn cause_at<'r>(cx: &Cx<'r>, part: TermId, whole: TermId, what: &'static str) -> Cause {
     let at = cx.store().origin(part).unwrap_or_default();
     let at = match at.is_checker() {
         true => cx.store().origin(whole).unwrap_or_default(),
@@ -678,7 +684,7 @@ fn cause_at(cx: &Cx, part: TermId, whole: TermId, what: &'static str) -> Cause {
 /// Whether the result of a type, through every `Pi` of it, is of class `1`
 /// or `*`: a `0 function` with such a result was written to run
 /// (`lang.md` 2.2).
-fn result_runs(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
+fn result_runs<'r>(cx: &Cx<'r>, ty: TermId) -> Result<bool, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
     let mut reading = Reading::closed(Lvl(0), value);
     loop {
@@ -741,15 +747,15 @@ fn handles_a_size(sized: Sized) -> CheckError {
 /// every other one of it, whatever its order, and for the lists after it and
 /// the result (`lang.md` 2.2). Each list is opened, all of its hypotheses are
 /// gathered, and only then are its runtime binders asked.
-fn declared_size(
-    cx: &mut Cx,
+fn declared_size<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     ty: TermId,
-    no_size: &NoSize<'_>,
+    no_size: &NoSize<'_, 'r>,
 ) -> Result<Option<Sized>, CoreError> {
     let mut result = ty;
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
-    let forced = force_at(cx, value.clone(), 0)?;
+    let forced = force_at(cx, value, 0)?;
     if !matches!(forced, Value::Pi(..))
         || class_of(cx, class::Locals::closed_in(cx), &forced)? != Class4::Zero
     {
@@ -789,11 +795,11 @@ fn declared_size(
         let first = reading.level().0;
         let mut list = Vec::with_capacity(open.len());
         for binder in &open {
-            let ty = force_at(cx, binder.ty.clone(), depth)?;
+            let ty = force_at(cx, binder.ty, depth)?;
             if is_hypothesis(cx, &ty, depth)? {
-                known.push(ty.clone());
+                known.push(ty);
             }
-            reading.enter(ty.clone());
+            reading.enter(ty);
             list.push(ty);
         }
         let under = reading.level();

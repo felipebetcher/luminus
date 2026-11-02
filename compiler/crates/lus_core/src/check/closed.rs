@@ -95,7 +95,7 @@ impl Table {
     /// # Called by
     ///
     /// `lus_elab::call::call`, `lus_elab::constant::run`.
-    pub fn may_not_end(&mut self, cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
+    pub fn may_not_end<'r>(&mut self, cx: &Cx<'r>, id: GlobalId) -> Result<bool, CoreError> {
         Ok(self.facts(cx, id)?.may_not_end)
     }
 
@@ -109,7 +109,7 @@ impl Table {
     /// # Called by
     ///
     /// `crate::check::closed::Walk::visit`.
-    pub fn blocked(&mut self, cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
+    pub fn blocked<'r>(&mut self, cx: &Cx<'r>, id: GlobalId) -> Result<bool, CoreError> {
         Ok(self.facts(cx, id)?.blocked)
     }
 
@@ -118,7 +118,7 @@ impl Table {
     /// declarations are the least fixed point: a member never reduces when
     /// some member reaches what never reduces. An answer that reaches a
     /// definition with no body yet is not kept, since the body may change it.
-    fn facts(&mut self, cx: &Cx, id: GlobalId) -> Result<Facts, CoreError> {
+    fn facts<'r>(&mut self, cx: &Cx<'r>, id: GlobalId) -> Result<Facts, CoreError> {
         if let Some(facts) = self.facts.get(&id) {
             return Ok(*facts);
         }
@@ -183,7 +183,7 @@ impl Table {
 
     /// What one global is on its own, with the final answers of what it
     /// mentions folded in, and what it mentions that has no final answer.
-    fn pending(&self, cx: &Cx, id: GlobalId) -> Result<Pending, CoreError> {
+    fn pending<'r>(&self, cx: &Cx<'r>, id: GlobalId) -> Result<Pending, CoreError> {
         let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
         let mut node = match (decl.kind, decl.body) {
             (GlobalKind::Extern, _) => Pending {
@@ -259,7 +259,7 @@ struct Pending {
 /// # Called by
 ///
 /// [`Table::pending`].
-pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
+pub fn no_equation<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<bool, CoreError> {
     let builtins = cx.signature().builtins();
     if builtins.computed(id).is_some() {
         return Ok(false);
@@ -301,7 +301,7 @@ pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
 /// # Called by
 ///
 /// `crate::check::closed::Table::pending`.
-fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
+fn mentions<'r>(cx: &Cx<'r>, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
     let store = cx.store();
     let mut found = Vec::new();
     let mut opaque = false;
@@ -382,7 +382,7 @@ pub struct Computation {
 /// # Called by
 ///
 /// `crate::check::usage::Walk::counted`, `lus_elab::memory::static_element`.
-pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
+pub fn is_static_address<'r>(cx: &Cx<'r>, term: TermId) -> bool {
     let store = cx.store();
     let mut at = term;
     for _ in 0..MAX_DEPTH {
@@ -443,12 +443,16 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
 /// # Called by
 ///
 /// `crate::strict::Run::form`.
-pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
+pub fn is_static_address_value<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    rec: u32,
+) -> Result<bool, CoreError> {
     use crate::value::{Elim, FormValue, Head, UnfoldHead};
     let at_cell = cx.signature().builtins().global(Known::MemoryAtCell);
     // Each address is forced, but a call of `at_cell` is kept as it is
     // written: its index says which element.
-    let forced = |value: Value| -> Result<Value, CoreError> {
+    let forced = |value: Value<'r>| -> Result<Value<'r>, CoreError> {
         match force_at_with(cx, value, rec, Unfolding::No)? {
             Value::Unfold(UnfoldHead::Global(id), spine, work) if Some(id) == at_cell => {
                 Ok(Value::Unfold(UnfoldHead::Global(id), spine, work))
@@ -456,7 +460,7 @@ pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool,
             other => force_at(cx, other, rec),
         }
     };
-    let mut at = forced(value.clone())?;
+    let mut at = forced(*value)?;
     for _ in 0..MAX_DEPTH {
         let outer = match &at {
             Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
@@ -468,7 +472,7 @@ pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool,
             }
             Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
                 FormValue::ConstantRef(_) | FormValue::ValueRef(..) => return Ok(true),
-                FormValue::Field(base, ..) | FormValue::Arm(base, ..) => base.clone(),
+                FormValue::Field(base, ..) | FormValue::Arm(base, ..) => *base,
                 _ => return Ok(false),
             },
             Value::Rigid(Head::Global(id), spine)
@@ -481,10 +485,10 @@ pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool,
                 let [_, _, base, index] = &args[..] else {
                     return Ok(false);
                 };
-                if !matches!(force_at(cx, index.clone(), rec)?, Value::Nat(_)) {
+                if !matches!(force_at(cx, *index, rec)?, Value::Nat(_)) {
                     return Ok(false);
                 }
-                base.clone()
+                *base
             }
             _ => return Ok(false),
         };
@@ -564,18 +568,18 @@ impl Info {
 /// # Called by
 ///
 /// `lus_elab::constant::closed_computations`.
-pub fn closed_computations(
-    cx: &mut Cx,
+pub fn closed_computations<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     table: &mut Table,
     value: TermId,
     skip: &dyn Fn(Origin) -> bool,
 ) -> Result<Vec<Computation>, CoreError> {
     let mut walk = Walk {
+        locals: Locals::new(cx.region()),
         cx,
         levels,
         table,
-        locals: Locals::new(),
         runtime: Vec::new(),
         ghost: Vec::new(),
         reaching: Vec::new(),
@@ -587,11 +591,11 @@ pub fn closed_computations(
     walk.finish(value, info)
 }
 
-struct Walk<'a> {
-    cx: &'a mut Cx,
+struct Walk<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
     table: &'a mut Table,
-    locals: Locals,
+    locals: Locals<'r>,
     /// For each level, whether it is a runtime variable.
     runtime: Vec<bool>,
     /// For each level, whether it is an erased variable.
@@ -601,9 +605,9 @@ struct Walk<'a> {
     reaching: Vec<bool>,
     skip: &'a dyn Fn(Origin) -> bool,
     /// The type the last [`Walk::finish`] read, when it read one.
-    read: Option<Value>,
+    read: Option<Value<'r>>,
     /// The type of the binding the walk left last, when it is known.
-    typed: Option<Typed>,
+    typed: Option<Typed<'r>>,
 }
 
 /// The type of a binding, read off its body while the walk stood under it.
@@ -614,7 +618,7 @@ struct Walk<'a> {
 /// of the binding where the same locals and the same local definitions
 /// stand, and a block of bindings is typed once and not once from each of
 /// them.
-struct Typed {
+struct Typed<'r> {
     /// The binding.
     term: TermId,
     /// How many locals stood around it.
@@ -622,15 +626,15 @@ struct Typed {
     /// The innermost local definition in force around it.
     defs: Option<crate::eval::DefStamp>,
     /// Its type.
-    ty: Value,
+    ty: Value<'r>,
 }
 
-impl Walk<'_> {
+impl<'r> Walk<'_, 'r> {
     fn depth(&self) -> u32 {
         self.locals.depth().0
     }
 
-    fn push_bound(&mut self, ty: Value, runtime: bool) {
+    fn push_bound(&mut self, ty: Value<'r>, runtime: bool) {
         self.locals.push_bound(ty);
         self.push_flags(runtime, false, false);
     }
@@ -686,7 +690,7 @@ impl Walk<'_> {
             }
             _ => type_of_at(self.cx, self.levels, &mut self.locals, term, 0)?,
         };
-        self.read = Some(ty.clone());
+        self.read = Some(ty);
         if !class_at(self.cx, &self.locals, Written::None, &ty)?.in_program() {
             return Ok(Vec::new());
         }
@@ -933,7 +937,7 @@ impl Walk<'_> {
             .to_vec();
         let len = self.locals.len();
         let depth = self.depth();
-        let before = self.locals.env().clone();
+        let before = *self.locals.env();
         let outcome = (|| {
             for binder in &binders {
                 let ty = eval_at(self.cx, self.locals.env(), binder.ty, rec)?;
@@ -952,7 +956,7 @@ impl Walk<'_> {
                 // a value to compute apart, so it counts as what runs.
                 let ty = Value::Pi(
                     crate::value::Closure {
-                        env: before.clone(),
+                        env: before,
                         telescope,
                         body: result,
                     },
@@ -1051,11 +1055,11 @@ impl Walk<'_> {
     /// True when the result of the call is a type or of class `0`.
     fn result_is_zero(
         &mut self,
-        head_ty: &Value,
-        args: &[Value],
+        head_ty: &Value<'r>,
+        args: &[Value<'r>],
         rec: u32,
     ) -> Result<bool, CoreError> {
-        let Value::Pi(closure, _) = force_at(self.cx, head_ty.clone(), rec)? else {
+        let Value::Pi(closure, _) = force_at(self.cx, *head_ty, rec)? else {
             return Ok(false);
         };
         let result = crate::eval::close_body(self.cx, &closure, args, rec)?;

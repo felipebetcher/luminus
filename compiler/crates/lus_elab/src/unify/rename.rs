@@ -79,13 +79,13 @@ impl From<Blocked> for RenameError {
 /// # Called by
 ///
 /// `crate::unify::Solver::solve`.
-pub fn rename(
-    cx: &mut Cx,
+pub fn rename<'r>(
+    cx: &mut Cx<'r>,
     meta: MetaId,
     outer: Lvl,
     scope: &Scope,
     more: &[Lvl],
-    value: &Value,
+    value: &Value<'r>,
 ) -> Result<TermId, RenameError> {
     let depth = cx.metas().depth(meta);
     let mut extra = BTreeMap::new();
@@ -107,7 +107,7 @@ pub fn rename(
 
 /// One run of the pass: what it is solving, and where the variables it may
 /// keep go.
-struct Rename {
+struct Rename<'r> {
     /// The meta the solution is for, which the solution may not mention.
     meta: MetaId,
     /// How the meta reads the variables of its scope.
@@ -127,10 +127,10 @@ struct Rename {
     /// was made in, the depth it was written at and what it was written as.
     /// The same binding met again is one value (rule 6 of `lang.md` 1.3), so
     /// it is the same term, and it is written once.
-    bound: RefCell<Vec<(LetId, Env, Lvl, TermId)>>,
+    bound: RefCell<Vec<(LetId, Env<'r>, Lvl, TermId)>>,
 }
 
-impl Rename {
+impl<'r> Rename<'r> {
     /// The depth of the solution where the value stands at `depth`. The
     /// binders the value opens on the way are the same on both sides, so the
     /// two depths move together.
@@ -141,7 +141,7 @@ impl Rename {
     }
 
     /// The binder a variable becomes, and `None` for one the meta cannot see.
-    fn target(&self, cx: &Cx, level: Lvl) -> Option<Lvl> {
+    fn target(&self, cx: &Cx<'r>, level: Lvl) -> Option<Lvl> {
         if level.0 >= self.outer.0 {
             return Some(Lvl(self.binders.saturating_add(level.0 - self.outer.0)));
         }
@@ -164,15 +164,15 @@ impl Rename {
     /// name (`lang.md` 2.3).
     fn other_meta(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
         meta: MetaId,
-        spine: &Spine,
+        spine: &Spine<'r>,
         rec: u32,
     ) -> Result<TermId, RenameError> {
         let (given, rest) = match spine.as_slice() {
-            [Elim::Scope(args), rest @ ..] => (Some(args), Spine::from(rest.to_vec())),
-            _ => (None, spine.clone()),
+            [Elim::Scope(args), rest @ ..] => (Some(args), Spine::of(cx.region(), rest)),
+            _ => (None, *spine),
         };
         let scope = cx.metas().depth(meta);
         let base = match given {
@@ -223,9 +223,9 @@ impl Rename {
     /// One value, where it stands under `depth` binders.
     fn value(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
-        value: &Value,
+        value: &Value<'r>,
         rec: u32,
     ) -> Result<TermId, RenameError> {
         if rec >= MAX_DEPTH {
@@ -265,12 +265,12 @@ impl Rename {
                 self.spine(cx, depth, base, spine, next)
             }
             Value::Rigid(Head::Fix(id, env), spine) => {
-                let (id, env) = (*id, env.clone());
+                let (id, env) = (*id, *env);
                 let base = self.fix(cx, depth, id, &env, next)?;
                 self.spine(cx, depth, base, spine, next)
             }
             Value::Rigid(Head::Bound(id, env), spine) => {
-                let (id, env) = (*id, env.clone());
+                let (id, env) = (*id, *env);
                 let base = self.bound(cx, depth, id, &env, next)?;
                 self.spine(cx, depth, base, spine, next)
             }
@@ -287,7 +287,7 @@ impl Rename {
             }
             // A binding is renamed as what it stands for: no term names it.
             Value::Unfold(UnfoldHead::Local(_), _, _) => {
-                let value = lus_core::eval::see_through_local(cx, value.clone(), next)?;
+                let value = lus_core::eval::see_through_local(cx, *value, next)?;
                 self.value(cx, depth, &value, next)
             }
             Value::Unfold(head, spine, _) => {
@@ -296,7 +296,7 @@ impl Rename {
                     // A glued call is kept as it was written. Only a check it
                     // fails makes the pass look at what it unfolds to.
                     Err(RenameError::Blocked(blocked)) => {
-                        let forced = force_at(cx, value.clone(), rec)?;
+                        let forced = force_at(cx, *value, rec)?;
                         // A local function that is waiting for its arguments
                         // is a value: forcing gives it back, and
                         // the folded form was all there was to look at.
@@ -344,7 +344,7 @@ impl Rename {
                 self.call(cx, depth, base, args, next)
             }
             Value::Nat(number) => {
-                let id = cx.store_mut().add_nat(number.clone());
+                let id = cx.store_mut().add_nat((*number).clone());
                 Ok(add(cx, Term::Nat(id)))
             }
             Value::Integer(ty, bits) => Ok(add(cx, Term::Integer(*ty, *bits))),
@@ -357,10 +357,10 @@ impl Rename {
     /// without a definition it escapes.
     fn variable(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
         level: Lvl,
-        spine: &Spine,
+        spine: &Spine<'r>,
         rec: u32,
     ) -> Result<TermId, RenameError> {
         if let Some(target) = self.target(cx, level) {
@@ -373,16 +373,16 @@ impl Rename {
         let Some(definition) = cx.def(level).cloned() else {
             return Err(Blocked::Escapes.into());
         };
-        let value = apply_spine(cx, definition, spine.clone(), rec)?;
+        let value = apply_spine(cx, definition, *spine, rec)?;
         self.value(cx, depth, &value, rec)
     }
 
     /// A built-in form of memory, with each value it holds renamed.
     fn form(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
-        form: &FormValue,
+        form: &FormValue<'r>,
         rec: u32,
     ) -> Result<TermId, RenameError> {
         // The form is written out as it stands, which gives it its shape,
@@ -393,7 +393,7 @@ impl Rename {
             | FormValue::Frozen(_)
             | FormValue::ConstantRef(_)
             | FormValue::ConstantFrozen(_) => {
-                let value = Value::Rigid(Head::Form(std::rc::Rc::new(form.clone())), Spine::new());
+                let value = Value::Rigid(Head::Form(cx.region().alloc(*form)), Spine::new());
                 return Ok(quote_at(cx, depth, &value, QuoteMode::Folded, rec)?);
             }
             FormValue::Cell(_) => Form::Cell(TermId::new(0)),
@@ -426,16 +426,16 @@ impl Rename {
     /// A glued call as it was written: its head, then its spine.
     fn folded(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
-        head: &UnfoldHead,
-        spine: &Spine,
+        head: &UnfoldHead<'r>,
+        spine: &Spine<'r>,
         rec: u32,
     ) -> Result<TermId, RenameError> {
         let base = match head {
             UnfoldHead::Global(id) => add(cx, Term::Global(*id)),
             UnfoldHead::Fix(id, env) => {
-                let (id, env) = (*id, env.clone());
+                let (id, env) = (*id, *env);
                 self.fix(cx, depth, id, &env, rec)?
             }
             UnfoldHead::Local(_) => return Err(CoreError::Malformed.into()),
@@ -446,9 +446,9 @@ impl Rename {
     /// Every value of a list, in order.
     fn values(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
-        values: &[Value],
+        values: &[Value<'r>],
         rec: u32,
     ) -> Result<Vec<TermId>, RenameError> {
         let mut terms = Vec::with_capacity(values.len());
@@ -462,10 +462,10 @@ impl Rename {
     /// nothing.
     fn call(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
         base: TermId,
-        args: &[Value],
+        args: &[Value<'r>],
         rec: u32,
     ) -> Result<TermId, RenameError> {
         if args.is_empty() {
@@ -479,10 +479,10 @@ impl Rename {
     /// Every elimination that waits on a stuck value, the first one first.
     fn spine(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
         base: TermId,
-        spine: &Spine,
+        spine: &Spine<'r>,
         rec: u32,
     ) -> Result<TermId, RenameError> {
         let mut current = base;
@@ -495,7 +495,7 @@ impl Rename {
                 }
                 Elim::Proj(field, name) => add(cx, Term::Proj(current, *field, *name)),
                 Elim::Match(id, env) => {
-                    let (id, env) = (*id, env.clone());
+                    let (id, env) = (*id, *env);
                     self.match_elim(cx, depth, current, id, &env, rec)?
                 }
                 // The values of a scope only follow a meta, which
@@ -511,11 +511,11 @@ impl Rename {
     /// variables and the depth under all of them, as quoting does.
     fn telescope(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
-        closure: &Closure,
+        closure: &Closure<'r>,
         rec: u32,
-    ) -> Result<(TelescopeId, Vec<Value>, Lvl), RenameError> {
+    ) -> Result<(TelescopeId, Vec<Value<'r>>, Lvl), RenameError> {
         let count = cx.store().telescope_len(closure.telescope);
         let fresh: Vec<Value> = (0..count)
             .map(|step| Value::var(Lvl(depth.0.saturating_add(step))))
@@ -551,10 +551,10 @@ impl Rename {
     /// it: the type and the value are read where the binding was made.
     fn bound(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
         id: LetId,
-        made_in: &Env,
+        made_in: &Env<'r>,
         rec: u32,
     ) -> Result<TermId, RenameError> {
         if rec >= MAX_DEPTH {
@@ -584,18 +584,16 @@ impl Rename {
             ..data
         });
         let term = add(cx, Term::Let(made));
-        self.bound
-            .borrow_mut()
-            .push((id, made_in.clone(), depth, term));
+        self.bound.borrow_mut().push((id, *made_in, depth, term));
         Ok(term)
     }
 
     fn fix(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
         id: FixId,
-        made_in: &Env,
+        made_in: &Env<'r>,
         rec: u32,
     ) -> Result<TermId, RenameError> {
         if rec >= MAX_DEPTH {
@@ -604,7 +602,7 @@ impl Rename {
         let next = rec.saturating_add(1);
         let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
         let closure = Closure {
-            env: made_in.clone(),
+            env: *made_in,
             telescope: data.telescope,
             body: data.body,
         };
@@ -613,7 +611,7 @@ impl Rename {
             cx,
             &Closure {
                 body: data.result,
-                ..closure.clone()
+                ..closure
             },
             &fresh,
             rec,
@@ -640,11 +638,11 @@ impl Rename {
     /// none.
     fn match_elim(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         depth: Lvl,
         scrutinee: TermId,
         id: MatchId,
-        made_in: &Env,
+        made_in: &Env<'r>,
         rec: u32,
     ) -> Result<TermId, RenameError> {
         if rec >= MAX_DEPTH {
@@ -652,27 +650,27 @@ impl Rename {
         }
         let next = rec.saturating_add(1);
         let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
-        let under_one = made_in.push(Value::var(depth));
+        let under_one = made_in.push(cx.region(), Value::var(depth));
         let motive = eval_at(cx, &under_one, data.motive, rec)?;
         let motive = self.value(cx, Lvl(depth.0.saturating_add(1)), &motive, next)?;
         let branches: Vec<BranchData> = cx.store().branches(data.branches).to_vec();
         let mut out = Vec::with_capacity(branches.len());
         for branch in branches {
             let fields = branch_fields(cx.store(), cx.signature(), &branch)?;
-            let mut env = made_in.clone();
+            let mut env = *made_in;
             let mut level = depth;
             for _ in 0..fields {
-                env = env.push(Value::var(level));
+                env = env.push(cx.region(), Value::var(level));
                 level = Lvl(level.0.saturating_add(1));
             }
             // The hypotheses stand under the fields, and the body under both.
             let hypotheses = Closure {
-                env: env.clone(),
+                env,
                 telescope: branch.hypotheses,
                 body: branch.body,
             };
             let (hypotheses, fresh, level) = self.telescope(cx, level, &hypotheses, next)?;
-            let env = env.extend(fresh);
+            let env = env.extend(cx.region(), fresh);
             let body = eval_at(cx, &env, branch.body, rec)?;
             let body = self.value(cx, level, &body, next)?;
             out.push(BranchData {
@@ -720,7 +718,7 @@ impl Rename {
 /// Adds a node the checker made. A solution stands at no place in the source;
 /// the meta node it replaces keeps the origin of the hole, and `zonk` puts the
 /// solution there.
-fn add(cx: &mut Cx, term: Term) -> TermId {
+fn add<'r>(cx: &mut Cx<'r>, term: Term) -> TermId {
     cx.store_mut().add(term, Origin::CHECKER)
 }
 

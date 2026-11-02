@@ -11,8 +11,7 @@ use crate::eval::{Cx, Unfolding, apply_at, eval_at, force_at, force_at_with, glo
 use crate::ids::{CtorId, GlobalId, TypeConId};
 use crate::library::Known;
 use crate::term::{Binder, Term};
-use crate::thin::ThinRc;
-use crate::value::{Args, Closure, Elim, Env, Head, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, Head, UnfoldHead, Value};
 
 /// The value of the constant `id` as a type reads it: `value`, its value
 /// form, named at its type. A function names nothing, and neither does a
@@ -32,12 +31,12 @@ use crate::value::{Args, Closure, Elim, Env, Head, UnfoldHead, Value};
 /// # Called by
 ///
 /// [`crate::value::Lazy::run`].
-pub(crate) fn named_constant(
-    cx: &Cx,
+pub(crate) fn named_constant<'r>(
+    cx: &Cx<'r>,
     id: GlobalId,
-    value: Value,
+    value: Value<'r>,
     depth: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     let Some(decl) = cx.signature().global(id) else {
         return Ok(value);
     };
@@ -61,12 +60,17 @@ pub(crate) fn named_constant(
 ///
 /// `lus_kernel::cells::named` checks this again: a value as a type names it
 /// (`lang.md` 2.10).
-fn named(cx: &Cx, ty: &Value, value: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
+fn named<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    value: &Value<'r>,
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let deeper = depth.saturating_add(1);
-    let forced = force_at(cx, ty.clone(), depth)?;
+    let forced = force_at(cx, *ty, depth)?;
     match &forced {
         Value::Array(parts) => named_cells(cx, &parts.0, value, deeper),
         Value::TypeCon(former, args) => {
@@ -87,12 +91,12 @@ fn named(cx: &Cx, ty: &Value, value: &Value, depth: u32) -> Result<Option<Value>
 }
 
 /// A value of `Array(elem, n)`: the list of its full cells.
-fn named_cells(
-    cx: &Cx,
-    elem: &Value,
-    value: &Value,
+fn named_cells<'r>(
+    cx: &Cx<'r>,
+    elem: &Value<'r>,
+    value: &Value<'r>,
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(contents), Some(content), Some(init), Some(replicate)) = (
         builtins.global(Known::PreludeContents),
@@ -103,7 +107,7 @@ fn named_cells(
         return Ok(None);
     };
     // A repeat is read as it is written, before it unfolds.
-    let seen = force_at_with(cx, value.clone(), depth, Unfolding::No)?;
+    let seen = force_at_with(cx, *value, depth, Unfolding::No)?;
     if let Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) =
         &seen
         && *id == replicate
@@ -113,14 +117,14 @@ fn named_cells(
         if is_content(cx, of, content, depth)? {
             return Ok(None);
         }
-        let item = named(cx, elem, item, depth)?.unwrap_or_else(|| item.clone());
-        let cell = Value::TypeCon(content, ThinRc::from(vec![elem.clone()]));
-        let full = Value::Ctor(init, ThinRc::from(vec![elem.clone(), item]));
+        let item = named(cx, elem, item, depth)?.unwrap_or(*item);
+        let cell = Value::TypeCon(content, cx.region().run(vec![*elem]));
+        let full = Value::Ctor(init, cx.region().run(vec![*elem, item]));
         let head = global_value(cx, replicate)?;
-        let args = Args::from([cell, count.clone(), full]);
+        let args = cx.region().run([cell, *count, full]);
         return Ok(Some(apply_at(cx, head, args, depth)?));
     }
-    let list = force_at(cx, value.clone(), depth)?;
+    let list = force_at(cx, *value, depth)?;
     let of = match &list {
         Value::Ctor(id, args)
             if Some(*id) == builtins.ctor(Known::PreludeListCtorCons)
@@ -141,63 +145,73 @@ fn named_cells(
     Ok(Some(apply_at(
         cx,
         head,
-        Args::from([elem.clone(), items]),
+        cx.region().run([*elem, items]),
         depth,
     )?))
 }
 
 /// True when `of` is `Content(T)`: a list of it is a list of contents.
-fn is_content(cx: &Cx, of: &Value, content: TypeConId, depth: u32) -> Result<bool, CoreError> {
-    Ok(matches!(force_at(cx, of.clone(), depth)?, Value::TypeCon(id, _) if id == content))
+fn is_content<'r>(
+    cx: &Cx<'r>,
+    of: &Value<'r>,
+    content: TypeConId,
+    depth: u32,
+) -> Result<bool, CoreError> {
+    Ok(matches!(force_at(cx, *of, depth)?, Value::TypeCon(id, _) if id == content))
 }
 
 /// The list `list`, each element named at `elem`.
-fn named_items(cx: &Cx, elem: &Value, list: &Value, depth: u32) -> Result<Value, CoreError> {
+fn named_items<'r>(
+    cx: &Cx<'r>,
+    elem: &Value<'r>,
+    list: &Value<'r>,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
     let Some(cons) = cx.signature().builtins().ctor(Known::PreludeListCtorCons) else {
-        return Ok(list.clone());
+        return Ok(*list);
     };
     if !may_hold_an_array(cx, elem, depth)? {
-        return Ok(list.clone());
+        return Ok(*list);
     }
     let mut heads = Vec::new();
-    let mut rest = list.clone();
+    let mut rest = *list;
     let end = loop {
-        match force_at(cx, rest.clone(), depth)? {
+        match force_at(cx, rest, depth)? {
             Value::Ctor(id, args) if id == cons => {
                 let [of, head, tail] = args.as_ref() else {
-                    return Ok(list.clone());
+                    return Ok(*list);
                 };
-                let head = named(cx, elem, head, depth)?.unwrap_or_else(|| head.clone());
-                heads.push((of.clone(), head));
-                rest = tail.clone();
+                let head = named(cx, elem, head, depth)?.unwrap_or(*head);
+                heads.push((*of, head));
+                rest = *tail;
             }
             other => break other,
         }
     };
     Ok(heads.into_iter().rev().fold(end, |tail, (of, head)| {
-        Value::Ctor(cons, ThinRc::from(vec![of, head, tail]))
+        Value::Ctor(cons, cx.region().run(vec![of, head, tail]))
     }))
 }
 
 /// True when a value of `ty` may hold an array: an array, a record or a
 /// tuple.
-fn may_hold_an_array(cx: &Cx, ty: &Value, depth: u32) -> Result<bool, CoreError> {
+fn may_hold_an_array<'r>(cx: &Cx<'r>, ty: &Value<'r>, depth: u32) -> Result<bool, CoreError> {
     Ok(matches!(
-        force_at(cx, ty.clone(), depth)?,
+        force_at(cx, *ty, depth)?,
         Value::Array(_) | Value::TypeCon(..) | Value::TupleTy(..)
     ))
 }
 
 /// A value of the `type` `former` at `args`: the constructor it is written
 /// with, applied to its fields, each named at its type.
-fn named_record(
-    cx: &Cx,
+fn named_record<'r>(
+    cx: &Cx<'r>,
     former: TypeConId,
-    args: &[Value],
-    value: &Value,
+    args: &[Value<'r>],
+    value: &Value<'r>,
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
-    let Value::Ctor(ctor, values) = force_at(cx, value.clone(), depth)? else {
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Value::Ctor(ctor, values) = force_at(cx, *value, depth)? else {
         return Ok(None);
     };
     let Some(decl) = cx.signature().type_con(former) else {
@@ -215,17 +229,17 @@ fn named_record(
     if written.len() != fields.len() {
         return Ok(None);
     }
-    let env = Env::empty().extend(given.iter().cloned());
+    let env = Env::empty().extend(cx.region(), given.iter().cloned());
     let Some(named) = named_fields(cx, &fields, env, written, depth)? else {
         return Ok(None);
     };
     let mut all = head.to_vec();
     all.extend(named);
-    Ok(Some(Value::Ctor(ctor, ThinRc::from(all))))
+    Ok(Some(Value::Ctor(ctor, cx.region().run(all))))
 }
 
 /// The binders of the fields of the constructor `ctor`.
-fn ctor_fields(cx: &Cx, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
+fn ctor_fields<'r>(cx: &Cx<'r>, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
     let decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
     Ok(cx
         .store()
@@ -235,13 +249,13 @@ fn ctor_fields(cx: &Cx, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
 }
 
 /// A tuple written out, each field named at its type.
-fn named_tuple(
-    cx: &Cx,
-    closure: &Closure,
-    value: &Value,
+fn named_tuple<'r>(
+    cx: &Cx<'r>,
+    closure: &Closure<'r>,
+    value: &Value<'r>,
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
-    let Value::Tuple(stated, fields) = force_at(cx, value.clone(), depth)? else {
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Value::Tuple(stated, fields) = force_at(cx, *value, depth)? else {
         return Ok(None);
     };
     let binders = cx
@@ -252,20 +266,20 @@ fn named_tuple(
     if binders.len() != fields.len() {
         return Ok(None);
     }
-    let named = named_fields(cx, &binders, closure.env.clone(), &fields, depth)?;
-    Ok(named.map(|fields| Value::Tuple(stated, ThinRc::from(fields))))
+    let named = named_fields(cx, &binders, closure.env, &fields, depth)?;
+    Ok(named.map(|fields| Value::Tuple(stated, cx.region().run(fields))))
 }
 
 /// The fields of a value written out, each named at its type, or `None`
 /// when every one stands as it is. A field's type sees the fields before it
 /// as named.
-fn named_fields(
-    cx: &Cx,
+fn named_fields<'r>(
+    cx: &Cx<'r>,
     binders: &[Binder],
-    mut env: Env,
-    values: &[Value],
+    mut env: Env<'r>,
+    values: &[Value<'r>],
     depth: u32,
-) -> Result<Option<Vec<Value>>, CoreError> {
+) -> Result<Option<Vec<Value<'r>>>, CoreError> {
     let mut changed = false;
     let mut out = Vec::with_capacity(values.len());
     for (binder, value) in binders.iter().zip(values) {
@@ -275,9 +289,9 @@ fn named_fields(
                 changed = true;
                 named
             }
-            None => value.clone(),
+            None => *value,
         };
-        env = env.push(field.clone());
+        env = env.push(cx.region(), field);
         out.push(field);
     }
     Ok(changed.then_some(out))

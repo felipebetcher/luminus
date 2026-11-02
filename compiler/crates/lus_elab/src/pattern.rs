@@ -19,15 +19,15 @@ use crate::matching::{self, Case, Subject};
 /// Takes `scrutinee`, whose type is `ty`, apart with `pat`, and runs `body`
 /// with the variables of the pattern in scope. `else_branches` are the ones
 /// that leave early, when the source wrote an `else`.
-pub fn bind_pattern(
-    ctx: &mut Ctx,
+pub fn bind_pattern<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     scrutinee: TermId,
-    ty: &Value,
+    ty: &Value<'r>,
     pat: PatId,
     else_branches: Option<Range<Branch>>,
-    expected: &Value,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     bind(
         ctx,
         scrutinee,
@@ -43,29 +43,29 @@ pub fn bind_pattern(
 /// The same for the pattern written on a field of an outer pattern, which
 /// takes that field apart. A catch-all there is never LUS2026: a `_` on a
 /// field keeps what `.C` would refine (`lang.md` 2.6).
-pub(crate) fn bind_field(
-    ctx: &mut Ctx,
+pub(crate) fn bind_field<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     scrutinee: TermId,
-    ty: &Value,
+    ty: &Value<'r>,
     pat: PatId,
-    expected: &Value,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     bind(ctx, scrutinee, ty, pat, None, expected, true, body)
 }
 
 /// The one walk behind both.
 #[allow(clippy::too_many_arguments)]
-fn bind(
-    ctx: &mut Ctx,
+fn bind<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     scrutinee: TermId,
-    ty: &Value,
+    ty: &Value<'r>,
     pat: PatId,
     else_branches: Option<Range<Branch>>,
-    expected: &Value,
+    expected: &Value<'r>,
     from_field: bool,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let origin = ctx.origin_of_pat(pat);
     // The one branch has no expression: its body is the rest of the block,
     // which the caller runs.
@@ -75,7 +75,7 @@ fn bind(
     }
     let subject = Subject {
         term: scrutinee,
-        ty: ty.clone(),
+        ty: *ty,
         origin,
         from_field,
         place: None,

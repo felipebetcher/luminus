@@ -20,14 +20,14 @@ use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::term::{BranchData, MatchData, Term, Written};
-use lus_core::value::{Elim, Env, Head, Value};
+use lus_core::value::{Elim, Env, Head, Spine, Value};
 
 use lus_syntax::ast::{Expr, ExprId};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
-use lus_core::thin::ThinRc;
 
 thread_local! {
     /// Whether the step gives no proof of what it finds, on this thread.
@@ -51,10 +51,10 @@ pub fn without_proofs<T>(body: impl FnOnce() -> T) -> T {
 }
 
 /// What the step found of a trace.
-pub(crate) struct Did {
+pub(crate) struct Did<'r> {
     /// The events in front of `done`, newest first, under the locals in
     /// scope.
-    pub did: Value,
+    pub did: Value<'r>,
     /// The proof of `Eq(held, append(did, done))`.
     pub proof: Option<TermId>,
 }
@@ -78,10 +78,10 @@ const MAX_CASES: u32 = 64;
 /// # Called by
 ///
 /// Every term the step writes.
-fn named_term(
-    ctx: &mut Ctx,
+fn named_term<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     depth: Lvl,
-    value: &Value,
+    value: &Value<'r>,
     mode: QuoteMode,
 ) -> Result<TermId, CoreError> {
     ctx.cx_mut().with_names(|cx| quote(cx, depth, value, mode))
@@ -98,7 +98,10 @@ fn named_term(
 ///
 /// `crate::tokens::same_argument`, `crate::tokens::stopped_trace`,
 /// [`widen`].
-pub(crate) fn asked_did(ctx: &Ctx, asked: &Value) -> Elab<Option<(Value, Value, Value)>> {
+pub(crate) fn asked_did<'r>(
+    ctx: &Ctx<'_, 'r>,
+    asked: &Value<'r>,
+) -> Elab<'r, Option<(Value<'r>, Value<'r>, Value<'r>)>> {
     let Some((item, did, done)) = as_append(ctx, asked)? else {
         return Ok(None);
     };
@@ -109,12 +112,15 @@ pub(crate) fn asked_did(ctx: &Ctx, asked: &Value) -> Elab<Option<(Value, Value, 
 }
 
 /// A stuck value written again with other eliminations, its head kept.
-type Rebuild = fn(Vec<Elim>, &Value) -> Value;
+type Rebuild<'r> = fn(&'r Region, Vec<Elim<'r>>, &Value<'r>) -> Value<'r>;
 
 /// `append(front, rest)` as its type of items, `front` and `rest`: the call
 /// as written, or the `match` it unfolds to where `front` is stuck. Neither
 /// where `front` is a constructor: the call computes.
-fn as_append(ctx: &Ctx, value: &Value) -> Elab<Option<(Value, Value, Value)>> {
+fn as_append<'r>(
+    ctx: &Ctx<'_, 'r>,
+    value: &Value<'r>,
+) -> Elab<'r, Option<(Value<'r>, Value<'r>, Value<'r>)>> {
     let Some(append) = ctx.cx().signature().builtins().global(Known::PreludeAppend) else {
         return Ok(None);
     };
@@ -124,19 +130,19 @@ fn as_append(ctx: &Ctx, value: &Value) -> Elab<Option<(Value, Value, Value)>> {
         if matches!(ctx.force(front)?, Value::Ctor(..)) {
             return Ok(None);
         }
-        return Ok(Some((item.clone(), front.clone(), rest.clone())));
+        return Ok(Some((*item, *front, *rest)));
     }
     // The body of `append` is one `match` on its front, under its three
     // binders: a stuck one is that `match` at the end of a spine.
     let value = &ctx.force(value)?;
     let (spine, rebuild): (&[Elim], Rebuild) = match value {
-        Value::Rigid(_, spine) => (spine.as_slice(), |elims, value| match value {
-            Value::Rigid(head, _) => Value::Rigid(head.clone(), elims.into()),
-            other => other.clone(),
+        Value::Rigid(_, spine) => (spine.as_slice(), |region, elims, value| match value {
+            Value::Rigid(head, _) => Value::Rigid(*head, Spine::of(region, &elims)),
+            other => *other,
         }),
-        Value::Flex(_, spine) => (spine.as_slice(), |elims, value| match value {
-            Value::Flex(meta, _) => Value::Flex(*meta, elims.into()),
-            other => other.clone(),
+        Value::Flex(_, spine) => (spine.as_slice(), |region, elims, value| match value {
+            Value::Flex(meta, _) => Value::Flex(*meta, Spine::of(region, &elims)),
+            other => *other,
         }),
         _ => return Ok(None),
     };
@@ -152,12 +158,15 @@ fn as_append(ctx: &Ctx, value: &Value) -> Elab<Option<(Value, Value, Value)>> {
     ) else {
         return Ok(None);
     };
-    let front = rebuild(before.to_vec(), value);
-    Ok(Some((item.clone(), front, rest.clone())))
+    let front = rebuild(ctx.cx().region(), before.to_vec(), value);
+    Ok(Some((*item, front, *rest)))
 }
 
 /// The `match` a global's body is, under its binders.
-fn body_match(ctx: &Ctx, global: lus_core::ids::GlobalId) -> Option<lus_core::ids::MatchId> {
+fn body_match<'r>(
+    ctx: &Ctx<'_, 'r>,
+    global: lus_core::ids::GlobalId,
+) -> Option<lus_core::ids::MatchId> {
     let store = ctx.cx().store();
     let body = ctx.cx().signature().global(global)?.body?;
     let Some(Term::Lam(_, inner)) = store.term(body) else {
@@ -180,7 +189,7 @@ fn body_match(ctx: &Ctx, global: lus_core::ids::GlobalId) -> Option<lus_core::id
 /// # Called by
 ///
 /// The message of LUS2001 in `crate::error`, [`widen`].
-pub(crate) fn hides_trace(ctx: &Ctx, tuple: &Value, depth: Lvl) -> Elab<bool> {
+pub(crate) fn hides_trace<'r>(ctx: &Ctx<'_, 'r>, tuple: &Value<'r>, depth: Lvl) -> Elab<'r, bool> {
     let Some(host) = ctx.cx().signature().builtins().global(Known::EffectsHost) else {
         return Ok(false);
     };
@@ -193,7 +202,7 @@ pub(crate) fn hides_trace(ctx: &Ctx, tuple: &Value, depth: Lvl) -> Elab<bool> {
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let mut env = closure.env.clone();
+    let mut env = closure.env;
     for (at, binder) in (0u32..).zip(&binders) {
         let ty = ctx.force(&ctx.eval_in(&env, binder.ty)?)?;
         if let Some((global, [trace])) = ty.call()
@@ -206,7 +215,10 @@ pub(crate) fn hides_trace(ctx: &Ctx, tuple: &Value, depth: Lvl) -> Elab<bool> {
         {
             return Ok(true);
         }
-        env = env.push(Value::var(Lvl(depth.0.saturating_add(at))));
+        env = env.push(
+            ctx.cx().region(),
+            Value::var(Lvl(depth.0.saturating_add(at))),
+        );
     }
     Ok(false)
 }
@@ -225,16 +237,16 @@ pub(crate) fn hides_trace(ctx: &Ctx, tuple: &Value, depth: Lvl) -> Elab<bool> {
 /// # Called by
 ///
 /// `crate::tokens::same_argument`, [`widen`], [`fit_written`].
-pub(crate) fn find(
-    ctx: &mut Ctx,
-    held: &Value,
-    done: &Value,
-    item: &Value,
+pub(crate) fn find<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    held: &Value<'r>,
+    done: &Value<'r>,
+    item: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<Did>> {
+) -> Elab<'r, Option<Did<'r>>> {
     let at = At {
         depth: ctx.depth(),
-        env: ctx.env().clone(),
+        env: *ctx.env(),
         origin,
     };
     let mut budget = MAX_STEPS;
@@ -248,35 +260,35 @@ pub(crate) fn find(
 
 /// Where a part of the proof is made: under how many locals, the values
 /// they stand for, and the origin of what is made.
-struct At {
+struct At<'r> {
     depth: Lvl,
-    env: Env,
+    env: Env<'r>,
     origin: Origin,
 }
 
 /// One layer of a trace, outermost first.
-enum Layer {
+enum Layer<'r> {
     /// `.Cons(head, tail)`.
-    Cons { head: Value, tail: Value },
+    Cons { head: Value<'r>, tail: Value<'r> },
     /// `append(front, rest)` with `front` stuck: `whole` as it was read.
     Append {
-        front: Value,
-        rest: Value,
-        whole: Value,
+        front: Value<'r>,
+        rest: Value<'r>,
+        whole: Value<'r>,
     },
 }
 
 /// The step at one depth: the layers in front of `done`, or of a `match`
 /// at the bottom, then the list and the proof built back out of them.
-fn step(
-    ctx: &mut Ctx,
-    at: &At,
-    held: &Value,
-    done: &Value,
-    item: &Value,
+fn step<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &At<'r>,
+    held: &Value<'r>,
+    done: &Value<'r>,
+    item: &Value<'r>,
     budget: &mut usize,
     rec: u32,
-) -> Elab<Option<(Value, Option<TermId>)>> {
+) -> Elab<'r, Option<(Value<'r>, Option<TermId>)>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(append), Some(cons)) = (
         builtins.global(Known::PreludeAppend),
@@ -285,7 +297,7 @@ fn step(
         return Ok(None);
     };
     let mut layers = Vec::new();
-    let mut now = held.clone();
+    let mut now = *held;
     let bottom = loop {
         if *budget == 0 {
             return Ok(None);
@@ -295,13 +307,7 @@ fn step(
             // `append(.Nil, done)` is `done` by the lemma that says so, and
             // never by a reduction of `append` over a trace the program
             // holds, which the kernel may not make (`lang.md` 4.2).
-            let proof = lemma(
-                ctx,
-                at,
-                Known::PreludeAppendNilFront,
-                &[item.clone(), done.clone()],
-                &[],
-            )?;
+            let proof = lemma(ctx, at, Known::PreludeAppendNilFront, &[*item, *done], &[])?;
             break (nil(ctx, item)?, Some((proof, true)));
         }
         // An `append` whose front is a constructor unfolds; one whose front
@@ -309,8 +315,8 @@ fn step(
         if let Some((_, front, rest)) = as_append(ctx, &now)? {
             layers.push(Layer::Append {
                 front,
-                rest: rest.clone(),
-                whole: now.clone(),
+                rest,
+                whole: now,
             });
             now = rest;
             continue;
@@ -321,10 +327,10 @@ fn step(
                     return Ok(None);
                 };
                 layers.push(Layer::Cons {
-                    head: head.clone(),
-                    tail: tail.clone(),
+                    head: *head,
+                    tail: *tail,
                 });
-                now = tail.clone();
+                now = *tail;
             }
             forced @ Value::Rigid(Head::Var(_), _) => {
                 match cases(ctx, at, &forced, done, item, budget, rec)? {
@@ -346,7 +352,7 @@ fn step(
     // list written out again at every layer (`lang.md` 4.2, 3.1).
     let mut here = At {
         depth: at.depth,
-        env: at.env.clone(),
+        env: at.env,
         origin: at.origin,
     };
     let mut chain: Vec<(Name, TermId, TermId)> = Vec::new();
@@ -381,53 +387,39 @@ fn step(
 /// # Called by
 ///
 /// [`step`].
-fn layers_out(
-    ctx: &mut Ctx,
-    here: &mut At,
+fn layers_out<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    here: &mut At<'r>,
     chain: &mut Vec<(Name, TermId, TermId)>,
     (append, cons): (lus_core::ids::GlobalId, lus_core::ids::CtorId),
-    (done, item): (&Value, &Value),
-    layers: Vec<Layer>,
-    (did, proof, bare): (&mut Value, &mut Option<TermId>, &mut bool),
-) -> Elab<()> {
+    (done, item): (&Value<'r>, &Value<'r>),
+    layers: Vec<Layer<'r>>,
+    (did, proof, bare): (&mut Value<'r>, &mut Option<TermId>, &mut bool),
+) -> Elab<'r, ()> {
     for layer in layers.into_iter().rev() {
         let whole = match &layer {
-            Layer::Cons { head, tail } => Value::Ctor(
-                cons,
-                ThinRc::from(vec![item.clone(), head.clone(), tail.clone()]),
-            ),
-            Layer::Append { whole, .. } => whole.clone(),
+            Layer::Cons { head, tail } => {
+                Value::Ctor(cons, ctx.cx().region().run(vec![*item, *head, *tail]))
+            }
+            Layer::Append { whole, .. } => *whole,
         };
         let at = &*here;
         match layer {
             Layer::Cons { head, tail } => {
-                let behind = applied(
-                    ctx,
-                    at,
-                    append,
-                    &[item.clone(), (*did).clone(), done.clone()],
-                )?;
-                let front = Value::Ctor(
-                    cons,
-                    ThinRc::from(vec![item.clone(), head.clone(), (*did).clone()]),
-                );
+                let behind = applied(ctx, at, append, &[*item, (*did), *done])?;
+                let front = Value::Ctor(cons, ctx.cx().region().run(vec![*item, head, (*did)]));
                 if let Some(inner) = *proof {
                     // cons_same(head, tail, append(did, done), inner), then
                     // .Cons(head, append(did, done)) = append(.Cons(head, did), done)
-                    let args = [item.clone(), head.clone(), tail.clone(), behind.clone()];
+                    let args = [*item, head, tail, behind];
                     let consed = lemma(ctx, at, Known::PreludeConsSame, &args, &[inner])?;
-                    let args = [item.clone(), head.clone(), (*did).clone(), done.clone()];
+                    let args = [*item, head, (*did), *done];
                     let unfolds = lemma(ctx, at, Known::PreludeAppendConsFront, &args, &[])?;
                     let list = list_of(ctx, item)?;
-                    let whole =
-                        Value::Ctor(cons, ThinRc::from(vec![item.clone(), head.clone(), tail]));
-                    let inside = Value::Ctor(cons, ThinRc::from(vec![item.clone(), head, behind]));
-                    let after = applied(
-                        ctx,
-                        at,
-                        append,
-                        &[item.clone(), front.clone(), done.clone()],
-                    )?;
+                    let whole = Value::Ctor(cons, ctx.cx().region().run(vec![*item, head, tail]));
+                    let inside =
+                        Value::Ctor(cons, ctx.cx().region().run(vec![*item, head, behind]));
+                    let after = applied(ctx, at, append, &[*item, front, *done])?;
                     *proof = Some(lemma(
                         ctx,
                         at,
@@ -445,45 +437,30 @@ fn layers_out(
                 // `append` of the same list behind it.
                 if *bare && is_nil(ctx, did)? {
                     let refl = refl_of(ctx, at, item, &rest)?;
-                    let args = [item.clone(), front.clone(), rest, done.clone()];
+                    let args = [*item, front, rest, *done];
                     *proof = Some(lemma(ctx, at, Known::PreludeAppendSame, &args, &[refl])?);
                     *did = front;
                     *bare = false;
                     continue;
                 }
                 *bare = false;
-                let behind = applied(
-                    ctx,
-                    at,
-                    append,
-                    &[item.clone(), (*did).clone(), done.clone()],
-                )?;
-                let both = applied(
-                    ctx,
-                    at,
-                    append,
-                    &[item.clone(), front.clone(), (*did).clone()],
-                )?;
+                let behind = applied(ctx, at, append, &[*item, (*did), *done])?;
+                let both = applied(ctx, at, append, &[*item, front, (*did)])?;
                 // append(append(front, did), done) = append(front, append(did, done))
                 let assoc = lemma(
                     ctx,
                     at,
                     Known::PreludeAppendAssoc,
-                    &[item.clone(), front.clone(), (*did).clone(), done.clone()],
+                    &[*item, front, (*did), *done],
                     &[],
                 )?;
-                let joined = applied(ctx, at, append, &[item.clone(), both.clone(), done.clone()])?;
-                let inner = applied(
-                    ctx,
-                    at,
-                    append,
-                    &[item.clone(), front.clone(), behind.clone()],
-                )?;
+                let joined = applied(ctx, at, append, &[*item, both, *done])?;
+                let inner = applied(ctx, at, append, &[*item, front, behind])?;
                 let back = lemma(
                     ctx,
                     at,
                     Known::PreludeSym,
-                    &[list_of(ctx, item)?, joined.clone(), inner.clone()],
+                    &[list_of(ctx, item)?, joined, inner],
                     &[assoc],
                 )?;
                 *proof = Some(match *proof {
@@ -494,10 +471,10 @@ fn layers_out(
                             ctx,
                             at,
                             Known::PreludeAppendSame,
-                            &[item.clone(), front.clone(), rest.clone(), behind],
+                            &[*item, front, rest, behind],
                             &[step],
                         )?;
-                        let outer = applied(ctx, at, append, &[item.clone(), front, rest])?;
+                        let outer = applied(ctx, at, append, &[*item, front, rest])?;
                         lemma(
                             ctx,
                             at,
@@ -525,13 +502,13 @@ fn layers_out(
 /// # Called by
 ///
 /// [`layers_out`].
-fn bind_layer(
-    ctx: &mut Ctx,
-    here: &mut At,
+fn bind_layer<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    here: &mut At<'r>,
     chain: &mut Vec<(Name, TermId, TermId)>,
-    (did, proof): (&Value, &mut Option<TermId>),
-    (whole, done, item): (&Value, &Value, &Value),
-) -> Elab<()> {
+    (did, proof): (&Value<'r>, &mut Option<TermId>),
+    (whole, done, item): (&Value<'r>, &Value<'r>, &Value<'r>),
+) -> Elab<'r, ()> {
     let Some(made) = *proof else {
         return Ok(());
     };
@@ -543,20 +520,15 @@ fn bind_layer(
         return Ok(());
     };
     let list = list_of(ctx, item)?;
-    let behind = applied(
-        ctx,
-        here,
-        append,
-        &[item.clone(), did.clone(), done.clone()],
-    )?;
-    let said = Value::TypeCon(eq, ThinRc::from(vec![list.clone(), whole.clone(), behind]));
+    let behind = applied(ctx, here, append, &[*item, *did, *done])?;
+    let said = Value::TypeCon(eq, ctx.cx().region().run(vec![list, *whole, behind]));
     let said = named_term(ctx, here.depth, &said, QuoteMode::Folded)?;
     chain.push((ctx.made_name("proof"), said, made));
     here.depth = Lvl(here.depth.0 + 1);
     let list = named_term(ctx, here.depth, &list, QuoteMode::Folded)?;
     let front = named_term(ctx, here.depth, did, QuoteMode::Folded)?;
     chain.push((ctx.made_name("did"), list, front));
-    ctx.cx_mut().set_name(here.depth, did.clone());
+    ctx.cx_mut().set_name(here.depth, *did);
     here.depth = Lvl(here.depth.0 + 1);
     // The proof is the binding before the list.
     *proof = Some(ctx.add(Term::Var(lus_core::ids::Ix(1)), here.origin));
@@ -567,15 +539,15 @@ fn bind_layer(
 /// over what each branch has in front of `done`, and the proof by the same
 /// `match`, each branch of it proved under what its branch knows of the
 /// variable (`lang.md` 2.6).
-fn cases(
-    ctx: &mut Ctx,
-    at: &At,
-    held: &Value,
-    done: &Value,
-    item: &Value,
+fn cases<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &At<'r>,
+    held: &Value<'r>,
+    done: &Value<'r>,
+    item: &Value<'r>,
     budget: &mut usize,
     rec: u32,
-) -> Elab<Option<(Value, Option<TermId>)>> {
+) -> Elab<'r, Option<(Value<'r>, Option<TermId>)>> {
     if rec >= MAX_CASES {
         return Ok(None);
     }
@@ -618,8 +590,8 @@ fn cases(
         // variable, in the environment of the `match` and in the one the
         // proof is made in. The hypotheses are written again at the depth
         // of the proof.
-        let mut inside = env.clone();
-        let mut under = at.env.clone();
+        let mut inside = *env;
+        let mut under = at.env;
         let mut written = Vec::with_capacity(hypotheses.len());
         for more in 0..bound {
             let level = Lvl(at.depth.0.saturating_add(more));
@@ -632,8 +604,8 @@ fn cases(
                 written.push(lus_core::term::Binder { ty, ..*hypothesis });
             }
             let var = Value::var(level);
-            inside = inside.push(var.clone());
-            under = under.push(var);
+            inside = inside.push(ctx.cx().region(), var);
+            under = under.push(ctx.cx().region(), var);
         }
         let hypotheses = ctx.cx_mut().store_mut().add_telescope(&written);
         let deeper = At {
@@ -692,11 +664,8 @@ fn cases(
         .builtins()
         .global(Known::PreludeAppend)
         .ok_or(CoreError::BadId)?;
-    let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
-    let goal = Value::TypeCon(
-        eq,
-        ThinRc::from(vec![list_ty.clone(), held.clone(), behind]),
-    );
+    let behind = applied(ctx, at, append, &[*item, did, *done])?;
+    let goal = Value::TypeCon(eq, ctx.cx().region().run(vec![list_ty, *held, behind]));
     let proof_motive = named_term(ctx, Lvl(at.depth.0 + 1), &goal, QuoteMode::Folded)?;
     let mut made = Vec::with_capacity(proofs.len());
     for (branch, hypotheses, proof, deeper, did) in proofs {
@@ -726,7 +695,12 @@ fn cases(
 }
 
 /// `.Refl` at `value`, a list of `item`: the proof that a list is itself.
-fn refl_of(ctx: &mut Ctx, at: &At, item: &Value, value: &Value) -> Elab<TermId> {
+fn refl_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &At<'r>,
+    item: &Value<'r>,
+    value: &Value<'r>,
+) -> Elab<'r, TermId> {
     let refl = ctx
         .cx()
         .signature()
@@ -734,7 +708,7 @@ fn refl_of(ctx: &mut Ctx, at: &At, item: &Value, value: &Value) -> Elab<TermId> 
         .ctor(Known::PreludeEqCtorRefl)
         .ok_or(CoreError::BadId)?;
     let list = list_of(ctx, item)?;
-    let made = Value::Ctor(refl, ThinRc::from(vec![list, value.clone()]));
+    let made = Value::Ctor(refl, ctx.cx().region().run(vec![list, *value]));
     Ok(named_term(ctx, at.depth, &made, QuoteMode::Folded)?)
 }
 
@@ -745,14 +719,14 @@ fn count(len: usize) -> u32 {
 
 /// `.Refl` at `append(did, done)`: the proof of a branch where conversion
 /// alone says it.
-fn refl(
-    ctx: &mut Ctx,
-    at: &At,
-    list_ty: &Value,
-    did: &Value,
-    done: &Value,
-    item: &Value,
-) -> Elab<TermId> {
+fn refl<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &At<'r>,
+    list_ty: &Value<'r>,
+    did: &Value<'r>,
+    done: &Value<'r>,
+    item: &Value<'r>,
+) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(refl), Some(append)) = (
         builtins.ctor(Known::PreludeEqCtorRefl),
@@ -760,13 +734,18 @@ fn refl(
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
-    let value = Value::Ctor(refl, ThinRc::from(vec![list_ty.clone(), behind]));
+    let behind = applied(ctx, at, append, &[*item, *did, *done])?;
+    let value = Value::Ctor(refl, ctx.cx().region().run(vec![*list_ty, behind]));
     Ok(named_term(ctx, at.depth, &value, QuoteMode::Folded)?)
 }
 
 /// Whether two values are one by conversion, under `depth` locals.
-fn same(ctx: &mut Ctx, depth: Lvl, one: &Value, other: &Value) -> Elab<bool> {
+fn same<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    depth: Lvl,
+    one: &Value<'r>,
+    other: &Value<'r>,
+) -> Elab<'r, bool> {
     let at = ConvAt {
         depth,
         mode: ConvMode::Full,
@@ -796,12 +775,12 @@ fn same(ctx: &mut Ctx, depth: Lvl, one: &Value, other: &Value) -> Elab<bool> {
 ///
 /// `crate::block::tail_value`, after the call checked against the place
 /// found no `Host`.
-pub(crate) fn tail_call(
-    ctx: &mut Ctx,
+pub(crate) fn tail_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     tail: ExprId,
-    expected: &Value,
+    expected: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     if !is_tail_call(ctx, tail, expected)? {
         return Ok(None);
     }
@@ -834,7 +813,11 @@ pub(crate) fn tail_call(
 /// # Cost
 ///
 /// One [`hides_trace`] of the place, for a call alone.
-pub(crate) fn is_tail_call(ctx: &Ctx, tail: ExprId, expected: &Value) -> Elab<bool> {
+pub(crate) fn is_tail_call<'r>(
+    ctx: &Ctx<'_, 'r>,
+    tail: ExprId,
+    expected: &Value<'r>,
+) -> Elab<'r, bool> {
     let Expr::Call { head, .. } = ctx.expr(tail) else {
         return Ok(false);
     };
@@ -860,23 +843,23 @@ pub(crate) fn is_tail_call(ctx: &Ctx, tail: ExprId, expected: &Value) -> Elab<bo
 /// # Called by
 ///
 /// [`widen`], [`tail_call`].
-fn given_back(
-    ctx: &mut Ctx,
+fn given_back<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     call: TermId,
-    have_result: &Value,
-    want_result: &Value,
+    have_result: &Value<'r>,
+    want_result: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     let (Value::TupleTy(have_tuple, _), Value::TupleTy(want_tuple, _)) =
         (ctx.force(have_result)?, ctx.force(want_result)?)
     else {
         return Ok(None);
     };
     let here = ctx.locals_len();
-    let made = (|ctx: &mut Ctx| -> Elab<Option<TermId>> {
+    let made = (|ctx: &mut Ctx<'_, 'r>| -> Elab<'r, Option<TermId>> {
         let result_ty = ctx.quote(have_result)?;
         let name = ctx.made_name("result");
-        let result = ctx.push_bound(None, name, have_result.clone(), None);
+        let result = ctx.push_bound(None, name, *have_result, None);
         let have_fields = ctx
             .cx()
             .store()
@@ -892,15 +875,15 @@ fn given_back(
         // Each field of the result as found: its value, a field of the
         // local, and its type.
         let mut held = Vec::with_capacity(have_fields.len());
-        let mut env = have_tuple.env.clone();
+        let mut env = have_tuple.env;
         for (number, field) in (0u32..).zip(&have_fields) {
             let ty = ctx.eval_in(&env, field.ty)?;
             let value = Value::Rigid(
                 Head::Var(result),
                 lus_core::value::Spine::one(Elim::Proj(number, field.name)),
             );
-            held.push((field.name, number, value.clone(), ty));
-            env = env.push(value);
+            held.push((field.name, number, value, ty));
+            env = env.push(ctx.cx().region(), value);
         }
         // The fields asked, in order: one the found result has by name is
         // that field, cast where its trace is `append(did, done)`; one it
@@ -908,7 +891,7 @@ fn given_back(
         // trace after it fixes. The result's own `did` is no `did` of the
         // tuple asked: that one holds what came before the call too.
         let mut terms = Vec::with_capacity(want_fields.len());
-        let mut env = want_tuple.env.clone();
+        let mut env = want_tuple.env;
         let no_name = ctx.no_name();
         for field in &want_fields {
             let ty = ctx.eval_in(&env, field.ty)?;
@@ -919,7 +902,7 @@ fn given_back(
             else {
                 let (term, value) = ctx.fresh_meta(&ty, origin)?;
                 terms.push(term);
-                env = env.push(value);
+                env = env.push(ctx.cx().region(), value);
                 continue;
             };
             let base = ctx.quote(&Value::var(result))?;
@@ -934,7 +917,7 @@ fn given_back(
                 && let Some((did, item, done)) = asked_did(ctx, trace)?
                 && let Some((_, [had])) = ctx.force(&have_ty)?.call()
             {
-                let had = had.clone();
+                let had = *had;
                 let Some(found) = find(ctx, &had, &done, &item, origin)? else {
                     return Ok(None);
                 };
@@ -957,7 +940,7 @@ fn given_back(
                 ctx.unify(origin, &have_ty, &ty)?;
             }
             terms.push(term);
-            env = env.push(value);
+            env = env.push(ctx.cx().region(), value);
         }
         let tuple_ty = ctx.quote(want_result)?;
         let range = ctx.cx_mut().store_mut().add_terms(&terms);
@@ -976,18 +959,18 @@ fn given_back(
 }
 
 /// `.Nil` of the events.
-fn nil(ctx: &Ctx, item: &Value) -> Elab<Value> {
+fn nil<'r>(ctx: &Ctx<'_, 'r>, item: &Value<'r>) -> Elab<'r, Value<'r>> {
     let nil = ctx
         .cx()
         .signature()
         .builtins()
         .ctor(Known::PreludeListCtorNil)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::Ctor(nil, ThinRc::from(vec![item.clone()])))
+    Ok(Value::Ctor(nil, ctx.cx().region().run(vec![*item])))
 }
 
 /// Whether a list is `.Nil`.
-fn is_nil(ctx: &Ctx, list: &Value) -> Elab<bool> {
+fn is_nil<'r>(ctx: &Ctx<'_, 'r>, list: &Value<'r>) -> Elab<'r, bool> {
     let nil = ctx
         .cx()
         .signature()
@@ -997,14 +980,14 @@ fn is_nil(ctx: &Ctx, list: &Value) -> Elab<bool> {
 }
 
 /// `List(item)`.
-fn list_of(ctx: &Ctx, item: &Value) -> Elab<Value> {
+fn list_of<'r>(ctx: &Ctx<'_, 'r>, item: &Value<'r>) -> Elab<'r, Value<'r>> {
     let list = ctx
         .cx()
         .signature()
         .builtins()
         .type_con(Known::PreludeList)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::TypeCon(list, ThinRc::from(vec![item.clone()])))
+    Ok(Value::TypeCon(list, ctx.cx().region().run(vec![*item])))
 }
 
 /// A global applied to values, as a value at that depth. The values are
@@ -1018,15 +1001,30 @@ fn list_of(ctx: &Ctx, item: &Value) -> Elab<Value> {
 /// # Called by
 ///
 /// [`layers_out`], [`bind_layer`].
-fn applied(ctx: &mut Ctx, at: &At, global: lus_core::ids::GlobalId, args: &[Value]) -> Elab<Value> {
+fn applied<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &At<'r>,
+    global: lus_core::ids::GlobalId,
+    args: &[Value<'r>],
+) -> Elab<'r, Value<'r>> {
     let head = ctx.add(Term::Global(global), at.origin);
     let fun = ctx.eval_in(&at.env, head)?;
-    Ok(lus_core::eval::apply(ctx.cx(), fun, args.into())?)
+    Ok(lus_core::eval::apply(
+        ctx.cx(),
+        fun,
+        ctx.cx().region().run_of(args),
+    )?)
 }
 
 /// A lemma of the prelude applied to values and then to proofs that are
 /// terms already, as a term at that depth.
-fn lemma(ctx: &mut Ctx, at: &At, known: Known, args: &[Value], proofs: &[TermId]) -> Elab<TermId> {
+fn lemma<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &At<'r>,
+    known: Known,
+    args: &[Value<'r>],
+    proofs: &[TermId],
+) -> Elab<'r, TermId> {
     let global = ctx
         .cx()
         .signature()
@@ -1037,13 +1035,13 @@ fn lemma(ctx: &mut Ctx, at: &At, known: Known, args: &[Value], proofs: &[TermId]
 }
 
 /// The term of a call of a global.
-fn call(
-    ctx: &mut Ctx,
-    at: &At,
+fn call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &At<'r>,
     global: lus_core::ids::GlobalId,
-    args: &[Value],
+    args: &[Value<'r>],
     proofs: &[TermId],
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let mut terms = Vec::with_capacity(args.len() + proofs.len());
     for value in args {
         terms.push(named_term(ctx, at.depth, value, QuoteMode::Folded)?);
@@ -1068,13 +1066,13 @@ fn call(
 /// # Called by
 ///
 /// `crate::expr::check_against`, before the two types are unified.
-pub(crate) fn fit_written(
-    ctx: &mut Ctx,
+pub(crate) fn fit_written<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     term: TermId,
-    found: &Value,
-    expected: &Value,
+    found: &Value<'r>,
+    expected: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<(TermId, Value)>> {
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     let (have, want) = (ctx.force(found)?, ctx.force(expected)?);
     let (Some((have_former, held)), Some((want_former, asked))) = (
         lus_core::value::Former::of(&have),
@@ -1097,7 +1095,7 @@ pub(crate) fn fit_written(
         };
         ctx.unify(origin, &fit.did, &did)?;
         let Some(proof) = fit.proof else {
-            return Ok(Some((term, found.clone())));
+            return Ok(Some((term, *found)));
         };
         return crate::equal_types::cast_along(ctx, origin, term, found, (place, written), proof);
     }
@@ -1118,13 +1116,13 @@ pub(crate) fn fit_written(
 /// # Called by
 ///
 /// `crate::expr::check_against`, before the two types are unified.
-pub(crate) fn widen(
-    ctx: &mut Ctx,
+pub(crate) fn widen<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     term: TermId,
-    found: &Value,
-    expected: &Value,
+    found: &Value<'r>,
+    expected: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     let (Value::Pi(have, have_class), Value::Pi(want, want_class)) =
         (ctx.force(found)?, ctx.force(expected)?)
     else {
@@ -1146,15 +1144,21 @@ pub(crate) fn widen(
     }
     let checkpoint = ctx.checkpoint();
     let here = ctx.locals_len();
-    let made = (|ctx: &mut Ctx| -> Elab<Option<TermId>> {
+    let made = (|ctx: &mut Ctx<'_, 'r>| -> Elab<'r, Option<TermId>> {
         let fun = ctx.eval(term)?;
         // The binders asked, each a local, with the type asked; the found
         // function has to take each at its own type.
         let mut vars = Vec::with_capacity(want_binders.len());
         let mut binders = Vec::with_capacity(want_binders.len());
         for (have_binder, want_binder) in have_binders.iter().zip(&want_binders) {
-            let want_ty = ctx.eval_in(&want.env.extend(vars.iter().cloned()), want_binder.ty)?;
-            let have_ty = ctx.eval_in(&have.env.extend(vars.iter().cloned()), have_binder.ty)?;
+            let want_ty = ctx.eval_in(
+                &want.env.extend(ctx.cx().region(), vars.iter().cloned()),
+                want_binder.ty,
+            )?;
+            let have_ty = ctx.eval_in(
+                &have.env.extend(ctx.cx().region(), vars.iter().cloned()),
+                have_binder.ty,
+            )?;
             if !same(ctx, ctx.depth(), &have_ty, &want_ty)? {
                 return Ok(None);
             }

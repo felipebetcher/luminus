@@ -21,13 +21,16 @@ use crate::contents::{self, Scope};
 
 /// The type `T` and the content `c` of a goal `Full(T, c)`, or `None` when
 /// the type is no such goal.
-pub fn full_goal(cx: &Cx, goal: &Value) -> Result<Option<(Value, Value)>, CoreError> {
+pub fn full_goal<'r>(
+    cx: &Cx<'r>,
+    goal: &Value<'r>,
+) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
     let Some(full) = cx.signature().builtins().type_con(Known::PreludeFull) else {
         return Ok(None);
     };
-    Ok(match force_at(cx, goal.clone(), 0)? {
+    Ok(match force_at(cx, *goal, 0)? {
         Value::TypeCon(id, args) if id == full => match args.as_ref() {
-            [ty, content] => Some((ty.clone(), content.clone())),
+            [ty, content] => Some((*ty, *content)),
             _ => None,
         },
         _ => None,
@@ -42,11 +45,11 @@ pub fn full_goal(cx: &Cx, goal: &Value) -> Result<Option<(Value, Value)>, CoreEr
 /// `v` is full (`lang.md` 3.1). This finds `v` and the proof that the
 /// content is `.Init(v)`; who asks proves `Filled(T, v)` and gives it to
 /// [`proof`].
-pub fn decide(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    goal: &Value,
-) -> Result<Option<Found>, CoreError> {
+pub fn decide<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    goal: &Value<'r>,
+) -> Result<Option<Found<'r>>, CoreError> {
     let Some((ty, content)) = full_goal(cx, goal)? else {
         return Ok(None);
     };
@@ -64,13 +67,13 @@ pub fn decide(
 
 /// What the steps found of a content: the value it holds, and the proof
 /// that it is `.Init` of that value, under `depth` binders.
-pub struct Found {
+pub struct Found<'r> {
     /// The type of the cell.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// The content.
-    pub content: Value,
+    pub content: Value<'r>,
     /// The value it holds.
-    pub value: Value,
+    pub value: Value<'r>,
     /// The proof of `Eq(content, .Init(value))`.
     pub same: TermId,
     /// How many binders the terms stand under.
@@ -80,9 +83,9 @@ pub struct Found {
 /// The proof of `Full(T, content)` from what the steps found and a proof
 /// `filled` of `Filled(T, value)`, the second field of `.Full`. It is
 /// `None` over a `Full` that is declared with the value alone.
-pub fn proof(
-    cx: &mut Cx,
-    found: &Found,
+pub fn proof<'r>(
+    cx: &mut Cx<'r>,
+    found: &Found<'r>,
     filled: Option<TermId>,
 ) -> Result<Option<TermId>, CoreError> {
     let (ty, content, value, same) = (&found.ty, &found.content, &found.value, found.same);
@@ -98,8 +101,9 @@ pub fn proof(
         return Ok(None);
     };
     let depth = found.depth;
-    let quote =
-        |cx: &mut Cx, depth: Lvl, value: &Value| quote_at(cx, depth, value, QuoteMode::Folded, 0);
+    let quote = |cx: &mut Cx<'r>, depth: Lvl, value: &Value<'r>| {
+        quote_at(cx, depth, value, QuoteMode::Folded, 0)
+    };
     let (cell, read, written) = (
         quote(cx, depth, ty)?,
         quote(cx, depth, value)?,
@@ -133,11 +137,11 @@ pub fn proof(
 /// the order [`by_sides`] reads them, with `T`: what every side gives where
 /// the steps reach `.Init` on each side, though not of one value (`lang.md`
 /// 3.1). `None` where a side gives no `.Init`.
-pub fn side_values(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    goal: &Value,
-) -> Result<Option<(Value, Vec<Value>)>, CoreError> {
+pub fn side_values<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    goal: &Value<'r>,
+) -> Result<Option<(Value<'r>, Vec<Value<'r>>)>, CoreError> {
     let Some((ty, content)) = full_goal(cx, goal)? else {
         return Ok(None);
     };
@@ -165,11 +169,11 @@ pub fn side_values(
 /// that side. `filled` holds the proof of `Filled(T, v)` of the value `v` of
 /// each side, in the order [`side_values`] gave them, as a value of the
 /// scope of the question.
-pub fn by_sides(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    goal: &Value,
-    filled: &[Value],
+pub fn by_sides<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    goal: &Value<'r>,
+    filled: &[Value<'r>],
 ) -> Result<Option<TermId>, CoreError> {
     let Some((ty, content)) = full_goal(cx, goal)? else {
         return Ok(None);
@@ -190,8 +194,8 @@ pub fn by_sides(
         let depth = scope.depth();
         let filled = quote_at(cx, depth, proof, QuoteMode::Folded, 0)?;
         let found = Found {
-            ty: ty.clone(),
-            content: content.clone(),
+            ty,
+            content,
             value,
             same,
             depth,

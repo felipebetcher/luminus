@@ -311,10 +311,10 @@ pub fn each_child<S: Terms + ?Sized>(
 ///
 /// [`crate::weaken::rename`], [`crate::zonk::zonk_at`],
 /// `lus_elab::cases::rebind`.
-pub fn map_children(
-    cx: &mut Cx,
+pub fn map_children<'r>(
+    cx: &mut Cx<'r>,
     node: Term,
-    map: &mut dyn FnMut(&mut Cx, Child) -> Result<TermId, CoreError>,
+    map: &mut dyn FnMut(&mut Cx<'r>, Child) -> Result<TermId, CoreError>,
 ) -> Result<Option<Term>, CoreError> {
     let mut held = children(cx.store(), cx.signature(), node)?;
     let mut changed = false;

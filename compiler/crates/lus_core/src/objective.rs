@@ -33,19 +33,19 @@ use crate::walk::{Rules, SelfAt, Walk, argument_of};
 
 /// What `Objective` says of a type.
 #[derive(Clone, Debug)]
-pub enum Objective {
+pub enum Objective<'r> {
     /// The type is objective.
     Yes,
     /// It is not: it is, or it holds, this type, which says what its thread
     /// has seen or is of one thread.
-    No(Part),
+    No(Part<'r>),
     /// It is not decided: this part of it is a type variable or an
     /// application of a variable, and the fact `Objective` of that part
     /// decides it.
-    Open(Part),
+    Open(Part<'r>),
 }
 
-impl Objective {
+impl<'r> Objective<'r> {
     /// Whether the type is objective.
     pub fn is_yes(&self) -> bool {
         matches!(self, Objective::Yes)
@@ -64,9 +64,9 @@ impl Objective {
 ///
 /// [`objective`], [`objective_captured`].
 #[derive(Clone, Debug)]
-pub struct Part {
+pub struct Part<'r> {
     /// The part.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// The names of the variables it stands under, past the ones of the
     /// type that was asked about, the outermost first.
     pub under: Vec<Name>,
@@ -99,13 +99,13 @@ pub struct Part {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::objective_hole`.
-pub fn objective(
-    cx: &mut Cx,
+pub fn objective<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: Locals<'_>,
-    ty: &Value,
-    known: &[Value],
-) -> Result<Objective, CoreError> {
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+    known: &[Value<'r>],
+) -> Result<Objective<'r>, CoreError> {
     let mut walk = Walk::new(
         cx,
         levels,
@@ -115,7 +115,7 @@ pub fn objective(
             held_at_zero: false,
         },
     );
-    walk.judge(ty.clone(), 0)
+    walk.judge(*ty, 0)
 }
 
 /// Whether a value of the type `ty`, captured by a lambda, is objective
@@ -137,13 +137,13 @@ pub fn objective(
 ///
 /// `crate::check::usage::Walk::facts_mentioned`, for each lambda that captures a value;
 /// `lus_elab::holes::Decide::objective_hole`, for a goal of Capturable.
-pub fn objective_captured(
-    cx: &mut Cx,
+pub fn objective_captured<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: Locals<'_>,
-    ty: &Value,
-    known: &[Value],
-) -> Result<Objective, CoreError> {
+    locals: Locals<'_, 'r>,
+    ty: &Value<'r>,
+    known: &[Value<'r>],
+) -> Result<Objective<'r>, CoreError> {
     let mut walk = Walk::new(
         cx,
         levels,
@@ -153,7 +153,7 @@ pub fn objective_captured(
             held_at_zero: true,
         },
     );
-    walk.judge(ty.clone(), 0)
+    walk.judge(*ty, 0)
 }
 
 /// The `P` of a type that is `Objective(P)`, which is what a fact in scope
@@ -173,7 +173,11 @@ pub fn objective_captured(
 /// # Called by
 ///
 /// `lus_elab::holes::shape_of`.
-pub fn objective_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+pub fn objective_of<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    rec: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
     argument_of(
         cx,
         cx.signature().builtins().global(Known::PreludeObjective),
@@ -198,7 +202,11 @@ pub fn objective_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, Core
 /// # Called by
 ///
 /// `lus_elab::holes::shape_of`.
-pub fn capturable_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+pub fn capturable_of<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    rec: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
     let former = cx.signature().builtins().global(Known::PreludeCapturable);
     match argument_of(cx, former, ty, rec)? {
         Some(of) => Ok(Some(of)),
@@ -207,14 +215,14 @@ pub fn capturable_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, Cor
 }
 
 /// The rules of `Objective`: the type of each fact of its form in scope.
-struct Judge<'k> {
-    known: &'k [Value],
+struct Judge<'k, 'r> {
+    known: &'k [Value<'r>],
     /// Whether the value is held at `0`, as what a lambda captures is.
     held_at_zero: bool,
 }
 
 /// A part of the type where the walk stands.
-fn part(walk: &Walk<'_, Judge<'_>>, ty: Value) -> Part {
+fn part<'r>(walk: &Walk<'_, 'r, Judge<'_, 'r>>, ty: Value<'r>) -> Part<'r> {
     Part {
         ty,
         under: walk.under(),
@@ -222,22 +230,22 @@ fn part(walk: &Walk<'_, Judge<'_>>, ty: Value) -> Part {
     }
 }
 
-impl Rules for Judge<'_> {
-    type Answer = Objective;
+impl<'r> Rules<'r> for Judge<'_, 'r> {
+    type Answer = Objective<'r>;
 
     const SELF_AT: SelfAt = SelfAt::All;
 
-    fn neutral() -> Objective {
+    fn neutral() -> Objective<'r> {
         Objective::Yes
     }
 
-    fn goes_on(_: &Walk<'_, Self>, answer: &Objective) -> bool {
+    fn goes_on(_: &Walk<'_, 'r, Self>, answer: &Objective<'r>) -> bool {
         answer.is_yes()
     }
 
     /// A fact in scope says it of the whole type, whatever it is made of.
     /// Held at `0`, a fact `Capturable` says it too.
-    fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    fn fact(walk: &mut Walk<'_, 'r, Self>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         let builtins = *walk.cx.signature().builtins();
         let known = walk.rules.known;
         if walk.said(builtins.global(Known::PreludeObjective), known, ty, rec)? {
@@ -250,12 +258,12 @@ impl Rules for Judge<'_> {
     }
 
     fn declared(
-        walk: &mut Walk<'_, Self>,
+        walk: &mut Walk<'_, 'r, Self>,
         id: GlobalId,
-        _: &[Value],
-        whole: Value,
+        _: &[Value<'r>],
+        whole: Value<'r>,
         _: u32,
-    ) -> Result<Objective, CoreError> {
+    ) -> Result<Objective<'r>, CoreError> {
         // A token held at `0` is no resource and gives no fact.
         if walk.rules.held_at_zero && walk.class(&whole)? == Class4::Tracked {
             return Ok(Objective::Yes);
@@ -286,11 +294,19 @@ impl Rules for Judge<'_> {
 
     /// A function type holds no token: a lambda captures nothing that is not
     /// objective (`lang.md` 2.5).
-    fn function(_: &mut Walk<'_, Self>, _: &Value, _: u32) -> Result<Option<Objective>, CoreError> {
+    fn function(
+        _: &mut Walk<'_, 'r, Self>,
+        _: &Value<'r>,
+        _: u32,
+    ) -> Result<Option<Objective<'r>>, CoreError> {
         Ok(Some(Objective::Yes))
     }
 
-    fn leaf(walk: &mut Walk<'_, Self>, whole: Value, _: u32) -> Result<Objective, CoreError> {
+    fn leaf(
+        walk: &mut Walk<'_, 'r, Self>,
+        whole: Value<'r>,
+        _: u32,
+    ) -> Result<Objective<'r>, CoreError> {
         Ok(Objective::Open(part(walk, whole)))
     }
 }

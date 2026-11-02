@@ -34,20 +34,20 @@ use crate::roles::{self, Callee, Entry};
 
 /// The value of a some-type: the field that ends it.
 #[derive(Clone)]
-pub struct Inner {
+pub struct Inner<'r> {
     /// Its number in the tuple, which is how many parameters are left out.
     pub number: u32,
     /// Its name.
     pub name: Name,
     /// Its type, under the parameters left out as the base has them.
-    pub ty: Value,
+    pub ty: Value<'r>,
 }
 
 /// The fields of a tuple type that is a some-type: its last field is the
 /// value, named by the word of the language, and every other field is
 /// written `0`. A tuple type written by hand has no field of that name, so
 /// it is a record whatever its marks (`lang.md` 2.13).
-fn shape(ctx: &Ctx, forced: &Value) -> Option<(Closure, Vec<Binder>)> {
+fn shape<'r>(ctx: &Ctx<'_, 'r>, forced: &Value<'r>) -> Option<(Closure<'r>, Vec<Binder>)> {
     let Value::TupleTy(closure, None) = forced else {
         return None;
     };
@@ -56,12 +56,12 @@ fn shape(ctx: &Ctx, forced: &Value) -> Option<(Closure, Vec<Binder>)> {
     let fits = ctx.text_of(last.name) == SOME_VALUE
         && last.written != Written::Ghost
         && left.iter().all(|binder| binder.written == Written::Ghost);
-    fits.then(|| (closure.clone(), binders))
+    fits.then_some((*closure, binders))
 }
 
 /// Whether a type is a some-type: the one a former written with parameters
 /// left out makes, or the type of the cell of a field that names others.
-pub fn is_of_a_former(ctx: &Ctx, ty: &Value) -> Elab<bool> {
+pub fn is_of_a_former<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let forced = ctx.force(ty)?;
     Ok(shape(ctx, &forced).is_some())
 }
@@ -69,7 +69,11 @@ pub fn is_of_a_former(ctx: &Ctx, ty: &Value) -> Elab<bool> {
 /// The value of a some-type, with its type as `base`, a value of the
 /// some-type, has it: each parameter left out is its projection of `base`.
 /// `None` for any other type.
-pub fn inner(ctx: &Ctx, ty: &Value, base: &Value) -> Elab<Option<Inner>> {
+pub fn inner<'r>(
+    ctx: &Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    base: &Value<'r>,
+) -> Elab<'r, Option<Inner<'r>>> {
     let forced = ctx.force(ty)?;
     let Some((closure, binders)) = shape(ctx, &forced) else {
         return Ok(None);
@@ -77,10 +81,10 @@ pub fn inner(ctx: &Ctx, ty: &Value, base: &Value) -> Elab<Option<Inner>> {
     let Some((last, left)) = binders.split_last() else {
         return Ok(None);
     };
-    let mut env = closure.env.clone();
+    let mut env = closure.env;
     for (at, binder) in left.iter().enumerate() {
-        let value = lus_core::eval::project(ctx.cx(), base.clone(), count(at), binder.name)?;
-        env = env.push(value);
+        let value = lus_core::eval::project(ctx.cx(), *base, count(at), binder.name)?;
+        env = env.push(ctx.cx().region(), value);
     }
     Ok(Some(Inner {
         number: count(left.len()),
@@ -91,7 +95,7 @@ pub fn inner(ctx: &Ctx, ty: &Value, base: &Value) -> Elab<Option<Inner>> {
 
 /// The names of the parameters a some-type leaves out, in order. Nothing
 /// for any other type.
-pub fn left_out(ctx: &Ctx, ty: &Value) -> Elab<Vec<Name>> {
+pub fn left_out<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Vec<Name>> {
     let forced = ctx.force(ty)?;
     Ok(match shape(ctx, &forced) {
         Some((_, binders)) => binders
@@ -105,7 +109,7 @@ pub fn left_out(ctx: &Ctx, ty: &Value) -> Elab<Vec<Name>> {
 
 /// The type of the value of a some-type, with a stand-in for each
 /// parameter left out: what its former is read off.
-fn value_type(ctx: &Ctx, ty: &Value) -> Elab<Option<Value>> {
+fn value_type<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
     let stand_in = Value::var(lus_core::ids::Lvl(u32::MAX));
     match inner(ctx, ty, &stand_in)? {
         Some(found) => Ok(Some(ctx.force(&found.ty)?)),
@@ -114,7 +118,7 @@ fn value_type(ctx: &Ctx, ty: &Value) -> Elab<Option<Value>> {
 }
 
 /// The `type` a some-type is some value of.
-fn former_of(ctx: &Ctx, ty: &Value) -> Elab<Option<TypeConId>> {
+fn former_of<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<TypeConId>> {
     Ok(match value_type(ctx, ty)? {
         Some(Value::TypeCon(id, _)) => Some(id),
         _ => None,
@@ -125,14 +129,14 @@ fn former_of(ctx: &Ctx, ty: &Value) -> Elab<Option<TypeConId>> {
 
 /// Whether a binder is one a former leaves out: it is positional, and it is
 /// no type and no family of types, which are always written.
-fn is_left_out(ctx: &Ctx, binder: &Binder) -> bool {
+fn is_left_out<'r>(ctx: &Ctx<'_, 'r>, binder: &Binder) -> bool {
     binder.role == Role::Positional && !roles::ends_in_sort(ctx, binder.ty)
 }
 
 /// Whether a term stands for a `type` with nothing applied: the former
 /// itself, or the function over its parameters that a `type` with
 /// parameters is the value of.
-fn is_a_type(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
+fn is_a_type<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
     let head = ctx.eval(term)?;
     Ok(match ctx.force(&head)? {
         Value::TypeCon(_, args) => args.is_empty(),
@@ -152,12 +156,12 @@ fn is_a_type(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
 /// not give by name there is one at least, and each is an erased value
 /// parameter. A parameter that is a type is written, by name here:
 /// `Guarded(P = Q)` leaves `state` out (`lang.md` 2.3).
-pub fn leaves_out(
-    ctx: &mut Ctx,
+pub fn leaves_out<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     fun: TermId,
     telescope: TelescopeId,
     written: &[Arg],
-) -> Elab<bool> {
+) -> Elab<'r, bool> {
     if !is_a_type(ctx, fun)? {
         return Ok(false);
     }
@@ -182,14 +186,14 @@ pub fn leaves_out(
 /// those of any call are, with each positional binder a variable in scope
 /// from its place on, and the variables are closed into the tuple type of
 /// some value of the former. `closure` is the function type of `fun`.
-pub fn former(
-    ctx: &mut Ctx,
+pub fn former<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    (fun, closure): (TermId, &Closure),
+    (fun, closure): (TermId, &Closure<'r>),
     written: &[Arg],
     name: Option<String>,
-    expected: Option<&Value>,
-) -> Elab<(TermId, Value)> {
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let binders = Binders::of(closure);
     let call = Call {
         callee: Some(Callee::Erased),
@@ -199,7 +203,7 @@ pub fn former(
     let here = ctx.locals_len();
     // Everything inside a type is erased.
     let was = ctx.set_erased(ErasedAs::Type);
-    let made: Elab<TermId> = (|ctx: &mut Ctx| {
+    let made: Elab<TermId> = (|ctx: &mut Ctx<'_, 'r>| {
         let matched = match_leaving_out(ctx, &binders, written, origin, &call)?;
         let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
         let applied = ctx.add(Term::App(fun, range), origin);
@@ -212,7 +216,7 @@ pub fn former(
     match expected {
         Some(expected) => {
             let term = crate::expr::check_against(ctx, term, &sort, expected, origin)?;
-            Ok((term, expected.clone()))
+            Ok((term, *expected))
         }
         None => Ok((term, sort)),
     }
@@ -222,10 +226,15 @@ pub fn former(
 /// written `0`, and of a value of the type `applied`, which stands under
 /// all of them. With no variable it is `applied` itself. The variables are
 /// taken out of scope on the way.
-fn close(ctx: &mut Ctx, origin: Origin, applied: TermId, here: usize) -> Elab<TermId> {
+fn close<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    origin: Origin,
+    applied: TermId,
+    here: usize,
+) -> Elab<'r, TermId> {
     let left: Vec<(Name, Value)> = (here..ctx.locals_len())
         .filter_map(|at| ctx.local(at))
-        .map(|local| (local.name, local.ty.clone()))
+        .map(|local| (local.name, local.ty))
         .collect();
     if left.is_empty() {
         return Ok(applied);
@@ -276,14 +285,14 @@ fn close(ctx: &mut Ctx, origin: Origin, applied: TermId, here: usize) -> Elab<Te
 /// is the type itself. `None` when `term` is no `type` with parameters, or
 /// when a type is not what its place asks for, or when a parameter that a
 /// call has to write is no erased value parameter.
-pub fn bare_former(
-    ctx: &mut Ctx,
+pub fn bare_former<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     term: TermId,
-    ty: &Value,
-    expected: &Value,
+    ty: &Value<'r>,
+    expected: &Value<'r>,
     name: Option<String>,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     if !matches!(ctx.force(expected)?, Value::Sort(..)) {
         return Ok(None);
     }
@@ -333,7 +342,11 @@ pub fn bare_former(
 /// # Called by
 ///
 /// `crate::memory::cells`.
-pub fn of_type(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<Value>> {
+pub fn of_type<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    ty: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<Value<'r>>> {
     let Value::TypeCon(id, args) = ctx.force(ty)? else {
         return Ok(None);
     };
@@ -357,7 +370,7 @@ pub fn of_type(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<Value>>
         return Ok(None);
     }
     let here = ctx.locals_len();
-    let made: Elab<TermId> = (|ctx: &mut Ctx| {
+    let made: Elab<TermId> = (|ctx: &mut Ctx<'_, 'r>| {
         let mut env = Env::empty();
         let mut given = Vec::with_capacity(binders.len());
         for ((binder, arg), left) in binders.iter().zip(args.iter()).zip(&left_out) {
@@ -366,12 +379,12 @@ pub fn of_type(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<Value>>
                     let ty = ctx.eval_in(&env, binder.ty)?;
                     Value::var(ctx.push_bound(None, binder.name, ty, Some(Mark::Erased)))
                 }
-                false => arg.clone(),
+                false => *arg,
             };
-            env = env.push(value.clone());
+            env = env.push(ctx.cx().region(), value);
             given.push(value);
         }
-        let applied = ctx.quote(&Value::TypeCon(id, given.into()))?;
+        let applied = ctx.quote(&Value::TypeCon(id, ctx.cx().region().run(given)))?;
         close(ctx, origin, applied, here)
     })(ctx);
     ctx.truncate_locals(here);
@@ -401,19 +414,19 @@ pub fn of_type(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<Value>>
 /// # Called by
 ///
 /// [`of_type`].
-fn left_out_of_cell(
-    ctx: &mut Ctx,
+fn left_out_of_cell<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     id: TypeConId,
     binders: &[Binder],
-    args: &[Value],
-) -> Elab<Vec<bool>> {
+    args: &[Value<'r>],
+) -> Elab<'r, Vec<bool>> {
     let may: Vec<bool> = binders
         .iter()
         .map(|binder| is_left_out(ctx, binder))
         .collect();
-    let laid = |ctx: &Ctx, given: Vec<Value>| -> Elab<bool> {
+    let laid = |ctx: &Ctx<'_, 'r>, given: Vec<Value<'r>>| -> Elab<'r, bool> {
         let types = ctx.types_in_scope();
-        let ty = Value::TypeCon(id, given.into());
+        let ty = Value::TypeCon(id, ctx.cx().region().run(given));
         let locals = lus_core::class::Locals::Types(&types);
         Ok(lus_core::layout::laid(ctx.cx(), locals, &ty)?.is_some())
     };
@@ -426,8 +439,8 @@ fn left_out_of_cell(
             continue;
         }
         let here = ctx.locals_len();
-        let read: Elab<bool> = (|ctx: &mut Ctx| {
-            let env = Env::empty().extend(args[..at].iter().cloned());
+        let read: Elab<bool> = (|ctx: &mut Ctx<'_, 'r>| {
+            let env = Env::empty().extend(ctx.cx().region(), args[..at].iter().cloned());
             let ty = ctx.eval_in(&env, binder.ty)?;
             let var = Value::var(ctx.push_bound(None, binder.name, ty, Some(Mark::Erased)));
             let mut given = args.to_vec();
@@ -448,12 +461,12 @@ fn left_out_of_cell(
 /// parameter left out is an unknown, `body` makes the value against its
 /// type under them, which is what finds them, and the tuple of both is the
 /// value of the some-type. `None` when `expected` is no some-type.
-pub fn pack(
-    ctx: &mut Ctx,
-    expected: &Value,
+pub fn pack<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expected: &Value<'r>,
     origin: Origin,
-    body: &mut dyn FnMut(&mut Ctx, &Value) -> Elab<TermId>,
-) -> Elab<Option<TermId>> {
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>, &Value<'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, Option<TermId>> {
     let forced = ctx.force(expected)?;
     let Some((closure, binders)) = shape(ctx, &forced) else {
         return Ok(None);
@@ -466,8 +479,8 @@ pub fn pack(
     // (`lang.md` 2.3 and section 8).
     let former = former_text(ctx, &closure, left.len(), last)?;
     let was = ctx.set_erased(ErasedAs::Argument);
-    let made: Elab<(Vec<TermId>, Env)> = (|ctx: &mut Ctx| {
-        let mut env = closure.env.clone();
+    let made: Elab<(Vec<TermId>, Env)> = (|ctx: &mut Ctx<'_, 'r>| {
+        let mut env = closure.env;
         let mut terms = Vec::with_capacity(binders.len());
         for binder in left {
             let ty = ctx.eval_in(&env, binder.ty)?;
@@ -477,7 +490,7 @@ pub fn pack(
                 let write = format!("{former}(...)");
                 ctx.note_left_out(meta, crate::ctx::LeftOut { name, write });
             }
-            env = env.push(value);
+            env = env.push(ctx.cx().region(), value);
             terms.push(term);
         }
         Ok((terms, env))
@@ -493,12 +506,20 @@ pub fn pack(
 
 /// The name of the former whose value a some-type holds, as a message
 /// writes it.
-fn former_text(ctx: &mut Ctx, closure: &Closure, left: usize, last: &Binder) -> Elab<String> {
+fn former_text<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    closure: &Closure<'r>,
+    left: usize,
+    last: &Binder,
+) -> Elab<'r, String> {
     let depth = ctx.depth().0;
-    let mut env = closure.env.clone();
+    let mut env = closure.env;
     for at in 0..left {
         let at = u32::try_from(at).unwrap_or(u32::MAX);
-        env = env.push(Value::var(lus_core::ids::Lvl(depth.saturating_add(at))));
+        env = env.push(
+            ctx.cx().region(),
+            Value::var(lus_core::ids::Lvl(depth.saturating_add(at))),
+        );
     }
     let value = ctx.eval_in(&env, last.ty)?;
     Ok(match ctx.force(&value)? {
@@ -521,13 +542,13 @@ fn former_text(ctx: &mut Ctx, closure: &Closure, left: usize, last: &Binder) -> 
 /// A value of the full type where the some-type of its former is expected,
 /// packed (`lang.md` 2.3). `None` when `expected` is no some-type, or
 /// `found` no type of the former of its value.
-pub fn pack_found(
-    ctx: &mut Ctx,
+pub fn pack_found<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     term: TermId,
-    found: &Value,
-    expected: &Value,
+    found: &Value<'r>,
+    expected: &Value<'r>,
     origin: Origin,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     let Some(value) = value_type(ctx, expected)? else {
         return Ok(None);
     };
@@ -548,14 +569,14 @@ pub fn pack_found(
 /// the constructor builds the value, which is packed. `called` says that
 /// parentheses were written. `None` when `expected` is no some-type, or its
 /// former has no constructor of that name that is visible here.
-pub fn constructor(
-    ctx: &mut Ctx,
+pub fn constructor<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     name: Ident,
     args: Range<Arg>,
-    expected: &Value,
+    expected: &Value<'r>,
     called: bool,
-) -> Elab<Option<TermId>> {
+) -> Elab<'r, Option<TermId>> {
     let Some(former) = former_of(ctx, expected)? else {
         return Ok(None);
     };

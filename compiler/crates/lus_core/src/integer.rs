@@ -11,7 +11,7 @@ use crate::ids::CtorId;
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::Builtins;
-use crate::value::{Args, Elim, Head, Value};
+use crate::value::{Elim, Head, Value};
 
 /// The sign of an integer type.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -412,7 +412,11 @@ impl Named {
 /// # Called by
 ///
 /// `crate::check::typing::Locals::type_of_at`.
-pub fn integer_type_value(cx: &Cx, ty: IntegerType, rec: u32) -> Result<Value, CoreError> {
+pub fn integer_type_value<'r>(
+    cx: &Cx<'r>,
+    ty: IntegerType,
+    rec: u32,
+) -> Result<Value<'r>, CoreError> {
     let builtins = *cx.signature().builtins();
     let former = builtins
         .global(Known::MachineInteger)
@@ -429,10 +433,10 @@ pub fn integer_type_value(cx: &Cx, ty: IntegerType, rec: u32) -> Result<Value, C
         .and_then(|(_, ctor)| ctor)
         .ok_or(CoreError::BadId)?;
     let keys = vec![
-        Value::Ctor(sign, Args::from(Vec::new())),
-        Value::Ctor(width, Args::from(Vec::new())),
+        Value::Ctor(sign, cx.region().run(Vec::new())),
+        Value::Ctor(width, cx.region().run(Vec::new())),
     ];
-    apply_at(cx, global_value(cx, former)?, Args::from(keys), rec)
+    apply_at(cx, global_value(cx, former)?, cx.region().run(keys), rec)
 }
 
 /// What a type is to the integer types.
@@ -458,9 +462,9 @@ pub enum Integer {
 ///
 /// `crate::layout::Walk::lay`, `crate::valid::Walk::layout`,
 /// `crate::filled::Types::holds`.
-pub fn integer_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Integer, CoreError> {
+pub fn integer_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Integer, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
         return Ok(Integer::Other);
     };
     if builtins.global(Known::MachineInteger) != Some(id) {
@@ -472,8 +476,8 @@ pub fn integer_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Integer, CoreError> {
     let [sign, width] = &keys[..] else {
         return Ok(Integer::Other);
     };
-    let sign = sign_of(&builtins, &force_at(cx, sign.clone(), rec)?);
-    let width = width_of(&builtins, &force_at(cx, width.clone(), rec)?);
+    let sign = sign_of(&builtins, &force_at(cx, *sign, rec)?);
+    let width = width_of(&builtins, &force_at(cx, *width, rec)?);
     Ok(match (sign, width) {
         (Some(sign), Some(width)) => Integer::Closed(IntegerType { sign, width }),
         _ => Integer::Open,
@@ -488,9 +492,13 @@ pub fn integer_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Integer, CoreError> {
 ///
 /// Copies the whole [`crate::signature::Builtins`] table and makes one
 /// [`force_at`] of the type. The keys are not forced.
-pub fn keys_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
+pub fn keys_at<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    rec: u32,
+) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     if builtins.global(Known::MachineInteger) != Some(id) {
@@ -502,7 +510,7 @@ pub fn keys_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, 
     let [sign, width] = &keys[..] else {
         return Ok(None);
     };
-    Ok(Some((sign.clone(), width.clone())))
+    Ok(Some((*sign, *width)))
 }
 
 /// A literal of an integer type as its type and its bits, when a forced
@@ -521,7 +529,7 @@ pub fn keys_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, 
 ///
 /// `crate::eval::two_literals`, `crate::eval::named_literals`,
 /// `crate::eval::converted`, `crate::eval::conversion_call`.
-pub fn literal_of(value: &Value) -> Option<(IntegerType, u64)> {
+pub fn literal_of<'r>(value: &Value<'r>) -> Option<(IntegerType, u64)> {
     match value {
         Value::Integer(ty, bits) => Some((*ty, *bits)),
         _ => None,
@@ -535,7 +543,7 @@ pub fn literal_of(value: &Value) -> Option<(IntegerType, u64)> {
 /// # Cost
 ///
 /// Scans the four widths: constant time.
-pub fn nat_keys(cx: &Cx, ty: IntegerType) -> Option<Vec<CtorId>> {
+pub fn nat_keys<'r>(cx: &Cx<'r>, ty: IntegerType) -> Option<Vec<CtorId>> {
     if ty.sign != Sign::Unsigned {
         return None;
     }
@@ -555,7 +563,12 @@ pub fn nat_keys(cx: &Cx, ty: IntegerType) -> Option<Vec<CtorId>> {
 /// # Cost
 ///
 /// One [`integer_at`] and one [`nat_at`].
-pub fn nat_of(cx: &Cx, ty: &Value, value: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+pub fn nat_of<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    value: &Value<'r>,
+    rec: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
     let Integer::Closed(ty) = integer_at(cx, ty, rec)? else {
         return Ok(None);
     };
@@ -571,12 +584,12 @@ pub fn nat_of(cx: &Cx, ty: &Value, value: &Value, rec: u32) -> Result<Option<Val
 /// # Called by
 ///
 /// [`nat_of`], `crate::arith::translate::nat_of_unsigned`.
-pub fn nat_at(
-    cx: &Cx,
+pub fn nat_at<'r>(
+    cx: &Cx<'r>,
     ty: IntegerType,
-    value: &Value,
+    value: &Value<'r>,
     rec: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let (Some(keys), Some(nat)) = (
         nat_keys(cx, ty),
         cx.signature().builtins().global(Known::MachineNat),
@@ -585,13 +598,13 @@ pub fn nat_at(
     };
     let mut args: Vec<Value> = keys
         .into_iter()
-        .map(|ctor| Value::Ctor(ctor, Args::from(Vec::new())))
+        .map(|ctor| Value::Ctor(ctor, cx.region().run(Vec::new())))
         .collect();
-    args.push(value.clone());
+    args.push(*value);
     Ok(Some(apply_at(
         cx,
         global_value(cx, nat)?,
-        Args::from(args),
+        cx.region().run(args),
         rec,
     )?))
 }
@@ -608,9 +621,13 @@ pub fn nat_at(
 /// # Called by
 ///
 /// `crate::check::nosize::integer`.
-pub fn closed_width_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Width>, CoreError> {
+pub fn closed_width_at<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    rec: u32,
+) -> Result<Option<Width>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     if builtins.global(Known::MachineInteger) != Some(id) {
@@ -622,7 +639,7 @@ pub fn closed_width_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Width>, C
     let [_, width] = &keys[..] else {
         return Ok(None);
     };
-    Ok(width_of(&builtins, &force_at(cx, width.clone(), rec)?))
+    Ok(width_of(&builtins, &force_at(cx, *width, rec)?))
 }
 
 /// A key of `Integer` read as a sign: the value is forced, and `None` when
@@ -641,9 +658,9 @@ pub fn closed_width_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Width>, C
 /// # Called by
 ///
 /// `crate::eval::converted`, `crate::eval::float_call`.
-pub fn sign_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Sign>, CoreError> {
+pub fn sign_at<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Sign>, CoreError> {
     let builtins = *cx.signature().builtins();
-    Ok(sign_of(&builtins, &force_at(cx, value.clone(), rec)?))
+    Ok(sign_of(&builtins, &force_at(cx, *value, rec)?))
 }
 
 /// A key of `Integer` read as a width: the value is forced, and `None` when
@@ -663,13 +680,13 @@ pub fn sign_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Sign>, CoreErr
 ///
 /// `crate::eval::converted`, `crate::eval::float_call`,
 /// `crate::arith::translate::Translation::nat_width`.
-pub fn width_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Width>, CoreError> {
+pub fn width_at<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Width>, CoreError> {
     let builtins = *cx.signature().builtins();
-    Ok(width_of(&builtins, &force_at(cx, value.clone(), rec)?))
+    Ok(width_of(&builtins, &force_at(cx, *value, rec)?))
 }
 
 /// A forced value of `Sign` that is one of its two constructors.
-fn sign_of(builtins: &Builtins, value: &Value) -> Option<Sign> {
+fn sign_of<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Sign> {
     let Value::Ctor(ctor, args) = value else {
         return None;
     };
@@ -686,7 +703,7 @@ fn sign_of(builtins: &Builtins, value: &Value) -> Option<Sign> {
 }
 
 /// A forced value of `Width` that is one of its four constructors.
-fn width_of(builtins: &Builtins, value: &Value) -> Option<Width> {
+fn width_of<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Width> {
     let Value::Ctor(ctor, args) = value else {
         return None;
     };

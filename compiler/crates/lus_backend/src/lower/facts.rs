@@ -175,7 +175,7 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
 /// The variable a type says is a power of two: `Eq(nat(x), pow2(k))`, either
 /// way round, with `x` a variable. `nat` is the value of an unsigned integer
 /// (`machine.lus`), so `x` has one bit set.
-pub fn power_of_two(cx: &Cx, ty: &Value) -> Option<Lvl> {
+pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {
     let builtins = cx.signature().builtins();
     let Value::TypeCon(former, args) = ty else {
         return None;
@@ -188,14 +188,14 @@ pub fn power_of_two(cx: &Cx, ty: &Value) -> Option<Lvl> {
     };
     let nat = builtins.global(Known::MachineNat)?;
     let pow2 = builtins.global(Known::PreludePow2)?;
-    let value_of = |side: &Value| match applied(side) {
+    let value_of = |side: &Value<'r>| match applied(side) {
         Some((id, [_, x])) if id == nat => match x {
             Value::Rigid(Head::Var(level), spine) if spine.as_slice().is_empty() => Some(*level),
             _ => None,
         },
         _ => None,
     };
-    let is_power = |side: &Value| matches!(applied(side), Some((id, [_])) if id == pow2);
+    let is_power = |side: &Value<'r>| matches!(applied(side), Some((id, [_])) if id == pow2);
     if is_power(right) {
         value_of(left)
     } else if is_power(left) {
@@ -206,7 +206,7 @@ pub fn power_of_two(cx: &Cx, ty: &Value) -> Option<Lvl> {
 }
 
 /// A global and what it is applied to, whether it unfolds or not.
-fn applied(value: &Value) -> Option<(GlobalId, &[Value])> {
+fn applied<'a, 'r>(value: &'a Value<'r>) -> Option<(GlobalId, &'a [Value<'r>])> {
     let (id, spine) = match value {
         Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
             (*id, spine)

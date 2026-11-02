@@ -29,7 +29,7 @@ pub type Refusal = (ItemRef, Diagnostic);
 /// Checks every `pub` item of every module that was checked. An item that
 /// `failed` says gave an error already is left alone: one definition gives
 /// one error (`lang.md` section 8).
-pub fn check(ctx: &Ctx, failed: &dyn Fn(ItemRef) -> bool) -> Vec<Refusal> {
+pub fn check<'r>(ctx: &Ctx<'_, 'r>, failed: &dyn Fn(ItemRef) -> bool) -> Vec<Refusal> {
     let session = ctx.session();
     let owners = type_owners(ctx, session);
     let mut out = Vec::new();
@@ -54,7 +54,7 @@ pub fn check(ctx: &Ctx, failed: &dyn Fn(ItemRef) -> bool) -> Vec<Refusal> {
 }
 
 /// The item that declares each type of the run.
-fn type_owners(ctx: &Ctx, session: &Session) -> BTreeMap<TypeConId, ItemRef> {
+fn type_owners<'r>(ctx: &Ctx<'_, 'r>, session: &Session) -> BTreeMap<TypeConId, ItemRef> {
     let mut owners = BTreeMap::new();
     for module in session.modules() {
         for index in 0..session.items(module.id).len() {
@@ -72,8 +72,8 @@ fn type_owners(ctx: &Ctx, session: &Session) -> BTreeMap<TypeConId, ItemRef> {
 
 /// The error of one `pub` item, if its signature mentions a private
 /// definition: its type first, then the fields of its `pub` constructors.
-fn check_item(
-    ctx: &Ctx,
+fn check_item<'r>(
+    ctx: &Ctx<'_, 'r>,
     owners: &BTreeMap<TypeConId, ItemRef>,
     item: ItemRef,
 ) -> Option<Diagnostic> {
@@ -103,8 +103,8 @@ fn check_item(
 }
 
 /// LUS1011 at the name of the `pub` item, with a note at the private one.
-fn refusal(
-    ctx: &Ctx,
+fn refusal<'r>(
+    ctx: &Ctx<'_, 'r>,
     item: ItemRef,
     private: ItemRef,
     ctor: Option<lus_syntax::intern::Symbol>,
@@ -168,7 +168,7 @@ impl Mentioned {
     /// Everything a term mentions, in the order it is written. The walk
     /// holds its work in a `Vec`, and stops at the depth the checker stops
     /// at.
-    fn term(&mut self, ctx: &Ctx, term: TermId) {
+    fn term<'r>(&mut self, ctx: &Ctx<'_, 'r>, term: TermId) {
         let store = ctx.cx().store();
         let mut stack = vec![(term, 0u32)];
         while let Some((term, depth)) = stack.pop() {
@@ -204,7 +204,7 @@ impl Mentioned {
     }
 
     /// Everything the binders of a telescope mention.
-    fn telescope(&mut self, ctx: &Ctx, telescope: TelescopeId) {
+    fn telescope<'r>(&mut self, ctx: &Ctx<'_, 'r>, telescope: TelescopeId) {
         for term in telescope_terms(ctx, telescope) {
             self.term(ctx, term);
         }
@@ -212,9 +212,9 @@ impl Mentioned {
 
     /// The first definition met that is not `pub` and does not stand for a
     /// `pub` name. The item being checked is `pub`, so it never answers.
-    fn first_private(
+    fn first_private<'r>(
         &self,
-        ctx: &Ctx,
+        ctx: &Ctx<'_, 'r>,
         owners: &BTreeMap<TypeConId, ItemRef>,
         checked: ItemRef,
     ) -> Option<ItemRef> {
@@ -238,7 +238,7 @@ impl Mentioned {
 }
 
 /// The types and the defaults of the binders of a telescope.
-fn telescope_terms(ctx: &Ctx, telescope: TelescopeId) -> Vec<TermId> {
+fn telescope_terms<'r>(ctx: &Ctx<'_, 'r>, telescope: TelescopeId) -> Vec<TermId> {
     let Some(binders) = ctx.cx().store().telescope(telescope) else {
         return Vec::new();
     };
@@ -252,7 +252,7 @@ fn telescope_terms(ctx: &Ctx, telescope: TelescopeId) -> Vec<TermId> {
 /// name. A private definition whose whole value is another global stands for
 /// that global, so the chain is followed; a global of no item is none of the
 /// program's definitions and is passed over.
-fn private_global(ctx: &Ctx, global: GlobalId) -> Option<ItemRef> {
+fn private_global<'r>(ctx: &Ctx<'_, 'r>, global: GlobalId) -> Option<ItemRef> {
     let session = ctx.session();
     let first = ctx.item_of_global(global)?;
     let mut at = global;

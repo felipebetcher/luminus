@@ -17,8 +17,9 @@ use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, SortClass, Unfold, Written};
+use lus_core::term::{Binder, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Builder, Memory, Prelude};
 use lus_core::value::{Env, Head, Spine, Value};
 
@@ -33,17 +34,24 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 }
 
 /// An environment of `depth` variables: the context a term is read in.
-fn context(depth: u32) -> Env {
-    (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))))
+fn context(region: &Region, depth: u32) -> Env<'_> {
+    (0..depth).fold(Env::empty(), |env, level| {
+        env.push(region, Value::var(Lvl(level)))
+    })
 }
 
 /// What a run has built, with the terms it asks about evaluated in a context
 /// of `depth` variables. The level graph is taken after the last term, so
 /// every level of a `Sort` it made is in it.
-fn settle(mut b: Builder, terms: &[TermId], depth: u32) -> (Cx, LevelGraph, Vec<Value>) {
+fn settle<'r>(
+    region: &'r Region,
+    mut b: Builder,
+    terms: &[TermId],
+    depth: u32,
+) -> (Cx<'r>, LevelGraph, Vec<Value<'r>>) {
     let levels = b.level_graph();
-    let cx = b.take_cx();
-    let env = context(depth);
+    let cx = b.take_cx(region);
+    let env = context(region, depth);
     let values = terms
         .iter()
         .map(|&term| ok(eval(&cx, &env, term)))
@@ -52,24 +60,37 @@ fn settle(mut b: Builder, terms: &[TermId], depth: u32) -> (Cx, LevelGraph, Vec<
 }
 
 /// The value at a place of what `settle` gave back.
-fn at(values: &[Value], place: usize) -> Value {
+fn at<'r>(values: &[Value<'r>], place: usize) -> Value<'r> {
     match values.get(place) {
-        Some(value) => value.clone(),
+        Some(value) => *value,
         None => panic!("the fixture built no term at {place}"),
     }
 }
 
+/// The constructor a term is, or is applied to: how a side of an equation
+/// that was left open is told apart from one that is a constructor.
+fn ctor_head(cx: &Cx, term: TermId) -> Option<CtorId> {
+    let head = match cx.store().term(term) {
+        Some(Term::App(head, _)) => head,
+        _ => term,
+    };
+    match cx.store().term(head) {
+        Some(Term::Ctor(id)) => Some(id),
+        _ => None,
+    }
+}
+
 /// Whether the type has no size, with nothing assumed.
-fn judge(cx: &mut Cx, levels: &mut LevelGraph, depth: u32, ty: &Value) -> NoSize {
+fn judge<'r>(cx: &mut Cx<'r>, levels: &mut LevelGraph, depth: u32, ty: &Value<'r>) -> NoSize {
     ok(no_size(cx, levels, Lvl(depth), ty, &[], &[]))
 }
 
 /// The same, with type formers that count as having no size.
-fn judge_with(
-    cx: &mut Cx,
+fn judge_with<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: u32,
-    ty: &Value,
+    ty: &Value<'r>,
     assume: &[TypeConId],
 ) -> NoSize {
     ok(no_size(cx, levels, Lvl(depth), ty, assume, &[]))
@@ -199,13 +220,14 @@ fn chain(p: &mut Prelude) -> (TypeConId, CtorId, CtorId) {
 
 #[test]
 fn a_declared_type_in_no_table_has_no_size() {
+    let region = Region::new();
     let mut b = Builder::new();
     let (_, heap) = token_type(&mut b, "Heap");
     let thread = one_parameter(&mut b, "Thread", false);
     let (_, byte_ty) = extern_type(&mut b, "Byte");
     let head = b.global(thread);
     let applied = b.app(head, &[byte_ty]);
-    let (mut cx, mut levels, values) = settle(b, &[heap, applied], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[heap, applied], 0);
     // Applied or not, a declared type the backend does not lay out has no
     // size (`lang.md` 2.2 and 3.3).
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
@@ -214,12 +236,13 @@ fn a_declared_type_in_no_table_has_no_size() {
 
 #[test]
 fn a_declared_type_in_the_table_has_a_size() {
+    let region = Region::new();
     let mut b = Builder::new();
     let (byte_id, byte_ty) = extern_type(&mut b, "Byte");
     let ptr = one_parameter(&mut b, "Ref", true);
     let head = b.global(ptr);
     let applied = b.app(head, &[byte_ty]);
-    let (mut cx, mut levels, values) = settle(b, &[byte_ty, applied], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[byte_ty, applied], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     assert!(matches!(why(&answer), SizeReason::Extern(id) if *id == byte_id));
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 1));
@@ -228,13 +251,14 @@ fn a_declared_type_in_the_table_has_a_size() {
 
 #[test]
 fn a_definition_that_never_unfolds_says_nothing() {
+    let region = Region::new();
     let mut b = Builder::new();
     // An opaque definition is stuck, so what it stands for cannot be read.
     let sort = b.sort();
     let body = b.sort();
     let opaque = b.declare_global("Opaque", sort, Some(body), Unfold::Opaque, GlobalKind::Def);
     let term = b.global(opaque);
-    let (mut cx, mut levels, values) = settle(b, &[term], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[term], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     assert!(matches!(why(&answer), SizeReason::Unknown));
 }
@@ -243,13 +267,14 @@ fn a_definition_that_never_unfolds_says_nothing() {
 
 #[test]
 fn a_tuple_with_a_runtime_field_that_has_a_size_has_one() {
+    let region = Region::new();
     let mut b = Builder::new();
     let (_, heap) = token_type(&mut b, "Heap");
     let (byte_id, byte_ty) = extern_type(&mut b, "Byte");
     let token = b.written(Written::Once, "token", heap);
     let value = b.written(Written::Once, "value", byte_ty);
     let ty = b.tuple_ty(&[token, value]);
-    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[ty], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     let found = field(why(&answer));
     // The first field has no size, so the second is the one that is blamed.
@@ -260,6 +285,7 @@ fn a_tuple_with_a_runtime_field_that_has_a_size_has_one() {
 
 #[test]
 fn a_tuple_whose_sized_fields_are_erased_has_no_size() {
+    let region = Region::new();
     let mut b = Builder::new();
     let (_, heap) = token_type(&mut b, "Heap");
     let (_, byte_ty) = extern_type(&mut b, "Byte");
@@ -268,20 +294,22 @@ fn a_tuple_whose_sized_fields_are_erased_has_no_size() {
     let value = b.written(Written::Ghost, "value", byte_ty);
     let token = b.written(Written::Once, "token", heap);
     let ty = b.tuple_ty(&[value, token]);
-    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[ty], 0);
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
 }
 
 #[test]
 fn a_tuple_of_no_fields_has_no_size() {
+    let region = Region::new();
     let mut b = Builder::new();
     let ty = b.tuple_ty(&[]);
-    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[ty], 0);
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
 }
 
 #[test]
 fn a_field_of_a_tuple_stands_under_the_fields_before_it() {
+    let region = Region::new();
     let mut b = Builder::new();
     let ptr = one_parameter(&mut b, "Ref", true);
     let sort = b.sort();
@@ -292,7 +320,7 @@ fn a_field_of_a_tuple_stands_under_the_fields_before_it() {
     let applied = b.app(head, &[earlier]);
     let cell = b.written(Written::Once, "p", applied);
     let ty = b.tuple_ty(&[param, cell]);
-    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[ty], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     let found = field(why(&answer));
     assert_eq!(found.field, 1);
@@ -303,6 +331,7 @@ fn a_field_of_a_tuple_stands_under_the_fields_before_it() {
 
 #[test]
 fn a_type_of_one_constructor_with_erased_fields_has_no_size() {
+    let region = Region::new();
     // `Eq(T, left, right)` with `refl: Eq(T, left, left)`: one constructor,
     // no field, nothing to tell apart.
     let mut b = Builder::new();
@@ -319,31 +348,34 @@ fn a_type_of_one_constructor_with_erased_fields_has_no_size() {
     let former = b.type_con(id);
     let (one, other) = (b.var(1), b.var(0));
     let applied = b.app(former, &[byte_ty, one, other]);
-    let (mut cx, mut levels, values) = settle(b, &[applied], 2);
+    let (mut cx, mut levels, values) = settle(&region, b, &[applied], 2);
     assert!(judge(&mut cx, &mut levels, 2, &at(&values, 0)).is_yes());
 }
 
 #[test]
 fn a_type_of_no_constructor_has_no_size() {
+    let region = Region::new();
     let mut b = Builder::new();
     let id = b.declare_type("Empty", &[], &[]);
     let former = b.type_con(id);
-    let (mut cx, mut levels, values) = settle(b, &[former], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[former], 0);
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
 }
 
 #[test]
 fn a_type_of_one_constructor_of_no_field_has_no_size() {
+    let region = Region::new();
     let mut b = Builder::new();
     let id = b.declare_type("Unit", &[], &[]);
     b.declare_ctor(id, "unit", &[], &[]);
     let former = b.type_con(id);
-    let (mut cx, mut levels, values) = settle(b, &[former], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[former], 0);
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
 }
 
 #[test]
 fn two_constructors_with_the_same_result_take_a_tag() {
+    let region = Region::new();
     // `Dec(P)`: both fields are erased, and `yes` and `no` have one result
     // type, so it takes a tag to tell them apart (`lang.md` 3.3).
     let mut b = Builder::new();
@@ -359,7 +391,7 @@ fn two_constructors_with_the_same_result_take_a_tag() {
     let no = b.declare_ctor(id, "no", &[refutation], &[]);
     let former = b.type_con(id);
     let applied = b.app(former, &[byte_ty]);
-    let (mut cx, mut levels, values) = settle(b, &[applied], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[applied], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     let found = two_ctors(why(&answer));
     assert_eq!((found.first, found.second), (yes, no));
@@ -369,12 +401,13 @@ fn two_constructors_with_the_same_result_take_a_tag() {
 
 #[test]
 fn nat_takes_a_tag() {
+    let region = Region::new();
     let p = Prelude::new(false);
     let nat = p.nat;
     let (zero, succ) = (p.zero, p.succ);
     let mut b = p.b;
     let former = b.type_con(nat);
-    let (mut cx, mut levels, values) = settle(b, &[former], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[former], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     let found = two_ctors(why(&answer));
     // The runtime field of `succ` is `Nat` itself, which counts as having no
@@ -385,6 +418,7 @@ fn nat_takes_a_tag() {
 
 #[test]
 fn a_type_whose_results_cannot_unify_has_no_size() {
+    let region = Region::new();
     // The `Chain` of `chain.lus`: the index says which constructor it is, and
     // the one runtime field is the type itself.
     let mut p = Prelude::new(false);
@@ -392,12 +426,13 @@ fn a_type_whose_results_cannot_unify_has_no_size() {
     let former = p.b.type_con(id);
     let index = p.b.var(0);
     let applied = p.b.app(former, &[index]);
-    let (mut cx, mut levels, values) = settle(p.b, &[applied], 1);
+    let (mut cx, mut levels, values) = settle(&region, p.b, &[applied], 1);
     assert!(judge(&mut cx, &mut levels, 1, &at(&values, 0)).is_yes());
 }
 
 #[test]
 fn an_equation_left_open_counts_as_may_unify() {
+    let region = Region::new();
     // `add(a, b)` against `succ(k)` fits no rule of `lang.md` 2.6, so the
     // answer is neither yes nor no and the type has a size.
     let mut p = Prelude::new(false);
@@ -416,7 +451,7 @@ fn an_equation_left_open_counts_as_may_unify() {
     let former = p.b.type_con(id);
     let index = p.b.var(0);
     let applied = p.b.app(former, &[index]);
-    let (mut cx, mut levels, values) = settle(p.b, &[applied], 1);
+    let (mut cx, mut levels, values) = settle(&region, p.b, &[applied], 1);
     let answer = judge(&mut cx, &mut levels, 1, &at(&values, 0));
     let found = two_ctors(why(&answer));
     assert_eq!((found.first, found.second), (sum_of, sum_succ));
@@ -424,12 +459,13 @@ fn an_equation_left_open_counts_as_may_unify() {
     let Some((left, right)) = &found.equation else {
         panic!("the equation was expected to be shown");
     };
-    assert!(matches!(right, Value::Ctor(id, _) if *id == p.succ));
-    assert!(!matches!(left, Value::Ctor(_, _)));
+    assert!(matches!(ctor_head(&cx, *right), Some(id) if id == p.succ));
+    assert!(ctor_head(&cx, *left).is_none());
 }
 
 #[test]
 fn the_parameters_of_the_application_are_what_the_fields_are_read_under() {
+    let region = Region::new();
     // `Le(zero, n)`: `le_refl` gives `Le(zero, zero)` and `le_step` gives
     // `Le(zero, succ(k))`, and `zero` is not a `succ`, so nothing tells them
     // apart at runtime. With an unknown `m` the two may be the same type.
@@ -442,7 +478,7 @@ fn the_parameters_of_the_application_are_what_the_fields_are_read_under() {
     let zero = p.b.ctor(p.zero);
     let index = p.b.var(0);
     let closed = p.b.app(former, &[zero, index]);
-    let (mut cx, mut levels, values) = settle(p.b, &[open, closed], 2);
+    let (mut cx, mut levels, values) = settle(&region, p.b, &[open, closed], 2);
     let answer = judge(&mut cx, &mut levels, 2, &at(&values, 0));
     let found = two_ctors(why(&answer));
     assert_eq!((found.first, found.second), (le_refl, le_step));
@@ -451,13 +487,14 @@ fn the_parameters_of_the_application_are_what_the_fields_are_read_under() {
 
 #[test]
 fn a_runtime_field_with_a_size_is_what_is_blamed_first() {
+    let region = Region::new();
     // `List(Byte)`: `cons` holds a `Byte`, which is `extern`.
     let mut b = Builder::new();
     let (byte_id, byte_ty) = extern_type(&mut b, "Byte");
     let (id, _, cons) = list(&mut b);
     let former = b.type_con(id);
     let applied = b.app(former, &[byte_ty]);
-    let (mut cx, mut levels, values) = settle(b, &[applied], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[applied], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     let found = field(why(&answer));
     assert_eq!(found.ctor, Some(cons));
@@ -467,13 +504,14 @@ fn a_runtime_field_with_a_size_is_what_is_blamed_first() {
 
 #[test]
 fn a_list_of_a_type_with_no_size_still_takes_a_tag() {
+    let region = Region::new();
     // Every field passes, and then `nil` and `cons` have one result type.
     let mut b = Builder::new();
     let (_, heap) = token_type(&mut b, "Heap");
     let (id, nil, cons) = list(&mut b);
     let former = b.type_con(id);
     let applied = b.app(former, &[heap]);
-    let (mut cx, mut levels, values) = settle(b, &[applied], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[applied], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     let found = two_ctors(why(&answer));
     assert_eq!((found.first, found.second), (nil, cons));
@@ -481,6 +519,7 @@ fn a_list_of_a_type_with_no_size_still_takes_a_tag() {
 
 #[test]
 fn an_erased_field_of_a_function_type_costs_nothing() {
+    let region = Region::new();
     // `Acc` of the prelude: `below` is unmarked, so it is erased and the type
     // has no size. Marked, the same field is a function at runtime.
     let mut b = Builder::new();
@@ -508,7 +547,7 @@ fn an_erased_field_of_a_function_type_costs_nothing() {
     let runner = b.declare_ctor(run, "run", &[step], &[]);
     let other = b.app(former, &[carrier]);
 
-    let (mut cx, mut levels, values) = settle(b, &[applied, other], 1);
+    let (mut cx, mut levels, values) = settle(&region, b, &[applied, other], 1);
     assert!(judge(&mut cx, &mut levels, 1, &at(&values, 0)).is_yes());
     let answer = judge(&mut cx, &mut levels, 1, &at(&values, 1));
     let found = field(why(&answer));
@@ -518,12 +557,13 @@ fn an_erased_field_of_a_function_type_costs_nothing() {
 
 #[test]
 fn a_former_that_does_not_hold_every_argument_says_nothing() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let (id, _, _) = le(&mut p);
     let former = p.b.type_con(id);
     let m = p.b.var(0);
     let half = p.b.app(former, &[m]);
-    let (mut cx, mut levels, values) = settle(p.b, &[half], 1);
+    let (mut cx, mut levels, values) = settle(&region, p.b, &[half], 1);
     let answer = judge(&mut cx, &mut levels, 1, &at(&values, 0));
     assert!(matches!(why(&answer), SizeReason::Unknown));
 }
@@ -545,6 +585,7 @@ fn declared_with_classes(b: &mut Builder) -> (TermId, TermId) {
 
 #[test]
 fn a_field_is_read_at_its_class_at_the_instance() {
+    let region = Region::new();
     // Box(T: Type) { boxed(x: T); }, with nothing written on `x`: the field
     // is there at runtime when `T` is not of class `0` where the type is
     // judged (`lang.md` 1.3, rule 2).
@@ -561,7 +602,7 @@ fn a_field_is_read_at_its_class_at_the_instance() {
     let of_nat = p.b.app(head, &[nat_ty]);
     let of_num = p.b.app(head, &[num]);
     let of_heap = p.b.app(head, &[heap]);
-    let (mut cx, mut levels, values) = settle(p.b, &[of_nat, of_num, of_heap], 0);
+    let (mut cx, mut levels, values) = settle(&region, p.b, &[of_nat, of_num, of_heap], 0);
     // `Nat` is of class `0`: the field is not there, and its two
     // constructors ask for no tag.
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
@@ -574,6 +615,7 @@ fn a_field_is_read_at_its_class_at_the_instance() {
 
 #[test]
 fn a_tuple_field_is_read_at_its_class() {
+    let region = Region::new();
     let mut p = Prelude::new(false);
     let (num, _) = declared_with_classes(&mut p.b);
     let nat_ty = p.nat_ty;
@@ -582,7 +624,7 @@ fn a_tuple_field_is_read_at_its_class() {
     let with_num = p.b.tuple_ty(&[n, x]);
     let ghost = p.b.written(Written::Ghost, "x", num);
     let with_ghost = p.b.tuple_ty(&[n, ghost]);
-    let (mut cx, mut levels, values) = settle(p.b, &[with_num, with_ghost], 0);
+    let (mut cx, mut levels, values) = settle(&region, p.b, &[with_num, with_ghost], 0);
     // `n` is a `Nat`, of class `0`: the first field that has a size is `x`.
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     assert_eq!(field(why(&answer)).field, 1);
@@ -594,6 +636,7 @@ fn a_tuple_field_is_read_at_its_class() {
 
 #[test]
 fn two_formers_that_hold_each_other_pass_together() {
+    let region = Region::new();
     // `Even` holds an `Odd` and `Odd` holds an `Even`. Each counts as having
     // no size while the other is looked at, and both pass.
     let mut p = Prelude::new(false);
@@ -626,7 +669,7 @@ fn two_formers_that_hold_each_other_pass_together() {
     let former = p.b.type_con(even);
     let index = p.b.var(0);
     let applied = p.b.app(former, &[index]);
-    let (mut cx, mut levels, values) = settle(p.b, &[applied], 1);
+    let (mut cx, mut levels, values) = settle(&region, p.b, &[applied], 1);
     let ty = at(&values, 0);
     // The answer is the same whether the caller names the cycle or not: a
     // mention of a former that is being looked at counts as having no size.
@@ -636,6 +679,7 @@ fn two_formers_that_hold_each_other_pass_together() {
 
 #[test]
 fn a_former_that_is_assumed_counts_as_having_no_size() {
+    let region = Region::new();
     // `Box` holds a `Flag`, which takes a tag: it is declared `* type`, so
     // the tag runs. Assuming `Flag` is what a caller does for a cycle it is
     // in the middle of.
@@ -648,7 +692,7 @@ fn a_former_that_is_assumed_counts_as_having_no_size() {
     let id = b.declare_type("Box", &[], &[]);
     b.declare_ctor(id, "boxed", &[held], &[]);
     let former = b.type_con(id);
-    let (mut cx, mut levels, values) = settle(b, &[former], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[former], 0);
     let ty = at(&values, 0);
     let answer = judge(&mut cx, &mut levels, 0, &ty);
     assert!(matches!(field(why(&answer)).why, SizeReason::TwoCtors(_)));
@@ -659,30 +703,33 @@ fn a_former_that_is_assumed_counts_as_having_no_size() {
 
 #[test]
 fn a_function_type_has_a_size() {
+    let region = Region::new();
     let mut b = Builder::new();
     let (_, heap) = token_type(&mut b, "Heap");
     let token = b.written(Written::Once, "token", heap);
     let ty = b.pi(&[token], heap);
-    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[ty], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     assert!(matches!(why(&answer), SizeReason::FunctionType));
 }
 
 #[test]
 fn a_sort_has_no_size() {
+    let region = Region::new();
     // A type is erased, so a binder of type `Type` is never there
     // (`lang.md` 1.3 rule 3).
     let mut b = Builder::new();
     let sort = b.sort();
-    let (mut cx, mut levels, values) = settle(b, &[sort], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[sort], 0);
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
 }
 
 #[test]
 fn a_variable_and_a_metavariable_say_nothing() {
+    let region = Region::new();
     let mut b = Builder::new();
     let meta = b.meta(0);
-    let (mut cx, mut levels, values) = settle(b, &[meta], 1);
+    let (mut cx, mut levels, values) = settle(&region, b, &[meta], 1);
     let answer = judge(&mut cx, &mut levels, 1, &Value::var(Lvl(0)));
     assert!(matches!(why(&answer), SizeReason::Unknown));
     let answer = judge(&mut cx, &mut levels, 1, &at(&values, 0));
@@ -691,11 +738,12 @@ fn a_variable_and_a_metavariable_say_nothing() {
 
 #[test]
 fn a_value_that_is_no_type_says_nothing() {
+    let region = Region::new();
     let p = Prelude::new(false);
     let zero = p.zero;
     let mut b = p.b;
     let term = b.ctor(zero);
-    let (mut cx, mut levels, values) = settle(b, &[term], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[term], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     assert!(matches!(why(&answer), SizeReason::Unknown));
 }
@@ -704,6 +752,7 @@ fn a_value_that_is_no_type_says_nothing() {
 
 #[test]
 fn a_type_that_never_stops_unfolding_is_too_deep_and_not_a_hang() {
+    let region = Region::new();
     let mut b = Builder::new();
     // `Loop = Loop;` unfolds to itself, so forcing the field never settles.
     let sort = b.sort();
@@ -712,7 +761,7 @@ fn a_type_that_never_stops_unfolding_is_too_deep_and_not_a_hang() {
     assert_eq!(b.signature.set_global_body(looping, term), Ok(()));
     let cell = b.written(Written::Once, "x", term);
     let ty = b.tuple_ty(&[cell]);
-    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[ty], 0);
     assert_eq!(
         no_size(&mut cx, &mut levels, Lvl(0), &at(&values, 0), &[], &[]).err(),
         Some(CoreError::TooDeep)
@@ -721,9 +770,10 @@ fn a_type_that_never_stops_unfolding_is_too_deep_and_not_a_hang() {
 
 #[test]
 fn a_caller_that_has_gone_deep_enough_gets_an_error() {
+    let region = Region::new();
     let mut b = Builder::new();
     let (_, heap) = token_type(&mut b, "Heap");
-    let (mut cx, mut levels, values) = settle(b, &[heap], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[heap], 0);
     let ty = at(&values, 0);
     assert!(
         ok(no_size_at(
@@ -745,9 +795,10 @@ fn a_caller_that_has_gone_deep_enough_gets_an_error() {
 
 #[test]
 fn an_id_the_signature_does_not_hold_is_an_error_and_not_a_panic() {
-    let mut cx = Cx::default();
+    let region = Region::new();
+    let mut cx = Cx::empty(&region);
     let mut levels = LevelGraph::new();
-    let former = Value::TypeCon(TypeConId::new(0), Vec::new().into());
+    let former = Value::TypeCon(TypeConId::new(0), region.run(Vec::new()));
     assert_eq!(
         no_size(&mut cx, &mut levels, Lvl(0), &former, &[], &[]).err(),
         Some(CoreError::BadId)
@@ -761,6 +812,7 @@ fn an_id_the_signature_does_not_hold_is_an_error_and_not_a_panic() {
 
 #[test]
 fn a_fit_leaves_the_definitions_as_it_found_them() {
+    let region = Region::new();
     // Asking whether two results unify makes definitions; none of them may
     // still be in force when the answer comes back.
     let mut b = Builder::new();
@@ -768,7 +820,7 @@ fn a_fit_leaves_the_definitions_as_it_found_them() {
     b.declare_ctor(flag, "up", &[], &[]);
     b.declare_ctor(flag, "down", &[], &[]);
     let former = b.type_con(flag);
-    let (mut cx, mut levels, values) = settle(b, &[former], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[former], 0);
     cx.push_def(Lvl(0), Value::var(Lvl(1)));
     let before = cx.def_count();
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
@@ -794,6 +846,7 @@ fn no_size_former(b: &mut Builder) -> TermId {
 
 #[test]
 fn a_type_a_hypothesis_speaks_of_has_no_size() {
+    let region = Region::new();
     // The last rule of `lang.md` 3.3: `NoSize(T)` in scope says that a `T`
     // occupies nothing, whatever the five rules would read of it. Here the
     // type is an `extern`, which by rule 1 has a size.
@@ -801,7 +854,7 @@ fn a_type_a_hypothesis_speaks_of_has_no_size() {
     let head = no_size_former(&mut b);
     let (_, block) = extern_type(&mut b, "Block");
     let said = b.app(head, &[block]);
-    let (mut cx, mut levels, values) = settle(b, &[block, said], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[block, said], 0);
     let ty = at(&values, 0);
     assert!(!judge(&mut cx, &mut levels, 0, &ty).is_yes());
     let known = [at(&values, 1)];
@@ -810,12 +863,13 @@ fn a_type_a_hypothesis_speaks_of_has_no_size() {
 
 #[test]
 fn a_hypothesis_about_another_type_says_nothing() {
+    let region = Region::new();
     let mut b = Builder::new();
     let head = no_size_former(&mut b);
     let (_, block) = extern_type(&mut b, "Block");
     let (_, other) = token_type(&mut b, "World");
     let said = b.app(head, &[other]);
-    let (mut cx, mut levels, values) = settle(b, &[block, said], 0);
+    let (mut cx, mut levels, values) = settle(&region, b, &[block, said], 0);
     let ty = at(&values, 0);
     let known = [at(&values, 1)];
     assert!(!ok(no_size(&mut cx, &mut levels, Lvl(0), &ty, &[], &known)).is_yes());
@@ -880,7 +934,8 @@ impl Family {
 /// Whether the hypothesis covers the type, both read in a context of `depth`
 /// variables.
 fn covered(f: Family, hypothesis: TermId, ty: TermId, depth: u32) -> bool {
-    let (mut cx, mut levels, values) = settle(f.p.b, &[hypothesis, ty], depth);
+    let region = Region::new();
+    let (mut cx, mut levels, values) = settle(&region, f.p.b, &[hypothesis, ty], depth);
     let (hypothesis, ty) = (at(&values, 0), at(&values, 1));
     assert!(ok(is_hypothesis(&cx, &hypothesis, 0)));
     ok(covers(
@@ -909,6 +964,7 @@ fn a_family_covers_the_member_its_parameter_matches() {
 
 #[test]
 fn a_family_covers_it_through_the_judgment() {
+    let region = Region::new();
     // The same hypothesis, handed to the judgment as a hypothesis in scope:
     // `Q(3)` is an `extern` applied, which has a size by rule 1, and the
     // hypothesis says otherwise (`lang.md` 3.3, the last rule).
@@ -920,7 +976,7 @@ fn a_family_covers_it_through_the_judgment() {
     });
     let three = f.p.b.nat_lit(3);
     let ty = f.of(one, &[three]);
-    let (mut cx, mut levels, values) = settle(f.p.b, &[hypothesis, ty], 0);
+    let (mut cx, mut levels, values) = settle(&region, f.p.b, &[hypothesis, ty], 0);
     let (hypothesis, ty) = (at(&values, 0), at(&values, 1));
     assert!(!judge(&mut cx, &mut levels, 0, &ty).is_yes());
     let known = [hypothesis];
@@ -980,6 +1036,7 @@ fn an_unknown_applied_to_arguments_is_refused() {
 
 #[test]
 fn a_solution_that_reaches_the_base_is_refused() {
+    let region = Region::new();
     // The type stands under one variable and yet names a second one, level
     // 1, which is where the unknown `s` is placed. Matching `Q(s)` against
     // `Q(#1)` would bind `s` to a level at the base, and the instance built
@@ -994,9 +1051,9 @@ fn a_solution_that_reaches_the_base_is_refused() {
     let last = f.p.b.var(0);
     let ty = f.of(one, &[last]);
     // The hypothesis is closed, and the type is read under two variables.
-    let (mut cx, mut levels, values) = settle(f.p.b, &[hypothesis], 0);
+    let (mut cx, mut levels, values) = settle(&region, f.p.b, &[hypothesis], 0);
     let hypothesis = at(&values, 0);
-    let ty = ok(eval(&cx, &context(2), ty));
+    let ty = ok(eval(&cx, &context(&region, 2), ty));
     // Asked at the depth of one, the unknown stands at level 1.
     assert!(!ok(covers(
         &mut cx,
@@ -1085,6 +1142,7 @@ fn sorted_family(f: &mut Family) -> GlobalId {
 /// where each `Type` has a level of its own. It gives whether the hypothesis
 /// covers the type, and how many level constraints the graph gained.
 fn sorted_match(last: u64) -> (bool, u32) {
+    let region = Region::new();
     let mut f = family();
     let k = sorted_family(&mut f);
     let hypothesis = f.hypothesis(|f| {
@@ -1095,7 +1153,7 @@ fn sorted_match(last: u64) -> (bool, u32) {
     let sort = f.p.b.sort();
     let (three, last) = (f.p.b.nat_lit(3), f.p.b.nat_lit(last));
     let ty = f.of(k, &[sort, three, last]);
-    let (mut cx, mut levels, values) = settle(f.p.b, &[hypothesis, ty], 0);
+    let (mut cx, mut levels, values) = settle(&region, f.p.b, &[hypothesis, ty], 0);
     let (hypothesis, ty) = (at(&values, 0), at(&values, 1));
     let before = levels.edge_count();
     let answer = ok(covers(&mut cx, &mut levels, Lvl(0), &hypothesis, &ty, 0));
@@ -1197,6 +1255,7 @@ fn an_unknown_under_a_function_type_is_refused() {
 
 #[test]
 fn a_meta_in_the_type_is_refused_where_the_subject_has_a_shape() {
+    let region = Region::new();
     // `function (s: Nat) -> NoSize(Q(succ(s)))` against `Q(?m)`: nothing says
     // yet what `?m` is, so no `s` can be read off it.
     let mut f = family();
@@ -1208,12 +1267,12 @@ fn a_meta_in_the_type_is_refused_where_the_subject_has_a_shape() {
     });
     let head = f.p.b.global(one);
     let nat = f.p.nat;
-    let (mut cx, mut levels, values) = settle(f.p.b, &[hypothesis, head], 0);
+    let (mut cx, mut levels, values) = settle(&region, f.p.b, &[hypothesis, head], 0);
     let (hypothesis, head) = (at(&values, 0), at(&values, 1));
-    let ty = Value::TypeCon(nat, Vec::new().into());
+    let ty = Value::TypeCon(nat, region.run(Vec::new()));
     let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
     let unknown = Value::Flex(meta, Spine::new());
-    let ty = ok(apply(&cx, head, vec![unknown].into()));
+    let ty = ok(apply(&cx, head, region.run([unknown])));
     assert!(!ok(covers(
         &mut cx,
         &mut levels,
@@ -1229,12 +1288,13 @@ fn a_meta_in_the_type_is_refused_where_the_subject_has_a_shape() {
 /// The types a test of the memory fixture asks about, each under one
 /// variable `a: Place`, judged in a context of one variable.
 fn memory_answers(build: impl Fn(&mut Memory) -> Vec<TermId>) -> (Memory, Vec<NoSize>) {
+    let region = Region::new();
     let mut m = Memory::new();
     let terms = build(&mut m);
     let levels = m.b.level_graph();
-    let mut cx = m.b.take_cx();
+    let mut cx = m.b.take_cx(&region);
     let mut levels = levels;
-    let env = context(1);
+    let env = context(&region, 1);
     let answers = terms
         .iter()
         .map(|&term| {

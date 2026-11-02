@@ -20,30 +20,30 @@ use crate::error::{Elab, ElabError};
 
 /// One step of an address: what it is a step of, and how.
 #[derive(Clone)]
-pub(crate) enum Step {
+pub(crate) enum Step<'r> {
     /// The field of that number of the record at `base`, or of the
     /// constructor `arm` of the variant there (`lang.md` 2.10).
     Field {
-        base: Value,
+        base: Value<'r>,
         field: u32,
         arm: Option<CtorId>,
     },
     /// `at_offset(base, from, count = count)`, a range of the array at
     /// `base`.
     Range {
-        base: Value,
-        from: Value,
-        count: Value,
+        base: Value<'r>,
+        from: Value<'r>,
+        count: Value<'r>,
     },
     /// `at_cell(base, index)`, one cell of the array at `base`.
-    Cell { base: Value, index: Value },
+    Cell { base: Value<'r>, index: Value<'r> },
     /// `bytes_of(base)`, the bytes of the cell at `base`.
-    Bytes { base: Value },
+    Bytes { base: Value<'r> },
 }
 
-impl Step {
+impl<'r> Step<'r> {
     /// The address one step above: the record, the array or the cell.
-    pub(crate) fn base(&self) -> &Value {
+    pub(crate) fn base(&self) -> &Value<'r> {
         match self {
             Step::Field { base, .. }
             | Step::Range { base, .. }
@@ -55,20 +55,26 @@ impl Step {
 
 /// An address forced as far as it is written: a glued call stays the call,
 /// so a cell, `at_cell`, is still read by its name (`lang.md` 2.10).
-pub(crate) fn written(ctx: &Ctx, at: &Value) -> Elab<Value> {
-    Ok(lus_core::eval::force_written(ctx.cx(), at.clone(), 0)?)
+pub(crate) fn written<'r>(ctx: &Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Value<'r>> {
+    Ok(lus_core::eval::force_written(ctx.cx(), *at, 0)?)
 }
 
 /// The arguments of a call of a declared name, when a value is one, read as
 /// the call is written: `at_cell` and `bytes_of` are definitions, and are
 /// read by their names before they unfold.
-pub(crate) fn call_of(ctx: &Ctx, value: &Value) -> Elab<Option<(GlobalId, Vec<Value>)>> {
+pub(crate) fn call_of<'r>(
+    ctx: &Ctx<'_, 'r>,
+    value: &Value<'r>,
+) -> Elab<'r, Option<(GlobalId, Vec<Value<'r>>)>> {
     let called = lus_core::eval::written_call(ctx.cx(), value, 0)?;
     Ok(called.map(|(id, args)| (id, args.to_vec())))
 }
 
 /// The step an address is, read as it is written.
-pub(crate) fn written_step(ctx: &mut Ctx, at: &Value) -> Elab<Option<Step>> {
+pub(crate) fn written_step<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+) -> Elab<'r, Option<Step<'r>>> {
     let at = written(ctx, at)?;
     if let Value::Rigid(Head::Form(form), spine) = &at
         && spine.is_empty()
@@ -76,14 +82,14 @@ pub(crate) fn written_step(ctx: &mut Ctx, at: &Value) -> Elab<Option<Step>> {
         match &**form {
             FormValue::Field(base, field, _) => {
                 return Ok(Some(Step::Field {
-                    base: base.clone(),
+                    base: *base,
                     field: *field,
                     arm: None,
                 }));
             }
             FormValue::Arm(base, ctor, field) => {
                 return Ok(Some(Step::Field {
-                    base: base.clone(),
+                    base: *base,
                     field: *field,
                     arm: Some(*ctor),
                 }));
@@ -98,19 +104,19 @@ pub(crate) fn written_step(ctx: &mut Ctx, at: &Value) -> Elab<Option<Step>> {
     Ok(match args.as_slice() {
         [_, _, base, from, count] if Some(id) == builtins.global(Known::MemoryAtOffset) => {
             Some(Step::Range {
-                base: base.clone(),
-                from: from.clone(),
-                count: count.clone(),
+                base: *base,
+                from: *from,
+                count: *count,
             })
         }
         [_, _, base, index] if Some(id) == builtins.global(Known::MemoryAtCell) => {
             Some(Step::Cell {
-                base: base.clone(),
-                index: index.clone(),
+                base: *base,
+                index: *index,
             })
         }
         [_, base] if Some(id) == builtins.global(Known::BytesBytesOf) => {
-            Some(Step::Bytes { base: base.clone() })
+            Some(Step::Bytes { base: *base })
         }
         // `at_cell` unfolded: a range of one cell at the type of its element
         // (`lang.md` 2.10).
@@ -119,12 +125,12 @@ pub(crate) fn written_step(ctx: &mut Ctx, at: &Value) -> Elab<Option<Step>> {
                 Some((inner, parts)) if Some(inner) == builtins.global(Known::MemoryAtOffset) => {
                     match parts.as_slice() {
                         [elem, _, base, from, count]
-                            if matches!(ctx.force(count)?, Value::Nat(one) if one == 1u32.into())
+                            if matches!(ctx.force(count)?, Value::Nat(one) if *one == BigUint::from(1u32))
                                 && crate::call::converts_as_is(ctx, to, elem)? =>
                         {
                             Some(Step::Cell {
-                                base: base.clone(),
-                                index: from.clone(),
+                                base: *base,
+                                index: *from,
                             })
                         }
                         _ => None,
@@ -138,22 +144,25 @@ pub(crate) fn written_step(ctx: &mut Ctx, at: &Value) -> Elab<Option<Step>> {
 }
 
 /// Whether an address is a local or a path of one.
-pub(crate) fn of_a_local(ctx: &Ctx, at: &Value) -> Elab<bool> {
+pub(crate) fn of_a_local<'r>(ctx: &Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, bool> {
     Ok(matches!(ctx.force(at)?, Value::Rigid(Head::Var(_), _)))
 }
 
 /// The step an address is: as it is written, or for a local as an equation
 /// in scope says it is. The equation gives the address as it is written
 /// too.
-pub(crate) fn step(ctx: &mut Ctx, at: &Value) -> Elab<Option<Step>> {
+pub(crate) fn step<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Option<Step<'r>>> {
     Ok(equated(ctx, at)?.map(|(_, step)| step))
 }
 
 /// The address as it is written as a step, and that step: itself, or for a
 /// local what an equation in scope says it is. `None` for a root.
-pub(crate) fn equated(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Step)>> {
+pub(crate) fn equated<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+) -> Elab<'r, Option<(Value<'r>, Step<'r>)>> {
     if let Some(step) = written_step(ctx, at)? {
-        return Ok(Some((at.clone(), step)));
+        return Ok(Some((*at, step)));
     }
     if !of_a_local(ctx, at)? {
         return Ok(None);
@@ -165,7 +174,7 @@ pub(crate) fn equated(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Step)>> 
         .locals()
         .iter()
         .filter(|local| local.kind.binds())
-        .map(|local| local.ty.clone())
+        .map(|local| local.ty)
         .collect();
     for ty in types {
         let Value::TypeCon(id, args) = ctx.force(&ty)? else {
@@ -181,7 +190,7 @@ pub(crate) fn equated(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Step)>> 
             if let Some(step) = written_step(ctx, other)?
                 && crate::call::converts_as_is(ctx, one, at)?
             {
-                return Ok(Some((other.clone(), step)));
+                return Ok(Some((*other, step)));
             }
         }
     }
@@ -189,7 +198,10 @@ pub(crate) fn equated(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Step)>> 
 }
 
 /// The steps of an address from its root, outermost first, and the root.
-pub(crate) fn path(ctx: &mut Ctx, at: &Value) -> Elab<(Value, Vec<Step>)> {
+pub(crate) fn path<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+) -> Elab<'r, (Value<'r>, Vec<Step<'r>>)> {
     let mut steps = Vec::new();
     let mut current = written(ctx, at)?;
     for _ in 0..crate::path::MAX_PATH {
@@ -205,7 +217,7 @@ pub(crate) fn path(ctx: &mut Ctx, at: &Value) -> Elab<(Value, Vec<Step>)> {
 
 /// A part of a path from its root: a field, the bytes of a cell, or a run
 /// of ranges and cells inside one array.
-pub(crate) enum Part {
+pub(crate) enum Part<'r> {
     /// The field of that number of a record, or of a constructor of a
     /// variant.
     Field(u32, Option<CtorId>),
@@ -213,11 +225,11 @@ pub(crate) enum Part {
     Bytes,
     /// Ranges and cells of one array, outermost first. A cell ends a run:
     /// what comes after it is inside the cell.
-    Run(Vec<Step>),
+    Run(Vec<Step<'r>>),
 }
 
 /// The parts of a path, from the steps [`path`] gives.
-pub(crate) fn parts(steps: Vec<Step>) -> Vec<Part> {
+pub(crate) fn parts<'r>(steps: Vec<Step<'r>>) -> Vec<Part<'r>> {
     let mut parts = Vec::new();
     let mut run = Vec::new();
     for step in steps {
@@ -252,7 +264,10 @@ pub(crate) fn parts(steps: Vec<Step>) -> Vec<Part> {
 /// whether the run ends at a cell. By the laws of addresses
 /// (`lang.md` 3.2), a range of a range starts at the sum of the two
 /// starts, and a cell of a range is a cell of the array.
-pub(crate) fn cells_of(ctx: &Ctx, run: &[Step]) -> Elab<Option<(BigUint, BigUint, bool)>> {
+pub(crate) fn cells_of<'r>(
+    ctx: &Ctx<'_, 'r>,
+    run: &[Step<'r>],
+) -> Elab<'r, Option<(BigUint, BigUint, bool)>> {
     let mut start = BigUint::from(0u32);
     let mut count = None;
     let mut cell = false;
@@ -273,11 +288,11 @@ pub(crate) fn cells_of(ctx: &Ctx, run: &[Step]) -> Elab<Option<(BigUint, BigUint
             },
             None => {
                 cell = true;
-                Some(BigUint::from(1u32))
+                Some(ctx.cx().region().nat(BigUint::from(1u32)))
             }
         };
     }
-    Ok(count.map(|count| (start, count, cell)))
+    Ok(count.map(|count| (start, count.clone(), cell)))
 }
 
 /// Whether `asked` lies below `held` on one path, through a field, a cell
@@ -286,7 +301,11 @@ pub(crate) fn cells_of(ctx: &Ctx, run: &[Step]) -> Elab<Option<(BigUint, BigUint
 /// there is one above the one asked, and a cut reaches the one asked
 /// (`lang.md` 4.6). Ranges alone are left out: a range of the whole array
 /// is the array again.
-pub(crate) fn below_by_a_step(ctx: &mut Ctx, asked: &Value, held: &Value) -> Elab<bool> {
+pub(crate) fn below_by_a_step<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    asked: &Value<'r>,
+    held: &Value<'r>,
+) -> Elab<'r, bool> {
     let (root, steps) = path(ctx, asked)?;
     let (other, held_steps) = path(ctx, held)?;
     if held_steps.len() >= steps.len() || !crate::call::converts_as_is(ctx, &root, &other)? {
@@ -308,7 +327,7 @@ pub(crate) fn below_by_a_step(ctx: &mut Ctx, asked: &Value, held: &Value) -> Ela
 }
 
 /// Whether two steps are one step, as written, of one base.
-fn same_step(ctx: &mut Ctx, one: &Step, other: &Step) -> Elab<bool> {
+fn same_step<'r>(ctx: &mut Ctx<'_, 'r>, one: &Step<'r>, other: &Step<'r>) -> Elab<'r, bool> {
     Ok(match (one, other) {
         (
             Step::Field { field, arm, .. },
@@ -340,7 +359,10 @@ fn same_step(ctx: &mut Ctx, one: &Step, other: &Step) -> Elab<bool> {
 /// An address as it is written inside an array, `at_cell(..)` or
 /// `at_offset(..)`: itself, or for a local what an equation in scope says
 /// it is. `None` for an address that nothing says is inside an array.
-pub(crate) fn written_inside(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
+pub(crate) fn written_inside<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+) -> Elab<'r, Option<Value<'r>>> {
     Ok(match equated(ctx, at)? {
         Some((written, Step::Range { .. } | Step::Cell { .. })) => Some(written),
         _ => None,
@@ -349,7 +371,10 @@ pub(crate) fn written_inside(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
 
 /// The array and the index of an address that is a cell of an array, as it
 /// is written: `at_cell(at, i)`, folded or unfolded.
-pub(crate) fn cell_parts(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Value)>> {
+pub(crate) fn cell_parts<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+) -> Elab<'r, Option<(Value<'r>, Value<'r>)>> {
     Ok(match written_step(ctx, at)? {
         Some(Step::Cell { base, index }) => Some((base, index)),
         _ => None,
@@ -372,12 +397,12 @@ pub(crate) enum Through {
 /// `here` holds, going up through the steps `through` names. `None` where
 /// none does before the walk meets another step or the root. This is how a
 /// piece is known to be cut from a record or an array (`lang.md` 4.6).
-pub(crate) fn above(
-    ctx: &mut Ctx,
-    lower: &Value,
+pub(crate) fn above<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    lower: &Value<'r>,
     through: Through,
-    here: &mut dyn FnMut(&mut Ctx, &Value) -> Elab<bool>,
-) -> Elab<Option<Value>> {
+    here: &mut dyn FnMut(&mut Ctx<'_, 'r>, &Value<'r>) -> Elab<'r, bool>,
+) -> Elab<'r, Option<Value<'r>>> {
     let mut current = written(ctx, lower)?;
     for _ in 0..crate::path::MAX_PATH {
         let Some(one) = step(ctx, &current)? else {

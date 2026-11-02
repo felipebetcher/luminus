@@ -10,6 +10,7 @@ use crate::arith::rational::Rational;
 use crate::error::CoreError;
 use crate::eval::{Cx, force_at, number_of};
 use crate::ids::{Origin, TermId};
+use crate::region::Region;
 
 use num_bigint::BigInt;
 
@@ -18,7 +19,6 @@ use crate::nat::BigUint;
 use crate::signature::Builtins;
 use crate::store::TermStore;
 use crate::term::Term;
-use crate::thin::ThinRc;
 use crate::value::Value;
 
 /// The terms of the continued fraction of `top / bottom`, both above zero:
@@ -113,7 +113,12 @@ pub fn literal(
 /// # Called by
 ///
 /// [`of_rational`].
-pub fn value_of(builtins: &Builtins, top: &BigUint, bottom: &BigUint) -> Option<Value> {
+pub fn value_of<'r>(
+    region: &'r Region,
+    builtins: &Builtins,
+    top: &BigUint,
+    bottom: &BigUint,
+) -> Option<Value<'r>> {
     let (whole, frac, last, more) = (
         builtins.ctor(Known::MemoryPartCtorWhole)?,
         builtins.ctor(Known::MemoryPartCtorFrac)?,
@@ -123,16 +128,19 @@ pub fn value_of(builtins: &Builtins, top: &BigUint, bottom: &BigUint) -> Option<
     let terms = spelling(top, bottom)?;
     let one = BigUint::from(1u32);
     let two = BigUint::from(2u32);
-    let apply = |ctor, fields: Vec<Value>| Value::Ctor(ctor, ThinRc::from(fields));
+    let apply = |ctor, fields: Vec<Value<'r>>| Value::Ctor(ctor, region.run(fields));
     let (first, rest) = terms.split_first()?;
     let Some((final_term, middle)) = rest.split_last() else {
-        return Some(apply(whole, vec![Value::Nat(first - &one)]));
+        return Some(apply(whole, vec![Value::Nat(region.nat(first - &one))]));
     };
-    let mut tail = apply(last, vec![Value::Nat(final_term - &two)]);
+    let mut tail = apply(last, vec![Value::Nat(region.nat(final_term - &two))]);
     for term in middle.iter().rev() {
-        tail = apply(more, vec![Value::Nat(term - &one), tail]);
+        tail = apply(more, vec![Value::Nat(region.nat(term - &one)), tail]);
     }
-    Some(apply(frac, vec![Value::Nat(first.clone()), tail]))
+    Some(apply(
+        frac,
+        vec![Value::Nat(region.nat(first.clone())), tail],
+    ))
 }
 
 /// The part a positive rational is, as a value.
@@ -144,11 +152,20 @@ pub fn value_of(builtins: &Builtins, top: &BigUint, bottom: &BigUint) -> Option<
 /// # Called by
 ///
 /// [`computed`], `lus_elab::moves::rest_of`.
-pub fn of_rational(builtins: &Builtins, part: &Rational) -> Option<Value> {
+pub fn of_rational<'r>(
+    region: &'r Region,
+    builtins: &Builtins,
+    part: &Rational,
+) -> Option<Value<'r>> {
     if !part.is_positive() {
         return None;
     }
-    value_of(builtins, part.numerator().magnitude(), part.denominator())
+    value_of(
+        region,
+        builtins,
+        part.numerator().magnitude(),
+        part.denominator(),
+    )
 }
 
 /// A part as the literal it computes to when it is closed, and as it is
@@ -165,10 +182,10 @@ pub fn of_rational(builtins: &Builtins, part: &Rational) -> Option<Value> {
 /// # Called by
 ///
 /// `crate::check::tokens::At::scaled`, `lus_elab::moves::split`.
-pub fn computed(cx: &Cx, part: Value, depth: u32) -> Result<Value, CoreError> {
+pub fn computed<'r>(cx: &Cx<'r>, part: Value<'r>, depth: u32) -> Result<Value<'r>, CoreError> {
     let builtins = *cx.signature().builtins();
     Ok(match value(cx, &part, depth)? {
-        Some(rational) => of_rational(&builtins, &rational).unwrap_or(part),
+        Some(rational) => of_rational(cx.region(), &builtins, &rational).unwrap_or(part),
         None => part,
     })
 }
@@ -260,7 +277,11 @@ pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(
 /// # Called by
 ///
 /// [`computed`], `crate::arith::translate::part_shape`, `lus_elab::moves::rest_of`.
-pub fn value(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Rational>, CoreError> {
+pub fn value<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    depth: u32,
+) -> Result<Option<Rational>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(whole), Some(frac), Some(last), Some(more)) = (
         builtins.ctor(Known::MemoryPartCtorWhole),
@@ -271,16 +292,16 @@ pub fn value(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Rational>, Cor
         return Ok(None);
     };
     let one = Rational::one();
-    let number = |n: &Value| -> Result<Option<Rational>, CoreError> {
-        Ok(number_of(cx, n.clone(), depth)?.map(|n| Rational::from(BigInt::from(n))))
+    let number = |n: &Value<'r>| -> Result<Option<Rational>, CoreError> {
+        Ok(number_of(cx, *n, depth)?.map(|n| Rational::from(BigInt::from(n))))
     };
-    let Value::Ctor(head, fields) = force_at(cx, value.clone(), depth)? else {
+    let Value::Ctor(head, fields) = force_at(cx, *value, depth)? else {
         return Ok(None);
     };
     let (first, mut rest) = match (head, fields.as_ref()) {
         (id, [n]) if id == whole => return Ok(number(n)?.map(|n| n.add(&one))),
         (id, [w, rest]) if id == frac => match number(w)? {
-            Some(w) => (w, rest.clone()),
+            Some(w) => (w, *rest),
             None => return Ok(None),
         },
         _ => return Ok(None),
@@ -288,7 +309,7 @@ pub fn value(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Rational>, Cor
     // The terms of the rest, outermost first, each with what it adds.
     let mut terms = Vec::new();
     let tail = loop {
-        let Value::Ctor(head, fields) = force_at(cx, rest.clone(), depth)? else {
+        let Value::Ctor(head, fields) = force_at(cx, rest, depth)? else {
             return Ok(None);
         };
         match (head, fields.as_ref()) {
@@ -299,7 +320,7 @@ pub fn value(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Rational>, Cor
             (id, [n, inner]) if id == more => match number(n)? {
                 Some(n) => {
                     terms.push(n.add(&one));
-                    rest = inner.clone();
+                    rest = *inner;
                 }
                 None => return Ok(None),
             },

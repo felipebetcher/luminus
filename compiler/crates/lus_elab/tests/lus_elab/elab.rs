@@ -13,6 +13,7 @@ use lus_core::ids::{Ix, Lvl, Mark as CoreMark, Origin, TermId};
 use lus_core::integer::IntegerType;
 use lus_core::print::PrintOptions;
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::term::{Binder as CoreBinder, Term, Written};
 use lus_core::value::Value;
 use lus_elab::ctx::Ctx;
@@ -304,10 +305,11 @@ fn add(ctx: &mut Ctx, term: Term) -> TermId {
 /// under the binders before each one.
 fn findable_in(
     count: usize,
-    build: impl FnOnce(&mut Ctx) -> (Vec<TermId>, Vec<TermId>),
+    build: impl FnOnce(&mut Ctx<'_, '_>) -> (Vec<TermId>, Vec<TermId>),
 ) -> Vec<bool> {
+    let region = Region::new();
     let session = elab_lib::session(&[("main.lus", "")]);
-    let mut ctx = Ctx::new(&session);
+    let mut ctx = Ctx::new(&session, &region);
     let (types, results) = build(&mut ctx);
     assert_eq!(types.len(), count);
     let binders: Vec<CoreBinder> = types
@@ -1027,17 +1029,18 @@ fn a_meta_is_a_function_of_every_bound_local_a_match_defined_ones_too() {
     // bound after `p`. A `match` makes `n` equal to `succ(k)`. A meta made
     // here reads all three as its scope, so the type of `p` is written under
     // a binder that is there, and nothing is out of scope.
+    let region = Region::new();
     let session = elab_lib::session(&[("main.lus", "")]);
-    let mut ctx = Ctx::new(&session);
+    let mut ctx = Ctx::new(&session, &region);
     let level = ctx.fresh_level();
     let sort = Value::Sort(level, lus_core::term::SortClass::Any);
     let name_n = ctx.made_name("n");
-    let n = ctx.push_bound(None, name_n, sort.clone(), Some(CoreMark::Many));
+    let n = ctx.push_bound(None, name_n, sort, Some(CoreMark::Many));
     // `p: n`, a type that mentions the local before it.
     let name_p = ctx.made_name("p");
     ctx.push_bound(None, name_p, Value::var(n), Some(CoreMark::Many));
     let name_k = ctx.made_name("k");
-    let k = ctx.push_bound(None, name_k, sort.clone(), Some(CoreMark::Many));
+    let k = ctx.push_bound(None, name_k, sort, Some(CoreMark::Many));
     // What the branch for `succ(k)` learns: `n` is a value that mentions `k`,
     // which is bound after `p`.
     ctx.cx_mut().push_def(n, Value::var(k));

@@ -56,13 +56,13 @@ use lus_core::ids::{
 };
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote_at};
+use lus_core::region::Region;
 use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
 use crate::{app, apply};
 use lus_core::library;
-use lus_core::thin::ThinRc;
 
 // ---- the table between the closure and the core ------------------------------
 
@@ -84,11 +84,11 @@ enum HeadKind {
 /// One head or leaf of the table: the value it stands for and, for each of its
 /// argument positions, whether congruence may be taken there.
 #[derive(Clone)]
-struct Leaf {
+struct Leaf<'r> {
     /// The value, so that the head can be written out again under one more
     /// binder when a family for `cong` is built. A field has none: the core
     /// has no term for a field with no base.
-    value: Option<Value>,
+    value: Option<Value<'r>>,
     /// Position by position, whether nothing depends on that argument.
     congruent: Vec<bool>,
     /// The field this head reads of its one argument, by its number and its
@@ -118,7 +118,7 @@ impl HeadKey {
     /// The key of a head of this kind. A global, a constructor and a type
     /// former head are the bare constant, one per id; an opaque head is
     /// filed by the variable it reads, when it reads one.
-    fn of(kind: HeadKind, head: &Value) -> HeadKey {
+    fn of<'r>(kind: HeadKind, head: &Value<'r>) -> HeadKey {
         match (kind, head) {
             (HeadKind::Global(id), _) => HeadKey::Global(id),
             (HeadKind::Ctor(id), _) => HeadKey::Ctor(id),
@@ -135,9 +135,9 @@ impl HeadKey {
 /// proof reads few of the nodes a run curries, and typing each one as it
 /// went in was a large part of the cost of currying.
 #[derive(Clone)]
-struct Known {
+struct Known<'r> {
     /// The value, as the source wrote it.
-    value: Value,
+    value: Value<'r>,
     /// That value written out in the scope the caller curried in.
     term: OnceCell<TermId>,
     /// Its type, in the same scope. `None` when the type could not be found,
@@ -145,9 +145,9 @@ struct Known {
     ty: OnceCell<Option<TermId>>,
 }
 
-impl Known {
+impl<'r> Known<'r> {
     /// A value whose term and type are not written yet.
-    fn of(value: Value) -> Known {
+    fn of(value: Value<'r>) -> Known<'r> {
         Known {
             value,
             term: OnceCell::new(),
@@ -156,7 +156,7 @@ impl Known {
     }
 
     /// A value with the term it was evaluated from.
-    fn written(value: Value, term: TermId) -> Known {
+    fn written(value: Value<'r>, term: TermId) -> Known<'r> {
         Known {
             value,
             term: OnceCell::from(term),
@@ -167,7 +167,7 @@ impl Known {
     /// The term of the value under the `depth` binders of the table. The
     /// value names its binders by level, so the term is the same whenever
     /// it is written.
-    fn term(&self, cx: &mut Cx, depth: Lvl) -> Result<TermId, CoreError> {
+    fn term(&self, cx: &mut Cx<'r>, depth: Lvl) -> Result<TermId, CoreError> {
         if let Some(term) = self.term.get() {
             return Ok(*term);
         }
@@ -178,9 +178,9 @@ impl Known {
     /// The type of the term, written under the same binders.
     fn ty(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        locals: &mut Locals,
+        locals: &mut Locals<'r>,
         depth: Lvl,
     ) -> Result<Option<TermId>, CoreError> {
         if let Some(ty) = self.ty.get() {
@@ -198,19 +198,19 @@ impl Known {
 /// One table belongs to one scope: every value is curried under the same
 /// binders, which is the scope of the hole being decided.
 #[derive(Clone, Default)]
-pub struct Terms {
+pub struct Terms<'r> {
     /// The binders every value of this table stands under.
     depth: Option<Lvl>,
     /// What each node stands for, by node number. A node that stands for part
     /// of a call has nothing here: the core has no partial application
     /// (`lang.md` 2.3), so such a node has no term of its own.
-    known: Vec<Option<Known>>,
+    known: Vec<Option<Known<'r>>>,
     /// Every head and leaf the table has numbered, in the order they were
     /// numbered. A new one takes the number of the one of these it is
     /// convertible with, and a number of its own when it is convertible with
     /// none. At most one is: each was numbered convertible with none before
     /// it.
-    leaves: Vec<Leaf>,
+    leaves: Vec<Leaf<'r>>,
     /// The numbers of the heads with a value, by their key, each list in the
     /// order of the numbers.
     index: BTreeMap<HeadKey, Vec<u32>>,
@@ -225,16 +225,16 @@ pub struct Terms {
     free_fields: BTreeMap<(Lvl, Vec<u32>), bool>,
 }
 
-impl Terms {
+impl<'r> Terms<'r> {
     /// An empty table.
-    pub fn new() -> Terms {
+    pub fn new() -> Terms<'r> {
         Terms::default()
     }
 
     /// An empty table that reads every value as it was written: a call stays
     /// the call, whatever it computes to. It is the reading that remains when
     /// computing a value of the run goes deeper than the checker does.
-    pub fn folded() -> Terms {
+    pub fn folded() -> Terms<'r> {
         Terms {
             folded: true,
             ..Terms::default()
@@ -254,7 +254,7 @@ impl Terms {
 
     /// The core term a node stands for, in the scope of the table. A node that
     /// stands for a call short of its arguments has none.
-    pub fn term(&self, cx: &mut Cx, node: Node) -> Result<Option<TermId>, CoreError> {
+    pub fn term(&self, cx: &mut Cx<'r>, node: Node) -> Result<Option<TermId>, CoreError> {
         match (self.at(node), self.depth) {
             (Some(known), Some(depth)) => known.term(cx, depth).map(Some),
             _ => Ok(None),
@@ -262,7 +262,7 @@ impl Terms {
     }
 
     /// The value a node stands for, as the source wrote it.
-    pub fn value(&self, node: Node) -> Option<&Value> {
+    pub fn value(&self, node: Node) -> Option<&Value<'r>> {
         self.at(node).map(|known| &known.value)
     }
 
@@ -270,9 +270,9 @@ impl Terms {
     /// typed under `locals`, which hold the binders of the table.
     pub fn ty(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        locals: &mut Locals,
+        locals: &mut Locals<'r>,
         node: Node,
     ) -> Result<Option<TermId>, CoreError> {
         match (self.at(node), self.depth) {
@@ -281,7 +281,7 @@ impl Terms {
         }
     }
 
-    fn at(&self, node: Node) -> Option<&Known> {
+    fn at(&self, node: Node) -> Option<&Known<'r>> {
         self.known.get(node.0 as usize)?.as_ref()
     }
 
@@ -296,7 +296,7 @@ impl Terms {
     }
 
     /// The value of the head numbered `leaf`.
-    fn head_value(&self, leaf: u32) -> Option<&Value> {
+    fn head_value(&self, leaf: u32) -> Option<&Value<'r>> {
         self.leaves
             .get(leaf as usize)
             .and_then(|head| head.value.as_ref())
@@ -349,10 +349,10 @@ impl Terms {
     /// only how many are asked, and a head that is new is asked of all.
     fn number(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         depth: Lvl,
-        value: &Value,
+        value: &Value<'r>,
         kind: HeadKind,
     ) -> Result<u32, CoreError> {
         let at = ConvAt {
@@ -395,7 +395,7 @@ impl Terms {
         let number = u32::try_from(self.leaves.len()).map_err(|_| CoreError::BadId)?;
         let congruent = congruent_positions(cx, kind)?;
         self.leaves.push(Leaf {
-            value: Some(value.clone()),
+            value: Some(*value),
             congruent,
             field: None,
             kind,
@@ -409,10 +409,10 @@ impl Terms {
     /// field has no value, and is convertible with none.
     fn converts(
         &self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         at: ConvAt,
-        value: &Value,
+        value: &Value<'r>,
         number: u32,
     ) -> Result<bool, CoreError> {
         let Some(known) = self
@@ -431,7 +431,7 @@ impl Terms {
     }
 
     /// Writes down what a node stands for, the first time it is seen.
-    fn record(&mut self, node: Node, known: Known) {
+    fn record(&mut self, node: Node, known: Known<'r>) {
         if node == Node::NONE {
             return;
         }
@@ -475,7 +475,7 @@ enum Bare {
 }
 
 impl Bare {
-    fn of(cx: &Cx, value: &Value) -> Option<Bare> {
+    fn of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Bare> {
         match value {
             Value::Rigid(Head::Var(level), _) if cx.def(*level).is_none() => {
                 Some(Bare::Var(*level))
@@ -526,13 +526,13 @@ impl Bare {
 ///
 /// It takes the levels and the scope because the type of each term is read
 /// here, once, and a proof term needs it later.
-pub fn curry(
-    cx: &mut Cx,
+pub fn curry<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     closure: &mut Closure,
-    terms: &mut Terms,
-    value: &Value,
+    terms: &mut Terms<'r>,
+    value: &Value<'r>,
     depth: Lvl,
 ) -> Result<Node, CoreError> {
     match terms.depth {
@@ -551,20 +551,20 @@ pub fn curry(
 
 /// What currying carries: the context to write in, the levels and the scope
 /// that typing needs, and the binders every value stands under.
-struct Currying<'a> {
-    cx: &'a mut Cx,
+struct Currying<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
-    locals: &'a mut Locals,
+    locals: &'a mut Locals<'r>,
     depth: Lvl,
 }
 
-impl Currying<'_> {
+impl<'r> Currying<'_, 'r> {
     /// One value, and then each of its arguments.
     fn node(
         &mut self,
         closure: &mut Closure,
-        terms: &mut Terms,
-        value: &Value,
+        terms: &mut Terms<'r>,
+        value: &Value<'r>,
         rec: u32,
     ) -> Result<Node, CoreError> {
         if rec >= MAX_DEPTH {
@@ -574,7 +574,7 @@ impl Currying<'_> {
         // Forcing stops at a glued call: it sees through solved metas and
         // defined variables, and leaves `sub(a, b)` the call the source wrote.
         // The call is then read as what it computes to, when that is a value.
-        let forced = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
+        let forced = force_at_with(self.cx, *value, rec, Unfolding::No)?;
         // A repeat of a closed count is read as it is written: a long repeat
         // is never its cells (`lang.md` 2.11), and no atom of a goal needs
         // them one by one.
@@ -600,7 +600,7 @@ impl Currying<'_> {
             });
             return Ok(self.recorded(terms, node, forced));
         }
-        let (head, kind, args) = split(&forced);
+        let (head, kind, args) = split(self.cx.region(), &forced);
         let leaf = terms.number(self.cx, self.levels, self.depth, &head, kind)?;
         // A call that is no term gives a new value each time (rule 6 of
         // `lang.md` 1.3): two of them with equal arguments are not one
@@ -626,7 +626,7 @@ impl Currying<'_> {
 
     /// Writes down the value a node stands for, the first time the node is
     /// seen. Its term and its type are written when a proof reads them.
-    fn recorded(&mut self, terms: &mut Terms, node: Node, forced: Value) -> Node {
+    fn recorded(&mut self, terms: &mut Terms<'r>, node: Node, forced: Value<'r>) -> Node {
         if node != Node::NONE && terms.at(node).is_none() {
             terms.record(node, Known::of(forced));
         }
@@ -646,10 +646,10 @@ impl Currying<'_> {
     /// it unfolds to, so that the closure reads it as any other call.
     fn field(
         &mut self,
-        terms: &mut Terms,
-        forced: &Value,
+        terms: &mut Terms<'r>,
+        forced: &Value<'r>,
         rec: u32,
-    ) -> Result<Option<(Value, u32, Name)>, CoreError> {
+    ) -> Result<Option<(Value<'r>, u32, Name)>, CoreError> {
         let (number, name, base) = match forced {
             Value::Rigid(head, spine) => {
                 let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
@@ -658,7 +658,7 @@ impl Currying<'_> {
                 (
                     number,
                     name,
-                    Value::Rigid(head.clone(), Spine::from(before.to_vec())),
+                    Value::Rigid(*head, Spine::of(self.cx.region(), before)),
                 )
             }
             Value::Unfold(UnfoldHead::Global(id), spine, _) => {
@@ -667,7 +667,7 @@ impl Currying<'_> {
                 };
                 let global = self.cx.store_mut().add(Term::Global(*id), Origin::CHECKER);
                 let head = eval_at(self.cx, &Env::empty(), global, rec)?;
-                let base = apply_spine(self.cx, head, Spine::from(before.to_vec()), rec)?;
+                let base = apply_spine(self.cx, head, Spine::of(self.cx.region(), before), rec)?;
                 (number, name, base)
             }
             _ => return Ok(None),
@@ -686,7 +686,7 @@ impl Currying<'_> {
     }
 
     /// Whether the type of a field of a base does not depend on the base.
-    fn free_field(&mut self, base: &Value, number: u32, rec: u32) -> Result<bool, CoreError> {
+    fn free_field(&mut self, base: &Value<'r>, number: u32, rec: u32) -> Result<bool, CoreError> {
         let Ok(term) = quote_at(self.cx, self.depth, base, QuoteMode::Folded, rec) else {
             return Ok(false);
         };
@@ -715,10 +715,10 @@ impl Currying<'_> {
 /// proof about that node is then not built: the search answers "not
 /// decided" rather than a term whose type nothing can state. A term the
 /// core could not read at all is another matter, and is reported.
-fn type_term(
-    cx: &mut Cx,
+fn type_term<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     depth: Lvl,
     term: TermId,
 ) -> Result<Option<TermId>, CoreError> {
@@ -738,7 +738,7 @@ fn type_term(
 
 /// A value that is fields of a variable, as the level of the variable and the
 /// number of each field, the outermost last.
-fn fields_of_a_variable(value: &Value) -> Option<(Lvl, Vec<u32>)> {
+fn fields_of_a_variable<'r>(value: &Value<'r>) -> Option<(Lvl, Vec<u32>)> {
     let Value::Rigid(Head::Var(level), spine) = value else {
         return None;
     };
@@ -782,7 +782,7 @@ const MAX_CALLS: u64 = 1_000_000;
 /// what is left proves nothing.
 ///
 /// It is public so that the reading can be tested on its own.
-pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
+pub fn computed<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<'r>, CoreError> {
     // A `bitwise` is kept where it stands, as 3.1 keeps it (`lang.md` 3.1):
     // its body counts down a closed width, and each step names both
     // arguments twice, so what it unfolds to is a tree of `pow2` of the
@@ -818,7 +818,7 @@ pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
 /// `cells_of`: unfolding them
 /// gives one copy and a shorter repeat, and reading that on would walk every
 /// cell (`lang.md` 2.11).
-fn kept_written(cx: &Cx, value: &Value) -> bool {
+fn kept_written<'r>(cx: &Cx<'r>, value: &Value<'r>) -> bool {
     let to_bytes = cx
         .signature()
         .builtins()
@@ -828,12 +828,12 @@ fn kept_written(cx: &Cx, value: &Value) -> bool {
 }
 
 /// [`computed`], under the calls it is allowed.
-fn computed_within(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
+fn computed_within<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<'r>, CoreError> {
     // The last call of a definition met on the way, which is what stands for
     // the value when the way ends stuck. A global whose body is a local
     // function unfolds to a call of that function first, and such a call is
     // no head the closure can name, so it is passed through and never kept.
-    let mut written = value.clone();
+    let mut written = value;
     let mut current = value;
     for step in 0..MAX_UNFOLDINGS {
         let work = match &current {
@@ -859,7 +859,7 @@ fn computed_within(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> 
                 if kept_written(cx, &next) || cells_of(cx, &next, at)?.is_some() {
                     return Ok(next);
                 }
-                written = next.clone();
+                written = next;
             }
             Value::Unfold(..) => {}
             Value::Rigid(Head::Var(_) | Head::Global(_), spine)
@@ -881,7 +881,7 @@ fn computed_within(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> 
 /// stuck value are one argument list. Anything the head is stuck on before
 /// them, such as a field or a `match`, belongs to the head and is part of the
 /// leaf.
-fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
+fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Vec<Value<'r>>) {
     match forced {
         // A call of a definition, kept as it was written. Its head alone has
         // no body to unfold, so it stands as a leaf like an `axiom` does, and
@@ -896,12 +896,12 @@ fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
             // Anything else waiting on the call of a definition, such as a
             // field of its result whose type depends on that result, is one
             // leaf (`lang.md` 3.2).
-            _ => (forced.clone(), HeadKind::Opaque, Vec::new()),
+            _ => (*forced, HeadKind::Opaque, Vec::new()),
         },
         // A decided hole is one leaf with what it is applied to: two of them
         // are the same when their goals are, and the arguments of each are the
         // scope it was decided under, which says nothing (`lang.md` 3.1).
-        Value::Rigid(Head::Decided(_), _) => (forced.clone(), HeadKind::Opaque, Vec::new()),
+        Value::Rigid(Head::Decided(_), _) => (*forced, HeadKind::Opaque, Vec::new()),
         Value::Rigid(head, spine) => {
             let mut trailing = 0;
             for elim in spine.iter().rev() {
@@ -922,21 +922,21 @@ fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
                 (0, Head::Global(id)) => HeadKind::Global(*id),
                 _ => HeadKind::Opaque,
             };
-            (Value::Rigid(head.clone(), Spine::from(before)), kind, args)
+            (Value::Rigid(*head, Spine::of(region, &before)), kind, args)
         }
         Value::Ctor(id, held) => (
-            Value::Ctor(*id, ThinRc::from(Vec::new())),
+            Value::Ctor(*id, region.run(Vec::new())),
             HeadKind::Ctor(*id),
             held.to_vec(),
         ),
         Value::TypeCon(id, held) => (
-            Value::TypeCon(*id, ThinRc::from(Vec::new())),
+            Value::TypeCon(*id, region.run(Vec::new())),
             HeadKind::TypeCon(*id),
             held.to_vec(),
         ),
         // A function, a tuple, a number, an unsolved unknown: nothing to take
         // apart, so the whole value is one leaf.
-        other => (other.clone(), HeadKind::Opaque, Vec::new()),
+        other => (*other, HeadKind::Opaque, Vec::new()),
     }
 }
 
@@ -945,7 +945,7 @@ fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
 /// The argument positions of a head that nothing depends on (`lang.md` 3.2):
 /// no later binder's type and not the result type mentions that argument.
 /// `cong` of the prelude proves exactly these steps.
-fn congruent_positions(cx: &Cx, kind: HeadKind) -> Result<Vec<bool>, CoreError> {
+fn congruent_positions<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Vec<bool>, CoreError> {
     let Some(declared) = declared(cx, kind)? else {
         return Ok(Vec::new());
     };
@@ -968,7 +968,7 @@ struct Declared {
 }
 
 /// The positions a head declares, or `None` for a head that declares none.
-fn declared(cx: &Cx, kind: HeadKind) -> Result<Option<Declared>, CoreError> {
+fn declared<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Option<Declared>, CoreError> {
     match kind {
         HeadKind::Global(id) => {
             let ty = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
@@ -1019,14 +1019,14 @@ fn declared(cx: &Cx, kind: HeadKind) -> Result<Option<Declared>, CoreError> {
 }
 
 /// The types of the binders of a telescope, each under the binders before it.
-fn telescope_types(cx: &Cx, telescope: TelescopeId) -> Result<Vec<TermId>, CoreError> {
+fn telescope_types<'r>(cx: &Cx<'r>, telescope: TelescopeId) -> Result<Vec<TermId>, CoreError> {
     let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
     Ok(binders.iter().map(|binder| binder.ty).collect())
 }
 
 /// Position by position: whether no later binder's type and no part of the
 /// result mentions that binder.
-fn positions(cx: &Cx, types: &[TermId], result: &[TermId]) -> Result<Vec<bool>, CoreError> {
+fn positions<'r>(cx: &Cx<'r>, types: &[TermId], result: &[TermId]) -> Result<Vec<bool>, CoreError> {
     let count = types.len();
     let mut flags = Vec::with_capacity(count);
     for at in 0..count {
@@ -1066,7 +1066,7 @@ fn index_of(under: usize, at: usize) -> u32 {
 /// `from`, where congruence is then taken (`lang.md` 3.2). The goal of a
 /// decided hole is closed (`lang.md` 3.1), so it mentions nothing of the
 /// scope it stands in. A default is not read: conversion does not read it.
-fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError> {
+fn mentions<'r>(cx: &Cx<'r>, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -1127,12 +1127,12 @@ impl Reasons {
 /// one argument at a time, left to right, as `lang.md` 3.4 writes it; and the
 /// pairs are joined with `trans`.
 #[allow(clippy::too_many_arguments)]
-pub fn proof(
-    cx: &mut Cx,
+pub fn proof<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     closure: &mut Closure,
-    terms: &Terms,
+    terms: &Terms<'r>,
     reasons: &Reasons,
     from: Node,
     to: Node,
@@ -1196,11 +1196,11 @@ pub fn proof(
 
 /// What building a term carries: the context to write in, the table, the scope,
 /// and the lemmas of the prelude it uses.
-struct Proofs<'a> {
-    cx: &'a mut Cx,
+struct Proofs<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
-    locals: &'a mut Locals,
-    terms: &'a Terms,
+    locals: &'a mut Locals<'r>,
+    terms: &'a Terms<'r>,
     depth: Lvl,
     sym: GlobalId,
     trans: GlobalId,
@@ -1210,7 +1210,7 @@ struct Proofs<'a> {
     refl: Option<(CtorId, u32)>,
 }
 
-impl Proofs<'_> {
+impl<'r> Proofs<'_, 'r> {
     /// Adds a node the checker made.
     fn add(&mut self, term: Term) -> TermId {
         self.cx.store_mut().add(term, Origin::CHECKER)
@@ -1268,7 +1268,7 @@ impl Proofs<'_> {
 
 /// The constructor of `Eq` and how many arguments it takes, when the checker
 /// knows `Eq` and that constructor has no field.
-pub(crate) fn refl_of(cx: &Cx, eq: Option<TypeConId>) -> Option<(CtorId, u32)> {
+pub(crate) fn refl_of<'r>(cx: &Cx<'r>, eq: Option<TypeConId>) -> Option<(CtorId, u32)> {
     let decl = cx.signature().type_con(eq?)?;
     let params = cx.store().telescope_len(decl.params);
     let ctor = *decl.ctors.first()?;
@@ -1283,8 +1283,8 @@ pub(crate) fn refl_of(cx: &Cx, eq: Option<TypeConId>) -> Option<(CtorId, u32)> {
 /// [`refl_of`] found. `Eq(T, left, right)` keeps the type and the left side
 /// as parameters, and `refl` has no field: every argument but the first is
 /// that side.
-pub(crate) fn refl_at(
-    cx: &mut Cx,
+pub(crate) fn refl_at<'r>(
+    cx: &mut Cx<'r>,
     (ctor, arity): (CtorId, u32),
     ty: TermId,
     term: TermId,
@@ -1470,9 +1470,9 @@ impl Read {
     }
 
     /// The term that proves two nodes equal, out of the pairs read so far.
-    fn between(
+    fn between<'r>(
         &self,
-        run: &mut Proofs<'_>,
+        run: &mut Proofs<'_, 'r>,
         from: Node,
         to: Node,
     ) -> Result<Option<TermId>, CoreError> {
@@ -1552,8 +1552,8 @@ fn uncurry(closure: &Closure, node: Node) -> Option<(Node, Vec<(Node, bool)>)> {
 /// which is what the steps under a call of several arguments are: there is no
 /// core term for such a call (`lang.md` 2.3), so the whole call is proved at
 /// once, from its parts, when its own step comes.
-fn congruence(
-    run: &mut Proofs<'_>,
+fn congruence<'r>(
+    run: &mut Proofs<'_, 'r>,
     closure: &Closure,
     read: &Read,
     from: Node,
@@ -1706,10 +1706,10 @@ enum Where {
 /// The type the head of a call declares for argument `at`, with the
 /// arguments before it in place, in the scope of the table. `None` for a head
 /// that declares no positions.
-fn argument_type(
-    run: &mut Proofs<'_>,
+fn argument_type<'r>(
+    run: &mut Proofs<'_, 'r>,
     kind: HeadKind,
-    args: &[Value],
+    args: &[Value<'r>],
     at: usize,
 ) -> Result<Option<TermId>, CoreError> {
     let Some(declared) = declared(run.cx, kind)? else {
@@ -1721,7 +1721,7 @@ fn argument_type(
     // The type of a position stands under the positions before it.
     let mut env = Env::empty();
     for value in args.iter().take(at) {
-        env = env.push(value.clone());
+        env = env.push(run.cx.region(), *value);
     }
     let value = eval_at(run.cx, &env, ty, 0)?;
     Ok(Some(quote_at(
@@ -1762,15 +1762,18 @@ fn argument_type(
 /// # Called by
 ///
 /// `congruence`.
-fn at_declared(
-    run: &mut Proofs<'_>,
+fn at_declared<'r>(
+    run: &mut Proofs<'_, 'r>,
     (a, b): (TermId, TermId),
     (node_ty, declared): (TermId, TermId),
     made: TermId,
 ) -> Result<Option<(TermId, TermId)>, CoreError> {
-    let env = Env::empty().extend((0..run.depth.0).map(|level| Value::var(Lvl(level))));
+    let env = Env::empty().extend(
+        run.cx.region(),
+        (0..run.depth.0).map(|level| Value::var(Lvl(level))),
+    );
     let want = eval_at(run.cx, &env, declared, 0)?;
-    let Value::Array(array) = force_at(run.cx, want.clone(), 0)? else {
+    let Value::Array(array) = force_at(run.cx, want, 0)? else {
         let have = eval_at(run.cx, &env, node_ty, 0)?;
         if matches!(force_at(run.cx, have, 0)?, Value::Array(_)) && proves_at(run, made, &want)? {
             return Ok(Some((declared, made)));
@@ -1804,7 +1807,11 @@ fn at_declared(
 /// # Called by
 ///
 /// `at_declared`.
-fn proves_at(run: &mut Proofs<'_>, made: TermId, ty: &Value) -> Result<bool, CoreError> {
+fn proves_at<'r>(
+    run: &mut Proofs<'_, 'r>,
+    made: TermId,
+    ty: &Value<'r>,
+) -> Result<bool, CoreError> {
     let Some(eq) = run
         .cx
         .signature()
@@ -1829,7 +1836,7 @@ fn proves_at(run: &mut Proofs<'_>, made: TermId, ty: &Value) -> Result<bool, Cor
 }
 
 /// The value the head of a curried call stands for.
-fn head_value(run: &Proofs<'_>, closure: &Closure, head: Node) -> Option<Value> {
+fn head_value<'r>(run: &Proofs<'_, 'r>, closure: &Closure, head: Node) -> Option<Value<'r>> {
     let Shape::Const(number) = closure.shape(head)? else {
         return None;
     };
@@ -1838,7 +1845,7 @@ fn head_value(run: &Proofs<'_>, closure: &Closure, head: Node) -> Option<Value> 
 
 /// The values a list of argument nodes stands for, or nothing when one of them
 /// has none.
-fn values_of(run: &Proofs<'_>, args: &[(Node, bool)]) -> Option<Vec<Value>> {
+fn values_of<'r>(run: &Proofs<'_, 'r>, args: &[(Node, bool)]) -> Option<Vec<Value<'r>>> {
     args.iter()
         .map(|(node, _)| run.terms.value(*node).cloned())
         .collect()
@@ -1846,10 +1853,10 @@ fn values_of(run: &Proofs<'_>, args: &[(Node, bool)]) -> Option<Vec<Value>> {
 
 /// The call with the first `swapped` arguments taken from the other side, in
 /// the scope of the table.
-fn mixed(
-    run: &mut Proofs<'_>,
-    head: &Value,
-    sides: (&[Value], &[Value]),
+fn mixed<'r>(
+    run: &mut Proofs<'_, 'r>,
+    head: &Value<'r>,
+    sides: (&[Value<'r>], &[Value<'r>]),
     swapped: usize,
 ) -> Result<TermId, CoreError> {
     let depth = run.depth;
@@ -1864,10 +1871,10 @@ fn mixed(
 ///
 /// The body stands under one binder more than the call does, so every argument
 /// is written out again at that depth.
-fn argument_family(
-    run: &mut Proofs<'_>,
-    head: &Value,
-    sides: (&[Value], &[Value]),
+fn argument_family<'r>(
+    run: &mut Proofs<'_, 'r>,
+    head: &Value<'r>,
+    sides: (&[Value<'r>], &[Value<'r>]),
     at: usize,
     binder_ty: TermId,
 ) -> Result<TermId, CoreError> {
@@ -1887,9 +1894,9 @@ fn argument_family(
 
 /// The family `cong` is taken at for the function itself: the binder is what
 /// is called, and every argument stands as this side wrote it.
-fn head_family(
-    run: &mut Proofs<'_>,
-    sides: (&[Value], &[Value]),
+fn head_family<'r>(
+    run: &mut Proofs<'_, 'r>,
+    sides: (&[Value<'r>], &[Value<'r>]),
     binder_ty: TermId,
 ) -> Result<TermId, CoreError> {
     let under = Lvl(run.depth.0.saturating_add(1));
@@ -1900,7 +1907,11 @@ fn head_family(
 }
 
 /// A family as the function of one binder that `cong` takes.
-fn wrap(run: &mut Proofs<'_>, body: TermId, binder_ty: TermId) -> Result<TermId, CoreError> {
+fn wrap<'r>(
+    run: &mut Proofs<'_, 'r>,
+    body: TermId,
+    binder_ty: TermId,
+) -> Result<TermId, CoreError> {
     let (mark, name, implicit) = family_binder(run);
     let telescope = run.cx.store_mut().add_telescope(&[Binder::new(
         name,
@@ -1914,9 +1925,9 @@ fn wrap(run: &mut Proofs<'_>, body: TermId, binder_ty: TermId) -> Result<TermId,
 /// The arguments of a call written out at a depth: the first `swapped` taken
 /// from the other side, the rest from this one, and whatever `given` names
 /// instead.
-fn arguments(
-    run: &mut Proofs<'_>,
-    sides: (&[Value], &[Value]),
+fn arguments<'r>(
+    run: &mut Proofs<'_, 'r>,
+    sides: (&[Value<'r>], &[Value<'r>]),
     depth: Lvl,
     given: impl Fn(usize) -> Option<TermId>,
     swapped: usize,
@@ -1941,7 +1952,7 @@ fn arguments(
 /// The mark, the name and the implicitness of the binder of the family that
 /// `cong` takes, read off `cong` itself, so that the family it is given is the
 /// function type it declares.
-fn family_binder(run: &Proofs<'_>) -> (Mark, Name, bool) {
+fn family_binder<'r>(run: &Proofs<'_, 'r>) -> (Mark, Name, bool) {
     let fallback = (Mark::Many, Name(0), false);
     let Some(decl) = run.cx.signature().global(run.cong) else {
         return fallback;
@@ -1995,15 +2006,15 @@ fn family_binder(run: &Proofs<'_>) -> (Mark, Name, bool) {
 /// It gives back each call whose value went deeper than the checker goes:
 /// that call is not merged. And it gives back each call on literals of the
 /// paragraph above, which is in the class of the call it stands for.
-pub fn evaluate(
-    cx: &mut Cx,
+pub fn evaluate<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    locals: &mut Locals,
+    locals: &mut Locals<'r>,
     closure: &mut Closure,
-    terms: &mut Terms,
+    terms: &mut Terms<'r>,
     reasons: &mut Reasons,
     depth: Lvl,
-) -> Result<(Vec<Value>, Vec<Node>), CoreError> {
+) -> Result<(Vec<Value<'r>>, Vec<Node>), CoreError> {
     let mut deep = Vec::new();
     let mut by_literal = Vec::new();
     if terms.depth() != Some(depth) {
@@ -2081,7 +2092,7 @@ pub fn evaluate(
             let Some(term) = call_term(run.cx, closure, terms, head, &with)? else {
                 continue;
             };
-            let call = eval_at(run.cx, &fresh_env(depth), term, 0)?;
+            let call = eval_at(run.cx, &fresh_env(run.cx.region(), depth), term, 0)?;
             let result = match by_a_literal {
                 true => Ok(None),
                 false => closed_value(run.cx, &call),
@@ -2149,7 +2160,7 @@ pub fn evaluate(
 /// The arguments of a call of a function 3.1 reads by a literal, when a
 /// value is one: an atom of this form is a term once the closure proves an
 /// argument a literal.
-pub fn read_by_a_literal_on(cx: &Cx, value: &Value) -> Option<Vec<Value>> {
+pub fn read_by_a_literal_on<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Vec<Value<'r>>> {
     let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
         value
     else {
@@ -2171,7 +2182,7 @@ pub fn read_by_a_literal_on(cx: &Cx, value: &Value) -> Option<Vec<Value>> {
 /// The functions 3.1 reads by a literal (`lang.md` 3.1, "Terms"): a call of
 /// one of them on a literal is a term of the problem, where a call on two
 /// unknowns is an atom.
-fn read_by_a_literal(cx: &Cx) -> Vec<GlobalId> {
+fn read_by_a_literal<'r>(cx: &Cx<'r>) -> Vec<GlobalId> {
     let builtins = cx.signature().builtins();
     [
         library::Known::PreludeMul,
@@ -2189,8 +2200,8 @@ fn read_by_a_literal(cx: &Cx) -> Vec<GlobalId> {
 }
 
 /// Whether the head of a call of the table is one of `interpreted`.
-fn is_read_by_a_literal(
-    terms: &Terms,
+fn is_read_by_a_literal<'r>(
+    terms: &Terms<'r>,
     closure: &Closure,
     head: Node,
     interpreted: &[GlobalId],
@@ -2209,10 +2220,10 @@ fn is_read_by_a_literal(
 /// For each class of the closure, the first node of it that is a closed
 /// value: written with a constructor or a literal, and naming no local.
 /// These are what [`evaluate`] reads an atom as.
-pub fn closed_members(
-    cx: &mut Cx,
+pub fn closed_members<'r>(
+    cx: &mut Cx<'r>,
     closure: &mut Closure,
-    terms: &Terms,
+    terms: &Terms<'r>,
 ) -> Result<BTreeMap<Node, Node>, CoreError> {
     let mut found = BTreeMap::new();
     for at in 0..closure.count() {
@@ -2243,7 +2254,7 @@ pub fn closed_members(
 /// For each class of the closure, the first node of it written with a
 /// constructor or a literal, closed or not: `[x, 2]` is one, and the length
 /// of it is closed.
-fn written_members(closure: &mut Closure, terms: &Terms) -> BTreeMap<Node, Node> {
+fn written_members<'r>(closure: &mut Closure, terms: &Terms<'r>) -> BTreeMap<Node, Node> {
     let mut found = BTreeMap::new();
     for at in 0..closure.count() {
         let node = Node(at);
@@ -2258,7 +2269,7 @@ fn written_members(closure: &mut Closure, terms: &Terms) -> BTreeMap<Node, Node>
 }
 
 /// Whether a value is written with a constructor or a literal at its head.
-fn is_written(value: &Value) -> bool {
+fn is_written<'r>(value: &Value<'r>) -> bool {
     matches!(
         value,
         Value::Ctor(..) | Value::Tuple(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_)
@@ -2267,10 +2278,10 @@ fn is_written(value: &Value) -> bool {
 
 /// The term of a call of the table on other arguments, in the scope of the
 /// table: the head applied to them, or the field of the one argument.
-fn call_term(
-    cx: &mut Cx,
+fn call_term<'r>(
+    cx: &mut Cx<'r>,
     closure: &Closure,
-    terms: &Terms,
+    terms: &Terms<'r>,
     head: Node,
     args: &[(Node, bool)],
 ) -> Result<Option<TermId>, CoreError> {
@@ -2299,7 +2310,7 @@ fn call_term(
     let Some(value) = terms.head_value(leaf) else {
         return Ok(None);
     };
-    let value = value.clone();
+    let value = *value;
     let head = quote_at(cx, depth, &value, QuoteMode::Folded, 0)?;
     Ok(Some(apply(cx, head, &given)))
 }
@@ -2307,12 +2318,13 @@ fn call_term(
 /// What a value computes to, when that is a closed value: its full normal
 /// form names no local and is written with a constructor or a literal. The
 /// calls it may take are counted, as [`computed`] counts them.
-fn closed_value(cx: &mut Cx, value: &Value) -> Result<Option<Value>, CoreError> {
+fn closed_value<'r>(cx: &mut Cx<'r>, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
     // A repeat of a closed count is read as it is written, and a long one
     // is never its cells (`lang.md` 2.11): it is closed where its copy is.
-    let glued = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    let glued = force_at_with(cx, *value, 0, Unfolding::No)?;
     if let Some((elem, _, item)) = lus_core::eval::repeat_of(cx, &glued, 0)? {
-        let names = |of: &Value, cx: &mut Cx| quote_at(cx, Lvl(0), of, QuoteMode::Folded, 0);
+        let names =
+            |of: &Value<'r>, cx: &mut Cx<'r>| quote_at(cx, Lvl(0), of, QuoteMode::Folded, 0);
         return Ok(match (names(&elem, cx), names(&item, cx)) {
             (Ok(_), Ok(_)) => Some(glued),
             (Err(CoreError::BadId), _) | (_, Err(CoreError::BadId)) => None,
@@ -2338,8 +2350,8 @@ fn closed_value(cx: &mut Cx, value: &Value) -> Result<Option<Value>, CoreError> 
 }
 
 /// An environment of one variable for each of `depth` binders.
-fn fresh_env(depth: Lvl) -> Env {
-    Env::empty().extend((0..depth.0).map(|at| Value::var(Lvl(at))))
+fn fresh_env<'r>(region: &'r Region, depth: Lvl) -> Env<'r> {
+    Env::empty().extend(region, (0..depth.0).map(|at| Value::var(Lvl(at))))
 }
 
 #[cfg(test)]
@@ -2364,7 +2376,8 @@ mod tests {
 
     /// Whether the term mentions the variable at `ix`.
     fn asks(b: &mut Builder, term: TermId, ix: u32) -> bool {
-        let cx = b.take_cx();
+        let region = Region::new();
+        let cx = b.take_cx(&region);
         mentions(&cx, term, ix, 0) == Ok(true)
     }
 

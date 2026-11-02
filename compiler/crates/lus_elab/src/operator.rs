@@ -33,7 +33,11 @@ const NO_STATEMENT: &str =
 
 /// `a + b` and the other operators of `lang.md` 2.12. Its value is the
 /// local that `hoist::point` bound in front of the statement.
-pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)> {
+pub fn binary<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     // An operator in an erased position is bound in front of a statement of
     // that position, a statement of a block there, which is erased too. One
     // bound in front of a statement that runs would run, and a type or an
@@ -62,7 +66,7 @@ pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
     let Some(at) = at else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Some(ty) = ctx.local(at).map(|local| local.ty.clone()) else {
+    let Some(ty) = ctx.local(at).map(|local| local.ty) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.origin_of_expr(expr);
@@ -71,7 +75,11 @@ pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
 }
 
 /// A string literal, whose type is the `Str` of the module `effects`.
-pub fn string(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)> {
+pub fn string<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let _ = expected;
     let Expr::Str(span) = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -114,7 +122,7 @@ pub fn string(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
 }
 
 /// The bytes of a string literal, as the store holds them.
-pub(crate) fn literal(ctx: &mut Ctx, expr: ExprId) -> Option<lus_core::ids::StrId> {
+pub(crate) fn literal<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<lus_core::ids::StrId> {
     let Expr::Str(span) = ctx.expr(expr) else {
         return None;
     };
@@ -123,12 +131,12 @@ pub(crate) fn literal(ctx: &mut Ctx, expr: ExprId) -> Option<lus_core::ids::StrI
 }
 
 /// LUS2016: an operator in a place that no binding stands in front of.
-pub(crate) fn no_statement(at: Loc) -> ElabError {
+pub(crate) fn no_statement<'r>(at: Loc) -> ElabError<'r> {
     cannot_be_used(at, NO_STATEMENT.to_string(), NO_STATEMENT)
 }
 
 /// LUS2016 with its reason, which is what a reader repairs the program by.
-fn cannot_be_used(at: Loc, message: String, reason: &str) -> ElabError {
+fn cannot_be_used<'r>(at: Loc, message: String, reason: &str) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(codes::OPERATOR_CANNOT_BE_USED_HERE, at, message)
             .with_data("reason", Data::str(reason)),
@@ -139,7 +147,7 @@ fn cannot_be_used(at: Loc, message: String, reason: &str) -> ElabError {
 /// so the form cannot be elaborated (`lang.md` section 8): the extern of an
 /// operator, `Ref` for `.ref` and a write through an index, `List` for a list
 /// literal, `cast` for a token found by a proof of its argument.
-pub(crate) fn unknown_builtin(at: Loc, name: &str, module: &str, note: &str) -> ElabError {
+pub(crate) fn unknown_builtin<'r>(at: Loc, name: &str, module: &str, note: &str) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(
             codes::UNKNOWN_NAME,
@@ -154,7 +162,7 @@ pub(crate) fn unknown_builtin(at: Loc, name: &str, module: &str, note: &str) -> 
 
 /// The bytes a string literal stands for: what is between the quotes, with the
 /// escapes of `lang.md` 2.1 resolved.
-fn bytes_of(ctx: &Ctx, span: Span) -> Vec<u8> {
+fn bytes_of<'r>(ctx: &Ctx<'_, 'r>, span: Span) -> Vec<u8> {
     let Some(module) = ctx.session().module(ctx.module()) else {
         return Vec::new();
     };

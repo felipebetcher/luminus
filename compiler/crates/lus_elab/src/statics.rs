@@ -17,7 +17,6 @@ use lus_core::zonk::zonk;
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::items::ItemRef;
-use lus_core::thin::ThinRc;
 
 /// Declares the cell that the value of a definition makes. `term` is that
 /// value, a call of `memory.static` with every unknown written out, and `ty`
@@ -47,7 +46,13 @@ use lus_core::thin::ThinRc;
 /// # Called by
 ///
 /// `crate::top::define`.
-pub fn define(ctx: &mut Ctx, item: ItemRef, name: Name, term: TermId, ty: &Value) -> Elab<()> {
+pub fn define<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    item: ItemRef,
+    name: Name,
+    term: TermId,
+    ty: &Value<'r>,
+) -> Elab<'r, ()> {
     let malformed = || ElabError::Core(CoreError::Malformed);
     let builtins = *ctx.cx().signature().builtins();
     let (Some(maker), Some(access), Some(init)) = (
@@ -96,7 +101,7 @@ pub fn define(ctx: &mut Ctx, item: ItemRef, name: Name, term: TermId, ty: &Value
     // A literal is named in a type as the list of its full cells
     // (`lang.md` 2.10).
     let content = crate::content::as_named(ctx, &held_value, content)?;
-    let content = Value::Ctor(init, ThinRc::from(vec![held_value.clone(), content]));
+    let content = Value::Ctor(init, ctx.cx().region().run(vec![held_value, content]));
     let at = ctx.add(Term::Global(global), origin);
     let at = ctx.eval_in(&Env::empty(), at)?;
     let token = crate::memory::applied(ctx, access, vec![held_value, at, content, part])?;
@@ -138,7 +143,7 @@ pub fn define(ctx: &mut Ctx, item: ItemRef, name: Name, term: TermId, ty: &Value
 /// # Called by
 ///
 /// [`crate::devices::declare`], [`crate::statics::define`].
-pub(crate) fn whole_part(ctx: &mut Ctx, former: Former) -> Elab<Value> {
+pub(crate) fn whole_part<'r>(ctx: &mut Ctx<'_, 'r>, former: Former) -> Elab<'r, Value<'r>> {
     let bad = || ElabError::Core(CoreError::BadId);
     let signature = ctx.cx().signature();
     let store = ctx.cx().store();
@@ -183,11 +188,11 @@ pub(crate) fn whole_part(ctx: &mut Ctx, former: Former) -> Elab<Value> {
 /// # Called by
 ///
 /// [`crate::function::infer_function_of_class`].
-pub fn under_accesses(
-    ctx: &mut Ctx,
+pub fn under_accesses<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let cells: Vec<GlobalId> = ctx
         .cx()
         .signature()

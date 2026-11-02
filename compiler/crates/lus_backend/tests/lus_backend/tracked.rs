@@ -22,6 +22,7 @@ use lus_core::check::{CheckInfo, Kind};
 use lus_core::eval::{eval, force};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::library::{Found, Known};
+use lus_core::region::Region;
 use lus_core::term::{Binder, SortClass, Written};
 use lus_core::testing::{Arm, Builder};
 use lus_core::value::Env;
@@ -179,8 +180,9 @@ impl Hand {
     }
 
     fn lower(mut self, roots: &[GlobalId]) -> Program {
+        let region = Region::new();
         let mut levels = self.b.level_graph();
-        let mut cx = self.b.take_cx();
+        let mut cx = self.b.take_cx(&region);
         // A definition no test marked runs, as the checker would find.
         let count = cx.signature().global_count() as usize;
         if self.info.erased.len() < count {
@@ -943,6 +945,7 @@ fn a_call_that_gives_only_a_token_still_runs_once() {
 
 #[test]
 fn a_type_that_waits_on_what_such_a_binding_names_has_no_layout() {
+    let region = Region::new();
     let mut hand = Hand::new();
     // Nat = type { zero, succ(pred: Nat) }, and count = function () -> Nat
     // { zero }, an action.
@@ -966,7 +969,7 @@ fn a_type_that_waits_on_what_such_a_binding_names_has_no_layout() {
         .match_on(bound, nat, motive, &[(zero, word), (succ, word)]);
 
     let mut levels = hand.b.level_graph();
-    let mut cx = hand.b.take_cx();
+    let mut cx = hand.b.take_cx(&region);
     let names = |name: Name| hand.b.text(name);
     let value = eval(&cx, &Env::empty(), chosen).expect("the type evaluates");
     let value = force(&cx, value).expect("the type is forced");

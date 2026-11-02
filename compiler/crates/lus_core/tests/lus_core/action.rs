@@ -11,7 +11,7 @@
 //! back: the table, what a term evaluates to, and the errors of a body.
 
 use lus_core::check::action::{action_by_type, binds_a_new_value, call_in_erased, fill_actions};
-use lus_core::check::erased::check_group;
+use lus_core::check::erased::{NoSize, check_group};
 use lus_core::check::nosize::SizeReason;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::check::{CheckCode, CheckError, CheckInfo, Datum, Kind};
@@ -23,6 +23,7 @@ use lus_core::integer::{IntegerType, Operation};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::Tokens;
 use lus_core::value::{Env, Head, Value};
@@ -176,20 +177,19 @@ impl World {
 
     /// Works out the table of actions and the kind of every global, in the
     /// order they were declared, each a group of its own.
-    fn check(self) -> Checked {
+    fn check(self, region: &Region) -> Checked<'_> {
         let count = self.t.b.signature.global_count();
         let ids: Vec<GlobalId> = (0..count).map(GlobalId::new).collect();
-        self.check_groups(&ids.iter().map(|id| vec![*id]).collect::<Vec<_>>())
+        self.check_groups(region, &ids.iter().map(|id| vec![*id]).collect::<Vec<_>>())
     }
 
     /// The same, group by group as they are given.
-    fn check_groups(mut self, groups: &[Vec<GlobalId>]) -> Checked {
+    fn check_groups<'r>(mut self, region: &'r Region, groups: &[Vec<GlobalId>]) -> Checked<'r> {
         let mut levels = self.t.b.level_graph();
-        let mut cx = self.t.b.take_cx();
+        let mut cx = self.t.b.take_cx(region);
         let mut info = CheckInfo::default();
         let mut errors = Vec::new();
-        let no_size =
-            |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
+        let no_size: &NoSize<'_, 'r> = &|_, _, _, _, _| Ok(None::<SizeReason>);
         for group in groups {
             ok(fill_actions(&mut cx, group));
             errors.extend(ok(check_group(
@@ -197,7 +197,7 @@ impl World {
                 &mut levels,
                 &mut info,
                 group,
-                &no_size,
+                no_size,
             )));
         }
         Checked {
@@ -218,15 +218,15 @@ fn function_binder(t: &mut Tokens, name: &str) -> lus_core::term::Binder {
 }
 
 /// A world whose tables are worked out.
-struct Checked {
+struct Checked<'r> {
     w: World,
-    cx: Cx,
+    cx: Cx<'r>,
     levels: LevelGraph,
     info: CheckInfo,
     errors: Vec<(GlobalId, Vec<CheckError>)>,
 }
 
-impl Checked {
+impl<'r> Checked<'r> {
     fn is_action(&self, id: GlobalId) -> bool {
         self.cx.signature().is_action(id)
     }
@@ -275,7 +275,7 @@ impl Checked {
     }
 
     /// Whether two values convert under that many variables.
-    fn same_values(&mut self, depth: Lvl, left: &Value, right: &Value) -> bool {
+    fn same_values(&mut self, depth: Lvl, left: &Value<'r>, right: &Value<'r>) -> bool {
         let at = ConvAt {
             depth,
             mode: ConvMode::Full,
@@ -293,7 +293,7 @@ impl Checked {
     }
 
     /// A term written back from a value, in the surface syntax.
-    fn show(&mut self, depth: Lvl, value: &Value) -> String {
+    fn show(&mut self, depth: Lvl, value: &Value<'r>) -> String {
         let term = ok(quote(&mut self.cx, depth, value, QuoteMode::Folded));
         self.w.t.b.print_in(&self.cx, term)
     }
@@ -319,6 +319,7 @@ fn not_in_code(error: &CheckError, origin: u32, callee: Option<GlobalId>) {
 /// tracked, and a binder or the result is declared used once.
 #[test]
 fn a_declared_function_is_an_action_by_its_type() {
+    let region = Region::new();
     let mut w = World::new();
     // extern shadow: 0 function (heap: 0 Heap) -> u64, which counts nothing.
     let heap = w.t.b.written(Written::Ghost, "heap", w.t.heap_ty);
@@ -356,7 +357,7 @@ fn a_declared_function_is_an_action_by_its_type() {
         (shadow, false),
         (peek, false),
     ];
-    let checked = w.check();
+    let checked = w.check(&region);
     for (id, action) in expected {
         assert_eq!(checked.is_action(id), action, "{id:?}");
     }
@@ -366,9 +367,10 @@ fn a_declared_function_is_an_action_by_its_type() {
 /// action: it is a function of its arguments.
 #[test]
 fn a_definition_that_takes_and_gives_nothing_used_once_and_calls_no_action_is_none() {
+    let region = Region::new();
     let w = World::new();
     let (succ, twice) = (w.succ, w.twice);
-    let checked = w.check();
+    let checked = w.check(&region);
     assert!(!checked.is_action(succ));
     assert!(!checked.is_action(twice));
     assert_eq!(checked.kind(succ), Kind::Runs);
@@ -379,6 +381,7 @@ fn a_definition_that_takes_and_gives_nothing_used_once_and_calls_no_action_is_no
 /// and gives nothing used once.
 #[test]
 fn a_definition_whose_body_calls_an_action_is_one() {
+    let region = Region::new();
     let mut w = World::new();
     // burn = function (x: u64) -> u64 { spend(mint(x)) }
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
@@ -395,7 +398,7 @@ fn a_definition_whose_body_calls_an_action_is_one() {
     let body = w.t.call(burn, &[arg]);
     let body = w.t.b.lam(&[x], body);
     let again = w.t.b.define("again", ty, body);
-    let checked = w.check();
+    let checked = w.check(&region);
     assert!(checked.is_action(burn));
     assert!(checked.is_action(again));
 }
@@ -404,6 +407,7 @@ fn a_definition_whose_body_calls_an_action_is_one() {
 /// action to someone who calls it.
 #[test]
 fn a_definition_that_hands_an_action_on_is_one() {
+    let region = Region::new();
     let mut w = World::new();
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
     let ty = w.t.b.pi(&[x], w.t.u64_ty);
@@ -420,7 +424,7 @@ fn a_definition_that_hands_an_action_on_is_one() {
     let body = w.t.call(w.twice, &[handed, arg]);
     let body = w.t.b.lam(&[x], body);
     let hand = w.t.b.define("hand", ty, body);
-    let checked = w.check();
+    let checked = w.check(&region);
     assert!(checked.is_action(hand));
 }
 
@@ -431,6 +435,7 @@ fn a_definition_that_hands_an_action_on_is_one() {
 /// nothing used once is none.
 #[test]
 fn a_call_through_a_function_value_that_gives_a_token_makes_an_action() {
+    let region = Region::new();
     let mut w = World::new();
     // Ops = type { Ops(make: function (x: u64) -> Heap) }
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
@@ -475,7 +480,7 @@ fn a_call_through_a_function_value_that_gives_a_token_makes_an_action() {
     let body = w.t.b.app(f, &[n]);
     let plain = define(&mut w, "plain", first, body);
 
-    let checked = w.check();
+    let checked = w.check(&region);
     assert!(checked.is_action(parameter));
     assert!(checked.is_action(key));
     assert!(!checked.is_action(plain));
@@ -486,6 +491,7 @@ fn a_call_through_a_function_value_that_gives_a_token_makes_an_action() {
 /// action they name.
 #[test]
 fn a_definition_that_only_speaks_of_an_action_is_none() {
+    let region = Region::new();
     let mut w = World::new();
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
     let ty = w.t.b.pi(&[x], w.t.u64_ty);
@@ -518,7 +524,7 @@ fn a_definition_that_only_speaks_of_an_action_is_none() {
     let body = w.t.b.let_written(Written::Ghost, "g", f_ty, named, rest);
     let body = w.t.b.lam(&[x], body);
     let kept = w.t.b.define("kept", ty, body);
-    let checked = w.check();
+    let checked = w.check(&region);
     assert!(checked.is_action(burn));
     assert!(!checked.is_action(noted));
     assert!(!checked.is_action(kept));
@@ -527,6 +533,7 @@ fn a_definition_that_only_speaks_of_an_action_is_none() {
 /// A cycle of forward declarations is worked out as a whole.
 #[test]
 fn a_cycle_that_reaches_an_action_is_made_of_actions() {
+    let region = Region::new();
     let mut w = World::new();
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
     let ty = w.t.b.pi(&[x], w.t.u64_ty);
@@ -563,7 +570,7 @@ fn a_cycle_that_reaches_an_action_is_made_of_actions() {
         .collect();
     groups.push(vec![ping, pong]);
     groups.push(vec![quiet]);
-    let mut cx = w.t.b.take_cx();
+    let mut cx = w.t.b.take_cx(&region);
     for group in &groups {
         ok(fill_actions(&mut cx, group));
     }
@@ -576,6 +583,7 @@ fn a_cycle_that_reaches_an_action_is_made_of_actions() {
 /// declared `tracked` (`lang.md` 1.3, rule 6).
 #[test]
 fn a_resource_makes_an_action() {
+    let region = Region::new();
     let mut w = World::new();
     // extern stop: function (thread: Thread) -> u64;
     let thread = w.t.b.written(Written::None, "thread", w.t.thread_ty);
@@ -590,7 +598,7 @@ fn a_resource_makes_an_action() {
     let ty = w.t.b.pi(&[n], w.t.u64_ty);
     let once = w.t.b.declare("once", ty);
     let spend = w.t.spend;
-    let checked = w.check();
+    let checked = w.check(&region);
     assert!(checked.is_action(stop));
     assert!(checked.is_action(start));
     assert!(checked.is_action(once));
@@ -605,6 +613,7 @@ fn a_resource_makes_an_action() {
 /// identity at such a `T` takes a token, and is one.
 #[test]
 fn a_binder_or_a_result_of_a_class_that_is_not_known_makes_no_action() {
+    let region = Region::new();
     let mut w = World::new();
     let empty = w.t.b.declare_type("Empty", &[], &[]);
     let empty_ty = w.t.b.type_con(empty);
@@ -626,7 +635,7 @@ fn a_binder_or_a_result_of_a_class_that_is_not_known_makes_no_action() {
         let ty = w.t.b.pi(&[param, x], result);
         generic.push((class, w.t.b.declare("same", ty)));
     }
-    let checked = w.check();
+    let checked = w.check(&region);
     assert!(!checked.is_action(absurd));
     for (class, id) in generic {
         assert_eq!(
@@ -641,6 +650,7 @@ fn a_binder_or_a_result_of_a_class_that_is_not_known_makes_no_action() {
 /// is an action.
 #[test]
 fn a_function_that_takes_a_token_for_a_fact_runs_and_is_an_action() {
+    let region = Region::new();
     let mut w = World::new();
     // pin = function (heap: Heap) -> Fact { freeze(heap) }
     let heap = w.t.b.written(Written::None, "heap", w.t.heap_ty);
@@ -649,7 +659,7 @@ fn a_function_that_takes_a_token_for_a_fact_runs_and_is_an_action() {
     let body = w.t.call(w.freeze, &[taken]);
     let body = w.t.b.lam(&[heap], body);
     let pin = w.t.b.define("pin", ty, body);
-    let checked = w.check();
+    let checked = w.check(&region);
     assert_eq!(checked.kind(pin), Kind::Runs);
     assert!(checked.is_action(pin));
     assert!(checked.errors_of(pin).is_empty());
@@ -669,6 +679,7 @@ fn a_function_that_takes_a_token_for_a_fact_runs_and_is_an_action() {
 /// of it is a term.
 #[test]
 fn a_function_that_takes_a_token_for_a_type_is_no_action() {
+    let region = Region::new();
     let mut w = World::new();
     // Read = function (heap: Heap) -> Type { u64 }
     let heap = w.t.b.written(Written::None, "heap", w.t.heap_ty);
@@ -676,7 +687,7 @@ fn a_function_that_takes_a_token_for_a_type_is_no_action() {
     let ty = w.t.b.pi(&[heap], sort);
     let body = w.t.b.lam(&[heap], w.t.u64_ty);
     let read = w.t.b.define("Read", ty, body);
-    let checked = w.check();
+    let checked = w.check(&region);
     assert_eq!(checked.kind(read), Kind::Erased);
     assert!(!checked.is_action(read));
     assert!(checked.errors_of(read).is_empty());
@@ -687,6 +698,7 @@ fn a_function_that_takes_a_token_for_a_type_is_no_action() {
 /// that is no term in it is LUS4021: nothing runs there.
 #[test]
 fn a_call_of_an_action_in_an_erased_function_is_refused() {
+    let region = Region::new();
     let mut w = World::new();
     // lemma = function (x: u64) -> Fact { n = spend(mint(x)); prove(n) }
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
@@ -701,7 +713,7 @@ fn a_call_of_an_action_in_an_erased_function_is_refused() {
     let body = w.t.b.lam(&[x], body);
     let lemma = w.t.b.define("lemma", ty, body);
     let spend = w.t.spend;
-    let checked = w.check();
+    let checked = w.check(&region);
     assert_eq!(checked.kind(lemma), Kind::Erased);
     assert!(!checked.is_action(lemma));
     not_in_code(checked.only(lemma), 7, Some(spend));
@@ -713,8 +725,9 @@ fn a_call_of_an_action_in_an_erased_function_is_refused() {
 /// action, so the call is a term and reduces.
 #[test]
 fn twice_of_a_known_function_reduces_in_a_type() {
+    let region = Region::new();
     let w = World::new();
-    let mut checked = w.check();
+    let mut checked = w.check(&region);
     let succ = checked.w.succ;
     let twice = checked.w.twice;
     let wrap = checked.w.wrap;
@@ -726,7 +739,12 @@ fn twice_of_a_known_function_reduces_in_a_type() {
     let expected = checked.call(wrap, &[three]);
     assert!(checked.same(written, expected));
     // And the call stands in a type: nothing is refused.
-    let found = ok(call_in_erased(&checked.cx, &Locals::new(), written, 0));
+    let found = ok(call_in_erased(
+        &checked.cx,
+        &Locals::new(&region),
+        written,
+        0,
+    ));
     assert_eq!(found, None);
 }
 
@@ -734,8 +752,9 @@ fn twice_of_a_known_function_reduces_in_a_type() {
 /// add_exact(.Unsigned, .W64, x, 1).sum }, 1)` is `3` too.
 #[test]
 fn twice_of_a_lambda_that_runs_no_action_reduces() {
+    let region = Region::new();
     let w = World::new();
-    let mut checked = w.check();
+    let mut checked = w.check(&region);
     let (twice, add_exact, num) = (checked.w.twice, checked.w.add_exact, checked.w.t.u64_ty);
     let [unsigned, w64] = checked.w.keys;
     let sign = checked.add(Term::Ctor(unsigned));
@@ -757,12 +776,12 @@ fn twice_of_a_lambda_that_runs_no_action_reduces() {
 
 /// The value of `twice(g, 1)` under `g`, a variable at level 0, unfolded as
 /// far as it goes, and whether the call is a term there.
-fn twice_of_a_variable(checked: &mut Checked) -> (Value, bool) {
+fn twice_of_a_variable<'r>(checked: &mut Checked<'r>) -> (Value<'r>, bool) {
     let twice = checked.w.twice;
     let g = checked.add(Term::Var(Ix(0)));
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[g, one]);
-    let env = Env::empty().push(Value::var(Lvl(0)));
+    let env = Env::empty().push(checked.cx.region(), Value::var(Lvl(0)));
     let value = ok(eval(&checked.cx, &env, call));
     let value = ok(force(&checked.cx, value));
     let args = [Value::var(Lvl(0)), Value::Integer(IntegerType::U64, 1)];
@@ -774,8 +793,9 @@ fn twice_of_a_variable(checked: &mut Checked) -> (Value, bool) {
 /// program holds is not known, so the call is no term.
 #[test]
 fn twice_of_a_parameter_does_not_reduce() {
+    let region = Region::new();
     let w = World::new();
-    let mut checked = w.check();
+    let mut checked = w.check(&region);
     let twice = checked.w.twice;
     // `g` is a variable of the program: a parameter held at `*`.
     checked.cx.hold_in_program(Lvl(0));
@@ -790,8 +810,9 @@ fn twice_of_a_parameter_does_not_reduce() {
 /// `g(g(1))`. A lemma about `twice(f, n)` for every `f` rests on that.
 #[test]
 fn twice_of_an_erased_variable_reduces() {
+    let region = Region::new();
     let w = World::new();
-    let mut checked = w.check();
+    let mut checked = w.check(&region);
     let (value, term) = twice_of_a_variable(&mut checked);
     assert!(term);
     assert!(matches!(&value, Value::Rigid(Head::Var(Lvl(0)), _)));
@@ -801,6 +822,7 @@ fn twice_of_an_erased_variable_reduces() {
 /// never reduces.
 #[test]
 fn a_call_that_is_given_an_action_never_reduces() {
+    let region = Region::new();
     let mut w = World::new();
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
     let ty = w.t.b.pi(&[x], w.t.u64_ty);
@@ -809,7 +831,7 @@ fn a_call_that_is_given_an_action_never_reduces() {
     let body = w.t.call(w.t.spend, &[minted]);
     let body = w.t.b.lam(&[x], body);
     let burn = w.t.b.define("burn", ty, body);
-    let mut checked = w.check();
+    let mut checked = w.check(&region);
     let twice = checked.w.twice;
     let handed = checked.add(Term::Global(burn));
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
@@ -841,6 +863,7 @@ fn a_call_that_is_given_an_action_never_reduces() {
 /// one is a term: it reduces, and it stands in a type.
 #[test]
 fn a_cast_and_an_absurd_reduce_in_a_type() {
+    let region = Region::new();
     let mut w = World::new();
     // cast = function (T: Type, x: T) -> T { x }
     let sort = w.t.b.sort();
@@ -861,7 +884,7 @@ fn a_cast_and_an_absurd_reduce_in_a_type() {
     let result = w.t.b.var(1);
     let ty = w.t.b.pi(&[param, e], result);
     let absurd = w.t.b.declare("absurd", ty);
-    let mut checked = w.check();
+    let mut checked = w.check(&region);
     assert!(!checked.is_action(cast));
     assert!(!checked.is_action(absurd));
     let (wrap, num) = (checked.w.wrap, checked.w.t.u64_ty);
@@ -873,14 +896,19 @@ fn a_cast_and_an_absurd_reduce_in_a_type() {
     let expected = checked.call(wrap, &[three]);
     assert!(checked.same(written, expected));
     assert_eq!(
-        ok(call_in_erased(&checked.cx, &Locals::new(), written, 0)),
+        ok(call_in_erased(
+            &checked.cx,
+            &Locals::new(&region),
+            written,
+            0
+        )),
         None
     );
     // Wrap(absurd(u64, e)) under `e: Empty` is a type like any other.
     let e = checked.add(Term::Var(Ix(0)));
     let call = checked.call(absurd, &[num, e]);
     let written = checked.call(wrap, &[call]);
-    let mut locals = Locals::new();
+    let mut locals = Locals::new(&region);
     let empty_value = ok(eval(&checked.cx, &Env::empty(), empty_ty));
     locals.push_bound(empty_value);
     assert_eq!(ok(call_in_erased(&checked.cx, &locals, written, 0)), None);
@@ -890,21 +918,21 @@ fn a_cast_and_an_absurd_reduce_in_a_type() {
 
 /// `function (x: u64) -> u64 { a = <first>; b = <second>; b }`, and the
 /// values the two names stand for where the body stands.
-fn two_bindings(
-    checked: &mut Checked,
+fn two_bindings<'r>(
+    checked: &mut Checked<'r>,
     first: (GlobalId, TermId),
     second: (GlobalId, TermId),
-) -> (Value, Value) {
+) -> (Value<'r>, Value<'r>) {
     let num = checked.w.t.u64_ty;
     let heap = checked.w.t.heap_ty;
-    let mut locals = Locals::new();
+    let mut locals = Locals::new(checked.cx.region());
     let num_value = ok(eval(&checked.cx, &Env::empty(), num));
     locals.push_bound(num_value);
     let heap_value = ok(eval(&checked.cx, &Env::empty(), heap));
     let mut values = Vec::new();
     for (callee, arg) in [first, second] {
         let call = checked.call(callee, &[arg]);
-        let bound = (heap_value.clone(), Written::None, call);
+        let bound = (heap_value, Written::None, call);
         let here = locals.len();
         ok(lus_core::check::typing::push_let(
             &mut checked.cx,
@@ -912,7 +940,7 @@ fn two_bindings(
             bound,
             0,
         ));
-        let env = locals.env().clone();
+        let env = *locals.env();
         let name = checked.add(Term::Var(Ix(0)));
         values.push(ok(eval(&checked.cx, &env, name)));
         assert_eq!(locals.len(), here + 1);
@@ -928,8 +956,9 @@ fn two_bindings(
 /// `b` one token.
 #[test]
 fn two_calls_of_one_action_with_equal_arguments_are_two_values() {
+    let region = Region::new();
     let w = World::new();
-    let mut checked = w.check();
+    let mut checked = w.check(&region);
     let mint = checked.w.mint;
     let first = checked.add(Term::Var(Ix(0)));
     // Under [x, a]: `x` is one binder further.
@@ -945,8 +974,9 @@ fn two_calls_of_one_action_with_equal_arguments_are_two_values() {
 /// is transparent (`lang.md` 2.7).
 #[test]
 fn two_calls_of_a_term_with_equal_arguments_are_one_value() {
+    let region = Region::new();
     let w = World::new();
-    let mut checked = w.check();
+    let mut checked = w.check(&region);
     let succ = checked.w.succ;
     let first = checked.add(Term::Var(Ix(0)));
     let second = checked.add(Term::Var(Ix(1)));
@@ -958,8 +988,9 @@ fn two_calls_of_a_term_with_equal_arguments_are_one_value() {
 /// holds two values that only their binding names, and they do not convert.
 #[test]
 fn a_binding_of_an_action_is_a_new_value_wherever_it_is_evaluated() {
+    let region = Region::new();
     let w = World::new();
-    let mut checked = w.check();
+    let mut checked = w.check(&region);
     let (mint, heap) = (checked.w.mint, checked.w.t.heap_ty);
     // Under [x]: a = mint(x); under [x, a]: b = mint(x); under [x, a, b]: (a, b).
     let left = checked.w.t.b.name("left");
@@ -995,11 +1026,11 @@ fn a_binding_of_an_action_is_a_new_value_wherever_it_is_evaluated() {
         body: inner,
     });
     let block = checked.add(Term::Let(outer));
-    let env = Env::empty().push(Value::var(Lvl(0)));
+    let env = Env::empty().push(&region, Value::var(Lvl(0)));
     let Value::Tuple(_, fields) = ok(eval(&checked.cx, &env, block)) else {
         panic!("the block gives a tuple");
     };
-    let (a, b) = (fields[0].clone(), fields[1].clone());
+    let (a, b) = (fields[0], fields[1]);
     assert!(matches!(&a, Value::Rigid(Head::Bound(..), _)));
     assert!(matches!(&b, Value::Rigid(Head::Bound(..), _)));
     assert!(!checked.same_values(Lvl(1), &a, &b));
@@ -1012,13 +1043,14 @@ fn a_binding_of_an_action_is_a_new_value_wherever_it_is_evaluated() {
 /// is a new value: `y = g(1)` with `g` a parameter.
 #[test]
 fn a_call_through_a_parameter_is_bound() {
+    let region = Region::new();
     for (in_program, new) in [
         (true, true),
         // A variable held at `0` only mentions a function.
         (false, false),
     ] {
         let w = World::new();
-        let mut checked = w.check();
+        let mut checked = w.check(&region);
         let twice = checked.w.twice;
         let g = checked.add(Term::Var(Ix(0)));
         let one = checked.add(Term::Integer(IntegerType::U64, 1));
@@ -1027,7 +1059,7 @@ fn a_call_through_a_parameter_is_bound() {
         let g = checked.add(Term::Var(Ix(0)));
         let one = checked.add(Term::Integer(IntegerType::U64, 1));
         let given = checked.call(twice, &[g, one]);
-        let mut locals = Locals::new();
+        let mut locals = Locals::new(&region);
         let function = {
             let x = checked.w.t.b.name("x");
             let num = checked.w.t.u64_ty;
@@ -1055,7 +1087,10 @@ fn a_call_through_a_parameter_is_bound() {
 
 /// `function (heap: Heap, x: u64) -> u64 { <body> }`, checked, with the
 /// body built under `[heap, x]`.
-fn with_a_heap(build: impl FnOnce(&mut World) -> TermId) -> (Checked, GlobalId) {
+fn with_a_heap(
+    region: &Region,
+    build: impl FnOnce(&mut World) -> TermId,
+) -> (Checked<'_>, GlobalId) {
     let mut w = World::new();
     let heap = w.t.b.written(Written::None, "heap", w.t.heap_ty);
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
@@ -1063,14 +1098,15 @@ fn with_a_heap(build: impl FnOnce(&mut World) -> TermId) -> (Checked, GlobalId) 
     let body = build(&mut w);
     let body = w.t.b.lam(&[heap, x], body);
     let subject = w.t.b.define("subject", ty, body);
-    (w.check(), subject)
+    (w.check(region), subject)
 }
 
 /// A call of an action in a type is refused: the type of a binder is an
 /// erased position, and no code runs there.
 #[test]
 fn a_call_of_an_action_in_a_type_is_refused() {
-    let (checked, subject) = with_a_heap(|w| {
+    let region = Region::new();
+    let (checked, subject) = with_a_heap(&region, |w| {
         // w: Wrap(spend(heap)) = 0; spend(heap). The pass compares no
         // type, so any value stands for one of that type.
         let heap = w.t.b.var(1);
@@ -1089,7 +1125,8 @@ fn a_call_of_an_action_in_a_type_is_refused() {
 /// an erased position.
 #[test]
 fn a_call_of_an_action_in_a_binding_held_at_zero_is_refused() {
-    let (checked, subject) = with_a_heap(|w| {
+    let region = Region::new();
+    let (checked, subject) = with_a_heap(&region, |w| {
         // n: 0 u64 = spend(heap); spend(heap)
         let heap = w.t.b.var(1);
         let value = w.call_at(7, w.t.spend, &[heap]);
@@ -1105,7 +1142,8 @@ fn a_call_of_an_action_in_a_binding_held_at_zero_is_refused() {
 /// An argument for a binder held at `0` is an erased position too.
 #[test]
 fn a_call_of_an_action_as_an_erased_argument_is_refused() {
-    let (checked, subject) = with_a_heap(|w| {
+    let region = Region::new();
+    let (checked, subject) = with_a_heap(&region, |w| {
         // extern ignore: function (n: 0 u64, x: u64) -> u64;
         // m = spend(heap); ignore(spend(heap), m)
         let n = w.t.b.written(Written::Ghost, "n", w.t.u64_ty);
@@ -1130,7 +1168,8 @@ fn a_call_of_an_action_as_an_erased_argument_is_refused() {
 /// the token once, and `pinned` is a fact held at `0`.
 #[test]
 fn a_binding_of_a_call_that_gives_a_fact_is_a_call_in_code() {
-    let (checked, subject) = with_a_heap(|w| {
+    let region = Region::new();
+    let (checked, subject) = with_a_heap(&region, |w| {
         // pinned = freeze(heap); x
         let heap = w.t.b.var(1);
         let value = w.t.call(w.freeze, &[heap]);
@@ -1148,7 +1187,8 @@ fn a_binding_of_a_call_that_gives_a_fact_is_a_call_in_code() {
 /// the token is used twice.
 #[test]
 fn a_binding_of_a_call_that_gives_a_fact_takes_its_token() {
-    let (checked, subject) = with_a_heap(|w| {
+    let region = Region::new();
+    let (checked, subject) = with_a_heap(&region, |w| {
         // pinned = freeze(heap); spend(heap)
         let heap = w.t.b.add_at(Term::Var(Ix(1)), Origin(5));
         let value = w.t.call(w.freeze, &[heap]);
@@ -1173,7 +1213,8 @@ fn a_binding_of_a_call_that_gives_a_fact_takes_its_token() {
 /// erased position, and the call is no call in code.
 #[test]
 fn the_same_binding_written_zero_is_refused() {
-    let (checked, subject) = with_a_heap(|w| {
+    let region = Region::new();
+    let (checked, subject) = with_a_heap(&region, |w| {
         // pinned: 0 Fact = freeze(heap); spend(heap)
         let heap = w.t.b.var(1);
         let value = w.call_at(7, w.freeze, &[heap]);
@@ -1191,7 +1232,8 @@ fn the_same_binding_written_zero_is_refused() {
 /// erased position: its value counts nothing.
 #[test]
 fn a_binding_of_a_term_that_gives_a_fact_is_erased() {
-    let (checked, subject) = with_a_heap(|w| {
+    let region = Region::new();
+    let (checked, subject) = with_a_heap(&region, |w| {
         // known = prove(x); spend(heap)
         let x = w.t.b.var(0);
         let value = w.t.call(w.prove, &[x]);
@@ -1207,6 +1249,7 @@ fn a_binding_of_a_term_that_gives_a_fact_is_erased() {
 /// run in it: it calls tracked functions only.
 #[test]
 fn a_call_of_an_action_that_runs_in_a_tracked_function_is_refused() {
+    let region = Region::new();
     let mut w = World::new();
     // tracked function (heap: Heap, other: Heap) -> Heap { n = spend(heap); other }
     let heap = w.t.b.written(Written::None, "heap", w.t.heap_ty);
@@ -1221,7 +1264,7 @@ fn a_call_of_an_action_that_runs_in_a_tracked_function_is_refused() {
     let body = w.t.b.lam(&[heap, other], body);
     let subject = w.t.b.define("subject", ty, body);
     let spend = w.t.spend;
-    let checked = w.check();
+    let checked = w.check(&region);
     assert_eq!(checked.kind(subject), Kind::Tracked);
     not_in_code(checked.only(subject), 7, Some(spend));
 }
@@ -1230,6 +1273,7 @@ fn a_call_of_an_action_that_runs_in_a_tracked_function_is_refused() {
 /// runtime, and is accepted.
 #[test]
 fn a_call_of_a_tracked_function_in_a_tracked_function_is_accepted() {
+    let region = Region::new();
     let mut w = World::new();
     // tracked function (heap: Heap, other: Heap) -> Heap { both = join(heap, other); both }
     let heap = w.t.b.written(Written::None, "heap", w.t.heap_ty);
@@ -1242,7 +1286,7 @@ fn a_call_of_a_tracked_function_in_a_tracked_function_is_accepted() {
     let body = w.t.b.let_in("both", heap_ty, value, rest);
     let body = w.t.b.lam(&[heap, other], body);
     let subject = w.t.b.define("subject", ty, body);
-    let checked = w.check();
+    let checked = w.check(&region);
     assert_eq!(checked.kind(subject), Kind::Tracked);
     assert!(checked.is_action(subject));
     assert!(checked.errors_of(subject).is_empty());
@@ -1250,7 +1294,10 @@ fn a_call_of_a_tracked_function_in_a_tracked_function_is_accepted() {
 
 /// `function (g: function (x: u64) -> u64, x: u64) -> u64 { <body> }`,
 /// checked, with the body built under `[g, x]`.
-fn with_a_function(build: impl FnOnce(&mut World) -> TermId) -> (Checked, GlobalId) {
+fn with_a_function(
+    region: &Region,
+    build: impl FnOnce(&mut World) -> TermId,
+) -> (Checked<'_>, GlobalId) {
     let mut w = World::new();
     let g = function_binder(&mut w.t, "g");
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
@@ -1258,14 +1305,15 @@ fn with_a_function(build: impl FnOnce(&mut World) -> TermId) -> (Checked, Global
     let body = build(&mut w);
     let body = w.t.b.lam(&[g, x], body);
     let subject = w.t.b.define("subject", ty, body);
-    (w.check(), subject)
+    (w.check(region), subject)
 }
 
 /// `twice(g, 1)` with `g` a parameter is bound in code, and accepted: the
 /// call runs where it stands.
 #[test]
 fn twice_of_a_parameter_is_bound_in_code() {
-    let (checked, subject) = with_a_function(|w| {
+    let region = Region::new();
+    let (checked, subject) = with_a_function(&region, |w| {
         // y = twice(g, 1); y
         let g = w.t.b.var(1);
         let one = w.t.b.u64_lit(1);
@@ -1283,7 +1331,8 @@ fn twice_of_a_parameter_is_bound_in_code() {
 /// rule 6).
 #[test]
 fn twice_of_a_parameter_in_a_type_is_refused() {
-    let (checked, subject) = with_a_function(|w| {
+    let region = Region::new();
+    let (checked, subject) = with_a_function(&region, |w| {
         // w: Wrap(twice(g, 1)) = any; x
         let g = w.t.b.var(1);
         let one = w.t.b.u64_lit(1);
@@ -1301,7 +1350,8 @@ fn twice_of_a_parameter_in_a_type_is_refused() {
 /// error names no definition.
 #[test]
 fn a_call_through_a_parameter_in_a_type_is_refused() {
-    let (checked, subject) = with_a_function(|w| {
+    let region = Region::new();
+    let (checked, subject) = with_a_function(&region, |w| {
         // w: Wrap(g(1)) = any; x
         let g = w.t.b.var(1);
         let one = w.t.b.u64_lit(1);
@@ -1319,6 +1369,7 @@ fn a_call_through_a_parameter_in_a_type_is_refused() {
 /// `cong` does: a call through it in a type is a term.
 #[test]
 fn a_call_through_an_erased_parameter_in_a_type_is_a_term() {
+    let region = Region::new();
     let mut w = World::new();
     // function (g: 0 function (x: u64) -> u64, x: u64) -> u64 {
     //     w: Wrap(twice(g, g(1))) = any; x
@@ -1341,7 +1392,7 @@ fn a_call_through_an_erased_parameter_in_a_type_is_a_term() {
     let body = w.t.b.let_in("w", wrapped, value, rest);
     let body = w.t.b.lam(&[g, x], body);
     let subject = w.t.b.define("subject", ty, body);
-    let checked = w.check();
+    let checked = w.check(&region);
     assert!(checked.errors_of(subject).is_empty());
 }
 
@@ -1349,8 +1400,9 @@ fn a_call_through_an_erased_parameter_in_a_type_is_a_term() {
 /// as a variable: nothing unfolds it.
 #[test]
 fn typing_does_not_unfold_a_binding_of_an_action() {
+    let region = Region::new();
     let w = World::new();
-    let mut checked = w.check();
+    let mut checked = w.check(&region);
     let (mint, heap) = (checked.w.mint, checked.w.t.heap_ty);
     // { a = mint(1); a }: a `Heap`.
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
@@ -1365,7 +1417,7 @@ fn typing_does_not_unfold_a_binding_of_an_action() {
         body,
     });
     let block = checked.add(Term::Let(bound));
-    let mut locals = Locals::new();
+    let mut locals = Locals::new(&region);
     let found = ok(type_of(
         &mut checked.cx,
         &mut checked.levels,
@@ -1427,6 +1479,7 @@ fn counting_loop(t: &mut Tokens, origin: u32, mark: Written, i: TermId, heap: Te
 /// only mentions the token.
 #[test]
 fn a_loop_that_carries_a_token_makes_an_action() {
+    let region = Region::new();
     for (mark, action) in [
         (Written::None, true),
         (Written::Tracked, true),
@@ -1445,7 +1498,7 @@ fn a_loop_that_carries_a_token_makes_an_action() {
         let body = counting_loop(&mut w.t, 7, mark, start, held);
         let body = w.t.b.lam(&[heap, x], body);
         let subject = w.t.b.define("subject", ty, body);
-        let checked = w.check();
+        let checked = w.check(&region);
         assert_eq!(checked.is_action(subject), action, "{mark:?}");
     }
 }
@@ -1456,6 +1509,7 @@ fn a_loop_that_carries_a_token_makes_an_action() {
 /// value used once is a term, and its binding is transparent.
 #[test]
 fn a_binding_of_a_loop_that_takes_or_gives_a_token_is_a_new_value() {
+    let region = Region::new();
     let mut w = World::new();
     let (u64_ty, heap_ty) = (w.t.u64_ty, w.t.heap_ty);
     // All under [heap: Heap, x: u64].
@@ -1481,8 +1535,8 @@ fn a_binding_of_a_loop_that_takes_or_gives_a_token_is_a_new_value() {
     // loop (i: u64 = x, heap: 0 Heap = heap) { i }: a term too.
     let (x, heap) = (w.t.b.var(0), w.t.b.var(1));
     let mentions = counting_loop(&mut w.t, 0, Written::Ghost, x, heap);
-    let mut checked = w.check();
-    let mut locals = Locals::new();
+    let mut checked = w.check(&region);
+    let mut locals = Locals::new(&region);
     let heap = ok(eval(&checked.cx, &Env::empty(), heap_ty));
     let num = ok(eval(&checked.cx, &Env::empty(), u64_ty));
     locals.push_bound(heap);
@@ -1525,8 +1579,9 @@ fn a_binding_of_a_loop_that_takes_or_gives_a_token_is_a_new_value() {
 /// loop whose state holds the token at `0` stands there.
 #[test]
 fn a_loop_that_carries_a_token_in_a_type_is_refused() {
+    let region = Region::new();
     for (mark, refused) in [(Written::None, true), (Written::Ghost, false)] {
-        let (checked, subject) = with_a_heap(|w| {
+        let (checked, subject) = with_a_heap(&region, |w| {
             // w: Wrap(loop (i: u64 = x, heap: <mark> Heap = heap) { i }) = 0;
             // spend(heap). The type only mentions the token.
             let (x, heap) = (w.t.b.var(0), w.t.b.var(1));

@@ -36,6 +36,7 @@ use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeC
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote_at};
+use lus_core::region::Region;
 use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, Refutation};
 use lus_core::term::{Binder, BranchData, DecidedData, MatchData, PiClass, Term, Written};
@@ -45,7 +46,6 @@ use crate::closure::{Closure, Node, Reason};
 use crate::omega::{Decision, decide};
 use crate::proof::{Reasons, Terms, computed, curry, proof, refl_at, refl_of};
 use crate::{app, apply};
-use lus_core::thin::ThinRc;
 
 /// The most splits on an undecided equality one question may take
 /// (`lang.md` 3.1). Past it the answer is [`Reach::Limit`].
@@ -253,16 +253,16 @@ impl ContentNames {
 
 /// What every question of one content is asked under: the names, the binders
 /// in scope and the hypotheses (`lang.md` 3.1).
-pub struct Scope<'a> {
+pub struct Scope<'a, 'r> {
     /// The ids of the prelude.
     pub names: &'a ContentNames,
     /// The levels of the run, which conversion and typing record into.
     pub levels: &'a mut LevelGraph,
     /// The binders the content stands under. A decided term is closed over
     /// all of them, and a split pushes its hypothesis here.
-    pub locals: &'a mut Locals,
+    pub locals: &'a mut Locals<'r>,
     /// Each hypothesis as the value of its proof and its type.
-    hypotheses: Vec<(Value, Value)>,
+    hypotheses: Vec<(Value<'r>, Value<'r>)>,
     /// How many binders the scope had when it was made: a split pushes its
     /// hypothesis past them.
     outer: Lvl,
@@ -270,22 +270,22 @@ pub struct Scope<'a> {
     outer_facts: usize,
     /// How a condition decided under the binders the scope was made with is
     /// written, when the caller closes its decided terms itself.
-    close: Option<Close<'a>>,
+    close: Option<Close<'a, 'r>>,
     /// What 3.1 makes of the hypotheses, when the caller reads them so.
-    made: Option<Made>,
+    made: Option<Made<'r>>,
     /// The pairs of indices of a read that took more than [`MAX_SPLITS`]
     /// splits, when one did: the caller reports the limit and not a cell
     /// that is not full.
-    limit: Option<Vec<(Value, Value)>>,
+    limit: Option<Vec<(Value<'r>, Value<'r>)>>,
     /// The splits above the side of a read that gave no constructor, when
     /// one did not: each the two indices and whether they are equal there.
-    failed: Option<Vec<(Value, Value, bool)>>,
+    failed: Option<Vec<(Value<'r>, Value<'r>, bool)>>,
     /// The binders the scope was made with, as a `cong` is closed over them
     /// (`lang.md` 2.5): made once for every `cong` taken there.
-    closing: Option<Rc<crate::closed::Scope>>,
+    closing: Option<Rc<crate::closed::Scope<'r>>>,
     /// What the conditions of the steps read of the hypotheses the scope was
     /// made with, once one asked it.
-    held: Vec<Held>,
+    held: Vec<Held<'r>>,
 }
 
 /// What a condition of a step reads of the hypotheses of the scope it was
@@ -294,16 +294,16 @@ pub struct Scope<'a> {
 /// the steps prove of each `length` in their types, and what 3.1 reads of
 /// the hypotheses. None of it reads the condition, and every condition
 /// asked there reads the same (`lang.md` 3.1).
-struct Held {
+struct Held<'r> {
     depth: Lvl,
     facts: usize,
     nesting: u32,
-    stated: Vec<(TermId, Value)>,
+    stated: Vec<(TermId, Value<'r>)>,
     /// Every `length` the hypotheses of `stated` read.
-    reads: Vec<Value>,
+    reads: Vec<Value<'r>>,
     /// The equations the steps prove of `reads`, once they were asked for.
-    lengths: Option<Vec<(TermId, Value)>>,
-    kept: Kept,
+    lengths: Option<Vec<(TermId, Value<'r>)>>,
+    kept: Kept<'r>,
 }
 
 /// Writes the decided term of a goal in the scope of the caller: the goal,
@@ -313,8 +313,8 @@ struct Held {
 /// (`lang.md` 3.1). Where a `match` branch defined some of them, the types
 /// of the others may hold only under those definitions (`lang.md` 2.6), and
 /// who knows the definitions closes the goal over the binders it needs.
-pub type Close<'a> =
-    &'a mut dyn FnMut(&mut Cx, &Value, &[TermId], Evidence) -> Result<TermId, CoreError>;
+pub type Close<'a, 'r> =
+    &'a mut dyn FnMut(&mut Cx<'r>, &Value<'r>, &[TermId], Evidence) -> Result<TermId, CoreError>;
 
 /// The hypotheses 3.1 makes of the ones a goal is read under (`lang.md`
 /// 3.1): of the values that differ, of the values that are literals, and of
@@ -323,28 +323,28 @@ pub type Close<'a> =
 /// gives each made hypothesis as a term under those binders with the type it
 /// proves. The rule lives with who decides a hole of 3.1, so a condition of
 /// a step and such a hole read one set of hypotheses.
-pub type Made = fn(
-    &mut Cx,
+pub type Made<'r> = fn(
+    &mut Cx<'r>,
     &mut LevelGraph,
-    &Locals,
+    &Locals<'r>,
     Lvl,
-    &Value,
-    &[(TermId, Value)],
-) -> Result<Vec<(TermId, Value)>, CoreError>;
+    &Value<'r>,
+    &[(TermId, Value<'r>)],
+) -> Result<Vec<(TermId, Value<'r>)>, CoreError>;
 
-impl<'a> Scope<'a> {
+impl<'a, 'r> Scope<'a, 'r> {
     /// A scope over `locals`, with the hypotheses given as a proof term of
     /// that scope and its type.
     pub fn new(
-        cx: &Cx,
+        cx: &Cx<'r>,
         names: &'a ContentNames,
         levels: &'a mut LevelGraph,
-        locals: &'a mut Locals,
-        hypotheses: &[(TermId, Value)],
-    ) -> Result<Scope<'a>, CoreError> {
+        locals: &'a mut Locals<'r>,
+        hypotheses: &[(TermId, Value<'r>)],
+    ) -> Result<Scope<'a, 'r>, CoreError> {
         let mut read = Vec::with_capacity(hypotheses.len());
         for (term, ty) in hypotheses {
-            read.push((eval_at(cx, locals.env(), *term, 0)?, ty.clone()));
+            read.push((eval_at(cx, locals.env(), *term, 0)?, *ty));
         }
         let outer = locals.depth();
         let outer_facts = read.len();
@@ -372,7 +372,7 @@ impl<'a> Scope<'a> {
 
     /// The binders in scope, as a `cong` is closed over them. Those the
     /// scope was made with are made once; a split adds one of its own.
-    fn closing(&mut self) -> Rc<crate::closed::Scope> {
+    fn closing(&mut self) -> Rc<crate::closed::Scope<'r>> {
         if self.locals.depth() != self.outer {
             return Rc::new(crate::closed::Scope::of_locals(self.locals, Name(0)));
         }
@@ -386,26 +386,26 @@ impl<'a> Scope<'a> {
     /// The pairs of indices whose equality was not decided, when a read
     /// under this scope stopped at [`MAX_SPLITS`] splits. Each pair stands
     /// in the scope the scope was made with.
-    pub fn limit(&self) -> Option<&[(Value, Value)]> {
+    pub fn limit(&self) -> Option<&[(Value<'r>, Value<'r>)]> {
         self.limit.as_deref()
     }
 
     /// The splits above the side that failed, when a read under this scope
     /// split and one side gave no constructor (`lang.md` 3.1). Each pair
     /// stands in the scope the scope was made with.
-    pub fn failed_side(&self) -> Option<&[(Value, Value, bool)]> {
+    pub fn failed_side(&self) -> Option<&[(Value<'r>, Value<'r>, bool)]> {
         self.failed.as_deref()
     }
 
     /// The same scope, whose decided terms the caller writes.
-    pub fn closed_by(mut self, close: Close<'a>) -> Scope<'a> {
+    pub fn closed_by(mut self, close: Close<'a, 'r>) -> Scope<'a, 'r> {
         self.close = Some(close);
         self
     }
 
     /// The same scope, whose conditions read the hypotheses 3.1 makes of the
     /// ones in scope as well.
-    pub fn made_by(mut self, made: Made) -> Scope<'a> {
+    pub fn made_by(mut self, made: Made<'r>) -> Scope<'a, 'r> {
         self.made = Some(made);
         self
     }
@@ -435,29 +435,29 @@ pub enum Rule {
 
 /// A condition a step needed, decided by 3.1.
 #[derive(Clone, Debug)]
-pub struct Side {
+pub struct Side<'r> {
     /// What was decided: `Lt`, `Le`, `Eq(Nat, ..)` or `Not(Eq(Nat, ..))`.
-    pub goal: Value,
+    pub goal: Value<'r>,
     /// The decided term, in the scope of the step.
     pub proof: TermId,
 }
 
 /// One step: a subterm rewritten by a rule.
 #[derive(Clone, Debug)]
-pub struct Step {
+pub struct Step<'r> {
     /// What justifies it.
     pub rule: Rule,
     /// The conditions it needed, decided.
-    pub sides: Vec<Side>,
+    pub sides: Vec<Side<'r>>,
     /// Where the subterm stands: the argument positions from the root of the
     /// term, every argument of a call counted.
     pub path: Vec<u32>,
     /// The subterm before.
-    pub redex: Value,
+    pub redex: Value<'r>,
     /// The subterm after.
-    pub contractum: Value,
+    pub contractum: Value<'r>,
     /// The type of both.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// A term of `Eq(ty, redex, contractum)`: the lemma applied to its
     /// arguments and its decided conditions.
     pub proof: TermId,
@@ -465,40 +465,40 @@ pub struct Step {
 
 /// A term brought as far as the steps take it.
 #[derive(Clone, Debug)]
-pub struct Normal {
+pub struct Normal<'r> {
     /// The term as it was given.
-    pub from: Value,
+    pub from: Value<'r>,
     /// The term after the steps.
-    pub term: Value,
+    pub term: Value<'r>,
     /// The steps, in the order they were taken.
-    pub steps: Vec<Step>,
+    pub steps: Vec<Step<'r>>,
     /// The first read over a write whose two indices 3.1 decided neither equal
     /// nor apart: the index written and the index read.
-    pub undecided: Option<(Value, Value)>,
+    pub undecided: Option<(Value<'r>, Value<'r>)>,
     /// The first read that no step took and that does not compute.
-    pub blocked: Option<Box<Blocked>>,
+    pub blocked: Option<Box<Blocked<'r>>>,
 }
 
 /// Why a read `content_at(c, j)` took no step (`lang.md` 3.1).
 #[derive(Clone, Debug)]
-pub enum Blocked {
+pub enum Blocked<'r> {
     /// The step at the head of `c` asks a condition that 3.1 did not prove:
     /// the lemma and the condition.
-    Condition(Lemma, Value),
+    Condition(Lemma, Value<'r>),
     /// `c` has no head a step reads, and no hypothesis gives it one: a
     /// binder, a path, or a value stuck on one.
-    List(Value),
+    List(Value<'r>),
 }
 
 /// What [`normalize`] gathers on its way.
 #[derive(Default)]
-struct Gathered {
-    steps: Vec<Step>,
-    undecided: Option<(Value, Value)>,
-    blocked: Option<Box<Blocked>>,
+struct Gathered<'r> {
+    steps: Vec<Step<'r>>,
+    undecided: Option<(Value<'r>, Value<'r>)>,
+    blocked: Option<Box<Blocked<'r>>>,
     /// Why the read being stepped took no step, until it is known whether it
     /// computes.
-    asked: Option<Blocked>,
+    asked: Option<Blocked<'r>>,
 }
 
 /// Where a subterm stands, which says which steps may fire at its head.
@@ -514,16 +514,20 @@ enum Place {
 
 /// Brings every `content_at` and every `length` under `term` to a constructor
 /// where the steps of `lang.md` 3.1 can, asking 3.1 for each condition.
-pub fn normalize(cx: &mut Cx, scope: &mut Scope<'_>, term: &Value) -> Result<Normal, CoreError> {
+pub fn normalize<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    term: &Value<'r>,
+) -> Result<Normal<'r>, CoreError> {
     normalize_at(cx, scope, term, 0)
 }
 
-fn normalize_at(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    term: &Value,
+fn normalize_at<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    term: &Value<'r>,
     nesting: u32,
-) -> Result<Normal, CoreError> {
+) -> Result<Normal<'r>, CoreError> {
     let mut gathered = Gathered::default();
     let mut path = Vec::new();
     let mut run = Run {
@@ -534,7 +538,7 @@ fn normalize_at(
     };
     let normal = run.walk(term, &mut path, Place::Free, 0)?;
     Ok(Normal {
-        from: term.clone(),
+        from: *term,
         term: normal,
         steps: gathered.steps,
         undecided: gathered.undecided,
@@ -560,8 +564,12 @@ impl Callee {
 
 /// A value split into its head and its arguments, when it is a call of a
 /// global with one list of arguments or a constructor.
-fn parts(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Callee, Vec<Value>)>, CoreError> {
-    let forced = force_at_with(cx, value.clone(), rec, Unfolding::No)?;
+fn parts<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    rec: u32,
+) -> Result<Option<(Callee, Vec<Value<'r>>)>, CoreError> {
+    let forced = force_at_with(cx, *value, rec, Unfolding::No)?;
     if let Some((id, args)) = forced.call() {
         return Ok(Some((Callee::Global(id), args.to_vec())));
     }
@@ -572,7 +580,11 @@ fn parts(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Callee, Vec<Value>)
 }
 
 /// The call of a global with these arguments, or `None`.
-fn call_of(cx: &Cx, value: &Value, id: GlobalId) -> Result<Option<Vec<Value>>, CoreError> {
+fn call_of<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    id: GlobalId,
+) -> Result<Option<Vec<Value<'r>>>, CoreError> {
     Ok(match parts(cx, value, 0)? {
         Some((Callee::Global(found), args)) if found == id => Some(args),
         _ => None,
@@ -580,14 +592,14 @@ fn call_of(cx: &Cx, value: &Value, id: GlobalId) -> Result<Option<Vec<Value>>, C
 }
 
 /// The walk over one term, with what it gathers.
-struct Run<'r, 's> {
-    cx: &'r mut Cx,
-    scope: &'r mut Scope<'s>,
-    gathered: &'r mut Gathered,
+struct Run<'q, 's, 'r> {
+    cx: &'q mut Cx<'r>,
+    scope: &'q mut Scope<'s, 'r>,
+    gathered: &'q mut Gathered<'r>,
     nesting: u32,
 }
 
-impl Run<'_, '_> {
+impl<'r> Run<'_, '_, 'r> {
     /// The positions a head's arguments are walked at. Nothing depends on any
     /// of them, so `cong` rewrites there (`lang.md` 3.2); the type argument
     /// of each function is left alone.
@@ -629,7 +641,7 @@ impl Run<'_, '_> {
 
     /// True when a list has a head the steps read: a function of the prelude
     /// over lists or a constructor of `List`.
-    fn known_list(&self, value: &Value) -> Result<bool, CoreError> {
+    fn known_list(&self, value: &Value<'r>) -> Result<bool, CoreError> {
         let n = self.scope.names;
         Ok(match parts(self.cx, value, 0)? {
             Some((Callee::Global(id), _)) => [
@@ -651,13 +663,13 @@ impl Run<'_, '_> {
     /// result again.
     fn walk(
         &mut self,
-        value: &Value,
+        value: &Value<'r>,
         path: &mut Vec<u32>,
         place: Place,
         rec: u32,
-    ) -> Result<Value, CoreError> {
+    ) -> Result<Value<'r>, CoreError> {
         if rec >= MAX_WALK {
-            return Ok(value.clone());
+            return Ok(*value);
         }
         let next = rec.saturating_add(1);
         if place == Place::Read
@@ -667,11 +679,11 @@ impl Run<'_, '_> {
             return self.walk(&rewritten, path, place, next);
         }
         let Some((head, mut args)) = parts(self.cx, value, rec)? else {
-            return Ok(value.clone());
+            return Ok(*value);
         };
         let positions = self.positions(head, place);
         if positions.is_empty() {
-            return Ok(value.clone());
+            return Ok(*value);
         }
         let mut changed = false;
         for (at, inner) in positions {
@@ -693,7 +705,7 @@ impl Run<'_, '_> {
         let current = if changed {
             self.value(head.term(), &args)?
         } else {
-            value.clone()
+            *value
         };
         match self.step(&current, head, &args, path, place)? {
             Some(contractum) => self.walk(&contractum, path, place, next),
@@ -705,12 +717,12 @@ impl Run<'_, '_> {
     /// records itself and gives the contractum, or `None`.
     fn step(
         &mut self,
-        current: &Value,
+        current: &Value<'r>,
         head: Callee,
-        args: &[Value],
+        args: &[Value<'r>],
         path: &[u32],
         place: Place,
-    ) -> Result<Option<Value>, CoreError> {
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let n = *self.scope.names;
         match head {
             Callee::Global(id) if id == n.content_at => {
@@ -751,7 +763,7 @@ impl Run<'_, '_> {
 
     /// A step whose condition 3.1 did not prove takes no step, and the read
     /// says why.
-    fn unproved(&mut self, lemma: Lemma, condition: Value) -> Option<Value> {
+    fn unproved(&mut self, lemma: Lemma, condition: Value<'r>) -> Option<Value<'r>> {
         self.gathered.asked = Some(Blocked::Condition(lemma, condition));
         None
     }
@@ -759,16 +771,16 @@ impl Run<'_, '_> {
     /// `content_at(content, j)` by the head of `content`.
     fn read_step(
         &mut self,
-        current: &Value,
-        t: &Value,
-        content: &Value,
-        index: &Value,
+        current: &Value<'r>,
+        t: &Value<'r>,
+        content: &Value<'r>,
+        index: &Value<'r>,
         path: &[u32],
-    ) -> Result<Option<Value>, CoreError> {
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let n = *self.scope.names;
         let content_ty = self.content_ty(t)?;
         let Some((head, inner)) = parts(self.cx, content, 0)? else {
-            self.gathered.asked = Some(Blocked::List(content.clone()));
+            self.gathered.asked = Some(Blocked::List(*content));
             return Ok(None);
         };
         let Callee::Global(id) = head else {
@@ -795,7 +807,7 @@ impl Run<'_, '_> {
             let equal = self.equal(index, k)?;
             let Some(same_proof) = self.decide(&equal)? else {
                 if self.gathered.undecided.is_none() {
-                    self.gathered.undecided = Some((k.clone(), index.clone()));
+                    self.gathered.undecided = Some((*k, *index));
                 }
                 return Ok(None);
             };
@@ -819,10 +831,7 @@ impl Run<'_, '_> {
                     proof: same_proof,
                 });
                 let nat = self.nat_ty()?;
-                let moved = self.value(
-                    Term::Global(n.content_at),
-                    &[t.clone(), content.clone(), k.clone()],
-                )?;
+                let moved = self.value(Term::Global(n.content_at), &[*t, *content, *k])?;
                 let family = self.family(current, &[2], &nat)?;
                 let lifted = self.cong((&nat, &content_ty), family, (index, k), same_proof)?;
                 self.trans(&content_ty, (current, &moved, w), lifted, at_k)?
@@ -901,7 +910,7 @@ impl Run<'_, '_> {
             let [_, items] = inner.as_slice() else {
                 return Ok(None);
             };
-            let length = self.value(Term::Global(n.length), &[t.clone(), items.clone()])?;
+            let length = self.value(Term::Global(n.length), &[*t, *items])?;
             let in_bounds = self.lt(index, &length)?;
             let Some(proof) = self.decide(&in_bounds)? else {
                 return Ok(self.unproved(Lemma::ContentAtContents, in_bounds));
@@ -962,10 +971,10 @@ impl Run<'_, '_> {
     /// `length(list)` by the head of `list`.
     fn length_step(
         &mut self,
-        current: &Value,
-        list: &Value,
+        current: &Value<'r>,
+        list: &Value<'r>,
         path: &[u32],
-    ) -> Result<Option<Value>, CoreError> {
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let n = *self.scope.names;
         let nat = self.nat_ty()?;
         let Some((Callee::Global(id), inner)) = parts(self.cx, list, 0)? else {
@@ -975,43 +984,27 @@ impl Run<'_, '_> {
             let [t, c, i, v] = inner.as_slice() else {
                 return Ok(None);
             };
-            (
-                Lemma::LengthUpdate,
-                vec![t.clone(), c.clone(), i.clone(), v.clone()],
-                Vec::new(),
-            )
+            (Lemma::LengthUpdate, vec![*t, *c, *i, *v], Vec::new())
         } else if id == n.append {
             let [t, l, r] = inner.as_slice() else {
                 return Ok(None);
             };
-            (
-                Lemma::LengthAppend,
-                vec![t.clone(), l.clone(), r.clone()],
-                Vec::new(),
-            )
+            (Lemma::LengthAppend, vec![*t, *l, *r], Vec::new())
         } else if id == n.replicate {
             let [t, count, item] = inner.as_slice() else {
                 return Ok(None);
             };
-            (
-                Lemma::LengthReplicate,
-                vec![t.clone(), count.clone(), item.clone()],
-                Vec::new(),
-            )
+            (Lemma::LengthReplicate, vec![*t, *count, *item], Vec::new())
         } else if id == n.contents {
             let [t, items] = inner.as_slice() else {
                 return Ok(None);
             };
-            (
-                Lemma::LengthContents,
-                vec![t.clone(), items.clone()],
-                Vec::new(),
-            )
+            (Lemma::LengthContents, vec![*t, *items], Vec::new())
         } else if id == n.take {
             let [t, count, items] = inner.as_slice() else {
                 return Ok(None);
             };
-            let length = self.value(Term::Global(n.length), &[t.clone(), items.clone()])?;
+            let length = self.value(Term::Global(n.length), &[*t, *items])?;
             let fits = self.le(count, &length)?;
             match self.decide(&fits)? {
                 Some(proof) => {
@@ -1019,38 +1012,28 @@ impl Run<'_, '_> {
                     let sides = vec![Side { goal: fits, proof }];
                     (
                         Lemma::LengthTake,
-                        vec![t.clone(), items.clone(), count.clone(), fits_value],
+                        vec![*t, *items, *count, fits_value],
                         sides,
                     )
                 }
                 // A `take` that is not known to fit is as long as the
                 // smaller of its count and its list, where the library
                 // states it.
-                None if n.length_take_any.is_some() => (
-                    Lemma::LengthTakeAny,
-                    vec![t.clone(), items.clone(), count.clone()],
-                    Vec::new(),
-                ),
+                None if n.length_take_any.is_some() => {
+                    (Lemma::LengthTakeAny, vec![*t, *items, *count], Vec::new())
+                }
                 None => return Ok(None),
             }
         } else if id == n.drop {
             let [t, count, items] = inner.as_slice() else {
                 return Ok(None);
             };
-            (
-                Lemma::LengthDrop,
-                vec![t.clone(), items.clone(), count.clone()],
-                Vec::new(),
-            )
+            (Lemma::LengthDrop, vec![*t, *items, *count], Vec::new())
         } else if id == n.set_nth {
             let [t, items, i, v] = inner.as_slice() else {
                 return Ok(None);
             };
-            (
-                Lemma::LengthSetNth,
-                vec![t.clone(), items.clone(), i.clone(), v.clone()],
-                Vec::new(),
-            )
+            (Lemma::LengthSetNth, vec![*t, *items, *i, *v], Vec::new())
         } else {
             return Ok(None);
         };
@@ -1063,15 +1046,15 @@ impl Run<'_, '_> {
     /// `m`, by `array_len` (`lang.md` 2.10).
     fn array_length_step(
         &mut self,
-        current: &Value,
-        list: &Value,
+        current: &Value<'r>,
+        list: &Value<'r>,
         path: &[u32],
-    ) -> Result<Option<Value>, CoreError> {
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let Some(array_len) = self.scope.names.array_len else {
             return Ok(None);
         };
         // A list that carries the proof of its length is the list.
-        let list = force_at_with(self.cx, list.clone(), 0, Unfolding::No)?;
+        let list = force_at_with(self.cx, *list, 0, Unfolding::No)?;
         let term = self.quote(&list)?;
         let Ok(ty) = type_of_at(self.cx, self.scope.levels, self.scope.locals, term, 0) else {
             return Ok(None);
@@ -1090,10 +1073,10 @@ impl Run<'_, '_> {
     /// length of `items`: the content of a `Vec` after a store.
     fn set_nth_step(
         &mut self,
-        current: &Value,
-        args: &[Value],
+        current: &Value<'r>,
+        args: &[Value<'r>],
         path: &[u32],
-    ) -> Result<Option<Value>, CoreError> {
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let n = *self.scope.names;
         let [t, c, i, written] = args else {
             return Ok(None);
@@ -1112,12 +1095,12 @@ impl Run<'_, '_> {
         };
         let v = match parts(self.cx, written, 0)? {
             Some((Callee::Ctor(id), fields)) if id == n.init => match fields.as_slice() {
-                [_, v] => v.clone(),
+                [_, v] => *v,
                 _ => return Ok(None),
             },
             _ => return Ok(None),
         };
-        let length = self.value(Term::Global(n.length), &[t.clone(), items.clone()])?;
+        let length = self.value(Term::Global(n.length), &[*t, *items])?;
         let in_range = self.lt(i, &length)?;
         let Some(proof) = self.decide(&in_range)? else {
             return Ok(None);
@@ -1142,11 +1125,11 @@ impl Run<'_, '_> {
     /// A call that computes to a constructor, read as that constructor.
     fn computation(
         &mut self,
-        current: &Value,
+        current: &Value<'r>,
         path: &[u32],
-        ty: Value,
-    ) -> Result<Option<Value>, CoreError> {
-        let read = computed(self.cx, current.clone(), 0)?;
+        ty: Value<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
+        let read = computed(self.cx, *current, 0)?;
         if !matches!(read, Value::Ctor(..) | Value::Nat(_)) {
             return Ok(None);
         }
@@ -1157,8 +1140,8 @@ impl Run<'_, '_> {
             rule: Rule::Computation,
             sides: Vec::new(),
             path: path.to_vec(),
-            redex: current.clone(),
-            contractum: read.clone(),
+            redex: *current,
+            contractum: read,
             ty,
             proof,
         });
@@ -1167,7 +1150,11 @@ impl Run<'_, '_> {
 
     /// A list with no constructor at its head, rewritten by an `Eq`
     /// hypothesis in scope whose other side has one (`lang.md` 3.2).
-    fn by_hypothesis(&mut self, value: &Value, path: &[u32]) -> Result<Option<Value>, CoreError> {
+    fn by_hypothesis(
+        &mut self,
+        value: &Value<'r>,
+        path: &[u32],
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let hypotheses = self.scope.hypotheses.clone();
         for (at, (proof, ty)) in hypotheses.iter().enumerate() {
             let Some((a_ty, left, right)) = self.sides_of_eq(ty)? else {
@@ -1197,17 +1184,17 @@ impl Run<'_, '_> {
         &mut self,
         rule: Rule,
         path: &[u32],
-        redex: &Value,
-        contractum: &Value,
-        ty: Value,
+        redex: &Value<'r>,
+        contractum: &Value<'r>,
+        ty: Value<'r>,
         proof: TermId,
     ) {
         self.gathered.steps.push(Step {
             rule,
             sides: Vec::new(),
             path: path.to_vec(),
-            redex: redex.clone(),
-            contractum: contractum.clone(),
+            redex: *redex,
+            contractum: *contractum,
             ty,
             proof,
         });
@@ -1218,12 +1205,12 @@ impl Run<'_, '_> {
     fn record(
         &mut self,
         rule: Rule,
-        sides: Vec<Side>,
+        sides: Vec<Side<'r>>,
         path: &[u32],
-        current: &Value,
-        ty: Value,
+        current: &Value<'r>,
+        ty: Value<'r>,
         proof: TermId,
-    ) -> Result<Option<Value>, CoreError> {
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let proved = type_of_at(self.cx, self.scope.levels, self.scope.locals, proof, 0)?;
         let Some((_, _, contractum)) = self.sides_of_eq(&proved)? else {
             return Ok(None);
@@ -1232,8 +1219,8 @@ impl Run<'_, '_> {
             rule,
             sides,
             path: path.to_vec(),
-            redex: current.clone(),
-            contractum: contractum.clone(),
+            redex: *current,
+            contractum,
             ty,
             proof,
         });
@@ -1251,7 +1238,7 @@ impl Run<'_, '_> {
     /// Under a split, a goal that holds without the hypotheses of the splits
     /// is decided without them: its term is then the same on every side, so
     /// a value it stands in is one value on every side (`lang.md` 3.1).
-    fn decide(&mut self, goal: &Value) -> Result<Option<TermId>, CoreError> {
+    fn decide(&mut self, goal: &Value<'r>) -> Result<Option<TermId>, CoreError> {
         if self.nesting >= MAX_NESTING {
             return Ok(None);
         }
@@ -1281,7 +1268,7 @@ impl Run<'_, '_> {
     /// `facts` hypotheses. `None` when the goal stands under a later binder.
     fn decide_at(
         &mut self,
-        goal: &Value,
+        goal: &Value<'r>,
         depth: Lvl,
         facts: usize,
     ) -> Result<Option<TermId>, CoreError> {
@@ -1352,7 +1339,7 @@ impl Run<'_, '_> {
                 .iter()
                 .zip(0u32..)
                 .filter(|(_, at)| named.contains(at))
-                .map(|(hypothesis, _)| hypothesis.clone())
+                .map(|(hypothesis, _)| *hypothesis)
                 .collect();
             if let Ok(again) = translate(self.cx, self.scope.levels, depth, goal, &kept)?
                 && let Decision::Proved(found) = decide(&again.problem, &again.goal)
@@ -1397,12 +1384,12 @@ impl Run<'_, '_> {
     /// not hold is read with all of them, as before.
     fn first_decision(
         &mut self,
-        goal: &Value,
+        goal: &Value<'r>,
         depth: Lvl,
-        held: &mut Held,
-        hypotheses: &mut Vec<(TermId, Value)>,
+        held: &mut Held<'r>,
+        hypotheses: &mut Vec<(TermId, Value<'r>)>,
         read: usize,
-    ) -> Result<Option<(Translated, Decision)>, CoreError> {
+    ) -> Result<Option<(Translated<'r>, Decision)>, CoreError> {
         let Ok(translated) = translate_kept(
             self.cx,
             self.scope.levels,
@@ -1437,7 +1424,7 @@ impl Run<'_, '_> {
     /// What a condition reads of the hypotheses under `depth` binders and
     /// the first `facts` of them: what was kept of them, where the scope
     /// stands as it was made, or a new reading.
-    fn held(&mut self, depth: Lvl, facts: usize, as_made: bool) -> Result<Held, CoreError> {
+    fn held(&mut self, depth: Lvl, facts: usize, as_made: bool) -> Result<Held<'r>, CoreError> {
         let nesting = self.nesting;
         let kept =
             self.scope.held.iter().position(|held| {
@@ -1473,7 +1460,7 @@ impl Run<'_, '_> {
 
     /// The equations the steps prove of the lengths the hypotheses of
     /// `held` read, made the first time they are asked for.
-    fn held_lengths(&mut self, held: &mut Held) -> Result<Vec<(TermId, Value)>, CoreError> {
+    fn held_lengths(&mut self, held: &mut Held<'r>) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
         if let Some(lengths) = &held.lengths {
             return Ok(lengths.clone());
         }
@@ -1492,9 +1479,9 @@ impl Run<'_, '_> {
     /// under a later binder.
     fn length_equation(
         &mut self,
-        length: &Value,
+        length: &Value<'r>,
         depth: Lvl,
-    ) -> Result<Option<(TermId, Value)>, CoreError> {
+    ) -> Result<Option<(TermId, Value<'r>)>, CoreError> {
         let normal = normalize_at(self.cx, self.scope, length, self.nesting.saturating_add(1))?;
         if normal.steps.is_empty() {
             return Ok(None);
@@ -1514,20 +1501,20 @@ impl Run<'_, '_> {
     /// Every call of `length` in a proposition or a number, outermost first.
     fn lengths_in(
         &mut self,
-        value: &Value,
-        into: &mut Vec<Value>,
+        value: &Value<'r>,
+        into: &mut Vec<Value<'r>>,
         rec: u32,
     ) -> Result<(), CoreError> {
         if rec >= MAX_WALK {
             return Ok(());
         }
         let next = rec.saturating_add(1);
-        let forced = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
+        let forced = force_at_with(self.cx, *value, rec, Unfolding::No)?;
         let args: Vec<Value> = match &forced {
             Value::Rigid(Head::Global(id), spine)
             | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
                 if *id == self.scope.names.length {
-                    into.push(forced.clone());
+                    into.push(forced);
                     return Ok(());
                 }
                 match spine.as_slice() {
@@ -1546,11 +1533,11 @@ impl Run<'_, '_> {
 
     // ---- building values and terms -----------------------------------------------
 
-    fn quote(&mut self, value: &Value) -> Result<TermId, CoreError> {
+    fn quote(&mut self, value: &Value<'r>) -> Result<TermId, CoreError> {
         quote_at(self.cx, self.scope.depth(), value, QuoteMode::Folded, 0)
     }
 
-    fn eval(&mut self, term: TermId) -> Result<Value, CoreError> {
+    fn eval(&mut self, term: TermId) -> Result<Value<'r>, CoreError> {
         eval_at(self.cx, self.scope.locals.env(), term, 0)
     }
 
@@ -1559,7 +1546,7 @@ impl Run<'_, '_> {
     }
 
     /// `head(args)` as a value of the scope.
-    fn value(&mut self, head: Term, args: &[Value]) -> Result<Value, CoreError> {
+    fn value(&mut self, head: Term, args: &[Value<'r>]) -> Result<Value<'r>, CoreError> {
         let mut terms = Vec::with_capacity(args.len());
         for arg in args {
             terms.push(self.quote(arg)?);
@@ -1576,7 +1563,7 @@ impl Run<'_, '_> {
     fn lemma(
         &mut self,
         lemma: Lemma,
-        args: &[&Value],
+        args: &[&Value<'r>],
         proofs: &[TermId],
     ) -> Result<TermId, CoreError> {
         let mut terms = Vec::with_capacity(args.len() + proofs.len());
@@ -1592,76 +1579,89 @@ impl Run<'_, '_> {
         pick(self.cx.signature().builtins()).ok_or(CoreError::BadId)
     }
 
-    fn nat_ty(&mut self) -> Result<Value, CoreError> {
+    fn nat_ty(&mut self) -> Result<Value<'r>, CoreError> {
         let nat = self.builtin(|b| b.type_con(Known::PreludeNat))?;
         self.value(Term::TypeCon(nat), &[])
     }
 
-    fn content_ty(&mut self, t: &Value) -> Result<Value, CoreError> {
+    fn content_ty(&mut self, t: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let cell = self.scope.names.content;
         self.value(Term::TypeCon(cell), std::slice::from_ref(t))
     }
 
-    fn list_ty(&mut self, element: &Value) -> Result<Value, CoreError> {
+    fn list_ty(&mut self, element: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let list = self.scope.names.list;
         self.value(Term::TypeCon(list), std::slice::from_ref(element))
     }
 
     /// `length(cells)` of a content whose element type is `T`.
-    fn length_of(&mut self, cells: &Value, t: &Value) -> Result<Value, CoreError> {
+    fn length_of(&mut self, cells: &Value<'r>, t: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let content_ty = self.content_ty(t)?;
         let length = self.scope.names.length;
-        self.value(Term::Global(length), &[content_ty, cells.clone()])
+        self.value(Term::Global(length), &[content_ty, *cells])
     }
 
-    fn lt(&mut self, a: &Value, b: &Value) -> Result<Value, CoreError> {
+    fn lt(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let lt = self.builtin(|b| b.global(Known::PreludeLt))?;
-        self.value(Term::Global(lt), &[a.clone(), b.clone()])
+        self.value(Term::Global(lt), &[*a, *b])
     }
 
-    fn le(&mut self, a: &Value, b: &Value) -> Result<Value, CoreError> {
+    fn le(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let le = self.builtin(|b| b.type_con(Known::PreludeLe))?;
-        self.value(Term::TypeCon(le), &[a.clone(), b.clone()])
+        self.value(Term::TypeCon(le), &[*a, *b])
     }
 
-    fn equal(&mut self, a: &Value, b: &Value) -> Result<Value, CoreError> {
+    fn equal(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let nat = self.nat_ty()?;
         self.equation(&nat, a, b)
     }
 
-    fn not_equal(&mut self, a: &Value, b: &Value) -> Result<Value, CoreError> {
+    fn not_equal(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let not = self.builtin(|b| b.global(Known::PreludeNot))?;
         let equal = self.equal(a, b)?;
         self.value(Term::Global(not), &[equal])
     }
 
-    fn equation(&mut self, ty: &Value, a: &Value, b: &Value) -> Result<Value, CoreError> {
+    fn equation(
+        &mut self,
+        ty: &Value<'r>,
+        a: &Value<'r>,
+        b: &Value<'r>,
+    ) -> Result<Value<'r>, CoreError> {
         let eq = self.builtin(|b| b.type_con(Known::PreludeEq))?;
-        self.value(Term::TypeCon(eq), &[ty.clone(), a.clone(), b.clone()])
+        self.value(Term::TypeCon(eq), &[*ty, *a, *b])
     }
 
-    fn sides_of_eq(&mut self, ty: &Value) -> Result<Option<(Value, Value, Value)>, CoreError> {
+    fn sides_of_eq(
+        &mut self,
+        ty: &Value<'r>,
+    ) -> Result<Option<(Value<'r>, Value<'r>, Value<'r>)>, CoreError> {
         sides_of_eq(self.cx, ty)
     }
 
-    fn convertible(&mut self, a: &Value, b: &Value) -> Result<bool, CoreError> {
+    fn convertible(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<bool, CoreError> {
         convertible(self.cx, self.scope, a, b)
     }
 
-    fn refl(&mut self, ty: &Value, value: &Value) -> Result<Option<TermId>, CoreError> {
+    fn refl(&mut self, ty: &Value<'r>, value: &Value<'r>) -> Result<Option<TermId>, CoreError> {
         refl(self.cx, self.scope, ty, value)
     }
 
     /// `function (x: A) { term with x at path }`.
-    fn family(&mut self, term: &Value, path: &[u32], a: &Value) -> Result<TermId, CoreError> {
+    fn family(
+        &mut self,
+        term: &Value<'r>,
+        path: &[u32],
+        a: &Value<'r>,
+    ) -> Result<TermId, CoreError> {
         family(self.cx, self.scope, term, path, a)
     }
 
     fn cong(
         &mut self,
-        types: (&Value, &Value),
+        types: (&Value<'r>, &Value<'r>),
         family: TermId,
-        sides: (&Value, &Value),
+        sides: (&Value<'r>, &Value<'r>),
         eq: TermId,
     ) -> Result<TermId, CoreError> {
         cong(self.cx, self.scope, types, family, sides, eq)
@@ -1669,8 +1669,8 @@ impl Run<'_, '_> {
 
     fn trans(
         &mut self,
-        ty: &Value,
-        ends: (&Value, &Value, &Value),
+        ty: &Value<'r>,
+        ends: (&Value<'r>, &Value<'r>, &Value<'r>),
         ab: TermId,
         bc: TermId,
     ) -> Result<TermId, CoreError> {
@@ -1680,13 +1680,17 @@ impl Run<'_, '_> {
 
 // ---- helpers over the scope ------------------------------------------------------
 
-fn quote(cx: &mut Cx, scope: &Scope<'_>, value: &Value) -> Result<TermId, CoreError> {
+fn quote<'r>(
+    cx: &mut Cx<'r>,
+    scope: &Scope<'_, 'r>,
+    value: &Value<'r>,
+) -> Result<TermId, CoreError> {
     quote_at(cx, scope.depth(), value, QuoteMode::Folded, 0)
 }
 
 /// The value as a term under the first `depth` binders, or `None` when it
 /// mentions a later one.
-fn within(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Option<TermId>, CoreError> {
+fn within<'r>(cx: &mut Cx<'r>, depth: Lvl, value: &Value<'r>) -> Result<Option<TermId>, CoreError> {
     match quote_at(cx, depth, value, QuoteMode::Folded, 0) {
         Ok(term) => Ok(Some(term)),
         Err(CoreError::BadId) => Ok(None),
@@ -1695,24 +1699,27 @@ fn within(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Option<TermId>, Core
 }
 
 /// `(A, a, b)` when the type is `Eq(A, a, b)`.
-fn sides_of_eq(cx: &Cx, ty: &Value) -> Result<Option<(Value, Value, Value)>, CoreError> {
+fn sides_of_eq<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+) -> Result<Option<(Value<'r>, Value<'r>, Value<'r>)>, CoreError> {
     let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(None);
     };
-    Ok(match force_at(cx, ty.clone(), 0)? {
+    Ok(match force_at(cx, *ty, 0)? {
         Value::TypeCon(id, args) if id == eq => match args.as_ref() {
-            [a, left, right] => Some((a.clone(), left.clone(), right.clone())),
+            [a, left, right] => Some((*a, *left, *right)),
             _ => None,
         },
         _ => None,
     })
 }
 
-fn convertible(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    a: &Value,
-    b: &Value,
+fn convertible<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    a: &Value<'r>,
+    b: &Value<'r>,
 ) -> Result<bool, CoreError> {
     let depth = scope.depth();
     converts_unsolved(cx, scope.levels, depth, a, b)
@@ -1721,11 +1728,11 @@ fn convertible(
 /// `Refl` at a value: `Eq(T, left, right)` keeps the type and the left side
 /// as parameters, and `Refl` has no field, so every argument but the first
 /// is that side.
-fn refl(
-    cx: &mut Cx,
-    scope: &Scope<'_>,
-    ty: &Value,
-    value: &Value,
+fn refl<'r>(
+    cx: &mut Cx<'r>,
+    scope: &Scope<'_, 'r>,
+    ty: &Value<'r>,
+    value: &Value<'r>,
 ) -> Result<Option<TermId>, CoreError> {
     let eq = cx.signature().builtins().type_con(Known::PreludeEq);
     let Some(refl) = refl_of(cx, eq) else {
@@ -1738,12 +1745,12 @@ fn refl(
 
 /// `function (x: A) { term with x at path }`, where `path` counts every
 /// argument of every call on the way, as [`Step::path`] does.
-fn family(
-    cx: &mut Cx,
-    scope: &Scope<'_>,
-    term: &Value,
+fn family<'r>(
+    cx: &mut Cx<'r>,
+    scope: &Scope<'_, 'r>,
+    term: &Value<'r>,
     path: &[u32],
-    a: &Value,
+    a: &Value<'r>,
 ) -> Result<TermId, CoreError> {
     let inner = scope.depth().0.checked_add(1).ok_or(CoreError::TooDeep)?;
     let body = with_hole(cx, Lvl(inner), term, path, 0)?;
@@ -1756,10 +1763,10 @@ fn family(
 }
 
 /// The term under one more binder, with that binder at `path`.
-fn with_hole(
-    cx: &mut Cx,
+fn with_hole<'r>(
+    cx: &mut Cx<'r>,
     depth: Lvl,
-    term: &Value,
+    term: &Value<'r>,
     path: &[u32],
     rec: u32,
 ) -> Result<TermId, CoreError> {
@@ -1786,8 +1793,8 @@ fn with_hole(
 
 /// Whether `path` leads to a subterm of `term`: each step is an argument of
 /// a call or of a constructor that stands there.
-fn reaches(cx: &Cx, term: &Value, path: &[u32]) -> Result<bool, CoreError> {
-    let mut current = term.clone();
+fn reaches<'r>(cx: &Cx<'r>, term: &Value<'r>, path: &[u32]) -> Result<bool, CoreError> {
+    let mut current = *term;
     for (rec, &at) in path.iter().enumerate() {
         let rec = u32::try_from(rec).map_err(|_| CoreError::TooDeep)?;
         if rec >= MAX_WALK {
@@ -1799,22 +1806,22 @@ fn reaches(cx: &Cx, term: &Value, path: &[u32]) -> Result<bool, CoreError> {
         let Some(next) = usize::try_from(at).ok().and_then(|at| args.get(at)) else {
             return Ok(false);
         };
-        current = next.clone();
+        current = *next;
     }
     Ok(true)
 }
 
 /// The term with the subterm at `path` replaced.
-fn replace(
-    cx: &mut Cx,
-    scope: &Scope<'_>,
-    term: &Value,
+fn replace<'r>(
+    cx: &mut Cx<'r>,
+    scope: &Scope<'_, 'r>,
+    term: &Value<'r>,
     path: &[u32],
-    new: &Value,
+    new: &Value<'r>,
     rec: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     let Some((&at, rest)) = path.split_first() else {
-        return Ok(new.clone());
+        return Ok(*new);
     };
     if rec >= MAX_WALK {
         return Err(CoreError::TooDeep);
@@ -1834,12 +1841,12 @@ fn replace(
     eval_at(cx, scope.locals.env(), term, 0)
 }
 
-fn cong(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    types: (&Value, &Value),
+fn cong<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    types: (&Value<'r>, &Value<'r>),
     family: TermId,
-    sides: (&Value, &Value),
+    sides: (&Value<'r>, &Value<'r>),
     eq: TermId,
 ) -> Result<TermId, CoreError> {
     let cong = cx
@@ -1861,11 +1868,11 @@ fn cong(
     crate::closed::cong(cx, scope.levels, &closing, cong, args, Origin::CHECKER)
 }
 
-fn trans(
-    cx: &mut Cx,
-    scope: &Scope<'_>,
-    ty: &Value,
-    ends: (&Value, &Value, &Value),
+fn trans<'r>(
+    cx: &mut Cx<'r>,
+    scope: &Scope<'_, 'r>,
+    ty: &Value<'r>,
+    ends: (&Value<'r>, &Value<'r>, &Value<'r>),
     ab: TermId,
     bc: TermId,
 ) -> Result<TermId, CoreError> {
@@ -1895,11 +1902,11 @@ fn trans(
 /// A binder the term does not name is not kept: a later goal that holds the
 /// term would read it, and a scope that holds such terms would be read again
 /// by each one after it.
-fn decided(
-    cx: &mut Cx,
-    locals: &Locals,
+fn decided<'r>(
+    cx: &mut Cx<'r>,
+    locals: &Locals<'r>,
     depth: Lvl,
-    goal: &Value,
+    goal: &Value<'r>,
     hypotheses: &[TermId],
     evidence: Evidence,
 ) -> Result<TermId, CoreError> {
@@ -1907,7 +1914,7 @@ fn decided(
     let goal = quote_at(cx, depth, goal, QuoteMode::Folded, 0)?;
     let mut types = Vec::with_capacity(depth.0 as usize);
     for at in 0..depth.0 {
-        let ty = locals.ty(Lvl(at)).ok_or(CoreError::BadId)?.clone();
+        let ty = *locals.ty(Lvl(at)).ok_or(CoreError::BadId)?;
         types.push(quote_at(cx, Lvl(at), &ty, QuoteMode::Folded, 0)?);
     }
     // A type names only the binders before its own, so one pass from the
@@ -1936,12 +1943,13 @@ fn decided(
             *slot = Value::var(Lvl(place));
         }
     }
+    let region = cx.region();
     let env_of = |upto: u32| {
         places
             .iter()
             .take(upto as usize)
             .fold(lus_core::value::Env::empty(), |env, value| {
-                env.push(value.clone())
+                env.push(region, *value)
             })
     };
     let mut binders = Vec::with_capacity(kept.len());
@@ -1990,7 +1998,7 @@ fn decided(
 }
 
 /// Marks the binders a term under `under` of them names.
-fn named(cx: &Cx, term: TermId, under: u32, needed: &mut [bool]) -> Result<(), CoreError> {
+fn named<'r>(cx: &Cx<'r>, term: TermId, under: u32, needed: &mut [bool]) -> Result<(), CoreError> {
     for ix in lus_core::strict::variables_named(cx, term, Lvl(under))? {
         if let Some(at) = under.checked_sub(ix.saturating_add(1))
             && let Some(slot) = needed.get_mut(at as usize)
@@ -2004,9 +2012,9 @@ fn named(cx: &Cx, term: TermId, under: u32, needed: &mut [bool]) -> Result<(), C
 /// A proof written again under the kept binders. One held under its
 /// declared type, a binding whose body is the bound value, is moved part by
 /// part: the binding is transparent, and moving it whole would unfold it.
-fn moved_proof(
-    cx: &mut Cx,
-    under: &lus_core::value::Env,
+fn moved_proof<'r>(
+    cx: &mut Cx<'r>,
+    under: &lus_core::value::Env<'r>,
     to: Lvl,
     proof: TermId,
 ) -> Result<TermId, CoreError> {
@@ -2029,7 +2037,11 @@ fn moved_proof(
 }
 
 /// The type of a value of the scope.
-fn type_of_value(cx: &mut Cx, scope: &mut Scope<'_>, value: &Value) -> Result<Value, CoreError> {
+fn type_of_value<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    value: &Value<'r>,
+) -> Result<Value<'r>, CoreError> {
     let term = quote(cx, scope, value)?;
     type_of_at(cx, scope.levels, scope.locals, term, 0)
 }
@@ -2039,22 +2051,22 @@ fn type_of_value(cx: &mut Cx, scope: &mut Scope<'_>, value: &Value) -> Result<Va
 /// The term of `Eq(A, normal.from, normal.term)`: each step lifted to the whole
 /// term by `cong` over its path, joined with `trans`, and `Refl` when there
 /// is no step. `None` when a lemma of equality is missing from the prelude.
-pub fn proof_of(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    normal: &Normal,
+pub fn proof_of<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    normal: &Normal<'r>,
 ) -> Result<Option<TermId>, CoreError> {
     chain(cx, scope, &normal.from, &normal.steps)
 }
 
-fn chain(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    from: &Value,
-    steps: &[Step],
+fn chain<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    from: &Value<'r>,
+    steps: &[Step<'r>],
 ) -> Result<Option<TermId>, CoreError> {
     let whole_ty = type_of_value(cx, scope, from)?;
-    let mut whole = from.clone();
+    let mut whole = *from;
     let mut proved: Option<TermId> = None;
     for step in steps {
         // The term after a step is evaluated, and the evaluation may compute
@@ -2103,11 +2115,11 @@ fn chain(
 /// It is what a goal that is no read is decided under: the equations are
 /// hypotheses like any other, so 3.1 reads `length(append(l, r))` as the sum
 /// it is, and 3.2 a `content_at` as the cell the steps reach.
-pub fn equations(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    values: &[Value],
-) -> Result<Vec<(Value, Value, TermId)>, CoreError> {
+pub fn equations<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    values: &[Value<'r>],
+) -> Result<Vec<(Value<'r>, Value<'r>, TermId)>, CoreError> {
     let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(Vec::new());
     };
@@ -2129,7 +2141,7 @@ pub fn equations(
         if known {
             continue;
         }
-        seen.push(read.clone());
+        seen.push(read);
         let normal = normalize(cx, scope, &read)?;
         // A read over a write at an index 3.1 decides neither equal nor
         // apart is checked on both sides, and when both give one value the
@@ -2157,7 +2169,7 @@ pub fn equations(
             }
         };
         let ty = type_of_value(cx, scope, &read)?;
-        let equation = Value::TypeCon(eq, vec![ty, read.clone(), term].into());
+        let equation = Value::TypeCon(eq, cx.region().run(vec![ty, read, term]));
         found.push((read, equation, proof));
     }
     Ok(found)
@@ -2165,7 +2177,11 @@ pub fn equations(
 
 /// Whether no value of `values` holds a `content_at` or a `length` of a
 /// content: [`equations`] then proves nothing of them, under any scope.
-pub fn reads_none(cx: &Cx, names: &ContentNames, values: &[Value]) -> Result<bool, CoreError> {
+pub fn reads_none<'r>(
+    cx: &Cx<'r>,
+    names: &ContentNames,
+    values: &[Value<'r>],
+) -> Result<bool, CoreError> {
     let mut reads = Vec::new();
     for value in values {
         reads_in(cx, names, value, &mut reads, 0)?;
@@ -2179,27 +2195,27 @@ pub fn reads_none(cx: &Cx, names: &ContentNames, values: &[Value]) -> Result<boo
 /// Every call of `content_at` and of `length` of a content in a value,
 /// outermost first.
 /// What stands inside one of them is the steps' to walk.
-fn reads_in(
-    cx: &Cx,
+fn reads_in<'r>(
+    cx: &Cx<'r>,
     names: &ContentNames,
-    value: &Value,
-    into: &mut Vec<Value>,
+    value: &Value<'r>,
+    into: &mut Vec<Value<'r>>,
     rec: u32,
 ) -> Result<(), CoreError> {
     if rec >= MAX_WALK {
         return Ok(());
     }
     let next = rec.saturating_add(1);
-    let forced = force_at_with(cx, value.clone(), rec, Unfolding::No)?;
+    let forced = force_at_with(cx, *value, rec, Unfolding::No)?;
     let args: Vec<Value> = match &forced {
         Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
             match spine.as_slice() {
                 [Elim::App(_)] if *id == names.content_at => {
-                    into.push(forced.clone());
+                    into.push(forced);
                     return Ok(());
                 }
                 [Elim::App(args)] if *id == names.length && of_a_content(cx, names, args)? => {
-                    into.push(forced.clone());
+                    into.push(forced);
                     return Ok(());
                 }
                 [Elim::App(args)] => args.to_vec(),
@@ -2219,11 +2235,15 @@ fn reads_in(
 /// a list of `Content(T)`, or the items of a content after a write, a
 /// `set_nth`. The length of any other list is an atom, and what ties it to
 /// another is a lemma in scope (`lang.md` 3.2).
-fn of_a_content(cx: &Cx, names: &ContentNames, args: &[Value]) -> Result<bool, CoreError> {
+fn of_a_content<'r>(
+    cx: &Cx<'r>,
+    names: &ContentNames,
+    args: &[Value<'r>],
+) -> Result<bool, CoreError> {
     let [element, list] = args else {
         return Ok(false);
     };
-    if matches!(force_at(cx, element.clone(), 0)?, Value::TypeCon(id, _) if id == names.content) {
+    if matches!(force_at(cx, *element, 0)?, Value::TypeCon(id, _) if id == names.content) {
         return Ok(true);
     }
     Ok(call_of(cx, list, names.set_nth)?.is_some())
@@ -2234,11 +2254,11 @@ fn of_a_content(cx: &Cx, names: &ContentNames, args: &[Value]) -> Result<bool, C
 /// How a goal holds: one normal form, or a split on an equality that 3.1
 /// decided neither way, each side under its hypothesis.
 #[derive(Clone, Debug)]
-pub enum Tree {
+pub enum Tree<'r> {
     /// The term brought to the constructor the goal needs.
     Leaf {
         /// The steps that brought it there.
-        normal: Normal,
+        normal: Normal<'r>,
         /// The term of `Eq(A, normal.from, normal.term)`, in the scope of
         /// the leaf: the scope of the question with one binder more for each
         /// split above it, the hypothesis of that split.
@@ -2247,48 +2267,48 @@ pub enum Tree {
     /// The goal checked twice (`lang.md` 3.1).
     Split {
         /// The index written.
-        left: Value,
+        left: Value<'r>,
         /// The index read.
-        right: Value,
+        right: Value<'r>,
         /// Under a binder of `Eq(Nat, left, right)`.
-        same: Box<Tree>,
+        same: Box<Tree<'r>>,
         /// Under a binder of `Not(Eq(Nat, left, right))`.
-        other: Box<Tree>,
+        other: Box<Tree<'r>>,
     },
 }
 
 /// The answer of [`reach`].
 #[derive(Clone, Debug)]
-pub enum Reach {
+pub enum Reach<'r> {
     /// Every side gives the constructor.
     Holds {
         /// How each side got there.
-        tree: Tree,
+        tree: Tree<'r>,
         /// The one proof, when every side gives one normal form.
-        joined: Option<Joined>,
+        joined: Option<Joined<'r>>,
     },
     /// A side does not: the hypotheses of the splits above it, each an
     /// equality of two indices and whether it holds there, and how far the
     /// steps took the term on that side.
     Fails {
         /// The splits above the side that fails.
-        cases: Vec<(Value, Value, bool)>,
+        cases: Vec<(Value<'r>, Value<'r>, bool)>,
         /// The term on that side.
-        normal: Normal,
+        normal: Normal<'r>,
     },
     /// More than [`MAX_SPLITS`] splits: the pairs of indices whose equality
     /// was not decided, which the caller reports as a limit of the compiler.
     Limit {
         /// The indices of each split, the last one being the one refused.
-        pairs: Vec<(Value, Value)>,
+        pairs: Vec<(Value<'r>, Value<'r>)>,
     },
 }
 
 /// The normal form every side of a [`Tree`] gives, with one proof for all.
 #[derive(Clone, Debug)]
-pub struct Joined {
+pub struct Joined<'r> {
     /// The normal form, in the scope of the question.
-    pub term: Value,
+    pub term: Value<'r>,
     /// A term of `Eq(A, from, term)` in the scope of the question: an erased
     /// `match` on `eq_nat` of the indices at each split, whose branches are
     /// the two sides under their hypotheses.
@@ -2299,23 +2319,23 @@ pub struct Joined {
 /// equality of a read over a write (`lang.md` 3.1). When every side gives the
 /// same normal form, the answer carries it with one proof; a read whose value
 /// differs on the sides has no single value.
-pub fn reach(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    term: &Value,
+pub fn reach<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    term: &Value<'r>,
     want: CtorId,
-) -> Result<Reach, CoreError> {
+) -> Result<Reach<'r>, CoreError> {
     reach_joined(cx, scope, term, Some(want))
 }
 
 /// [`reach`], or with no constructor wanted, the term brought as far as the
 /// steps take it on every side, with no equality left undecided.
-fn reach_joined(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    term: &Value,
+fn reach_joined<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    term: &Value<'r>,
     want: Option<CtorId>,
-) -> Result<Reach, CoreError> {
+) -> Result<Reach<'r>, CoreError> {
     let mut cases = Vec::new();
     let mut splits = 0;
     let found = reach_at(cx, scope, term, want, &mut cases, &mut splits)?;
@@ -2329,15 +2349,15 @@ fn reach_joined(
 /// The one normal form of a tree and its proof: the normal form of the first
 /// leaf, when it stands in the scope of the question and every leaf converts
 /// to it.
-fn joined(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    term: &Value,
-    tree: &Tree,
-) -> Result<Option<Joined>, CoreError> {
+fn joined<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    term: &Value<'r>,
+    tree: &Tree<'r>,
+) -> Result<Option<Joined<'r>>, CoreError> {
     if let Tree::Leaf { normal, proof } = tree {
         return Ok(Some(Joined {
-            term: normal.term.clone(),
+            term: normal.term,
             proof: *proof,
         }));
     }
@@ -2364,12 +2384,12 @@ fn joined(
 /// erased `match eq_nat(left, right)` whose `.Yes` branch is the side under
 /// `Eq(left, right)` and whose `.No` branch the side under its negation, each
 /// binding its hypothesis as the field of the branch.
-pub fn join(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    term: &Value,
-    tree: &Tree,
-    target: &Value,
+pub fn join<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    term: &Value<'r>,
+    tree: &Tree<'r>,
+    target: &Value<'r>,
 ) -> Result<Option<TermId>, CoreError> {
     let (left, right, same, other) = match tree {
         Tree::Leaf { normal, proof } => {
@@ -2423,20 +2443,20 @@ pub fn join(
 
 /// What [`by_sides`] gives at one leaf: from the steps of the leaf and the
 /// proof of them, a term of the goal there, or nothing.
-pub type Leaf<'a> =
-    dyn FnMut(&mut Cx, &mut Scope<'_>, &Normal, TermId) -> Result<Option<TermId>, CoreError> + 'a;
+pub type Leaf<'a, 'r> = dyn FnMut(&mut Cx<'r>, &mut Scope<'_, 'r>, &Normal<'r>, TermId) -> Result<Option<TermId>, CoreError>
+    + 'a;
 
 /// A term of `goal`, a type of the scope of the question that names nothing
 /// a split binds, built side by side over `tree`: at a split the `match` on
 /// `eq_nat(left, right)` that [`join`] writes, and at each leaf what `leaf`
 /// gives under the hypotheses of the splits above it, from the steps of the
 /// leaf and their proof (`lang.md` 3.1). `None` where a leaf gives nothing.
-pub fn by_sides(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    tree: &Tree,
-    goal: &Value,
-    leaf: &mut Leaf<'_>,
+pub fn by_sides<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    tree: &Tree<'r>,
+    goal: &Value<'r>,
+    leaf: &mut Leaf<'_, 'r>,
 ) -> Result<Option<TermId>, CoreError> {
     let (left, right, same, other) = match tree {
         Tree::Leaf { normal, proof } => return leaf(cx, scope, normal, *proof),
@@ -2468,12 +2488,12 @@ pub fn by_sides(
 
 /// `eq_nat(left, right)`, the decision a split takes apart, and the two
 /// branches of the `match` on it.
-fn decision_of(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    left: &Value,
-    right: &Value,
-) -> Result<(Value, [DecisionBranch; 2]), CoreError> {
+fn decision_of<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    left: &Value<'r>,
+    right: &Value<'r>,
+) -> Result<(Value<'r>, [DecisionBranch<'r>; 2]), CoreError> {
     let decision = {
         let mut gathered = Gathered::default();
         let mut run = Run {
@@ -2483,7 +2503,7 @@ fn decision_of(
             nesting: 0,
         };
         let eq_nat = run.scope.names.eq_nat;
-        run.value(Term::Global(eq_nat), &[left.clone(), right.clone()])?
+        run.value(Term::Global(eq_nat), &[*left, *right])?
     };
     let branches = decision_branches(cx, scope, &decision)?;
     Ok((decision, branches))
@@ -2494,12 +2514,12 @@ fn decision_of(
 /// constructor, `Eq(left, right)` or its negation, and then the hypothesis
 /// of the branch, `Eq(eq_nat(left, right), .Yes(field))` or `.No`, as every
 /// branch has (`lang.md` 2.6). Both are hypotheses of the side.
-fn under_split<T>(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    (left, right): (&Value, &Value),
+fn under_split<'r, T>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    (left, right): (&Value<'r>, &Value<'r>),
     holds: bool,
-    inside: impl FnOnce(&mut Cx, &mut Scope<'_>) -> Result<T, CoreError>,
+    inside: impl FnOnce(&mut Cx<'r>, &mut Scope<'_, 'r>) -> Result<T, CoreError>,
 ) -> Result<T, CoreError> {
     let (decision, branches) = decision_of(cx, scope, left, right)?;
     let [yes, no] = &branches;
@@ -2507,41 +2527,38 @@ fn under_split<T>(
     let hypothesis = split_hypothesis(cx, scope, left, right, holds)?;
     under(cx, scope, hypothesis, |cx, scope| {
         let field = Value::var(Lvl(scope.depth().0.saturating_sub(1)));
-        let matched = branch.equation(&decision, field);
+        let matched = branch.equation(cx.region(), &decision, field);
         under(cx, scope, matched, inside)
     })
 }
 
 /// One branch of the `match` on a decision: its constructor, and what the
 /// equation it owes needs to be written.
-struct DecisionBranch {
+struct DecisionBranch<'r> {
     ctor: CtorId,
     /// `Eq` of the prelude.
     eq: TypeConId,
     /// The type of the decision, `Dec(P)`.
-    decision: Value,
+    decision: Value<'r>,
     /// Its parameter `P`.
-    of: Value,
+    of: Value<'r>,
 }
 
-impl DecisionBranch {
+impl<'r> DecisionBranch<'r> {
     /// `Eq(Dec(P), scrutinee, .C(field))`: the hypothesis of the branch.
-    fn equation(&self, scrutinee: &Value, field: Value) -> Value {
-        let taken = Value::Ctor(self.ctor, ThinRc::from(vec![self.of.clone(), field]));
-        Value::TypeCon(
-            self.eq,
-            ThinRc::from(vec![self.decision.clone(), scrutinee.clone(), taken]),
-        )
+    fn equation(&self, region: &'r Region, scrutinee: &Value<'r>, field: Value<'r>) -> Value<'r> {
+        let taken = Value::Ctor(self.ctor, region.run(vec![self.of, field]));
+        Value::TypeCon(self.eq, region.run(vec![self.decision, *scrutinee, taken]))
     }
 }
 
 /// The two branches of a `match` on `decision`, a `Dec`: `Yes` first and
 /// `No` second, the order the prelude declares them in.
-fn decision_branches(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    decision: &Value,
-) -> Result<[DecisionBranch; 2], CoreError> {
+fn decision_branches<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    decision: &Value<'r>,
+) -> Result<[DecisionBranch<'r>; 2], CoreError> {
     let ty = type_of_value(cx, scope, decision)?;
     let ty = force_at(cx, ty, 0)?;
     let Value::TypeCon(dec, args) = &ty else {
@@ -2562,20 +2579,20 @@ fn decision_branches(
     let branch = |ctor: CtorId| DecisionBranch {
         ctor,
         eq,
-        decision: ty.clone(),
-        of: of.clone(),
+        decision: ty,
+        of: *of,
     };
     Ok([branch(*yes), branch(*no)])
 }
 
 /// `Eq(Nat, left, right)`, or its negation.
-fn split_hypothesis(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    left: &Value,
-    right: &Value,
+fn split_hypothesis<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    left: &Value<'r>,
+    right: &Value<'r>,
     holds: bool,
-) -> Result<Value, CoreError> {
+) -> Result<Value<'r>, CoreError> {
     let mut gathered = Gathered::default();
     let mut run = Run {
         cx,
@@ -2593,12 +2610,12 @@ fn split_hypothesis(
 /// `match scrutinee { .Yes(proof) { yes } .No(refutation) { no } }` of type
 /// `goal`, erased. Each body stands under the field of its constructor and
 /// then the hypothesis of its branch, `Eq(scrutinee, .C(field))`.
-fn decision_match(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
+fn decision_match<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
     scrutinee: TermId,
-    goal: &Value,
-    branches: &[DecisionBranch; 2],
+    goal: &Value<'r>,
+    branches: &[DecisionBranch<'r>; 2],
     (yes, no): (TermId, TermId),
 ) -> Result<TermId, CoreError> {
     let decision = eval_at(cx, scope.locals.env(), scrutinee, 0)?;
@@ -2614,7 +2631,7 @@ fn decision_match(
     let mut made = Vec::with_capacity(2);
     for (branch, body) in branches.iter().zip([yes, no]) {
         // The hypothesis stands under the field.
-        let matched = branch.equation(&decision, Value::var(depth));
+        let matched = branch.equation(cx.region(), &decision, Value::var(depth));
         let ty = quote_at(cx, inner, &matched, QuoteMode::Folded, 0)?;
         let names = cx.store_mut().add_names(&[]);
         let hypotheses =
@@ -2641,14 +2658,14 @@ fn decision_match(
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }
 
-fn reach_at(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    term: &Value,
+fn reach_at<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    term: &Value<'r>,
     want: Option<CtorId>,
-    cases: &mut Vec<(Value, Value, bool)>,
+    cases: &mut Vec<(Value<'r>, Value<'r>, bool)>,
     splits: &mut u32,
-) -> Result<Reach, CoreError> {
+) -> Result<Reach<'r>, CoreError> {
     let normal = normalize(cx, scope, term)?;
     let reached = match want {
         Some(want) => {
@@ -2668,24 +2685,21 @@ fn reach_at(
             },
         });
     }
-    let Some((left, right)) = normal.undecided.clone() else {
+    let Some((left, right)) = normal.undecided else {
         return Ok(Reach::Fails {
             cases: cases.clone(),
             normal,
         });
     };
     if *splits >= MAX_SPLITS {
-        let mut pairs: Vec<(Value, Value)> = cases
-            .iter()
-            .map(|(a, b, _)| (a.clone(), b.clone()))
-            .collect();
+        let mut pairs: Vec<(Value, Value)> = cases.iter().map(|(a, b, _)| (*a, *b)).collect();
         pairs.push((left, right));
         return Ok(Reach::Limit { pairs });
     }
     *splits = splits.saturating_add(1);
     let mut sides = Vec::with_capacity(2);
     for holds in [true, false] {
-        cases.push((left.clone(), right.clone(), holds));
+        cases.push((left, right, holds));
         let answer = under_split(cx, scope, (&left, &right), holds, |cx, scope| {
             reach_at(cx, scope, term, want, cases, splits)
         });
@@ -2711,15 +2725,15 @@ fn reach_at(
 
 /// Runs `inside` with one more binder in scope, of type `hypothesis`, which
 /// is one more hypothesis.
-fn under<T>(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    hypothesis: Value,
-    inside: impl FnOnce(&mut Cx, &mut Scope<'_>) -> Result<T, CoreError>,
+fn under<'r, T>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    hypothesis: Value<'r>,
+    inside: impl FnOnce(&mut Cx<'r>, &mut Scope<'_, 'r>) -> Result<T, CoreError>,
 ) -> Result<T, CoreError> {
     let binders = scope.locals.len();
     let facts = scope.hypotheses.len();
-    let level = scope.locals.push_bound(hypothesis.clone());
+    let level = scope.locals.push_bound(hypothesis);
     scope.hypotheses.push((Value::var(level), hypothesis));
     let answer = inside(cx, scope);
     scope.locals.truncate(binders);
@@ -2736,12 +2750,12 @@ fn under<T>(
 /// A read that needs a split is full when every side gives `.Init` of one
 /// value, and the proof is then the `match` of [`join`]. A read whose value
 /// differs on the sides has no single value and is not full.
-pub fn full(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    cells: &Value,
-    i: &Value,
-) -> Result<Option<(Value, TermId)>, CoreError> {
+pub fn full<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    cells: &Value<'r>,
+    i: &Value<'r>,
+) -> Result<Option<(Value<'r>, TermId)>, CoreError> {
     let names = *scope.names;
     let list_ty = type_of_value(cx, scope, cells)?;
     let Value::TypeCon(list, args) = force_at(cx, list_ty, 0)? else {
@@ -2753,7 +2767,7 @@ pub fn full(
     if list != names.list {
         return Ok(None);
     }
-    let Value::TypeCon(cell, args) = force_at(cx, content_ty.clone(), 0)? else {
+    let Value::TypeCon(cell, args) = force_at(cx, *content_ty, 0)? else {
         return Ok(None);
     };
     let [t] = args.as_ref() else {
@@ -2772,11 +2786,11 @@ pub fn full(
 
 /// The same for one content: the content of a pointee, or a
 /// `content_at` already written out.
-pub fn full_content(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    content: &Value,
-) -> Result<Option<(Value, TermId)>, CoreError> {
+pub fn full_content<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    content: &Value<'r>,
+) -> Result<Option<(Value<'r>, TermId)>, CoreError> {
     let names = *scope.names;
     let normal = normalize(cx, scope, content)?;
     let Some(steps) = proof_of(cx, scope, &normal)? else {
@@ -2818,14 +2832,14 @@ pub fn full_content(
 }
 
 /// `v` when the value is `.Init(v)`.
-pub(crate) fn init_value(
-    cx: &Cx,
+pub(crate) fn init_value<'r>(
+    cx: &Cx<'r>,
     names: &ContentNames,
-    value: &Value,
-) -> Result<Option<Value>, CoreError> {
+    value: &Value<'r>,
+) -> Result<Option<Value<'r>>, CoreError> {
     Ok(match parts(cx, value, 0)? {
         Some((Callee::Ctor(id), args)) if id == names.init => match args.as_slice() {
-            [_, v] => Some(v.clone()),
+            [_, v] => Some(*v),
             _ => None,
         },
         _ => None,
@@ -2834,11 +2848,11 @@ pub(crate) fn init_value(
 
 /// A term `.Init(v)` equal to `term` by the `Eq` hypotheses in scope, with
 /// `v`, that term, and the proof of the equality.
-fn closure_init(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    term: &Value,
-) -> Result<Option<(Value, Value, TermId)>, CoreError> {
+fn closure_init<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    term: &Value<'r>,
+) -> Result<Option<(Value<'r>, Value<'r>, TermId)>, CoreError> {
     let names = *scope.names;
     let depth = scope.depth();
     let mut closure = Closure::new();
@@ -2918,16 +2932,16 @@ fn closure_init(
 /// forms and a proof that they are equal, `sym` of the steps on the left, the
 /// hypothesis, then the steps on the right. `None` when a lemma of equality
 /// is missing from the prelude.
-fn normal_hypothesis(
-    cx: &mut Cx,
-    scope: &mut Scope<'_>,
-    ty: &Value,
-    (left, right): (Value, Value),
+fn normal_hypothesis<'r>(
+    cx: &mut Cx<'r>,
+    scope: &mut Scope<'_, 'r>,
+    ty: &Value<'r>,
+    (left, right): (Value<'r>, Value<'r>),
     proof: TermId,
-) -> Result<Option<(Value, Value, TermId)>, CoreError> {
+) -> Result<Option<(Value<'r>, Value<'r>, TermId)>, CoreError> {
     let mut proof = proof;
     let on_right = normalize(cx, scope, &right)?;
-    let right_normal = on_right.term.clone();
+    let right_normal = on_right.term;
     if !on_right.steps.is_empty() {
         let Some(steps) = proof_of(cx, scope, &on_right)? else {
             return Ok(None);
@@ -2935,7 +2949,7 @@ fn normal_hypothesis(
         proof = trans(cx, scope, ty, (&left, &right, &right_normal), proof, steps)?;
     }
     let on_left = normalize(cx, scope, &left)?;
-    let left_normal = on_left.term.clone();
+    let left_normal = on_left.term;
     if !on_left.steps.is_empty() {
         let Some(steps) = proof_of(cx, scope, &on_left)? else {
             return Ok(None);

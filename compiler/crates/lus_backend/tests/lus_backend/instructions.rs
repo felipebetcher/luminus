@@ -48,6 +48,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
+use lus_core::region::Region;
 use lus_core::term::{Binder, SortClass, Written};
 use lus_core::testing::{Builder, Scope};
 use lus_core::value::{Env, Value};
@@ -384,8 +385,9 @@ impl Hand {
 
     /// Lowers what the roots reach, for the target of this machine.
     fn lower(mut self, roots: &[GlobalId]) -> Program {
+        let region = Region::new();
         let mut levels = self.b.level_graph();
-        let mut cx = self.b.take_cx();
+        let mut cx = self.b.take_cx(&region);
         // Every definition written here runs, as the checker would find.
         let info = CheckInfo {
             erased: vec![Kind::Runs; cx.signature().global_count() as usize],
@@ -3301,18 +3303,18 @@ fn a_byte_is_a_b8_where_llvm_has_the_byte_type() {
 /// qualified name, which says which name of the table of the library it is.
 /// The table reads that name and the types of a call, so each extern is
 /// declared at a type of no interest.
-struct Rows {
+struct Rows<'r> {
     b: Builder,
-    cx: Cx,
+    cx: Cx<'r>,
     levels: LevelGraph,
-    table: Leaves,
+    table: Leaves<'r>,
     externs: Externs,
     ids: BTreeMap<&'static str, GlobalId>,
-    types: BTreeMap<&'static str, Value>,
+    types: BTreeMap<&'static str, Value<'r>>,
 }
 
-impl Rows {
-    fn new() -> Rows {
+impl<'r> Rows<'r> {
+    fn new(region: &'r Region) -> Rows<'r> {
         let mut b = Builder::new();
         let mut qualified = BTreeMap::new();
         let mut terms = Vec::new();
@@ -3389,7 +3391,7 @@ impl Rows {
             b.note_known(*id, name);
         }
         let levels = b.level_graph();
-        let cx = b.take_cx();
+        let cx = b.take_cx(region);
         let types = terms
             .into_iter()
             .map(|(name, term)| {
@@ -3411,7 +3413,7 @@ impl Rows {
         }
     }
 
-    fn ty(&self, name: &str) -> Value {
+    fn ty(&self, name: &str) -> Value<'r> {
         self.types
             .get(name)
             .cloned()
@@ -3419,7 +3421,7 @@ impl Rows {
     }
 
     /// An argument that holds nothing at runtime.
-    fn erased(&self) -> ExternArg {
+    fn erased(&self) -> ExternArg<'r> {
         ExternArg {
             presence: Presence::Erased,
             ty: self.ty("u64"),
@@ -3428,7 +3430,7 @@ impl Rows {
     }
 
     /// A `Type` argument.
-    fn of_type(&self, name: &str) -> ExternArg {
+    fn of_type(&self, name: &str) -> ExternArg<'r> {
         ExternArg {
             presence: Presence::Erased,
             ty: self.ty("u64"),
@@ -3437,7 +3439,7 @@ impl Rows {
     }
 
     /// An argument of that type, in the program.
-    fn runtime(&self, name: &str) -> ExternArg {
+    fn runtime(&self, name: &str) -> ExternArg<'r> {
         ExternArg {
             presence: Presence::Leaves,
             ty: self.ty(name),
@@ -3446,13 +3448,13 @@ impl Rows {
     }
 
     /// Plans a call of an extern of the library with these arguments.
-    fn plan(&mut self, qualified: &str, args: &[ExternArg]) -> Plan {
+    fn plan(&mut self, qualified: &str, args: &[ExternArg<'r>]) -> Plan {
         self.try_plan(qualified, args)
             .unwrap_or_else(|error| panic!("{qualified} is planned: {error:?}"))
     }
 
     /// The same, or why the table refuses the call.
-    fn try_plan(&mut self, qualified: &str, args: &[ExternArg]) -> Result<Plan, LowerError> {
+    fn try_plan(&mut self, qualified: &str, args: &[ExternArg<'r>]) -> Result<Plan, LowerError> {
         let id = *self.ids.get(qualified).expect("the extern is declared");
         let result = self.ty("u64");
         let call = ExternCall {
@@ -3498,7 +3500,7 @@ struct BytePlans {
 }
 
 impl BytePlans {
-    fn new(rows: &mut Rows) -> BytePlans {
+    fn new(rows: &mut Rows<'_>) -> BytePlans {
         let (erased, cell, raw) = (
             rows.erased(),
             rows.runtime("Ref(u64)"),
@@ -3619,7 +3621,8 @@ fn one(function: &mut FunctionBuilder<'_>, op: Op) -> ValueId {
 /// when the address that was copied byte by byte does not read what `cell`
 /// holds.
 fn bytes_program() -> Program {
-    let mut rows = Rows::new();
+    let region = Region::new();
+    let mut rows = Rows::new(&region);
     let plans = BytePlans::new(&mut rows);
     let builder = rows.table.builder_mut();
     let exit = builder
@@ -3862,7 +3865,8 @@ fn bytes_program() -> Program {
 
 #[test]
 fn u8_and_byte_are_one_leaf_each_of_the_table_of_declared_types() {
-    let mut rows = Rows::new();
+    let region = Region::new();
+    let mut rows = Rows::new(&region);
     assert_eq!(rows.leaves("u8"), vec![Ty::I8]);
     assert_eq!(rows.leaves("Byte"), vec![Ty::Byte]);
     assert_eq!(rows.leaves("Ref(Byte)"), vec![Ty::Ptr]);
@@ -3963,7 +3967,8 @@ fn the_interpreter_refuses_a_memcpy_between_two_ranges_that_overlap() {
 
 #[test]
 fn a_c_symbol_takes_a_u8_as_a_number_of_eight_bits_and_a_byte_as_a_byte() {
-    let mut rows = Rows::new();
+    let region = Region::new();
+    let mut rows = Rows::new(&region);
     let found = rows.try_plan("hand.putc", &[rows.runtime("u8")]);
     assert!(found.is_ok(), "{found:?}");
     let params = |rows: &Rows| {

@@ -21,6 +21,7 @@ use lus_core::ids::Mark;
 use lus_core::ids::{GlobalId, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
+use lus_core::region::Region;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{SortClass, Unfold, Written};
 use lus_core::testing::Prelude;
@@ -74,7 +75,7 @@ impl Files for WithMain {
 
 /// What a test reads of one checked run.
 struct Lib<'a> {
-    cx: &'a mut Cx,
+    cx: &'a mut Cx<'static>,
     levels: &'a mut LevelGraph,
     info: CheckInfo,
     /// The text of the name of every global, type and constructor.
@@ -179,7 +180,7 @@ fn ok<T>(result: Result<T, LowerError>) -> T {
 }
 
 /// The value of a closed term.
-fn closed(cx: &Cx, term: TermId) -> Value {
+fn closed<'r>(cx: &Cx<'r>, term: TermId) -> Value<'r> {
     match eval(cx, &Env::empty(), term) {
         Ok(value) => value,
         Err(error) => panic!("the core said: {error}"),
@@ -187,7 +188,7 @@ fn closed(cx: &Cx, term: TermId) -> Value {
 }
 
 /// The value of a term of the scope.
-fn value_in(cx: &Cx, scope: &Scope, term: TermId) -> Value {
+fn value_in<'r>(cx: &Cx<'r>, scope: &Scope<'r>, term: TermId) -> Value<'r> {
     match eval(cx, scope.env(), term) {
         Ok(value) => value,
         Err(error) => panic!("the core said: {error}"),
@@ -275,9 +276,9 @@ impl Recursive {
 
 /// Lowers one instance as far as its one call: pushes it, opens its scope,
 /// evaluates the argument of the call there, and enters what the call asks.
-fn lower_call(
-    instances: &mut Instances,
-    cx: &mut Cx,
+fn lower_call<'r>(
+    instances: &mut Instances<'r>,
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     instance: &Instance,
     callee: GlobalId,
@@ -287,9 +288,9 @@ fn lower_call(
 }
 
 /// The same, for a call of several arguments.
-fn lower_call_with(
-    instances: &mut Instances,
-    cx: &mut Cx,
+fn lower_call_with<'r>(
+    instances: &mut Instances<'r>,
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     instance: &Instance,
     callee: GlobalId,
@@ -297,7 +298,7 @@ fn lower_call_with(
 ) -> Result<u32, LowerError> {
     ok(instances.push_stack(instance));
     let (scope, _) = ok(Scope::of_instance(cx, levels, instances.keys(), instance));
-    let values: Vec<Value> = arguments
+    let values: Vec<Value<'r>> = arguments
         .iter()
         .map(|argument| value_in(cx, &scope, *argument))
         .collect();
@@ -309,15 +310,16 @@ fn lower_call_with(
 
 #[test]
 fn a_definition_that_calls_itself_at_a_larger_type_is_refused() {
+    let region = Region::new();
     let mut r = Recursive::new();
     let f = r.declare("f");
     let argument = r.list_of_t();
     r.calls(f, f, argument);
     let nat = r.p.nat_ty;
     let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx();
+    let mut cx = r.p.b.take_cx(&region);
     let mut instances = ok(Instances::new(&cx));
-    let scope = Scope::new();
+    let scope = Scope::new(&region);
     let at_nat = closed(&cx, nat);
     let first = ok(instances.instance_of(&mut cx, &mut levels, &scope, f, &[at_nat]));
     assert_eq!(
@@ -350,6 +352,7 @@ fn a_definition_that_calls_itself_at_a_larger_type_is_refused() {
 
 #[test]
 fn a_recursion_at_a_larger_type_names_its_types_as_the_source_writes_them() {
+    let region = Region::new();
     // f(T) calls f(List(T)), first at `u8 = Integer(.Unsigned, .W8)`. Both
     // instances are written with `u8`, not with the type it unfolds to, and
     // the call is still found to ask for a larger type.
@@ -373,7 +376,7 @@ fn a_recursion_at_a_larger_type_names_its_types_as_the_source_writes_them() {
     let u8_id = r.p.b.define("u8", many, body);
     let u8_ty = r.p.b.global(u8_id);
     let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx();
+    let mut cx = r.p.b.take_cx(&region);
     let builder = &r.p.b;
     let names = |name: Name| builder.text(name);
     let printer = Printer {
@@ -382,7 +385,7 @@ fn a_recursion_at_a_larger_type_names_its_types_as_the_source_writes_them() {
     };
     let mut instances = ok(Instances::new(&cx));
     let at_u8 = closed(&cx, u8_ty);
-    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_u8]));
+    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &[at_u8]));
     assert_eq!(
         instances.enter(&cx, printer, first.clone(), Origin(1)),
         Ok(0)
@@ -412,6 +415,7 @@ fn a_recursion_at_a_larger_type_names_its_types_as_the_source_writes_them() {
 
 #[test]
 fn a_cycle_of_forward_declarations_is_one_recursion() {
+    let region = Region::new();
     // f(T) calls g(List(T)), and g(T) calls f(T).
     let mut r = Recursive::new();
     let f = r.declare("f");
@@ -422,11 +426,11 @@ fn a_cycle_of_forward_declarations_is_one_recursion() {
     r.calls(g, f, same);
     let nat = r.p.nat_ty;
     let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx();
+    let mut cx = r.p.b.take_cx(&region);
     let mut instances = ok(Instances::new(&cx));
     assert_eq!(instances.group_of(f), instances.group_of(g));
     let at_nat = closed(&cx, nat);
-    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_nat]));
+    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &[at_nat]));
     assert_eq!(
         instances.enter(&cx, PRINTER, first.clone(), Origin(1)),
         Ok(0)
@@ -451,6 +455,7 @@ fn a_cycle_of_forward_declarations_is_one_recursion() {
 
 #[test]
 fn a_call_at_the_same_type_or_a_smaller_one_is_no_recursion_at_a_larger_type() {
+    let region = Region::new();
     let mut r = Recursive::new();
     let f = r.declare("f");
     let same = r.p.b.var(0);
@@ -460,11 +465,12 @@ fn a_call_at_the_same_type_or_a_smaller_one_is_no_recursion_at_a_larger_type() {
     let head = r.p.b.type_con(list);
     let list_of_nat = r.p.b.app(head, &[nat]);
     let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx();
+    let mut cx = r.p.b.take_cx(&region);
     let mut instances = ok(Instances::new(&cx));
     // f(List(Nat)) calls f(Nat), which is smaller, and f(Nat) calls itself.
     let at_list = closed(&cx, list_of_nat);
-    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_list]));
+    let first =
+        ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &[at_list]));
     assert_eq!(
         instances.enter(&cx, PRINTER, first.clone(), Origin(1)),
         Ok(0)
@@ -474,7 +480,8 @@ fn a_call_at_the_same_type_or_a_smaller_one_is_no_recursion_at_a_larger_type() {
     };
     ok(instances.push_stack(&lowering));
     let at_nat = closed(&cx, nat);
-    let smaller = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_nat]));
+    let smaller =
+        ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &[at_nat]));
     assert_eq!(
         instances.enter(&cx, PRINTER, smaller.clone(), Origin(2)),
         Ok(1)
@@ -493,6 +500,7 @@ fn a_call_at_the_same_type_or_a_smaller_one_is_no_recursion_at_a_larger_type() {
 
 #[test]
 fn two_definitions_of_one_name_get_two_names() {
+    let region = Region::new();
     let mut r = Recursive::new();
     let nat = r.p.nat_ty;
     let zero = r.p.unary(0);
@@ -511,7 +519,7 @@ fn two_definitions_of_one_name_get_two_names() {
             .map(|(_, text)| text.clone())
             .unwrap_or_default()
     };
-    let cx = r.p.b.take_cx();
+    let cx = r.p.b.take_cx(&region);
     let by_id: Vec<(GlobalId, String)> = [one, other, f]
         .iter()
         .filter_map(|id| Some((*id, names(cx.signature().global(*id)?.name))))
@@ -595,12 +603,13 @@ fn run_calls(
     call: (TermId, TermId),
     steps: usize,
 ) -> Result<usize, LowerError> {
+    let region = Region::new();
     let mut r = r;
     let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx();
+    let mut cx = r.p.b.take_cx(&region);
     let mut instances = ok(Instances::new(&cx));
     let args = [closed(&cx, start.0), closed(&cx, start.1)];
-    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &args));
+    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &args));
     ok(instances.enter(&cx, PRINTER, first, Origin(1)));
     for _ in 0..steps {
         let Some(lowering) = instances.next() else {
@@ -651,6 +660,7 @@ fn a_swap_that_grows_one_side_is_refused() {
 
 #[test]
 fn a_chain_past_the_bound_is_refused() {
+    let region = Region::new();
     // f(T) calls itself; here the chain is made by hand, at `Tag(0)`,
     // `Tag(1)`, and so on: no type contains another, so only the bound
     // stops it.
@@ -669,11 +679,18 @@ fn a_chain_past_the_bound_is_refused() {
         tags.push(r.p.b.app(head, &[literal]));
     }
     let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx();
+    let mut cx = r.p.b.take_cx(&region);
     let mut instances = ok(Instances::new(&cx));
-    let mut instance_at = |cx: &mut Cx, instances: &mut Instances, term: TermId| {
-        let value = closed(cx, term);
-        ok(instances.instance_of(cx, &mut levels, &Scope::new(), f, &[value]))
+    let mut instance_at = |cx: &mut _, instances: &mut _, term: TermId| {
+        let value = closed(&*cx, term);
+        ok(Instances::instance_of(
+            instances,
+            cx,
+            &mut levels,
+            &Scope::new(&region),
+            f,
+            &[value],
+        ))
     };
     let first = instance_at(&mut cx, &mut instances, tags[0]);
     assert_eq!(
@@ -713,6 +730,7 @@ fn a_chain_past_the_bound_is_refused() {
 
 #[test]
 fn a_parameter_of_function_type_fixes_nothing_in_an_instance() {
+    let region = Region::new();
     // h(k: function (x: Word) -> Word, T: Type) is called with a named
     // function and with a lambda: both are one instance, keyed by `T` alone,
     // since a function value is a code address (`lang.md` 5). `Word` is a
@@ -744,17 +762,17 @@ fn a_parameter_of_function_type_fixes_nothing_in_an_instance() {
     let same = r.p.b.define("same", ty, body);
     let named = r.p.b.global(same);
     let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx();
+    let mut cx = r.p.b.take_cx(&region);
     let mut instances = ok(Instances::new(&cx));
     let at_nat = closed(&cx, at_nat);
     let mut made = Vec::new();
     for function in [lambda, named] {
         let value = closed(&cx, function);
-        let args = [value, at_nat.clone()];
+        let args = [value, at_nat];
         made.push(ok(instances.instance_of(
             &mut cx,
             &mut levels,
-            &Scope::new(),
+            &Scope::new(&region),
             h,
             &args,
         )));
@@ -779,6 +797,7 @@ fn a_parameter_of_function_type_fixes_nothing_in_an_instance() {
 
 #[test]
 fn an_instance_and_a_global_of_a_like_name_do_not_meet() {
+    let region = Region::new();
     let mut r = Recursive::new();
     let f = r.declare("f");
     let nat = r.p.nat_ty;
@@ -787,7 +806,7 @@ fn an_instance_and_a_global_of_a_like_name_do_not_meet() {
     let head = r.p.b.type_con(r.list);
     let list_nat = r.p.b.app(head, &[nat]);
     let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx();
+    let mut cx = r.p.b.take_cx(&region);
     let names = move |id: GlobalId| {
         if id == f {
             "f".to_string()
@@ -800,7 +819,8 @@ fn an_instance_and_a_global_of_a_like_name_do_not_meet() {
     let mut instances = ok(Instances::new(&cx));
     for term in [nat, list_nat] {
         let value = closed(&cx, term);
-        let made = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[value]));
+        let made =
+            ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &[value]));
         ok(instances.enter(&cx, PRINTER, made, Origin(1)));
     }
     let plain = Instance {

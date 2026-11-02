@@ -29,18 +29,26 @@ fn declared(b: &mut Builder, name: &str, sort: SortClass) -> (GlobalId, TermId) 
 
 /// What `Objective` says of a type that stands under variables of the
 /// given types, each type under the variables before it.
-fn judged(cx: &mut Cx, types: &[TermId], ty: TermId) -> Objective {
+fn judged<'r>(cx: &mut Cx<'r>, types: &[TermId], ty: TermId) -> Objective<'r> {
     judged_with(cx, types, ty, &[])
 }
 
 /// The same, with a fact `Objective(P)` in scope for each `P` of `known`,
 /// each written under all the variables.
-fn judged_with(cx: &mut Cx, types: &[TermId], ty: TermId, known: &[TermId]) -> Objective {
+fn judged_with<'r>(
+    cx: &mut Cx<'r>,
+    types: &[TermId],
+    ty: TermId,
+    known: &[TermId],
+) -> Objective<'r> {
     let mut env = Env::empty();
     let mut values = Vec::new();
     for (level, &written) in types.iter().enumerate() {
         values.push(ok(eval(cx, &env, written)));
-        env = env.push(Value::var(Lvl(u32::try_from(level).unwrap_or(u32::MAX))));
+        env = env.push(
+            cx.region(),
+            Value::var(Lvl(u32::try_from(level).unwrap_or(u32::MAX))),
+        );
     }
     let value = ok(eval(cx, &env, ty));
     let known: Vec<Value> = known.iter().map(|&of| ok(eval(cx, &env, of))).collect();
@@ -68,7 +76,8 @@ fn a_declared_type_is_objective_by_its_class_unless_the_library_names_it() {
     b.signature.set_objective(stake, true);
     b.signature.set_objective(thread, true);
     b.signature.set_objective(seen, false);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     assert!(matches!(judged(&mut cx, &[], word), Objective::Yes));
     // A declared type of class `1` may hold a token, so only the list
     // says that one is objective.
@@ -101,7 +110,8 @@ fn a_type_under_a_stamp_is_objective_whatever_it_is() {
         .set(Known::AtomicAt, Found::Global(at));
     let head = b.global(at);
     let stamped = b.app(head, &[token, none]);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     assert!(matches!(judged(&mut cx, &[], stamped), Objective::Yes));
 }
 
@@ -117,7 +127,8 @@ fn a_tuple_type_is_objective_when_every_field_is() {
     let first = b.binder(Mark::Many, "first", fact);
     let held = b.binder(Mark::Many, "held", token);
     let holds = b.tuple_ty(&[first, held]);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     assert!(matches!(judged(&mut cx, &[], fine), Objective::Yes));
     // The part that is not objective is the token, under the field before
     // it.
@@ -148,7 +159,8 @@ fn a_type_used_once_is_read_field_by_field() {
     b.declare_ctor(pair, "Pair", &[first, second], &[]);
     let vec_ty = b.type_con(vec);
     let pair_ty = b.type_con(pair);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     match judged(&mut cx, &[], vec_ty) {
         Objective::No(part) => assert_eq!(part.path.len(), 1),
         other => panic!("{other:?}"),
@@ -168,7 +180,8 @@ fn a_type_of_class_many_is_read_field_by_field() {
     b.declare_ctor(dec, "Yes", &[proof], &[]);
     b.declare_ctor(dec, "No", &[], &[]);
     let dec_ty = b.type_con(dec);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     match judged(&mut cx, &[], dec_ty) {
         Objective::No(part) => assert_eq!(part.path.len(), 1),
         other => panic!("{other:?}"),
@@ -196,7 +209,8 @@ fn a_fact_in_scope_answers_for_what_is_not_decided() {
     let head = b.global(former);
     let variable = b.var(0);
     let subject = b.app(head, &[variable]);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     assert!(matches!(
         judged(&mut cx, &[tracked], holds),
         Objective::Open(_)
@@ -213,7 +227,8 @@ fn a_function_type_is_objective() {
     let (_, token) = declared(&mut b, "Heap", SortClass::Tracked);
     let held = b.binder(Mark::Many, "held", token);
     let function = b.tracked_pi(&[held], token);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     assert!(matches!(judged(&mut cx, &[], function), Objective::Yes));
 }
 
@@ -226,7 +241,8 @@ fn a_type_variable_is_not_decided_whatever_its_sort() {
     let tracked = b.sort_of(SortClass::Tracked);
     let any = b.sort();
     let variable = b.var(0);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     // No sort decides it: a type of class `*` may hold a fact of one thread.
     for sort in [many, one, zero, tracked, any] {
         assert!(matches!(
@@ -251,7 +267,8 @@ fn a_stuck_match_is_objective_when_each_branch_is() {
     let scrutinee = b.var(0);
     let motive = b.sort();
     let mixed = b.match_on(scrutinee, bool_ty, motive, &[(yes, fact), (no, token)]);
-    let mut cx = b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = b.take_cx(&region);
     assert!(matches!(judged(&mut cx, &[flag_ty], facts), Objective::Yes));
     assert!(matches!(
         judged(&mut cx, &[flag_ty], mixed),

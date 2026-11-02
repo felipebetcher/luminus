@@ -44,6 +44,7 @@
 //! attempt, and the work is at most twice the work of comparing the unfolded
 //! forms. This is the scheme of smalltt.
 
+use crate::region::Region;
 use std::fmt;
 
 use crate::children::branch_fields;
@@ -67,7 +68,7 @@ use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Identity, Spine};
 
 /// What a comparison says about two values.
 #[derive(Clone, Debug)]
-pub enum Conv {
+pub enum Conv<'r> {
     /// They are the same value.
     Equal,
     /// They are not. The two values are the sub-values where the difference
@@ -75,9 +76,9 @@ pub enum Conv {
     /// were compared.
     Different {
         /// The sub-value on the left.
-        left: Value,
+        left: Value<'r>,
         /// The sub-value on the right.
-        right: Value,
+        right: Value<'r>,
         /// How to get to them, outermost step first.
         path: Vec<Step>,
         /// The binders the comparison went under to reach them, outermost
@@ -92,7 +93,7 @@ pub enum Conv {
     Stuck(MetaId),
 }
 
-impl Conv {
+impl<'r> Conv<'r> {
     /// True for `Equal` only.
     pub fn is_equal(&self) -> bool {
         matches!(self, Conv::Equal)
@@ -174,31 +175,31 @@ pub struct ConvAt {
 /// means the handler settled it, and `Some(Conv::Equal)` usually means it
 /// solved the meta; `None` means it does not solve, and the answer is
 /// [`Conv::Stuck`].
-pub trait FlexHandler {
+pub trait FlexHandler<'r> {
     /// Settles the meta of `flexible`, applied to its spine, against `other`,
     /// or declines. It gets `&mut Cx` because solving writes to the
     /// metavariables and to the terms.
     fn flex(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         at: ConvAt,
-        flexible: (MetaId, &Spine),
-        other: &Value,
-    ) -> Result<Option<Conv>, CoreError>;
+        flexible: (MetaId, &Spine<'r>),
+        other: &Value<'r>,
+    ) -> Result<Option<Conv<'r>>, CoreError>;
 }
 
 /// The handler of the core: it never solves, so every unsolved meta a
 /// comparison meets makes the answer [`Conv::Stuck`].
 pub struct NoSolving;
 
-impl FlexHandler for NoSolving {
+impl<'r> FlexHandler<'r> for NoSolving {
     fn flex(
         &mut self,
-        _cx: &mut Cx,
+        _cx: &mut Cx<'r>,
         _at: ConvAt,
-        _flexible: (MetaId, &Spine),
-        _other: &Value,
-    ) -> Result<Option<Conv>, CoreError> {
+        _flexible: (MetaId, &Spine<'r>),
+        _other: &Value<'r>,
+    ) -> Result<Option<Conv<'r>>, CoreError> {
         Ok(None)
     }
 }
@@ -235,7 +236,7 @@ struct ApartUnder {
 }
 
 impl ApartUnder {
-    fn now(cx: &Cx) -> ApartUnder {
+    fn now<'r>(cx: &Cx<'r>) -> ApartUnder {
         ApartUnder {
             changes: cx.metas().changes(),
             rewrites: cx.store().rewrites(),
@@ -269,12 +270,12 @@ impl ApartUnder {
 /// # Called by
 ///
 /// `crate::arith::translate::Translation::convertible`.
-pub fn converts_unsolved(
-    cx: &mut Cx,
+pub fn converts_unsolved<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    left: &Value,
-    right: &Value,
+    left: &Value<'r>,
+    right: &Value<'r>,
 ) -> Result<bool, CoreError> {
     let written = match (
         crate::quote::quote(cx, depth, left, crate::quote::QuoteMode::Folded),
@@ -308,14 +309,14 @@ pub fn converts_unsolved(
 
 /// Whether the values written `left` and `right` under `depth` binders were
 /// found not to convert, with nothing solved, under what stands now.
-fn known_apart(cx: &Cx, depth: Lvl, left: TermId, right: TermId) -> bool {
+fn known_apart<'r>(cx: &Cx<'r>, depth: Lvl, left: TermId, right: TermId) -> bool {
     let apart = cx.apart().borrow();
     apart.under == Some(ApartUnder::now(cx)) && apart.pairs.contains(&(left, right, depth))
 }
 
 /// Keeps that the values written `left` and `right` under `depth` binders
 /// do not convert, with nothing solved, under what stands now.
-fn note_apart(cx: &Cx, depth: Lvl, left: TermId, right: TermId) {
+fn note_apart<'r>(cx: &Cx<'r>, depth: Lvl, left: TermId, right: TermId) {
     let now = ApartUnder::now(cx);
     let mut apart = cx.apart().borrow_mut();
     if apart.under != Some(now) {
@@ -349,14 +350,14 @@ fn note_apart(cx: &Cx, depth: Lvl, left: TermId, right: TermId) {
 /// [`converts_unsolved`], `lus_elab::unify::Unifier::unify`,
 /// `lus_elab::call::converts_as_is`, `lus_elab::block::agreed`,
 /// `lus_elab::holes::Decide::proves_at`.
-pub fn convert(
-    cx: &mut Cx,
+pub fn convert<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     at: ConvAt,
-    left: &Value,
-    right: &Value,
-    flex: &mut dyn FlexHandler,
-) -> Result<Conv, CoreError> {
+    left: &Value<'r>,
+    right: &Value<'r>,
+    flex: &mut dyn FlexHandler<'r>,
+) -> Result<Conv<'r>, CoreError> {
     convert_at(cx, levels, at, left, right, flex, 0)
 }
 
@@ -390,15 +391,15 @@ pub fn convert(
 ///
 /// [`convert`], [`crate::walk::Walk::same`],
 /// `lus_elab::matching::same_type`, `lus_elab::matching::fits_its_binders`.
-pub fn convert_at(
-    cx: &mut Cx,
+pub fn convert_at<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     at: ConvAt,
-    left: &Value,
-    right: &Value,
-    flex: &mut dyn FlexHandler,
+    left: &Value<'r>,
+    right: &Value<'r>,
+    flex: &mut dyn FlexHandler<'r>,
     rec: u32,
-) -> Result<Conv, CoreError> {
+) -> Result<Conv<'r>, CoreError> {
     let mut run = Conversion {
         cx,
         levels,
@@ -481,10 +482,10 @@ impl At {
 
 /// One run of `convert`, with the path it has walked so far and the level
 /// equalities it has gathered.
-struct Conversion<'a> {
-    cx: &'a mut Cx,
+struct Conversion<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
-    flex: &'a mut dyn FlexHandler,
+    flex: &'a mut dyn FlexHandler<'r>,
     /// The steps from the two values that were given to the two that are being
     /// compared now. A `Different` copies it.
     path: Vec<Step>,
@@ -503,7 +504,7 @@ struct Conversion<'a> {
     /// in this run by unfolding, at the depth they were compared at, each
     /// with the two values, which keeps their addresses from being reused
     /// while the pair is kept.
-    same: IdMap<SameKey, (Value, Value)>,
+    same: IdMap<SameKey, (Value<'r>, Value<'r>)>,
     /// The keys of `same` in the order they were found. A pair is taken back
     /// with the level equalities its answer rests on, so a pair kept is
     /// always one whose equalities are in `pending`.
@@ -512,7 +513,7 @@ struct Conversion<'a> {
     asked: u64,
     /// The pairs of shared calls this run found different, each with what it
     /// found (`Seen`).
-    apart: IdMap<Pair, Seen>,
+    apart: IdMap<Pair, Seen<'r>>,
 }
 
 /// Two glued calls by their identity, and the depth they stand at.
@@ -532,17 +533,17 @@ type Pair = (Identity, Identity, Lvl, ConvMode);
 /// What one comparison of a [`Pair`] found: a difference below it, at the
 /// steps and under the binders taken from it. The two values compared are
 /// kept, so that no other value takes their identity while the run lasts.
-struct Seen {
-    _compared: (Value, Value),
-    left: Value,
-    right: Value,
+struct Seen<'r> {
+    _compared: (Value<'r>, Value<'r>),
+    left: Value<'r>,
+    right: Value<'r>,
     path: Vec<Step>,
     under: Vec<Name>,
     /// The count of changes to the solutions when it was found.
     changes: u64,
 }
 
-impl Conversion<'_> {
+impl<'r> Conversion<'_, 'r> {
     // ---- the top of the comparison -----------------------------------------
 
     /// Whether two values are the same. Inside a branch that defines a
@@ -550,7 +551,12 @@ impl Conversion<'_> {
     /// constructor too: a binding is its value (`lang.md` 2.6, 2.7). A type
     /// that names the binding and one that holds its value meet here, and
     /// where the two sides differ each is read so and compared again.
-    fn values(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+    fn values(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         let found = self.values_as_they_are(at, left, right)?;
         if !matches!(found, Conv::Different { .. })
             || self.reading_bound
@@ -564,28 +570,29 @@ impl Conversion<'_> {
         if read_left.is_none() && read_right.is_none() {
             return Ok(found);
         }
-        let left = read_left.unwrap_or_else(|| left.clone());
-        let right = read_right.unwrap_or_else(|| right.clone());
+        let left = read_left.unwrap_or(*left);
+        let right = read_right.unwrap_or(*right);
         self.values(at.deeper()?, &left, &right)
     }
 
     /// `value` read as the constructor of a branch, with the rest of its
     /// spine run on it, where it is stuck on the value of a binding that
     /// branch defined; `None` where it is not.
-    fn read_bound(&mut self, at: At, value: &Value) -> Result<Option<Value>, CoreError> {
-        let forced = force_at(self.cx, value.clone(), at.rec)?;
+    fn read_bound(&mut self, at: At, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
+        let forced = force_at(self.cx, *value, at.rec)?;
         let Value::Rigid(head, spine) = &forced else {
             return Ok(None);
         };
         // A comparison under no more binders than the binding stands at is
         // in a closed scope of its own, whose variables are not the
         // branch's.
-        let bound: Vec<(Value, Value)> = self
+        let bound: Vec<(Value<'r>, Value<'r>)> = self
             .cx
             .bound_values()
             .filter(|(level, _, _)| at.depth > *level)
-            .map(|(_, bound, taken)| (bound.clone(), taken.clone()))
+            .map(|(_, bound, taken)| (*bound, *taken))
             .collect();
+        let region = self.cx.region();
         for (bound, taken) in bound {
             let Value::Rigid(bound_head, bound_spine) = &bound else {
                 continue;
@@ -594,11 +601,11 @@ impl Conversion<'_> {
             if length > spine.len() || !same_rigid_head(head, bound_head) {
                 continue;
             }
-            let before: Vec<Elim> = spine.iter().take(length).cloned().collect();
-            let start = Value::Rigid(head.clone(), Spine::from(before));
+            let elims = spine.as_slice();
+            let start = Value::Rigid(*head, Spine::of(region, &elims[..length]));
             if self.is_bound_value(at, &start, &bound)? {
-                let rest: Vec<Elim> = spine.iter().skip(length).cloned().collect();
-                return apply_spine(self.cx, taken, Spine::from(rest), at.rec).map(Some);
+                let rest = Spine::of(region, &elims[length..]);
+                return apply_spine(self.cx, taken, rest, at.rec).map(Some);
             }
         }
         Ok(None)
@@ -606,7 +613,12 @@ impl Conversion<'_> {
 
     /// Whether `start` is `bound`, every value read as it is and nothing
     /// solved or recorded.
-    fn is_bound_value(&mut self, at: At, start: &Value, bound: &Value) -> Result<bool, CoreError> {
+    fn is_bound_value(
+        &mut self,
+        at: At,
+        start: &Value<'r>,
+        bound: &Value<'r>,
+    ) -> Result<bool, CoreError> {
         let mut run = Conversion {
             cx: &mut *self.cx,
             levels: &mut *self.levels,
@@ -627,9 +639,9 @@ impl Conversion<'_> {
     fn values_as_they_are(
         &mut self,
         at: At,
-        left: &Value,
-        right: &Value,
-    ) -> Result<Conv, CoreError> {
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         let at = at.deeper()?;
         if same_variable(left, right) {
             return Ok(Conv::Equal);
@@ -644,7 +656,7 @@ impl Conversion<'_> {
         // A name the checker gave a value is given to an unknown as the
         // name: it is short where the value is long, and means the value
         // wherever it is in scope (`lang.md` 4.2).
-        let name = |value: &Value| match value {
+        let name = |value: &Value<'r>| match value {
             Value::Rigid(Head::Var(level), spine) => spine.is_empty() && self.cx.is_name(*level),
             _ => false,
         };
@@ -768,7 +780,12 @@ impl Conversion<'_> {
     /// the same difference. It is kept only where the handler was not asked
     /// on the way, and read only while no solution has changed since: then
     /// the comparison reads nothing that could answer otherwise.
-    fn calls(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+    fn calls(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         let pair = match (left.identity(), right.identity()) {
             (Some(one), Some(other)) => Some((one, other, at.depth, at.mode)),
             _ => None,
@@ -782,8 +799,8 @@ impl Conversion<'_> {
             let mut under = self.under.clone();
             under.extend_from_slice(&seen.under);
             return Ok(Conv::Different {
-                left: seen.left.clone(),
-                right: seen.right.clone(),
+                left: seen.left,
+                right: seen.right,
                 path,
                 under,
             });
@@ -800,9 +817,9 @@ impl Conversion<'_> {
             } = &answer
         {
             let seen = Seen {
-                _compared: (left.clone(), right.clone()),
-                left: found_left.clone(),
-                right: found_right.clone(),
+                _compared: (*left, *right),
+                left: *found_left,
+                right: *found_right,
                 path: path.get(steps..).unwrap_or_default().to_vec(),
                 under: under.get(binders..).unwrap_or_default().to_vec(),
                 changes,
@@ -814,7 +831,12 @@ impl Conversion<'_> {
 
     /// [`Conversion::calls`], with nothing kept: the two calls of one head
     /// by their arguments, and otherwise unfolded.
-    fn unfolding(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+    fn unfolding(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         if let (Value::Unfold(left_head, left_spine, _), Value::Unfold(right_head, right_spine, _)) =
             (left, right)
             && same_head(left_head, right_head)
@@ -868,8 +890,8 @@ impl Conversion<'_> {
     fn contents_of_an_unknown(
         &mut self,
         at: At,
-        value: &Value,
-    ) -> Result<Option<Value>, CoreError> {
+        value: &Value<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
         let Value::Unfold(UnfoldHead::Global(id), spine, _) = value else {
             return Ok(None);
         };
@@ -888,8 +910,8 @@ impl Conversion<'_> {
         let [_, items] = args.as_ref() else {
             return Ok(None);
         };
-        Ok(match force_at(self.cx, items.clone(), at.rec)? {
-            Value::Flex(..) => Some(items.clone()),
+        Ok(match force_at(self.cx, *items, at.rec)? {
+            Value::Flex(..) => Some(*items),
             _ => None,
         })
     }
@@ -898,7 +920,7 @@ impl Conversion<'_> {
     /// `.Init`, and `None` for any other list. `contents` is injective, so it
     /// is the one list whose `contents` the value is (`lang.md` 2.3). A tail
     /// that is itself a call of `contents` gives the list it is called with.
-    fn full_cells(&mut self, at: At, list: &Value) -> Result<Option<Value>, CoreError> {
+    fn full_cells(&mut self, at: At, list: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
         full_cells(self.cx, list, at.rec)
     }
 
@@ -910,8 +932,8 @@ impl Conversion<'_> {
     fn attempt(
         &mut self,
         at: At,
-        work: impl FnOnce(&mut Self, At) -> Result<Conv, CoreError>,
-    ) -> Result<Conv, CoreError> {
+        work: impl FnOnce(&mut Self, At) -> Result<Conv<'r>, CoreError>,
+    ) -> Result<Conv<'r>, CoreError> {
         let mark = self.mark();
         let answer = work(self, at.rigid());
         if !matches!(answer, Ok(Conv::Equal)) {
@@ -961,7 +983,12 @@ impl Conversion<'_> {
     /// unfolded at once: this lies on the hottest path of conversion, and a
     /// key looked up there for nothing costs a short run more than it saves.
     #[inline(always)]
-    fn unfolded_kept(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+    fn unfolded_kept(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         let captured = matches!(self.path.last(), Some(Step::Captured(_)));
         let glued = matches!((left, right), (Value::Unfold(..), Value::Unfold(..)));
         if !glued || (!captured && self.same.is_empty()) {
@@ -976,9 +1003,9 @@ impl Conversion<'_> {
         &mut self,
         at: At,
         captured: bool,
-        left: &Value,
-        right: &Value,
-    ) -> Result<Conv, CoreError> {
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         let key = || {
             left.identity()
                 .zip(right.identity())
@@ -992,7 +1019,7 @@ impl Conversion<'_> {
             && matches!(answer, Ok(Conv::Equal))
             && let Some(key) = key()
         {
-            self.same.insert(key, (left.clone(), right.clone()));
+            self.same.insert(key, (*left, *right));
             self.found.push(key);
         }
         answer
@@ -1014,12 +1041,17 @@ impl Conversion<'_> {
     /// compared as they are: the meta against itself is decided by its
     /// arguments, and handing it the other side's call instead would ask a
     /// handler to solve a meta with a call that holds it.
-    fn unfolded(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+    fn unfolded(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         let left_glued = matches!(left, Value::Unfold(..));
         let right_glued = matches!(right, Value::Unfold(..));
         if left_glued && right_glued {
-            let forced = force_at_with(self.cx, left.clone(), at.rec, Unfolding::All)?;
-            let other = force_at_with(self.cx, right.clone(), at.rec, Unfolding::All)?;
+            let forced = force_at_with(self.cx, *left, at.rec, Unfolding::All)?;
+            let other = force_at_with(self.cx, *right, at.rec, Unfolding::All)?;
             match (&forced, &other) {
                 (Value::Flex(one, _), Value::Flex(two, _)) if one == two => {
                     return self.values(at, &forced, &other);
@@ -1036,17 +1068,17 @@ impl Conversion<'_> {
             }
         }
         if left_glued {
-            let forced = force_at_with(self.cx, left.clone(), at.rec, Unfolding::All)?;
+            let forced = force_at_with(self.cx, *left, at.rec, Unfolding::All)?;
             return self.values(at, &forced, right);
         }
-        let forced = force_at_with(self.cx, right.clone(), at.rec, Unfolding::All)?;
+        let forced = force_at_with(self.cx, *right, at.rec, Unfolding::All)?;
         self.values(at, left, &forced)
     }
 
     /// Which of two glued calls of two constants is the higher: `Some(true)`
     /// for the left, `Some(false)` for the right, `None` for one height or
     /// for a call that is no constant's.
-    fn higher(&self, left: &Value, right: &Value) -> Option<bool> {
+    fn higher(&self, left: &Value<'r>, right: &Value<'r>) -> Option<bool> {
         let (
             Value::Unfold(UnfoldHead::Global(left_id), _, _),
             Value::Unfold(UnfoldHead::Global(right_id), _, _),
@@ -1072,10 +1104,10 @@ impl Conversion<'_> {
     fn glued(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        left: (&UnfoldHead, &Spine),
-        right: (&UnfoldHead, &Spine),
-    ) -> Result<Conv, CoreError> {
+        here: (&Value<'r>, &Value<'r>),
+        left: (&UnfoldHead<'r>, &Spine<'r>),
+        right: (&UnfoldHead<'r>, &Spine<'r>),
+    ) -> Result<Conv<'r>, CoreError> {
         let mut places = Places::default();
         if let (UnfoldHead::Fix(left_id, left_env), UnfoldHead::Fix(right_id, right_env)) =
             (left.0, right.0)
@@ -1097,10 +1129,10 @@ impl Conversion<'_> {
     fn local_functions(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        left: (FixId, &Env),
-        right: (FixId, &Env),
-    ) -> Result<Conv, CoreError> {
+        here: (&Value<'r>, &Value<'r>),
+        left: (FixId, &Env<'r>),
+        right: (FixId, &Env<'r>),
+    ) -> Result<Conv<'r>, CoreError> {
         if left.0 == right.0 {
             return self.envs(at, here, left.1, right.1);
         }
@@ -1121,10 +1153,10 @@ impl Conversion<'_> {
     fn fix_parts(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        left: (FixId, &Env),
-        right: (FixId, &Env),
-    ) -> Result<Conv, CoreError> {
+        here: (&Value<'r>, &Value<'r>),
+        left: (FixId, &Env<'r>),
+        right: (FixId, &Env<'r>),
+    ) -> Result<Conv<'r>, CoreError> {
         let left_data = self.cx.store().fix_data(left.0).ok_or(CoreError::BadId)?;
         let right_data = self.cx.store().fix_data(right.0).ok_or(CoreError::BadId)?;
         // The name is for printing, and no rule of the core reads one.
@@ -1132,12 +1164,12 @@ impl Conversion<'_> {
             return Ok(self.different(here.0, here.1));
         }
         let left_closure = Closure {
-            env: left.1.clone(),
+            env: *left.1,
             telescope: left_data.telescope,
             body: left_data.body,
         };
         let right_closure = Closure {
-            env: right.1.clone(),
+            env: *right.1,
             telescope: right_data.telescope,
             body: right_data.body,
         };
@@ -1149,12 +1181,12 @@ impl Conversion<'_> {
         }
 
         let count = self.cx.store().telescope_len(left_data.telescope);
-        let fresh = fresh_values(at.depth, count);
+        let fresh = fresh_values(self.cx.region(), at.depth, count);
         let left_result = close_body(
             self.cx,
             &Closure {
                 body: left_data.result,
-                ..left_closure.clone()
+                ..left_closure
             },
             &fresh,
             at.rec,
@@ -1163,7 +1195,7 @@ impl Conversion<'_> {
             self.cx,
             &Closure {
                 body: right_data.result,
-                ..right_closure.clone()
+                ..right_closure
             },
             &fresh,
             at.rec,
@@ -1201,7 +1233,12 @@ impl Conversion<'_> {
     /// One side, or both, is an unsolved meta applied to a spine. The same
     /// meta on both sides is settled here; everything else goes to the
     /// handler, and `Stuck` is what a handler that declines gives.
-    fn flex_values(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+    fn flex_values(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         // `?m sp` against `?m sp'`: convertible spines make them equal, but
         // they are not the only thing that does, so this is a speculative
         // attempt. Nothing it does may stand, or a handler would solve a meta
@@ -1251,13 +1288,13 @@ impl Conversion<'_> {
 
     /// True for a value that is a function and has nothing applied to it: a
     /// `Lam`, or a local function waiting for its arguments.
-    fn is_function(&self, value: &Value) -> bool {
+    fn is_function(&self, value: &Value<'r>) -> bool {
         self.arity(value).is_some()
     }
 
     /// How many arguments such a function takes, and `None` for a value that
     /// is not one.
-    fn arity(&self, value: &Value) -> Option<u32> {
+    fn arity(&self, value: &Value<'r>) -> Option<u32> {
         match value {
             Value::Lam(closure) => Some(self.cx.store().telescope_len(closure.telescope)),
             Value::Unfold(UnfoldHead::Fix(id, _), spine, _) if spine.is_empty() => {
@@ -1281,7 +1318,7 @@ impl Conversion<'_> {
     /// same way, which is eta for functions (`lang.md` 2.3); there is no such
     /// rule for tuples and records (2.10). A local function against a lambda
     /// comes here too: the rule on binders names two lambdas.
-    fn eta(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+    fn eta(&mut self, at: At, left: &Value<'r>, right: &Value<'r>) -> Result<Conv<'r>, CoreError> {
         let (left_arity, right_arity) = (self.arity(left), self.arity(right));
         if let (Some(left_arity), Some(right_arity)) = (left_arity, right_arity)
             && left_arity != right_arity
@@ -1299,7 +1336,7 @@ impl Conversion<'_> {
             if own.is_some() || !matches!(other, Value::Unfold(..)) {
                 continue;
             }
-            let computed = force_at_with(self.cx, other.clone(), at.rec, Unfolding::All)?;
+            let computed = force_at_with(self.cx, *other, at.rec, Unfolding::All)?;
             let fits = match self.arity(&computed) {
                 Some(found) => found == count,
                 None => takes_arguments(&computed),
@@ -1320,9 +1357,9 @@ impl Conversion<'_> {
         } else {
             self.names_of(right, count)
         };
-        let fresh = fresh_values(at.depth, count);
-        let left = apply_at(self.cx, left.clone(), fresh.clone(), at.rec)?;
-        let right = apply_at(self.cx, right.clone(), fresh, at.rec)?;
+        let fresh = fresh_values(self.cx.region(), at.depth, count);
+        let left = apply_at(self.cx, *left, fresh, at.rec)?;
+        let right = apply_at(self.cx, *right, fresh, at.rec)?;
         self.beneath(&names, |run| {
             run.step(Step::Result, |run| {
                 run.values(at.under(count), &left, &right)
@@ -1333,7 +1370,7 @@ impl Conversion<'_> {
     /// The names of the binders of a function value. A value that has none to
     /// give answers `count` nameless ones, so that the list is always as long
     /// as the binders the comparison goes under.
-    fn names_of(&self, value: &Value, count: u32) -> Vec<Name> {
+    fn names_of(&self, value: &Value<'r>, count: u32) -> Vec<Name> {
         let telescope = match value {
             Value::Lam(closure) => Some(closure.telescope),
             Value::Unfold(UnfoldHead::Fix(id, _), _, _) | Value::Rigid(Head::Fix(id, _), _) => {
@@ -1374,8 +1411,8 @@ impl Conversion<'_> {
     fn one_kind(
         &self,
         at: At,
-        left: (&Value, crate::term::PiClass),
-        right: (&Value, crate::term::PiClass),
+        left: (&Value<'r>, crate::term::PiClass),
+        right: (&Value<'r>, crate::term::PiClass),
     ) -> bool {
         use crate::term::PiClass;
         let computed = match (left.1, right.1) {
@@ -1391,7 +1428,12 @@ impl Conversion<'_> {
         )
     }
 
-    fn shapes(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+    fn shapes(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         match (left, right) {
             // Two decided holes are the same when their goals are, whatever
             // each is applied to (`lang.md` 3.1).
@@ -1468,7 +1510,7 @@ impl Conversion<'_> {
                 }
                 // A some-type is told by its field `self`, and is not a
                 // record of the same fields and marks (`lang.md` 2.3).
-                let some = |closure: &crate::value::Closure| {
+                let some = |closure: &crate::value::Closure<'r>| {
                     let binders = self.cx.store().telescope(closure.telescope);
                     binders
                         .is_some_and(|binders| crate::check::tokens::is_some_type(self.cx, binders))
@@ -1516,8 +1558,8 @@ impl Conversion<'_> {
             // `[T; n]` is the element type and the length, as `Array(T, n)`
             // writes them.
             (Value::Array(left_parts), Value::Array(right_parts)) => {
-                let mine = [left_parts.0.clone(), left_parts.1.clone()];
-                let theirs = [right_parts.0.clone(), right_parts.1.clone()];
+                let mine = [left_parts.0, left_parts.1];
+                let theirs = [right_parts.0, right_parts.1];
                 self.list(at, (left, right), (&mine, &theirs), Step::Argument)
             }
             _ => Ok(self.different(left, right)),
@@ -1525,7 +1567,7 @@ impl Conversion<'_> {
     }
 
     /// The unknown a call of `lane` waits on, when its vector is one.
-    fn lane_waits(&self, value: &Value, at: At) -> Result<Option<MetaId>, CoreError> {
+    fn lane_waits(&self, value: &Value<'r>, at: At) -> Result<Option<MetaId>, CoreError> {
         let Value::Rigid(Head::Global(id), spine) = value else {
             return Ok(None);
         };
@@ -1538,7 +1580,7 @@ impl Conversion<'_> {
         let [.., vector, _] = &args[..] else {
             return Ok(None);
         };
-        Ok(match force_at(self.cx, vector.clone(), at.rec)? {
+        Ok(match force_at(self.cx, *vector, at.rec)? {
             Value::Flex(meta, _) => Some(meta),
             _ => None,
         })
@@ -1546,7 +1588,7 @@ impl Conversion<'_> {
 
     /// What two stuck values are stuck on. A local function is the one head
     /// that carries values, so its environment is compared.
-    fn heads(&mut self, at: At, left: &Head, right: &Head) -> Result<Conv, CoreError> {
+    fn heads(&mut self, at: At, left: &Head<'r>, right: &Head<'r>) -> Result<Conv<'r>, CoreError> {
         match (left, right) {
             (Head::Var(left_level), Head::Var(right_level)) if left_level == right_level => {
                 Ok(Conv::Equal)
@@ -1594,10 +1636,10 @@ impl Conversion<'_> {
     fn forms(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        left: &FormValue,
-        right: &FormValue,
-    ) -> Result<Conv, CoreError> {
+        here: (&Value<'r>, &Value<'r>),
+        left: &FormValue<'r>,
+        right: &FormValue<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         let at = at.deeper()?;
         let same = match (left, right) {
             (FormValue::Bytes(mine), FormValue::Bytes(theirs))
@@ -1635,10 +1677,10 @@ impl Conversion<'_> {
     fn closures(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        left: &Closure,
-        right: &Closure,
-    ) -> Result<Conv, CoreError> {
+        here: (&Value<'r>, &Value<'r>),
+        left: &Closure<'r>,
+        right: &Closure<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         let binders = self.binders(at, here, left, right, false)?;
         let mut places = Places::default();
         if let Some(settled) = places.add(binders) {
@@ -1646,7 +1688,7 @@ impl Conversion<'_> {
         }
         let count = self.cx.store().telescope_len(left.telescope);
         let names = self.telescope_names(left.telescope);
-        let fresh = fresh_values(at.depth, count);
+        let fresh = fresh_values(self.cx.region(), at.depth, count);
         let left_under = close_body(self.cx, left, &fresh, at.rec)?;
         let right_under = close_body(self.cx, right, &fresh, at.rec)?;
         let under = self.beneath(&names, |run| {
@@ -1669,16 +1711,16 @@ impl Conversion<'_> {
     fn binders(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        left: &Closure,
-        right: &Closure,
+        here: (&Value<'r>, &Value<'r>),
+        left: &Closure<'r>,
+        right: &Closure<'r>,
         fields: bool,
-    ) -> Result<Conv, CoreError> {
+    ) -> Result<Conv<'r>, CoreError> {
         let count = self.cx.store().telescope_len(left.telescope);
         if count != self.cx.store().telescope_len(right.telescope) {
             return Ok(self.different(here.0, here.1));
         }
-        let fresh = fresh_values(at.depth, count);
+        let fresh = fresh_values(self.cx.region(), at.depth, count);
         let left = open_telescope(self.cx, left, &fresh, at.rec)?;
         let right = open_telescope(self.cx, right, &fresh, at.rec)?;
         let mut places = Places::default();
@@ -1707,11 +1749,11 @@ impl Conversion<'_> {
     fn binder(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        left: &OpenBinder,
-        right: &OpenBinder,
+        here: (&Value<'r>, &Value<'r>),
+        left: &OpenBinder<'r>,
+        right: &OpenBinder<'r>,
         fields: bool,
-    ) -> Result<Conv, CoreError> {
+    ) -> Result<Conv<'r>, CoreError> {
         if left.written != right.written
             || (!fields && left.implicit != right.implicit)
             || left.key != right.key
@@ -1725,10 +1767,10 @@ impl Conversion<'_> {
     fn list(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        values: (&[Value], &[Value]),
+        here: (&Value<'r>, &Value<'r>),
+        values: (&[Value<'r>], &[Value<'r>]),
         step: fn(u32) -> Step,
-    ) -> Result<Conv, CoreError> {
+    ) -> Result<Conv<'r>, CoreError> {
         if values.0.len() != values.1.len() {
             return Ok(self.different(here.0, here.1));
         }
@@ -1746,10 +1788,10 @@ impl Conversion<'_> {
     fn envs(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        left: &Env,
-        right: &Env,
-    ) -> Result<Conv, CoreError> {
+        here: (&Value<'r>, &Value<'r>),
+        left: &Env<'r>,
+        right: &Env<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         if left.len() != right.len() {
             return Ok(self.different(here.0, here.1));
         }
@@ -1760,7 +1802,7 @@ impl Conversion<'_> {
                 // The length was read from the lists themselves.
                 return Err(CoreError::BadId);
             };
-            let (left, right) = (left.clone(), right.clone());
+            let (left, right) = (*left, *right);
             let answer = self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
             if let Some(settled) = places.add(answer) {
                 return Ok(settled);
@@ -1777,10 +1819,10 @@ impl Conversion<'_> {
     fn spines(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        left: &Spine,
-        right: &Spine,
-    ) -> Result<Conv, CoreError> {
+        here: (&Value<'r>, &Value<'r>),
+        left: &Spine<'r>,
+        right: &Spine<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         if left.len() != right.len() {
             return Ok(self.different(here.0, here.1));
         }
@@ -1826,10 +1868,10 @@ impl Conversion<'_> {
     fn match_elim(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        left: (MatchId, &Env),
-        right: (MatchId, &Env),
-    ) -> Result<Conv, CoreError> {
+        here: (&Value<'r>, &Value<'r>),
+        left: (MatchId, &Env<'r>),
+        right: (MatchId, &Env<'r>),
+    ) -> Result<Conv<'r>, CoreError> {
         if left.0 == right.0 {
             return self.named_envs(at, here, left.0, (left.1, right.1));
         }
@@ -1844,10 +1886,10 @@ impl Conversion<'_> {
     fn named_envs(
         &mut self,
         at: At,
-        here: (&Value, &Value),
+        here: (&Value<'r>, &Value<'r>),
         id: MatchId,
-        (left, right): (&Env, &Env),
-    ) -> Result<Conv, CoreError> {
+        (left, right): (&Env<'r>, &Env<'r>),
+    ) -> Result<Conv<'r>, CoreError> {
         if left.len() != right.len() {
             return Ok(self.different(here.0, here.1));
         }
@@ -1861,11 +1903,11 @@ impl Conversion<'_> {
                 return Err(CoreError::Malformed);
             };
             let pairs = match read {
-                crate::strict::Read::Whole => vec![(left.clone(), right.clone())],
+                crate::strict::Read::Whole => vec![(*left, *right)],
                 crate::strict::Read::Fields(paths) => {
                     let mut pairs = Vec::with_capacity(paths.len());
                     for path in paths {
-                        let (mut left, mut right) = (left.clone(), right.clone());
+                        let (mut left, mut right) = (*left, *right);
                         for &(field, name) in path {
                             left = crate::eval::project(self.cx, left, field, name)?;
                             right = crate::eval::project(self.cx, right, field, name)?;
@@ -1892,10 +1934,10 @@ impl Conversion<'_> {
     fn match_bodies(
         &mut self,
         at: At,
-        here: (&Value, &Value),
-        left: (MatchId, &Env),
-        right: (MatchId, &Env),
-    ) -> Result<Conv, CoreError> {
+        here: (&Value<'r>, &Value<'r>),
+        left: (MatchId, &Env<'r>),
+        right: (MatchId, &Env<'r>),
+    ) -> Result<Conv<'r>, CoreError> {
         let left_data = self.cx.store().match_data(left.0).ok_or(CoreError::BadId)?;
         let right_data = self
             .cx
@@ -1906,13 +1948,13 @@ impl Conversion<'_> {
         // The motive stands under one binder: the scrutinee.
         let left_motive = eval_at(
             self.cx,
-            &left.1.push(Value::var(at.depth)),
+            &left.1.push(self.cx.region(), Value::var(at.depth)),
             left_data.motive,
             at.rec,
         )?;
         let right_motive = eval_at(
             self.cx,
-            &right.1.push(Value::var(at.depth)),
+            &right.1.push(self.cx.region(), Value::var(at.depth)),
             right_data.motive,
             at.rec,
         )?;
@@ -1948,19 +1990,19 @@ impl Conversion<'_> {
                 return Ok(self.different(here.0, here.1));
             }
             let bound = fields.saturating_add(hypotheses);
-            let fresh = fresh_values(at.depth, bound);
+            let fresh = fresh_values(self.cx.region(), at.depth, bound);
             let (own, proofs) = fresh.split_at((fields as usize).min(fresh.len()));
-            let left_env = left.1.extend(own.iter().cloned());
-            let right_env = right.1.extend(own.iter().cloned());
+            let left_env = left.1.extend(self.cx.region(), own.iter().cloned());
+            let right_env = right.1.extend(self.cx.region(), own.iter().cloned());
             let left_body = eval_at(
                 self.cx,
-                &left_env.extend(proofs.iter().cloned()),
+                &left_env.extend(self.cx.region(), proofs.iter().cloned()),
                 left_branch.body,
                 at.rec,
             )?;
             let right_body = eval_at(
                 self.cx,
-                &right_env.extend(proofs.iter().cloned()),
+                &right_env.extend(self.cx.region(), proofs.iter().cloned()),
                 right_branch.body,
                 at.rec,
             )?;
@@ -2022,11 +2064,11 @@ impl Conversion<'_> {
     fn number(
         &mut self,
         at: At,
-        here: (&Value, &Value),
+        here: (&Value<'r>, &Value<'r>),
         number: &BigUint,
-        ctor: (CtorId, &Args),
+        ctor: (CtorId, &Args<'r>),
         swapped: bool,
-    ) -> Result<Conv, CoreError> {
+    ) -> Result<Conv<'r>, CoreError> {
         let builtins = self.cx.signature().builtins();
         let (zero, succ) = (
             builtins.ctor(Known::PreludeNatCtorZero),
@@ -2039,11 +2081,11 @@ impl Conversion<'_> {
             && let [field] = ctor.1.as_ref()
             && let Some(before) = nat::pred(number)
         {
-            let before = Value::Nat(before);
+            let before = Value::Nat(self.cx.region().nat(before));
             let (left, right) = if swapped {
-                (field.clone(), before)
+                (*field, before)
             } else {
-                (before, field.clone())
+                (before, *field)
             };
             return self.step(Step::Argument(0), |run| run.values(at, &left, &right));
         }
@@ -2081,7 +2123,7 @@ impl Conversion<'_> {
     }
 
     /// `Equal`, or a difference at the place the path points at.
-    fn answer(&self, equal: bool, left: &Value, right: &Value) -> Conv {
+    fn answer(&self, equal: bool, left: &Value<'r>, right: &Value<'r>) -> Conv<'r> {
         if equal {
             Conv::Equal
         } else {
@@ -2091,10 +2133,10 @@ impl Conversion<'_> {
 
     /// A difference at the place the path points at, with the binders that
     /// stand over it.
-    fn different(&self, left: &Value, right: &Value) -> Conv {
+    fn different(&self, left: &Value<'r>, right: &Value<'r>) -> Conv<'r> {
         Conv::Different {
-            left: left.clone(),
-            right: right.clone(),
+            left: *left,
+            right: *right,
             path: self.path.clone(),
             under: self.under.clone(),
         }
@@ -2116,7 +2158,7 @@ struct Places {
 impl Places {
     /// Takes the answer of one place. `Some` means the whole comparison is
     /// settled there and the places after it are not looked at.
-    fn add(&mut self, answer: Conv) -> Option<Conv> {
+    fn add<'r>(&mut self, answer: Conv<'r>) -> Option<Conv<'r>> {
         match answer {
             Conv::Equal => None,
             Conv::Stuck(meta) => {
@@ -2128,7 +2170,7 @@ impl Places {
     }
 
     /// The answer when every place was looked at and none was `Different`.
-    fn done(self) -> Conv {
+    fn done<'r>(self) -> Conv<'r> {
         match self.stuck {
             Some(meta) => Conv::Stuck(meta),
             None => Conv::Equal,
@@ -2152,12 +2194,12 @@ impl Places {
 /// # Called by
 ///
 /// [`crate::index_unify::occurs`], `crate::conv::Conversion::shapes`.
-pub fn decided_goal(
-    cx: &Cx,
+pub fn decided_goal<'r>(
+    cx: &Cx<'r>,
     id: DecidedId,
-    spine: &[Elim],
+    spine: &[Elim<'r>],
     depth: u32,
-) -> Result<Option<Value>, CoreError> {
+) -> Result<Option<Value<'r>>, CoreError> {
     let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
     let goal = eval_at(cx, &Env::empty(), data.goal, depth)?;
     match spine {
@@ -2180,7 +2222,7 @@ pub fn decided_goal(
 /// itself, and a definition holds a `match` whose environment is compared
 /// entry by entry: where that environment holds the variable itself, the
 /// comparison would never end.
-fn same_variable(left: &Value, right: &Value) -> bool {
+fn same_variable<'r>(left: &Value<'r>, right: &Value<'r>) -> bool {
     matches!(
         (left, right),
         (Value::Rigid(Head::Var(one), one_spine), Value::Rigid(Head::Var(two), two_spine))
@@ -2194,7 +2236,7 @@ fn same_variable(left: &Value, right: &Value) -> bool {
 /// an id is only a shortcut for "the same term". What the head holds is
 /// compared apart, as part of the attempt.
 /// Whether two stuck values wait on one variable or one global.
-fn same_rigid_head(left: &Head, right: &Head) -> bool {
+fn same_rigid_head<'r>(left: &Head<'r>, right: &Head<'r>) -> bool {
     match (left, right) {
         (Head::Var(one), Head::Var(other)) => one == other,
         (Head::Global(one), Head::Global(other)) => one == other,
@@ -2202,7 +2244,7 @@ fn same_rigid_head(left: &Head, right: &Head) -> bool {
     }
 }
 
-fn same_head(left: &UnfoldHead, right: &UnfoldHead) -> bool {
+fn same_head<'r>(left: &UnfoldHead<'r>, right: &UnfoldHead<'r>) -> bool {
     match (left, right) {
         (UnfoldHead::Global(left), UnfoldHead::Global(right)) => left == right,
         (UnfoldHead::Fix(..), UnfoldHead::Fix(..)) => true,
@@ -2212,7 +2254,7 @@ fn same_head(left: &UnfoldHead, right: &UnfoldHead) -> bool {
 
 /// True for a value that `apply` puts arguments on. Eta applies both sides, so
 /// it is only for these; anything else against a function is `Different`.
-fn takes_arguments(value: &Value) -> bool {
+fn takes_arguments<'r>(value: &Value<'r>) -> bool {
     matches!(
         value,
         Value::Lam(_) | Value::Rigid(..) | Value::Unfold(..) | Value::Flex(..)
@@ -2230,16 +2272,16 @@ fn nameless(count: u32) -> Vec<Name> {
 
 /// The head of a stuck value on its own, which is what a difference between
 /// two heads shows.
-fn bare(head: &Head) -> Value {
-    Value::Rigid(head.clone(), Spine::new())
+fn bare<'r>(head: &Head<'r>) -> Value<'r> {
+    Value::Rigid(*head, Spine::new())
 }
 
 /// `count` fresh variables, the first one at `depth`.
-fn fresh_values(depth: Lvl, count: u32) -> Args {
+fn fresh_values<'r>(region: &'r Region, depth: Lvl, count: u32) -> Args<'r> {
     let values: Vec<Value> = (0..count)
         .map(|step| Value::var(Lvl(depth.0.saturating_add(step))))
         .collect();
-    Args::from(values)
+    region.run(values)
 }
 
 /// A place in a list as a `u32`. A run never makes more of anything than that.
@@ -2263,7 +2305,11 @@ fn index(place: usize) -> u32 {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::under_contents`.
-pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+pub fn full_cells<'r>(
+    cx: &Cx<'r>,
+    list: &Value<'r>,
+    rec: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(nil), Some(cons), Some(init)) = (
         builtins.ctor(Known::PreludeListCtorNil),
@@ -2273,14 +2319,14 @@ pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, Core
         return Ok(None);
     };
     let mut heads: Vec<(Value, Value)> = Vec::new();
-    let mut rest = list.clone();
+    let mut rest = *list;
     let mut end = loop {
         if let Value::Unfold(UnfoldHead::Global(id), spine, _) = &rest
             && Some(*id) == builtins.global(Known::PreludeContents)
             && let [Elim::App(args)] = spine.as_slice()
             && let [_, items] = args.as_ref()
         {
-            break items.clone();
+            break *items;
         }
         match force_at(cx, rest, rec)? {
             Value::Ctor(id, args) if id == nil => {
@@ -2288,7 +2334,7 @@ pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, Core
                     return Ok(None);
                 };
                 // The cells are of `Content(T)`, and the values of `T`.
-                let Value::TypeCon(former, of) = force_at(cx, content.clone(), rec)? else {
+                let Value::TypeCon(former, of) = force_at(cx, *content, rec)? else {
                     return Ok(None);
                 };
                 let [elem] = of.as_ref() else {
@@ -2297,13 +2343,13 @@ pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, Core
                 if Some(former) != builtins.type_con(Known::PreludeContent) {
                     return Ok(None);
                 }
-                break Value::Ctor(nil, Args::from([elem.clone()]));
+                break Value::Ctor(nil, cx.region().run([*elem]));
             }
             Value::Ctor(id, args) if id == cons => {
                 let [_, head, tail] = args.as_ref() else {
                     return Ok(None);
                 };
-                let Value::Ctor(full, cell) = force_at(cx, head.clone(), rec)? else {
+                let Value::Ctor(full, cell) = force_at(cx, *head, rec)? else {
                     return Ok(None);
                 };
                 let [elem, value] = cell.as_ref() else {
@@ -2312,26 +2358,26 @@ pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, Core
                 if full != init {
                     return Ok(None);
                 }
-                heads.push((elem.clone(), value.clone()));
-                rest = tail.clone();
+                heads.push((*elem, *value));
+                rest = *tail;
             }
             _ => return Ok(None),
         }
     };
     for (elem, value) in heads.into_iter().rev() {
-        end = Value::Ctor(cons, Args::from([elem, value, end]));
+        end = Value::Ctor(cons, cx.region().run([elem, value, end]));
     }
     Ok(Some(end))
 }
 
 /// Whether a value holds an unknown the elaborator has not solved, as far
 /// as its calls, constructors and tuples are written.
-fn holds_unknown(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
+fn holds_unknown<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
     if rec >= 64 {
         return Ok(false);
     }
     let next = rec.saturating_add(1);
-    let spine_holds = |spine: &crate::value::Spine| -> Result<bool, CoreError> {
+    let spine_holds = |spine: &crate::value::Spine<'r>| -> Result<bool, CoreError> {
         for elim in spine.iter() {
             if let Elim::App(args) = elim {
                 for arg in args.iter() {
@@ -2343,20 +2389,18 @@ fn holds_unknown(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
         }
         Ok(false)
     };
-    Ok(
-        match force_at_with(cx, value.clone(), rec, Unfolding::No)? {
-            Value::Flex(..) => true,
-            Value::Rigid(_, spine) | Value::Unfold(_, spine, _) => spine_holds(&spine)?,
-            Value::Ctor(_, args) | Value::TypeCon(_, args) | Value::Tuple(_, args) => {
-                let mut found = false;
-                for arg in args.iter() {
-                    found = found || holds_unknown(cx, arg, next)?;
-                }
-                found
+    Ok(match force_at_with(cx, *value, rec, Unfolding::No)? {
+        Value::Flex(..) => true,
+        Value::Rigid(_, spine) | Value::Unfold(_, spine, _) => spine_holds(&spine)?,
+        Value::Ctor(_, args) | Value::TypeCon(_, args) | Value::Tuple(_, args) => {
+            let mut found = false;
+            for arg in args.iter() {
+                found = found || holds_unknown(cx, arg, next)?;
             }
-            _ => false,
-        },
-    )
+            found
+        }
+        _ => false,
+    })
 }
 
 /// The spine of a meta with the values of its scope written out, where
@@ -2368,16 +2412,16 @@ fn holds_unknown(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
 ///
 /// Constant, or one value for each level a solution may name where the
 /// values are written out.
-fn with_scope(cx: &Cx, meta: MetaId, spine: &Spine, other: &Spine) -> Spine {
-    let scoped = |spine: &Spine| matches!(spine.first(), Some(Elim::Scope(_)));
+fn with_scope<'r>(cx: &Cx<'r>, meta: MetaId, spine: &Spine<'r>, other: &Spine<'r>) -> Spine<'r> {
+    let scoped = |spine: &Spine<'r>| matches!(spine.first(), Some(Elim::Scope(_)));
     if scoped(spine) || !scoped(other) {
-        return spine.clone();
+        return *spine;
     }
     let kept = cx.metas().kept(meta);
     let args: Vec<Value> = kept.iter().map(|level| Value::var(*level)).collect();
-    let mut elims = vec![Elim::Scope(args.into())];
+    let mut elims = vec![Elim::Scope(cx.region().run(args))];
     elims.extend(spine.iter().cloned());
-    Spine::from(elims)
+    Spine::of(cx.region(), &elims)
 }
 
 #[cfg(test)]
@@ -2397,30 +2441,40 @@ mod tests {
     }
 
     /// The comparison of two values that need no context.
-    fn compare(left: &Value, right: &Value) -> Result<Conv, CoreError> {
-        let mut cx = Cx::default();
+    fn compare<'r>(
+        region: &'r Region,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
+        let mut cx = Cx::empty(region);
         let mut levels = LevelGraph::new();
         convert(&mut cx, &mut levels, top(), left, right, &mut NoSolving)
     }
 
     #[test]
     fn a_string_is_compared_by_its_id() {
+        let region = Region::new();
         let left = Value::Str(StrId::new(0));
         let right = Value::Str(StrId::new(1));
-        assert!(matches!(compare(&left, &left), Ok(Conv::Equal)));
-        assert!(matches!(compare(&left, &right), Ok(Conv::Different { .. })));
+        assert!(matches!(compare(&region, &left, &left), Ok(Conv::Equal)));
+        assert!(matches!(
+            compare(&region, &left, &right),
+            Ok(Conv::Different { .. })
+        ));
     }
 
     #[test]
     fn a_meta_with_no_handler_is_stuck() {
+        let region = Region::new();
         let meta = Value::Flex(MetaId::new(3), Spine::new());
-        let answer = compare(&meta, &Value::Integer(IntegerType::U64, 1));
+        let answer = compare(&region, &meta, &Value::Integer(IntegerType::U64, 1));
         assert!(matches!(answer, Ok(Conv::Stuck(_))));
     }
 
     #[test]
     fn two_sorts_record_their_equality_with_the_origin_of_the_use() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
         let (left, right) = (levels.fresh(), levels.fresh());
         let at = ConvAt {
@@ -2448,7 +2502,8 @@ mod tests {
 
     #[test]
     fn a_sort_against_itself_records_nothing() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
         let level = levels.fresh();
         let answer = convert(
@@ -2465,7 +2520,8 @@ mod tests {
 
     #[test]
     fn nothing_compares_past_the_depth_limit() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
         // The entry that goes on from a caller's count, at the limit.
         let answer = convert_at(
@@ -2487,12 +2543,13 @@ mod tests {
     /// with no end.
     #[test]
     fn a_local_whose_definition_holds_itself_is_the_same_as_itself() {
-        let mut cx = Cx::default();
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
-        let env = Env::empty().push(Value::var(Lvl(0)));
+        let env = Env::empty().push(&region, Value::var(Lvl(0)));
         let stuck = Value::Rigid(
             Head::Var(Lvl(1)),
-            Spine::from(vec![Elim::Match(MatchId::new(0), env)]),
+            Spine::of(&region, &[Elim::Match(MatchId::new(0), env)]),
         );
         cx.push_def(Lvl(0), stuck);
         let at = ConvAt {

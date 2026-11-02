@@ -115,9 +115,9 @@ pub enum Vector {
 ///
 /// One [`force_at`] of the type, then one of its width and one of its count;
 /// the cost of each is that of forcing the value.
-pub fn vector_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Vector, CoreError> {
+pub fn vector_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Vector, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
         return Ok(Vector::Other);
     };
     if builtins.global(Known::SimdVector) != Some(id) {
@@ -143,9 +143,9 @@ pub fn vector_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Vector, CoreError> {
 /// # Cost
 ///
 /// One [`force_at`] of the value, then a look at each of the six constructors.
-pub fn lanes_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Lanes>, CoreError> {
+pub fn lanes_at<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Lanes>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Ctor(ctor, args) = force_at(cx, value.clone(), rec)? else {
+    let Value::Ctor(ctor, args) = force_at(cx, *value, rec)? else {
         return Ok(None);
     };
     if !args.is_empty() {
@@ -188,8 +188,8 @@ struct Link<T> {
 ///
 /// One [`force_at`] for each call of the chain, `insert` down to `splat`, and
 /// a look at its keys and its item: linear in the number of lanes written.
-pub fn literal_call(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
-    let mut value = force_at(cx, value.clone(), rec)?;
+pub fn literal_call<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
+    let mut value = force_at(cx, *value, rec)?;
     let mut outer = true;
     let mut keys = None;
     loop {
@@ -210,12 +210,12 @@ pub fn literal_call(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError>
 
 /// The call of a vector literal a forced value is, or the field of it read
 /// where `bare` is false.
-fn link_of_value(
-    cx: &Cx,
-    value: &Value,
+fn link_of_value<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
     bare: bool,
     rec: u32,
-) -> Result<Option<Link<Value>>, CoreError> {
+) -> Result<Option<Link<Value<'r>>>, CoreError> {
     let builtins = *cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = value else {
         return Ok(None);
@@ -242,7 +242,7 @@ fn link_of_value(
         return Ok(None);
     };
     let lane = IntegerType { sign, width };
-    let Value::Integer(ty, item) = force_at(cx, item.clone(), rec)? else {
+    let Value::Integer(ty, item) = force_at(cx, *item, rec)? else {
         return Ok(None);
     };
     if ty != lane {
@@ -250,10 +250,8 @@ fn link_of_value(
     }
     let insert = match insert {
         None => None,
-        Some((i, v)) => match force_at(cx, i.clone(), rec)? {
-            Value::Integer(IntegerType::U64, at) if at < u64::from(lanes.count()) => {
-                Some((at, v.clone()))
-            }
+        Some((i, v)) => match force_at(cx, *i, rec)? {
+            Value::Integer(IntegerType::U64, at) if at < u64::from(lanes.count()) => Some((at, *v)),
             _ => return Ok(None),
         },
     };

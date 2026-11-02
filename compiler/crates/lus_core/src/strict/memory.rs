@@ -28,6 +28,7 @@
 //! take it out of the memory, and what it held no longer counts against the
 //! bound.
 
+use crate::region::Region;
 use std::collections::BTreeMap;
 
 use num_bigint::BigUint;
@@ -39,7 +40,7 @@ use crate::ids::{CtorId, GlobalId, Lvl, TermId};
 use crate::integer::IntegerType;
 use crate::library::Known;
 use crate::term::Written;
-use crate::value::{Args, Elim, Env, FormValue, Head, Lazy, Value, Work};
+use crate::value::{Elim, Env, FormValue, Head, Lazy, Value, Work};
 
 /// The level of the first symbol. No scope is that deep.
 pub(super) const SYMBOL_BASE: u32 = 1 << 30;
@@ -50,32 +51,32 @@ const CELL_LIMIT: u64 = 1 << 24;
 
 /// What a cell, or a place inside one, holds.
 #[derive(Clone)]
-enum Content {
+enum Content<'r> {
     /// Nothing: `.Uninit`.
     Empty,
     /// One value.
-    Whole(Value),
+    Whole(Value<'r>),
     /// An array, element by element: the type of the elements, as the list
     /// that was written names it, and the content of each element.
-    Cells(Value, Vec<Content>),
+    Cells(Value<'r>, Vec<Content<'r>>),
     /// A record, field by field: how it is built again, and the content of
     /// each field.
-    Fields(Record, Vec<Content>),
+    Fields(Record<'r>, Vec<Content<'r>>),
 }
 
 /// How a record taken apart field by field is built again.
 #[derive(Clone)]
-enum Record {
+enum Record<'r> {
     /// A constructor, with the parameters of its type.
-    Ctor(CtorId, Vec<Value>),
+    Ctor(CtorId, Vec<Value<'r>>),
     /// A tuple, with its type.
-    Tuple(Lazy),
+    Tuple(Lazy<'r>),
 }
 
 /// One cell: the type of what it holds, and what it holds.
-struct Cell {
-    ty: Value,
-    content: Content,
+struct Cell<'r> {
+    ty: Value<'r>,
+    content: Content<'r>,
 }
 
 /// The cells of one run.
@@ -88,11 +89,11 @@ struct Cell {
 /// `cells` and of `frames` is below it. A cell is in `frames` under the mark
 /// that ends it, once.
 #[derive(Default)]
-pub(super) struct Memory {
+pub(super) struct Memory<'r> {
     /// How many symbols the run made.
     symbols: u32,
     /// Each cell alive, by the number of its address.
-    cells: BTreeMap<u32, Cell>,
+    cells: BTreeMap<u32, Cell<'r>>,
     /// The cell each frame mark ends, by the number of the mark.
     frames: BTreeMap<u32, u32>,
     /// How many contents the cells hold, counted against the limit.
@@ -170,10 +171,10 @@ enum Step {
 /// A place inside a cell, opened: the number of each child from the root to
 /// it, the range of the array there when the address is a range, and the
 /// type of what the place holds.
-struct Opened {
+struct Opened<'r> {
     path: Vec<usize>,
     range: Option<(usize, usize)>,
-    ty: Value,
+    ty: Value<'r>,
 }
 
 /// True for a value that is a symbol of the checker's memory.
@@ -182,7 +183,7 @@ pub(super) fn is_symbol(level: Lvl) -> bool {
 }
 
 /// The number of a symbol.
-fn number_of_symbol(value: &Value) -> Option<u32> {
+fn number_of_symbol<'r>(value: &Value<'r>) -> Option<u32> {
     match value {
         Value::Rigid(Head::Var(level), spine) if spine.is_empty() && is_symbol(*level) => {
             Some(level.0.saturating_sub(SYMBOL_BASE))
@@ -193,7 +194,7 @@ fn number_of_symbol(value: &Value) -> Option<u32> {
 
 /// The global a value calls and every argument it gives it, when it is a
 /// call: glued, or stuck at a global with no body.
-fn call_of(value: &Value) -> Option<(GlobalId, Vec<Value>)> {
+fn call_of<'r>(value: &Value<'r>) -> Option<(GlobalId, Vec<Value<'r>>)> {
     let (id, spine) = value.global_spine()?;
     let mut args = Vec::new();
     for elim in spine {
@@ -227,7 +228,7 @@ fn normalized(steps: impl IntoIterator<Item = Step>) -> Vec<Step> {
 
 /// How many contents a content counts against the limit: an empty or a whole
 /// one is one, and an array or a record taken apart is the sum of its parts.
-fn leaves(content: &Content) -> u64 {
+fn leaves<'r>(content: &Content<'r>) -> u64 {
     let mut count = 0u64;
     let mut todo = vec![content];
     while let Some(next) = todo.pop() {
@@ -240,7 +241,10 @@ fn leaves(content: &Content) -> u64 {
 }
 
 /// The content at a path of child numbers.
-fn node_at<'c>(content: &'c mut Content, path: &[usize]) -> Result<&'c mut Content, Stop> {
+fn node_at<'c, 'r>(
+    content: &'c mut Content<'r>,
+    path: &[usize],
+) -> Result<&'c mut Content<'r>, Stop> {
     let mut node = content;
     for &child in path {
         node = match node {
@@ -254,7 +258,11 @@ fn node_at<'c>(content: &'c mut Content, path: &[usize]) -> Result<&'c mut Conte
 }
 
 /// The same, to read.
-fn node_in<'c>(memory: &'c Memory, cell: u32, path: &[usize]) -> Result<&'c Content, Stop> {
+fn node_in<'c, 'r>(
+    memory: &'c Memory<'r>,
+    cell: u32,
+    path: &[usize],
+) -> Result<&'c Content<'r>, Stop> {
     let mut node = &memory
         .cells
         .get(&cell)
@@ -273,16 +281,16 @@ fn node_in<'c>(memory: &'c Memory, cell: u32, path: &[usize]) -> Result<&'c Cont
 
 /// What a value of a content stands for in the type of a later field: its
 /// value when it is whole, and nothing that is read otherwise.
-fn standing(content: &Content) -> Value {
+fn standing<'r>(content: &Content<'r>) -> Value<'r> {
     match content {
-        Content::Whole(value) => value.clone(),
+        Content::Whole(value) => *value,
         _ => super::unread(),
     }
 }
 
-impl Run<'_, '_> {
+impl<'r> Run<'_, '_, 'r> {
     /// A new symbol.
-    fn symbol(&mut self) -> Result<(u32, Value), Stop> {
+    fn symbol(&mut self) -> Result<(u32, Value<'r>), Stop> {
         let number = self.memory.symbols;
         let level = SYMBOL_BASE
             .checked_add(number)
@@ -295,7 +303,7 @@ impl Run<'_, '_> {
     }
 
     /// A new cell that holds `content`, of the type `ty`, and its address.
-    fn make_cell(&mut self, ty: Value, content: Content) -> Result<(u32, Value), Stop> {
+    fn make_cell(&mut self, ty: Value<'r>, content: Content<'r>) -> Result<(u32, Value<'r>), Stop> {
         let (number, at) = self.symbol()?;
         self.hold(leaves(&content))?;
         self.memory.cells.insert(number, Cell { ty, content });
@@ -333,14 +341,19 @@ impl Run<'_, '_> {
     /// # Called by
     ///
     /// [`crate::strict::Run::cell_of_let`].
-    pub(super) fn new_cell(&mut self, env: Env, cell: Value, ty: TermId) -> Result<Value, Stop> {
+    pub(super) fn new_cell(
+        &mut self,
+        env: Env<'r>,
+        cell: Value<'r>,
+        ty: TermId,
+    ) -> Result<Value<'r>, Stop> {
         self.step()?;
         let (number, at) = self.make_cell(cell, Content::Empty)?;
         let (_, access) = self.symbol()?;
         let (frame_number, frame) = self.symbol()?;
         self.memory.frames.insert(frame_number, number);
-        let ty = Lazy::new(Work::Eval(env, ty));
-        Ok(Value::Tuple(ty, Args::from([at, access, frame])))
+        let ty = Lazy::new(self.cx.region(), Work::Eval(env, ty));
+        Ok(Value::Tuple(ty, self.cx.region().run([at, access, frame])))
     }
 
     /// The end of the cell of a local, by its frame mark (`lang.md` 2.10).
@@ -362,7 +375,7 @@ impl Run<'_, '_> {
     /// # Called by
     ///
     /// [`crate::strict::Run::end_of_let`].
-    pub(super) fn end_frame(&mut self, frame: &Value) -> Result<(), Stop> {
+    pub(super) fn end_frame(&mut self, frame: &Value<'r>) -> Result<(), Stop> {
         let Some(mark) = number_of_symbol(frame) else {
             return Ok(());
         };
@@ -385,7 +398,7 @@ impl Run<'_, '_> {
     /// # Called by
     ///
     /// [`crate::strict::Run::call_global`].
-    pub(super) fn checker_heap(&mut self, id: GlobalId) -> Result<Option<Value>, Stop> {
+    pub(super) fn checker_heap(&mut self, id: GlobalId) -> Result<Option<Value<'r>>, Stop> {
         let builtins = *self.cx.signature().builtins();
         if builtins.global(Known::MemoryCheckerHeap) == Some(id) {
             self.step()?;
@@ -401,7 +414,7 @@ impl Run<'_, '_> {
         let decl = self.cx.signature().type_con(unit).ok_or(CoreError::BadId)?;
         let ctor = *decl.ctors.first().ok_or(CoreError::Malformed)?;
         self.step()?;
-        Ok(Some(Value::Ctor(ctor, Args::from(Vec::new()))))
+        Ok(Some(Value::Ctor(ctor, self.cx.region().run(Vec::new()))))
     }
 
     /// The function with an equation in the checker's memory a global is, if
@@ -454,7 +467,7 @@ impl Run<'_, '_> {
     /// # Called by
     ///
     /// [`crate::strict::Run::project`], [`crate::strict::Run::branch`].
-    pub(super) fn is_a_name(&mut self, value: &Value) -> Result<bool, Stop> {
+    pub(super) fn is_a_name(&mut self, value: &Value<'r>) -> Result<bool, Stop> {
         match value {
             Value::Rigid(Head::Var(level), _) => Ok(is_symbol(*level)),
             Value::Rigid(Head::Form(_), _) => Ok(true),
@@ -480,16 +493,16 @@ impl Run<'_, '_> {
     ///
     /// [`crate::strict::Run::stuck_at`], [`crate::strict::Run::form`],
     /// [`crate::strict::Run::captured`], [`crate::strict::Run::no_symbol`].
-    pub(super) fn inside_memory(&self, value: &Value) -> bool {
+    pub(super) fn inside_memory(&self, value: &Value<'r>) -> bool {
         let builtins = self.cx.signature().builtins();
-        let mut current = value.clone();
+        let mut current = *value;
         for _ in 0..MAX_DEPTH {
             if number_of_symbol(&current).is_some() {
                 return true;
             }
             current = match &current {
                 Value::Rigid(Head::Form(form), _) => match &**form {
-                    FormValue::Field(base, ..) | FormValue::Arm(base, ..) => base.clone(),
+                    FormValue::Field(base, ..) | FormValue::Arm(base, ..) => *base,
                     _ => return false,
                 },
                 other => match call_of(other) {
@@ -499,7 +512,7 @@ impl Run<'_, '_> {
                             || (Some(id) == builtins.global(Known::MemoryAtOffset)
                                 && args.len() == 5) =>
                     {
-                        args[2].clone()
+                        args[2]
                     }
                     _ => return false,
                 },
@@ -509,7 +522,7 @@ impl Run<'_, '_> {
     }
 
     /// A number the run gives an index, a count or a position.
-    fn count_of(&mut self, id: GlobalId, value: Value) -> Result<usize, Stop> {
+    fn count_of(&mut self, id: GlobalId, value: Value<'r>) -> Result<usize, Stop> {
         match self.whnf(value)? {
             Value::Integer(IntegerType::U64, number) => {
                 usize::try_from(number).map_err(|_| Stop::CutShort(Limit::Cells))
@@ -527,10 +540,10 @@ impl Run<'_, '_> {
     /// The cell an address names, and the steps from it to the place, from
     /// the cell outward. An address the run did not make is stuck at the
     /// function that asked.
-    fn place_of(&mut self, id: GlobalId, at: &Value) -> Result<(u32, Vec<Step>), Stop> {
+    fn place_of(&mut self, id: GlobalId, at: &Value<'r>) -> Result<(u32, Vec<Step>), Stop> {
         let builtins = *self.cx.signature().builtins();
         let mut steps = Vec::new();
-        let mut current = at.clone();
+        let mut current = *at;
         for _ in 0..MAX_DEPTH {
             if let Some(number) = number_of_symbol(&current) {
                 if !self.memory.cells.contains_key(&number) {
@@ -545,7 +558,7 @@ impl Run<'_, '_> {
                 Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
                     FormValue::Field(base, field, _) => {
                         steps.push(Step::Field(*field));
-                        current = base.clone();
+                        current = *base;
                         continue;
                     }
                     _ => return Err(Stop::Stuck(Stuck::Extern(id))),
@@ -554,16 +567,16 @@ impl Run<'_, '_> {
             }
             if let Some((head, args)) = call_of(&current) {
                 if Some(head) == builtins.global(Known::MemoryAtCell) && args.len() == 4 {
-                    let at = self.count_of(id, args[3].clone())?;
+                    let at = self.count_of(id, args[3])?;
                     steps.push(Step::Element(at));
-                    current = args[2].clone();
+                    current = args[2];
                     continue;
                 }
                 if Some(head) == builtins.global(Known::MemoryAtOffset) && args.len() == 5 {
-                    let from = self.count_of(id, args[3].clone())?;
-                    let count = self.count_of(id, args[4].clone())?;
+                    let from = self.count_of(id, args[3])?;
+                    let count = self.count_of(id, args[4])?;
                     steps.push(Step::Range(from, count));
-                    current = args[2].clone();
+                    current = args[2];
                     continue;
                 }
             }
@@ -577,8 +590,8 @@ impl Run<'_, '_> {
 
     /// The tuple type, and its binders, of a some-type: a tuple type whose
     /// last field is `self` (`lang.md` 2.3, 2.10).
-    fn some_type(&self, ty: &Value) -> Result<Option<crate::value::Closure>, Stop> {
-        let Value::TupleTy(closure, _) = force(self.cx, ty.clone())? else {
+    fn some_type(&self, ty: &Value<'r>) -> Result<Option<crate::value::Closure<'r>>, Stop> {
+        let Value::TupleTy(closure, _) = force(self.cx, *ty)? else {
             return Ok(None);
         };
         let Some(self_name) = self.cx.signature().builtins().some_value else {
@@ -597,8 +610,8 @@ impl Run<'_, '_> {
 
     /// How a record of the type `ty` is built, and how many fields it has:
     /// the one constructor of its type, or its tuple type.
-    fn shape(&self, ty: &Value) -> Result<(Record, usize), Stop> {
-        let forced = force(self.cx, ty.clone())?;
+    fn shape(&self, ty: &Value<'r>) -> Result<(Record<'r>, usize), Stop> {
+        let forced = force(self.cx, *ty)?;
         match &forced {
             Value::TypeCon(id, args) => {
                 let decl = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
@@ -611,7 +624,7 @@ impl Run<'_, '_> {
             }
             Value::TupleTy(closure, _) => {
                 let fields = self.cx.store().telescope_len(closure.telescope) as usize;
-                Ok((Record::Tuple(Lazy::ready(forced.clone())), fields))
+                Ok((Record::Tuple(Lazy::ready(self.cx.region(), forced)), fields))
             }
             _ => Err(Stop::Core(CoreError::Malformed)),
         }
@@ -622,11 +635,11 @@ impl Run<'_, '_> {
     /// type and the length its type names. So a write at an index runs after
     /// the array moved out, and in the cell of an `alloca`. A length that is
     /// no number is a cell the checker did not prove.
-    fn empty_elements(&self, ty: &Value) -> Result<(Value, usize), Stop> {
-        let Value::Array(parts) = force(self.cx, ty.clone())? else {
+    fn empty_elements(&self, ty: &Value<'r>) -> Result<(Value<'r>, usize), Stop> {
+        let Value::Array(parts) = force(self.cx, *ty)? else {
             return Err(Stop::Core(CoreError::Malformed));
         };
-        let (elem, length) = (parts.0.clone(), parts.1.clone());
+        let (elem, length) = (parts.0, parts.1);
         let length = eval::number_of(self.cx, length, 0)?.ok_or(CoreError::Malformed)?;
         let length = usize::try_from(length).map_err(|_| Stop::CutShort(Limit::Cells))?;
         Ok((elem, length))
@@ -634,14 +647,22 @@ impl Run<'_, '_> {
 
     /// The type of field `field` of a record built as `record`, under the
     /// fields before it as they are held.
-    fn field_type(&self, record: &Record, items: &[Content], field: usize) -> Result<Value, Stop> {
+    fn field_type(
+        &self,
+        record: &Record<'r>,
+        items: &[Content<'r>],
+        field: usize,
+    ) -> Result<Value<'r>, Stop> {
         let (mut env, telescope) = match record {
             Record::Ctor(id, params) => {
                 let decl = self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
-                (Env::empty().extend(params.iter().cloned()), decl.fields)
+                (
+                    Env::empty().extend(self.cx.region(), params.iter().cloned()),
+                    decl.fields,
+                )
             }
             Record::Tuple(ty) => match force(self.cx, ty.get(self.cx, 0)?)? {
-                Value::TupleTy(closure, _) => (closure.env.clone(), closure.telescope),
+                Value::TupleTy(closure, _) => (closure.env, closure.telescope),
                 _ => return Err(Stop::Core(CoreError::Malformed)),
             },
         };
@@ -653,7 +674,7 @@ impl Run<'_, '_> {
             .to_vec();
         let binder = binders.get(field).ok_or(CoreError::Malformed)?;
         for item in items.iter().take(field) {
-            env = env.push(standing(item));
+            env = env.push(self.cx.region(), standing(item));
         }
         Ok(eval::eval(self.cx, &env, binder.ty)?)
     }
@@ -661,7 +682,12 @@ impl Run<'_, '_> {
     /// True when field `field` of a record built as `record` runs: it is
     /// neither erased nor a token, so it has a cell of its own (`lang.md`
     /// 2.10).
-    fn field_runs(&self, record: &Record, items: &[Content], field: usize) -> Result<bool, Stop> {
+    fn field_runs(
+        &self,
+        record: &Record<'r>,
+        items: &[Content<'r>],
+        field: usize,
+    ) -> Result<bool, Stop> {
         let telescope = match record {
             Record::Ctor(id, _) => {
                 self.cx
@@ -691,7 +717,7 @@ impl Run<'_, '_> {
     }
 
     /// A record value taken apart: how it is built again, and its fields.
-    fn record_parts(&mut self, value: Value) -> Result<(Record, Vec<Content>), Stop> {
+    fn record_parts(&mut self, value: Value<'r>) -> Result<(Record<'r>, Vec<Content<'r>>), Stop> {
         match self.whnf(value)? {
             Value::Ctor(id, args) => {
                 let (params, fields) = self.ctor_arity(id)?;
@@ -716,7 +742,7 @@ impl Run<'_, '_> {
     }
 
     /// A list value taken apart: the type of its elements and each element.
-    fn list_parts(&mut self, value: Value) -> Result<(Value, Vec<Content>), Stop> {
+    fn list_parts(&mut self, value: Value<'r>) -> Result<(Value<'r>, Vec<Content<'r>>), Stop> {
         let builtins = *self.cx.signature().builtins();
         let mut rest = value;
         let mut items = Vec::new();
@@ -743,7 +769,7 @@ impl Run<'_, '_> {
 
     /// Replaces the content at `path` of a cell by `content`, counting the
     /// change against the limit.
-    fn put(&mut self, cell: u32, path: &[usize], content: Content) -> Result<(), Stop> {
+    fn put(&mut self, cell: u32, path: &[usize], content: Content<'r>) -> Result<(), Stop> {
         let added = leaves(&content);
         let root = &mut self
             .memory
@@ -759,7 +785,7 @@ impl Run<'_, '_> {
     }
 
     /// The content at `path` of a cell.
-    fn node(&mut self, cell: u32, path: &[usize]) -> Result<&mut Content, Stop> {
+    fn node(&mut self, cell: u32, path: &[usize]) -> Result<&mut Content<'r>, Stop> {
         let root = &mut self
             .memory
             .cells
@@ -775,14 +801,13 @@ impl Run<'_, '_> {
     /// the fields of its value. An element or a range past the end of its
     /// array is no place of the cell: the call `id` that asked does not meet
     /// the `inside` it owes, and the run stops there (`lang.md` 2.10).
-    fn open(&mut self, id: GlobalId, cell: u32, steps: &[Step]) -> Result<Opened, Stop> {
+    fn open(&mut self, id: GlobalId, cell: u32, steps: &[Step]) -> Result<Opened<'r>, Stop> {
         let mut ty = self
             .memory
             .cells
             .get(&cell)
             .ok_or(Stop::Core(CoreError::Malformed))?
-            .ty
-            .clone();
+            .ty;
         let mut path = Vec::new();
         let mut at = 0;
         let mut turns = 0u32;
@@ -794,7 +819,7 @@ impl Run<'_, '_> {
             // What is taken apart is cloned; what is only walked through is
             // read in place, so a step into a large array costs no copy.
             let split = match (node_in(&self.memory, cell, &path)?, step) {
-                (Content::Whole(value), _) => Some(Some(value.clone())),
+                (Content::Whole(value), _) => Some(Some(*value)),
                 (Content::Empty, _) => Some(None),
                 (Content::Fields(record, items), Step::Field(field)) => {
                     let through = match record {
@@ -820,7 +845,7 @@ impl Run<'_, '_> {
                     if element >= items.len() {
                         return Err(Stop::Stuck(Stuck::Owes(id)));
                     }
-                    ty = elem.clone();
+                    ty = *elem;
                     path.push(element);
                     at = at.saturating_add(1);
                     None
@@ -834,7 +859,7 @@ impl Run<'_, '_> {
                     return Ok(Opened {
                         path,
                         range: Some((from, count)),
-                        ty: elem.clone(),
+                        ty: *elem,
                     });
                 }
                 // The checker proved the place full where its read or write
@@ -884,7 +909,7 @@ impl Run<'_, '_> {
     /// reads it. A place that is not full, a field that runs among them,
     /// does not meet the `full` the read `id` owes, and the run stops there
     /// (`lang.md` 2.10).
-    fn rebuild(&mut self, id: GlobalId, content: Content, rec: u32) -> Result<Value, Stop> {
+    fn rebuild(&mut self, id: GlobalId, content: Content<'r>, rec: u32) -> Result<Value<'r>, Stop> {
         if rec >= MAX_DEPTH {
             return Err(Stop::CutShort(Limit::Depth));
         }
@@ -912,9 +937,9 @@ impl Run<'_, '_> {
                 Ok(match record {
                     Record::Ctor(id, mut params) => {
                         params.extend(values);
-                        Value::Ctor(id, Args::from(params))
+                        Value::Ctor(id, self.cx.region().run(params))
                     }
-                    Record::Tuple(ty) => Value::Tuple(ty, Args::from(values)),
+                    Record::Tuple(ty) => Value::Tuple(ty, self.cx.region().run(values)),
                 })
             }
         }
@@ -933,7 +958,7 @@ impl Run<'_, '_> {
         cell: u32,
         steps: &[Step],
         moves: bool,
-    ) -> Result<Value, Stop> {
+    ) -> Result<Value<'r>, Stop> {
         let opened = self.open(id, cell, steps)?;
         match opened.range {
             None => {
@@ -976,7 +1001,7 @@ impl Run<'_, '_> {
         id: GlobalId,
         cell: u32,
         steps: &[Step],
-        value: Value,
+        value: Value<'r>,
     ) -> Result<(), Stop> {
         let opened = self.open(id, cell, steps)?;
         match opened.range {
@@ -1007,15 +1032,15 @@ impl Run<'_, '_> {
     /// How many cells of arrays a value of the type `ty` holds, at every
     /// depth: each is a step where the value is read or written whole
     /// (`lang.md` 2.15). A value of any other type holds none.
-    fn cells_of(&mut self, ty: &Value, value: &Value) -> Result<u64, Stop> {
+    fn cells_of(&mut self, ty: &Value<'r>, value: &Value<'r>) -> Result<u64, Stop> {
         let builtins = *self.cx.signature().builtins();
         let mut total = 0u64;
-        let mut todo = vec![(ty.clone(), value.clone())];
+        let mut todo = vec![(*ty, *value)];
         while let Some((ty, value)) = todo.pop() {
             let Value::Array(parts) = force(self.cx, ty)? else {
                 continue;
             };
-            let elem = parts.0.clone();
+            let elem = parts.0;
             let mut rest = value;
             loop {
                 match force(self.cx, rest)? {
@@ -1025,7 +1050,7 @@ impl Run<'_, '_> {
                     {
                         total = total.saturating_add(1);
                         let item = args.get(1).cloned().ok_or(CoreError::Malformed)?;
-                        todo.push((elem.clone(), item));
+                        todo.push((elem, item));
                         rest = args.get(2).cloned().ok_or(CoreError::Malformed)?;
                     }
                     _ => break,
@@ -1044,9 +1069,9 @@ impl Run<'_, '_> {
         id: GlobalId,
         cell: u32,
         steps: &[Step],
-        asked: &Value,
-        value: &Value,
-    ) -> Result<Option<Value>, Stop> {
+        asked: &Value<'r>,
+        value: &Value<'r>,
+    ) -> Result<Option<Value<'r>>, Stop> {
         if !matches!(steps.last(), Some(Step::Field(_))) {
             return Ok(None);
         }
@@ -1074,7 +1099,7 @@ impl Run<'_, '_> {
                     let mut path = parent.to_vec();
                     path.push(at);
                     match self.node(cell, &path)? {
-                        Content::Whole(found) => Some(found.clone()),
+                        Content::Whole(found) => Some(*found),
                         _ => None,
                     }
                 }
@@ -1085,9 +1110,9 @@ impl Run<'_, '_> {
                 None => self.symbol()?.1,
             });
         }
-        fields.push(value.clone());
-        let ty = Lazy::ready(asked.clone());
-        Ok(Some(Value::Tuple(ty, Args::from(fields))))
+        fields.push(*value);
+        let ty = Lazy::ready(self.cx.region(), *asked);
+        Ok(Some(Value::Tuple(ty, self.cx.region().run(fields))))
     }
 
     /// The names of the fields of the record at `path` of a cell.
@@ -1098,7 +1123,7 @@ impl Run<'_, '_> {
                 self.cx.signature().ctor(id).ok_or(CoreError::BadId)?.fields
             }
             Content::Fields(Record::Tuple(ty), _) => {
-                let ty = ty.clone();
+                let ty = *ty;
                 match force(self.cx, ty.get(self.cx, 0)?)? {
                     Value::TupleTy(closure, _) => closure.telescope,
                     _ => return Err(Stop::Core(CoreError::Malformed)),
@@ -1123,9 +1148,9 @@ impl Run<'_, '_> {
         id: GlobalId,
         cell: u32,
         steps: &[Step],
-        asked: &Value,
-        value: Value,
-    ) -> Result<Value, Stop> {
+        asked: &Value<'r>,
+        value: Value<'r>,
+    ) -> Result<Value<'r>, Stop> {
         if !matches!(steps.last(), Some(Step::Field(_))) || self.some_type(asked)?.is_none() {
             return Ok(value);
         }
@@ -1189,8 +1214,8 @@ impl Run<'_, '_> {
         &mut self,
         op: Op,
         id: GlobalId,
-        args: Vec<Slot>,
-    ) -> Result<Next, Stop> {
+        args: Vec<Slot<'r>>,
+    ) -> Result<Next<'r>, Stop> {
         if args.len() != op.arity() {
             return Err(Stop::Core(CoreError::Arity));
         }
@@ -1212,17 +1237,17 @@ impl Run<'_, '_> {
     }
 
     /// The argument at `place`, which runs, so it is ready.
-    fn ready(args: &[Slot], place: usize) -> Result<Value, Stop> {
+    fn ready(args: &[Slot<'r>], place: usize) -> Result<Value<'r>, Stop> {
         match args.get(place) {
-            Some(Slot::Ready(value)) => Ok(value.clone()),
+            Some(Slot::Ready(value)) => Ok(*value),
             _ => Err(Stop::Core(CoreError::Malformed)),
         }
     }
 
     /// The argument at `place`, made when it is erased.
-    fn argument(&mut self, args: &[Slot], place: usize) -> Result<Value, Stop> {
+    fn argument(&mut self, args: &[Slot<'r>], place: usize) -> Result<Value<'r>, Stop> {
         match args.get(place) {
-            Some(Slot::Ready(value)) => Ok(value.clone()),
+            Some(Slot::Ready(value)) => Ok(*value),
             Some(Slot::Delayed(delayed)) => self.made(delayed),
             None => Err(Stop::Core(CoreError::Arity)),
         }
@@ -1230,20 +1255,25 @@ impl Run<'_, '_> {
 
     /// The type of the result of a call of `id`, under its arguments. Its
     /// erased fields and its tokens are names.
-    fn result_type(&mut self, id: GlobalId, args: &[Slot]) -> Result<Lazy, Stop> {
+    fn result_type(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Lazy<'r>, Stop> {
         let values = self.values(args)?;
         let Value::Pi(closure, _) = self.global_type(id)? else {
             return Err(Stop::Core(CoreError::Malformed));
         };
-        let env = closure.env.extend(values.iter().cloned());
+        let env = closure.env.extend(self.cx.region(), values.iter().cloned());
         let body = closure.body;
-        Ok(Lazy::new(Work::Eval(env, body)))
+        Ok(Lazy::new(self.cx.region(), Work::Eval(env, body)))
     }
 
     /// The tuple a call gives, of these fields.
-    fn result(&mut self, id: GlobalId, args: &[Slot], fields: Vec<Value>) -> Result<Next, Stop> {
+    fn result(
+        &mut self,
+        id: GlobalId,
+        args: &[Slot<'r>],
+        fields: Vec<Value<'r>>,
+    ) -> Result<Next<'r>, Stop> {
         let ty = self.result_type(id, args)?;
-        Ok(Next::Done(Value::Tuple(ty, Args::from(fields))))
+        Ok(Next::Done(Value::Tuple(ty, self.cx.region().run(fields))))
     }
 
     /// The type of the field `field` of the result of a call of `id`, under
@@ -1251,10 +1281,10 @@ impl Run<'_, '_> {
     fn result_field_type(
         &mut self,
         id: GlobalId,
-        args: &[Slot],
-        before: &[Value],
+        args: &[Slot<'r>],
+        before: &[Value<'r>],
         field: usize,
-    ) -> Result<Value, Stop> {
+    ) -> Result<Value<'r>, Stop> {
         let ty = self.result_type(id, args)?.get(self.cx, 0)?;
         let Value::TupleTy(closure, _) = force(self.cx, ty)? else {
             return Err(Stop::Core(CoreError::Malformed));
@@ -1266,7 +1296,7 @@ impl Run<'_, '_> {
             .ok_or(CoreError::BadId)?
             .to_vec();
         let binder = binders.get(field).ok_or(CoreError::Malformed)?;
-        let env = closure.env.extend(before.iter().cloned());
+        let env = closure.env.extend(self.cx.region(), before.iter().cloned());
         Ok(force(self.cx, eval::eval(self.cx, &env, binder.ty)?)?)
     }
 
@@ -1274,25 +1304,28 @@ impl Run<'_, '_> {
     /// of the made cell, which is the type of its first parameter.
     fn made_of(
         &mut self,
-        ty: Value,
+        ty: Value<'r>,
         ctor: Option<CtorId>,
-        cell: Vec<Value>,
-    ) -> Result<Value, Stop> {
+        cell: Vec<Value<'r>>,
+    ) -> Result<Value<'r>, Stop> {
         let ctor = ctor.ok_or(CoreError::Malformed)?;
         let Value::TypeCon(_, params) = ty else {
             return Err(Stop::Core(CoreError::Malformed));
         };
         let inner = params.first().cloned().ok_or(CoreError::Malformed)?;
-        let tuple = Value::Tuple(Lazy::ready(inner), Args::from(cell));
+        let tuple = Value::Tuple(
+            Lazy::ready(self.cx.region(), inner),
+            self.cx.region().run(cell),
+        );
         let mut args = params.to_vec();
         args.push(tuple);
-        Ok(Value::Ctor(ctor, Args::from(args)))
+        Ok(Value::Ctor(ctor, self.cx.region().run(args)))
     }
 
     /// `Array(elem, count)`.
-    fn array_type(elem: Value, count: usize) -> Value {
-        let count = Value::Nat(BigUint::from(count));
-        Value::Array(std::rc::Rc::new((elem, count)))
+    fn array_type(region: &'r Region, elem: Value<'r>, count: usize) -> Value<'r> {
+        let count = Value::Nat(region.nat(BigUint::from(count)));
+        Value::Array(region.alloc((elem, count)))
     }
 
     /// A read or a write, whole or at an index.
@@ -1300,9 +1333,9 @@ impl Run<'_, '_> {
         &mut self,
         op: Op,
         id: GlobalId,
-        args: &[Slot],
+        args: &[Slot<'r>],
         places: (usize, Option<usize>, Option<usize>),
-    ) -> Result<Next, Stop> {
+    ) -> Result<Next<'r>, Stop> {
         let (at, index, written) = places;
         let address = Self::ready(args, at)?;
         let (cell, mut steps) = self.place_of(id, &address)?;
@@ -1338,7 +1371,7 @@ impl Run<'_, '_> {
 
     /// `index(at, i)`: the address of the cell, `at_cell(at, i)` itself, and
     /// the equation, which is `.Refl`: the address is that term.
-    fn index(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+    fn index(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
         let at = Self::ready(args, 2)?;
         let element = self.count_of(id, Self::ready(args, 3)?)?;
         let at_cell = self
@@ -1350,14 +1383,18 @@ impl Run<'_, '_> {
         let (elem, count) = (self.argument(args, 0)?, self.argument(args, 1)?);
         // An `i` that is not below the length does not meet the `inside`
         // `index` owes: no address past the end is given (`lang.md` 2.10).
-        if let Some(length) = eval::number_of(self.cx, count.clone(), 0)?
+        if let Some(length) = eval::number_of(self.cx, count, 0)?
             && BigUint::from(element) >= length
         {
             return Err(Stop::Stuck(Stuck::Owes(id)));
         }
         let head = eval::global_value(self.cx, at_cell)?;
-        let element = Value::Nat(BigUint::from(element));
-        let cell = eval::apply(self.cx, head, Args::from([elem, count, at, element]))?;
+        let element = Value::Nat(self.cx.region().nat(BigUint::from(element)));
+        let cell = eval::apply(
+            self.cx,
+            head,
+            self.cx.region().run([elem, count, at, element]),
+        )?;
         self.step()?;
         let same = self.refl(id, args, &cell)?;
         Ok(vec![cell, same])
@@ -1365,7 +1402,7 @@ impl Run<'_, '_> {
 
     /// `slice(at, from, count)`: the address of the range, `at_offset(at,
     /// from, count)` itself, and the equation, `.Refl` as for `index`.
-    fn slice(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+    fn slice(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
         let at = Self::ready(args, 2)?;
         let from = self.count_of(id, Self::ready(args, 3)?)?;
         let count = self.count_of(id, Self::ready(args, 4)?)?;
@@ -1381,10 +1418,10 @@ impl Run<'_, '_> {
             elem,
             length,
             at,
-            Value::Nat(BigUint::from(from)),
-            Value::Nat(BigUint::from(count)),
+            Value::Nat(self.cx.region().nat(BigUint::from(from))),
+            Value::Nat(self.cx.region().nat(BigUint::from(count))),
         ];
-        let piece = eval::apply(self.cx, head, Args::from(parts))?;
+        let piece = eval::apply(self.cx, head, self.cx.region().run(parts))?;
         self.step()?;
         let same = self.refl(id, args, &piece)?;
         Ok(vec![piece, same])
@@ -1394,7 +1431,12 @@ impl Run<'_, '_> {
     /// of `id` states of the first, `address`. An address the run gives by
     /// a term is that term, so the proof is no name of the run: a `const`
     /// that gives it leaves the run with it (`lang.md` 2.15).
-    fn refl(&mut self, id: GlobalId, args: &[Slot], address: &Value) -> Result<Value, Stop> {
+    fn refl(
+        &mut self,
+        id: GlobalId,
+        args: &[Slot<'r>],
+        address: &Value<'r>,
+    ) -> Result<Value<'r>, Stop> {
         let ty = self.result_field_type(id, args, std::slice::from_ref(address), 1)?;
         Ok(eval::refl_of(self.cx, &ty, 0)?.ok_or(CoreError::Malformed)?)
     }
@@ -1402,7 +1444,7 @@ impl Run<'_, '_> {
     /// `alloc(T)`: a new empty cell, with its access and its `Alloc`. The
     /// checker's memory never gives `.None`: past its bound the run is cut
     /// short.
-    fn alloc(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+    fn alloc(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
         let ty = self.argument(args, 0)?;
         self.step()?;
         let (_, at) = self.make_cell(ty, Content::Empty)?;
@@ -1418,14 +1460,14 @@ impl Run<'_, '_> {
     }
 
     /// A new array of `count` empty cells.
-    fn new_array(&mut self, elem: Value, count: usize) -> Result<Value, Stop> {
-        let ty = Self::array_type(elem.clone(), count);
+    fn new_array(&mut self, elem: Value<'r>, count: usize) -> Result<Value<'r>, Stop> {
+        let ty = Self::array_type(self.cx.region(), elem, count);
         let (_, at) = self.make_cell(ty, Content::Cells(elem, vec![Content::Empty; count]))?;
         Ok(at)
     }
 
     /// `alloc_array(T, count)`.
-    fn alloc_array(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+    fn alloc_array(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
         let elem = self.argument(args, 0)?;
         let count = self.count_of(id, Self::ready(args, 3)?)?;
         self.step()?;
@@ -1443,7 +1485,7 @@ impl Run<'_, '_> {
 
     /// The cell a whole allocation is at: an address inside one is no
     /// allocation, and the checker proved it is one.
-    fn allocation(&mut self, id: GlobalId, at: &Value) -> Result<u32, Stop> {
+    fn allocation(&mut self, id: GlobalId, at: &Value<'r>) -> Result<u32, Stop> {
         let (cell, steps) = self.place_of(id, at)?;
         if !steps.is_empty() {
             return Err(Stop::Core(CoreError::Malformed));
@@ -1454,7 +1496,7 @@ impl Run<'_, '_> {
     /// `resize_array(at, count)`: a new array that holds the cells that were
     /// kept, then empty cells, and the old one ends. The checker's memory
     /// never fails to: past its bound the run is cut short.
-    fn resize_array(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+    fn resize_array(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
         let elem = self.argument(args, 0)?;
         let old = self.allocation(id, &Self::ready(args, 4)?)?;
         let count = self.count_of(id, Self::ready(args, 6)?)?;
@@ -1467,7 +1509,7 @@ impl Run<'_, '_> {
         };
         items.resize(count, Content::Empty);
         self.end_cell(old)?;
-        let ty = Self::array_type(elem.clone(), count);
+        let ty = Self::array_type(self.cx.region(), elem, count);
         let (_, to) = self.make_cell(ty, Content::Cells(elem, items))?;
         let state = self.symbol()?.1;
         let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
@@ -1482,7 +1524,12 @@ impl Run<'_, '_> {
 
     /// `free(at)` and `free_array(at)`: the allocation at `at`, the argument
     /// at `place`, ends.
-    fn free_cell(&mut self, id: GlobalId, args: &[Slot], place: usize) -> Result<Vec<Value>, Stop> {
+    fn free_cell(
+        &mut self,
+        id: GlobalId,
+        args: &[Slot<'r>],
+        place: usize,
+    ) -> Result<Vec<Value<'r>>, Stop> {
         let cell = self.allocation(id, &Self::ready(args, place)?)?;
         self.step()?;
         self.end_cell(cell)?;
@@ -1492,7 +1539,7 @@ impl Run<'_, '_> {
     /// `move_array(count, source, target)`: each of the `count` cells of the
     /// source moves to the cell of the target at the same index, and the
     /// source is left empty.
-    fn move_array(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+    fn move_array(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
         let count = self.count_of(id, Self::ready(args, 2)?)?;
         let (from, from_steps) = self.place_of(id, &Self::ready(args, 5)?)?;
         let (to, to_steps) = self.place_of(id, &Self::ready(args, 6)?)?;
@@ -1542,7 +1589,11 @@ impl Run<'_, '_> {
     ///
     /// [`crate::strict::Run::list_term`], [`Run::rebuild`],
     /// [`Run::read_place`], [`Run::repeated`].
-    pub(super) fn list_of(&mut self, elem: Value, items: Vec<Value>) -> Result<Value, Stop> {
+    pub(super) fn list_of(
+        &mut self,
+        elem: Value<'r>,
+        items: Vec<Value<'r>>,
+    ) -> Result<Value<'r>, Stop> {
         let builtins = *self.cx.signature().builtins();
         let (Some(nil), Some(cons)) = (
             builtins.ctor(Known::PreludeListCtorNil),
@@ -1550,9 +1601,9 @@ impl Run<'_, '_> {
         ) else {
             return Err(Stop::Core(CoreError::Malformed));
         };
-        let mut list = Value::Ctor(nil, Args::from([elem.clone()]));
+        let mut list = Value::Ctor(nil, self.cx.region().run([elem]));
         for item in items.into_iter().rev() {
-            list = Value::Ctor(cons, Args::from([elem.clone(), item, list]));
+            list = Value::Ctor(cons, self.cx.region().run([elem, item, list]));
         }
         Ok(list)
     }
@@ -1572,10 +1623,10 @@ impl Run<'_, '_> {
     /// [`crate::strict::Run::repeat_term`].
     pub(super) fn repeated(
         &mut self,
-        elem: Value,
-        item: Value,
+        elem: Value<'r>,
+        item: Value<'r>,
         count: usize,
-    ) -> Result<Value, Stop> {
+    ) -> Result<Value<'r>, Stop> {
         let count_held = u64::try_from(count).map_err(|_| Stop::CutShort(Limit::Cells))?;
         // Each cell built is a step (`lang.md` 2.15).
         self.spend(count_held)?;

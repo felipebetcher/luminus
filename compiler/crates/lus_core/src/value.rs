@@ -11,10 +11,12 @@
 //! reading a variable walks one cell per binder above it, so a body with `n`
 //! locals pays `n` per read. Here a read is `O(log n)`.
 //!
-//! **Lists of values are a shared [`ThinRc`]**, so a clone of a value is one
-//! step, and a list is one word in the value that holds it.
-//! With a `Vec` the clone of a constructor copied every field and the field's
-//! fields, and a unary `add` was quadratic.
+//! **A value lives in the region of its definition** ([`Region`]): every part
+//! it shares, a run of values, a node of an environment, the cell of a glued
+//! call, is a reference into the region, so a value is copied by its bytes
+//! and dropped by nothing. A list of values is a [`Thin`] run, one word in
+//! the value that holds it. With a `Vec` the copy of a constructor copied
+//! every field and the field's fields, and a unary `add` was quadratic.
 //!
 //! The crate is single-threaded, so the glued part of an `Unfold` is a shared
 //! cell with the work to run: `Lazy`. **A cache is an inference rule**, so the
@@ -22,7 +24,6 @@
 
 use std::cell::{Cell, OnceCell};
 use std::fmt;
-use std::rc::Rc;
 
 use crate::count;
 use crate::error::CoreError;
@@ -32,54 +33,55 @@ use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::integer::IntegerType;
 use crate::meta::ScopeId;
 use crate::nat::BigUint;
+use crate::region::{Region, Thin};
 use crate::term::{PiClass, SortClass};
-use crate::thin::ThinRc;
 
 /// What a term evaluates to. A value is in weak head normal form only after
 /// `force`: `Unfold`, a solved `Flex` and a defined variable are
-/// what `force` sees through.
-#[derive(Clone, Debug)]
-pub enum Value {
+/// what `force` sees through. It lives in the region `'r` and is copied by
+/// its bytes.
+#[derive(Clone, Copy, Debug)]
+pub enum Value<'r> {
     /// A variable or a stuck thing, with the eliminations that wait on it.
-    Rigid(Head, Spine),
+    Rigid(Head<'r>, Spine<'r>),
     /// An unsolved metavariable, with the eliminations that wait on it.
-    Flex(MetaId, Spine),
+    Flex(MetaId, Spine<'r>),
     /// Glued: the call as it was written, and what it unfolds to. Printing,
     /// and conversion in its first attempt, read the head and the spine and
     /// never force the third part.
-    Unfold(UnfoldHead, Spine, Lazy),
+    Unfold(UnfoldHead<'r>, Spine<'r>, Lazy<'r>),
     /// `Type` at a level, and the types it admits.
     Sort(LevelId, SortClass),
     /// A function type: its telescope and its result, with the environment,
     /// and how it has its class.
-    Pi(Closure, PiClass),
+    Pi(Closure<'r>, PiClass),
     /// A function: its telescope and its body, with the environment.
-    Lam(Closure),
+    Lam(Closure<'r>),
     /// A tuple type, and the class written in front of it. The closure's body
     /// is the `TupleTy` term itself, which nothing reads as a body.
-    TupleTy(Closure, Option<Class>),
+    TupleTy(Closure<'r>, Option<Class>),
     /// A tuple: the type it was written with, and every field. The type is
     /// evaluated only if someone quotes the tuple; conversion ignores it.
-    Tuple(Lazy, ThinRc<Value>),
+    Tuple(Lazy<'r>, Args<'r>),
     /// An inductive type former applied to its parameters and then its
     /// indices. It may hold fewer than it takes.
-    TypeCon(TypeConId, ThinRc<Value>),
+    TypeCon(TypeConId, Args<'r>),
     /// A constructor applied to the parameters of its type and then its
     /// fields. It may hold fewer than it takes, and never more.
-    Ctor(CtorId, ThinRc<Value>),
+    Ctor(CtorId, Args<'r>),
     /// A closed natural number, in binary (`lang.md` 2.11).
-    Nat(BigUint),
+    Nat(&'r BigUint),
     /// A literal of an integer type: the type and the bits (`lang.md` 2.11).
     Integer(IntegerType, u64),
     /// A string literal, by the id the store interned it under.
     Str(StrId),
     /// The array type `[T; n]`: the element type and the length.
-    Array(Rc<(Value, Value)>),
+    Array(&'r (Value<'r>, Value<'r>)),
 }
 
-impl Value {
+impl<'r> Value<'r> {
     /// The value of a variable that nothing has defined.
-    pub fn var(level: Lvl) -> Value {
+    pub fn var(level: Lvl) -> Value<'r> {
         Value::Rigid(Head::Var(level), Spine::new())
     }
 
@@ -94,7 +96,7 @@ impl Value {
     /// # Called by
     ///
     /// [`Value::call`], `crate::strict::memory::call_of`.
-    pub fn global_spine(&self) -> Option<(GlobalId, &[Elim])> {
+    pub fn global_spine(&self) -> Option<(GlobalId, &[Elim<'r>])> {
         match self {
             Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
             Value::Unfold(UnfoldHead::Global(id), spine, _) => Some((*id, spine)),
@@ -107,7 +109,7 @@ impl Value {
     /// # Cost
     ///
     /// Constant, through [`Value::global_spine`].
-    pub fn call(&self) -> Option<(GlobalId, &[Value])> {
+    pub fn call(&self) -> Option<(GlobalId, &[Value<'r>])> {
         match self.global_spine()? {
             (id, [Elim::App(args)]) => Some((id, args)),
             _ => None,
@@ -117,12 +119,12 @@ impl Value {
 
 /// Which value a value is among those alive with it: its tag, the ids it
 /// holds, and the address of each shared part it holds, read without going
-/// through any. Every part of a value is immutable, so two values with the
-/// same identity read the same, while one of them is kept alive to keep the
-/// addresses from being reused.
+/// through any. Every part of a value is immutable and a region reuses no
+/// address, so two values of one region with the same identity read the
+/// same.
 pub type Identity = [usize; 6];
 
-impl Value {
+impl Value<'_> {
     /// The identity of the value, or `None` for one that holds no shared
     /// part and is written as one node: it is as cheap to quote again as to
     /// look up.
@@ -134,10 +136,8 @@ impl Value {
     ///
     /// # Invariants
     ///
-    /// Two values with the same identity read the same only while one of them
-    /// is kept alive, because an address can be reused once its part is freed.
-    /// The tables of [`crate::quote::Quoted`] keep a copy of each value they
-    /// key on.
+    /// Two values of one region with the same identity read the same: no part
+    /// of a region is freed before the region is, so no address is reused.
     ///
     /// # Called by
     ///
@@ -157,7 +157,7 @@ impl Value {
                     Head::Fix(id, env) => (2, id.index() as usize, env.address()),
                     Head::Decided(id) => (3, id.index() as usize, 0),
                     Head::Bound(id, env) => (4, id.index() as usize, env.address()),
-                    Head::Form(form) => (5, Rc::as_ptr(form).addr(), 0),
+                    Head::Form(form) => (5, std::ptr::from_ref(*form).addr(), 0),
                 };
                 (tag, a, b, 0, Some(spine))
             }
@@ -186,7 +186,7 @@ impl Value {
             Value::TypeCon(_, args) | Value::Ctor(_, args) if args.is_empty() => return None,
             Value::TypeCon(id, args) => (18, id.index() as usize, args.as_ptr().addr(), 0, None),
             Value::Ctor(id, args) => (19, id.index() as usize, args.as_ptr().addr(), 0, None),
-            Value::Array(parts) => (20, Rc::as_ptr(parts).addr(), 0, 0, None),
+            Value::Array(parts) => (20, std::ptr::from_ref(*parts).addr(), 0, 0, None),
             Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => return None,
         };
         let (d, e) = spine.map_or((0, 0), Spine::identity);
@@ -195,8 +195,8 @@ impl Value {
 }
 
 /// What a stuck value is stuck on.
-#[derive(Clone, Debug)]
-pub enum Head {
+#[derive(Clone, Copy, Debug)]
+pub enum Head<'r> {
     /// A local variable, by de Bruijn level.
     Var(Lvl),
     /// A global with no body, or an opaque one.
@@ -204,7 +204,7 @@ pub enum Head {
     /// An opaque `Fix`: a loop that is `unbounded`, which never unfolds. The
     /// environment is the one it was made in, so that quoting can write it
     /// back out.
-    Fix(FixId, Env),
+    Fix(FixId, Env<'r>),
     /// A hole the checker decided. It has nothing to compute and
     /// its goal is closed, so it carries no environment; two of them are
     /// convertible whatever their ids (`lang.md` 3.1).
@@ -213,34 +213,34 @@ pub enum Head {
     /// value that only its type speaks of (rule 6 of `lang.md` 1.3). It is
     /// the binding and the environment it was read in, so two bindings are
     /// two values whatever they call, and it never unfolds.
-    Bound(LetId, Env),
+    Bound(LetId, Env<'r>),
     /// A built-in form of memory (`lang.md` 2.10), with its parts evaluated.
     /// Nothing computes on one.
-    Form(Rc<FormValue>),
+    Form(&'r FormValue<'r>),
 }
 
 /// A built-in form of memory with its parts evaluated: what `Form` of the
 /// terms is under one environment.
-#[derive(Clone, Debug)]
-pub enum FormValue {
+#[derive(Clone, Copy, Debug)]
+pub enum FormValue<'r> {
     /// The cell of a local of that type.
-    Cell(Value),
+    Cell(Value<'r>),
     /// The type of the frame mark of the cell at that address.
-    Frame(Value),
+    Frame(Value<'r>),
     /// The end of a cell: its frame mark and the access to it.
-    End(Value, Value),
+    End(Value<'r>, Value<'r>),
     /// The address of a field of the record at that address.
-    Field(Value, u32, Name),
+    Field(Value<'r>, u32, Name),
     /// The address of a field of a constructor in the cell at that address.
-    Arm(Value, CtorId, u32),
+    Arm(Value<'r>, CtorId, u32),
     /// The cut by field of that access.
-    Cut(Value),
+    Cut(Value<'r>),
     /// The mend of an access to a record: its content, then the shell and
     /// what stands for each field.
-    Mend(Value, ThinRc<Value>),
+    Mend(Value<'r>, Args<'r>),
     /// An empty cell at the other type: the access, then the some-type and
     /// the values of the parameters it leaves out.
-    Empty(Value, ThinRc<Value>),
+    Empty(Value<'r>, Args<'r>),
     /// The bytes of a string literal.
     Bytes(StrId),
     /// The fact `Frozen` of a string literal.
@@ -251,47 +251,47 @@ pub enum FormValue {
     ConstantFrozen(GlobalId),
     /// The address of a closed value in read-only static data: its type,
     /// then the value.
-    ValueRef(Value, Value),
+    ValueRef(Value<'r>, Value<'r>),
     /// The fact `Frozen` of the address of a closed value.
-    ValueFrozen(Value, Value),
+    ValueFrozen(Value<'r>, Value<'r>),
     /// A list given for an array, with the proof of its length. Forcing it
     /// gives the list.
-    Sized(Value, Value),
+    Sized(Value<'r>, Value<'r>),
 }
 
-impl FormValue {
+impl<'r> FormValue<'r> {
     /// Every value the form holds, in the order it is written. A walk that
     /// looks for a variable or a meta reads these.
     ///
     /// # Cost
     ///
     /// Linear in the number of parts the form holds, at most the parts of a
-    /// `Mend`: it builds a new vector and clones each value, a pointer copy per
-    /// part. Does not walk into the values.
+    /// `Mend`: it builds a new vector and copies each value into it. Does not
+    /// walk into the values.
     ///
     /// # Called by
     ///
     /// [`crate::index_unify::occurs`], `crate::zonk::unsolved_in_value`,
     /// `crate::conv::Conversion::forms`.
-    pub fn values(&self) -> Vec<Value> {
+    pub fn values(&self) -> Vec<Value<'r>> {
         match self {
             FormValue::Bytes(_)
             | FormValue::Frozen(_)
             | FormValue::ConstantRef(_)
             | FormValue::ConstantFrozen(_) => Vec::new(),
             FormValue::ValueRef(ty, value) | FormValue::ValueFrozen(ty, value) => {
-                vec![ty.clone(), value.clone()]
+                vec![*ty, *value]
             }
             FormValue::Cell(part)
             | FormValue::Frame(part)
             | FormValue::Field(part, ..)
             | FormValue::Arm(part, ..)
-            | FormValue::Cut(part) => vec![part.clone()],
-            FormValue::End(frame, access) => vec![frame.clone(), access.clone()],
-            FormValue::Sized(list, proof) => vec![list.clone(), proof.clone()],
+            | FormValue::Cut(part) => vec![*part],
+            FormValue::End(frame, access) => vec![*frame, *access],
+            FormValue::Sized(list, proof) => vec![*list, *proof],
             FormValue::Mend(content, parts) | FormValue::Empty(content, parts) => {
-                let mut found = vec![content.clone()];
-                found.extend(parts.iter().cloned());
+                let mut found = vec![*content];
+                found.extend(parts.iter().copied());
                 found
             }
         }
@@ -302,12 +302,12 @@ impl FormValue {
 /// local definition is not one of these: it stays `Rigid` and `force` looks it
 /// up, because when the variable is evaluated the definition may not be in
 /// force yet.
-#[derive(Clone, Debug)]
-pub enum UnfoldHead {
+#[derive(Clone, Copy, Debug)]
+pub enum UnfoldHead<'r> {
     /// A transparent global with a body.
     Global(GlobalId),
     /// A transparent `Fix`, with the environment it was made in.
-    Fix(FixId, Env),
+    Fix(FixId, Env<'r>),
     /// A binding of the scope, by its level, glued to its value. It reads
     /// as that value everywhere, but where a branch gave its level a
     /// definition: there it is the constructor the branch takes, in every
@@ -315,9 +315,9 @@ pub enum UnfoldHead {
     Local(Lvl),
 }
 
-/// The arguments of one call. They are shared, so putting them on a spine and
-/// keeping them for a glued call costs a pointer copy.
-pub type Args = ThinRc<Value>;
+/// The arguments of one call. They are a run in the region, so putting them
+/// on a spine and keeping them for a glued call costs a copy of one word.
+pub type Args<'r> = Thin<'r, Value<'r>>;
 
 /// A former of tokens the checker knows by name: a declared one, a global
 /// with no body such as `Access`, or a `type` such as `Device` (`lang.md`
@@ -337,20 +337,20 @@ impl Former {
     ///
     /// # Cost
     ///
-    /// Constant: it reads the head and the spine, and clones the shared
-    /// arguments as a pointer copy.
+    /// Constant: it reads the head and the spine, and copies the run of the
+    /// arguments, one word.
     ///
     /// # Called by
     ///
     /// [`Former::arguments`], `lus_elab::tokens::open_part`,
     /// `lus_elab::moves::parted_of`.
-    pub fn of(forced: &Value) -> Option<(Former, Args)> {
+    pub fn of<'r>(forced: &Value<'r>) -> Option<(Former, Args<'r>)> {
         match forced {
             Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
-                [Elim::App(args)] => Some((Former::Global(*id), args.clone())),
+                [Elim::App(args)] => Some((Former::Global(*id), *args)),
                 _ => None,
             },
-            Value::TypeCon(id, args) => Some((Former::Type(*id), args.clone())),
+            Value::TypeCon(id, args) => Some((Former::Type(*id), *args)),
             _ => None,
         }
     }
@@ -361,7 +361,7 @@ impl Former {
     /// # Cost
     ///
     /// Constant, through [`Former::of`].
-    pub fn arguments(self, forced: &Value) -> Option<Args> {
+    pub fn arguments<'r>(self, forced: &Value<'r>) -> Option<Args<'r>> {
         match Former::of(forced) {
             Some((former, args)) if former == self => Some(args),
             _ => None,
@@ -373,7 +373,7 @@ impl Former {
     /// # Cost
     ///
     /// Constant: it builds the value of one call from the shared arguments.
-    pub fn applied(self, args: Args) -> Value {
+    pub fn applied<'r>(self, args: Args<'r>) -> Value<'r> {
         match self {
             Former::Global(id) => Value::Rigid(Head::Global(id), Spine::one(Elim::App(args))),
             Former::Type(id) => Value::TypeCon(id, args),
@@ -394,31 +394,31 @@ impl From<TypeConId> for Former {
 }
 
 /// One thing that waits on a stuck value.
-#[derive(Clone, Debug)]
-pub enum Elim {
+#[derive(Clone, Copy, Debug)]
+pub enum Elim<'r> {
     /// A call with every argument.
-    App(Args),
+    App(Args<'r>),
     /// A field by its number; the name rides along for printing.
     Proj(u32, Name),
     /// A `match` whose scrutinee is this value, with the environment its
     /// branches need. The branches are not evaluated until a constructor
     /// arrives.
-    Match(MatchId, Env),
+    Match(MatchId, Env<'r>),
     /// The values of the scope of the meta at the head, where it is read in
     /// another scope: one for each level its solution may name, the
     /// outermost first (`lang.md` 2.3). It is only ever the first
     /// elimination of a `Flex`; a `Flex` with none reads its scope as it was
     /// where it was made.
-    Scope(Args),
+    Scope(Args<'r>),
 }
 
 /// The eliminations that wait on a stuck value, the first one applied first.
 ///
-/// A spine is shared, not copied: a copy of a stuck value counts, and a
-/// push onto a short spine makes a new run with one more, since every copy
-/// keeps its own. Spines are short and copies are many, so this is the cheap
-/// side. Most spines hold one elimination, a call of a global, so that one is
-/// kept in place and costs no allocation of its own.
+/// A spine is shared, not copied: a copy of a stuck value is a copy of its
+/// bytes, and a push onto a short spine makes a new run with one more, since
+/// every copy keeps its own. Spines are short and copies are many, so this is
+/// the cheap side. Most spines hold one elimination, a call of a global, so
+/// that one is kept in place and takes no space in the region.
 ///
 /// A spine of [`LONG`] or more eliminations is extended by sharing instead:
 /// the new spine holds the one it extends and the elimination after it. The
@@ -432,107 +432,118 @@ pub enum Elim {
 ///
 /// [`Run::None`] is an empty spine, [`Run::One`] has exactly one elimination,
 /// [`Run::Many`] two or more and [`Run::Long`] more than [`LONG`], in the order
-/// they are applied. Every way to build one ([`Spine::push`], [`Extend`],
-/// `From<Vec<Elim>>`) keeps that, so no `Many` holds fewer than two, and the
-/// `len` and `first` of a `Long` are those of its run.
-#[derive(Clone, Default)]
-pub struct Spine(Run);
+/// they are applied. Every way to build one ([`Spine::push`],
+/// [`Spine::extend`], [`Spine::of`]) keeps that, so no `Many` holds fewer than
+/// two, and the `len` and `first` of a `Long` are those of its run.
+#[derive(Clone, Copy, Default)]
+pub struct Spine<'r>(Run<'r>);
 
 /// How many eliminations a spine holds in one run at most before a push
 /// shares it instead of copying it.
 const LONG: usize = 8;
 
 /// How a spine holds its eliminations.
-#[derive(Clone, Default)]
-enum Run {
+#[derive(Clone, Copy, Default)]
+enum Run<'r> {
     #[default]
     None,
-    One(Elim),
+    One(Elim<'r>),
     /// Two or more, up to [`LONG`] when made by pushes.
-    Many(ThinRc<Elim>),
+    Many(Thin<'r, Elim<'r>>),
     /// More than [`LONG`]: the spine it extends and one elimination after it.
-    Long(Rc<Long>),
+    Long(&'r Long<'r>),
 }
 
 /// A spine that shares the spine it extends.
-struct Long {
+struct Long<'r> {
     /// The spine extended, which holds at least [`LONG`] eliminations.
-    rest: Spine,
+    rest: Spine<'r>,
     /// The elimination after it.
-    last: Elim,
+    last: Elim<'r>,
     /// The first elimination of the whole, kept here so that it is read in
     /// constant time.
-    first: Elim,
+    first: Elim<'r>,
     /// How many eliminations the whole holds.
     len: usize,
     /// The eliminations in one run, made the first time they are read so.
-    flat: OnceCell<ThinRc<Elim>>,
+    flat: OnceCell<Thin<'r, Elim<'r>>>,
+    /// The region the run is made in.
+    region: &'r Region,
 }
 
-impl Long {
+impl<'r> Long<'r> {
     /// The eliminations in one run: the run of the nearest spine below that
     /// has one, then each elimination pushed after it. It walks the chain in
     /// a loop, since one may be as long as a record is deep.
-    fn run(&self) -> ThinRc<Elim> {
-        let mut pushed = vec![&self.last];
-        let mut below = &self.rest;
-        let base: &[Elim] = loop {
-            match &below.0 {
+    fn run(&self) -> Thin<'r, Elim<'r>> {
+        let mut pushed = vec![self.last];
+        let mut below = self.rest;
+        let base: &[Elim<'r>] = loop {
+            match below.0 {
                 Run::Long(long) => match long.flat.get() {
-                    Some(flat) => break flat,
+                    Some(flat) => break flat.as_slice(),
                     None => {
-                        pushed.push(&long.last);
-                        below = &long.rest;
+                        pushed.push(long.last);
+                        below = long.rest;
                     }
                 },
-                _ => break below.as_slice(),
+                Run::None => break &[],
+                Run::One(_) => {
+                    pushed.extend(below.first());
+                    break &[];
+                }
+                Run::Many(run) => break run.as_slice(),
             }
         };
-        base.iter()
-            .chain(pushed.into_iter().rev())
-            .cloned()
-            .collect()
+        self.region
+            .run(base.iter().copied().chain(pushed.into_iter().rev()))
+    }
+
+    /// The run, made once.
+    fn flat(&self) -> Thin<'r, Elim<'r>> {
+        *self.flat.get_or_init(|| self.run())
     }
 }
 
-// A chain of shared spines is as long as the pushes that made it, so it is
-// let go one link at a time rather than by a recursion as deep as the chain.
-impl Drop for Long {
-    fn drop(&mut self) {
-        let mut next = std::mem::take(&mut self.rest.0);
-        while let Run::Long(long) = next {
-            match Rc::try_unwrap(long) {
-                Ok(mut long) => next = std::mem::take(&mut long.rest.0),
-                Err(_) => break,
-            }
-        }
-    }
-}
-
-impl Spine {
+impl<'r> Spine<'r> {
     /// No elimination.
-    pub fn new() -> Spine {
+    pub fn new() -> Spine<'r> {
         Spine(Run::None)
     }
 
     /// One elimination.
-    pub fn one(elim: Elim) -> Spine {
+    pub fn one(elim: Elim<'r>) -> Spine<'r> {
         Spine(Run::One(elim))
+    }
+
+    /// The spine of `elims`, in order.
+    ///
+    /// # Cost
+    ///
+    /// Constant for none or one; otherwise one run in `region` that copies
+    /// them.
+    pub fn of(region: &'r Region, elims: &[Elim<'r>]) -> Spine<'r> {
+        Spine(match elims {
+            [] => Run::None,
+            [one] => Run::One(*one),
+            _ => Run::Many(region.run_of(elims)),
+        })
     }
 
     /// The eliminations, the first one applied first.
     ///
     /// # Cost
     ///
-    /// Constant: it borrows the one elimination or the shared run, and copies
-    /// nothing. A shared spine read so for the first time makes its run,
-    /// linear in its length, and keeps it; the spines it extends keep none.
-    pub fn as_slice(&self) -> &[Elim] {
+    /// Constant: it borrows the one elimination or the run, and copies
+    /// nothing. A shared spine read so for the first time makes its run in
+    /// the region, linear in its length, and keeps it; the spines it extends
+    /// keep none.
+    pub fn as_slice(&self) -> &[Elim<'r>] {
         match &self.0 {
             Run::None => &[],
             Run::One(elim) => std::slice::from_ref(elim),
-            Run::Many(elims) => elims,
-            Run::Long(long) => long.flat.get_or_init(|| long.run()),
+            Run::Many(elims) => elims.as_slice(),
+            Run::Long(long) => long.flat().as_slice(),
         }
     }
 
@@ -560,11 +571,11 @@ impl Spine {
     /// # Cost
     ///
     /// Constant: a shared run keeps its first elimination.
-    pub fn first(&self) -> Option<&Elim> {
+    pub fn first(&self) -> Option<&Elim<'r>> {
         match &self.0 {
             Run::None => None,
             Run::One(elim) => Some(elim),
-            Run::Many(elims) => elims.first(),
+            Run::Many(elims) => elims.as_slice().first(),
             Run::Long(long) => Some(&long.first),
         }
     }
@@ -574,11 +585,11 @@ impl Spine {
     /// # Cost
     ///
     /// Constant: a shared run keeps its last elimination.
-    pub fn last(&self) -> Option<&Elim> {
+    pub fn last(&self) -> Option<&Elim<'r>> {
         match &self.0 {
             Run::None => None,
             Run::One(elim) => Some(elim),
-            Run::Many(elims) => elims.last(),
+            Run::Many(elims) => elims.as_slice().last(),
             Run::Long(long) => Some(&long.last),
         }
     }
@@ -588,12 +599,12 @@ impl Spine {
     fn identity(&self) -> (usize, usize) {
         match &self.0 {
             Run::None => (0, 0),
-            Run::One(Elim::App(args)) => (1, args.as_ptr().addr()),
+            Run::One(Elim::App(args)) => (1, args.address()),
             Run::One(Elim::Proj(field, name)) => (2 | (*field as usize) << 2, name.0 as usize),
             Run::One(Elim::Match(id, env)) => (3 | (id.index() as usize) << 2, env.address()),
-            Run::One(Elim::Scope(args)) => (5, args.as_ptr().addr()),
-            Run::Many(elims) => (4, elims.as_ptr().addr()),
-            Run::Long(long) => (6, Rc::as_ptr(long).addr()),
+            Run::One(Elim::Scope(args)) => (5, args.address()),
+            Run::Many(elims) => (4, elims.address()),
+            Run::Long(long) => (6, std::ptr::from_ref(*long).addr()),
         }
     }
 
@@ -601,147 +612,92 @@ impl Spine {
     ///
     /// # Cost
     ///
-    /// Constant on an empty spine and on one with one elimination, where it
-    /// allocates the run of two. On a spine of two to [`LONG`] it builds a new
-    /// run and clones every elimination into it, a pointer copy for each:
-    /// linear in the length of the spine, with no sharing of the old run. On
-    /// a longer spine it allocates one link that shares the spine: constant,
-    /// so a spine built by `k` pushes costs `k`.
+    /// Constant on an empty spine. On a spine with one elimination it makes
+    /// the run of two in `region`. On a spine of two to [`LONG`] it makes a
+    /// new run and copies every elimination into it: linear in the length of
+    /// the spine, with no sharing of the old run. On a longer spine it makes
+    /// one link that shares the spine: constant, so a spine built by `k`
+    /// pushes costs `k`.
     ///
     /// # Called by
     ///
     /// [`crate::eval::apply_at`], [`crate::eval::project_at`],
     /// [`crate::eval::match_value`].
-    pub fn push(&mut self, elim: Elim) {
-        self.0 = match std::mem::take(&mut self.0) {
+    pub fn push(&mut self, region: &'r Region, elim: Elim<'r>) {
+        self.0 = match self.0 {
             Run::None => Run::One(elim),
-            Run::One(first) => Run::Many([first, elim].into_iter().collect()),
+            Run::One(first) => Run::Many(region.run([first, elim])),
             Run::Many(run) if run.len() < LONG => {
-                Run::Many(run.iter().cloned().chain([elim]).collect())
+                Run::Many(region.run(run.iter().copied().chain([elim])))
             }
-            Run::Many(run) => Run::Long(Rc::new(Long {
-                first: run[0].clone(),
+            Run::Many(run) => Run::Long(region.alloc(Long {
+                first: run[0],
                 len: run.len().saturating_add(1),
                 rest: Spine(Run::Many(run)),
                 last: elim,
                 flat: OnceCell::new(),
+                region,
             })),
-            Run::Long(long) => Run::Long(Rc::new(Long {
-                first: long.first.clone(),
+            Run::Long(long) => Run::Long(region.alloc(Long {
+                first: long.first,
                 len: long.len.saturating_add(1),
                 rest: Spine(Run::Long(long)),
                 last: elim,
                 flat: OnceCell::new(),
+                region,
             })),
         };
     }
+
+    /// The spine with each of `elims` after the others, in order.
+    ///
+    /// # Cost
+    ///
+    /// One [`Spine::push`] for each.
+    pub fn extend(&mut self, region: &'r Region, elims: impl IntoIterator<Item = Elim<'r>>) {
+        for elim in elims {
+            self.push(region, elim);
+        }
+    }
 }
 
-impl std::ops::Deref for Spine {
-    type Target = [Elim];
+impl<'r> std::ops::Deref for Spine<'r> {
+    type Target = [Elim<'r>];
 
-    fn deref(&self) -> &[Elim] {
+    fn deref(&self) -> &[Elim<'r>] {
         self.as_slice()
     }
 }
 
-impl fmt::Debug for Spine {
+impl fmt::Debug for Spine<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(self.as_slice(), out)
     }
 }
 
-impl From<Vec<Elim>> for Spine {
-    fn from(mut elims: Vec<Elim>) -> Spine {
-        Spine(match elims.len() {
-            0 => Run::None,
-            1 => elims.pop().map_or(Run::None, Run::One),
-            _ => Run::Many(ThinRc::from(elims)),
-        })
-    }
-}
-
-impl FromIterator<Elim> for Spine {
-    fn from_iter<I: IntoIterator<Item = Elim>>(elims: I) -> Spine {
-        let mut spine = Spine::new();
-        spine.extend(elims);
-        spine
-    }
-}
-
-impl Extend<Elim> for Spine {
-    fn extend<I: IntoIterator<Item = Elim>>(&mut self, elims: I) {
-        for elim in elims {
-            self.push(elim);
-        }
-    }
-}
-
-impl<'a> IntoIterator for &'a Spine {
-    type Item = &'a Elim;
-    type IntoIter = std::slice::Iter<'a, Elim>;
+impl<'a, 'r> IntoIterator for &'a Spine<'r> {
+    type Item = &'a Elim<'r>;
+    type IntoIter = std::slice::Iter<'a, Elim<'r>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.as_slice().iter()
     }
 }
 
-impl IntoIterator for Spine {
-    type Item = Elim;
-    type IntoIter = Elims;
-
-    fn into_iter(self) -> Elims {
-        let run = match self.0 {
-            Run::Long(long) => Run::Many(ThinRc::clone(long.flat.get_or_init(|| long.run()))),
-            run => run,
-        };
-        Elims { run, at: 0 }
-    }
-}
-
-/// The eliminations of a spine taken by value. A shared run is read in
-/// place, one copy of an elimination at a time, and never copied whole.
-pub struct Elims {
-    run: Run,
-    at: usize,
-}
-
-impl Iterator for Elims {
-    type Item = Elim;
-
-    fn next(&mut self) -> Option<Elim> {
-        match &self.run {
-            Run::None => None,
-            Run::One(_) => match std::mem::take(&mut self.run) {
-                Run::One(elim) => Some(elim),
-                _ => None,
-            },
-            Run::Many(run) => {
-                let elim = run.get(self.at).cloned();
-                self.at = self.at.saturating_add(1);
-                elim
-            }
-            // A shared spine is read as its run before it is taken.
-            Run::Long(_) => None,
-        }
-    }
-}
-
 /// A telescope and a body, with the environment they are read in.
-#[derive(Clone, Debug)]
-pub struct Closure {
+#[derive(Clone, Copy, Debug)]
+pub struct Closure<'r> {
     /// What the binders of the telescope stand on.
-    pub env: Env,
+    pub env: Env<'r>,
     /// The binders.
     pub telescope: TelescopeId,
     /// The body, under every binder.
     pub body: TermId,
 }
 
-impl Closure {
+impl Closure<'_> {
     /// Which closure this is: its environment by where it is kept, and its
-    /// telescope and body by their ids. Kept as a key, the closure is kept
-    /// too, so that no other environment takes the address.
+    /// telescope and body by their ids.
     ///
     /// # Cost
     ///
@@ -756,8 +712,8 @@ impl Closure {
 }
 
 /// The values the free variables of a term stand for, innermost first. It is a
-/// persistent skew-binary random-access list of blocks: a push is one
-/// allocation, whether it brings one value or the arguments of a whole call,
+/// persistent skew-binary random-access list of blocks: a push is one node in
+/// the region, whether it brings one value or the arguments of a whole call,
 /// a lookup is `O(log n)` in the blocks, and an environment shares every
 /// block with the ones pushed onto it.
 ///
@@ -776,17 +732,15 @@ impl Closure {
 /// onto, and the trees follow the skew-binary sizes, only the first two of
 /// which may be equal. Nothing mutates a node once it is made, so a closure
 /// that kept an environment sees the same values for ever, and `address` of an
-/// environment is its identity while a copy lives. The one exception is
-/// [`Spares`], which takes a node back only when no copy of its environment is
-/// alive.
+/// environment is its identity in its region.
 ///
 /// `lineage` of a node says, when it is known, which scope the environment
 /// is: the values the elaborator gave the binders of the scope ending at a
 /// node of the tree of scopes ([`crate::meta::ScopeId`]), then a run of
 /// variables each at its own level. A metavariable made in a scope on that
 /// path reads its scope here as it was ([`Env::lineage`]).
-#[derive(Clone, Default)]
-pub struct Env(Option<Rc<Node>>);
+#[derive(Clone, Copy, Default)]
+pub struct Env<'r>(Option<&'r Node<'r>>);
 
 /// Which scope an environment is: the values the elaborator gave the
 /// binders of the scope ending at `top`, none where `top` is `None`, then
@@ -799,8 +753,8 @@ pub struct Lineage {
 
 /// One block of the list, and the root of the first tree of the environment
 /// it heads.
-struct Node {
-    held: Held,
+struct Node<'r> {
+    held: Held<'r>,
     /// How many values the environment this node heads holds.
     len: u32,
     /// Which scope the environment is, when it is known.
@@ -811,25 +765,26 @@ struct Node {
     size: u32,
     /// The environment this node was pushed onto. When `size` is above one,
     /// its first node is the root of the first half of this tree.
-    prev: Env,
+    prev: Env<'r>,
     /// The trees after this one: `prev` for a tree of one, and what came
     /// after the two joined trees otherwise.
-    next: Env,
+    next: Env<'r>,
 }
 
 /// What one block holds.
-enum Held {
+#[derive(Clone, Copy)]
+enum Held<'r> {
     /// One value, with the type of the variable it is when whoever brought
     /// the binder into scope said it: what a call through the variable is
     /// read by (rule 6 of `lang.md` 1.3).
-    One(Value, Option<Rc<Value>>),
+    One(Value<'r>, Option<&'r Value<'r>>),
     /// The values of a shared run, at least one, the first outermost. The
     /// run is the one its maker holds, so pushing it copies no value. A
     /// variable among them has no said type.
-    Many(Args),
+    Many(Args<'r>),
 }
 
-impl Held {
+impl<'r> Held<'r> {
     /// How many values it holds.
     fn len(&self) -> u32 {
         match self {
@@ -839,28 +794,28 @@ impl Held {
     }
 
     /// The value `back` places in from its innermost one.
-    fn value(&self, back: u32) -> Option<&Value> {
+    fn value(&self, back: u32) -> Option<&Value<'r>> {
         match self {
             Held::One(value, _) => (back == 0).then_some(value),
             Held::Many(values) => {
                 let at = values.len().checked_sub(1)?.checked_sub(back as usize)?;
-                values.get(at)
+                values.as_slice().get(at)
             }
         }
     }
 
     /// The type of the variable, when it is one and it was said.
-    fn ty(&self) -> Option<&Value> {
+    fn ty(&self) -> Option<&'r Value<'r>> {
         match self {
-            Held::One(_, ty) => ty.as_deref(),
+            Held::One(_, ty) => *ty,
             Held::Many(_) => None,
         }
     }
 }
 
-impl Env {
+impl<'r> Env<'r> {
     /// An environment that holds nothing.
-    pub fn empty() -> Env {
+    pub fn empty() -> Env<'r> {
         Env(None)
     }
 
@@ -884,19 +839,19 @@ impl Env {
     /// # Cost
     ///
     /// Constant: one pointer comparison, never a walk of the values.
-    pub fn is_same(&self, other: &Env) -> bool {
-        match (&self.0, &other.0) {
-            (Some(one), Some(two)) => Rc::ptr_eq(one, two),
+    pub fn is_same(&self, other: &Env<'r>) -> bool {
+        match (self.0, other.0) {
+            (Some(one), Some(two)) => std::ptr::eq(one, two),
             (None, None) => true,
             _ => false,
         }
     }
 
     /// The address of its first cell, `0` when it holds nothing: two copies
-    /// of one environment have the same one. No other environment has it
-    /// while a copy is alive, so whoever keys on it keeps a copy.
+    /// of one environment have the same one, and no other environment of
+    /// its region has it.
     pub fn address(&self) -> usize {
-        self.0.as_ref().map_or(0, |node| Rc::as_ptr(node).addr())
+        self.0.map_or(0, |node| std::ptr::from_ref(node).addr())
     }
 
     /// The level a new binder over this environment would have.
@@ -904,15 +859,16 @@ impl Env {
         Lvl(self.len())
     }
 
-    /// The environment with one more value, innermost. The old one stays
-    /// valid, which is what lets a closure keep it.
-    pub fn push(&self, value: Value) -> Env {
-        self.cons(Held::One(value, None))
+    /// The environment with one more value, innermost, its node made in
+    /// `region`. The old one stays valid, which is what lets a closure keep
+    /// it.
+    pub fn push(&self, region: &'r Region, value: Value<'r>) -> Env<'r> {
+        self.cons(region, Held::One(value, None))
     }
 
     /// The environment with one more value, a variable of that type.
-    pub fn push_typed(&self, value: Value, ty: Value) -> Env {
-        self.cons(Held::One(value, Some(Rc::new(ty))))
+    pub fn push_typed(&self, region: &'r Region, value: Value<'r>, ty: Value<'r>) -> Env<'r> {
+        self.cons(region, Held::One(value, Some(region.alloc(ty))))
     }
 
     /// The environment with the value the elaborator gives the binder of
@@ -929,11 +885,12 @@ impl Env {
     /// `lus_elab::ctx::Ctx::push`.
     pub fn push_in_scope(
         &self,
-        value: Value,
-        ty: Option<Value>,
+        region: &'r Region,
+        value: Value<'r>,
+        ty: Option<Value<'r>>,
         (scope, parent): (ScopeId, Option<ScopeId>),
-    ) -> Env {
-        let held = Held::One(value, ty.map(Rc::new));
+    ) -> Env<'r> {
+        let held = Held::One(value, ty.map(|ty| region.alloc(ty)));
         let lineage = match self.lineage() {
             Some(Lineage { top, vars: 0 }) if top == parent => Some(Lineage {
                 top: Some(scope),
@@ -941,7 +898,7 @@ impl Env {
             }),
             _ => self.lineage_after(&held),
         };
-        Env(Some(Rc::new(self.node_with(held, lineage))))
+        Env(Some(region.alloc(self.node_with(held, lineage))))
     }
 
     /// Which scope the environment is, when it is known: a metavariable
@@ -961,14 +918,14 @@ impl Env {
     /// The push itself: when the first two trees have one size, the new block
     /// joins them into a tree of twice that size and one more; otherwise it
     /// is a tree of one in front.
-    fn cons(&self, held: Held) -> Env {
-        Env(Some(Rc::new(self.node(held))))
+    fn cons(&self, region: &'r Region, held: Held<'r>) -> Env<'r> {
+        Env(Some(region.alloc(self.node(held))))
     }
 
     /// Which scope the environment is once `held` is pushed with no node of
     /// the tree of scopes: one more variable of the run, where each value of
     /// `held` is the variable of its own level, and not known otherwise.
-    fn lineage_after(&self, held: &Held) -> Option<Lineage> {
+    fn lineage_after(&self, held: &Held<'r>) -> Option<Lineage> {
         let Lineage { top, vars } = self.lineage()?;
         let len = self.len();
         let itself = |at: u32, value: &Value| {
@@ -978,6 +935,7 @@ impl Env {
         let all = match held {
             Held::One(value, _) => itself(len, value),
             Held::Many(values) => values
+                .as_slice()
                 .iter()
                 .zip(len..)
                 .all(|(value, at)| itself(at, value)),
@@ -989,30 +947,30 @@ impl Env {
     }
 
     /// The node that heads this environment with `held` pushed onto it.
-    fn node(&self, held: Held) -> Node {
+    fn node(&self, held: Held<'r>) -> Node<'r> {
         let lineage = self.lineage_after(&held);
         self.node_with(held, lineage)
     }
 
     /// The same, of a known lineage.
-    fn node_with(&self, held: Held, lineage: Option<Lineage>) -> Node {
+    fn node_with(&self, held: Held<'r>, lineage: Option<Lineage>) -> Node<'r> {
         let own = held.len();
         let joined = self.first().and_then(|first| {
             let second = first.next.first()?;
             (second.size == first.size).then(|| {
                 let size = first.size * 2 + 1;
                 let count = first.count.saturating_add(second.count);
-                (size, count, second.next.clone())
+                (size, count, second.next)
             })
         });
-        let (size, below, next) = joined.unwrap_or_else(|| (1, 0, self.clone()));
+        let (size, below, next) = joined.unwrap_or((1, 0, *self));
         Node {
             held,
             len: self.len().saturating_add(own),
             lineage,
             count: below.saturating_add(own),
             size,
-            prev: self.clone(),
+            prev: *self,
             next,
         }
     }
@@ -1023,7 +981,7 @@ impl Env {
     ///
     /// One [`Env::slot`] walk: logarithmic in the number of blocks of the
     /// environment.
-    pub fn type_at(&self, level: Lvl) -> Option<&Value> {
+    pub fn type_at(&self, level: Lvl) -> Option<&'r Value<'r>> {
         let back = self.len().checked_sub(1)?.checked_sub(level.0)?;
         let (node, back) = self.slot(Ix(back))?;
         (back == 0).then(|| node.held.ty()).flatten()
@@ -1035,7 +993,7 @@ impl Env {
     ///
     /// One [`Env::lookup`]: logarithmic in the number of blocks of the
     /// environment.
-    pub fn at_level(&self, level: Lvl) -> Option<&Value> {
+    pub fn at_level(&self, level: Lvl) -> Option<&'r Value<'r>> {
         let back = self.len().checked_sub(1)?.checked_sub(level.0)?;
         self.lookup(Ix(back))
     }
@@ -1046,48 +1004,50 @@ impl Env {
     ///
     /// # Cost
     ///
-    /// Linear in the number of values given, to collect them into one run, and
-    /// one node allocation, however many they are. No value is copied beyond a
-    /// pointer copy. Zero values or one go in with no run.
+    /// Linear in the number of values given, to copy them into one run, and
+    /// one node, however many they are. Zero values or one go in with no run.
     ///
     /// # Called by
     ///
     /// [`crate::eval::close_body`].
-    pub fn extend(&self, values: impl IntoIterator<Item = Value>) -> Env {
+    pub fn extend(
+        &self,
+        region: &'r Region,
+        values: impl IntoIterator<Item = Value<'r>>,
+    ) -> Env<'r> {
         let mut values = values.into_iter();
         match values.size_hint() {
-            (0, Some(0)) => return self.clone(),
+            (0, Some(0)) => return *self,
             (1, Some(1)) => {
                 return match values.next() {
-                    Some(value) => self.push(value),
-                    None => self.clone(),
+                    Some(value) => self.push(region, value),
+                    None => *self,
                 };
             }
             _ => {}
         }
-        // A run of known length is collected straight into its allocation.
-        let run: Args = values.collect();
-        self.extend_shared(&run)
+        // A run of known length is written straight into the region.
+        let run: Args<'r> = region.run(values);
+        self.extend_shared(region, &run)
     }
 
-    /// The same for a shared run of values, which goes in as one block: one
-    /// allocation for the run, and no value copied. A run of none leaves the
+    /// The same for a run of values, which goes in as one block: the node
+    /// shares the run, and no value is copied. A run of none leaves the
     /// environment as it is.
     ///
     /// # Cost
     ///
-    /// Constant: one node allocation that shares the run, and no value is
-    /// copied. It reads at most the first two nodes of `self` to see whether
-    /// the trees join.
+    /// Constant: one node in the region that shares the run. It reads at most
+    /// the first two nodes of `self` to see whether the trees join.
     ///
     /// # Called by
     ///
-    /// [`Env::extend`], [`crate::eval::apply_fix`].
-    pub fn extend_shared(&self, values: &Args) -> Env {
+    /// [`Env::extend`], [`crate::eval::apply_fix`], [`crate::eval::apply_at`].
+    pub fn extend_shared(&self, region: &'r Region, values: &Args<'r>) -> Env<'r> {
         if values.is_empty() {
-            return self.clone();
+            return *self;
         }
-        self.cons(Held::Many(ThinRc::clone(values)))
+        self.cons(region, Held::Many(*values))
     }
 
     /// The shared run of `len` values whose outermost is at index `first`,
@@ -1095,18 +1055,16 @@ impl Env {
     ///
     /// # Cost
     ///
-    /// One [`Env::slot`] walk: logarithmic in the number of blocks, and a
-    /// pointer copy of the run when it is found.
+    /// One [`Env::slot`] walk: logarithmic in the number of blocks, and a copy
+    /// of the word of the run when it is found.
     ///
     /// # Called by
     ///
     /// `crate::eval::eval_list`.
-    pub(crate) fn run_at(&self, first: Ix, len: usize) -> Option<Args> {
+    pub(crate) fn run_at(&self, first: Ix, len: usize) -> Option<Args<'r>> {
         let (node, back) = self.slot(first)?;
         match &node.held {
-            Held::Many(run) if run.len() == len && back as usize + 1 == len => {
-                Some(ThinRc::clone(run))
-            }
+            Held::Many(run) if run.len() == len && back as usize + 1 == len => Some(*run),
             _ => None,
         }
     }
@@ -1118,7 +1076,7 @@ impl Env {
     ///
     /// One [`Env::slot`] walk: logarithmic in the number of blocks of the
     /// environment, never linear in the number of values.
-    pub fn lookup(&self, ix: Ix) -> Option<&Value> {
+    pub fn lookup(&self, ix: Ix) -> Option<&'r Value<'r>> {
         let (node, back) = self.slot(ix)?;
         node.held.value(back)
     }
@@ -1128,7 +1086,7 @@ impl Env {
     /// trees until the one that holds the index, then down that tree, whose
     /// values in index order are those of its root, its first half, its
     /// second half.
-    fn slot(&self, ix: Ix) -> Option<(&Node, u32)> {
+    fn slot(&self, ix: Ix) -> Option<(&'r Node<'r>, u32)> {
         let mut node = self.first()?;
         let mut left = ix.0;
         while left >= node.count {
@@ -1152,15 +1110,15 @@ impl Env {
     }
 
     /// The node this environment starts with.
-    fn first(&self) -> Option<&Node> {
-        self.0.as_deref()
+    fn first(&self) -> Option<&'r Node<'r>> {
+        self.0
     }
 }
 
 /// The values innermost first, each with its type when it has one. Each node
 /// is reached twice through the structure, so a derived form would print the
 /// list over and over.
-impl fmt::Debug for Env {
+impl fmt::Debug for Env<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut list = out.debug_list();
         for ix in 0..self.len() {
@@ -1177,116 +1135,10 @@ impl fmt::Debug for Env {
     }
 }
 
-/// Nodes that headed the environment of a call and that nothing held once
-/// the call returned, emptied and kept for the next call. A call pushes its
-/// arguments as one node, and most calls leave no closure over it behind,
-/// so the allocation of one call serves the next.
-///
-/// # Invariants
-///
-/// A node kept in `nodes` holds nothing ([`Node::spare`]) and is owned by
-/// `Spares` alone, since [`Spares::keep`] stores it only when no other copy of
-/// its environment is alive. `kept` is the number of the first slots that
-/// hold one, and never passes [`Spares::MOST`].
-pub(crate) struct Spares {
-    nodes: [Cell<Option<Rc<Node>>>; Spares::MOST],
-    kept: Cell<usize>,
-}
-
-impl Default for Spares {
-    fn default() -> Spares {
-        Spares {
-            nodes: std::array::from_fn(|_| Cell::new(None)),
-            kept: Cell::new(0),
-        }
-    }
-}
-
-impl Spares {
-    /// How many nodes are kept. Calls return in the order opposite to the
-    /// one they were made in, so the node a call gives back is the one the
-    /// next call takes, and a few are enough at any depth.
-    const MOST: usize = 16;
-
-    /// [`Env::extend_shared`], in a node kept here when there is one.
-    ///
-    /// # Cost
-    ///
-    /// Constant: as [`Env::extend_shared`], with the node written into a kept
-    /// allocation when one is there and no other copy of it is held.
-    ///
-    /// # Called by
-    ///
-    /// [`crate::eval::apply_at`].
-    pub(crate) fn extend_shared(&self, env: &Env, values: &Args) -> Env {
-        if values.is_empty() {
-            return env.clone();
-        }
-        let node = env.node(Held::Many(ThinRc::clone(values)));
-        let kept = self.kept.get();
-        let spare = kept
-            .checked_sub(1)
-            .and_then(|last| self.nodes.get(last))
-            .and_then(Cell::take);
-        match spare {
-            Some(mut spare) => {
-                self.kept.set(kept - 1);
-                match Rc::get_mut(&mut spare) {
-                    Some(slot) => {
-                        *slot = node;
-                        Env(Some(spare))
-                    }
-                    None => Env(Some(Rc::new(node))),
-                }
-            }
-            None => Env(Some(Rc::new(node))),
-        }
-    }
-
-    /// Keeps the node `env` starts with when no other copy of `env` is
-    /// alive, after dropping what it held. Nothing can read the node again
-    /// or know its address: a copy would have been one more count.
-    ///
-    /// # Cost
-    ///
-    /// Constant, but dropping what the node held can free a chain of nodes that
-    /// nothing else holds, which costs one step for each of them.
-    ///
-    /// # Called by
-    ///
-    /// [`crate::eval::apply_at`].
-    pub(crate) fn keep(&self, env: Env) {
-        let Env(Some(mut node)) = env else {
-            return;
-        };
-        let kept = self.kept.get();
-        let (Some(free), Some(slot)) = (self.nodes.get(kept), Rc::get_mut(&mut node)) else {
-            return;
-        };
-        drop(std::mem::replace(slot, Node::spare()));
-        free.set(Some(node));
-        self.kept.set(kept + 1);
-    }
-}
-
-impl Node {
-    /// A node that holds nothing that has to be dropped.
-    fn spare() -> Node {
-        Node {
-            held: Held::One(Value::Integer(IntegerType::U64, 0), None),
-            len: 0,
-            lineage: None,
-            count: 0,
-            size: 0,
-            prev: Env::empty(),
-            next: Env::empty(),
-        }
-    }
-}
-
 /// A value that was computed, and what it rests on.
-struct Cache {
-    value: Value,
+#[derive(Clone, Copy)]
+struct Cache<'r> {
+    value: Value<'r>,
     /// `None`: the work read no local definition, so the value holds wherever
     /// it is used. `Some(stamp)`: it holds only while that definition is in
     /// force.
@@ -1295,41 +1147,41 @@ struct Cache {
 
 /// The work that fills the cell of a `Lazy`: one of the steps of evaluation
 /// that may be put off. They are named here and not kept as a closure, so a
-/// `Lazy` is one thin pointer and a glued value takes no more room than one
-/// that is not. Each takes the context to read and the depth it is run at,
+/// `Lazy` is one pointer and a glued value takes no more room than one that
+/// is not. Each takes the context to read and the depth it is run at,
 /// so that a chain of unfoldings counts against `MAX_DEPTH` like any other
 /// recursion.
-pub enum Work {
+pub enum Work<'r> {
     /// None: the cell was filled when it was made.
     Ready,
     /// The body of a global, read in no environment.
     Global(GlobalId, TermId),
     /// A term read in an environment.
-    Eval(Env, TermId),
+    Eval(Env<'r>, TermId),
     /// The body of a local function made in that environment, called with
     /// those arguments.
-    Fix(FixId, Env, Args),
+    Fix(FixId, Env<'r>, Args<'r>),
     /// The value of another cell, applied to those arguments.
-    Apply(Lazy, Args),
+    Apply(Lazy<'r>, Args<'r>),
     /// One field of the value of another cell.
-    Project(Lazy, u32, Name),
+    Project(Lazy<'r>, u32, Name),
     /// A `match` on the value of another cell, with its environment.
-    Match(Lazy, MatchId, Env),
+    Match(Lazy<'r>, MatchId, Env<'r>),
     /// Any work at all, for a test that counts how often it runs.
     #[cfg(test)]
-    Test(Box<TestWork>),
+    Test(&'r TestWork<'r>),
 }
 
 /// The work of a test.
 #[cfg(test)]
-type TestWork = dyn Fn(&Cx, u32) -> Result<Value, CoreError>;
+type TestWork<'r> = dyn Fn(&Cx<'r>, u32) -> Result<Value<'r>, CoreError> + 'r;
 
 /// What every copy of a `Lazy` shares: the cell, and the work that fills it.
-/// The work and the cell are one allocation, so a glued value costs one and
-/// a copy of it one count.
-struct Glued {
-    cell: Cell<Option<Cache>>,
-    work: Work,
+/// The work and the cell are one place in the region, so a glued value takes
+/// one and a copy of it none.
+struct Glued<'r> {
+    cell: Cell<Option<Cache<'r>>>,
+    work: Work<'r>,
 }
 
 /// A value that is computed the first time someone asks for it, and then kept.
@@ -1346,23 +1198,24 @@ struct Glued {
 ///
 /// Every copy shares one cell. The cell holds a value only when the work that
 /// filled it was run, and then with the stamp of the local definition it
-/// read, if any; it is used again only while that definition is in force. The
-/// cell is taken and put back while it is read, so a work that asks for its
-/// own cell finds it empty and computes it again.
-#[derive(Clone)]
-pub struct Lazy {
-    glued: Rc<Glued>,
+/// read, if any; it is used again only while that definition is in force. A
+/// cell whose value no longer stands is emptied before the work runs again,
+/// so a work that asks for its own cell finds it empty and computes it again.
+#[derive(Clone, Copy)]
+pub struct Lazy<'r> {
+    glued: &'r Glued<'r>,
 }
 
-impl Lazy {
+impl<'r> Lazy<'r> {
     /// A value that `work` computes when someone first asks.
     ///
     /// # Cost
     ///
-    /// Constant: one allocation for the cell and its work. The work is not run.
-    pub fn new(work: Work) -> Lazy {
+    /// Constant: one place in `region` for the cell and its work. The work is
+    /// not run.
+    pub fn new(region: &'r Region, work: Work<'r>) -> Lazy<'r> {
         Lazy {
-            glued: Rc::new(Glued {
+            glued: region.alloc(Glued {
                 cell: Cell::new(None),
                 work,
             }),
@@ -1373,10 +1226,10 @@ impl Lazy {
     ///
     /// # Cost
     ///
-    /// Constant: one allocation, holding the value already computed.
-    pub fn ready(value: Value) -> Lazy {
+    /// Constant: one place in `region`, holding the value already computed.
+    pub fn ready(region: &'r Region, value: Value<'r>) -> Lazy<'r> {
         Lazy {
-            glued: Rc::new(Glued {
+            glued: region.alloc(Glued {
                 cell: Cell::new(Some(Cache {
                     value,
                     rests_on: None,
@@ -1391,8 +1244,8 @@ impl Lazy {
     ///
     /// # Cost
     ///
-    /// A [`Lazy::peek`] when the cell is full, which is constant and clones the
-    /// value as a pointer copy. Otherwise it runs the work once and keeps the
+    /// A [`Lazy::peek`] when the cell is full, which is constant and copies the
+    /// value. Otherwise it runs the work once and keeps the
     /// value: the cost of that evaluation, one [`crate::eval::eval_at`], one
     /// [`crate::eval::apply_at`] and so on, as its `Work` names. A work that
     /// read a local definition is kept only for as long as that definition
@@ -1409,7 +1262,7 @@ impl Lazy {
     ///
     /// [`crate::eval::callee_global`], [`crate::eval::force_written`],
     /// [`crate::eval::local_value`], `crate::quote::quote_in`.
-    pub fn get(&self, cx: &Cx, depth: u32) -> Result<Value, CoreError> {
+    pub fn get(&self, cx: &Cx<'r>, depth: u32) -> Result<Value<'r>, CoreError> {
         if let Some(value) = self.peek(cx) {
             return Ok(value);
         }
@@ -1425,15 +1278,12 @@ impl Lazy {
                 None => return Ok(value),
             }
         };
-        self.glued.cell.set(Some(Cache {
-            value: value.clone(),
-            rests_on,
-        }));
+        self.glued.cell.set(Some(Cache { value, rests_on }));
         Ok(value)
     }
 
     /// The value the work computes.
-    fn run(&self, cx: &Cx, depth: u32) -> Result<Value, CoreError> {
+    fn run(&self, cx: &Cx<'r>, depth: u32) -> Result<Value<'r>, CoreError> {
         match &self.glued.work {
             // A `Lazy` with no work and an empty cell cannot be made: `ready`
             // fills the cell and `new` gives the work.
@@ -1443,10 +1293,10 @@ impl Lazy {
                 crate::named::named_constant(cx, *id, value, depth)
             }
             Work::Eval(env, term) => eval::eval_at(cx, env, *term, depth),
-            Work::Fix(id, made_in, args) => eval::apply_fix(cx, *id, made_in, args.clone(), depth),
+            Work::Fix(id, made_in, args) => eval::apply_fix(cx, *id, made_in, *args, depth),
             Work::Apply(work, args) => {
                 let value = work.get(cx, depth)?;
-                eval::apply_at(cx, value, args.clone(), depth)
+                eval::apply_at(cx, value, *args, depth)
             }
             Work::Project(work, field, name) => {
                 let value = work.get(cx, depth)?;
@@ -1460,7 +1310,7 @@ impl Lazy {
             // cost `n` new cells at each `match` that waits on it.
             Work::Match(work, id, env) => {
                 let value = eval::force_at(cx, work.get(cx, depth)?, depth)?;
-                eval::match_value(cx, value, *id, env.clone(), depth)
+                eval::match_value(cx, value, *id, *env, depth)
             }
             #[cfg(test)]
             Work::Test(work) => work(cx, depth),
@@ -1473,55 +1323,49 @@ impl Lazy {
     ///
     /// # Cost
     ///
-    /// Constant: it takes the cell and puts it back, and clones the value as a
-    /// pointer copy. When the value rests on a local definition it asks
-    /// [`crate::eval::Cx::def_is_live`], and counts the read.
+    /// Constant: it reads the cell and copies the value. When the value rests
+    /// on a local definition it asks [`crate::eval::Cx::def_is_live`], and
+    /// counts the read; one that no longer stands is emptied out.
     ///
     /// # Called by
     ///
     /// [`Lazy::get`], [`crate::eval::force_at`].
-    pub fn peek(&self, cx: &Cx) -> Option<Value> {
-        // The cell is taken and put back: a `Content` gives no reference to what it holds,
-        // and a `RefCell` would fail if the work asked for this very value
-        // again. Here that call finds an empty cell and computes it again.
+    pub fn peek(&self, cx: &Cx<'r>) -> Option<Value<'r>> {
         let cell = &self.glued.cell;
-        let cache = cell.take()?;
-        let value = match cache.rests_on {
-            None => Some(cache.value.clone()),
+        let cache = cell.get()?;
+        match cache.rests_on {
+            None => Some(cache.value),
             // Reading a value that rests on a definition is a read of that
             // definition, so the cell around this one is stamped too.
             Some(stamp) if cx.def_is_live(stamp) => {
                 cx.count_def_read();
-                Some(cache.value.clone())
+                Some(cache.value)
             }
-            // The definition it rested on is gone: the work runs again.
-            Some(_) => None,
-        };
-        if value.is_some() {
-            cell.set(Some(cache));
+            // The definition it rested on is gone: the work runs again, on
+            // an empty cell, so a work that asks for this very value
+            // computes it again.
+            Some(_) => {
+                cell.set(None);
+                None
+            }
         }
-        value
     }
 
     /// The address of the cell every copy of this `Lazy` shares: two copies
-    /// of one value have the same one. No other `Lazy` has it while a copy
-    /// is alive, so whoever keys on it keeps a copy.
+    /// of one value have the same one, and no other `Lazy` of the region has
+    /// it.
     pub fn address(&self) -> usize {
-        Rc::as_ptr(&self.glued).addr()
+        std::ptr::from_ref(self.glued).addr()
     }
 
     /// True when the cell holds a value, whatever it rests on. Only the
     /// `Debug` form asks.
     fn is_computed(&self) -> bool {
-        let cell = &self.glued.cell;
-        let cache = cell.take();
-        let held = cache.is_some();
-        cell.set(cache);
-        held
+        self.glued.cell.get().is_some()
     }
 }
 
-impl fmt::Debug for Lazy {
+impl fmt::Debug for Lazy<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(if self.is_computed() {
             "<forced>"
@@ -1534,8 +1378,9 @@ impl fmt::Debug for Lazy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
 
-    fn nat(value: u64) -> Value {
+    fn nat<'r>(value: u64) -> Value<'r> {
         Value::Integer(IntegerType::U64, value)
     }
 
@@ -1550,21 +1395,22 @@ mod tests {
     fn extending_keeps_the_order_it_was_given() {
         // The first value of the list is the outermost binder, so it has the
         // largest index, as a telescope does.
-        let env = Env::empty().extend([nat(1), nat(2), nat(3)]);
+        let region = Region::new();
+        let env = Env::empty().extend(&region, [nat(1), nat(2), nat(3)]);
         assert_eq!(as_u64(env.lookup(Ix(0))), Some(3));
         assert_eq!(as_u64(env.lookup(Ix(2))), Some(1));
     }
 
     /// Every environment on the way from empty to `n` values, each with its
     /// value `k` at level `k`, typed when `k` is a multiple of three.
-    fn every_prefix(n: u64) -> Vec<Env> {
+    fn every_prefix(region: &Region, n: u64) -> Vec<Env<'_>> {
         let mut envs = vec![Env::empty()];
         for k in 0..n {
-            let last = envs.last().cloned().unwrap_or_default();
+            let last = envs.last().copied().unwrap_or_default();
             envs.push(if k % 3 == 0 {
-                last.push_typed(nat(k), nat(k + 1000))
+                last.push_typed(region, nat(k), nat(k + 1000))
             } else {
-                last.push(nat(k))
+                last.push(region, nat(k))
             });
         }
         envs
@@ -1574,7 +1420,8 @@ mod tests {
     fn every_index_reads_its_value_after_any_number_of_pushes() {
         // The sizes 1, 3, 7, 15, 31, 63, 127 and the pushes between them are
         // where the trees join, so every shape up to seven levels is read.
-        for (n, env) in every_prefix(300).iter().enumerate() {
+        let region = Region::new();
+        for (n, env) in every_prefix(&region, 300).iter().enumerate() {
             let n = n as u32;
             assert_eq!(env.len(), n);
             assert_eq!(env.is_empty(), n == 0);
@@ -1593,21 +1440,21 @@ mod tests {
     /// with its value `k` at level `k`: pushed one at a time, typed when `k`
     /// is a multiple of three, and as a shared run of two to four when `k`
     /// is a multiple of five.
-    fn every_prefix_in_blocks(n: u64) -> Vec<Env> {
+    fn every_prefix_in_blocks(region: &Region, n: u64) -> Vec<Env<'_>> {
         let mut envs = vec![Env::empty()];
         let mut k = 0;
         while k < n {
-            let last = envs.last().cloned().unwrap_or_default();
+            let last = envs.last().copied().unwrap_or_default();
             let next = if k % 5 == 0 {
-                let run: Args = (k..k + 2 + k % 3).map(nat).collect();
+                let run: Args = region.run((k..k + 2 + k % 3).map(nat));
                 k += run.len() as u64;
-                last.extend_shared(&run)
+                last.extend_shared(region, &run)
             } else if k % 3 == 0 {
                 k += 1;
-                last.push_typed(nat(k - 1), nat(k - 1 + 1000))
+                last.push_typed(region, nat(k - 1), nat(k - 1 + 1000))
             } else {
                 k += 1;
-                last.push(nat(k - 1))
+                last.push(region, nat(k - 1))
             };
             envs.push(next);
         }
@@ -1616,7 +1463,8 @@ mod tests {
 
     #[test]
     fn a_shared_run_goes_in_as_one_block_and_reads_as_its_values() {
-        for env in every_prefix_in_blocks(300) {
+        let region = Region::new();
+        for env in every_prefix_in_blocks(&region, 300) {
             let n = env.len();
             assert_eq!(env.level(), Lvl(n));
             for ix in 0..n {
@@ -1628,19 +1476,23 @@ mod tests {
             assert!(env.at_level(Lvl(n)).is_none());
         }
         // A run goes in as one block, and a run of none is no block at all.
-        let base = every_prefix(10).pop().unwrap_or_default();
-        let run: Args = [nat(10), nat(11), nat(12)].into_iter().collect();
-        let inner = base.extend_shared(&run);
+        let base = every_prefix(&region, 10).pop().unwrap_or_default();
+        let run: Args = region.run([nat(10), nat(11), nat(12)]);
+        let inner = base.extend_shared(&region, &run);
         assert_eq!(inner.len(), 13);
         assert!(inner.first().is_some_and(|node| node.prev.is_same(&base)));
         assert!(inner.type_at(Lvl(11)).is_none());
         assert_eq!(as_u64(inner.type_at(Lvl(9))), Some(1009));
-        assert!(base.extend_shared(&Args::from(Vec::new())).is_same(&base));
+        assert!(
+            base.extend_shared(&region, &region.run(Vec::new()))
+                .is_same(&base)
+        );
     }
 
     #[test]
     fn a_type_is_kept_with_its_value() {
-        for (n, env) in every_prefix(100).iter().enumerate() {
+        let region = Region::new();
+        for (n, env) in every_prefix(&region, 100).iter().enumerate() {
             let n = n as u64;
             for level in 0..n {
                 let ty = as_u64(env.type_at(Lvl(level as u32)));
@@ -1652,15 +1504,15 @@ mod tests {
 
     #[test]
     fn a_push_shares_the_environment_it_was_pushed_onto() {
-        let envs = every_prefix(64);
+        let region = Region::new();
+        let envs = every_prefix(&region, 64);
         for pair in envs.windows(2) {
             let (outer, inner) = (&pair[0], &pair[1]);
-            let shared = match (&outer.0, inner.first()) {
+            let shared = match (outer.first(), inner.first()) {
                 (Some(outer), Some(inner)) => inner
                     .prev
-                    .0
-                    .as_ref()
-                    .is_some_and(|prev| Rc::ptr_eq(prev, outer)),
+                    .first()
+                    .is_some_and(|prev| std::ptr::eq(prev, outer)),
                 (None, Some(inner)) => inner.prev.is_empty(),
                 _ => false,
             };
@@ -1668,9 +1520,9 @@ mod tests {
         }
         // Two environments pushed onto one base each read their own value
         // and the whole base, and the base is untouched.
-        let base = envs[40].clone();
-        let left = base.push(nat(500));
-        let right = base.push(nat(600)).push(nat(601));
+        let base = envs[40];
+        let left = base.push(&region, nat(500));
+        let right = base.push(&region, nat(600)).push(&region, nat(601));
         assert_eq!(base.len(), 40);
         assert_eq!(as_u64(left.lookup(Ix(0))), Some(500));
         assert_eq!(as_u64(right.lookup(Ix(1))), Some(600));
@@ -1683,11 +1535,14 @@ mod tests {
 
     #[test]
     fn the_debug_form_lists_the_values_innermost_first() {
-        let env = Env::empty().push(nat(1)).push_typed(nat(2), nat(3));
+        let region = Region::new();
+        let env = Env::empty()
+            .push(&region, nat(1))
+            .push_typed(&region, nat(2), nat(3));
         let expected = format!("[{:?}, {:?}]", (nat(2), nat(3)), nat(1));
         assert_eq!(format!("{env:?}"), expected);
         // Each value is printed once, however the trees share it.
-        let long = every_prefix(64).pop().unwrap_or_default();
+        let long = every_prefix(&region, 64).pop().unwrap_or_default();
         let per_value = format!("{:?}", nat(0)).matches("Integer").count();
         assert_eq!(
             format!("{long:?}").matches("Integer").count(),
@@ -1697,42 +1552,60 @@ mod tests {
 
     #[test]
     fn a_lazy_runs_its_work_once_and_keeps_the_answer() {
-        let cx = Cx::default();
         let runs = Rc::new(std::cell::Cell::new(0u32));
         let counter = Rc::clone(&runs);
-        let lazy = Lazy::new(Work::Test(Box::new(move |_, _| {
+        let work = test_work(move |_, _| {
             counter.set(counter.get() + 1);
             Ok(nat(4))
-        })));
+        });
+        let region = Region::new();
+        let cx = Cx::empty(&region);
+        let lazy = Lazy::new(&region, Work::Test(&work));
         assert!(lazy.peek(&cx).is_none());
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(4));
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(4));
         // A copy shares the answer with the one it was copied from.
-        assert_eq!(as_u64(lazy.clone().get(&cx, 0).ok().as_ref()), Some(4));
+        let copy = lazy;
+        assert_eq!(as_u64(copy.get(&cx, 0).ok().as_ref()), Some(4));
         assert_eq!(runs.get(), 1);
+    }
+
+    /// The closure as the work of a test: the bound gives the closure the
+    /// signature a `Lazy` of the region calls it with.
+    fn test_work<'r, F>(work: F) -> F
+    where
+        F: Fn(&Cx<'r>, u32) -> Result<Value<'r>, CoreError> + 'r,
+    {
+        work
     }
 
     /// A work that says how many times it ran and reads what the variable at
     /// level 0 is defined as, as `force` does.
-    fn reading_work(
-        runs: &Rc<Cell<u32>>,
-    ) -> impl Fn(&Cx, u32) -> Result<Value, CoreError> + 'static {
-        let runs = Rc::clone(runs);
-        move |cx: &Cx, depth: u32| {
-            runs.set(runs.get().saturating_add(1));
-            crate::eval::force_at(cx, Value::var(Lvl(0)), depth)
-        }
+    ///
+    /// A macro and not a function: a closure returned as `impl Fn` might
+    /// read the region when it is dropped, as far as the borrow checker
+    /// knows, and the region holds a reference to it.
+    macro_rules! reading_work {
+        ($runs:expr) => {{
+            let runs = Rc::clone($runs);
+            test_work(move |cx, depth| {
+                runs.set(runs.get().saturating_add(1));
+                crate::eval::force_at(cx, Value::var(Lvl(0)), depth)
+            })
+        }};
     }
 
     #[test]
     fn a_value_that_rests_on_no_definition_is_computed_once() {
-        let mut cx = Cx::default();
         let runs = Rc::new(Cell::new(0u32));
         let counted = Rc::clone(&runs);
-        let lazy = Lazy::new(Work::Test(Box::new(move |_: &Cx, _| {
+        let work = test_work(move |_, _| {
             counted.set(counted.get() + 1);
             Ok(nat(4))
-        })));
+        });
+        let region = Region::new();
+        let mut cx = Cx::empty(&region);
+        let lazy = Lazy::new(&region, Work::Test(&work));
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(4));
         // A definition comes and goes and the value stands through both.
         cx.push_def(Lvl(0), nat(9));
@@ -1744,9 +1617,11 @@ mod tests {
 
     #[test]
     fn a_value_that_read_a_definition_is_computed_again_once_it_is_gone() {
-        let mut cx = Cx::default();
+        let region = Region::new();
         let runs = Rc::new(Cell::new(0u32));
-        let lazy = Lazy::new(Work::Test(Box::new(reading_work(&runs))));
+        let work = reading_work!(&runs);
+        let mut cx = Cx::empty(&region);
+        let lazy = Lazy::new(&region, Work::Test(&work));
 
         cx.push_def(Lvl(0), nat(3));
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(3));
@@ -1774,9 +1649,11 @@ mod tests {
 
     #[test]
     fn a_definition_at_the_same_place_is_another_definition() {
-        let mut cx = Cx::default();
+        let region = Region::new();
         let runs = Rc::new(Cell::new(0u32));
-        let lazy = Lazy::new(Work::Test(Box::new(reading_work(&runs))));
+        let work = reading_work!(&runs);
+        let mut cx = Cx::empty(&region);
+        let lazy = Lazy::new(&region, Work::Test(&work));
         cx.push_def(Lvl(0), nat(3));
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(3));
         // Another branch pushes at the same place with another value: the
@@ -1789,16 +1666,19 @@ mod tests {
 
     #[test]
     fn a_cell_that_reads_a_stamped_cell_is_stamped_too() {
-        let mut cx = Cx::default();
+        let region = Region::new();
         let inner_runs = Rc::new(Cell::new(0u32));
         let outer_runs = Rc::new(Cell::new(0u32));
-        let inner = Lazy::new(Work::Test(Box::new(reading_work(&inner_runs))));
+        let inner_work = reading_work!(&inner_runs);
+        let inner = Lazy::new(&region, Work::Test(&inner_work));
         let counted = Rc::clone(&outer_runs);
-        let nested = inner.clone();
-        let outer = Lazy::new(Work::Test(Box::new(move |cx: &Cx, depth: u32| {
+        let nested = inner;
+        let outer_work = test_work(move |cx, depth| {
             counted.set(counted.get() + 1);
             nested.get(cx, depth)
-        })));
+        });
+        let outer = Lazy::new(&region, Work::Test(&outer_work));
+        let mut cx = Cx::empty(&region);
 
         cx.push_def(Lvl(0), nat(3));
         assert_eq!(as_u64(outer.get(&cx, 0).ok().as_ref()), Some(3));
@@ -1816,8 +1696,10 @@ mod tests {
 
     #[test]
     fn a_lazy_that_fails_reports_and_does_not_keep_an_answer() {
-        let cx = Cx::default();
-        let lazy = Lazy::new(Work::Test(Box::new(|_, _| Err(CoreError::BadId))));
+        let work = test_work(|_, _| Err(CoreError::BadId));
+        let region = Region::new();
+        let cx = Cx::empty(&region);
+        let lazy = Lazy::new(&region, Work::Test(&work));
         assert_eq!(lazy.get(&cx, 0).err(), Some(CoreError::BadId));
         assert!(lazy.peek(&cx).is_none());
     }

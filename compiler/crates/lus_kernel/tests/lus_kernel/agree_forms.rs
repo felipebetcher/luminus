@@ -27,7 +27,7 @@ use lus_core::arith::problem::Problem;
 use lus_core::arith::translate::translate;
 use lus_core::check::CheckInfo;
 use lus_core::check::action::fill_actions;
-use lus_core::check::erased::check_group;
+use lus_core::check::erased::{NoSize, check_group};
 use lus_core::check::nosize::SizeReason;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
@@ -37,6 +37,7 @@ use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::region::Region;
 use lus_core::term::{Binder, PiClass, SortClass, Term, Written};
 use lus_core::testing::Scope;
 use lus_core::value::{Env, Value};
@@ -47,9 +48,10 @@ use lus_kernel::{Refusal, Why};
 
 /// Runs `work` on a context that holds what the fixture holds, and puts it
 /// back.
-fn with_cx<R>(fm: &mut Fm, work: impl FnOnce(&mut Cx, &mut LevelGraph) -> R) -> R {
+fn with_cx<R>(fm: &mut Fm, work: impl for<'r> FnOnce(&mut Cx<'r>, &mut LevelGraph) -> R) -> R {
+    let region = Region::new();
     let mut levels = fm.c.b.level_graph();
-    let mut cx = fm.c.b.take_cx();
+    let mut cx = fm.c.b.take_cx(&region);
     let out = work(&mut cx, &mut levels);
     let (store, signature, _) = cx.into_parts();
     fm.c.b.store = store;
@@ -79,11 +81,10 @@ enum Marks {
 fn checker_says_with(fm: &mut Fm, id: GlobalId, marks: Marks) -> Result<(), String> {
     let said = with_cx(fm, |cx, levels| {
         let mut info = CheckInfo::default();
-        let no_size =
-            |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
+        let no_size: &NoSize<'_, '_> = &|_, _, _, _, _| Ok(None::<SizeReason>);
         for global in (0..cx.signature().global_count()).map(GlobalId::new) {
             fill_actions(cx, &[global]).map_err(|error| format!("{error:?}"))?;
-            let counted = check_group(cx, levels, &mut info, &[global], &no_size)
+            let counted = check_group(cx, levels, &mut info, &[global], no_size)
                 .map_err(|error| format!("{error:?}"))?;
             for (counted, errors) in counted {
                 if counted == id && !errors.is_empty() {
@@ -95,7 +96,7 @@ fn checker_says_with(fm: &mut Fm, id: GlobalId, marks: Marks) -> Result<(), Stri
         let Some(body) = cx.signature().global(id).and_then(|decl| decl.body) else {
             return Err("the definition has no body".to_string());
         };
-        type_of(cx, levels, &mut Locals::new(), body)
+        type_of(cx, levels, &mut Locals::new(cx.region()), body)
             .map(|_| ())
             .map_err(|error| format!("{error:?}"))?;
         bindings_typed(cx, levels, body, marks)
@@ -126,13 +127,13 @@ fn bindings_typed(
     marks: Marks,
 ) -> Result<Option<(usize, TermId, TermId)>, String> {
     let said = |error: CoreError| format!("{error:?}");
-    let mut locals = Locals::new();
+    let mut locals = Locals::new(cx.region());
     let mut term = body;
     let mut number = 0usize;
     if let Some(Term::Lam(telescope, inner)) = cx.store().term(term) {
         let binders = cx.store().telescope(telescope).map(<[_]>::to_vec);
         for binder in binders.unwrap_or_default() {
-            let env = locals.env().clone();
+            let env = *locals.env();
             let ty = eval(cx, &env, binder.ty).map_err(said)?;
             locals.push_bound(ty);
         }
@@ -143,7 +144,7 @@ fn bindings_typed(
             return Err("the store does not hold the binding".to_string());
         };
         let found = type_of(cx, levels, &mut locals, data.value).map_err(said)?;
-        let env = locals.env().clone();
+        let env = *locals.env();
         let declared = eval(cx, &env, data.ty).map_err(said)?;
         let written = quote(cx, locals.depth(), &found, QuoteMode::Folded).map_err(said)?;
         let found = match marks {
@@ -437,9 +438,12 @@ fn checker_reads(fm: &mut Fm, asked: &Goal) -> Problem {
         .collect();
     let depth = u32::try_from(asked.names.len()).unwrap_or(u32::MAX);
     with_cx(fm, |cx, levels| {
-        let env = (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))));
+        let region = cx.region();
+        let env = (0..depth).fold(Env::empty(), |env, level| {
+            env.push(region, Value::var(Lvl(level)))
+        });
         let value =
-            |cx: &Cx, term: TermId| eval(cx, &env, term).unwrap_or_else(|error| panic!("{error}"));
+            |cx: &_, term: TermId| eval(cx, &env, term).unwrap_or_else(|error| panic!("{error}"));
         let goal = value(cx, goal);
         let known: Vec<(TermId, Value)> = known.iter().map(|ty| (*ty, value(cx, *ty))).collect();
         match translate(cx, levels, Lvl(depth), &goal, &known) {

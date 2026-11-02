@@ -135,7 +135,7 @@ pub struct Machine<'s> {
 /// # Called by
 ///
 /// `crate::top::item_statement`, where the plain function is checked.
-pub(crate) fn settle_seen(ctx: &mut Ctx, function: ExprId) -> Elab<()> {
+pub(crate) fn settle_seen<'r>(ctx: &mut Ctx<'_, 'r>, function: ExprId) -> Elab<'r, ()> {
     let key = (ctx.module(), function);
     let Some(machine) = ctx.machines_mut().get_mut(&key) else {
         return Ok(());
@@ -382,11 +382,11 @@ enum Family {
 /// # Called by
 ///
 /// `crate::top::item_statement`.
-pub fn prepare<'s>(
-    ctx: &mut Ctx<'s>,
+pub fn prepare<'s, 'r>(
+    ctx: &mut Ctx<'s, 'r>,
     function: ExprId,
     part: Part,
-) -> Elab<(&'s Ast, u32, Option<ExprId>, ExprId)> {
+) -> Elab<'r, (&'s Ast, u32, Option<ExprId>, ExprId)> {
     let key = (ctx.module(), function);
     let index = ctx.machines().keys().position(|known| *known == key);
     let index = index.unwrap_or(ctx.machines().len());
@@ -421,14 +421,14 @@ pub fn prepare<'s>(
 /// The tree of a part, built when it is first asked for: the plain
 /// function's, or the other parts' once the plain function is checked.
 #[allow(clippy::type_complexity)]
-fn build_part<'s>(
-    ctx: &mut Ctx<'s>,
+fn build_part<'s, 'r>(
+    ctx: &mut Ctx<'s, 'r>,
     key: (ModuleId, ExprId),
     function: ExprId,
     (src, root): (&'s Ast, ExprId),
     part: Part,
     number: u32,
-) -> Elab<Option<(&'s Ast, u32, BTreeMap<Part, (Option<ExprId>, ExprId)>)>> {
+) -> Elab<'r, Option<(&'s Ast, u32, BTreeMap<Part, (Option<ExprId>, ExprId)>)>> {
     Ok(match part {
         Part::Of(MachinePart::Plain) => {
             if ctx
@@ -489,8 +489,8 @@ fn build_part<'s>(
 /// The tree of the plain function of a machine, with its number and its
 /// definitions.
 #[allow(clippy::type_complexity)]
-fn plain_of<'s>(
-    ctx: &Ctx<'s>,
+fn plain_of<'s, 'r>(
+    ctx: &Ctx<'s, 'r>,
     key: (ModuleId, ExprId),
 ) -> Option<(&'s Ast, u32, BTreeMap<Part, (Option<ExprId>, ExprId)>)> {
     let built = ctx.machines().get(&key)?.plain.as_ref()?;
@@ -500,8 +500,8 @@ fn plain_of<'s>(
 /// The tree of the other parts of a machine, with its number and its
 /// definitions.
 #[allow(clippy::type_complexity)]
-fn parts_of<'s>(
-    ctx: &Ctx<'s>,
+fn parts_of<'s, 'r>(
+    ctx: &Ctx<'s, 'r>,
     key: (ModuleId, ExprId),
 ) -> Option<(&'s Ast, u32, BTreeMap<Part, (Option<ExprId>, ExprId)>)> {
     let built = ctx.machines().get(&key)?.parts.as_ref()?;
@@ -522,7 +522,11 @@ fn parts_of<'s>(
 /// # Called by
 ///
 /// `crate::expr::infer`.
-pub fn await_here(ctx: &mut Ctx, expr: ExprId, request: ExprId) -> Elab<(TermId, Value)> {
+pub fn await_here<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    request: ExprId,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let found = ctx.lowered().and_then(|(tree, _)| {
         ctx.machines().iter().find_map(|(key, machine)| {
             let plain = machine.plain.as_ref()?;
@@ -565,7 +569,7 @@ pub fn await_here(ctx: &mut Ctx, expr: ExprId, request: ExprId) -> Elab<(TermId,
 /// # Called by
 ///
 /// `crate::loops::infer_loop` and `crate::loops::check_loop`.
-pub fn loop_here(ctx: &mut Ctx, expr: ExprId) -> Elab<()> {
+pub fn loop_here<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, ()> {
     let found = ctx.lowered().and_then(|(tree, _)| {
         ctx.machines().iter().find_map(|(key, machine)| {
             let plain = machine.plain.as_ref()?;
@@ -599,7 +603,7 @@ pub fn loop_here(ctx: &mut Ctx, expr: ExprId) -> Elab<()> {
 /// # Called by
 ///
 /// `crate::expr::infer`.
-pub fn core_here(ctx: &mut Ctx, expr: ExprId, number: u32) -> Elab<TermId> {
+pub fn core_here<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, number: u32) -> Elab<'r, TermId> {
     let found = ctx.lowered().and_then(|(tree, _)| {
         ctx.machines().values().find_map(|machine| {
             let parts = machine.parts.as_ref()?;
@@ -626,17 +630,17 @@ pub fn core_here(ctx: &mut Ctx, expr: ExprId, number: u32) -> Elab<TermId> {
 }
 
 /// Rebuilds a term of the plain function where an `Expr::Core` stands.
-struct Reaching<'c, 's> {
-    ctx: &'c mut Ctx<'s>,
+struct Reaching<'c, 's, 'r> {
+    ctx: &'c mut Ctx<'s, 'r>,
     reach: &'c BTreeMap<u32, Reach>,
     origin: lus_core::ids::Origin,
 }
 
-impl Reaching<'_, '_> {
+impl<'r> Reaching<'_, '_, 'r> {
     /// `term`, written under `depth` binders of the plain function and
     /// `inside` of its own, as it reads where the elaboration stands, under
     /// `inside` binders.
-    fn term(&mut self, term: TermId, depth: u32, inside: u32, rec: u32) -> Elab<TermId> {
+    fn term(&mut self, term: TermId, depth: u32, inside: u32, rec: u32) -> Elab<'r, TermId> {
         if rec >= MAX_DEPTH {
             return Err(ElabError::Core(CoreError::TooDeep));
         }
@@ -691,7 +695,7 @@ impl Reaching<'_, '_> {
             rebuilt.push(self.term(child.term, depth, under, rec + 1)?);
         }
         let mut at = 0usize;
-        let mut give = |_: &mut Cx, _: Child| -> Result<TermId, CoreError> {
+        let mut give = |_: &mut Cx<'r>, _: Child| -> Result<TermId, CoreError> {
             let done = rebuilt.get(at).copied().ok_or(CoreError::BadId)?;
             at += 1;
             Ok(done)
@@ -704,7 +708,7 @@ impl Reaching<'_, '_> {
 
     /// The term a local of the plain function at `level` is here, under no
     /// binder of the term.
-    fn local(&mut self, level: u32, rec: u32) -> Elab<TermId> {
+    fn local(&mut self, level: u32, rec: u32) -> Elab<'r, TermId> {
         let Some(how) = self.reach.get(&level).cloned() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
@@ -721,7 +725,7 @@ impl Reaching<'_, '_> {
     }
 
     /// The variable of the innermost local of that name in scope.
-    fn named(&mut self, sym: Symbol) -> Elab<TermId> {
+    fn named(&mut self, sym: Symbol) -> Elab<'r, TermId> {
         let Some(at) = self.ctx.lookup_local(sym) else {
             return Err(ElabError::Core(CoreError::BadId));
         };
@@ -742,7 +746,7 @@ impl Reaching<'_, '_> {
 /// `level`, where it names only the locals before it: in the branch the
 /// variable is that value, as a transparent binding is, and a state that
 /// keeps what is typed by it keeps it as that value (`lang.md` 2.6).
-fn solved(ctx: &mut Ctx, level: Lvl) -> Elab<Option<TermId>> {
+fn solved<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, Option<TermId>> {
     let Some(value) = ctx.cx().def(level).cloned() else {
         return Ok(None);
     };
@@ -759,7 +763,7 @@ fn solved(ctx: &mut Ctx, level: Lvl) -> Elab<Option<TermId>> {
 
 /// What is in scope where the elaboration stands, as [`Seen`] keeps it. The
 /// request is read later, off the call that answers it.
-fn see(ctx: &mut Ctx) -> Elab<Seen> {
+fn see<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Seen> {
     let locals: Vec<_> = ctx
         .locals()
         .iter()
@@ -833,7 +837,7 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
         let ty = match ctx.local(level.0 as usize) {
             Some(_) if alloca => Some(quote(ctx.cx_mut(), level, &place.ty, QuoteMode::Folded)?),
             Some(local) => {
-                let local_ty = local.ty.clone();
+                let local_ty = local.ty;
                 let of_cell = quote(ctx.cx_mut(), level, &place.ty, QuoteMode::Folded)?;
                 let of_local = quote(ctx.cx_mut(), level, &local_ty, QuoteMode::Folded)?;
                 (of_cell == of_local).then_some(of_cell)
@@ -874,7 +878,7 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
 /// Whether a token is one the driver gives a step and takes back at each
 /// exit: a `Host` or a `Mask` (`lang.md` 4.2, 4.8). It is found again after
 /// the stop and never kept in a state.
-fn given(ctx: &Ctx, ty: &Value) -> Elab<bool> {
+fn given<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     use lus_core::library::Known;
     use lus_core::value::Head;
     let builtins = ctx.cx().signature().builtins();
@@ -893,7 +897,7 @@ fn given(ctx: &Ctx, ty: &Value) -> Elab<bool> {
 
 /// LUS0005 for an `async` that stands before no definition of the top
 /// level, or a limit of the machine.
-fn not_here(ctx: &Ctx, loc: lus_diag::span::Loc, why: &str) -> ElabError {
+fn not_here<'r>(ctx: &Ctx<'_, 'r>, loc: lus_diag::span::Loc, why: &str) -> ElabError<'r> {
     let _ = ctx;
     ElabError::of(
         Diagnostic::new(codes::STATEMENT_NOT_ALLOWED, loc, why.to_string())
@@ -903,7 +907,7 @@ fn not_here(ctx: &Ctx, loc: lus_diag::span::Loc, why: &str) -> ElabError {
 
 /// LUS2043 for an `await` where no state of a machine stands (`lang.md`
 /// 2.5): what the error says, why, and the code to write instead.
-fn no_stop(loc: lus_diag::span::Loc, message: String, why: &str, fix: String) -> ElabError {
+fn no_stop<'r>(loc: lus_diag::span::Loc, message: String, why: &str, fix: String) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(codes::AWAIT_WHERE_NO_STATE_STANDS, loc, message)
             .with_data("why", Data::str(why))
@@ -913,7 +917,11 @@ fn no_stop(loc: lus_diag::span::Loc, message: String, why: &str, fix: String) ->
 
 /// LUS2043 for an `await` outside an async body: in the definition `name`,
 /// which is no async function, or in none.
-fn outside_async(ctx: &Ctx, loc: lus_diag::span::Loc, name: Option<&str>) -> ElabError {
+fn outside_async<'r>(
+    ctx: &Ctx<'_, 'r>,
+    loc: lus_diag::span::Loc,
+    name: Option<&str>,
+) -> ElabError<'r> {
     let _ = ctx;
     let (message, fix) = match name {
         Some(name) => (
@@ -937,7 +945,7 @@ fn outside_async(ctx: &Ctx, loc: lus_diag::span::Loc, name: Option<&str>) -> Ela
 
 /// LUS2044 for what lives across an `await` and cannot be kept in a state
 /// (`lang.md` 2.5).
-fn not_kept(ctx: &Ctx, at: ExprId, why: String) -> ElabError {
+fn not_kept<'r>(ctx: &Ctx<'_, 'r>, at: ExprId, why: String) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(
             codes::NOT_KEPT_ACROSS_AN_AWAIT,
@@ -953,7 +961,13 @@ const GIVEN_WHY: &str = "a step starts with the `Host`, the `Mask` and the threa
 
 /// LUS2044 for what cannot live across an `await` (`lang.md` 2.5): what the
 /// error says, why, and the code to write instead.
-fn cannot_keep(ctx: &Ctx, at: ExprId, message: String, why: &str, fix: String) -> ElabError {
+fn cannot_keep<'r>(
+    ctx: &Ctx<'_, 'r>,
+    at: ExprId,
+    message: String,
+    why: &str,
+    fix: String,
+) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(codes::NOT_KEPT_ACROSS_AN_AWAIT, ctx.expr_loc(at), message)
             .with_data("why", Data::str(why))
@@ -962,7 +976,7 @@ fn cannot_keep(ctx: &Ctx, at: ExprId, message: String, why: &str, fix: String) -
 }
 
 /// A place no program reaches.
-fn never(ctx: &Ctx, at: ExprId, what: &str) -> ElabError {
+fn never<'r>(ctx: &Ctx<'_, 'r>, at: ExprId, what: &str) -> ElabError<'r> {
     ElabError::never_reached(ctx.expr_loc(at), what)
 }
 
@@ -1844,7 +1858,11 @@ impl<'a> Gen<'a> {
 // ---- the plain function ------------------------------------------------------
 
 /// The parts of the function an `async` node holds.
-fn function_of(ctx: &Ctx, src: &Ast, function: ExprId) -> Elab<(FunctionData, ExprId, ExprId)> {
+fn function_of<'r>(
+    ctx: &Ctx<'_, 'r>,
+    src: &Ast,
+    function: ExprId,
+) -> Elab<'r, (FunctionData, ExprId, ExprId)> {
     let inner = match *src.expr(function) {
         Expr::Async(inner) => inner,
         _ => return Err(never(ctx, function, "a part of no async function")),
@@ -1885,8 +1903,8 @@ fn function_of(ctx: &Ctx, src: &Ast, function: ExprId) -> Elab<(FunctionData, Ex
 /// # Called by
 ///
 /// [`build_plain`], [`build_parts`].
-fn future_awaits(
-    ctx: &mut Ctx,
+fn future_awaits<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     src: &Ast,
     params: Range<Binder>,
     body: ExprId,
@@ -1925,7 +1943,7 @@ fn future_awaits(
 /// Whether an expression is a call that gives a future: of an async
 /// function, or of a function whose declared result is a `Future`, as a
 /// helper that builds one is (`lang.md` 2.5).
-fn gives_a_future(ctx: &mut Ctx, src: &Ast, expr: ExprId) -> bool {
+fn gives_a_future<'r>(ctx: &mut Ctx<'_, 'r>, src: &Ast, expr: ExprId) -> bool {
     use lus_core::library::Known;
     if calls_an_async_function(ctx, src, expr) {
         return true;
@@ -1979,7 +1997,7 @@ fn is_key(src: &Ast, ty: ExprId) -> bool {
 /// LUS2018 for a key of an async function after a binder that is not one:
 /// the keys pick the machine, so no other parameter stands before them
 /// (`lang.md` 2.5).
-fn late_key(ctx: &Ctx, src: &Ast, binder: &Binder) -> ElabError {
+fn late_key<'r>(ctx: &Ctx<'_, 'r>, src: &Ast, binder: &Binder) -> ElabError<'r> {
     let name = ctx.text(binder.name.sym).to_string();
     ElabError::of(
         Diagnostic::new(
@@ -1999,7 +2017,7 @@ fn late_key(ctx: &Ctx, src: &Ast, binder: &Binder) -> ElabError {
 }
 
 /// Whether a written type is a `Future` of `driver.lus`, applied or not.
-fn written_future(ctx: &Ctx, src: &Ast, ty: ExprId) -> bool {
+fn written_future<'r>(ctx: &Ctx<'_, 'r>, src: &Ast, ty: ExprId) -> bool {
     use lus_core::library::Known;
     let mut head = ty;
     loop {
@@ -2022,7 +2040,7 @@ fn written_future(ctx: &Ctx, src: &Ast, ty: ExprId) -> bool {
 
 /// Whether an expression is a call of an async function: its callee names a
 /// definition that has a `#future` beside it.
-fn calls_an_async_function(ctx: &mut Ctx, src: &Ast, expr: ExprId) -> bool {
+fn calls_an_async_function<'r>(ctx: &mut Ctx<'_, 'r>, src: &Ast, expr: ExprId) -> bool {
     let Expr::Call { head, .. } = *src.expr(expr) else {
         return false;
     };
@@ -2142,12 +2160,12 @@ fn mask_type(tree: &mut Gen) -> ExprId {
 /// parameters, a function that answers a request, one that awaits a future,
 /// and what the driver gives a step. Its result is what it gives back to the
 /// driver and the result of the body.
-fn build_plain<'s>(
-    ctx: &mut Ctx<'s>,
+fn build_plain<'s, 'r>(
+    ctx: &mut Ctx<'s, 'r>,
     function: ExprId,
     (src, root): (&'s Ast, ExprId),
     number: u32,
-) -> Elab<Built<'s>> {
+) -> Elab<'r, Built<'s>> {
     let (data, body, result) = function_of(ctx, src, root)?;
     let awaits = lus_syntax::ast::async_awaits(src, body);
     if awaits.len() > MACHINE_LIMIT {
@@ -2531,7 +2549,7 @@ fn misplace_of(src: &Ast, at: ExprId) -> Misplace {
 
 /// LUS2043 for an `await` where no state of the machine can stand, with the
 /// cause read off where it stands (`lang.md` 2.5).
-fn misplaced(ctx: &Ctx, at: ExprId) -> ElabError {
+fn misplaced<'r>(ctx: &Ctx<'_, 'r>, at: ExprId) -> ElabError<'r> {
     let cause = ctx
         .module_ast()
         .map_or(Misplace::Expression, |src| misplace_of(src, at));
@@ -2878,9 +2896,9 @@ fn bound_in(src: &Ast, looped: ExprId) -> BTreeSet<Symbol> {
 }
 
 /// The building of the parts other than the plain function.
-struct Lowering<'g, 'a, 'c, 's> {
+struct Lowering<'g, 'a, 'c, 's, 'r> {
     tree: &'g mut Gen<'a>,
-    ctx: &'c mut Ctx<'s>,
+    ctx: &'c mut Ctx<'s, 'r>,
     /// The number of each `await` of the program, by its node.
     numbers: BTreeMap<ExprId, usize>,
     /// What the plain function showed at each `await`, zonked.
@@ -3024,13 +3042,13 @@ struct FrameCell {
 /// cells are in the frame (`lang.md` 2.10, 4.11). A cell whose type names a
 /// value of the body has no layout the frame can give it, and stays a local
 /// of the step.
-fn frame_cells_of(
-    cx: &Cx,
+fn frame_cells_of<'r>(
+    cx: &Cx<'r>,
     src: &Ast,
     body: ExprId,
     seen: &BTreeMap<usize, Rc<Seen>>,
     (keys, params): (usize, usize),
-) -> Elab<(Vec<FrameCell>, BTreeMap<StmtId, usize>)> {
+) -> Elab<'r, (Vec<FrameCell>, BTreeMap<StmtId, usize>)> {
     use lus_syntax::ast::NodeId;
     let mut lets: BTreeMap<(u32, u32, Option<Symbol>), StmtId> = BTreeMap::new();
     let mut scopes: BTreeMap<StmtId, Vec<NodeId>> = BTreeMap::new();
@@ -3122,13 +3140,13 @@ const EQS: usize = MACHINE_LIMIT - MACHINE_LIMIT / 8;
 
 /// The parts other than the plain function, from what it showed at each
 /// `await`.
-fn build_parts<'s>(
-    ctx: &mut Ctx<'s>,
+fn build_parts<'s, 'r>(
+    ctx: &mut Ctx<'s, 'r>,
     key: (ModuleId, ExprId),
     function: ExprId,
     (src, root): (&'s Ast, ExprId),
     number: u32,
-) -> Elab<Built<'s>> {
+) -> Elab<'r, Built<'s>> {
     let (data, body, result) = function_of(ctx, src, root)?;
     let awaits = lus_syntax::ast::async_awaits(src, body);
     let seen: BTreeMap<usize, Seen> = ctx
@@ -3328,7 +3346,10 @@ fn build_parts<'s>(
 /// # Called by
 ///
 /// [`build_parts`].
-fn slots_by_callee(ctx: &Ctx, seen: &BTreeMap<usize, Rc<Seen>>) -> BTreeMap<usize, usize> {
+fn slots_by_callee<'r>(
+    ctx: &Ctx<'_, 'r>,
+    seen: &BTreeMap<usize, Rc<Seen>>,
+) -> BTreeMap<usize, usize> {
     let store = ctx.cx().store();
     let mut first: BTreeMap<GlobalId, usize> = BTreeMap::new();
     let mut slots = BTreeMap::new();
@@ -3351,7 +3372,12 @@ fn slots_by_callee(ctx: &Ctx, seen: &BTreeMap<usize, Rc<Seen>>) -> BTreeMap<usiz
 /// up, or the machine each call of `child#` awaits. The plain function is
 /// the definition the parser wrote just before the parts; its binders are
 /// the parameters, then `perform#` and `child#`.
-fn performed(ctx: &Ctx, function: ExprId, level: u32, argument: usize) -> Elab<Vec<(TermId, u32)>> {
+fn performed<'r>(
+    ctx: &Ctx<'_, 'r>,
+    function: ExprId,
+    level: u32,
+    argument: usize,
+) -> Elab<'r, Vec<(TermId, u32)>> {
     let body = plain_item(ctx, function)
         .and_then(|item| ctx.global_of_item(item))
         .and_then(|global| ctx.cx().signature().global(global))
@@ -3387,7 +3413,7 @@ fn performed(ctx: &Ctx, function: ExprId, level: u32, argument: usize) -> Elab<V
 }
 
 /// The name of the definition an `async` node is the value of.
-fn item_sym(ctx: &Ctx, function: ExprId) -> Option<Symbol> {
+fn item_sym<'r>(ctx: &Ctx<'_, 'r>, function: ExprId) -> Option<Symbol> {
     let src = ctx.module_ast()?;
     src.stmt_list(src.top)
         .iter()
@@ -3402,14 +3428,14 @@ fn item_sym(ctx: &Ctx, function: ExprId) -> Option<Symbol> {
 }
 
 /// The same, as text.
-fn item_name(ctx: &Ctx, function: ExprId) -> String {
+fn item_name<'r>(ctx: &Ctx<'_, 'r>, function: ExprId) -> String {
     item_sym(ctx, function).map_or(String::new(), |sym| {
         ctx.session().interner.get(sym).to_string()
     })
 }
 
 /// The item of the plain function of an async function.
-fn plain_item(ctx: &Ctx, function: ExprId) -> Option<crate::items::ItemRef> {
+fn plain_item<'r>(ctx: &Ctx<'_, 'r>, function: ExprId) -> Option<crate::items::ItemRef> {
     let plain = format!(
         "{}{}",
         item_name(ctx, function),
@@ -3434,7 +3460,11 @@ fn plain_item(ctx: &Ctx, function: ExprId) -> Option<crate::items::ItemRef> {
 /// # Called by
 ///
 /// `crate::top::failed`.
-pub fn explained(ctx: &Ctx, item: crate::items::ItemRef, diagnostic: Diagnostic) -> Diagnostic {
+pub fn explained<'r>(
+    ctx: &Ctx<'_, 'r>,
+    item: crate::items::ItemRef,
+    diagnostic: Diagnostic,
+) -> Diagnostic {
     let session = ctx.session();
     let is_output = session
         .items(item.module)
@@ -3476,7 +3506,11 @@ pub fn explained(ctx: &Ctx, item: crate::items::ItemRef, diagnostic: Diagnostic)
 /// [`MachinePart::of_async`], and are checked in it. A part that runs after
 /// an `await` or a loop reads only the families, so it waits on those; the
 /// step and the record read every part.
-fn failed_before(ctx: &Ctx, function: ExprId, part: Part) -> Option<crate::items::ItemRef> {
+fn failed_before<'r>(
+    ctx: &Ctx<'_, 'r>,
+    function: ExprId,
+    part: Part,
+) -> Option<crate::items::ItemRef> {
     let name = item_name(ctx, function);
     let parts = ctx
         .module_ast()
@@ -3522,7 +3556,7 @@ fn failed_before(ctx: &Ctx, function: ExprId, part: Part) -> Option<crate::items
 /// # Called by
 ///
 /// `crate::passes`.
-pub fn is_plain(ctx: &Ctx, item: crate::items::ItemRef) -> bool {
+pub fn is_plain<'r>(ctx: &Ctx<'_, 'r>, item: crate::items::ItemRef) -> bool {
     let session = ctx.session();
     session
         .items(item.module)
@@ -3547,7 +3581,11 @@ pub fn is_plain(ctx: &Ctx, item: crate::items::ItemRef) -> bool {
 /// # Called by
 ///
 /// `crate::top::failed`.
-pub fn same_machine(ctx: &Ctx, a: crate::items::ItemRef, b: crate::items::ItemRef) -> bool {
+pub fn same_machine<'r>(
+    ctx: &Ctx<'_, 'r>,
+    a: crate::items::ItemRef,
+    b: crate::items::ItemRef,
+) -> bool {
     if a.module != b.module {
         return false;
     }
@@ -3586,7 +3624,7 @@ pub fn same_machine(ctx: &Ctx, a: crate::items::ItemRef, b: crate::items::ItemRe
 /// # Called by
 ///
 /// `crate::call::call`.
-pub fn names_only_keys(ctx: &Ctx, global: GlobalId, args: &[Arg]) -> bool {
+pub fn names_only_keys<'r>(ctx: &Ctx<'_, 'r>, global: GlobalId, args: &[Arg]) -> bool {
     let cx = ctx.cx();
     let Some(decl) = cx.signature().global(global) else {
         return false;
@@ -3617,7 +3655,7 @@ pub fn names_only_keys(ctx: &Ctx, global: GlobalId, args: &[Arg]) -> bool {
 /// # Called by
 ///
 /// `crate::call::call`.
-pub fn future_of(ctx: &Ctx, global: GlobalId) -> Option<GlobalId> {
+pub fn future_of<'r>(ctx: &Ctx<'_, 'r>, global: GlobalId) -> Option<GlobalId> {
     let item = ctx.item_of_global(global)?;
     let items = ctx.session().items(item.module);
     let at = usize::try_from(item.index).ok()?;
@@ -3638,7 +3676,7 @@ pub fn future_of(ctx: &Ctx, global: GlobalId) -> Option<GlobalId> {
 }
 
 /// What was seen, with every unknown replaced.
-fn zonk_seen(ctx: &mut Ctx, seen: Seen) -> Elab<Seen> {
+fn zonk_seen<'r>(ctx: &mut Ctx<'_, 'r>, seen: Seen) -> Elab<'r, Seen> {
     let mut locals = BTreeMap::new();
     for (level, local) in seen.locals {
         let ty = zonk(ctx.cx_mut(), Lvl(level), local.ty)?;
@@ -3667,7 +3705,7 @@ fn zonk_seen(ctx: &mut Ctx, seen: Seen) -> Elab<Seen> {
 /// The levels below `depth` a term names, as [`free_levels`], but for the
 /// proof in a `Sized`: the list it sizes is read, and its length proof is
 /// not.
-fn levels_held(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreError> {
+fn levels_held<'r>(cx: &Cx<'r>, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreError> {
     let mut found = BTreeSet::new();
     let mut todo = vec![(term, 0u32)];
     while let Some((term, inside)) = todo.pop() {
@@ -3693,7 +3731,7 @@ fn levels_held(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreE
     Ok(found)
 }
 
-fn free_levels(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreError> {
+fn free_levels<'r>(cx: &Cx<'r>, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreError> {
     let mut found = BTreeSet::new();
     let mut todo = vec![(term, 0u32)];
     while let Some((term, inside)) = todo.pop() {
@@ -3713,7 +3751,7 @@ fn free_levels(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreE
     Ok(found)
 }
 
-impl Lowering<'_, '_, '_, '_> {
+impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     fn text(&self, sym: Symbol) -> &str {
         self.tree.interner.get(sym)
     }
@@ -3725,7 +3763,7 @@ impl Lowering<'_, '_, '_, '_> {
         data: &FunctionData,
         body: ExprId,
         result: ExprId,
-    ) -> Elab<BTreeMap<Part, (Option<ExprId>, ExprId)>> {
+    ) -> Elab<'r, BTreeMap<Part, (Option<ExprId>, ExprId)>> {
         let src = self.tree.src;
         let params: Vec<Binder> = src
             .binders(data.params)
@@ -3835,7 +3873,7 @@ impl Lowering<'_, '_, '_, '_> {
     ///     .Future(args = (params), same = .Refl)
     /// }
     /// ```
-    fn future_def(&mut self, name: &str, params: &[Binder]) -> Elab<ExprId> {
+    fn future_def(&mut self, name: &str, params: &[Binder]) -> Elab<'r, ExprId> {
         let mut binders = self.key_binders(false)?;
         for binder in params {
             binders.push(Binder {
@@ -3898,7 +3936,7 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// The branch of the start: the parameters bound, the wake checked, and
     /// the body to its first `await` on each path.
-    fn start_branch(&mut self, body: ExprId, params: &[Symbol]) -> Elab<(PatId, ExprId)> {
+    fn start_branch(&mut self, body: ExprId, params: &[Symbol]) -> Elab<'r, (PatId, ExprId)> {
         let pat = self.start_pattern(params);
         let mut out = Vec::new();
         // `.Start = got# else { .Replied(same = same#) { match same# { } } };`:
@@ -3967,7 +4005,7 @@ impl Lowering<'_, '_, '_, '_> {
         tail: Option<Val>,
         rest: &Rc<Vec<Frame>>,
         out: &mut Vec<StmtId>,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         for (at, stmt) in stmts.iter().enumerate() {
             let after: Vec<StmtId> = stmts.get(at + 1..).unwrap_or_default().to_vec();
             let source_tail = match tail {
@@ -4136,7 +4174,7 @@ impl Lowering<'_, '_, '_, '_> {
         tail: Option<Val>,
         rest: &Rc<Vec<Frame>>,
         out: &mut Vec<StmtId>,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let Some((frame, outer)) = rest.split_first() else {
             return self.done(tail, out);
         };
@@ -4180,7 +4218,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// write names the value it writes in the type of the access it gives
     /// back, and a value that runs an action, as a loop that carries a token
     /// does, is no term there (rule 6 of `lang.md` 1.3).
-    fn done(&mut self, tail: Option<Val>, out: &mut Vec<StmtId>) -> Elab<ExprId> {
+    fn done(&mut self, tail: Option<Val>, out: &mut Vec<StmtId>) -> Elab<'r, ExprId> {
         let value = match tail {
             Some(Val::Source(id)) => self.copy_expr(id)?,
             Some(Val::Made(id)) => id,
@@ -4233,7 +4271,7 @@ impl Lowering<'_, '_, '_, '_> {
         scrutinee: ExprId,
         branches: Range<Branch>,
         rest: &Rc<Vec<Frame>>,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let scrutinee = self.copy_expr(scrutinee)?;
         self.cut_match_on(scrutinee, branches, rest)
     }
@@ -4244,7 +4282,7 @@ impl Lowering<'_, '_, '_, '_> {
         scrutinee: ExprId,
         branches: Range<Branch>,
         rest: &Rc<Vec<Frame>>,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let list: Vec<Branch> = self.tree.src.branches(branches).to_vec();
         let mut cut = Vec::with_capacity(list.len());
         for branch in list {
@@ -4290,7 +4328,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// A statement with no `await`. The branches after `else` of a binding
     /// with exits end the block (`lang.md` 2.7), so their values go to the
     /// frames outside, as the block's own would.
-    fn plain_stmt(&mut self, stmt: StmtId, rest: &Rc<Vec<Frame>>) -> Elab<StmtId> {
+    fn plain_stmt(&mut self, stmt: StmtId, rest: &Rc<Vec<Frame>>) -> Elab<'r, StmtId> {
         let Stmt::Let {
             pat,
             ty,
@@ -4316,7 +4354,7 @@ impl Lowering<'_, '_, '_, '_> {
         &mut self,
         exits: Range<Branch>,
         rest: &Rc<Vec<Frame>>,
-    ) -> Elab<Range<Branch>> {
+    ) -> Elab<'r, Range<Branch>> {
         let list: Vec<Branch> = self.tree.src.branches(exits).to_vec();
         let mut cut = Vec::with_capacity(list.len());
         for branch in list {
@@ -4330,19 +4368,19 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(self.tree.out.add_branches(&cut))
     }
 
-    fn copy_stmt(&mut self, stmt: StmtId) -> Elab<StmtId> {
+    fn copy_stmt(&mut self, stmt: StmtId) -> Elab<'r, StmtId> {
         self.tree
             .copy_stmt(stmt)
             .map_err(|Misplaced(at)| misplaced(self.ctx, at))
     }
 
-    fn copy_expr(&mut self, expr: ExprId) -> Elab<ExprId> {
+    fn copy_expr(&mut self, expr: ExprId) -> Elab<'r, ExprId> {
         self.tree
             .copy_expr(expr)
             .map_err(|Misplaced(at)| misplaced(self.ctx, at))
     }
 
-    fn copy_pat(&mut self, pat: PatId) -> Elab<PatId> {
+    fn copy_pat(&mut self, pat: PatId) -> Elab<'r, PatId> {
         self.tree
             .copy_pat(pat)
             .map_err(|Misplaced(at)| misplaced(self.ctx, at))
@@ -4376,7 +4414,10 @@ fn part_number(at: usize) -> u16 {
 
 /// The number of the state a branch of the step resumes, read off its
 /// pattern: `.Await3` is the third.
-fn branch_number(lowering: &Lowering, branch: (PatId, ExprId)) -> (usize, (PatId, ExprId)) {
+fn branch_number<'r>(
+    lowering: &Lowering<'_, '_, '_, '_, 'r>,
+    branch: (PatId, ExprId),
+) -> (usize, (PatId, ExprId)) {
     let at = match *lowering.tree.out.pat(branch.0) {
         Pat::Ctor { name, .. } => lowering
             .text(name.sym)
@@ -4647,9 +4688,9 @@ fn loop_starts_clear(src: &Ast, data: lus_syntax::ast::LoopId) -> bool {
     })
 }
 
-impl Lowering<'_, '_, '_, '_> {
+impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// The number of an `await` of the program.
-    fn number(&self, node: ExprId) -> Elab<usize> {
+    fn number(&self, node: ExprId) -> Elab<'r, usize> {
         self.numbers
             .get(&node)
             .copied()
@@ -4659,7 +4700,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// An `await` reached: its state planned when it is reached first, and
     /// the stop written: the request bound, the state written to the frame,
     /// and the request handed up.
-    fn suspend(&mut self, node: ExprId, cont: Cont, out: &mut Vec<StmtId>) -> Elab<ExprId> {
+    fn suspend(&mut self, node: ExprId, cont: Cont, out: &mut Vec<StmtId>) -> Elab<'r, ExprId> {
         let at = self.number(node)?;
         let Expr::Await(request) = *self.tree.src.expr(node) else {
             return Err(never(self.ctx, node, "an `await` that is no `await`"));
@@ -4743,7 +4784,7 @@ impl Lowering<'_, '_, '_, '_> {
         stop: &Stop,
         request: ExprId,
         out: &mut Vec<StmtId>,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let kind = self.kind_at(at)?;
         let asked = self.tree.path(&["std", "driver", "asked"]);
         // A bare name of the entry's own name fills it by that name
@@ -4837,7 +4878,7 @@ impl Lowering<'_, '_, '_, '_> {
         stop: &Stop,
         request: ExprId,
         out: &mut Vec<StmtId>,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let op_name = format!("fo#{at}");
         let bound_name = format!("ob#{at}");
         let same_name = format!("fq#{at}");
@@ -4906,13 +4947,13 @@ impl Lowering<'_, '_, '_, '_> {
     /// ```
     ///
     /// The empty access is cut from the record of slots, where it is found.
-    fn ask(&mut self, at: usize, request: ExprId, out: &mut Vec<StmtId>) -> Elab<ExprId> {
+    fn ask(&mut self, at: usize, request: ExprId, out: &mut Vec<StmtId>) -> Elab<'r, ExprId> {
         let kind = self.kind_at(at)?;
         self.ask_kind(&kind, request, out)
     }
 
     /// The same, for a request of the kind `kind`.
-    fn ask_kind(&mut self, kind: &str, request: ExprId, out: &mut Vec<StmtId>) -> Elab<ExprId> {
+    fn ask_kind(&mut self, kind: &str, request: ExprId, out: &mut Vec<StmtId>) -> Elab<'r, ExprId> {
         let kind = kind.to_string();
         let ask = self.tree.path(&["std", "driver", "ask"]);
         let mail = self.mail_address(&kind);
@@ -4952,7 +4993,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// h#i: <the fact> = _;
     /// mut at#.state = .State(...);
     /// ```
-    fn write_state(&mut self, at: usize, stop: &Stop, out: &mut Vec<StmtId>) -> Elab<ExprId> {
+    fn write_state(&mut self, at: usize, stop: &Stop, out: &mut Vec<StmtId>) -> Elab<'r, ExprId> {
         self.decide_kept(stop, None, out)?;
         let state = self.state_value(at, stop)?;
         let at_cell = self.tree.name("at#");
@@ -4996,7 +5037,7 @@ impl Lowering<'_, '_, '_, '_> {
         stop: &Stop,
         by: Option<&BTreeMap<u32, Symbol>>,
         out: &mut Vec<StmtId>,
-    ) -> Elab<()> {
+    ) -> Elab<'r, ()> {
         let mut reach = (*self.user_reach(stop)).clone();
         if let Some(by) = by {
             for (level, name) in by {
@@ -5035,7 +5076,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// writes it: each field the program names by its name, a value behind a
     /// function as that function, a fact with no name by the hole
     /// [`Lowering::decide_kept`] binds, and the rest found or inferred.
-    fn state_value(&mut self, at: usize, stop: &Stop) -> Elab<ExprId> {
+    fn state_value(&mut self, at: usize, stop: &Stop) -> Elab<'r, ExprId> {
         let (mut first, erased) = self.stop_entries(Some(at), stop, None, false);
         // The mail of the stop, and the byte of a constructor of a frame held
         // cut, run, so they come before the erased fields (`lang.md` 2.3).
@@ -5260,7 +5301,7 @@ impl Lowering<'_, '_, '_, '_> {
     ///     slot#: Access(out#, .Uninit), kids#: ...)
     ///     -> <the result of the step> { x = f#0; ...; <the code after the await> }
     /// ```
-    fn after_def(&mut self, at: usize) -> Elab<ExprId> {
+    fn after_def(&mut self, at: usize) -> Elab<'r, ExprId> {
         let Some((cont, stop, node)) = self.conts.get(&at).cloned() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
@@ -5317,7 +5358,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// step and those their types name, which start as written, and what the
     /// step holds of its frame. The loop inside is a loop as written: its
     /// measure is found again, and owed by each `self` (`lang.md` 2.14).
-    fn loop_def(&mut self, number: usize) -> Elab<ExprId> {
+    fn loop_def(&mut self, number: usize) -> Elab<'r, ExprId> {
         let Some((after, stop)) = self.turns.get(&number).cloned() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
@@ -5426,7 +5467,7 @@ impl Lowering<'_, '_, '_, '_> {
         names: &PartNames,
         stop: &Stop,
         at: Option<usize>,
-    ) -> Elab<Vec<Binder>> {
+    ) -> Elab<'r, Vec<Binder>> {
         let mut binders = self.key_binders(false)?;
         binders.push(self.args_binder(names, true));
         let at_ty = self.frame_ref(names);
@@ -5446,7 +5487,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// The equation of each parameter a stop keeps to its argument, as the
     /// state names it: the last binders of a part after an `await` or of a
     /// loop, which every call gives `.Refl` last.
-    fn held_binders(&mut self, stop: &Stop) -> Elab<Vec<Binder>> {
+    fn held_binders(&mut self, stop: &Stop) -> Elab<'r, Vec<Binder>> {
         let params = self.param_binders.clone();
         let values: Vec<Option<Symbol>> = self
             .param_fields(stop)
@@ -5468,7 +5509,12 @@ impl Lowering<'_, '_, '_, '_> {
     /// the equation of each definition it keeps and, for the `await`
     /// numbered `at` on a future, the child's arguments and state and their
     /// equation to what the state keeps.
-    fn field_binders(&mut self, at: Option<usize>, stop: &Stop, parts: bool) -> Elab<Vec<Binder>> {
+    fn field_binders(
+        &mut self,
+        at: Option<usize>,
+        stop: &Stop,
+        parts: bool,
+    ) -> Elab<'r, Vec<Binder>> {
         let reach = match parts {
             true => self.part_reach(stop)?,
             false => self.field_reach(stop)?,
@@ -5560,7 +5606,7 @@ impl Lowering<'_, '_, '_, '_> {
         at: usize,
         stop: &Stop,
         reach: &Rc<BTreeMap<u32, Reach>>,
-    ) -> Elab<Vec<Binder>> {
+    ) -> Elab<'r, Vec<Binder>> {
         let kind = format!("fk#{at}");
         let op = format!("fo#{at}");
         let bound = format!("fb#{at}");
@@ -5610,7 +5656,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// slot#: std.memory.Access(out#, .Uninit),
     /// kids#: std.memory.Access(at#.slots.ref, .Uninit),
     /// ```
-    fn token_binders(&mut self, stop: &Stop) -> Elab<Vec<Binder>> {
+    fn token_binders(&mut self, stop: &Stop) -> Elab<'r, Vec<Binder>> {
         let mut binders = Vec::new();
         let access = |tree: &mut Gen, address: ExprId| -> ExprId {
             let uninit = tree.ctor("Uninit");
@@ -5708,7 +5754,7 @@ impl Lowering<'_, '_, '_, '_> {
         &mut self,
         looped: ExprId,
         entry: &Stop,
-    ) -> Elab<(Vec<Binder>, BTreeMap<Symbol, Symbol>)> {
+    ) -> Elab<'r, (Vec<Binder>, BTreeMap<Symbol, Symbol>)> {
         let src = self.tree.src;
         let Expr::Loop(id) = *src.expr(looped) else {
             return Err(never(self.ctx, looped, "a loop that is no loop"));
@@ -5789,7 +5835,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// to that cell; each kept definition taken apart, and each linked local
     /// bound to its definition. Gives the binder each kept local is read by,
     /// by its level.
-    fn bind_kept(&mut self, stop: &Stop, out: &mut Vec<StmtId>) -> Elab<BTreeMap<u32, Symbol>> {
+    fn bind_kept(&mut self, stop: &Stop, out: &mut Vec<StmtId>) -> Elab<'r, BTreeMap<u32, Symbol>> {
         self.bind_kept_but(stop, &BTreeSet::new(), out)
     }
 
@@ -5800,7 +5846,7 @@ impl Lowering<'_, '_, '_, '_> {
         stop: &Stop,
         but: &BTreeSet<Symbol>,
         out: &mut Vec<StmtId>,
-    ) -> Elab<BTreeMap<u32, Symbol>> {
+    ) -> Elab<'r, BTreeMap<u32, Symbol>> {
         let mut by = BTreeMap::new();
         let reach = self.field_reach(stop)?;
         for field in &stop.fields {
@@ -5861,7 +5907,7 @@ impl Lowering<'_, '_, '_, '_> {
         stop: &Stop,
         value: ExprId,
         out: &mut Vec<StmtId>,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         self.decide_kept(stop, None, out)?;
         let (mut runs, erased) = self.stop_entries(Some(at), stop, None, true);
         runs.push(self.tree.arg(Some(&format!("r#{at}")), value));
@@ -5884,7 +5930,7 @@ impl Lowering<'_, '_, '_, '_> {
         given: Vec<Arg>,
         back: bool,
         out: &mut Vec<StmtId>,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         if !self.turns.contains_key(&number) {
             let called = self.called(after);
             let stop = self.entry_stop(number, looped, &called)?;
@@ -6008,7 +6054,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// checked against the request, or the child stepped in its slot, and
     /// the part that runs after the `await` called with the value (see
     /// [`Lowering::after_def`]).
-    fn resume(&mut self, at: usize) -> Elab<(PatId, ExprId)> {
+    fn resume(&mut self, at: usize) -> Elab<'r, (PatId, ExprId)> {
         let Some((cont, stop, node)) = self.conts.get(&at).cloned() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
@@ -6346,7 +6392,7 @@ impl Lowering<'_, '_, '_, '_> {
         stop: &Stop,
         binders: &BTreeMap<u32, Symbol>,
         out: &mut Vec<StmtId>,
-    ) -> Elab<()> {
+    ) -> Elab<'r, ()> {
         let reach = self.reach_by(stop, binders);
         for field in stop.fields.iter().filter(|field| field.how == How::Linked) {
             let (Some(user), Some(eq)) = (
@@ -6436,7 +6482,7 @@ impl Lowering<'_, '_, '_, '_> {
         starts: bool,
         cont: &Cont,
         out: &mut Vec<StmtId>,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         // Where it resumes, the arguments are the ones the state read holds.
         let args = match starts {
             true => format!("a#{at}"),
@@ -6458,7 +6504,7 @@ impl Lowering<'_, '_, '_, '_> {
         cont: &Cont,
         out: &mut Vec<StmtId>,
         args: &str,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let reach = Rc::new(BTreeMap::new());
         let child = format!("child#{at}");
         let args = args.to_string();
@@ -6686,7 +6732,7 @@ impl Lowering<'_, '_, '_, '_> {
         looped: ExprId,
         after: &Rc<Vec<Frame>>,
         out: &mut Vec<StmtId>,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let Some(number) = self.loops.get(&looped).copied() else {
             return Err(never(self.ctx, looped, "a loop with no number"));
         };
@@ -6741,7 +6787,7 @@ impl Lowering<'_, '_, '_, '_> {
         looped: ExprId,
         after: &Rc<Vec<Frame>>,
         starts: Option<&BTreeMap<Symbol, ExprId>>,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let Expr::Loop(id) = *self.tree.src.expr(looped) else {
             return Err(never(self.ctx, looped, "a loop that is no loop"));
         };
@@ -6888,7 +6934,7 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// What runs after an `await`, with `value` as the value of the `await`:
     /// its binding, the rest of its block, and the frames outside.
-    fn go_on(&mut self, cont: &Cont, reply: ExprId, out: &mut Vec<StmtId>) -> Elab<ExprId> {
+    fn go_on(&mut self, cont: &Cont, reply: ExprId, out: &mut Vec<StmtId>) -> Elab<'r, ExprId> {
         // The fields read off it, and the `match` on it, whose value goes
         // where the `await`'s would.
         let mut reply = reply;
@@ -6947,7 +6993,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// each value its request names that is not kept otherwise, and every
     /// erased value the types of those name. What the driver gives is found
     /// again after the stop, and is not kept.
-    fn stop_of(&mut self, at: usize, node: ExprId, cont: &Cont) -> Elab<Stop> {
+    fn stop_of(&mut self, at: usize, node: ExprId, cont: &Cont) -> Elab<'r, Stop> {
         let Some(seen) = self.seen.get(&at).cloned() else {
             return Err(not_kept(
                 self.ctx,
@@ -6972,7 +7018,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// read by name, the tokens nothing used yet, and the facts of those,
     /// from what the plain function showed where the loop starts. `after`
     /// is the frames after the loop.
-    fn entry_stop(&mut self, number: usize, looped: ExprId, after: &[Frame]) -> Elab<Stop> {
+    fn entry_stop(&mut self, number: usize, looped: ExprId, after: &[Frame]) -> Elab<'r, Stop> {
         let Some(seen) = self.entries.get(&number).cloned() else {
             return Err(not_kept(
                 self.ctx,
@@ -7062,7 +7108,7 @@ impl Lowering<'_, '_, '_, '_> {
         named: BTreeSet<Symbol>,
         looped: BTreeSet<Symbol>,
         taken: BTreeSet<u32>,
-    ) -> Elab<Stop> {
+    ) -> Elab<'r, Stop> {
         let (want, want_level) = match (at, seen.want, seen.child) {
             (Some(at), Some((want, level)), _) => {
                 let (want, level) = self.through_equation(&seen, at, want, level);
@@ -7561,7 +7607,7 @@ impl Lowering<'_, '_, '_, '_> {
         in_frame: &dyn Fn(&u32) -> bool,
         excluded: &dyn Fn(&SeenLocal) -> bool,
         node: ExprId,
-    ) -> Elab<()> {
+    ) -> Elab<'r, ()> {
         let mut todo: Vec<TermId> = Vec::new();
         let mut depths: Vec<u32> = Vec::new();
         let mut owners: Vec<u32> = Vec::new();
@@ -7764,7 +7810,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// to the cell and binds `x` to it. `(at, access) = alloca(...)`, the
     /// cell of an `alloca`, binds `at` to the address of the cell and
     /// `access` to its access, empty.
-    fn frame_binding(&mut self, stmt: StmtId, k: usize, out: &mut Vec<StmtId>) -> Elab<()> {
+    fn frame_binding(&mut self, stmt: StmtId, k: usize, out: &mut Vec<StmtId>) -> Elab<'r, ()> {
         let bad = || ElabError::Core(CoreError::BadId);
         let Stmt::Let { pat, value, .. } = *self.tree.src.stmt(stmt) else {
             return Err(bad());
@@ -7874,7 +7920,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// The reach of a fact `SlotAccess` keeps: what the state keeps by its
     /// fields, and a cell in the frame, or a name of its address, by
     /// `la#k`, which `SlotAccess` binds to the address.
-    fn kids_reach(&mut self, stop: &Stop) -> Elab<Rc<BTreeMap<u32, Reach>>> {
+    fn kids_reach(&mut self, stop: &Stop) -> Elab<'r, Rc<BTreeMap<u32, Reach>>> {
         let mut reach = (*self.field_reach(stop)?).clone();
         for (level, place) in &stop.seen.frames {
             if let Some(k) = self.frame_of(&stop.seen, *level) {
@@ -7921,7 +7967,7 @@ impl Lowering<'_, '_, '_, '_> {
         term: TermId,
         depth: u32,
         rec: u32,
-    ) -> Elab<bool> {
+    ) -> Elab<'r, bool> {
         if rec >= MAX_DEPTH {
             return Ok(false);
         }
@@ -8088,7 +8134,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// The kind of the request of each `await` on one, read off the
     /// request the plain function hands up: the mail its stop writes the
     /// request into is the one of that kind (`lang.md` 4.11).
-    fn find_kinds(&mut self, awaits: &[ExprId]) -> Elab<()> {
+    fn find_kinds(&mut self, awaits: &[ExprId]) -> Elab<'r, ()> {
         for (at, node) in awaits.iter().enumerate() {
             if self.futures.contains(&at) {
                 continue;
@@ -8152,7 +8198,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// The constructors of `std.driver.Op`, each the name of a kind, with the
     /// names of its fields: those given by name or position first, then the
     /// others, as a pattern and a call write them (`lang.md` 2.3, 2.6).
-    fn op_ctors(&self, node: ExprId) -> Elab<Vec<(String, Vec<Symbol>)>> {
+    fn op_ctors(&self, node: ExprId) -> Elab<'r, Vec<(String, Vec<Symbol>)>> {
         let cx = self.ctx.cx();
         let signature = cx.signature();
         let missing = || never(self.ctx, node, "an `await` with no `Op` of `std.driver`");
@@ -8265,7 +8311,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// as [`Lowering::through_values`], but not the proof that a list given
     /// for an array is as long as it, which nothing computes on and which
     /// may name the whole scope.
-    fn named_in_value(&self, seen: &Seen, term: TermId, depth: u32) -> Elab<BTreeSet<u32>> {
+    fn named_in_value(&self, seen: &Seen, term: TermId, depth: u32) -> Elab<'r, BTreeSet<u32>> {
         let mut out = BTreeSet::new();
         let mut todo = vec![(term, depth)];
         let mut read = BTreeSet::new();
@@ -8286,7 +8332,7 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(out)
     }
 
-    fn through_values(&self, seen: &Seen, term: TermId, depth: u32) -> Elab<BTreeSet<u32>> {
+    fn through_values(&self, seen: &Seen, term: TermId, depth: u32) -> Elab<'r, BTreeSet<u32>> {
         let mut out = BTreeSet::new();
         let mut todo = vec![(term, depth)];
         let mut read = BTreeSet::new();
@@ -8550,11 +8596,11 @@ impl PartNames {
     }
 }
 
-impl Lowering<'_, '_, '_, '_> {
+impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// How the locals of the plain function are reached where the fields of
     /// the state after an `await` are bound by their names: each field by its
     /// name, and a transparent binding by its value.
-    fn field_reach(&mut self, stop: &Stop) -> Elab<Rc<BTreeMap<u32, Reach>>> {
+    fn field_reach(&mut self, stop: &Stop) -> Elab<'r, Rc<BTreeMap<u32, Reach>>> {
         let mut reach = BTreeMap::new();
         for (level, local) in &stop.seen.locals {
             if let Some(value) = local.value {
@@ -8586,7 +8632,7 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// [`Lowering::field_reach`], with each field read by the binder a part
     /// takes it as.
-    fn part_reach(&mut self, stop: &Stop) -> Elab<Rc<BTreeMap<u32, Reach>>> {
+    fn part_reach(&mut self, stop: &Stop) -> Elab<'r, Rc<BTreeMap<u32, Reach>>> {
         let mut reach = (*self.field_reach(stop)?).clone();
         for field in &stop.fields {
             reach.insert(field.level, Reach::Name(self.binder_name(field, true)));
@@ -8616,7 +8662,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// without `const` in an erased one, a `type` or a function of class
     /// `0`, which reads them in types only and is given them as any erased
     /// binder is (`lang.md` 2.15).
-    fn key_binders(&mut self, erased: bool) -> Elab<Vec<Binder>> {
+    fn key_binders(&mut self, erased: bool) -> Elab<'r, Vec<Binder>> {
         let keys = self.keys.clone();
         let mut binders = Vec::with_capacity(keys.len());
         for key in keys {
@@ -8669,7 +8715,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// `name#Frame`: a constructor for the start, with the parameters, and
     /// one for each `await`, with what its state keeps in the program and
     /// erased.
-    fn frame_def(&mut self, params: &[Binder], stops: &[(usize, Stop)]) -> Elab<ExprId> {
+    fn frame_def(&mut self, params: &[Binder], stops: &[(usize, Stop)]) -> Elab<'r, ExprId> {
         // The type of a parameter names the parameters before it as the
         // arguments they equal, as every type of the frame does:
         // `Ref(Array(u64, args#.n))`.
@@ -8740,7 +8786,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// The fields of `.Start`, the parameters. The type of a parameter
     /// names the parameters before it as the arguments they equal, as every
     /// type of the frame does: `Ref(Array(u64, args#.n))`.
-    fn start_binders(&mut self) -> Elab<Vec<Binder>> {
+    fn start_binders(&mut self) -> Elab<'r, Vec<Binder>> {
         let params = self.param_binders.clone();
         let all: Vec<Option<Symbol>> = self.params.iter().map(|param| Some(*param)).collect();
         let equated = match self.by_args {
@@ -8768,7 +8814,7 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// `fm#: std.driver.MailOf(.K)`: the mail of the stop of the `await`
     /// numbered `at`, in its constructor (`lang.md` 2.5, 4.11).
-    fn stop_mail_binder(&mut self, at: usize) -> Elab<Binder> {
+    fn stop_mail_binder(&mut self, at: usize) -> Elab<'r, Binder> {
         let kind = self.kind_at(at)?;
         let mail_of = self.tree.path(&["std", "driver", "MailOf"]);
         let ctor = self.tree.ctor(&kind);
@@ -8804,7 +8850,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// `name#Args`: the parameters as a tuple type; with none, a type of one
     /// constructor `.Args`, of class `*`, so that the step erases it as it
     /// erases any arguments (`lang.md` 1.2).
-    fn args_def(&mut self, params: &[Binder]) -> Elab<ExprId> {
+    fn args_def(&mut self, params: &[Binder]) -> Elab<'r, ExprId> {
         if params.is_empty() {
             let name = self.tree.sym("Args");
             let keys = self.key_binders(true)?;
@@ -8950,7 +8996,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// equation for each where the frame is typed by the arguments, and
     /// one of the two tuples elsewhere, typed by the parameters' own
     /// telescope, which casts no parameter along the ones its type names.
-    fn held_eqs(&mut self, binders: &[Binder], values: &[Option<Symbol>]) -> Elab<Vec<Binder>> {
+    fn held_eqs(&mut self, binders: &[Binder], values: &[Option<Symbol>]) -> Elab<'r, Vec<Binder>> {
         if self.by_args {
             return Ok(self.args_eqs(values));
         }
@@ -8996,7 +9042,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// keeps what the types of what it keeps name.
     /// Mirrors: [`Lowering::args_value`], which builds the tuple of them all.
     /// Called by: [`Lowering::held_def`].
-    fn args_eq(&mut self, binders: &[Binder], values: &[Option<Symbol>]) -> Elab<ExprId> {
+    fn args_eq(&mut self, binders: &[Binder], values: &[Option<Symbol>]) -> Elab<'r, ExprId> {
         let params = self.params.clone();
         let equated: Vec<usize> = (0..params.len())
             .filter(|index| self.param_equated(*index))
@@ -9074,7 +9120,7 @@ impl Lowering<'_, '_, '_, '_> {
         names: &PartNames,
         binders_of: &[Binder],
         stops: &[(usize, Stop)],
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let params: Vec<Symbol> = binders_of.iter().map(|binder| binder.name.sym).collect();
         let params = params.as_slice();
         let args_ty = self.args_at(names);
@@ -9143,7 +9189,7 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// `name#State`: the frame and what is held, over the arguments the
     /// task started with.
-    fn state_def(&mut self, names: &PartNames, stops: &[(usize, Stop)]) -> Elab<ExprId> {
+    fn state_def(&mut self, names: &PartNames, stops: &[(usize, Stop)]) -> Elab<'r, ExprId> {
         let mut params = self.key_binders(true)?;
         params.push(self.args_binder(names, true));
         let frame_ty = self.frame_at(names);
@@ -9212,7 +9258,7 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// `name#Output`: the type of the result at the arguments, each
     /// parameter it names read off them.
-    fn output_def(&mut self, names: &PartNames, result: ExprId) -> Elab<ExprId> {
+    fn output_def(&mut self, names: &PartNames, result: ExprId) -> Elab<'r, ExprId> {
         let args = self.args_binder(names, true);
         // The result is a value the frame holds, so its type is of class
         // `1` at most, as `Machine.Output` says (`lang.md` 4.11).
@@ -9240,7 +9286,7 @@ impl Lowering<'_, '_, '_, '_> {
         names: &PartNames,
         params: &[Symbol],
         stops: &[(usize, Stop)],
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let args = self.args_binder(names, true);
         let frame = self.frame_ref(names);
         let state = self.state_at(names);
@@ -9409,7 +9455,7 @@ impl Lowering<'_, '_, '_, '_> {
     ///
     /// The state is built of the arguments, a value in hand, so the checker
     /// decides that it is full (`lang.md` 3.1).
-    fn start_def(&mut self, names: &PartNames) -> Elab<ExprId> {
+    fn start_def(&mut self, names: &PartNames) -> Elab<'r, ExprId> {
         let args = self.args_binder(names, false);
         let frame_ty = self.frame_ref(names);
         let token_at = |this: &mut Self, former: &str, field: &str, content: ExprId| -> ExprId {
@@ -9613,7 +9659,7 @@ impl Lowering<'_, '_, '_, '_> {
     ///     thread, done, host, root)
     ///     -> Result((host, next: Step, after, own: AfterOf(...), root), Exited)
     /// ```
-    fn step_def(&mut self, names: &PartNames, branches: Vec<(PatId, ExprId)>) -> Elab<ExprId> {
+    fn step_def(&mut self, names: &PartNames, branches: Vec<(PatId, ExprId)>) -> Elab<'r, ExprId> {
         let args = self.args_binder(names, true);
         let reference = |this: &mut Self, ty: ExprId| -> ExprId {
             let head = this.tree.path(&["std", "memory", "Ref"]);
@@ -10048,7 +10094,7 @@ impl Lowering<'_, '_, '_, '_> {
     }
 
     /// The kind of the request of the `await` numbered `at`.
-    fn kind_at(&self, at: usize) -> Elab<String> {
+    fn kind_at(&self, at: usize) -> Elab<'r, String> {
         self.kinds
             .get(&at)
             .cloned()
@@ -10186,7 +10232,7 @@ impl Lowering<'_, '_, '_, '_> {
     ///     Children(c#j: std.driver.Slot(F = F_j), ..., l#k: T_k, ..., m#K: std.driver.MailOf(.K), ...)
     /// }
     /// ```
-    fn children_def(&mut self, names: &PartNames, stops: &[(usize, Stop)]) -> Elab<ExprId> {
+    fn children_def(&mut self, names: &PartNames, stops: &[(usize, Stop)]) -> Elab<'r, ExprId> {
         let mut params = self.key_binders(true)?;
         params.push(self.args_binder(names, true));
         let mut fields = Vec::new();
@@ -10238,7 +10284,7 @@ impl Lowering<'_, '_, '_, '_> {
         names: &PartNames,
         params: &[Symbol],
         stops: &[(usize, Stop)],
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let frame_ty = self.frame_ref(names);
         let state = self.state_at(names);
         // Only read in types (`lang.md` 4.11).
@@ -10513,7 +10559,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// tokens. A field of that type is at the values the branch binds; one
     /// that names a value held in the program is at the some-type of its
     /// cell, and its read packs what it names (`lang.md` 2.10).
-    fn names_erased_only(&self, ty: TermId, depth: u32, held: &BTreeSet<u32>) -> Elab<bool> {
+    fn names_erased_only(&self, ty: TermId, depth: u32, held: &BTreeSet<u32>) -> Elab<'r, bool> {
         let named = free_levels(self.ctx.cx(), ty, depth)?;
         Ok(!named.is_empty() && named.is_disjoint(held))
     }
@@ -10544,7 +10590,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// the state keeps there, then each token the state keeps, which comes
     /// out at the cut as itself (`lang.md` 2.10). The mail of the stop is
     /// not among them: the driver holds it.
-    fn stop_field_tokens(&mut self, at: usize, stop: &Stop) -> Elab<ExprId> {
+    fn stop_field_tokens(&mut self, at: usize, stop: &Stop) -> Elab<'r, ExprId> {
         let mut binders = Vec::new();
         if self.needs_no_byte(stop) {
             self.no_byte_tokens(&mut binders);
@@ -10592,7 +10638,7 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// The same of `.Start`: the access to each parameter held in the
     /// program, then each parameter that is a token.
-    fn start_field_tokens(&mut self) -> Elab<ExprId> {
+    fn start_field_tokens(&mut self) -> Elab<'r, ExprId> {
         let mut binders = Vec::new();
         if self.start_needs_no_byte() {
             self.no_byte_tokens(&mut binders);
@@ -10667,7 +10713,7 @@ impl Lowering<'_, '_, '_, '_> {
         at: usize,
         slots: &[usize],
         stop: &Stop,
-    ) -> Elab<ExprId> {
+    ) -> Elab<'r, ExprId> {
         let address = |tree: &mut Gen, path: &[&str]| -> ExprId {
             let mut base = tree.name(SLOTS);
             for step in path {
@@ -10788,7 +10834,12 @@ impl Lowering<'_, '_, '_, '_> {
     /// that awaits no future, or where a part runs: the shell of the record,
     /// each slot empty, the access to each cell of the frame, and each mail
     /// empty but the one of the kind `asking`.
-    fn frame_tokens(&mut self, stop: &Stop, slots: &[usize], asking: Option<&str>) -> Elab<ExprId> {
+    fn frame_tokens(
+        &mut self,
+        stop: &Stop,
+        slots: &[usize],
+        asking: Option<&str>,
+    ) -> Elab<'r, ExprId> {
         let mut binders = Vec::new();
         let at_name = self.tree.name(self.slots_name);
         let uninit = self.tree.ctor("Uninit");
@@ -10862,7 +10913,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// The access to each cell of the frame at a stop: at what the state
     /// keeps of it, or empty where the stop keeps none, and the facts the
     /// stop keeps of the cells (`lang.md` 4.11).
-    fn frame_binders(&mut self, stop: &Stop) -> Elab<Vec<Binder>> {
+    fn frame_binders(&mut self, stop: &Stop) -> Elab<'r, Vec<Binder>> {
         let mut binders = Vec::new();
         for k in 0..self.frame_cells.len() {
             let kept = stop.fields.iter().find(|field| field.how == How::Frame(k));
@@ -10947,7 +10998,7 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// The program's definition: `std.driver.Machine` and the record of the
     /// parts.
-    fn record(&mut self, names: &PartNames) -> Elab<(ExprId, ExprId)> {
+    fn record(&mut self, names: &PartNames) -> Elab<'r, (ExprId, ExprId)> {
         let ty = self.tree.path(&["std", "driver", "Machine"]);
         let (start, step) = match self.keys.is_empty() {
             true => (
@@ -11109,7 +11160,11 @@ impl Lowering<'_, '_, '_, '_> {
 /// # Called by
 ///
 /// `crate::expr::infer`.
-pub fn type_of_core(ctx: &mut Ctx, term: TermId, value: &Value) -> Elab<Value> {
+pub fn type_of_core<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    term: TermId,
+    value: &Value<'r>,
+) -> Elab<'r, Value<'r>> {
     let _ = value;
     let mut locals = ctx.scope_locals();
     let (cx, levels) = ctx.core_mut();

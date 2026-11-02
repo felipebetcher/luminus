@@ -63,24 +63,24 @@ pub const PLACEHOLDER: Lvl = Lvl(0);
 /// form keeps the call at the head as it is, `u8`: it is what a message
 /// shows, and what an instance binds its type parameter to, so that the
 /// types it asks for are written with it too.
-struct Entry {
-    value: Value,
+struct Entry<'r> {
+    value: Value<'r>,
     term: TermId,
-    written: Value,
+    written: Value<'r>,
     written_term: TermId,
 }
 
 /// The table of keys, numbered in the order they were first seen, so that the
 /// numbering does not depend on anything but the walk that asks.
 #[derive(Default)]
-pub struct TypeKeys {
-    entries: Vec<Entry>,
+pub struct TypeKeys<'r> {
+    entries: Vec<Entry<'r>>,
     /// The closed type of class `0` that a variable of class `0` is replaced
     /// by, made the first time one is met.
     erased: Option<TermId>,
 }
 
-impl TypeKeys {
+impl<'r> TypeKeys<'r> {
     /// A table that holds no type.
     pub fn new() -> Self {
         TypeKeys {
@@ -97,12 +97,12 @@ impl TypeKeys {
     /// gives the type back unchanged.
     pub fn close_erased(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
-        locals: &Locals,
+        locals: &Locals<'r>,
         depth: Lvl,
-        ty: &Value,
-    ) -> Result<Value, CoreError> {
+        ty: &Value<'r>,
+    ) -> Result<Value<'r>, CoreError> {
         let outer = locals.depth().0;
         let mut stand_ins: Vec<Option<Value>> = Vec::new();
         for level in 0..outer {
@@ -117,14 +117,14 @@ impl TypeKeys {
             stand_ins.push(found);
         }
         if stand_ins.iter().all(Option::is_none) {
-            return Ok(ty.clone());
+            return Ok(*ty);
         }
-        let forced = force(cx, ty.clone())?;
+        let forced = force(cx, *ty)?;
         let written = quote(cx, depth, &forced, QuoteMode::Folded)?;
         let mut env = Env::empty();
         for level in 0..depth.0 {
             let value = match stand_ins.get(level as usize) {
-                Some(Some(stand_in)) => stand_in.clone(),
+                Some(Some(stand_in)) => *stand_in,
                 Some(None) => {
                     let ix = Ix(outer.saturating_sub(level).saturating_sub(1));
                     locals
@@ -135,7 +135,7 @@ impl TypeKeys {
                 }
                 None => Value::var(Lvl(level)),
             };
-            env = env.push(value);
+            env = env.push(cx.region(), value);
         }
         eval(cx, &env, written)
     }
@@ -144,10 +144,10 @@ impl TypeKeys {
     /// function that gives it whatever it is applied to.
     fn stand_in(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         arities: &[u32],
-    ) -> Result<Value, CoreError> {
+    ) -> Result<Value<'r>, CoreError> {
         let erased = match self.erased {
             Some(term) => term,
             None => {
@@ -181,18 +181,19 @@ impl TypeKeys {
     /// unknown, or with a variable past `depth`, is `CoreError::Malformed`.
     pub fn key(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
     ) -> Result<TypeKey, CoreError> {
-        let forced = force(cx, ty.clone())?;
+        let forced = force(cx, *ty)?;
         // A variable at or past `depth` has no index at this depth, so
         // quoting refuses it with `BadId`: the type is not of this scope.
-        let quoted = |cx: &mut Cx, value: &Value| match quote(cx, depth, value, QuoteMode::Folded) {
-            Err(CoreError::BadId) => Err(CoreError::Malformed),
-            other => other,
-        };
+        let quoted =
+            |cx: &mut Cx<'r>, value: &Value<'r>| match quote(cx, depth, value, QuoteMode::Folded) {
+                Err(CoreError::BadId) => Err(CoreError::Malformed),
+                other => other,
+            };
         let written = quoted(cx, &forced)?;
         if has_unsolved_meta(cx, written).is_some() {
             return Err(CoreError::Malformed);
@@ -218,12 +219,13 @@ impl TypeKeys {
     /// every variable of the scope read as the placeholder.
     fn intern(
         &mut self,
-        cx: &mut Cx,
+        cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         depth: Lvl,
         (unfolded, as_written): (TermId, TermId),
     ) -> Result<TypeKey, CoreError> {
-        let folded = Env::empty().extend((0..depth.0).map(|_| Value::var(PLACEHOLDER)));
+        let folded =
+            Env::empty().extend(cx.region(), (0..depth.0).map(|_| Value::var(PLACEHOLDER)));
         let value = eval(cx, &folded, unfolded)?;
         let term = quote(cx, Lvl(1), &value, QuoteMode::Folded)?;
         let at = ConvAt {
@@ -247,7 +249,7 @@ impl TypeKeys {
         }
         let key = TypeKey(number(self.entries.len())?);
         let (written, written_term) = match as_written == unfolded {
-            true => (value.clone(), term),
+            true => (value, term),
             false => {
                 let written = eval(cx, &folded, as_written)?;
                 let written_term = quote(cx, Lvl(1), &written, QuoteMode::Folded)?;
@@ -265,12 +267,12 @@ impl TypeKeys {
 
     /// The value of the type a key was given for, the placeholder at level
     /// [`PLACEHOLDER`], or `None` for a key of another table.
-    pub fn value(&self, key: TypeKey) -> Option<&Value> {
+    pub fn value(&self, key: TypeKey) -> Option<&Value<'r>> {
         self.entry(key).map(|entry| &entry.value)
     }
 
     /// The same, as it was written: `u8`, glued to what it unfolds to.
-    pub fn written(&self, key: TypeKey) -> Option<&Value> {
+    pub fn written(&self, key: TypeKey) -> Option<&Value<'r>> {
         self.entry(key).map(|entry| &entry.written)
     }
 
@@ -283,7 +285,7 @@ impl TypeKeys {
     /// not what it unfolds to, the placeholder written `#0`. `names` gives
     /// the text of a name, which the core does not hold. A key of another
     /// table gives `?`.
-    pub fn text(&self, cx: &Cx, names: &dyn Fn(Name) -> String, key: TypeKey) -> String {
+    pub fn text(&self, cx: &Cx<'r>, names: &dyn Fn(Name) -> String, key: TypeKey) -> String {
         match self.entry(key) {
             Some(entry) => print_term(cx.store(), cx.signature(), names, entry.written_term),
             None => "?".to_string(),
@@ -310,7 +312,7 @@ impl TypeKeys {
     /// written, so `Pair(u8)` holds the `u8` the source wrote.
     pub fn larger(
         &self,
-        cx: &Cx,
+        cx: &Cx<'r>,
         new: &[Option<TypeKey>],
         old: &[Option<TypeKey>],
     ) -> Result<bool, CoreError> {
@@ -336,7 +338,7 @@ impl TypeKeys {
         Ok(strictly)
     }
 
-    fn entry(&self, key: TypeKey) -> Option<&Entry> {
+    fn entry(&self, key: TypeKey) -> Option<&Entry<'r>> {
         self.entries.get(key.0 as usize)
     }
 }
@@ -344,8 +346,12 @@ impl TypeKeys {
 /// The arities of the function types a type goes through before it ends in
 /// `0 Type`: empty for `0 Type` itself, one for each layer of a family into
 /// it, and `None` for any other type. Fresh variables start at `depth`.
-fn zero_sort_arities(cx: &Cx, ty: &Value, depth: Lvl) -> Result<Option<Vec<u32>>, CoreError> {
-    let mut current = force(cx, ty.clone())?;
+fn zero_sort_arities<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    depth: Lvl,
+) -> Result<Option<Vec<u32>>, CoreError> {
+    let mut current = force(cx, *ty)?;
     let mut depth = depth;
     let mut arities = Vec::new();
     for _ in 0..MAX_DEPTH {
@@ -376,7 +382,7 @@ fn number(index: usize) -> Result<u32, CoreError> {
 /// The variables of the scope a term names, as levels, each once and in
 /// order. The term stands under `depth` variables; a variable bound inside
 /// the term is not one of them.
-pub fn free_levels(cx: &Cx, term: TermId, depth: Lvl) -> Result<Vec<Lvl>, CoreError> {
+pub fn free_levels<'r>(cx: &Cx<'r>, term: TermId, depth: Lvl) -> Result<Vec<Lvl>, CoreError> {
     let mut found = Vec::new();
     free_in(cx, term, 0, &mut found, 0)?;
     let mut levels: Vec<Lvl> = found
@@ -390,8 +396,8 @@ pub fn free_levels(cx: &Cx, term: TermId, depth: Lvl) -> Result<Vec<Lvl>, CoreEr
 
 /// Gathers into `found` the index, past the `bound` binders inside the term,
 /// of each variable the term names.
-fn free_in(
-    cx: &Cx,
+fn free_in<'r>(
+    cx: &Cx<'r>,
     term: TermId,
     bound: u32,
     found: &mut Vec<u32>,
@@ -723,10 +729,10 @@ mod tests {
     use lus_core::eval::eval;
     use lus_core::ids::{Mark, MetaId};
     use lus_core::meta::MetaMode;
+    use lus_core::region::Region;
     use lus_core::signature::GlobalKind;
     use lus_core::term::Unfold;
     use lus_core::testing::Prelude;
-    use lus_core::thin::ThinRc;
     use lus_core::value::{Env, Spine};
 
     /// The value, or a test that fails saying what the core said.
@@ -807,15 +813,16 @@ mod tests {
     }
 
     /// The value of a closed term of the fixture.
-    fn value_of(cx: &Cx, term: TermId) -> Value {
+    fn value_of<'r>(cx: &Cx<'r>, term: TermId) -> Value<'r> {
         ok(eval(cx, &Env::empty(), term))
     }
 
     #[test]
     fn one_type_twice_is_one_key() {
+        let region = Region::new();
         let mut f = fixture();
         let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx();
+        let mut cx = f.p.b.take_cx(&region);
         let mut keys = TypeKeys::new();
         let first = value_of(&cx, f.u64_ty);
         let second = value_of(&cx, f.u64_ty);
@@ -829,9 +836,10 @@ mod tests {
 
     #[test]
     fn a_type_through_an_alias_is_the_same_key() {
+        let region = Region::new();
         let mut f = fixture();
         let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx();
+        let mut cx = f.p.b.take_cx(&region);
         let mut keys = TypeKeys::new();
         let written = value_of(&cx, f.vec_nil);
         let aliased = value_of(&cx, f.alias);
@@ -844,10 +852,11 @@ mod tests {
 
     #[test]
     fn different_types_are_different_keys_in_the_order_seen() {
+        let region = Region::new();
         let mut f = fixture();
         let nat = f.p.nat_ty;
         let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx();
+        let mut cx = f.p.b.take_cx(&region);
         let mut keys = TypeKeys::new();
         let nat_value = value_of(&cx, nat);
         let u64_value = value_of(&cx, f.u64_ty);
@@ -862,9 +871,10 @@ mod tests {
 
     #[test]
     fn a_type_with_a_variable_past_its_scope_is_refused() {
+        let region = Region::new();
         let mut f = fixture();
         let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx();
+        let mut cx = f.p.b.take_cx(&region);
         let mut keys = TypeKeys::new();
         let free = Value::var(Lvl(0));
         assert_eq!(
@@ -876,9 +886,10 @@ mod tests {
 
     #[test]
     fn a_type_with_an_unsolved_unknown_is_refused() {
+        let region = Region::new();
         let mut f = fixture();
         let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx();
+        let mut cx = f.p.b.take_cx(&region);
         let mut keys = TypeKeys::new();
         let sort = value_of(&cx, f.u64_ty);
         let meta: MetaId = cx
@@ -894,20 +905,16 @@ mod tests {
 
     #[test]
     fn the_variables_of_the_scope_are_one_placeholder() {
+        let region = Region::new();
         let mut f = fixture();
         let vec = f.vec;
         let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx();
+        let mut cx = f.p.b.take_cx(&region);
         let mut keys = TypeKeys::new();
         let u64_value = value_of(&cx, f.u64_ty);
         // `Vec(u64, items)` and `Vec(u64, other)`, two variables of a scope of
         // three, and `Vec(u64, items)` again in a scope of five.
-        let at = |level: u32| {
-            Value::TypeCon(
-                vec,
-                ThinRc::from(vec![u64_value.clone(), Value::var(Lvl(level))]),
-            )
-        };
+        let at = |level: u32| Value::TypeCon(vec, region.run([u64_value, Value::var(Lvl(level))]));
         let items = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(1)));
         let other = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(2)));
         let deeper = ok(keys.key(&mut cx, &mut levels, Lvl(5), &at(4)));
@@ -925,6 +932,7 @@ mod tests {
 
     #[test]
     fn a_variable_bound_inside_the_type_stays() {
+        let region = Region::new();
         let mut f = fixture();
         // `function (x: u64) -> Vec(u64, x)` is not `function (x: u64) ->
         // Vec(u64, y)` for a `y` of the scope.
@@ -940,9 +948,9 @@ mod tests {
         let scoped = f.p.b.app(vec_head, &[u64_ty, outer]);
         let scoped = f.p.b.pi(&[x], scoped);
         let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx();
+        let mut cx = f.p.b.take_cx(&region);
         let mut keys = TypeKeys::new();
-        let scope = Env::empty().push(Value::var(Lvl(0)));
+        let scope = Env::empty().push(&region, Value::var(Lvl(0)));
         let own = ok(eval(&cx, &scope, own));
         let scoped = ok(eval(&cx, &scope, scoped));
         let a = ok(keys.key(&mut cx, &mut levels, Lvl(1), &own));
@@ -952,21 +960,22 @@ mod tests {
 
     #[test]
     fn a_list_of_keys_is_larger_place_by_place() {
+        let region = Region::new();
         let mut f = fixture();
         let list_head = f.p.b.type_con(f.list);
         let u64_ty = f.u64_ty;
         let list_u64 = f.p.b.app(list_head, &[u64_ty]);
         let nat = f.p.nat_ty;
         let mut levels = f.p.b.level_graph();
-        let mut cx = f.p.b.take_cx();
+        let mut cx = f.p.b.take_cx(&region);
         let mut keys = TypeKeys::new();
-        let mut key = |cx: &mut Cx, keys: &mut TypeKeys, term| {
-            let value = value_of(cx, term);
-            ok(keys.key(cx, &mut levels, Lvl(0), &value))
+        let mut key = |term| {
+            let value = value_of(&cx, term);
+            ok(keys.key(&mut cx, &mut levels, Lvl(0), &value))
         };
-        let word = Some(key(&mut cx, &mut keys, u64_ty));
-        let list = Some(key(&mut cx, &mut keys, list_u64));
-        let number = Some(key(&mut cx, &mut keys, nat));
+        let word = Some(key(u64_ty));
+        let list = Some(key(list_u64));
+        let number = Some(key(nat));
         let larger =
             |new: &[Option<TypeKey>], old: &[Option<TypeKey>]| ok(keys.larger(&cx, new, old));
         assert!(larger(&[list], &[word]));
@@ -982,6 +991,7 @@ mod tests {
 
     #[test]
     fn the_variables_of_a_term_are_found_past_its_binders() {
+        let region = Region::new();
         let mut f = fixture();
         // Under three variables: `function (x: u64) -> Vec(#1, x)`, where
         // `#1` is the variable at level 1 of the scope.
@@ -992,31 +1002,33 @@ mod tests {
         let bound = f.p.b.var(0);
         let body = f.p.b.app(vec_head, &[outer, bound]);
         let term = f.p.b.pi(&[x], body);
-        let cx = f.p.b.take_cx();
+        let cx = f.p.b.take_cx(&region);
         assert_eq!(free_levels(&cx, term, Lvl(3)), Ok(vec![Lvl(1)]));
         assert_eq!(free_levels(&cx, u64_ty, Lvl(3)), Ok(vec![]));
     }
 
     #[test]
     fn the_variables_of_an_array_type_are_found_in_its_length() {
+        let region = Region::new();
         let mut f = fixture();
         // Under three variables `n`, `p` and `i`: `Array(u64, n)`.
         let u64_ty = f.u64_ty;
         let n = f.p.b.var(2);
         let array = f.p.b.array(u64_ty, n);
-        let cx = f.p.b.take_cx();
+        let cx = f.p.b.take_cx(&region);
         assert_eq!(free_levels(&cx, array, Lvl(3)), Ok(vec![Lvl(0)]));
     }
 
     #[test]
     fn an_array_contains_its_element() {
+        let region = Region::new();
         let mut f = fixture();
         let u64_ty = f.u64_ty;
         let list_head = f.p.b.type_con(f.list);
         let list = f.p.b.app(list_head, &[u64_ty]);
         let two = f.p.b.nat_lit(2);
         let array = f.p.b.array(list, two);
-        let cx = f.p.b.take_cx();
+        let cx = f.p.b.take_cx(&region);
         let store = cx.store();
         assert_eq!(strictly_contains(store, array, list), Ok(true));
         assert_eq!(strictly_contains(store, list, array), Ok(false));
@@ -1024,6 +1036,7 @@ mod tests {
 
     #[test]
     fn a_literal_of_an_integer_type_is_the_same_at_one_type_and_one_number() {
+        let region = Region::new();
         use lus_core::integer::{IntegerType, Sign, Width};
         let mut f = fixture();
         let byte = IntegerType {
@@ -1041,7 +1054,7 @@ mod tests {
         let same = f.p.b.add(Term::Integer(byte, 3));
         let other_type = f.p.b.add(Term::Integer(signed, 3));
         let other_number = f.p.b.add(Term::Integer(byte, 4));
-        let cx = f.p.b.take_cx();
+        let cx = f.p.b.take_cx(&region);
         let store = cx.store();
         assert_eq!(strictly_contains(store, big, same), Ok(true));
         assert_eq!(strictly_contains(store, big, other_type), Ok(false));
@@ -1050,8 +1063,9 @@ mod tests {
 
     #[test]
     fn a_key_of_another_table_has_nothing() {
+        let region = Region::new();
         let keys = TypeKeys::new();
-        let cx = Cx::default();
+        let cx = Cx::empty(&region);
         assert!(keys.value(TypeKey(3)).is_none());
         assert_eq!(keys.text(&cx, &|_| String::new(), TypeKey(3)), "?");
     }

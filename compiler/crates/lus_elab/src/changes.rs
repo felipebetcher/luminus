@@ -15,13 +15,13 @@ use crate::error::{Elab, ElabError};
 /// A binding the block puts after the statement being elaborated: the new
 /// value of a local.
 #[derive(Clone, Debug)]
-pub struct Rebind {
+pub struct Rebind<'r> {
     /// The name the binding prints with.
     pub name: Name,
     /// The type.
-    pub ty: Value,
+    pub ty: Value<'r>,
     /// The value.
-    pub value: Value,
+    pub value: Value<'r>,
     /// Set when a branch of a `match` made the change: only that branch
     /// took it, so it is not the value of the local after the `match`.
     pub branch: Option<Branched>,
@@ -51,12 +51,12 @@ pub const IN_A_BRANCH: &str = "a change in a branch that reaches the block";
 
 /// Binds the rebinds of a statement, in order, around what `body` makes
 /// under them: each one a `Let`.
-pub fn bind_rebinds(
-    ctx: &mut Ctx,
-    rebinds: Vec<Rebind>,
+pub fn bind_rebinds<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    rebinds: Vec<Rebind<'r>>,
     origin: Origin,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
     let locals = ctx.locals_len();
     let mut made = Vec::with_capacity(rebinds.len());
     for rebind in rebinds {
@@ -72,12 +72,7 @@ pub fn bind_rebinds(
             }
             None => ctx.quote(&rebind.value)?,
         };
-        ctx.push_defined(
-            Some(rebind.local),
-            rebind.name,
-            rebind.ty.clone(),
-            rebind.value.clone(),
-        );
+        ctx.push_defined(Some(rebind.local), rebind.name, rebind.ty, rebind.value);
         made.push((rebind.name, ty, value));
     }
     let result = body(ctx);

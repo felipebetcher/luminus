@@ -35,6 +35,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force, project};
 use lus_core::ids::{GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
+use lus_core::region::Region;
 
 use lus_core::library::Known;
 use lus_core::objective::{Objective, objective};
@@ -48,25 +49,25 @@ type Core<T> = Result<T, CoreError>;
 
 /// The scope a family stands in: the type and the value of each variable,
 /// by level, and the names a closed family is written with.
-pub struct Scope {
+pub struct Scope<'r> {
     /// How many variables are in scope.
     pub depth: Lvl,
     /// The type of each variable.
-    pub types: Rc<[Value]>,
+    pub types: Rc<[Value<'r>]>,
     /// What each variable stands for there, with the refinements of the
     /// `match`es around it.
-    pub values: Env,
+    pub values: Env<'r>,
     /// The name of each variable.
     pub names: Rc<[Name]>,
     /// The scope as typing reads it, with what each defined variable is.
-    pub locals: Locals,
+    pub locals: Locals<'r>,
     /// The name of the first binder of a closed family.
     pub held: Name,
     /// The name of a field that stands for no variable.
     pub blank: Name,
     /// What the rule of 2.5 said of the variables of the scope, for every
     /// family closed in it.
-    pub rule: KeptRule,
+    pub rule: KeptRule<'r>,
 }
 
 /// What the rule of 2.5 said of the variables of a scope: the facts
@@ -74,12 +75,12 @@ pub struct Scope {
 /// read the types of the scope alone, which do not change, so one reading
 /// serves every family closed in the scope.
 #[derive(Default)]
-pub struct KeptRule(RefCell<Option<Rule>>);
+pub struct KeptRule<'r>(RefCell<Option<Rule<'r>>>);
 
-impl Scope {
+impl<'r> Scope<'r> {
     /// The scope of the binders of a telescope that stands closed, each
     /// standing for itself.
-    pub fn of_telescope(cx: &Cx, telescope: TelescopeId, blank: Name) -> Core<Scope> {
+    pub fn of_telescope(cx: &Cx<'r>, telescope: TelescopeId, blank: Name) -> Core<Scope<'r>> {
         let binders = cx
             .store()
             .telescope(telescope)
@@ -89,16 +90,16 @@ impl Scope {
         let mut types = Vec::with_capacity(binders.len());
         for binder in &binders {
             let ty = eval(cx, &values, binder.ty)?;
-            values = values.push(Value::var(Lvl(count(types.len()))));
+            values = values.push(cx.region(), Value::var(Lvl(count(types.len()))));
             types.push(ty);
         }
         let names = binders.iter().map(|binder| binder.name).collect();
-        Ok(Scope::of_binders(types, names, blank))
+        Ok(Scope::of_binders(cx.region(), types, names, blank))
     }
 
     /// The scope of the binders of a typing scope, as they stand there, with
     /// no names.
-    pub fn of_locals(locals: &Locals, blank: Name) -> Scope {
+    pub fn of_locals(locals: &Locals<'r>, blank: Name) -> Scope<'r> {
         let depth = locals.depth();
         let types: Vec<Value> = (0..depth.0)
             .filter_map(|level| locals.ty(Lvl(level)).cloned())
@@ -107,7 +108,7 @@ impl Scope {
         Scope {
             depth,
             types: types.into(),
-            values: locals.env().clone(),
+            values: *locals.env(),
             names: names.into(),
             locals: locals.clone(),
             held: blank,
@@ -118,15 +119,20 @@ impl Scope {
 
     /// The scope of binders of these types and names, each standing for
     /// itself.
-    pub fn of_binders(types: Vec<Value>, names: Vec<Name>, blank: Name) -> Scope {
-        let mut locals = Locals::new();
+    pub fn of_binders(
+        region: &'r Region,
+        types: Vec<Value<'r>>,
+        names: Vec<Name>,
+        blank: Name,
+    ) -> Scope<'r> {
+        let mut locals = Locals::new(region);
         for ty in &types {
-            locals.push_bound(ty.clone());
+            locals.push_bound(*ty);
         }
         Scope {
             depth: Lvl(count(types.len())),
             types: types.into(),
-            values: locals.env().clone(),
+            values: *locals.env(),
             names: names.into(),
             locals,
             held: blank,
@@ -137,26 +143,26 @@ impl Scope {
 }
 
 /// What a closing works with: the core, its levels, and the scope.
-struct Run<'a> {
-    cx: &'a mut Cx,
+struct Run<'a, 'r> {
+    cx: &'a mut Cx<'r>,
     levels: &'a mut LevelGraph,
-    scope: &'a Scope,
+    scope: &'a Scope<'r>,
 }
 
-impl Run<'_> {
+impl<'r> Run<'_, 'r> {
     fn add(&mut self, term: Term, origin: Origin) -> TermId {
         self.cx.store_mut().add(term, origin)
     }
 
-    fn quote(&mut self, value: &Value) -> Core<TermId> {
+    fn quote(&mut self, value: &Value<'r>) -> Core<TermId> {
         quote(self.cx, self.scope.depth, value, QuoteMode::Folded)
     }
 
-    fn ty(&self, level: Lvl) -> Option<Value> {
+    fn ty(&self, level: Lvl) -> Option<Value<'r>> {
         self.scope.types.get(level.0 as usize).cloned()
     }
 
-    fn value(&self, level: Lvl) -> Value {
+    fn value(&self, level: Lvl) -> Value<'r> {
         self.scope
             .values
             .at_level(level)
@@ -168,10 +174,10 @@ impl Run<'_> {
 /// `cast(T, from, to, family, value, eq)` of the prelude, as `cast_with`
 /// over the family closed where it names a value the rule keeps out. A
 /// proof among the arguments has the calls of its chain closed too.
-pub fn cast(
-    cx: &mut Cx,
+pub fn cast<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    scope: &Scope,
+    scope: &Scope<'r>,
     cast: GlobalId,
     args: [TermId; 6],
     origin: Origin,
@@ -188,10 +194,10 @@ pub fn cast(
 /// `cong(A, B, f, a, b, eq)` of the prelude, as `cong_with` over the
 /// function closed where it names a value the rule keeps out. A proof among
 /// the arguments has the calls of its chain closed too.
-pub fn cong(
-    cx: &mut Cx,
+pub fn cong<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    scope: &Scope,
+    scope: &Scope<'r>,
     cong: GlobalId,
     args: [TermId; 6],
     origin: Origin,
@@ -208,10 +214,10 @@ pub fn cong(
 /// A proof that stands in `scope`, with each `cong` and each `cast` of its
 /// chain closed where its function names a value the rule keeps out. What
 /// stands under a binder of the proof is left as it is.
-pub fn closed_proof(
-    cx: &mut Cx,
+pub fn closed_proof<'r>(
+    cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    scope: &Scope,
+    scope: &Scope<'r>,
     proof: TermId,
 ) -> Result<TermId, CoreError> {
     let mut run = Run { cx, levels, scope };
@@ -222,12 +228,12 @@ pub fn closed_proof(
 /// The term with each meta that reads its own scope written with the
 /// variables of that scope (`lang.md` 2.3): what a meta reads is then
 /// arguments the closing moves, as it moves those of a call.
-fn scopes_written(run: &mut Run<'_>, term: TermId) -> Core<TermId> {
+fn scopes_written<'r>(run: &mut Run<'_, 'r>, term: TermId) -> Core<TermId> {
     lus_core::weaken::rename(run.cx, term, run.scope.depth, &mut Ok)
 }
 
 /// The proof with the calls of its chain closed.
-fn chain(run: &mut Run<'_>, proof: TermId) -> Core<TermId> {
+fn chain<'r>(run: &mut Run<'_, 'r>, proof: TermId) -> Core<TermId> {
     let Some(Term::App(fun, args)) = run.cx.store().term(proof) else {
         return Ok(proof);
     };
@@ -254,8 +260,8 @@ fn chain(run: &mut Run<'_>, proof: TermId) -> Core<TermId> {
     Ok(run.add(Term::App(fun, range), origin))
 }
 
-fn cast_in(
-    run: &mut Run<'_>,
+fn cast_in<'r>(
+    run: &mut Run<'_, 'r>,
     cast: GlobalId,
     [ty, from, to, family, value, eq]: [TermId; 6],
     origin: Origin,
@@ -281,8 +287,8 @@ fn cast_in(
     Ok(call(run, cast, &[ty, from, to, family, value, eq], origin))
 }
 
-fn cong_in(
-    run: &mut Run<'_>,
+fn cong_in<'r>(
+    run: &mut Run<'_, 'r>,
     cong: GlobalId,
     [from, into, function, a, b, eq]: [TermId; 6],
     origin: Origin,
@@ -315,7 +321,7 @@ fn cong_in(
 /// It is then left as it was. The two bodies have their calls in one order,
 /// since a rewrite replaces only what no call is read in, so each argument
 /// of the one is read against the same argument of the other.
-fn still_typed(run: &mut Run<'_>, function: TermId, closed: TermId) -> Core<bool> {
+fn still_typed<'r>(run: &mut Run<'_, 'r>, function: TermId, closed: TermId) -> Core<bool> {
     let before = applications_typed(run, function)?;
     let after = applications_typed(run, closed)?;
     if before.len() != after.len() {
@@ -327,7 +333,7 @@ fn still_typed(run: &mut Run<'_>, function: TermId, closed: TermId) -> Core<bool
 /// For each argument of a call in the body of `function`, in order, whether
 /// it has the type its parameter asks, by conversion, or typing does not
 /// read it.
-fn applications_typed(run: &mut Run<'_>, function: TermId) -> Core<Vec<bool>> {
+fn applications_typed<'r>(run: &mut Run<'_, 'r>, function: TermId) -> Core<Vec<bool>> {
     let mut verdicts = Vec::new();
     let Some(Term::Lam(telescope, body)) = run.cx.store().term(function) else {
         return Ok(verdicts);
@@ -347,9 +353,9 @@ fn applications_typed(run: &mut Run<'_>, function: TermId) -> Core<Vec<bool>> {
     Ok(verdicts)
 }
 
-fn calls_typed(
-    run: &mut Run<'_>,
-    locals: &mut Locals,
+fn calls_typed<'r>(
+    run: &mut Run<'_, 'r>,
+    locals: &mut Locals<'r>,
     term: TermId,
     verdicts: &mut Vec<bool>,
 ) -> Core<()> {
@@ -382,7 +388,7 @@ fn calls_typed(
                 .telescope(closure.telescope)
                 .ok_or(CoreError::BadId)?
                 .to_vec();
-            let mut env = closure.env.clone();
+            let mut env = closure.env;
             for (binder, arg) in binders.iter().zip(&args) {
                 let expected = eval(run.cx, &env, binder.ty)?;
                 let typed = match type_of(run.cx, run.levels, locals, *arg) {
@@ -393,7 +399,7 @@ fn calls_typed(
                     Err(_) => true,
                 };
                 verdicts.push(typed);
-                env = env.push(eval(run.cx, locals.env(), *arg)?);
+                env = env.push(run.cx.region(), eval(run.cx, locals.env(), *arg)?);
             }
             Ok(())
         }
@@ -410,7 +416,7 @@ fn calls_typed(
 }
 
 /// A call of a global.
-fn call(run: &mut Run<'_>, global: GlobalId, args: &[TermId], origin: Origin) -> TermId {
+fn call<'r>(run: &mut Run<'_, 'r>, global: GlobalId, args: &[TermId], origin: Origin) -> TermId {
     let head = run.add(Term::Global(global), origin);
     let range = run.cx.store_mut().add_terms(args);
     run.add(Term::App(head, range), origin)
@@ -484,8 +490,8 @@ impl Named {
 /// with each of `types` a function of that binder. `None` where it names no
 /// such value, or the term is no lambda of one binder: it is closed as it
 /// is, and the rule of 2.5 reads it then.
-fn close(
-    run: &mut Run<'_>,
+fn close<'r>(
+    run: &mut Run<'_, 'r>,
     lambda: TermId,
     types: &[TermId],
     origin: Origin,
@@ -533,7 +539,7 @@ fn close(
 /// decided hole that reads one taken; and what the types of those name
 /// through a variable the rule keeps out. `None` where the family holds what
 /// cannot be taken apart, and one of those is needed.
-fn atoms(run: &mut Run<'_>, rule: &mut Rule, mut named: Named) -> Core<Option<Taken>> {
+fn atoms<'r>(run: &mut Run<'_, 'r>, rule: &mut Rule<'r>, mut named: Named) -> Core<Option<Taken>> {
     let depth = run.scope.depth;
     let mut taken: BTreeSet<Atom> = BTreeSet::new();
     // The values each taken one's type names, and the type of each value.
@@ -775,14 +781,14 @@ fn ordered(taken: &BTreeSet<Atom>, deps: &BTreeMap<Atom, Named>) -> Option<Vec<A
 
 /// The rule of 2.5 in the scope: which variables no lambda names, asked
 /// once for each.
-struct Rule {
+struct Rule<'r> {
     /// The type of each fact `Objective(P)` in scope.
-    known: Vec<Value>,
+    known: Vec<Value<'r>>,
     asked: BTreeMap<Lvl, bool>,
 }
 
-impl Rule {
-    fn new(run: &Run<'_>) -> Core<Rule> {
+impl<'r> Rule<'r> {
+    fn new(run: &Run<'_, 'r>) -> Core<Rule<'r>> {
         let former = run
             .cx
             .signature()
@@ -791,7 +797,7 @@ impl Rule {
         let mut known = Vec::new();
         for ty in run.scope.types.iter() {
             if is_fact_of(run.cx, former, ty, 0)? {
-                known.push(ty.clone());
+                known.push(*ty);
             }
         }
         Ok(Rule {
@@ -802,7 +808,7 @@ impl Rule {
 
     /// Whether no lambda names the variable at `level`: `Objective` refutes
     /// or does not decide its type, whatever its class.
-    fn keeps_out(&mut self, run: &mut Run<'_>, level: Lvl) -> Core<bool> {
+    fn keeps_out(&mut self, run: &mut Run<'_, 'r>, level: Lvl) -> Core<bool> {
         if let Some(answer) = self.asked.get(&level) {
             return Ok(*answer);
         }
@@ -826,8 +832,8 @@ impl Rule {
 }
 
 /// The tuple type, the tuple, the function and the types.
-fn build(
-    run: &mut Run<'_>,
+fn build<'r>(
+    run: &mut Run<'_, 'r>,
     Taken {
         atoms,
         quoted,
@@ -952,7 +958,7 @@ impl Rewrite<'_> {
 
     /// The term of atom `k`, under `under` binders of the term moved. `None`
     /// for an atom the fields before field `n` do not hold.
-    fn atom(&self, run: &mut Run<'_>, k: usize, under: u32) -> Option<TermId> {
+    fn atom<'r>(&self, run: &mut Run<'_, 'r>, k: usize, under: u32) -> Option<TermId> {
         let origin = Origin::CHECKER;
         match self.write {
             Write::Binder => {
@@ -979,9 +985,9 @@ impl Rewrite<'_> {
     /// is false nothing is replaced: the term only moves. `None` where it
     /// holds a form this does not take apart, or an atom the place cannot
     /// name.
-    fn term(
+    fn term<'r>(
         &self,
-        run: &mut Run<'_>,
+        run: &mut Run<'_, 'r>,
         term: TermId,
         under: u32,
         swap: bool,
@@ -1058,16 +1064,16 @@ impl Rewrite<'_> {
 
     /// `term`, whose node is `node`, with each term it holds moved, each
     /// under the binders it stands under past the node.
-    fn children(
+    fn children<'r>(
         &self,
-        run: &mut Run<'_>,
+        run: &mut Run<'_, 'r>,
         term: TermId,
         node: Term,
         under: u32,
         swap: bool,
     ) -> Core<Option<TermId>> {
         let mut stuck = false;
-        let mut one = |cx: &mut Cx, child: Child| {
+        let mut one = |cx: &mut Cx<'r>, child: Child| {
             if stuck {
                 return Ok(child.term);
             }
@@ -1099,7 +1105,12 @@ impl Rewrite<'_> {
 
 /// The variable of the scope and the fields a chain of projections takes
 /// from it, where it stands under `under` binders past the scope at `depth`.
-fn path_of(cx: &Cx, term: TermId, under: u32, depth: Lvl) -> Option<(Lvl, Vec<(u32, Name)>)> {
+fn path_of<'r>(
+    cx: &Cx<'r>,
+    term: TermId,
+    under: u32,
+    depth: Lvl,
+) -> Option<(Lvl, Vec<(u32, Name)>)> {
     let store = cx.store();
     let mut fields = Vec::new();
     let mut at = term;
@@ -1122,14 +1133,14 @@ fn path_of(cx: &Cx, term: TermId, under: u32, depth: Lvl) -> Option<(Lvl, Vec<(u
 
 /// The type of an atom, where the scope reads it. `None` where a field is
 /// taken from what has none.
-fn atom_type(run: &mut Run<'_>, atom: &Atom) -> Core<Option<Value>> {
+fn atom_type<'r>(run: &mut Run<'_, 'r>, atom: &Atom) -> Core<Option<Value<'r>>> {
     match atom {
         Atom::Path(path) => path_type(run, path),
         Atom::Hole(..) => {
             let term = atom_term(run, atom, Origin::CHECKER)?;
-            let mut locals = Locals::new();
+            let mut locals = Locals::new(run.cx.region());
             for ty in run.scope.types.iter() {
-                locals.push_bound(ty.clone());
+                locals.push_bound(*ty);
             }
             Ok(type_of(run.cx, run.levels, &mut locals, term).ok())
         }
@@ -1156,7 +1167,7 @@ fn atom_type(run: &mut Run<'_>, atom: &Atom) -> Core<Option<Value>> {
             for arg in args {
                 values.push(eval(run.cx, &run.scope.values, arg)?);
             }
-            let env = closure.env.extend(values);
+            let env = closure.env.extend(run.cx.region(), values);
             Ok(Some(eval(run.cx, &env, closure.body)?))
         }
     }
@@ -1164,7 +1175,7 @@ fn atom_type(run: &mut Run<'_>, atom: &Atom) -> Core<Option<Value>> {
 
 /// The type of the value a path names, where the scope reads it. `None`
 /// where a field is taken from what has none.
-fn path_type(run: &Run<'_>, path: &Path) -> Core<Option<Value>> {
+fn path_type<'r>(run: &Run<'_, 'r>, path: &Path) -> Core<Option<Value<'r>>> {
     let Some(mut ty) = run.ty(path.level) else {
         return Ok(None);
     };
@@ -1180,7 +1191,12 @@ fn path_type(run: &Run<'_>, path: &Path) -> Core<Option<Value>> {
 }
 
 /// Whether two values of the scope are one by conversion there.
-fn converts(run: &mut Run<'_>, depth: Lvl, left: &Value, right: &Value) -> Core<bool> {
+fn converts<'r>(
+    run: &mut Run<'_, 'r>,
+    depth: Lvl,
+    left: &Value<'r>,
+    right: &Value<'r>,
+) -> Core<bool> {
     let at = ConvAt {
         depth,
         mode: ConvMode::Full,
@@ -1194,7 +1210,7 @@ fn converts(run: &mut Run<'_>, depth: Lvl, left: &Value, right: &Value) -> Core<
 }
 
 /// The value the scope knows for a path.
-fn path_value(run: &Run<'_>, path: &Path) -> Core<Value> {
+fn path_value<'r>(run: &Run<'_, 'r>, path: &Path) -> Core<Value<'r>> {
     let mut value = force(run.cx, run.value(path.level))?;
     for (field, name) in &path.fields {
         value = force(run.cx, project(run.cx, value, *field, *name)?)?;
@@ -1203,7 +1219,7 @@ fn path_value(run: &Run<'_>, path: &Path) -> Core<Value> {
 }
 
 /// The term of an atom, standing in the scope.
-fn atom_term(run: &mut Run<'_>, atom: &Atom, origin: Origin) -> Core<TermId> {
+fn atom_term<'r>(run: &mut Run<'_, 'r>, atom: &Atom, origin: Origin) -> Core<TermId> {
     match atom {
         Atom::Path(path) => {
             let ix = path
@@ -1234,7 +1250,12 @@ fn atom_term(run: &mut Run<'_>, atom: &Atom, origin: Origin) -> Core<TermId> {
 }
 
 /// `function (binders) { body }`.
-fn lambda(run: &mut Run<'_>, binders: &[(Name, TermId)], body: TermId, origin: Origin) -> TermId {
+fn lambda<'r>(
+    run: &mut Run<'_, 'r>,
+    binders: &[(Name, TermId)],
+    body: TermId,
+    origin: Origin,
+) -> TermId {
     let binders: Vec<Binder> = binders
         .iter()
         .map(|(name, ty)| Binder::new(*name, *ty, Written::None, false))
@@ -1252,7 +1273,7 @@ fn count(at: usize) -> u32 {
 /// binders of its own past the scope: each value as a variable and the
 /// fields taken from it, and each decided hole applied to values of the
 /// scope with what it reads (`lang.md` 2.5).
-fn names(cx: &Cx, term: TermId, under: u32, depth: Lvl) -> Named {
+fn names<'r>(cx: &Cx<'r>, term: TermId, under: u32, depth: Lvl) -> Named {
     let store = cx.store();
     let signature = cx.signature();
     let mut named = Named::default();

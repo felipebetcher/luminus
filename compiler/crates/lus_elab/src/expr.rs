@@ -59,7 +59,7 @@ use crate::unify::Mismatch;
 /// `crate::block::in_front`, `crate::block::tail_value`,
 /// `crate::block::binding`, `crate::call::argument`,
 /// `crate::lambda::take_apart`.
-pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
+pub fn check<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, expected: &Value<'r>) -> Elab<'r, TermId> {
     if let Some(term) = crate::loops::exit_leaf(ctx, expr, expected)? {
         return Ok(term);
     }
@@ -78,7 +78,7 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
             .locals()
             .iter()
             .filter(|local| local.kind.binds())
-            .map(|local| local.ty.clone())
+            .map(|local| local.ty)
             .collect();
         let names = ctx.names().to_vec();
         ctx.note_class_check(ClassCheck {
@@ -94,7 +94,7 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
 }
 
 /// [`check`] by the form of the expression.
-fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
+fn check_form<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, expected: &Value<'r>) -> Elab<'r, TermId> {
     // A path to a cell in memory is a read of it (`lang.md` 2.10).
     if matches!(
         ctx.expr(expr),
@@ -175,7 +175,7 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         Expr::Block { stmts, tail } if !stmts.is_empty() => {
             let made = block::nested(ctx, expr, Some(expected), &mut |ctx| {
                 let term = block::check_block(ctx, expr, stmts, tail, expected)?;
-                Ok((term, expected.clone()))
+                Ok((term, *expected))
             });
             Ok(made?.0)
         }
@@ -188,7 +188,7 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         } => {
             let made = block::nested(ctx, expr, Some(expected), &mut |ctx| {
                 let term = matching::check_match(ctx, expr, scrutinee, branches, expected)?;
-                Ok((term, expected.clone()))
+                Ok((term, *expected))
             });
             Ok(made?.0)
         }
@@ -208,7 +208,7 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         Expr::Loop(id) => {
             let made = block::nested(ctx, expr, Some(expected), &mut |ctx| {
                 let term = loops::check_loop(ctx, expr, id, expected)?;
-                Ok((term, expected.clone()))
+                Ok((term, *expected))
             });
             Ok(made?.0)
         }
@@ -239,7 +239,11 @@ enum ForContent {
 /// lambda, an operator and a constructor of `T` are values of `T`; `.Init`
 /// and `.Uninit` are the content's own; a call is inferred, so that one that
 /// gives a `T` is wrapped and one that gives a content is not.
-fn value_for_content(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<ForContent> {
+fn value_for_content<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    expected: &Value<'r>,
+) -> Elab<'r, ForContent> {
     let ctor = match ctx.expr(expr) {
         Expr::Ctor(name) => Some(name),
         Expr::Call { head, .. } => match ctx.expr(head) {
@@ -276,7 +280,12 @@ pub(crate) enum Literal {
 /// `[a, b]`, `[]` and `[e; n]`, typed by the type their place asks for: a
 /// `List(T)`, or an `Array(T, n)` when the number of elements, or the count,
 /// is `n` (`lang.md` 2.10, 2.11).
-fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -> Elab<TermId> {
+fn check_list<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    literal: Literal,
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     let origin = ctx.origin_of_expr(expr);
     // A library with no `List` has no type to give a literal (`lang.md`
     // 2.11 and section 8, LUS1004).
@@ -307,7 +316,7 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
         return array_of_length(ctx, term, &cells, &len, expected, origin);
     }
     if let Value::Array(parts) = &forced {
-        return check_array(ctx, expr, literal, parts.0.clone(), expected);
+        return check_array(ctx, expr, literal, parts.0, expected);
     }
     if let Value::Flex(..) = forced {
         return Err(ElabError::cannot_infer(
@@ -353,14 +362,14 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
 ///
 /// `lus_kernel::cells::array_content` checks this again: a list of contents
 /// that stands for an array has the length of the array (`lang.md` 2.10).
-fn array_of_length(
-    ctx: &mut Ctx,
+fn array_of_length<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     term: TermId,
-    cells: &Value,
-    len: &Value,
-    expected: &Value,
+    cells: &Value<'r>,
+    len: &Value<'r>,
+    expected: &Value<'r>,
     origin: Origin,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     // A term that is an array itself is compared as any value is, so that
     // two lengths that differ as written are cast (`lang.md` 3.4).
     let mut locals = ctx.scope_locals();
@@ -420,13 +429,13 @@ fn array_of_length(
 ///
 /// `lus_kernel::cells::array_value` checks this again: an array literal against
 /// Array(T, n) (`lang.md` 2.10).
-fn check_array(
-    ctx: &mut Ctx,
+fn check_array<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     literal: Literal,
-    elem: Value,
-    expected: &Value,
-) -> Elab<TermId> {
+    elem: Value<'r>,
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     let origin = ctx.origin_of_expr(expr);
     let elem_term = ctx.quote(&elem)?;
     let (term, count) = match literal {
@@ -440,7 +449,7 @@ fn check_array(
                 terms.push(check(ctx, *item, &elem)?);
             }
             let range = ctx.cx_mut().store_mut().add_terms(&terms);
-            let count = Value::Nat(BigUint::from(items.len()));
+            let count = Value::Nat(ctx.cx().region().nat(BigUint::from(items.len())));
             (ctx.add(Term::List(elem_term, range), origin), count)
         }
         Literal::Repeat(value, count) => {
@@ -457,7 +466,7 @@ fn check_array(
             )
         }
     };
-    let found = Value::Array(std::rc::Rc::new((elem, count)));
+    let found = Value::Array(ctx.cx().region().alloc((elem, count)));
     check_against(ctx, term, &found, expected, origin)
 }
 
@@ -486,13 +495,13 @@ fn check_array(
 ///
 /// [`check`], `crate::block::check_block`, `crate::block::tail_value`,
 /// `crate::call::apply_binders`.
-pub fn check_against(
-    ctx: &mut Ctx,
+pub fn check_against<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     term: TermId,
-    found: &Value,
-    expected: &Value,
+    found: &Value<'r>,
+    expected: &Value<'r>,
     origin: Origin,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     // An array in an erased position is the list of the contents of its
     // cells (`lang.md` 2.10), so a list stands there for one.
     if let Some((cells, len)) = crate::memory::content_of_array(ctx, expected)?
@@ -519,7 +528,7 @@ pub fn check_against(
             return crate::content::init_term(ctx, &elem, term, origin);
         }
         Coercion::Contents(elem) => {
-            let list = crate::content::list_type(ctx, elem.clone())?;
+            let list = crate::content::list_type(ctx, elem)?;
             let term = check_against(ctx, term, found, &list, origin)?;
             return crate::content::contents_term(ctx, &elem, term, origin);
         }
@@ -604,7 +613,12 @@ pub fn check_against(
 /// # Called by
 ///
 /// `crate::call::call`.
-pub fn check_result(ctx: &mut Ctx, origin: Origin, found: &Value, expected: &Value) -> Elab<Owed> {
+pub fn check_result<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    origin: Origin,
+    found: &Value<'r>,
+    expected: &Value<'r>,
+) -> Elab<'r, Owed> {
     match ctx.unify(origin, found, expected) {
         Ok(()) => {
             let Some(waiting) = ctx.waiting_equation() else {
@@ -650,14 +664,14 @@ pub enum Owed {
 /// # Called by
 ///
 /// `crate::call::call`.
-pub fn owed_cast(
-    ctx: &mut Ctx,
+pub fn owed_cast<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     owed: Owed,
     term: TermId,
-    found: &Value,
-    expected: &Value,
+    found: &Value<'r>,
+    expected: &Value<'r>,
     origin: Origin,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let Owed::Cast(waiting) = owed else {
         return Ok(term);
     };
@@ -676,23 +690,23 @@ pub fn owed_cast(
 /// no one of those places can be found again. The unknown is in all of them,
 /// so solving it once puts the value, or the cast around it, everywhere it
 /// belongs.
-fn defer(
-    ctx: &mut Ctx,
+fn defer<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     term: TermId,
-    found: &Value,
-    expected: &Value,
-    mismatch: Box<Mismatch>,
+    found: &Value<'r>,
+    expected: &Value<'r>,
+    mismatch: Box<Mismatch<'r>>,
     waiting: Option<u32>,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     let (stands_for, value) = ctx.fresh_term_meta(expected, origin)?;
     ctx.defer_cast(DeferredCast {
         scope: ctx.scope(),
         origin,
         term,
         stands_for: value,
-        found: found.clone(),
-        expected: expected.clone(),
+        found: *found,
+        expected: *expected,
         mismatch,
         waiting,
         named: Vec::new(),
@@ -702,7 +716,11 @@ fn defer(
 
 /// `Type`, or `Type` with a mark, which selects the types of that class
 /// (`lang.md` 1.2).
-fn sort_of_class(ctx: &mut Ctx, expr: ExprId, class: SortClass) -> Elab<(TermId, Value)> {
+fn sort_of_class<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    class: SortClass,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let origin = ctx.origin_of_expr(expr);
     let level = ctx.fresh_level();
     let above = ctx.fresh_level();
@@ -731,7 +749,12 @@ pub const TUPLE_CLASS: &str =
 
 /// A mark on an expression: the class of `Type`, `type`, `function` or a
 /// tuple type, or LUS2018 (`lang.md` 4.6).
-fn marked(ctx: &mut Ctx, expr: ExprId, mark: AstMark, inner: ExprId) -> Elab<(TermId, Value)> {
+fn marked<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    mark: AstMark,
+    inner: ExprId,
+) -> Elab<'r, (TermId, Value<'r>)> {
     match (mark, ctx.expr(inner)) {
         (_, Expr::Type) => sort_of_class(ctx, expr, sort_class(mark)),
         // `c const Type` is `c Type` (`lang.md` 2.15).
@@ -789,7 +812,7 @@ fn class_of_mark(mark: AstMark) -> Class {
 /// [`check_form`], `crate::block::one_statement`,
 /// `crate::block::read_in_front`, `crate::block::tail_value`,
 /// `crate::block::binding`.
-pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
+pub fn infer<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value<'r>)> {
     if let Some(found) = crate::block::bound_part_use(ctx, expr)? {
         crate::tokens::used(ctx, found.0, ctx.expr_loc(expr));
         return Ok(found);
@@ -922,7 +945,7 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
 /// library with no `Ref` has no index (LUS1004), a value that is no place has
 /// no address to index through (LUS2038), and in an erased position the
 /// address says nothing of what the cell holds (LUS2011).
-fn not_an_array(ctx: &mut Ctx, expr: ExprId, base: ExprId) -> ElabError {
+fn not_an_array<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, base: ExprId) -> ElabError<'r> {
     let ty = match infer(ctx, base) {
         Ok((_, ty)) => ty,
         Err(error) => return error,
@@ -962,7 +985,7 @@ fn not_an_array(ctx: &mut Ctx, expr: ExprId, base: ExprId) -> ElabError {
 
 /// A path that names a cell in memory, read (`lang.md` 2.10). A library that
 /// declares no `Ref` has no such path.
-fn memory_path(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
+fn memory_path<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     if crate::memory::addresses_are_values(ctx) {
         return crate::memory::read(ctx, expr);
     }
@@ -970,7 +993,12 @@ fn memory_path(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
 }
 
 /// A name in `check`. A bare name is never a constructor (`lang.md` 2.3).
-fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Elab<TermId> {
+fn check_name<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    name: Ident,
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     let resolved = names::resolve(ctx, name)?;
     let origin = ctx.origin_of_expr(expr);
     let (term, found) = value_of(ctx, origin, resolved, Some(expected))?;
@@ -1006,7 +1034,7 @@ fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Ela
 /// the type the token had there, so a type that does not match it says what
 /// the cell held then: a cut, a read or a write of a field gives the token
 /// back at its address, where the search finds it, and not to the name.
-fn taken_before(ctx: &Ctx, resolved: Resolved, name: Ident) -> Option<String> {
+fn taken_before<'r>(ctx: &Ctx<'_, 'r>, resolved: Resolved, name: Ident) -> Option<String> {
     let Resolved::Local(at) = resolved else {
         return None;
     };
@@ -1032,7 +1060,12 @@ fn taken_before(ctx: &Ctx, resolved: Resolved, name: Ident) -> Option<String> {
 
 /// `.Name` in `check`: a constructor of the type the place asks for, and
 /// nothing else (`lang.md` 2.3).
-fn check_ctor(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Elab<TermId> {
+fn check_ctor<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    name: Ident,
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     // A some-type is the one tuple type a constructor goes through.
     let none = lus_syntax::ast::Range::EMPTY;
     if let Some(made) = crate::some::constructor(ctx, expr, name, none, expected, false)? {
@@ -1048,7 +1081,11 @@ fn check_ctor(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Ela
 
 /// `self` or `Self`: the innermost function or `loop`, or the innermost
 /// `type`, whatever its label (`lang.md` 2.1).
-fn infer_self(ctx: &mut Ctx, expr: ExprId, of_type: bool) -> Elab<(TermId, Value)> {
+fn infer_self<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    of_type: bool,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let found = if of_type {
         ctx.lookup_self_type()
     } else {
@@ -1075,7 +1112,11 @@ fn infer_self(ctx: &mut Ctx, expr: ExprId, of_type: bool) -> Elab<(TermId, Value
 }
 
 /// A name in `infer`.
-fn infer_name(ctx: &mut Ctx, expr: ExprId, name: Ident) -> Elab<(TermId, Value)> {
+fn infer_name<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    name: Ident,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let resolved = names::resolve(ctx, name)?;
     let origin = ctx.origin_of_expr(expr);
     value_of(ctx, origin, resolved, None)
@@ -1098,11 +1139,11 @@ fn infer_name(ctx: &mut Ctx, expr: ExprId, name: Ident) -> Elab<(TermId, Value)>
 /// # Called by
 ///
 /// `crate::loops::first_value_of`.
-pub fn value_of_bare_name(
-    ctx: &mut Ctx,
+pub fn value_of_bare_name<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     name: Ident,
-    expected: Option<&Value>,
-) -> Elab<(TermId, Value)> {
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let resolved = names::resolve(ctx, name)?;
     let origin = ctx.origin_of_span(name.span);
     value_of(ctx, origin, resolved, expected)
@@ -1111,12 +1152,12 @@ pub fn value_of_bare_name(
 /// The term and the type of a name that is not a constructor. `expected` is
 /// the type its place asks for, which a record read whole needs when it is a
 /// tuple (`lang.md` 2.10).
-fn value_of(
-    ctx: &mut Ctx,
+fn value_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     resolved: Resolved,
-    expected: Option<&Value>,
-) -> Elab<(TermId, Value)> {
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     match resolved {
         Resolved::Local(at) => local_value(ctx, origin, at, expected),
         Resolved::Global(global) => {
@@ -1137,16 +1178,16 @@ fn value_of(
 }
 
 /// The term and the type of a local, by its place in the scope.
-fn local_value(
-    ctx: &mut Ctx,
+fn local_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     at: usize,
-    expected: Option<&Value>,
-) -> Elab<(TermId, Value)> {
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let Some(local) = ctx.local(at) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let ty = local.ty.clone();
+    let ty = local.ty;
     let level = local.level;
     let binds = local.kind.binds();
     // A local with an address is read through its access (`lang.md` 2.10).
@@ -1167,7 +1208,12 @@ fn local_value(
 }
 
 /// `base.field` where the base is a module; anything else is a field path.
-fn infer_path(ctx: &mut Ctx, expr: ExprId, base: ExprId, field: Ident) -> Elab<(TermId, Value)> {
+fn infer_path<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    base: ExprId,
+    field: Ident,
+) -> Elab<'r, (TermId, Value<'r>)> {
     module_as_value(ctx, expr)?;
     if let Some(target) = names::module_of(ctx, base)? {
         let resolved = names::member(ctx, target, field)?;
@@ -1184,13 +1230,13 @@ fn infer_path(ctx: &mut Ctx, expr: ExprId, base: ExprId, field: Ident) -> Elab<(
 /// read as its fields are now, and a tuple among them takes its type from
 /// where it is used (`lang.md` 2.10 and 2.13), so the path gets the expected
 /// type.
-fn check_path(
-    ctx: &mut Ctx,
+fn check_path<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     base: ExprId,
     field: Ident,
-    expected: &Value,
-) -> Elab<TermId> {
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
     module_as_value(ctx, expr)?;
     let (term, found) = if let Some(target) = names::module_of(ctx, base)? {
         let resolved = names::member(ctx, target, field)?;
@@ -1215,7 +1261,7 @@ fn check_path(
 
 /// LUS1010 when a path names a whole module, `std.vec`, where a type is
 /// asked: a module stands only where no type is asked (`lang.md` 2.9).
-fn module_as_value(ctx: &mut Ctx, expr: ExprId) -> Elab<()> {
+fn module_as_value<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, ()> {
     let Some(target) = names::module_of(ctx, expr)? else {
         return Ok(());
     };
@@ -1237,7 +1283,7 @@ fn module_as_value(ctx: &mut Ctx, expr: ExprId) -> Elab<()> {
 ///
 /// [`value_of`], `crate::call::apply_named`, `crate::top::define`,
 /// `crate::memory::top_global`.
-pub fn global_type(ctx: &mut Ctx, global: GlobalId) -> Elab<Value> {
+pub fn global_type<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Elab<'r, Value<'r>> {
     let ty = ctx
         .cx()
         .signature()
@@ -1259,12 +1305,12 @@ const CONST_AT_THE_HEAD: &str = "`const T` stands at the head of the type of a b
 /// What adds nothing is LUS2018 (`lang.md` 2.15): `const` inside `const`, and
 /// `const` on a value form as it is written. A `const` on a term of class `0`
 /// is found once its type is known, at the end of the definition.
-fn constant(
-    ctx: &mut Ctx,
+fn constant<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     inner: ExprId,
-    expected: Option<&Value>,
-) -> Elab<(TermId, Value)> {
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     if ctx.inside_const() > 0 {
         return Err(function::plain_prefix_error(
             ctx,
@@ -1299,7 +1345,7 @@ fn constant(
         term,
         stands_for: value,
         node,
-        ty: ty.clone(),
+        ty,
         kind: crate::ctx::ConstKind::Written,
     };
     if !crate::constant::settle_now(ctx, &site)? {
@@ -1324,12 +1370,12 @@ fn constant(
 /// # Called by
 ///
 /// `crate::block::constant_value`, `crate::block::binding`.
-pub fn computed_value(
-    ctx: &mut Ctx,
+pub fn computed_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
     value: ExprId,
-    expected: &Value,
+    expected: &Value<'r>,
     name: String,
-) -> Elab<TermId> {
+) -> Elab<'r, TermId> {
     if matches!(ctx.expr(value), Expr::Const(_)) || written_value_form(ctx, value) {
         return check(ctx, value, expected);
     }
@@ -1374,7 +1420,7 @@ pub fn computed_value(
 /// # Called by
 ///
 /// [`constant`], [`computed_value`].
-pub(crate) fn written_value_form(ctx: &Ctx, expr: ExprId) -> bool {
+pub(crate) fn written_value_form<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
     let mut todo = vec![expr];
     while let Some(expr) = todo.pop() {
         match ctx.expr(expr) {
@@ -1412,9 +1458,13 @@ pub(crate) fn written_value_form(ctx: &Ctx, expr: ExprId) -> bool {
 /// The expression under a `const`. It is a point operators are bound in
 /// front of (`lang.md` 2.12), so that what the checker runs holds them: a
 /// `const { 4000 + 96 }` computes its own sum.
-fn constant_body(ctx: &mut Ctx, inner: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)> {
+fn constant_body<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    inner: ExprId,
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     let goal = match expected {
-        Some(expected) => Some(expected.clone()),
+        Some(expected) => Some(*expected),
         None if crate::hoist::has_operator(ctx, inner) => {
             let origin = ctx.origin_of_expr(inner);
             Some(ctx.fresh_type_meta(origin)?.1)
@@ -1422,9 +1472,9 @@ fn constant_body(ctx: &mut Ctx, inner: ExprId, expected: Option<&Value>) -> Elab
         None => None,
     };
     let mut found: Option<Value> = None;
-    let mut body = |ctx: &mut Ctx| {
+    let mut body = |ctx: &mut Ctx<'_, 'r>| {
         let (term, ty) = match &goal {
-            Some(goal) => (check(ctx, inner, goal)?, goal.clone()),
+            Some(goal) => (check(ctx, inner, goal)?, *goal),
             None => infer(ctx, inner)?,
         };
         found = Some(ty);

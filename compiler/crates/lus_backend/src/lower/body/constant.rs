@@ -34,14 +34,14 @@ use crate::rir::build::Body;
 use crate::rir::{Block, DataId, Datum, End, Lay, Op, Ty};
 use lus_core::library::Known;
 
-impl Lowering<'_> {
+impl<'r> Lowering<'_, 'r> {
     /// Puts the value of a top-level definition that is a value in the
     /// program in static data, and gives the constant it is (`lang.md`
     /// 2.15). A definition that is a function, or that is not in the
     /// program, is no constant.
     pub(super) fn constant_of_global(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         global: GlobalId,
     ) -> Result<DataId, LowerError> {
         let global = alias_target(self.cx, global);
@@ -77,9 +77,9 @@ impl Lowering<'_> {
     /// scope where the value stands.
     pub(super) fn constant_job(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         value: TermId,
-        ty: &Value,
+        ty: &Value<'r>,
         rec: u32,
     ) -> Result<DataId, LowerError> {
         let origin = self.origin(value);
@@ -96,7 +96,7 @@ impl Lowering<'_> {
     /// one place at every mention after.
     pub(super) fn static_cell(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         global: GlobalId,
         cell: StaticCell,
         origin: Origin,
@@ -122,7 +122,7 @@ impl Lowering<'_> {
     /// after.
     pub(super) fn constant_data(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         global: GlobalId,
         origin: Origin,
         rec: u32,
@@ -163,7 +163,7 @@ impl Lowering<'_> {
     /// value are one place, as the checker reads them.
     pub(super) fn value_data(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         (ty, value): (TermId, TermId),
         origin: Origin,
         rec: u32,
@@ -197,9 +197,9 @@ impl Lowering<'_> {
     /// type `Ref(T)` (`lang.md` 2.2 and 5).
     fn address_named(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         global: GlobalId,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
         rec: u32,
     ) -> Result<Datum, LowerError> {
@@ -218,7 +218,7 @@ impl Lowering<'_> {
                     && Some(*former) == self.cx.signature().builtins().global(Known::MemoryRef) =>
             {
                 match spine.as_slice() {
-                    [lus_core::value::Elim::App(args)] if args.len() == 1 => args[0].clone(),
+                    [lus_core::value::Elim::App(args)] if args.len() == 1 => args[0],
                     _ => return Err(internal(origin, "a `Ref` that is not applied to one type")),
                 }
             }
@@ -262,9 +262,9 @@ impl Lowering<'_> {
     /// type `ty` is: its layout, and the value of each of its leaves.
     fn static_data(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         value: TermId,
-        ty: &Value,
+        ty: &Value<'r>,
         rec: u32,
     ) -> Result<(Lay, Vec<Datum>), LowerError> {
         let origin = self.origin(value);
@@ -311,9 +311,9 @@ impl Lowering<'_> {
     /// as the cell of a local has.
     pub(super) fn constant_lay(
         &mut self,
-        leaves: &mut Leaves,
+        leaves: &mut Leaves<'r>,
         depth: Lvl,
-        ty: &Value,
+        ty: &Value<'r>,
         origin: Origin,
     ) -> Result<Lay, LowerError> {
         let ty = self.close_erased(depth, ty, origin)?;

@@ -24,15 +24,15 @@ use crate::unify::Mismatch;
 use lus_syntax::intern::Symbol;
 
 /// What every elaboration rule gives back.
-pub type Elab<T> = Result<T, ElabError>;
+pub type Elab<'r, T> = Result<T, ElabError<'r>>;
 
 /// Why a definition failed. Only the first one of a definition is reported
 /// (`lang.md` section 8).
-pub enum ElabError {
+pub enum ElabError<'r> {
     /// An error whose text is ready.
     Plain(Box<Diagnostic>),
     /// LUS2001: two types that cannot be made equal.
-    Mismatch(Box<Mismatch>),
+    Mismatch(Box<Mismatch<'r>>),
     /// LUS2002: a metavariable that nothing solved.
     Unsolved(MetaId),
     /// LUS3001, LUS3002 or LUS3003: a hole the checker could not decide, by
@@ -40,7 +40,7 @@ pub enum ElabError {
     Hole(u32),
     /// LUS2001 for a cast of `lang.md` 3.4 whose equation the checker could
     /// not prove: the mismatch as it was, and the hole that owed the equation.
-    CastFailed(Box<CastFailure>),
+    CastFailed(Box<CastFailure<'r>>),
     /// LUS9002 or LUS9003: the core gave up.
     Core(CoreError),
     /// The definition mentions something that was not checked, so this one is
@@ -51,25 +51,25 @@ pub enum ElabError {
     /// a join of the tokens in scope (`lang.md` 4.6). The statement it
     /// stands in is elaborated again with the move in front of it; where no
     /// statement stands around it, it is the error it carries.
-    Move(Box<crate::moves::Move>),
+    Move(Box<crate::moves::Move<'r>>),
     /// A call that is no term found inside an expression (`lang.md` 2.7).
     /// The statement it stands in is elaborated again with the call bound
     /// in front of it; where no statement stands around it, it is the error
     /// it carries.
-    Bind(Box<Unbound>),
+    Bind(Box<Unbound<'r>>),
 }
 
 /// A part of a statement that has to be bound in front of it and that no
 /// binding holds yet: a call that is no term, or a block, a `match` or a
 /// loop inside an expression (`lang.md` 2.7).
-pub struct Unbound {
+pub struct Unbound<'r> {
     /// The call or the construct.
     pub call: lus_syntax::ast::ExprId,
     /// The error where nothing can bind it in front.
     pub otherwise: Diagnostic,
     /// The error the construct gave where it stood, which is the error
     /// where nothing can bind it in front.
-    pub failed: Option<Box<ElabError>>,
+    pub failed: Option<Box<ElabError<'r>>>,
     /// Whether the point it stands in binds it: the retry of the statement
     /// then elaborates the statement again with it in front.
     pub owned: bool,
@@ -77,9 +77,9 @@ pub struct Unbound {
 
 /// A cast of `lang.md` 3.4 whose equation did not hold: the mismatch the value
 /// reports, and where the equation stands among the holes of the run.
-pub struct CastFailure {
+pub struct CastFailure<'r> {
     /// The equation between the two types, as `check` made it.
-    pub mismatch: Box<Mismatch>,
+    pub mismatch: Box<Mismatch<'r>>,
     /// The hole that owed the equation, by its place among the holes the run
     /// looked at. A cast the checker stopped before making owes none.
     pub hole: Option<u32>,
@@ -101,27 +101,27 @@ pub enum NotCheckedBecause {
     },
 }
 
-impl From<CoreError> for ElabError {
+impl<'r> From<CoreError> for ElabError<'r> {
     fn from(error: CoreError) -> Self {
         ElabError::Core(error)
     }
 }
 
-impl ElabError {
+impl<'r> ElabError<'r> {
     /// An error with a code, a place and a message, and no data.
-    pub fn at(code: Code, loc: Loc, message: impl Into<String>) -> ElabError {
+    pub fn at(code: Code, loc: Loc, message: impl Into<String>) -> ElabError<'r> {
         ElabError::Plain(Box::new(Diagnostic::new(code, loc, message)))
     }
 
     /// An error built with its data and its notes.
-    pub fn of(diagnostic: Diagnostic) -> ElabError {
+    pub fn of(diagnostic: Diagnostic) -> ElabError<'r> {
         ElabError::Plain(Box::new(diagnostic))
     }
 
     /// LUS9003 for a place of the checker that no program reaches, there so
     /// that no input makes the checker panic: reaching it is a fault of the
     /// compiler. `what` says what stands there.
-    pub fn never_reached(loc: Loc, what: &str) -> ElabError {
+    pub fn never_reached(loc: Loc, what: &str) -> ElabError<'r> {
         ElabError::of(
             Diagnostic::new(
                 codes::INTERNAL_ERROR,
@@ -133,7 +133,7 @@ impl ElabError {
     }
 
     /// LUS2002 with the reason a form takes its type from where it is used.
-    pub fn cannot_infer(loc: Loc, reason: &str) -> ElabError {
+    pub fn cannot_infer(loc: Loc, reason: &str) -> ElabError<'r> {
         ElabError::of(
             Diagnostic::new(codes::CANNOT_INFER, loc, reason.to_string())
                 .with_data("reason", Data::str(reason)),
@@ -141,13 +141,13 @@ impl ElabError {
     }
 }
 
-impl Ctx<'_> {
+impl<'r> Ctx<'_, 'r> {
     /// The diagnostic an error gives, or `None` when it is not one: a
     /// definition that is not checked is listed and not reported.
     ///
     /// `at` is where an error with no place of its own points, which is the
     /// name of the definition.
-    pub fn diagnostic(&mut self, error: &ElabError, at: Loc) -> Option<Diagnostic> {
+    pub fn diagnostic(&mut self, error: &ElabError<'r>, at: Loc) -> Option<Diagnostic> {
         let made = self.made(error, at)?;
         // A definition gives the first error in it (`lang.md` section 8).
         // The verdict on a cast of 3.4 comes at the end of the definition, so
@@ -160,7 +160,7 @@ impl Ctx<'_> {
     }
 
     /// The diagnostic of one error, as it stands.
-    fn made(&mut self, error: &ElabError, at: Loc) -> Option<Diagnostic> {
+    fn made(&mut self, error: &ElabError<'r>, at: Loc) -> Option<Diagnostic> {
         match error {
             ElabError::Plain(diagnostic) => Some((**diagnostic).clone()),
             ElabError::Mismatch(mismatch) => Some(self.mismatch(mismatch)),
@@ -179,7 +179,7 @@ impl Ctx<'_> {
 
     /// LUS2001: what was expected, what was found, and the first place where
     /// they differ.
-    fn mismatch(&mut self, mismatch: &Mismatch) -> Diagnostic {
+    fn mismatch(&mut self, mismatch: &Mismatch<'r>) -> Diagnostic {
         let loc = self.loc(mismatch.at.origin);
         let names = mismatch.at.names.clone();
         let defs = mismatch.defs.clone();
@@ -197,7 +197,7 @@ impl Ctx<'_> {
             let under = u32::try_from(place.under.len()).unwrap_or(u32::MAX);
             let depth = Lvl(mismatch.at.depth().0.saturating_add(under));
             let hides =
-                |value: &Value| crate::trace::hides_trace(self, value, depth).unwrap_or(false);
+                |value: &Value<'r>| crate::trace::hides_trace(self, value, depth).unwrap_or(false);
             hides(&place.left) && !hides(&place.right)
         });
         self.cx_mut().swap_defs(was);
@@ -239,7 +239,7 @@ impl Ctx<'_> {
     /// form gets the two types as it always does; the equation, the one line
     /// of LUS3001 or LUS3002 and everything they show are notes at the same
     /// place.
-    fn cast_failed(&mut self, failure: &CastFailure) -> Diagnostic {
+    fn cast_failed(&mut self, failure: &CastFailure<'r>) -> Diagnostic {
         let mut made = self.mismatch(&failure.mismatch);
         let loc = made.loc;
         for note in &failure.notes {
@@ -354,9 +354,9 @@ impl Ctx<'_> {
         loc: Loc,
         reason: &str,
         found: &str,
-        expected: &Value,
-    ) -> ElabError {
-        let forced = match lus_core::eval::force(self.cx(), expected.clone()) {
+        expected: &Value<'r>,
+    ) -> ElabError<'r> {
+        let forced = match lus_core::eval::force(self.cx(), *expected) {
             Ok(forced) => forced,
             Err(error) => return ElabError::Core(error),
         };
@@ -386,7 +386,7 @@ impl Ctx<'_> {
     /// call as it was written, so a stuck `add(a, b)` prints as `add(a, b)`:
     /// it IS its normal form, and one step of delta would print the `match` of
     /// the callee where the source wrote a call.
-    pub fn show(&mut self, value: &Value, names: &[Name]) -> String {
+    pub fn show(&mut self, value: &Value<'r>, names: &[Name]) -> String {
         self.show_under(value, names, &[])
     }
 
@@ -394,14 +394,14 @@ impl Ctx<'_> {
     /// a sub-value of a difference found inside a function type or a lambda.
     /// `under` names those binders, outermost first, and they come after the
     /// names of the context.
-    pub fn show_under(&mut self, value: &Value, names: &[Name], under: &[Name]) -> String {
+    pub fn show_under(&mut self, value: &Value<'r>, names: &[Name], under: &[Name]) -> String {
         self.show_under_with(value, names, under, PrintOptions::default())
     }
 
     /// The same, showing as much of the value as `options` ask for.
     pub fn show_under_with(
         &mut self,
-        value: &Value,
+        value: &Value<'r>,
         names: &[Name],
         under: &[Name],
         options: PrintOptions,
@@ -416,11 +416,11 @@ impl Ctx<'_> {
     /// A value as a term, forced as far as a glued call and quoted with every
     /// call kept as it was written, under `scope`. A value the checker named
     /// is written out, since the source never wrote the name.
-    fn written_term(&mut self, value: &Value, scope: &[Name]) -> Option<TermId> {
+    fn written_term(&mut self, value: &Value<'r>, scope: &[Name]) -> Option<TermId> {
         let depth = Lvl(u32::try_from(scope.len()).unwrap_or(u32::MAX));
-        let forced = match force_at_with(self.cx(), value.clone(), 0, Unfolding::No) {
+        let forced = match force_at_with(self.cx(), *value, 0, Unfolding::No) {
             Ok(forced) => forced,
-            Err(_) => value.clone(),
+            Err(_) => *value,
         };
         self.cx_mut()
             .without_names(|cx| quote(cx, depth, &forced, QuoteMode::Folded))
@@ -436,8 +436,8 @@ impl Ctx<'_> {
     /// does it.
     fn two_sides(
         &mut self,
-        left: &Value,
-        right: &Value,
+        left: &Value<'r>,
+        right: &Value<'r>,
         names: &[Name],
         under: &[Name],
     ) -> (String, String) {
@@ -590,12 +590,12 @@ pub struct RuledOut {
 /// the parameters the structural check tried; `tried` lists each candidate
 /// with the counterexample that ruled it out, in the order they were tried.
 /// The list may be empty, and then a note says so.
-pub fn cannot_prove_that_it_ends(
+pub fn cannot_prove_that_it_ends<'r>(
     loc: Loc,
     is_loop: bool,
     params: &[String],
     tried: &[RuledOut],
-) -> ElabError {
+) -> ElabError<'r> {
     let mut list = Vec::with_capacity(tried.len());
     for one in tried {
         let mut entry = vec![

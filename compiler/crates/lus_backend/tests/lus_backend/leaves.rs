@@ -13,6 +13,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, Lvl, Mark, Name, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
+use lus_core::region::Region;
 use lus_core::term::{SortClass, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::{Env, Value};
@@ -70,10 +71,10 @@ impl Hand {
 
     /// The core, ready to be asked, and the values of these terms in the
     /// scope.
-    fn run(mut self, terms: &[TermId]) -> (Asked, Vec<Value>) {
+    fn run<'r>(mut self, region: &'r Region, terms: &[TermId]) -> (Asked<'r>, Vec<Value<'r>>) {
         let levels = self.p.b.level_graph();
-        let cx = self.p.b.take_cx();
-        let scope = Env::empty().extend((0..SCOPE).map(|level| Value::var(Lvl(level))));
+        let cx = self.p.b.take_cx(region);
+        let scope = Env::empty().extend(region, (0..SCOPE).map(|level| Value::var(Lvl(level))));
         let values = terms
             .iter()
             .map(|term| eval(&cx, &scope, *term).expect("the term evaluates"))
@@ -91,15 +92,15 @@ impl Hand {
 }
 
 /// The core of a test and the table it asks.
-struct Asked {
+struct Asked<'r> {
     hand: Hand,
-    cx: Cx,
+    cx: Cx<'r>,
     levels: LevelGraph,
-    table: Leaves,
+    table: Leaves<'r>,
 }
 
-impl Asked {
-    fn leaves(&mut self, ty: &Value) -> Result<Vec<Ty>, LeafError> {
+impl<'r> Asked<'r> {
+    fn leaves(&mut self, ty: &Value<'r>) -> Result<Vec<Ty>, LeafError> {
         let Asked {
             hand,
             cx,
@@ -110,7 +111,7 @@ impl Asked {
         table.leaves_of(cx, levels, &names, Lvl(SCOPE), ty)
     }
 
-    fn lay(&mut self, ty: &Value) -> Result<Lay, LeafError> {
+    fn lay(&mut self, ty: &Value<'r>) -> Result<Lay, LeafError> {
         let Asked {
             hand,
             cx,
@@ -121,7 +122,7 @@ impl Asked {
         table.lay_of(cx, levels, &names, Lvl(SCOPE), ty)
     }
 
-    fn held(&mut self, ty: &Value) -> Result<Vec<bool>, LeafError> {
+    fn held(&mut self, ty: &Value<'r>) -> Result<Vec<bool>, LeafError> {
         let Asked {
             hand,
             cx,
@@ -132,7 +133,7 @@ impl Asked {
         table.held_leaves(cx, levels, &names, Lvl(SCOPE), ty)
     }
 
-    fn index(&mut self, ty: &Value, field: u32) -> Option<u32> {
+    fn index(&mut self, ty: &Value<'r>, field: u32) -> Option<u32> {
         let Asked {
             hand,
             cx,
@@ -148,13 +149,14 @@ impl Asked {
 
 #[test]
 fn an_array_is_its_element_once_per_element() {
+    let region = Region::new();
     let mut h = Hand::new();
     let u64_ty = h.u64_ty;
     let words = h.array(u64_ty, 3);
     let pair = h.array(u64_ty, 2);
     let square = h.array(pair, 2);
     let empty = h.array(u64_ty, 0);
-    let (mut run, v) = h.run(&[words, square, empty]);
+    let (mut run, v) = h.run(&region, &[words, square, empty]);
     assert_eq!(run.leaves(&v[0]), Ok(vec![Ty::I64; 3]));
     assert_eq!(run.lay(&v[0]), Ok(Lay::array(Lay::Leaf(Ty::I64), 3)));
     assert_eq!(run.leaves(&v[1]), Ok(vec![Ty::I64; 4]));
@@ -172,6 +174,7 @@ fn an_array_is_its_element_once_per_element() {
 
 #[test]
 fn an_array_whose_length_runs_has_no_layout_at_a_local_or_in_a_record() {
+    let region = Region::new();
     let mut h = Hand::new();
     let u64_ty = h.u64_ty;
     let n = h.p.b.var(0);
@@ -181,7 +184,7 @@ fn an_array_whose_length_runs_has_no_layout_at_a_local_or_in_a_record() {
     let n = h.p.b.var(1);
     let field = h.p.b.array(u64_ty, n);
     let record = h.record(field);
-    let (mut run, v) = h.run(&[open, record]);
+    let (mut run, v) = h.run(&region, &[open, record]);
     for value in &v {
         let leaves = run.leaves(value);
         assert!(
@@ -198,6 +201,7 @@ fn an_array_whose_length_runs_has_no_layout_at_a_local_or_in_a_record() {
 
 #[test]
 fn a_record_holds_an_array_in_place() {
+    let region = Region::new();
     let mut h = Hand::new();
     let u64_ty = h.u64_ty;
     let field = h.array(u64_ty, 4);
@@ -206,7 +210,7 @@ fn a_record_holds_an_array_in_place() {
     let big = h.array(u64_ty, 1_000_000);
     let field = h.array(u64_ty, 1_000_000);
     let big_record = h.record(field);
-    let (mut run, v) = h.run(&[record, big, big_record]);
+    let (mut run, v) = h.run(&region, &[record, big, big_record]);
     assert_eq!(run.leaves(&v[0]), Ok(vec![Ty::I64; 5]));
     let Ok(Lay::Struct(id)) = run.lay(&v[0]) else {
         panic!("a word and an array are a struct in memory");

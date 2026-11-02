@@ -6,6 +6,7 @@
 //! meta made under it. Unification is in `lus_elab`; the store is here
 //! because `force` needs to see through a solved meta.
 
+use crate::region::Region;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -14,7 +15,7 @@ use crate::error::CoreError;
 use crate::eval::Cx;
 use crate::ids::{Lvl, Mark, MetaId, Name, Origin, TermId};
 use crate::term::{Binder, PiClass, Term, Written};
-use crate::value::{Args, Env, Lineage, Value};
+use crate::value::{Env, Lineage, Value};
 
 /// Whether the value a meta stands for exists at runtime (`lang.md` 1.1).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -39,8 +40,6 @@ pub struct ScopeNode {
     level: Lvl,
     /// The name, for printing only.
     name: Name,
-    /// Its type, at its own level.
-    ty: Value,
     /// Its mark, which rides along for printing.
     mark: Mark,
     /// True when a solution may name its variable. A transparent binding
@@ -54,15 +53,26 @@ pub struct ScopeNode {
     /// A node above it, for finding the ancestor at a level in a number of
     /// steps logarithmic in the depth: the skew-binary jumps of Myers.
     jump: Option<ScopeId>,
+}
+
+/// What a node of the tree of scopes holds as values, for a node made in the
+/// region of the store: a node of a definition left behind has none.
+struct ScopeValues<'r> {
+    /// Its type, at its own level.
+    ty: Value<'r>,
     /// The value of a transparent binding, which the environment holds at
     /// its level.
-    value: Option<Value>,
+    value: Option<Value<'r>>,
     /// The environment of the scope ending here as a solution's variables
     /// read it: each binder a solution may name is its own variable, and
     /// every other one its value. Made the first time it is asked, once the
     /// node no longer changes, and shared by the nodes below it.
-    open: OnceCell<Env>,
+    open: OnceCell<Env<'r>>,
 }
+
+/// What a solution taken back was: its term, and its value where the meta
+/// was made in the region.
+type Undone<'r> = Option<(TermId, Option<Value<'r>>)>;
 
 /// A node of the tree of scopes, by its place in the store.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -81,17 +91,17 @@ pub struct ScopeId(u32);
 /// solution may name a transparent binding of its scope, which keeps the
 /// binding the source wrote instead of its value written out again
 /// (`lang.md` 3.4).
-#[derive(Clone)]
-pub struct MetaScope {
+#[derive(Clone, Copy)]
+pub struct MetaScope<'r> {
     pub node: Option<ScopeId>,
     pub depth: Lvl,
-    pub env: Env,
+    pub env: Env<'r>,
     pub defined: bool,
 }
 
-impl Default for MetaScope {
+impl<'r> Default for MetaScope<'r> {
     /// The empty scope, of no binder.
-    fn default() -> MetaScope {
+    fn default() -> MetaScope<'r> {
         MetaScope {
             node: None,
             depth: Lvl(0),
@@ -101,34 +111,39 @@ impl Default for MetaScope {
     }
 }
 
-/// What solves a meta: the value, written in its scope, and the same as a
-/// term at the depth of its scope, which is what a substitution evaluates.
-#[derive(Clone)]
-struct Solution {
-    value: Value,
-    term: TermId,
-}
-
-/// What is known about one meta.
+/// What is known about one meta, apart from its values: what outlasts the
+/// region of its definition.
 struct Entry {
-    /// Its type, written in its scope.
-    ty: Value,
     /// Whether it exists at runtime.
     mode: MetaMode,
     /// Where it was made, for the error that reports it unsolved.
     origin: Origin,
-    /// The scope it was made in.
-    scope: MetaScope,
+    /// The node of the innermost binder of its scope.
+    node: Option<ScopeId>,
+    /// How many binders its scope has.
+    depth: Lvl,
+    /// Whether it stands for a term of the source ([`MetaScope::defined`]).
+    defined: bool,
     /// The levels of its scope a solution may name, read once when asked.
     kept: OnceCell<Rc<[Lvl]>>,
+    /// Its solution as a term at the depth of its scope, once something
+    /// found one: what a substitution evaluates.
+    solution: Option<TermId>,
+}
+
+/// What a meta holds as values, for a meta made in the region of the store:
+/// a meta of a definition left behind has none, and its solution is read
+/// through its term.
+struct Values<'r> {
+    /// Its type, written in its scope.
+    ty: Value<'r>,
+    /// The values its variables had where it was made.
+    env: Env<'r>,
     /// Its type as a closed type, when it was written where the meta was
     /// made ([`MetaStore::set_closed`]).
-    closed: Option<Value>,
-    /// True once its definition ended and what it held of its scope was let
-    /// go of ([`MetaStore::release`]).
-    released: bool,
-    /// Its solution, once something found one.
-    solution: Option<Solution>,
+    closed: Option<Value<'r>>,
+    /// The value of its solution, written in its scope.
+    solution: Option<Value<'r>>,
 }
 
 /// Every meta of a run, in the order they were made.
@@ -149,18 +164,26 @@ struct Entry {
 ///
 /// [`crate::eval::Cx`] (the one store of a run), `lus_elab::ctx::Ctx::fresh_meta`.
 #[derive(Default)]
-pub struct MetaStore {
+pub struct MetaStore<'r> {
     metas: Vec<Entry>,
+    /// The values of each meta from `first` on: those made in the region.
+    values: Vec<Values<'r>>,
+    /// The first meta made in the region.
+    first: u32,
     /// How many metas and how many scope nodes [`MetaStore::release`] let
     /// go of.
     released: (u32, u32),
     /// The tree of scopes: one node per binder the elaborator brought into
     /// scope.
     scopes: Vec<ScopeNode>,
+    /// The values of each scope node from `first_scope` on.
+    scope_values: Vec<ScopeValues<'r>>,
+    /// The first scope node made in the region.
+    first_scope: u32,
     /// The solution each meta older than the newest mark had before it was
     /// solved or unsolved since, oldest change first. A meta made after a mark
     /// needs none: going back to the mark drops it whole.
-    undo: Vec<(MetaId, Option<Solution>)>,
+    undo: Vec<(MetaId, Undone<'r>)>,
     /// How many metas there were at the newest mark. A change to a meta below
     /// it goes into `undo`; with no mark taken it is zero and nothing does.
     watch: u32,
@@ -188,7 +211,7 @@ pub struct MetaStore {
     /// The environments of fresh variables made so far, by their depth:
     /// each holds the variable of every level below it, and shares all but
     /// its last block with the one before it.
-    fresh: RefCell<Vec<Env>>,
+    fresh: RefCell<Vec<Env<'r>>>,
 }
 
 /// A point in the history of a [`MetaStore`], which the store can be taken
@@ -212,9 +235,9 @@ pub struct MetaMark {
     taken_back: u64,
 }
 
-impl MetaStore {
+impl<'r> MetaStore<'r> {
     /// A store that holds nothing.
-    pub fn new() -> MetaStore {
+    pub fn new() -> MetaStore<'r> {
         MetaStore::default()
     }
 
@@ -223,7 +246,7 @@ impl MetaStore {
     /// # Cost
     ///
     /// As [`MetaStore::fresh_in`].
-    pub fn fresh(&mut self, ty: Value, mode: MetaMode, origin: Origin) -> MetaId {
+    pub fn fresh(&mut self, ty: Value<'r>, mode: MetaMode, origin: Origin) -> MetaId {
         self.fresh_in(ty, mode, origin, MetaScope::default())
     }
 
@@ -240,20 +263,25 @@ impl MetaStore {
     /// `lus_elab::ctx::Ctx::fresh_meta`.
     pub fn fresh_in(
         &mut self,
-        ty: Value,
+        ty: Value<'r>,
         mode: MetaMode,
         origin: Origin,
-        scope: MetaScope,
+        scope: MetaScope<'r>,
     ) -> MetaId {
         let id = MetaId::new(count(self.metas.len()));
         self.metas.push(Entry {
-            ty,
             mode,
             origin,
-            scope,
+            node: scope.node,
+            depth: scope.depth,
+            defined: scope.defined,
             kept: OnceCell::new(),
+            solution: None,
+        });
+        self.values.push(Values {
+            ty,
+            env: scope.env,
             closed: None,
-            released: false,
             solution: None,
         });
         id
@@ -271,9 +299,9 @@ impl MetaStore {
     /// # Called by
     ///
     /// `lus_elab::ctx::Ctx::note_hole_site`.
-    pub fn set_closed(&mut self, meta: MetaId, closed: Value) {
-        if let Some(entry) = self.metas.get_mut(meta.index() as usize) {
-            entry.closed = Some(closed);
+    pub fn set_closed(&mut self, meta: MetaId, closed: Value<'r>) {
+        if let Some(values) = self.values_mut(meta) {
+            values.closed = Some(closed);
         }
     }
 
@@ -291,9 +319,9 @@ impl MetaStore {
         &mut self,
         parent: Option<ScopeId>,
         name: Name,
-        ty: Value,
+        ty: Value<'r>,
         mark: Mark,
-        value: Option<Value>,
+        value: Option<Value<'r>>,
     ) -> ScopeId {
         // A transparent binding is in the environment as its value, so no
         // value holds its variable and no solution names it.
@@ -324,11 +352,13 @@ impl MetaStore {
             parent,
             level,
             name,
-            ty,
             mark,
             kept,
             defined,
             jump,
+        });
+        self.scope_values.push(ScopeValues {
+            ty,
             value,
             open: OnceCell::new(),
         });
@@ -387,11 +417,11 @@ impl MetaStore {
         let Some(entry) = self.metas.get(meta.index() as usize) else {
             return false;
         };
-        level.0 < entry.scope.depth.0
+        level.0 < entry.depth.0
             && self
-                .ancestor_at(entry.scope.node, level)
+                .ancestor_at(entry.node, level)
                 .and_then(|node| self.scopes.get(node.0 as usize))
-                .is_some_and(|node| node.kept || entry.scope.defined)
+                .is_some_and(|node| node.kept || entry.defined)
     }
 
     /// True when `env` gives the levels of the scope of `meta` the values
@@ -406,20 +436,20 @@ impl MetaStore {
     /// # Called by
     ///
     /// [`crate::eval::eval_at`].
-    pub fn reads_own_scope(&self, meta: MetaId, env: &Env) -> bool {
+    pub fn reads_own_scope(&self, meta: MetaId, env: &Env<'r>) -> bool {
         let Some(entry) = self.metas.get(meta.index() as usize) else {
             return false;
         };
         // A meta that stands for a term of the source is given the value of
         // each binding it may name, as the environment has it, wherever it
         // is read: its solution names the binding.
-        if entry.scope.defined {
+        if entry.defined {
             return false;
         }
         let Some(Lineage { top, vars }) = env.lineage() else {
             return false;
         };
-        let (mine, depth) = (entry.scope.node, entry.scope.depth);
+        let (mine, depth) = (entry.node, entry.depth);
         let known = top
             .and_then(|top| self.scopes.get(top.0 as usize))
             .map_or(0, |node| node.level.0.saturating_add(1));
@@ -479,7 +509,12 @@ impl MetaStore {
     /// # Called by
     ///
     /// `lus_elab::unify::Solver::solve`, [`solve_with_value`].
-    pub fn solve(&mut self, meta: MetaId, solution: Value, term: TermId) -> Result<(), CoreError> {
+    pub fn solve(
+        &mut self,
+        meta: MetaId,
+        solution: Value<'r>,
+        term: TermId,
+    ) -> Result<(), CoreError> {
         let entry = self
             .metas
             .get_mut(meta.index() as usize)
@@ -487,10 +522,10 @@ impl MetaStore {
         if entry.solution.is_some() {
             return Err(CoreError::AlreadySolved);
         }
-        entry.solution = Some(Solution {
-            value: solution,
-            term,
-        });
+        entry.solution = Some(term);
+        if let Some(values) = self.values_mut(meta) {
+            values.solution = Some(solution);
+        }
         self.changes = self.changes.saturating_add(1);
         if meta.index() < self.watch {
             self.undo.push((meta, None));
@@ -515,7 +550,13 @@ impl MetaStore {
             .metas
             .get_mut(meta.index() as usize)
             .ok_or(CoreError::BadId)?;
-        let was = entry.solution.take();
+        let was = entry.solution.take().map(|term| {
+            (
+                term,
+                self.values_mut(meta)
+                    .and_then(|values| values.solution.take()),
+            )
+        });
         if was.is_some() {
             self.taken_back = self.taken_back.saturating_add(1);
             self.changes = self.changes.saturating_add(1);
@@ -596,10 +637,15 @@ impl MetaStore {
                 break;
             };
             if let Some(entry) = self.metas.get_mut(meta.index() as usize) {
-                entry.solution = was;
+                entry.solution = was.map(|(term, _)| term);
+            }
+            if let Some(values) = self.values_mut(meta) {
+                values.solution = was.and_then(|(_, value)| value);
             }
         }
         self.metas.truncate(mark.count as usize);
+        self.values
+            .truncate((mark.count as usize).saturating_sub(self.first as usize));
         self.taken_back = mark.taken_back;
     }
 
@@ -617,21 +663,32 @@ impl MetaStore {
     /// [`crate::eval::force_borrowed`], `crate::quote::quote_in`,
     /// `crate::zonk::unsolved_in_term`, `crate::zonk::unsolved_in_value`,
     /// `crate::strict::Run::whnf`.
-    pub fn lookup(&self, meta: MetaId) -> Option<&Value> {
+    pub fn lookup(&self, meta: MetaId) -> Option<&Value<'r>> {
         let Some(entry) = self.metas.get(meta.index() as usize) else {
             self.misses.set(self.misses.get().saturating_add(1));
             return None;
         };
-        let solution = entry.solution.as_ref().map(|solution| &solution.value);
-        if solution.is_none() {
-            self.misses.set(self.misses.get().saturating_add(1));
+        // A meta of a definition left behind has its solution as a term
+        // only: it is solved, and no miss.
+        if entry.solution.is_some() {
+            return self
+                .values(meta)
+                .and_then(|values| values.solution.as_ref());
         }
-        if solution.is_none()
-            && let Some(reads) = self.reads.borrow_mut().as_mut()
-        {
+        self.misses.set(self.misses.get().saturating_add(1));
+        if let Some(reads) = self.reads.borrow_mut().as_mut() {
             reads.push(meta);
         }
-        solution
+        None
+    }
+
+    /// True when the meta has a solution, whether its value is here or only
+    /// its term, for a meta of a definition left behind. It does not count
+    /// as a look at the solution.
+    pub fn has_solution(&self, meta: MetaId) -> bool {
+        self.metas
+            .get(meta.index() as usize)
+            .is_some_and(|entry| entry.solution.is_some())
     }
 
     /// Opens a reading: from here on each meta asked for and found with no
@@ -668,15 +725,14 @@ impl MetaStore {
     }
 
     /// The type of a meta, written in its scope.
-    pub fn ty(&self, meta: MetaId) -> Option<&Value> {
-        Some(&self.metas.get(meta.index() as usize)?.ty)
+    pub fn ty(&self, meta: MetaId) -> Option<&Value<'r>> {
+        Some(&self.values(meta)?.ty)
     }
 
     /// The solution of a meta as a term at the depth of its scope, or `None`
     /// when it has none. It does not count as a look at the solution.
     pub fn solution_term(&self, meta: MetaId) -> Option<TermId> {
-        let entry = self.metas.get(meta.index() as usize)?;
-        entry.solution.as_ref().map(|solution| solution.term)
+        self.metas.get(meta.index() as usize)?.solution
     }
 
     /// How many binders the scope of a meta has. A meta nobody made has
@@ -684,7 +740,7 @@ impl MetaStore {
     pub fn depth(&self, meta: MetaId) -> Lvl {
         self.metas
             .get(meta.index() as usize)
-            .map_or(Lvl(0), |entry| entry.scope.depth)
+            .map_or(Lvl(0), |entry| entry.depth)
     }
 
     /// True for a meta that stands for a term of the source, whose solution
@@ -692,19 +748,47 @@ impl MetaStore {
     pub fn names_definitions(&self, meta: MetaId) -> bool {
         self.metas
             .get(meta.index() as usize)
-            .is_some_and(|entry| entry.scope.defined)
+            .is_some_and(|entry| entry.defined)
     }
 
     /// True once the definition of a meta ended and it let go of its scope.
     pub fn is_released(&self, meta: MetaId) -> bool {
-        self.metas
-            .get(meta.index() as usize)
-            .is_some_and(|entry| entry.released)
+        meta.index() < self.released.0 && (meta.index() as usize) < self.metas.len()
     }
 
     /// The scope a meta was made in.
-    pub fn scope(&self, meta: MetaId) -> Option<&MetaScope> {
-        Some(&self.metas.get(meta.index() as usize)?.scope)
+    ///
+    /// # Cost
+    ///
+    /// Constant: the scope is put together from the entry and, for a meta
+    /// made in the region, its environment, one pointer.
+    pub fn scope(&self, meta: MetaId) -> Option<MetaScope<'r>> {
+        let entry = self.metas.get(meta.index() as usize)?;
+        Some(MetaScope {
+            node: entry.node,
+            depth: entry.depth,
+            env: self.values(meta).map_or(Env::empty(), |values| values.env),
+            defined: entry.defined,
+        })
+    }
+
+    /// The values of a meta made in the region, `None` for one of a
+    /// definition left behind.
+    fn values(&self, meta: MetaId) -> Option<&Values<'r>> {
+        let at = meta.index().checked_sub(self.first)?;
+        self.values.get(at as usize)
+    }
+
+    /// The same, to change.
+    fn values_mut(&mut self, meta: MetaId) -> Option<&mut Values<'r>> {
+        let at = meta.index().checked_sub(self.first)?;
+        self.values.get_mut(at as usize)
+    }
+
+    /// The values of a scope node made in the region.
+    fn scope_values(&self, id: ScopeId) -> Option<&ScopeValues<'r>> {
+        let at = id.0.checked_sub(self.first_scope)?;
+        self.scope_values.get(at as usize)
     }
 
     /// The levels of the scope of a meta that a solution may name, the
@@ -728,8 +812,8 @@ impl MetaStore {
         };
         Rc::clone(entry.kept.get_or_init(|| {
             let mut levels: Vec<Lvl> = self
-                .binders(entry.scope.node)
-                .filter(|node| node.kept || entry.scope.defined)
+                .binders(entry.node)
+                .filter(|node| node.kept || entry.defined)
                 .map(|node| node.level)
                 .collect();
             levels.reverse();
@@ -753,35 +837,38 @@ impl MetaStore {
     /// # Called by
     ///
     /// `crate::zonk::solution_of`.
-    pub fn open_env(&self, meta: MetaId) -> Option<Env> {
+    pub fn open_env(&self, region: &'r Region, meta: MetaId) -> Option<Env<'r>> {
         let entry = self.metas.get(meta.index() as usize)?;
-        if entry.released {
+        if self.is_released(meta) {
             return None;
         }
         // A meta that stands for a term of the source may name every binder.
-        if entry.scope.defined {
-            return Some(self.fresh_env(entry.scope.depth));
+        if entry.defined {
+            return Some(self.fresh_env(region, entry.depth));
         }
         let mut asked = Vec::new();
-        let mut at = entry.scope.node;
+        let mut at = entry.node;
         let mut env = Env::empty();
         while let Some(id) = at {
             let node = self.scopes.get(id.0 as usize)?;
-            if let Some(open) = node.open.get() {
-                env = open.clone();
+            let held = self.scope_values(id);
+            if let Some(open) = held.and_then(|held| held.open.get()) {
+                env = *open;
                 break;
             }
-            asked.push(node);
+            asked.push((node, held));
             at = node.parent;
         }
-        for node in asked.into_iter().rev() {
-            let value = match (&node.value, node.kept) {
+        for (node, held) in asked.into_iter().rev() {
+            let value = match (held.and_then(|held| held.value), node.kept) {
                 (_, true) => Value::var(node.level),
-                (Some(value), false) => value.clone(),
+                (Some(value), false) => value,
                 (None, false) => return None,
             };
-            env = env.push(value);
-            let _ = node.open.set(env.clone());
+            env = env.push(region, value);
+            if let Some(held) = held {
+                let _ = held.open.set(env);
+            }
         }
         Some(env)
     }
@@ -796,14 +883,14 @@ impl MetaStore {
     /// # Called by
     ///
     /// [`MetaStore::open_env`], `crate::zonk::solution_of`.
-    pub fn fresh_env(&self, depth: Lvl) -> Env {
+    pub fn fresh_env(&self, region: &'r Region, depth: Lvl) -> Env<'r> {
         let mut fresh = self.fresh.borrow_mut();
         if fresh.is_empty() {
             fresh.push(Env::empty());
         }
         while fresh.len() <= depth.0 as usize {
             let level = Lvl(count(fresh.len()).saturating_sub(1));
-            let next = fresh.last().map(|env| env.push(Value::var(level)));
+            let next = fresh.last().map(|env| env.push(region, Value::var(level)));
             fresh.push(next.unwrap_or_default());
         }
         fresh.get(depth.0 as usize).cloned().unwrap_or_default()
@@ -819,13 +906,24 @@ impl MetaStore {
         let node = self
             .metas
             .get(meta.index() as usize)
-            .and_then(|entry| entry.scope.node);
+            .and_then(|entry| entry.node);
         let mut names: Vec<Name> = self.binders(node).map(|binder| binder.name).collect();
         names.reverse();
         names
     }
 
     /// The binders of a scope, the innermost first.
+    /// The binders from `node` up, each with its id.
+    fn binder_ids(&self, node: Option<ScopeId>) -> impl Iterator<Item = (ScopeId, &ScopeNode)> {
+        std::iter::successors(
+            node.and_then(|id| Some((id, self.scopes.get(id.0 as usize)?))),
+            |(_, node)| {
+                let parent = node.parent?;
+                Some((parent, self.scopes.get(parent.0 as usize)?))
+            },
+        )
+    }
+
     fn binders(&self, node: Option<ScopeId>) -> impl Iterator<Item = &ScopeNode> {
         std::iter::successors(
             node.and_then(|node| self.scopes.get(node.0 as usize)),
@@ -857,7 +955,7 @@ impl MetaStore {
     ///
     /// `crate::quote::quote_in`, [`crate::zonk::zonk_at`].
     pub fn is_solved(&self, meta: MetaId) -> bool {
-        self.lookup(meta).is_some()
+        self.lookup(meta).is_some() || self.has_solution(meta)
     }
 
     /// How many metas the store holds.
@@ -887,6 +985,14 @@ impl MetaStore {
         for entry in self.metas.iter_mut().skip(from as usize) {
             entry.solution = None;
         }
+        let first = self.first;
+        for values in self
+            .values
+            .iter_mut()
+            .skip(from.saturating_sub(first) as usize)
+        {
+            values.solution = None;
+        }
         self.removals = self.removals.saturating_add(1);
         self.changes = self.changes.saturating_add(1);
         self.release();
@@ -908,18 +1014,58 @@ impl MetaStore {
     /// `lus_elab::ctx::Ctx::begin_definition`.
     pub fn release(&mut self) {
         let (metas, scopes) = self.released;
-        for entry in self.metas.iter_mut().skip(metas as usize) {
-            entry.scope.env = Env::empty();
-            entry.closed = None;
-            entry.released = true;
+        for values in self
+            .values
+            .iter_mut()
+            .skip(metas.saturating_sub(self.first) as usize)
+        {
+            values.env = Env::empty();
+            values.closed = None;
         }
         let blank = Value::Integer(crate::integer::IntegerType::U64, 0);
-        for node in self.scopes.iter_mut().skip(scopes as usize) {
-            node.ty = blank.clone();
-            node.value = None;
-            node.open = OnceCell::new();
+        let skip = scopes.saturating_sub(self.first_scope) as usize;
+        for held in self.scope_values.iter_mut().skip(skip) {
+            held.ty = blank;
+            held.value = None;
+            held.open = OnceCell::new();
         }
         self.released = (count(self.metas.len()), count(self.scopes.len()));
+    }
+
+    /// The store over another region: every meta keeps its id, its mode, its
+    /// origin, its scope by depth and node, and its solution as a term. What
+    /// it held as values, its type, the value of its solution and what it read
+    /// of its scope, is left behind with the region, as [`MetaStore::release`]
+    /// lets go of the scope. A meta of a definition left behind reads its
+    /// solution through the term ([`crate::eval::solved`]).
+    ///
+    /// # Cost
+    ///
+    /// Constant: the metas and the scope nodes move over, and the values of
+    /// those made in the region are dropped with it.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::Cx::rebrand`].
+    pub fn rebrand<'q>(self) -> MetaStore<'q> {
+        let released = (count(self.metas.len()), count(self.scopes.len()));
+        MetaStore {
+            metas: self.metas,
+            values: Vec::new(),
+            first: released.0,
+            released,
+            scopes: self.scopes,
+            scope_values: Vec::new(),
+            first_scope: released.1,
+            undo: Vec::new(),
+            watch: 0,
+            taken_back: self.taken_back,
+            changes: self.changes,
+            removals: self.removals,
+            misses: self.misses,
+            reads: RefCell::new(None),
+            fresh: RefCell::new(Vec::new()),
+        }
     }
 }
 
@@ -937,13 +1083,8 @@ impl MetaStore {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::solve`, `lus_decide::closed::atom_type`.
-pub fn closed_type(cx: &mut Cx, meta: MetaId) -> Result<Value, CoreError> {
-    if let Some(closed) = cx
-        .metas()
-        .metas
-        .get(meta.index() as usize)
-        .and_then(|entry| entry.closed.clone())
-    {
+pub fn closed_type<'r>(cx: &mut Cx<'r>, meta: MetaId) -> Result<Value<'r>, CoreError> {
+    if let Some(closed) = cx.metas().values(meta).and_then(|values| values.closed) {
         return Ok(closed);
     }
     if cx.metas().is_released(meta) {
@@ -955,9 +1096,15 @@ pub fn closed_type(cx: &mut Cx, meta: MetaId) -> Result<Value, CoreError> {
     let (node, defined) = (scope.node, scope.defined);
     let binders: Vec<(Lvl, Name, Value, Mark)> = cx
         .metas()
-        .binders(node)
-        .filter(|binder| binder.kept || defined)
-        .map(|binder| (binder.level, binder.name, binder.ty.clone(), binder.mark))
+        .binder_ids(node)
+        .filter(|(_, binder)| binder.kept || defined)
+        .map(|(id, binder)| {
+            let ty = cx.metas().scope_values(id).map_or(
+                Value::Integer(crate::integer::IntegerType::U64, 0),
+                |held| held.ty,
+            );
+            (binder.level, binder.name, ty, binder.mark)
+        })
         .collect();
     closed_over(cx, depth, binders.into_iter().rev().collect(), &ty)
 }
@@ -974,12 +1121,12 @@ pub fn closed_type(cx: &mut Cx, meta: MetaId) -> Result<Value, CoreError> {
 /// # Called by
 ///
 /// [`closed_type`], `lus_elab::ctx::Ctx::closed_over`.
-pub fn closed_over(
-    cx: &mut Cx,
+pub fn closed_over<'r>(
+    cx: &mut Cx<'r>,
     depth: Lvl,
-    binders: Vec<(Lvl, Name, Value, Mark)>,
-    ty: &Value,
-) -> Result<Value, CoreError> {
+    binders: Vec<(Lvl, Name, Value<'r>, Mark)>,
+    ty: &Value<'r>,
+) -> Result<Value<'r>, CoreError> {
     let mut places: Vec<Option<Lvl>> = vec![None; depth.0 as usize];
     for (place, (level, ..)) in binders.iter().enumerate() {
         if let Some(slot) = places.get_mut(level.0 as usize) {
@@ -1030,7 +1177,7 @@ pub fn closed_over(
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::solve`.
-pub fn opened(cx: &Cx, meta: MetaId, closed: Value) -> Result<Value, CoreError> {
+pub fn opened<'r>(cx: &Cx<'r>, meta: MetaId, closed: Value<'r>) -> Result<Value<'r>, CoreError> {
     let kept = cx.metas().kept(meta);
     if kept.is_empty() {
         return Ok(closed);
@@ -1040,7 +1187,7 @@ pub fn opened(cx: &Cx, meta: MetaId, closed: Value) -> Result<Value, CoreError> 
         .iter()
         .map(|level| env.at_level(*level).cloned().ok_or(CoreError::BadId))
         .collect::<Result<_, _>>()?;
-    crate::eval::apply(cx, closed, Args::from(args))
+    crate::eval::apply(cx, closed, cx.region().run(args))
 }
 
 /// A meta written with the variables of its scope, where it stands under
@@ -1055,7 +1202,7 @@ pub fn opened(cx: &Cx, meta: MetaId, closed: Value) -> Result<Value, CoreError> 
 /// # Called by
 ///
 /// [`crate::weaken::rename`], `lus_elab::matching::Inline::term`.
-pub fn scope_written(cx: &mut Cx, meta: MetaId, depth: Lvl) -> Result<TermId, CoreError> {
+pub fn scope_written<'r>(cx: &mut Cx<'r>, meta: MetaId, depth: Lvl) -> Result<TermId, CoreError> {
     let kept = cx.metas().kept(meta);
     let mut vars = Vec::with_capacity(kept.len());
     for level in kept.iter() {
@@ -1078,7 +1225,11 @@ pub fn scope_written(cx: &mut Cx, meta: MetaId, depth: Lvl) -> Result<TermId, Co
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::solve`, `lus_elab::ctx::Ctx`.
-pub fn solve_with_value(cx: &mut Cx, meta: MetaId, value: Value) -> Result<(), CoreError> {
+pub fn solve_with_value<'r>(
+    cx: &mut Cx<'r>,
+    meta: MetaId,
+    value: Value<'r>,
+) -> Result<(), CoreError> {
     let depth = cx.metas().depth(meta);
     let term = crate::quote::quote(cx, depth, &value, crate::quote::QuoteMode::Folded)?;
     cx.metas_mut().solve(meta, value, term)
@@ -1089,7 +1240,7 @@ mod tests {
     use super::*;
     use crate::ids::{LevelId, Lvl};
 
-    fn a_type() -> Value {
+    fn a_type<'r>() -> Value<'r> {
         Value::Sort(LevelId::new(0), crate::term::SortClass::Any)
     }
 

@@ -20,6 +20,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{GlobalId, Lvl, Mark, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
+use lus_core::region::Region;
 use lus_core::testing::Prelude;
 use lus_core::value::{Elim, Env, Head, Value};
 use lus_decide::omega::{Decision, decide};
@@ -231,9 +232,9 @@ impl Fixture {
 
     /// The context the terms are read in. The builder makes no more terms
     /// after it.
-    fn take_cx(&mut self) -> (Cx, LevelGraph) {
+    fn take_cx<'r>(&mut self, region: &'r Region) -> (Cx<'r>, LevelGraph) {
         let levels = self.p.b.level_graph();
-        (self.p.b.take_cx(), levels)
+        (self.p.b.take_cx(region), levels)
     }
 }
 
@@ -349,15 +350,23 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 }
 
 /// The value of a term under the six names.
-fn value(cx: &Cx, term: TermId) -> Value {
-    let env = (0..DEPTH).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))));
+fn value<'r>(cx: &Cx<'r>, term: TermId) -> Value<'r> {
+    let region = cx.region();
+    let env = (0..DEPTH).fold(Env::empty(), |env, level| {
+        env.push(region, Value::var(Lvl(level)))
+    });
     ok(eval(cx, &env, term))
 }
 
 /// The problem of a goal under its hypotheses.
-fn read(cx: &mut Cx, levels: &mut LevelGraph, goal: TermId, hypotheses: &[TermId]) -> Translated {
+fn read<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    goal: TermId,
+    hypotheses: &[TermId],
+) -> Translated<'r> {
     let goal = value(cx, goal);
-    let hypotheses: Vec<(TermId, Value)> =
+    let hypotheses: Vec<(TermId, Value<'r>)> =
         hypotheses.iter().map(|ty| (*ty, value(cx, *ty))).collect();
     match ok(translate(cx, levels, Lvl(DEPTH), &goal, &hypotheses)) {
         Ok(translated) => translated,
@@ -449,10 +458,11 @@ fn given(translated: &Translated, values: &[Rational]) -> Given {
 /// when it is proved, and otherwise what the counterexample gives the names,
 /// after it was seen to meet every hypothesis and to break the goal.
 fn decided(goal: &Prop, hypotheses: &[Prop]) -> Option<Given> {
+    let region = Region::new();
     let mut f = Fixture::new();
     let goal_term = f.prop(goal);
     let hypothesis_terms: Vec<TermId> = hypotheses.iter().map(|prop| f.prop(prop)).collect();
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let translated = read(&mut cx, &mut levels, goal_term, &hypothesis_terms);
     settled(&translated, goal, hypotheses)
 }
@@ -607,9 +617,10 @@ fn an_order_of_two_literals_is_decided_as_it_stands() {
 /// A goal over `Nat` under hypotheses, each made with the fixture, decided.
 /// True when it is proved.
 fn sizes_proved(make: impl Fn(&mut Fixture) -> (TermId, Vec<TermId>)) -> bool {
+    let region = Region::new();
     let mut f = Fixture::new();
     let (goal, hypotheses) = make(&mut f);
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let translated = read(&mut cx, &mut levels, goal, &hypotheses);
     matches!(answer(&translated), Answer::Proved)
 }
@@ -754,6 +765,7 @@ fn five_thousand_small_goals_over_parts_are_proved_or_broken() {
         .collect();
     // Every term is made before the first is read: the builder gives its
     // context away once.
+    let region = Region::new();
     let mut f = Fixture::new();
     let terms: Vec<(TermId, Vec<TermId>)> = written
         .iter()
@@ -762,7 +774,7 @@ fn five_thousand_small_goals_over_parts_are_proved_or_broken() {
             (f.prop(goal), hypotheses)
         })
         .collect();
-    let (mut cx, mut levels) = f.take_cx();
+    let (mut cx, mut levels) = f.take_cx(&region);
     let (mut proofs, mut broken) = (0usize, 0usize);
     for ((goal, hypotheses), (goal_term, hypothesis_terms)) in written.iter().zip(&terms) {
         let translated = read(&mut cx, &mut levels, *goal_term, hypothesis_terms);

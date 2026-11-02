@@ -34,7 +34,8 @@ fn a_type_that_is_not_unfolded_may_hold_an_array() {
     let cells = m.b.declare("cells", hidden);
     let cells = m.b.global(cells);
     let mut levels = m.b.level_graph();
-    let mut cx = m.b.take_cx();
+    let region = lus_core::region::Region::new();
+    let mut cx = m.b.take_cx(&region);
     let env = Env::empty();
     let (hidden, cells) = (ok(eval(&cx, &env, hidden)), ok(eval(&cx, &env, cells)));
     let answer = ok(filled(

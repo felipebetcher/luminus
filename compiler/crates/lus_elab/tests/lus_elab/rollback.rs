@@ -54,7 +54,7 @@ fn session(text: &str) -> (Session, Ctors) {
 }
 
 /// A run over `main.lus`, with `Nat` and `Unit` behind their axioms.
-fn elaborated<'s>(session: &'s Session, ctors: &Ctors) -> Elaboration<'s> {
+fn elaborated<'s>(session: &'s Session, ctors: &Ctors) -> Elaboration<'s, 'static> {
     let (zero, succ, unit) = (ctors.zero, ctors.succ, ctors.unit);
     top::elaborate_with(session, move |ctx| {
         elab_lib::with_nat(ctx, zero, succ);
@@ -101,7 +101,7 @@ fn target(session: &Session, name: &str) -> Target {
 }
 
 /// Starts the definition the way the top level does.
-fn begin(ctx: &mut Ctx, session: &Session, target: &Target) {
+fn begin(ctx: &mut Ctx<'_, '_>, session: &Session, target: &Target) {
     let item = &session.items(target.item.module)[target.item.index as usize];
     ctx.set_module(target.item.module);
     ctx.set_statement(target.statement);
@@ -120,7 +120,11 @@ fn begin(ctx: &mut Ctx, session: &Session, target: &Target) {
 /// The value of the definition, checked against a type when one is given and
 /// inferred otherwise, and the end of the definition: the core with every
 /// solved unknown written out, as the top level stores it.
-fn value(ctx: &mut Ctx, target: &Target, expected: Option<&Value>) -> Elab<TermId> {
+fn value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    target: &Target,
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, TermId> {
     let term = match expected {
         Some(expected) => check(ctx, target.value, expected)?,
         None => infer(ctx, target.value)?.0,
@@ -130,7 +134,11 @@ fn value(ctx: &mut Ctx, target: &Target, expected: Option<&Value>) -> Elab<TermI
 }
 
 /// The same, as the core is printed, or the diagnostic of the error.
-fn attempt(ctx: &mut Ctx, target: &Target, expected: Option<&Value>) -> Result<Core, Diagnostic> {
+fn attempt<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    target: &Target,
+    expected: Option<&Value<'r>>,
+) -> Result<Core, Diagnostic> {
     match value(ctx, target, expected) {
         Ok(term) => Ok(Core {
             term,
@@ -178,7 +186,7 @@ struct Trace {
     meta_base: u32,
 }
 
-fn trace(ctx: &Ctx) -> Trace {
+fn trace(ctx: &Ctx<'_, '_>) -> Trace {
     let metas = ctx.cx().metas();
     Trace {
         terms: ctx.cx().store().term_count(),
@@ -201,18 +209,18 @@ fn trace(ctx: &Ctx) -> Trace {
 }
 
 /// The type `Nat`, as the elaborator reads it.
-fn nat(ctx: &mut Ctx, session: &Session) -> Value {
+fn nat<'r>(ctx: &mut Ctx<'_, 'r>, session: &Session) -> Value<'r> {
     type_named(ctx, session, "Nat")
 }
 
 /// The type `Unit`, as the elaborator reads it.
-fn unit(ctx: &mut Ctx, session: &Session) -> Value {
+fn unit<'r>(ctx: &mut Ctx<'_, 'r>, session: &Session) -> Value<'r> {
     type_named(ctx, session, "Unit")
 }
 
 /// A type of the prelude by its name: the value of the global its item
 /// declares.
-fn type_named(ctx: &mut Ctx, session: &Session, name: &str) -> Value {
+fn type_named<'r>(ctx: &mut Ctx<'_, 'r>, session: &Session, name: &str) -> Value<'r> {
     let module = session.module_by_name("std.prelude").expect("the prelude");
     let index = session
         .items(module)
@@ -408,9 +416,9 @@ fn a_rewind_puts_back_the_equations_that_waited_and_the_unknowns_they_solved() {
         panic!("an unknown stands for itself");
     };
     let zero = constructor(ctx, "zero", Vec::new());
-    let one = constructor(ctx, "succ", vec![zero.clone()]);
+    let one = constructor(ctx, "succ", vec![zero]);
     let applied =
-        lus_core::eval::apply(ctx.cx(), f.clone(), vec![zero].into()).expect("an application");
+        lus_core::eval::apply(ctx.cx(), f, ctx.cx().region().run([zero])).expect("an application");
     assert!(ctx.unify(origin, &applied, &one).is_ok());
     assert_eq!(ctx.unifier().postponed(), 1, "the equation waits");
     let inner = ctx.checkpoint();
@@ -449,12 +457,14 @@ fn a_rewind_forgets_what_the_search_read_of_a_token_after_the_checkpoint() {
     let origin = Origin::CHECKER;
     let nat = nat(ctx, &session);
     let unit = unit(ctx, &session);
-    let holds = |ctx: &mut Ctx, ty: &Value| done(lus_elab::tokens::holds(ctx, ty), "a search");
+    let holds = |ctx: &mut Ctx<'_, 'static>, ty: &Value<'static>| {
+        done(lus_elab::tokens::holds(ctx, ty), "a search")
+    };
     // A token whose type is an unknown answers no request.
     let (_, ty) = done(ctx.fresh_type_meta(origin), "an unknown type");
     ctx.set_position(Position::Runtime);
     let name = ctx.no_name();
-    ctx.push_bound(None, name, ty.clone(), Some(Mark::Tracked));
+    ctx.push_bound(None, name, ty, Some(Mark::Tracked));
     assert!(!holds(ctx, &unit));
     let before = ctx.checkpoint();
     // The unknown is `Unit`: the token is read as one, twice, and the
@@ -475,7 +485,7 @@ fn a_rewind_forgets_what_the_search_read_of_a_token_after_the_checkpoint() {
 }
 
 /// A constructor of `Nat` applied to its fields, as a value.
-fn constructor(ctx: &Ctx, name: &str, fields: Vec<Value>) -> Value {
+fn constructor<'r>(ctx: &Ctx<'_, 'r>, name: &str, fields: Vec<Value<'r>>) -> Value<'r> {
     let signature = ctx.cx().signature();
     let nat = signature
         .builtins()
@@ -491,5 +501,5 @@ fn constructor(ctx: &Ctx, name: &str, fields: Vec<Value>) -> Value {
             })
         })
         .expect("the constructor");
-    Value::Ctor(ctor, fields.into())
+    Value::Ctor(ctor, ctx.cx().region().run(fields))
 }

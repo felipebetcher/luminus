@@ -26,7 +26,7 @@ use crate::top::Elaboration;
 /// The definitions of one module, in source order. An `extern`, an `axiom`
 /// and a definition that failed have no body and write their type alone, with
 /// the word that declares them.
-pub fn print_module(run: &mut Elaboration, module: ModuleId) -> String {
+pub fn print_module<'r>(run: &mut Elaboration<'_, 'r>, module: ModuleId) -> String {
     let wanted: Vec<(String, GlobalKind, GlobalId, TermId, Option<TermId>)> = run
         .definitions()
         .iter()
@@ -79,7 +79,7 @@ pub fn print_module(run: &mut Elaboration, module: ModuleId) -> String {
 /// What the passes found out about one definition, written after its name:
 /// whether it only works erased, and whether it may not end (`lang.md` 1.2
 /// and 2.8). A definition no pass reached shows neither.
-fn inferred(run: &Elaboration, global: GlobalId) -> String {
+fn inferred<'r>(run: &Elaboration<'_, 'r>, global: GlobalId) -> String {
     let info = run.check_info();
     let at = global.index() as usize;
     let mut out = String::new();
@@ -130,7 +130,7 @@ impl InferredMarks for Marks<'_> {
 /// The order is the order the checker found the holes in, which is the order
 /// of the definitions and then of the unknowns inside one, so the same source
 /// gives the same bytes.
-pub fn print_holes(run: &mut Elaboration, file: FileId, sources: &SourceMap) -> String {
+pub fn print_holes<'r>(run: &mut Elaboration<'_, 'r>, file: FileId, sources: &SourceMap) -> String {
     let mut out = String::new();
     for hole in holes::reported(run.ctx_mut()) {
         if hole.loc.file != file {
@@ -158,7 +158,7 @@ pub fn print_holes(run: &mut Elaboration, file: FileId, sources: &SourceMap) -> 
 /// One closed term as the dump writes it: every solved unknown replaced, and
 /// every implicit argument and every motive shown. The motive is
 /// the one thing a `match` cannot be read back from, so the dump carries it.
-fn written(run: &mut Elaboration, term: TermId) -> String {
+fn written<'r>(run: &mut Elaboration<'_, 'r>, term: TermId) -> String {
     let term = match zonk(run.ctx_mut().cx_mut(), Lvl(0), term) {
         Ok(term) => term,
         Err(_) => term,
