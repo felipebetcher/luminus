@@ -16,22 +16,30 @@
 //!   no unsolved unknown is kept so.
 //! - A solution that is taken back. What is kept says how many were taken
 //!   back when it was read, and is read again when the count moved.
-//! - What a branch says of a variable. The type and the value of a local
-//!   mention no variable past it, so what is kept says which definition at
-//!   or below the level of the local was the innermost one, and is read
-//!   again under any other. A definition that the read went through names
-//!   variables past the local, the fields of a pattern, and may hold an
-//!   unknown: a read that went through one is not kept so.
+//! - What a branch says of a variable. A read notes each variable whose
+//!   definition it asked for ([`lus_core::eval::Cx::open_def_reading`]),
+//!   and is read again only where one of them is defined otherwise. A branch
+//!   that defines a variable the read never forced leaves what it found. A
+//!   read that looked at the definitions some other way, as a value kept
+//!   under the whole stack, says which definition at or below the level of
+//!   the local was the innermost one, and is read again under any other. A
+//!   definition that the read went through names variables past the local,
+//!   the fields of a pattern, and may hold an unknown: a read that went
+//!   through one is not kept so.
 //!
 //! A read that is not kept so, one through a definition or of a type or a
 //! value that holds an unknown, is kept with what it stood on: the
-//! definitions in force, the solutions and the store, each by a stamp that
-//! moves when it changes. It is read again once one moved. A read through
-//! definitions that, with the type and the value of the local, mention no
-//! unknown is kept with the definitions and the store alone: what is
-//! solved elsewhere changes nothing it found, but a node it found may be
-//! overwritten, or handed out again once the store goes back. A read that
-//! made an unknown or changed a solution or the store is not kept.
+//! definitions it asked for, or all of them as above; the unknowns it found
+//! unsolved, and the count of solutions taken back; and the nodes the store
+//! held when it was read. It is read again once one of those changed: one of
+//! those unknowns is solved, a solution is taken back, or a node it may have
+//! found is overwritten or handed out again once the store goes back. An
+//! overwrite of a node added after the read, as the node of a later request,
+//! changes nothing it found ([`lus_core::store::TermStore::stands`]). A read
+//! through definitions that, with the type and the value of the local,
+//! mention no unknown is kept with the definitions and the store alone:
+//! what is solved elsewhere changes nothing it found. A read that made an
+//! unknown or changed a solution or the store is not kept.
 //!
 //! Whether the type of a local is a goal form (`lang.md` 3.1) is kept the
 //! same way: each hole asks it of each local in scope. So is the hypothesis
@@ -65,8 +73,10 @@ use crate::holes::decides_a_hole;
 /// # Invariants
 ///
 /// Holds what one read of one local found, with no use noted, and is valid only
-/// where `under`, or `exactly` when the read stood on more than the local, still
-/// holds: the read is made again when it does not.
+/// where [`Walked::holds`] says so: `under`, or `exactly` when the read stood on
+/// more than the local, with `asked` in place of the definitions they name when
+/// the read asked for definitions by level only. The read is made again when it
+/// does not hold.
 pub(crate) struct Walked {
     /// The tokens, with no use noted.
     candidates: Vec<Candidate>,
@@ -78,14 +88,34 @@ pub(crate) struct Walked {
     under: Under,
     /// For a read that stood on more than the local, what it stood on.
     exactly: Option<Exactly>,
+    /// The local definitions the read asked for, where it asked for them
+    /// by level only: each level, with the number of the definition it
+    /// found there, or none. `None` where it looked at the definitions
+    /// otherwise, and stands on all of them, as `under` and `exactly` say.
+    asked: Option<Rc<[AskedDef]>>,
 }
+
+/// A level whose definition a read asked for, with the number of the
+/// definition it found there, or none.
+type AskedDef = (u32, Option<u64>);
 
 impl Walked {
     /// Whether a read now finds what this one found.
-    fn holds(&self, ctx: &Ctx, now: Under) -> bool {
-        match self.exactly {
-            Some(exactly) => exactly.holds(Exactly::now(ctx)),
-            None => self.under == now,
+    ///
+    /// A read stands on the definitions it asked for and on no other: a
+    /// branch that defines a variable the read never forced leaves it as
+    /// it was (`lang.md` 2.6).
+    fn holds(&self, ctx: &Ctx, now: Under, defs: &Defs) -> bool {
+        let asked_holds = |asked: &[AskedDef]| {
+            asked
+                .iter()
+                .all(|(level, number)| defs.def_of(*level) == *number)
+        };
+        match (&self.exactly, &self.asked) {
+            (Some(exactly), Some(asked)) => exactly.holds_but_defs(ctx) && asked_holds(asked),
+            (Some(exactly), None) => exactly.holds(ctx),
+            (None, Some(asked)) => self.under.taken_back == now.taken_back && asked_holds(asked),
+            (None, None) => self.under == now,
         }
     }
 }
@@ -97,31 +127,57 @@ impl Walked {
 /// unknown stands on the definitions and the store alone: no solution
 /// changes what it found, and `solutions` is `None`. The store still counts,
 /// since the nodes the read found change when it is overwritten or goes
-/// back.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// back: only the nodes it held when the read was made, so an overwrite of
+/// a node added after it, as the node of a later request, leaves it.
+#[derive(Clone)]
 struct Exactly {
     defs: Option<lus_core::eval::DefStamp>,
-    solutions: Option<u64>,
-    store: u64,
+    solutions: Option<Solutions>,
+    store: lus_core::store::StoreStamp,
+    /// How many times a solution was taken back, where it was read.
+    removals: u64,
+}
+
+/// What a read that met an unknown stands on of the solutions: the unknowns
+/// it found unsolved, and that no solution was taken back. A solution given
+/// to another unknown changes nothing it read.
+#[derive(Clone)]
+struct Solutions {
+    removals: u64,
+    unsolved: Rc<[lus_core::ids::MetaId]>,
+}
+
+impl Solutions {
+    fn holds(&self, ctx: &Ctx) -> bool {
+        let metas = ctx.cx().metas();
+        metas.removals() == self.removals
+            && self.unsolved.iter().all(|meta| !metas.has_solution(*meta))
+    }
 }
 
 impl Exactly {
-    fn now(ctx: &Ctx) -> Exactly {
+    fn now(ctx: &Ctx, solutions: Option<Solutions>) -> Exactly {
         Exactly {
             defs: ctx.cx().innermost_def(),
-            solutions: Some(ctx.cx().metas().changes()),
-            store: ctx.cx().store().rewrites(),
+            solutions,
+            store: ctx.cx().store().stamp(),
+            removals: ctx.cx().metas().removals(),
         }
     }
 
-    /// Whether a read under this still finds what it found, where `now`
-    /// stands.
-    fn holds(self, now: Exactly) -> bool {
-        self.defs == now.defs
-            && self
-                .solutions
-                .is_none_or(|solutions| now.solutions == Some(solutions))
-            && self.store == now.store
+    /// Whether a read under this still finds what it found where the
+    /// context stands.
+    fn holds(&self, ctx: &Ctx) -> bool {
+        self.defs == ctx.cx().innermost_def() && self.holds_but_defs(ctx)
+    }
+
+    /// The same, for a read that says itself which definitions it stands
+    /// on.
+    fn holds_but_defs(&self, ctx: &Ctx) -> bool {
+        self.solutions
+            .as_ref()
+            .is_none_or(|solutions| solutions.holds(ctx))
+            && ctx.cx().store().stands(self.store)
     }
 }
 
@@ -272,6 +328,9 @@ pub(crate) struct Defs {
     /// below the level, which is the innermost of them: a number only goes
     /// up.
     innermost: Vec<(u32, u64)>,
+    /// Sorted by level, one entry for each level defined: the number of the
+    /// innermost definition of that level.
+    by_level: Vec<(u32, u64)>,
 }
 
 impl Defs {
@@ -288,12 +347,34 @@ impl Defs {
             .map(|(level, number)| (level.0, number))
             .collect();
         innermost.sort_unstable();
+        // A number only goes up, so the innermost definition of a level is
+        // the last of its run.
+        let mut by_level: Vec<(u32, u64)> = Vec::with_capacity(innermost.len());
+        for (level, number) in &innermost {
+            match by_level.last_mut() {
+                Some(last) if last.0 == *level => last.1 = *number,
+                _ => by_level.push((*level, *number)),
+            }
+        }
         let mut greatest = 0u64;
         for (_, number) in innermost.iter_mut() {
             greatest = greatest.max(*number);
             *number = greatest;
         }
-        Defs { innermost }
+        Defs {
+            innermost,
+            by_level,
+        }
+    }
+
+    /// The number of the innermost definition of a level, or `None` where
+    /// no definition of it is in force.
+    fn def_of(&self, level: u32) -> Option<u64> {
+        let at = self
+            .by_level
+            .binary_search_by_key(&level, |(at, _)| *at)
+            .ok()?;
+        self.by_level.get(at).map(|(_, number)| *number)
     }
 
     /// The lowest level at which the definitions in force differ from
@@ -759,7 +840,7 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
     }
     let now = Under::at(ctx, defs, local.level);
     if let Some(kept) = ctx.kept(at).and_then(|kept| kept.of(fact))
-        && kept.holds(ctx, now)
+        && kept.holds(ctx, now, defs)
     {
         let kept = Rc::clone(kept);
         debug_assert!(
@@ -787,9 +868,34 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
     let pushed = local.pushed();
     let ty = local.ty.clone();
     let reads = ctx.cx().def_reads();
-    let before = (Exactly::now(ctx), ctx.cx().metas().count());
-    let found = read_under(ctx, local.level, &value, &ty, held)?;
+    let moved = |ctx: &Ctx| {
+        let cx = ctx.cx();
+        (
+            cx.innermost_def(),
+            cx.metas().changes(),
+            cx.store().rewrites(),
+            cx.metas().count(),
+        )
+    };
+    let before = (Exactly::now(ctx, None), moved(ctx));
+    // The read notes which definitions it asks for and which unknowns it
+    // finds unsolved: it is read again only where one of those changes.
+    let outer = ctx.cx().open_def_reading();
+    ctx.cx().metas().begin_reading();
+    let found = read_under(ctx, local.level, &value, &ty, held);
+    let unsolved = ctx.cx().metas().end_reading();
+    let reading = ctx.cx().close_def_reading(outer);
+    let found = found?;
     let through = ctx.cx().def_reads() != reads;
+    let asked: Option<Rc<[AskedDef]>> = (!reading.whole).then(|| {
+        let mut levels: Vec<u32> = reading.levels.iter().map(|level| level.0).collect();
+        levels.sort_unstable();
+        levels.dedup();
+        levels
+            .into_iter()
+            .map(|level| (level, defs.def_of(level)))
+            .collect()
+    });
     // An unknown that is solved later may give the type a former, or a
     // field a class: what mentions none is kept under `now`. Anything else,
     // and a type too deep to write out, is kept under what it stood on,
@@ -797,17 +903,19 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
     let known = !through
         && crate::equal_types::is_known(ctx, &ty).unwrap_or(false)
         && (!defined || crate::equal_types::is_known(ctx, &value).unwrap_or(false));
-    let left_as_found = (Exactly::now(ctx), ctx.cx().metas().count()) == before;
+    let left_as_found = moved(ctx) == before.1;
     // A read through definitions stands on them and the store alone where
     // neither they nor the local mention an unknown.
     let exactly = match known {
         true => None,
-        false if through && settled(ctx, &ty, defined.then_some(&value)) => Some(Exactly {
-            defs: before.0.defs,
-            solutions: None,
-            store: before.0.store,
+        false if through && settled(ctx, &ty, defined.then_some(&value)) => Some(before.0),
+        false => Some(Exactly {
+            solutions: Some(Solutions {
+                removals: before.0.removals,
+                unsolved: Rc::from(unsolved),
+            }),
+            ..before.0
         }),
-        false => Some(before.0),
     };
     let walked = Rc::new(Walked {
         candidates: found.candidates,
@@ -815,6 +923,7 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
         cut: found.cut,
         under: now,
         exactly,
+        asked,
     });
     if known || left_as_found {
         ctx.keep(at, pushed, |kept| kept.set(fact, Rc::clone(&walked)));

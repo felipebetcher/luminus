@@ -43,6 +43,22 @@ struct Def {
     number: u64,
 }
 
+/// What a reading of the local definitions asked of them, while it was
+/// open ([`Cx::open_def_reading`]).
+///
+/// What the reading found is what it finds again wherever each level of
+/// `levels` has the definition it had, or none where it had none: no other
+/// definition was looked at. Where `whole` is set it looked at the stack
+/// some other way, and stands on all of it.
+#[derive(Clone, Default, Debug)]
+pub struct DefReading {
+    /// The levels whose definition was asked for, found or not, in the
+    /// order asked, with repeats.
+    pub levels: Vec<Lvl>,
+    /// Whether the stack was looked at otherwise than by level.
+    pub whole: bool,
+}
+
 /// What a cached value rests on: one local definition, by its place on the
 /// stack and the number it was pushed with. The stack cannot change
 /// below a place without changing what is at that place, so this pair stands
@@ -430,6 +446,9 @@ pub struct Cx {
     /// or not. What was computed while it stayed the same holds under any
     /// definitions.
     def_asks: Cell<u64>,
+    /// While a reading of the definitions is open ([`Cx::open_def_reading`]),
+    /// what it asked of them.
+    def_reading: RefCell<Option<DefReading>>,
     /// How many calls may still be applied before the evaluation is cut
     /// short. A function that calls itself twice at each step goes no
     /// deeper than its argument and still never ends, so the depth alone is
@@ -493,6 +512,7 @@ impl Cx {
             forces: Cell::new(0),
             def_reads: Cell::new(0),
             def_asks: Cell::new(0),
+            def_reading: RefCell::new(None),
             work: Cell::new(None),
             next_number: Cell::new(0),
             program: Vec::new(),
@@ -1043,12 +1063,50 @@ impl Cx {
     /// A scan of the stack from the innermost definition: linear in the number
     /// in force, at worst. It counts a look at the stack, and one read when it
     /// finds one, which is what tells a cache that its value rests on a
-    /// definition. [`force_loop`] calls it for every variable it forces.
+    /// definition. While a reading is open ([`Cx::open_def_reading`]) it notes
+    /// the level, found or not, and does not make the reading stand on the
+    /// whole stack. [`force_loop`] calls it for every variable it forces.
     pub fn def(&self, level: Lvl) -> Option<&Value> {
-        self.ask_defs();
+        self.def_asks.set(self.def_asks.get().saturating_add(1));
+        if let Some(reading) = self.def_reading.borrow_mut().as_mut() {
+            reading.levels.push(level);
+        }
         let found = self.defs.iter().rev().find(|def| def.level == level)?;
-        self.count_def_read();
+        self.def_reads.set(self.def_reads.get().saturating_add(1));
         Some(&found.value)
+    }
+
+    /// Opens a reading of the definitions: from here until
+    /// [`Cx::close_def_reading`], each level whose definition is asked for is
+    /// noted, and so is any other look at the stack. It gives back the
+    /// reading that was open around it, which the close takes.
+    ///
+    /// # Cost
+    ///
+    /// Constant. While a reading is open each look at the stack costs one
+    /// push more.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::tokens::scope::under`.
+    pub fn open_def_reading(&self) -> Option<DefReading> {
+        self.def_reading.replace(Some(DefReading::default()))
+    }
+
+    /// Closes the reading [`Cx::open_def_reading`] opened, and gives what it
+    /// asked. The reading open around it asked the same, and is open again.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the levels the reading noted, which it copies into the one
+    /// around it.
+    pub fn close_def_reading(&self, outer: Option<DefReading>) -> DefReading {
+        let read = self.def_reading.replace(outer).unwrap_or_default();
+        if let Some(around) = self.def_reading.borrow_mut().as_mut() {
+            around.levels.extend_from_slice(&read.levels);
+            around.whole |= read.whole;
+        }
+        read
     }
 
     /// The first level past every variable a branch gave a definition and
@@ -1062,7 +1120,10 @@ impl Cx {
     /// Linear in the number of local definitions in force, and in the levels
     /// past the last name in force that the table of names has held.
     pub fn past_defs(&self) -> Lvl {
-        self.ask_defs();
+        // Which levels are past the definitions says where a closed type is
+        // opened, and nothing of what a reading of it finds there: an open
+        // reading does not stand on it.
+        self.def_asks.set(self.def_asks.get().saturating_add(1));
         let past = self
             .defs
             .iter()
@@ -1109,6 +1170,15 @@ impl Cx {
     /// rests on a definition is one too.
     pub(crate) fn count_def_read(&self) {
         self.def_reads.set(self.def_reads.get().saturating_add(1));
+        self.read_defs_whole();
+    }
+
+    /// Notes, for a reading that is open, that what it found rests on the
+    /// stack of definitions whole.
+    fn read_defs_whole(&self) {
+        if let Some(reading) = self.def_reading.borrow_mut().as_mut() {
+            reading.whole = true;
+        }
     }
 
     /// How many times the stack of local definitions was looked at. A value
@@ -1120,6 +1190,7 @@ impl Cx {
     /// Counts one look at the stack of local definitions.
     fn ask_defs(&self) {
         self.def_asks.set(self.def_asks.get().saturating_add(1));
+        self.read_defs_whole();
     }
 
     /// The level each local definition in force defines and the number it
@@ -1156,6 +1227,14 @@ impl Cx {
     /// there is none. A value computed under it is kept with this stamp.
     pub fn innermost_def(&self) -> Option<DefStamp> {
         self.ask_defs();
+        self.def_stamp()
+    }
+
+    /// The same, for a cache that stamps a value it just computed: the
+    /// definitions the work read were noted by level as it read them, so an
+    /// open reading does not stand on the stack whole for it.
+    pub(crate) fn innermost_def_of_work(&self) -> Option<DefStamp> {
+        self.def_asks.set(self.def_asks.get().saturating_add(1));
         self.def_stamp()
     }
 
@@ -4678,6 +4757,42 @@ mod tests {
         ));
         cx.truncate_defs(0);
         assert!(cx.def(Lvl(2)).is_none());
+    }
+
+    #[test]
+    fn a_reading_of_the_definitions_notes_each_level_asked() {
+        let mut cx = Cx::default();
+        cx.push_def(Lvl(2), Value::Integer(IntegerType::U64, 1));
+        let outer = cx.open_def_reading();
+        assert!(outer.is_none());
+        assert!(cx.def(Lvl(2)).is_some());
+        assert!(cx.def(Lvl(5)).is_none());
+        let inner = cx.open_def_reading();
+        assert!(cx.def(Lvl(7)).is_none());
+        let read = cx.close_def_reading(inner);
+        assert_eq!(read.levels, vec![Lvl(7)]);
+        assert!(!read.whole);
+        // The level the inner reading asked was asked by the outer one too.
+        let read = cx.close_def_reading(outer);
+        assert_eq!(read.levels, vec![Lvl(2), Lvl(5), Lvl(7)]);
+        assert!(!read.whole);
+    }
+
+    #[test]
+    fn a_look_at_the_whole_stack_makes_a_reading_stand_on_it() {
+        let mut cx = Cx::default();
+        cx.push_def(Lvl(1), Value::Integer(IntegerType::U64, 1));
+        // Where closed types are opened says nothing of the definitions.
+        assert!(cx.open_def_reading().is_none());
+        let _ = cx.past_defs();
+        assert!(!cx.close_def_reading(None).whole);
+        assert!(cx.open_def_reading().is_none());
+        let _ = cx.innermost_def();
+        assert!(cx.close_def_reading(None).whole);
+        // With no reading open, a look notes nothing.
+        let _ = cx.innermost_def();
+        assert!(cx.open_def_reading().is_none());
+        assert!(!cx.close_def_reading(None).whole);
     }
 
     #[test]
