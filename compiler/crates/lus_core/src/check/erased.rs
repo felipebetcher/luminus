@@ -162,7 +162,7 @@ enum ByType {
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::one_group`.
+/// `lus_elab::passes::group_passes`.
 pub fn check_group<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,

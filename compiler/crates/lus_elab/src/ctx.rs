@@ -66,7 +66,7 @@ const OUT_OF_SCOPE: Lvl = Lvl(u32::MAX);
 
 /// How many calls the checking of one definition applies before it is cut
 /// short (LUS9002): a limit of the compiler, not of the language.
-const WORK_OF_A_DEFINITION: u64 = 10_000_000;
+pub(crate) const WORK_OF_A_DEFINITION: u64 = 10_000_000;
 
 /// How many holes deep a hole is decided for the hole that needs its fact,
 /// before the rest is left for the end of the definition.
