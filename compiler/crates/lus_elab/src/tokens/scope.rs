@@ -185,7 +185,9 @@ pub(crate) struct Kept<'r> {
 ///
 /// `value` and `ty` stand under the binders of a hole, `places` of which are at
 /// or below the local; they are used only for a hole with that many, and only
-/// where `under` still holds.
+/// where `under` still holds. They were read through no name, and a name given
+/// after them leaves them standing: every reader reads a name as the index it
+/// stands for (`lang.md` 4.2).
 pub(crate) struct FactKept<'r> {
     /// Which local of the run it is ([`Local::pushed`]).
     pub local: u64,
