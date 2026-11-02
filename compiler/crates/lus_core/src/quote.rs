@@ -538,7 +538,7 @@ fn quote_closed<'r, S: Sink<'r>>(
 ///
 /// # Called by
 ///
-/// `lus_elab::ctx::Ctx::rename`.
+/// `lus_elab::ctx::Ctx::rename`, `lus_elab::hypotheses::onto_the_binders`.
 pub fn quote_onto<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
