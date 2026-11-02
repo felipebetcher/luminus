@@ -558,8 +558,14 @@ impl<T> Few<T> {
     /// # Cost
     ///
     /// Constant time, but the push that makes a third item moves the two in place
-    /// into a vector. A list built by `n` pushes costs linear in `n`.
+    /// into a vector, and a vector grows where it is. A list built by `n` pushes
+    /// costs linear in `n`.
     pub fn push(&mut self, item: T) {
+        // A list past two grows in place; only a list of two or fewer moves.
+        if let Held::Many(items) = &mut self.0 {
+            items.push(item);
+            return;
+        }
         self.0 = match std::mem::replace(&mut self.0, Held::Zero) {
             Held::Zero => Held::One([item]),
             Held::One([first]) => Held::Two([first, item]),
@@ -568,10 +574,8 @@ impl<T> Few<T> {
                 items.extend([first, second, item]);
                 Held::Many(items)
             }
-            Held::Many(mut items) => {
-                items.push(item);
-                Held::Many(items)
-            }
+            // Grown in place above.
+            Held::Many(items) => Held::Many(items),
         };
     }
 
