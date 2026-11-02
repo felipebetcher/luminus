@@ -90,6 +90,7 @@ pub mod path;
 pub mod pattern;
 pub mod print;
 pub mod pub_signature;
+mod read_log;
 pub mod reads;
 pub mod roles;
 mod root_paths;

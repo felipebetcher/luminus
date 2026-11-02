@@ -155,6 +155,22 @@ pub fn print_holes<'r>(run: &mut Elaboration<'_, 'r>, file: FileId, sources: &So
     out
 }
 
+/// A term under binders named `names`, outermost first, as the dump
+/// writes a closed one.
+pub(crate) fn written_under<'r>(
+    run: &mut Elaboration<'_, 'r>,
+    term: TermId,
+    names: &[lus_core::ids::Name],
+) -> String {
+    let depth = Lvl(u32::try_from(names.len()).unwrap_or(u32::MAX));
+    let term = zonk(run.ctx_mut().cx_mut(), depth, term).unwrap_or(term);
+    let marks = Marks {
+        info: run.check_info(),
+    };
+    run.ctx()
+        .print_with_marks(term, names, PrintOptions::verbose(), &marks)
+}
+
 /// One closed term as the dump writes it: every solved unknown replaced, and
 /// every implicit argument and every motive shown. The motive is
 /// the one thing a `match` cannot be read back from, so the dump carries it.

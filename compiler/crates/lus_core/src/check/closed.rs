@@ -119,6 +119,15 @@ impl Table {
     /// some member reaches what never reduces. An answer that reaches a
     /// definition with no body yet is not kept, since the body may change it.
     fn facts<'r>(&mut self, cx: &Cx<'r>, id: GlobalId) -> Result<Facts, CoreError> {
+        crate::read_set::note(|| crate::read_set::Read::Derived("closed", id));
+        let was = crate::read_set::pause();
+        let found = self.facts_of(cx, id);
+        crate::read_set::resume(was);
+        found
+    }
+
+    /// What [`Table::facts`] answers, with nothing noted.
+    fn facts_of<'r>(&mut self, cx: &Cx<'r>, id: GlobalId) -> Result<Facts, CoreError> {
         if let Some(facts) = self.facts.get(&id) {
             return Ok(*facts);
         }
