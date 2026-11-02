@@ -490,6 +490,38 @@ impl<'a> Export<'a> {
         self.piece
     }
 
+    /// Each `Let` of the store the piece holds, with the place of its op,
+    /// in the order of the store.
+    ///
+    /// # Cost
+    ///
+    /// A sort of the bindings the piece holds.
+    pub fn let_places(&self) -> Vec<(LetId, u32)> {
+        let mut found: Vec<(LetId, u32)> = self
+            .lets
+            .iter()
+            .map(|(at, op)| (LetId::new(*at), *op))
+            .collect();
+        found.sort_unstable();
+        found
+    }
+
+    /// Each local function and loop of the store the piece holds, with the
+    /// place of its op, in the order of the store.
+    ///
+    /// # Cost
+    ///
+    /// A sort of the local functions and loops the piece holds.
+    pub fn fix_places(&self) -> Vec<(FixId, u32)> {
+        let mut found: Vec<(FixId, u32)> = self
+            .fixes
+            .iter()
+            .map(|(at, op)| (FixId::new(*at), *op))
+            .collect();
+        found.sort_unstable();
+        found
+    }
+
     /// The hash of the op at `at`.
     pub fn hash_of(&self, at: u32) -> u64 {
         self.hashes.get(at as usize).copied().unwrap_or(0)

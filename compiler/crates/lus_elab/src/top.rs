@@ -266,6 +266,11 @@ impl<'s, 'r> Elaboration<'s, 'r> {
     pub fn checking(&mut self) -> (&mut Ctx<'s, 'r>, &mut CheckInfo) {
         (&mut self.ctx, &mut self.check)
     }
+
+    /// The context with the table of what may not end and never reduces.
+    pub(crate) fn ctx_and_closed(&mut self) -> (&mut Ctx<'s, 'r>, &mut Table) {
+        (&mut self.ctx, &mut self.closed)
+    }
 }
 
 /// What [`elaborate_each`] hands the run to: the run, the module so far, and
@@ -396,7 +401,7 @@ fn elaborate_all<'s>(
         let mut run = elaborate_once(session, given, actions.clone(), &prepare, left);
         if run.late_actions.is_subset(&actions) {
             crate::read_log::write(&mut run);
-            crate::cache::finish_run(&mut run.ctx);
+            crate::cache::finish_run(&mut run.ctx, &run.check);
             crate::cache::report(&run);
             return run;
         }

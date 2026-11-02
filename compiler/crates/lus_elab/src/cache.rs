@@ -114,6 +114,7 @@ pub(crate) struct Entry {
     levels: u32,
     edges: Vec<(Key, Key, bool)>,
     fuels: Vec<i64>,
+    passes: Option<Passes>,
 }
 
 lus_image::image_struct!(Entry {
@@ -125,8 +126,42 @@ lus_image::image_struct!(Entry {
     ty,
     levels,
     edges,
-    fuels
+    fuels,
+    passes
 });
+
+/// What the passes found of a body: the kind of its global, whether it may
+/// not end, whether it is an action, and the marks of its bindings and
+/// loops, by the place of their ops in the piece.
+#[derive(Clone, Debug)]
+pub(crate) struct Passes {
+    reads: Vec<(Target, u64)>,
+    erased: lus_core::check::Kind,
+    may_not_end: bool,
+    action: bool,
+    lets: Vec<(u32, lus_core::ids::Mark)>,
+    loops: Vec<(u32, Vec<lus_core::ids::Mark>)>,
+}
+
+lus_image::image_struct!(Passes {
+    reads,
+    erased,
+    may_not_end,
+    action,
+    lets,
+    loops
+});
+
+/// What the passes found of a body taken from an entry, by the ids it has in
+/// this run.
+pub(crate) struct Taken {
+    reads: Vec<(Target, u64)>,
+    erased: lus_core::check::Kind,
+    may_not_end: bool,
+    action: bool,
+    lets: Vec<(lus_core::ids::LetId, lus_core::ids::Mark)>,
+    loops: Vec<(lus_core::ids::FixId, Vec<lus_core::ids::Mark>)>,
+}
 
 /// The kinds of things a statement makes, in the order of [`Stmt::starts`].
 #[derive(Clone, Copy)]
@@ -215,6 +250,14 @@ pub(crate) struct State {
     wrong: bool,
     /// The entries of the statement being elaborated, once read.
     entries: Option<std::rc::Rc<Vec<Entry>>>,
+    /// The reads of the passes over each global whose statement wrote an
+    /// entry, when they found nothing wrong.
+    passed: BTreeMap<GlobalId, Vec<(Target, u64)>>,
+    /// What the passes found of each body taken from an entry, to write in
+    /// place of passing it; and that of the statement being elaborated.
+    taken_passes: BTreeMap<GlobalId, Taken>,
+    loaded_passes: Option<Taken>,
+    passes_skipped: u32,
     /// The modules each module reaches, once asked.
     reaches:
         std::cell::RefCell<BTreeMap<ModuleId, std::rc::Rc<std::collections::BTreeSet<ModuleId>>>>,
@@ -376,7 +419,17 @@ pub(crate) fn end_statement(ctx: &mut Ctx<'_, '_>, clean: bool, fuels: &[SourceE
         }
     }
     let pending = state.pending.take();
+    let loaded_passes = state.loaded_passes.take();
     let Some(current) = state.current.take() else {
+        return;
+    };
+    if let Some(taken) = loaded_passes
+        && let Some(global) = ctx.global_of_item(current.item)
+        && let Some(state) = ctx.cache_mut()
+    {
+        state.taken_passes.insert(global, taken);
+    }
+    let Some(state) = ctx.cache_mut() else {
         return;
     };
     // The global of an item declared before its definition gets its body
@@ -800,7 +853,18 @@ fn targets(
     own: Option<GlobalId>,
 ) -> Option<Vec<Target>> {
     let current = state.current.as_ref()?;
-    let made = |kind: Kind, index: u32| index >= current.starts[kind as usize];
+    targets_from(ctx, state, reads, own, current.starts)
+}
+
+/// The same, for a statement that made what is past `starts`.
+fn targets_from(
+    ctx: &Ctx<'_, '_>,
+    state: &State,
+    reads: Vec<Read>,
+    own: Option<GlobalId>,
+    starts: [u32; 4],
+) -> Option<Vec<Target>> {
+    let made = |kind: Kind, index: u32| index >= starts[kind as usize];
     let key = |kind: Kind, index: u32| state.key_of(kind, index);
     let session = ctx.session();
     let mut found = Vec::new();
@@ -1185,6 +1249,30 @@ fn load(ctx: &mut Ctx<'_, '_>, entry: &Entry) -> Option<Loaded> {
             origins.get(&place).copied().unwrap_or(Origin::CHECKER)
         })
         .ok()?;
+    if let Some(passes) = &entry.passes {
+        let made = |op: u32| imported.made.get(op as usize).copied();
+        let taken = Taken {
+            reads: passes.reads.clone(),
+            erased: passes.erased,
+            may_not_end: passes.may_not_end,
+            action: passes.action,
+            lets: passes
+                .lets
+                .iter()
+                .filter_map(|(op, mark)| Some((lus_core::ids::LetId::new(made(*op)?), *mark)))
+                .collect(),
+            loops: passes
+                .loops
+                .iter()
+                .filter_map(|(op, marks)| {
+                    Some((lus_core::ids::FixId::new(made(*op)?), marks.clone()))
+                })
+                .collect(),
+        };
+        if let Some(state) = ctx.cache_mut() {
+            state.loaded_passes = Some(taken);
+        }
+    }
     Some(Loaded {
         body: imported.term(entry.body),
         ty: entry.ty.map(|ty| imported.term(ty)),
@@ -1292,21 +1380,21 @@ pub(crate) fn after_body(
 
 /// Writes the entries of the bodies the run elaborated, as the run leaves
 /// them.
-pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>) {
+pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInfo) {
     let clock = std::time::Instant::now();
-    finish_entries(ctx);
+    finish_entries(ctx, info);
     if let Some(state) = ctx.cache_mut() {
         state.timing[3] += clock.elapsed();
     }
 }
 
-fn finish_entries(ctx: &mut Ctx<'_, '_>) {
+fn finish_entries(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInfo) {
     let Some(state) = ctx.cache_mut() else {
         return;
     };
     let finished = std::mem::take(&mut state.finished);
     for (hash, pending) in finished {
-        if let Some(entry) = entry_of(ctx, pending)
+        if let Some(entry) = entry_of(ctx, info, pending)
             && let Some(state) = ctx.cache_mut()
         {
             write_entry(state, hash, &entry);
@@ -1316,7 +1404,11 @@ fn finish_entries(ctx: &mut Ctx<'_, '_>) {
 
 /// The entry of a body whose statement ended clean: its terms read off its
 /// global as the statement left them.
-fn entry_of(ctx: &mut Ctx<'_, '_>, pending: Pending) -> Option<Entry> {
+fn entry_of(
+    ctx: &mut Ctx<'_, '_>,
+    info: &lus_core::check::CheckInfo,
+    pending: Pending,
+) -> Option<Entry> {
     let decl = *ctx.cx().signature().global(pending.global)?;
     let body = decl.body?;
     let state = ctx.cache()?;
@@ -1348,7 +1440,43 @@ fn entry_of(ctx: &mut Ctx<'_, '_>, pending: Pending) -> Option<Entry> {
         }
         return None;
     };
+    // What the passes found of the body, when they found nothing wrong.
+    let global = pending.global;
+    let passes_reads = state.passed.get(&global).cloned();
+    let passes = passes_reads.map(|reads| Passes {
+        reads,
+        erased: info
+            .erased
+            .get(global.index() as usize)
+            .copied()
+            .unwrap_or_default(),
+        may_not_end: info
+            .may_not_end
+            .get(global.index() as usize)
+            .copied()
+            .unwrap_or(false),
+        action: ctx.cx().signature().is_action(global),
+        lets: export
+            .let_places()
+            .into_iter()
+            .filter_map(|(id, op)| {
+                info.let_marks
+                    .get(id.index() as usize)
+                    .map(|mark| (op, *mark))
+            })
+            .collect(),
+        loops: export
+            .fix_places()
+            .into_iter()
+            .filter_map(|(id, op)| {
+                info.loop_marks
+                    .get(id.index() as usize)
+                    .map(|marks| (op, marks.clone()))
+            })
+            .collect(),
+    });
     let piece = export.finish();
+    let reads = pending.reads;
     if std::env::var_os("LUS_CACHE_DEBUG").is_some() {
         let bare = piece
             .ops
@@ -1369,7 +1497,7 @@ fn entry_of(ctx: &mut Ctx<'_, '_>, pending: Pending) -> Option<Entry> {
         .map(|outside| outside_key(ctx, state, *outside))
         .collect();
     Some(Entry {
-        reads: pending.reads,
+        reads,
         expected: pending.expected,
         piece,
         outside,
@@ -1378,7 +1506,123 @@ fn entry_of(ctx: &mut Ctx<'_, '_>, pending: Pending) -> Option<Entry> {
         levels: pending.levels,
         edges: pending.edges,
         fuels: pending.fuels,
+        passes,
     })
+}
+
+/// Whether the reads of the passes over `global` are to be noted: its
+/// statement keeps an entry.
+pub(crate) fn passes_begin(ctx: &Ctx<'_, '_>, global: GlobalId) -> bool {
+    let Some(state) = ctx.cache() else {
+        return false;
+    };
+    let kept = state
+        .finished
+        .iter()
+        .any(|(_, pending)| pending.global == global);
+    if kept {
+        read_set::start();
+    }
+    kept
+}
+
+/// Ends the passes over `global`, begun with its reads noted: what they read
+/// is kept for its entry when they found nothing wrong.
+pub(crate) fn passes_end(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: GlobalId, clean: bool) {
+    let reads = read_set::finish();
+    if !clean {
+        return;
+    }
+    let Some(state) = ctx.cache() else {
+        return;
+    };
+    let Some(stmt) = state.owners[Kind::Global as usize]
+        .get(global.index() as usize)
+        .and_then(|&(stmt, _)| state.stmts.get(stmt as usize))
+    else {
+        return;
+    };
+    let Some(targets) = targets_from(ctx, state, reads, Some(global), stmt.starts) else {
+        return;
+    };
+    let mut values = Vec::with_capacity(targets.len());
+    for target in targets {
+        let Some(value) = value_of(ctx, closed, state, &target) else {
+            return;
+        };
+        values.push((target, value));
+    }
+    if let Some(state) = ctx.cache_mut() {
+        state.passed.insert(global, values);
+    }
+}
+
+/// What the passes found of `global`, when its body was taken from an entry
+/// that holds it.
+pub(crate) fn passes_taken(ctx: &mut Ctx<'_, '_>, global: GlobalId) -> Option<Taken> {
+    let state = ctx.cache_mut()?;
+    let taken = state.taken_passes.remove(&global);
+    if taken.is_some() {
+        state.passes_skipped += 1;
+    }
+    taken
+}
+
+/// Whether what the passes over a body taken from an entry read holds now,
+/// when they would run.
+pub(crate) fn passes_hold(ctx: &Ctx<'_, '_>, closed: &mut Table, taken: &Taken) -> bool {
+    let Some(state) = ctx.cache() else {
+        return false;
+    };
+    taken
+        .reads
+        .iter()
+        .all(|(target, value)| value_of(ctx, closed, state, target) == Some(*value))
+}
+
+/// Writes what the passes found of a body taken from an entry, as the passes
+/// would.
+pub(crate) fn apply_passes(
+    ctx: &mut Ctx<'_, '_>,
+    info: &mut lus_core::check::CheckInfo,
+    global: GlobalId,
+    taken: &Taken,
+) {
+    fn put<T: Clone>(list: &mut Vec<T>, at: u32, value: T, empty: T) {
+        let at = at as usize;
+        if list.len() <= at {
+            list.resize(at + 1, empty);
+        }
+        if let Some(slot) = list.get_mut(at) {
+            *slot = value;
+        }
+    }
+    put(
+        &mut info.erased,
+        global.index(),
+        taken.erased,
+        lus_core::check::Kind::Runs,
+    );
+    put(
+        &mut info.may_not_end,
+        global.index(),
+        taken.may_not_end,
+        false,
+    );
+    for (id, mark) in &taken.lets {
+        put(
+            &mut info.let_marks,
+            id.index(),
+            *mark,
+            lus_core::ids::Mark::Erased,
+        );
+    }
+    for (id, marks) in &taken.loops {
+        put(&mut info.loop_marks, id.index(), marks.clone(), Vec::new());
+    }
+    if taken.action {
+        let _ = ctx.cx_mut().signature_mut().set_action(global);
+    }
 }
 
 /// Says what the run took and wrote, when `LUS_CACHE_SAY` asks.
@@ -1390,8 +1634,9 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
         return;
     }
     eprintln!(
-        "lus: cache: {} bodies taken, {} elaborated, {} written, refused {:?}; read {:?}, checked {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}",
+        "lus: cache: {} bodies taken ({} with their passes), {} elaborated, {} written, refused {:?}; read {:?}, checked {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}",
         state.taken,
+        state.passes_skipped,
         state.elaborated,
         state.written,
         state.refused,

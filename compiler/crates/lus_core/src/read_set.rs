@@ -212,6 +212,10 @@ pub fn has_body<T: Copy>(id: GlobalId, body: Option<T>) -> Option<T> {
 }
 
 /// Stops noting reads for a while, and gives back whether they were noted.
+///
+/// # Cost
+///
+/// Constant: one look at the thread's notes.
 pub fn pause() -> bool {
     NOTED.with(|noted| match noted.borrow_mut().as_mut() {
         Some(noted) => !std::mem::replace(&mut noted.paused, true),
@@ -220,6 +224,10 @@ pub fn pause() -> bool {
 }
 
 /// Notes reads again if `was`, as [`pause`] gave it.
+///
+/// # Cost
+///
+/// Constant: one look at the thread's notes.
 pub fn resume(was: bool) {
     if was {
         NOTED.with(|noted| {
