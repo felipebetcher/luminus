@@ -16,11 +16,13 @@
 //! checker asks where its statement stands is read here too, and decided at
 //! once.
 //!
-//! **What scope they stand in.** A metavariable is a function of the binders
-//! the hole stood under, so its type is one `Pi` over them and the goal is
-//! read under those binders. A hypothesis has to stand there too, so each one
-//! is written out under the locals, moved onto the binders of the
-//! metavariable, and written again under them.
+//! **What scope they stand in.** A hypothesis is written where the `_` is,
+//! naming the locals of the scope by `Free`, as every term the elaborator
+//! writes does. A metavariable is a function of the locals the hole stood
+//! under, so its type is one `Pi` over them; the hypotheses are closed over
+//! the same locals where the hole is decided (`crate::holes::ClosedSite`).
+//! A binding put in front of the statement after the site was read is then
+//! one binder more, at its place, and what was read stands.
 //!
 //! No mark is read. A goal form is a proposition and a proof of one stands in
 //! an erased position wherever it is written (`lang.md` section 3), so a
@@ -33,8 +35,8 @@ use std::rc::Rc;
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, Unfolding, force_at_with};
 use lus_core::ids::{GlobalId, TypeConId};
-use lus_core::ids::{Lvl, Name, TermId};
-use lus_core::quote::{QuoteMode, quote, quote_onto};
+use lus_core::ids::{LocalId, Lvl, Name, TermId};
+use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::Term;
 use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
 use lus_diag::span::Loc;
@@ -44,20 +46,19 @@ use crate::holes::decides_a_hole;
 use crate::path::{Field, fields_of};
 
 /// One fact a hole may use: how a reader names it, the proof term, and the
-/// type it proves. Both terms stand under the binders of the hole's
-/// metavariable.
+/// type it proves.
 ///
 /// # Invariants
 ///
-/// `term` and `ty` stand under the binders of the metavariable of the hole that
-/// read them, not under the locals of the scope they came from. When `kept` is
-/// set, both are the terms of the two values it holds, written under those
-/// binders.
+/// As a site holds them, `term` and `ty` are written where the hole stands,
+/// naming the locals of its scope by `Free`; closed over the binders of the
+/// hole they stand under those binders and name no local. When `kept` is
+/// set, both are the terms of the two values it holds.
 #[derive(Clone, Debug)]
 pub struct Hypothesis<'r> {
     /// The name of the local, or the path to the field: `vector.len_ok`.
     pub text: String,
-    /// The proof, as a term of the goal's binders.
+    /// The proof.
     pub term: TermId,
     /// What it proves, under the same binders.
     pub ty: TermId,
@@ -226,6 +227,22 @@ pub(crate) const MAX_FIELDS: u32 = 3;
 /// a fact could stand there, and past this count it says that one could.
 const MAX_BEYOND: u32 = 256;
 
+/// What a `match` branch says a local is (`lang.md` 2.6), or the value a
+/// name stands for (`lang.md` 4.2), as the site of a hole reads it: a value
+/// naming the locals of the scope by `Free`. A hole closes it over its
+/// binders when it is decided.
+///
+/// # Invariants
+///
+/// `local` is a local of the scope of the site the hole reads. `named` is
+/// true for the value of a name, which names only the locals before it.
+#[derive(Clone, Copy, Debug)]
+pub struct Refinement<'r> {
+    pub local: LocalId,
+    pub value: Value<'r>,
+    pub named: bool,
+}
+
 /// What a hole may read, and what a limit kept it from reading.
 ///
 /// Every hypothesis of the scope is read, however many there are (`lang.md`
@@ -323,11 +340,12 @@ impl<'r> ScopeRead<'r> {
     /// costs at least `n`. For each local it asks `is_goal_form` of its type,
     /// and then:
     ///
-    /// - a proof moves under the binders of the metavariable: two
-    ///   [`lus_core::quote::quote`] of the value and the type, one
-    ///   [`lus_core::eval::eval`] of each in the environment of the site, and
-    ///   two quotes again to write them, so four quotes of whole values for
-    ///   each hypothesis; one kept with its local costs two quotes;
+    /// - a proof is written where the hole stands: two
+    ///   [`lus_core::quote::quote`], of the value and of the type, kept with
+    ///   its local or not; the hole closes the two terms over its binders
+    ///   when it is decided;
+    /// - a fact of a record that is kept with the local is checked for the
+    ///   locals it names: one abstraction of each of its two terms;
     /// - a record is read field by field down to `MAX_FIELDS` (3) deep, with one
     ///   projection and one `eval` for each field, and past that depth
     ///   `could_hold_a_fact` looks at up to `MAX_BEYOND` (256) more fields.
@@ -351,13 +369,15 @@ impl<'r> ScopeRead<'r> {
         let mut stated = Vec::new();
         let mut settled = true;
         let defs = crate::tokens::Defs::in_force(ctx);
+        let placed = places_of(site);
         for at in 0..site.locals.len() {
             let Some(local) = site.locals.get(at).cloned() else {
                 continue;
             };
+            let places = placed.get(at).copied().unwrap_or(0);
             // A parameter of the `type` being read stands for this local, and a
             // hole there reads its facts through the parameter (`lang.md` 2.4).
-            if ctx.is_stood_for(local.level) {
+            if ctx.is_stood_for(local.id) {
                 continue;
             }
             // The equation of a branch whose body has the scrutinee as the
@@ -375,7 +395,7 @@ impl<'r> ScopeRead<'r> {
             }
             settled = settled
                 && crate::tokens::holds_no_unknown(ctx, at, &local)
-                && rebound_hold_no_unknown(ctx, site, local.level);
+                && rebound_hold_no_unknown(ctx, site, local.id);
             // A fact with no name is a hypothesis as a named one is, listed by
             // where it comes from (`lang.md` 3.1). It is read only when it is a
             // goal form: a record with no name has no path a reader could follow
@@ -422,7 +442,7 @@ impl<'r> ScopeRead<'r> {
                     continue;
                 };
                 let text = origin_text(ctx, origin);
-                let root = Root::of(true, at, &local, &defs);
+                let root = Root::of(true, at, &local, &defs).placed(places);
                 let at = (term, &value, &local.ty);
                 gather(ctx, site, &mut found, at, text, root);
                 continue;
@@ -431,15 +451,15 @@ impl<'r> ScopeRead<'r> {
             let is = crate::tokens::is_goal_form(ctx, at, &local, &defs);
             // A hypothesis kept with its local is written from what was kept,
             // and the value of the local is not read again for each hole.
-            if is && let Some(hypothesis) = kept_hypothesis(ctx, site, &text, (at, &local, &defs)) {
+            if is && let Some(hypothesis) = kept_hypothesis(ctx, &text, (at, &local, &defs), places)
+            {
                 found.hypotheses.push(hypothesis);
                 continue;
             }
             // So are the facts on the paths from a record, but for one a
             // rebind opened, whose fields are read through the locals they
             // were rebound to (`lang.md` 2.10).
-            let places = site.binders.partition_point(|level| *level <= local.level);
-            let keeps = !is && ctx.opened_record(local.level).is_none();
+            let keeps = !is && ctx.opened_record(local.id).is_none();
             if keeps && let Some(kept) = crate::tokens::kept_fields(ctx, at, &local, &defs, places)
             {
                 debug_assert!(
@@ -447,10 +467,7 @@ impl<'r> ScopeRead<'r> {
                     "what was kept of the fields of a local is not what the scope holds"
                 );
                 for (text, value, ty) in &kept.facts {
-                    if let (Some(term), Some(ty)) = (
-                        written_under(ctx, site, value),
-                        written_under(ctx, site, ty),
-                    ) {
+                    if let (Some(term), Some(ty)) = (written(ctx, value), written(ctx, ty)) {
                         found.hypotheses.push(Hypothesis {
                             text: text.clone(),
                             term,
@@ -467,7 +484,7 @@ impl<'r> ScopeRead<'r> {
             let Some((term, value)) = root_of(ctx, site, &local) else {
                 continue;
             };
-            let root = Root::of(is, at, &local, &defs);
+            let root = Root::of(is, at, &local, &defs).placed(places);
             let at_value = (term, &value, &local.ty);
             if !keeps {
                 gather(ctx, site, &mut found, at_value, text, root);
@@ -484,26 +501,23 @@ impl<'r> ScopeRead<'r> {
             let known = crate::equal_types::is_known(ctx, &local.ty).unwrap_or(false)
                 && own.is_none_or(|own| crate::equal_types::is_known(ctx, &own).unwrap_or(false));
             // A read that names a name the checker gave after the local
-            // reads what that level holds here, which a later hole may hold
-            // another local at: it is not kept (`lang.md` 4.2). The facts
-            // stand under the binders of the hole, of which `places` are at
-            // or below the local. Nor is a read that names an unknown, which
-            // a later solution makes another read.
+            // names a local a later hole may not have in scope: it is not
+            // kept (`lang.md` 4.2). The binders of the hole at or before the
+            // local are the first `places`. Nor is a read that names an
+            // unknown, which a later solution makes another read.
+            let before = site.binders.get(..places).unwrap_or(&site.binders);
             let past =
                 |ctx: &mut Ctx<'_, 'r>,
                  (facts, _): &(Vec<(String, Value<'r>, Value<'r>)>, Vec<String>)| {
-                    let values: Vec<Value> = facts
+                    facts
                         .iter()
                         .flat_map(|(_, value, ty)| [*value, *ty])
-                        .collect();
-                    let open = values.iter().any(|value| {
-                        ctx.quote(value).map_or(true, |term| {
-                            lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
+                        .any(|value| {
+                            ctx.quote(&value).map_or(true, |term| {
+                                lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
+                                    || !names_only(ctx, term, before)
+                            })
                         })
-                    });
-                    open || crate::facts::levels_of(ctx, &values).map_or(true, |levels| {
-                        levels.iter().any(|level| level.0 as usize >= places)
-                    })
                 };
             if let Some(kept) = kept
                 .filter(|kept| !through && known && ctx.cx().work_left() > 0 && !past(ctx, kept))
@@ -564,7 +578,7 @@ impl<'r> ScopeRead<'r> {
                             0 => Spoken::Layout,
                             _ => Spoken::Part,
                         };
-                        let known = self.speaks(ctx, site, goal, spoken, kind);
+                        let known = self.speaks(ctx, goal, spoken, kind);
                         if let Some(kept) = reads.get_mut(slot) {
                             *kept = Some(known);
                         }
@@ -580,7 +594,8 @@ impl<'r> ScopeRead<'r> {
                 let mut read = InScope::default();
                 if let Some((term, value)) = root_of(ctx, site, &stated.local) {
                     let text = ctx.text_of(stated.local.name);
-                    let root = Root::of(true, stated.at, &stated.local, defs);
+                    let places = places_of(site).get(stated.at).copied().unwrap_or(0);
+                    let root = Root::of(true, stated.at, &stated.local, defs).placed(places);
                     let at = (term, &value, &stated.local.ty);
                     gather(ctx, site, &mut read, at, text, root);
                 }
@@ -610,7 +625,6 @@ impl<'r> ScopeRead<'r> {
     fn speaks(
         &self,
         ctx: &mut Ctx<'_, 'r>,
-        site: &HoleSite<'r>,
         goal: Option<&Value<'r>>,
         spoken: &Cell<Option<Spoke>>,
         kind: Spoken,
@@ -627,7 +641,7 @@ impl<'r> ScopeRead<'r> {
         let read = match spoken.get() {
             Some(read) => read,
             None => {
-                let read = self.hypotheses_speak(ctx, site, &names, &types);
+                let read = self.hypotheses_speak(ctx, &names, &types);
                 spoken.set(Some(read));
                 read
             }
@@ -643,13 +657,12 @@ impl<'r> ScopeRead<'r> {
     fn hypotheses_speak(
         &self,
         ctx: &mut Ctx<'_, 'r>,
-        site: &HoleSite<'r>,
         names: &[GlobalId],
         types: &[TypeConId],
     ) -> Spoke {
         let mut left = MAX_MENTIONS;
         for hypothesis in &self.first.hypotheses {
-            let Some(ty) = value_of(ctx.cx(), site.arity, hypothesis.ty) else {
+            let Ok(ty) = ctx.eval(hypothesis.ty) else {
                 return Spoke::Mentions;
             };
             if speaks_of(ctx.cx(), &ty, names, types, &mut left, 0).unwrap_or(true) {
@@ -667,6 +680,8 @@ struct Root<'a, 'r> {
     depth: u32,
     is: Option<bool>,
     local: Option<(usize, &'a Local<'r>, &'a crate::tokens::Defs)>,
+    /// How many binders of the hole stand at or before the local.
+    places: usize,
 }
 
 impl<'a, 'r> Root<'a, 'r> {
@@ -681,7 +696,13 @@ impl<'a, 'r> Root<'a, 'r> {
             depth: 0,
             is: Some(is),
             local: Some((at, local, defs)),
+            places: 0,
         }
+    }
+
+    /// The same, with how many binders of the hole stand at or before it.
+    fn placed(self, places: usize) -> Root<'a, 'r> {
+        Root { places, ..self }
     }
 
     /// A field, `depth` fields deep.
@@ -690,6 +711,7 @@ impl<'a, 'r> Root<'a, 'r> {
             depth,
             is: None,
             local: None,
+            places: 0,
         }
     }
 }
@@ -770,7 +792,7 @@ fn fields_hold_a_fact<'r>(
     defs: &crate::tokens::Defs,
 ) -> bool {
     let value = match &local.kind {
-        LocalKind::Bound => Value::var(local.level),
+        LocalKind::Bound => Value::free(local.id),
         LocalKind::Defined(value) => *value,
         _ => return true,
     };
@@ -833,11 +855,15 @@ fn facts_of_a_statement<'r>(
     }
 }
 
-/// Whether the locals that a rebind put the fields of the record at `level`
+/// Whether the locals that a rebind put the fields of the record `record`
 /// in, and those that the fields of theirs were put in, hold no unknown: a
 /// path from the record reads them in place of its fields (`lang.md` 2.10).
-fn rebound_hold_no_unknown<'r>(ctx: &mut Ctx<'_, 'r>, site: &HoleSite<'r>, level: Lvl) -> bool {
-    let Some(opened) = ctx.opened_record(level).cloned() else {
+fn rebound_hold_no_unknown<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    site: &HoleSite<'r>,
+    record: LocalId,
+) -> bool {
+    let Some(opened) = ctx.opened_record(record).cloned() else {
         return true;
     };
     let mut todo = vec![opened];
@@ -846,20 +872,20 @@ fn rebound_hold_no_unknown<'r>(ctx: &mut Ctx<'_, 'r>, site: &HoleSite<'r>, level
             match field {
                 OpenedField::Original => {}
                 OpenedField::Nested(inner) => todo.push(inner),
-                OpenedField::Rebound(level) => {
+                OpenedField::Rebound(rebound) => {
                     let place = site
                         .locals
                         .iter()
                         .enumerate()
                         .rev()
-                        .find(|(_, local)| local.kind.binds() && local.level == level);
+                        .find(|(_, local)| local.kind.binds() && local.id == rebound);
                     let Some((at, local)) = place else {
                         return false;
                     };
                     if !crate::tokens::holds_no_unknown(ctx, at, local) {
                         return false;
                     }
-                    if let Some(inner) = ctx.opened_record(level).cloned() {
+                    if let Some(inner) = ctx.opened_record(rebound).cloned() {
                         todo.push(inner);
                     }
                 }
@@ -881,15 +907,14 @@ fn root_of<'r>(
         LocalKind::Bound
         | LocalKind::SelfLoop(_)
         | LocalKind::SelfFunction(SelfFunction::Local) => {
-            let ix = local.level.to_index(site.depth)?;
-            let term = ctx.add(Term::Var(ix), site.origin);
-            Some((term, Value::var(local.level)))
+            let term = ctx.add(Term::Free(local.id), site.origin);
+            Some((term, Value::free(local.id)))
         }
         // A transparent binding is its value already, so its uses were
         // replaced by it and it is no variable of the term.
         LocalKind::Defined(value) => {
             let value = *value;
-            let term = quote(ctx.cx_mut(), site.depth, &value, QuoteMode::Folded).ok()?;
+            let term = quote(ctx.cx_mut(), Lvl(0), &value, QuoteMode::Folded).ok()?;
             Some((term, value))
         }
         LocalKind::SelfFunction(SelfFunction::Definition(_) | SelfFunction::Type(..))
@@ -926,20 +951,17 @@ fn gather_into<'r>(
     root: Root<'_, 'r>,
     kept: &mut Option<Collected<'r>>,
 ) {
-    let Root { depth, is, local } = root;
+    let Root {
+        depth,
+        is,
+        local,
+        places,
+    } = root;
     let (term, value, ty) = at;
     if is.unwrap_or_else(|| decides_a_hole(ctx.cx(), ty, 0).is_some()) {
         // A proof holds no field a hole would read, so this is the leaf.
         if let Some((facts, _)) = kept.as_mut().filter(|_| local.is_none()) {
-            let (Some(value), Some(ty)) =
-                (moved_under(ctx, site, value), moved_under(ctx, site, ty))
-            else {
-                return;
-            };
-            if let (Some(term), Some(ty_term)) = (
-                written_under(ctx, site, &value),
-                written_under(ctx, site, &ty),
-            ) {
+            if let (Some(term), Some(ty_term)) = (written(ctx, value), written(ctx, ty)) {
                 out.hypotheses.push(Hypothesis {
                     text: text.clone(),
                     term,
@@ -947,10 +969,10 @@ fn gather_into<'r>(
                     kept: None,
                 });
             }
-            facts.push((text, value, ty));
+            facts.push((text, *value, *ty));
             return;
         }
-        if let Some(hypothesis) = moved(ctx, site, text, (value, ty), local) {
+        if let Some(hypothesis) = moved(ctx, text, (value, ty), local, places) {
             out.hypotheses.push(hypothesis);
         }
         return;
@@ -993,7 +1015,7 @@ fn gather_into<'r>(
             out,
             (term, &field_value, &field_ty),
             format!("{text}.{name}"),
-            Root::field(depth.saturating_add(1)),
+            Root::field(depth.saturating_add(1)).placed(places),
             kept,
         );
     }
@@ -1076,22 +1098,22 @@ fn field_place<'r>(
     }
 }
 
-/// One hypothesis written under the binders of the metavariable.
+/// One hypothesis, written where the hole stands.
 ///
-/// A value that mentions a local the metavariable is not a function of cannot
-/// be written there, and such a hypothesis is left out rather than reported:
-/// a hole with fewer facts fails with a counterexample, which says more than
-/// an error of the checker would.
+/// A value that names a local the metavariable is not a function of cannot
+/// be closed over its binders, and such a hypothesis is left out where the
+/// hole is decided rather than reported: a hole with fewer facts fails with
+/// a counterexample, which says more than an error of the checker would.
 fn moved<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    site: &HoleSite<'r>,
     text: String,
     (value, ty): (&Value<'r>, &Value<'r>),
     local: Option<(usize, &Local<'r>, &crate::tokens::Defs)>,
+    places: usize,
 ) -> Option<Hypothesis<'r>> {
     let Some((at, local, defs)) = local else {
-        let term = onto_the_binders(ctx, site, value)?;
-        let ty = onto_the_binders(ctx, site, ty)?;
+        let term = written(ctx, value)?;
+        let ty = written(ctx, ty)?;
         return Some(Hypothesis {
             text,
             term,
@@ -1099,15 +1121,14 @@ fn moved<'r>(
             kept: None,
         });
     };
-    // A local that is a hypothesis is moved once: the binders before it are
-    // the same for every hole it is in scope of, so the two values stand
-    // under the binders of each, and are kept with the local.
-    let places = site.binders.partition_point(|level| *level <= local.level);
+    // A local that is a hypothesis is read once: its two values name the
+    // locals of the scope by id, so they are the same for every hole it is
+    // in scope of, and are kept with the local.
     if let Some(kept) = crate::tokens::kept_fact(ctx, at, local, defs, places) {
-        let term = written_under(ctx, site, &kept.value)?;
-        let ty_term = written_under(ctx, site, &kept.ty)?;
+        let term = written(ctx, &kept.value)?;
+        let ty_term = written(ctx, &kept.ty)?;
         debug_assert!(
-            !ctx.tried() || same_terms(ctx, site, (value, ty), (term, ty_term)),
+            !ctx.tried() || same_terms(ctx, (value, ty), (term, ty_term)),
             "what was kept of a hypothesis is not what the scope holds"
         );
         return Some(Hypothesis {
@@ -1118,54 +1139,39 @@ fn moved<'r>(
         });
     }
     let reads = ctx.cx().def_reads();
-    let moved_value = moved_under(ctx, site, value)?;
-    let moved_ty = moved_under(ctx, site, ty)?;
+    let term = written(ctx, value)?;
+    let ty_term = written(ctx, ty)?;
     // What a branch says of a variable was read into the values: they are
     // not the ones another hole reads.
     let through = ctx.cx().def_reads() != reads;
-    let term = written_under(ctx, site, &moved_value)?;
-    let ty = written_under(ctx, site, &moved_ty)?;
     // An unknown the fact names may be solved after this hole, and a read
     // then computes what its solution makes of the fact, where what was kept
     // would still name the call the unknown stood in: it is not kept.
     let open = lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
-        || lus_core::zonk::has_unsolved_meta(ctx.cx(), ty).is_some();
+        || lus_core::zonk::has_unsolved_meta(ctx.cx(), ty_term).is_some();
     let kept = match through || open || ctx.cx().work_left() == 0 {
         true => None,
-        false => crate::tokens::keep_fact(ctx, at, local, defs, places, (moved_value, moved_ty)),
+        false => crate::tokens::keep_fact(ctx, at, local, defs, places, (*value, *ty)),
     };
     Some(Hypothesis {
         text,
         term,
-        ty,
+        ty: ty_term,
         kept,
     })
 }
 
-/// The hypothesis a local is, written from what was kept with it under the
-/// binders of this hole: [`moved`] with no read of the value of the local.
+/// The hypothesis a local is, written from what was kept with it: [`moved`]
+/// with no read of the value of the local.
 fn kept_hypothesis<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    site: &HoleSite<'r>,
     text: &str,
     (at, local, defs): (usize, &Local<'r>, &crate::tokens::Defs),
+    places: usize,
 ) -> Option<Hypothesis<'r>> {
-    let places = site.binders.partition_point(|level| *level <= local.level);
     let kept = crate::tokens::kept_fact(ctx, at, local, defs, places)?;
-    let term = written_under(ctx, site, &kept.value)?;
-    let ty = written_under(ctx, site, &kept.ty)?;
-    debug_assert!(
-        !ctx.tried() || {
-            let left = ctx.cx().work_left();
-            let mark = ctx.cx().store().mark();
-            let same = root_of(ctx, site, local)
-                .is_none_or(|(_, value)| same_terms(ctx, site, (&value, &local.ty), (term, ty)));
-            ctx.cx().set_work(left);
-            ctx.cx_mut().store_mut().rewind(mark);
-            same
-        },
-        "what was kept of a hypothesis is not what the scope holds"
-    );
+    let term = written(ctx, &kept.value)?;
+    let ty = written(ctx, &kept.ty)?;
     Some(Hypothesis {
         text: text.to_string(),
         term,
@@ -1207,7 +1213,7 @@ fn fields_again_are<'r>(
     let cut = ctx.cx().work_left() == 0;
     let names = |name: Name| name.0.to_string();
     let text = |ctx: &mut Ctx<'_, 'r>, value: &Value<'r>| {
-        written_under(ctx, site, value).map(|term| {
+        written(ctx, value).map(|term| {
             lus_core::print::print_term(ctx.cx().store(), ctx.cx().signature(), &names, term)
         })
     };
@@ -1223,29 +1229,25 @@ fn fields_again_are<'r>(
     cut || same
 }
 
-/// Whether moving a proof and its type again gives the terms that the kept
+/// Whether writing a proof and its type again gives the terms that the kept
 /// values gave. The read is not counted as work of the definition, and the
 /// terms it writes are taken back.
 ///
 /// A read that writes a name is not kept, so the kept values name none. A
 /// name given after them may stand for a part of the proof or the type, and
 /// a read with names would write that name where the kept values write the
-/// index out. Both are the same hypothesis, since every reader reads the name
-/// as the index it stands for (`lang.md` 4.2). So the values are moved again
+/// value out. Both are the same hypothesis, since every reader reads the name
+/// as the value it stands for (`lang.md` 4.2). So the values are written again
 /// with every value written out, as [`fields_again_are`] reads the fields.
 fn same_terms<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    site: &HoleSite<'r>,
     (value, ty): (&Value<'r>, &Value<'r>),
     (term, ty_term): (TermId, TermId),
 ) -> bool {
     let left = ctx.cx().work_left();
     let mark = ctx.cx().store().mark();
     ctx.cx().names_off();
-    let now = (
-        written_as_kept(ctx, site, value),
-        written_as_kept(ctx, site, ty),
-    );
+    let now = (written(ctx, value), written(ctx, ty));
     ctx.cx().names_back_on();
     ctx.cx().set_work(left);
     let names = |name: Name| name.0.to_string();
@@ -1261,71 +1263,36 @@ fn same_terms<'r>(
     same
 }
 
-/// A value of the scope of the hole, as a term of the binders of its
-/// metavariable. The environment of the site gives each local a binder of
-/// the metavariable, or a level no index reaches, so the value is written
-/// once with each variable put on its binder. No term written so is kept
-/// for another hole: what is kept is a value, and each hole writes it
-/// again as [`written_as_kept`] does.
+/// A value of the scope of the hole, as a term written where the hole
+/// stands: it names the locals of the scope by `Free`.
+fn written<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Option<TermId> {
+    quote(ctx.cx_mut(), Lvl(0), value, QuoteMode::Folded).ok()
+}
+
+/// Whether a term written where the hole stands names no local but
+/// `locals`, through the unknowns it holds too.
 ///
 /// # Cost
 ///
-/// One [`lus_core::quote::quote_onto`] of the value onto the environment of
-/// the site: the size of the value as it is written.
-fn onto_the_binders<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    site: &HoleSite<'r>,
-    value: &Value<'r>,
-) -> Option<TermId> {
-    let here = site.depth;
-    let env = &site.env;
-    let onto = |level: Lvl| match env.lookup(level.to_index(here)?) {
-        Some(Value::Rigid(Head::Var(place), spine)) if spine.is_empty() => Some(*place),
-        _ => None,
-    };
-    quote_onto(
-        ctx.cx_mut(),
-        here,
-        value,
-        QuoteMode::Folded,
-        site.arity,
-        &onto,
-    )
-    .ok()
+/// One [`lus_core::abstraction::abstract_locals`] of the term over the
+/// locals, and a look at the summary of what that writes.
+fn names_only<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId, locals: &[LocalId]) -> bool {
+    lus_core::abstraction::abstract_locals(ctx.cx_mut(), term, locals)
+        .is_ok_and(|closed| ctx.cx().store().holds_no_free(closed))
 }
 
-/// A value of the scope of the hole, as a term of the binders of its
-/// metavariable, written as a value kept for it is: read under those
-/// binders, then written.
-fn written_as_kept<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    site: &HoleSite<'r>,
-    value: &Value<'r>,
-) -> Option<TermId> {
-    let moved = moved_under(ctx, site, value)?;
-    written_under(ctx, site, &moved)
-}
-
-/// A value of the scope of the hole, as a value of the binders of its
-/// metavariable.
-fn moved_under<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    site: &HoleSite<'r>,
-    value: &Value<'r>,
-) -> Option<Value<'r>> {
-    let here = site.depth;
-    let written = quote(ctx.cx_mut(), here, value, QuoteMode::Folded).ok()?;
-    lus_core::eval::eval(ctx.cx(), &site.env, written).ok()
-}
-
-/// A value of the binders of the metavariable of the hole, as a term of
-/// them.
-fn written_under<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    site: &HoleSite<'r>,
-    moved: &Value<'r>,
-) -> Option<TermId> {
-    quote(ctx.cx_mut(), site.arity, moved, QuoteMode::Folded).ok()
+/// How many binders of the hole stand at or before each local of its site,
+/// by the place of the local: what a fact kept with a local is known by.
+fn places_of<'r>(site: &HoleSite<'r>) -> Vec<usize> {
+    let mut places = Vec::with_capacity(site.locals.len());
+    let mut seen = 0usize;
+    for local in &site.locals {
+        if site.binders.get(seen) == Some(&local.id) {
+            seen = seen.saturating_add(1);
+        }
+        places.push(seen);
+    }
+    places
 }
 
 /// The value of a term of the binders of a metavariable, in a scope that
@@ -1340,7 +1307,7 @@ fn written_under<'r>(
 /// # Called by
 ///
 /// `crate::holes::Decide::read_hypotheses`, `crate::holes::closing`,
-/// `crate::holes::equal_pairs`, [`crate::hypotheses::refinements`].
+/// `crate::holes::equal_pairs`, `crate::holes::Decide::closed_refinement`.
 pub(crate) fn value_of<'r>(cx: &Cx<'r>, arity: Lvl, term: TermId) -> Option<Value<'r>> {
     lus_core::eval::eval(cx, &fresh_env(cx, arity), term).ok()
 }
@@ -1372,69 +1339,42 @@ pub(crate) fn fresh_env<'r>(cx: &Cx<'r>, count: Lvl) -> Env<'r> {
 }
 
 /// What a `match` branch says each binder of the metavariable is
-/// (`lang.md` 2.6), read under those binders.
+/// (`lang.md` 2.6), and the value each name among them stands for
+/// (`lang.md` 4.2), as values naming the locals of the scope by id.
 ///
-/// A branch refines its scrutinee by defining the variable it stands on, at
-/// the level that variable has in the scope of the source. The goal is read
-/// under the binders of the metavariable, which number them again, so the
-/// refinements are moved with them. One that cannot be moved is dropped: the
-/// goal is then decided without it and fails with a counterexample.
+/// A branch refines its scrutinee by defining the local it stands on. The
+/// hole closes each refinement over its binders where it is decided
+/// ([`crate::holes::ClosedSite`]); one that cannot be closed is dropped
+/// there, and the goal is decided without it and fails with a
+/// counterexample.
 ///
 /// # Cost
 ///
-/// For each binder of the site that a branch defined, one clone of the
-/// definition, one move under the binders (a [`lus_core::quote::quote`], an
-/// [`lus_core::eval::eval`] and a second quote) and one [`value_of`]. Linear in
-/// the binders of the site and the size of their definitions; none for a binder
-/// no branch defined, which costs a lookup. A name moved under the same
-/// binders before it for an earlier site is taken as it was moved then
-/// ([`crate::ctx::Ctx::moved_names`]), so a name costs its move once in a block.
+/// One look at the local context and one for a name, for each binder of
+/// the site, and one copy of each value found.
 ///
 /// # Called by
 ///
 /// `crate::ctx::Ctx::read_scope`, `crate::ctx::Ctx::ask_once`,
 /// `crate::ctx::Ctx::read_again_is`.
-pub fn refinements<'r>(ctx: &mut Ctx<'_, 'r>, site: &HoleSite<'r>) -> Vec<(Lvl, Value<'r>)> {
+pub fn refinements<'r>(ctx: &mut Ctx<'_, 'r>, site: &HoleSite<'r>) -> Vec<Refinement<'r>> {
     let mut found = Vec::new();
-    // The binders before each one, as one number: a name moved under the
-    // same binders before it is the same value.
-    let mut before: u64 = 0;
-    for (at, level) in site.binders.iter().enumerate() {
-        let below = before;
-        before = before.rotate_left(5).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(level.0);
+    for local in &site.binders {
         // A name is the definition of its binder too: one step, written
         // over the names before it and never with itself, so a hole reads
         // a long index as a name and its one equation (`lang.md` 3.1, 4.2).
-        let (value, named) = match ctx.cx().def(*level).cloned() {
+        let (value, named) = match ctx.cx().def(*local).cloned() {
             Some(value) => (value, false),
-            None => match ctx.cx().name_of(*level).cloned() {
+            None => match ctx.cx().name_of(*local).cloned() {
                 Some(value) => (value, true),
                 None => continue,
             },
         };
-        let key = ctx
-            .local_at(*level)
-            .map(|local| (*level, local.pushed(), at, below));
-        if let Some(moved) = key
-            .filter(|_| named)
-            .and_then(|key| ctx.moved_names.get(&key).cloned())
-        {
-            found.push((Lvl(u32::try_from(at).unwrap_or(u32::MAX)), moved));
-            continue;
-        }
-        let was = ctx.cx().hide_name(named.then_some(*level));
-        let term = onto_the_binders(ctx, site, &value);
-        ctx.cx().hide_name(was);
-        let Some(term) = term else {
-            continue;
-        };
-        let Some(moved) = value_of(ctx.cx(), site.arity, term) else {
-            continue;
-        };
-        if let Some(key) = key.filter(|_| named) {
-            ctx.moved_names.insert(key, moved);
-        }
-        found.push((Lvl(u32::try_from(at).unwrap_or(u32::MAX)), moved));
+        found.push(Refinement {
+            local: *local,
+            value,
+            named,
+        });
     }
     found
 }

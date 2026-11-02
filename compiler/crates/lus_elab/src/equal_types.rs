@@ -539,12 +539,12 @@ pub fn cast_over<'r>(
     let from_term = ctx.quote(from)?;
     let to_term = ctx.quote(to)?;
     // The body of the family stands under one binder more.
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     let name = ctx.no_name();
-    let level = ctx.push_bound(None, name, *ty, Some(Mark::Erased));
-    let body = family(ctx, &Value::var(level)).and_then(|value| ctx.quote(&value));
-    ctx.truncate_locals(here);
-    let body = body?;
+    let local = ctx.push_bound(None, name, *ty, Some(Mark::Erased));
+    let body = family(ctx, &Value::free(local)).and_then(|value| ctx.quote(&value));
+    ctx.truncate(here);
+    let body = ctx.close_over(body?, &[local])?;
     let (mark, implicit) = family_binder(ctx, cast);
     let telescope = ctx.cx_mut().store_mut().add_telescope(&[Binder::new(
         name,
@@ -764,7 +764,7 @@ pub fn same_former<'r>(
 /// [`crate::hypotheses::ScopeRead::of`], `crate::tokens::access_answers`,
 /// `crate::tokens::same_argument`.
 pub fn is_known<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
-    let depth = ctx.depth();
+    let depth = Lvl(0);
     let (cx, _) = ctx.core_mut();
     Ok(crate::unify::mentioned_metas(cx, depth, ty)?.is_empty())
 }
@@ -916,7 +916,7 @@ fn differing_positions<'r>(
     right: &[Value<'r>],
 ) -> Elab<'r, Vec<usize>> {
     let at = ConvAt {
-        depth: ctx.depth(),
+        depth: Lvl(0),
         mode: ConvMode::Full,
         origin: Origin::CHECKER,
     };
@@ -965,7 +965,7 @@ fn depends_later<'r>(
     args: &[Value<'r>],
     place: usize,
 ) -> Elab<'r, bool> {
-    let depth = ctx.depth();
+    let depth = Lvl(0);
     let one = Value::var(depth);
     let two = Value::var(Lvl(depth.0.saturating_add(1)));
     let at = ConvAt {
@@ -1011,7 +1011,7 @@ fn family<'r>(
     ty: &Value<'r>,
 ) -> Elab<'r, Option<TermId>> {
     let origin = Origin::CHECKER;
-    let under = Lvl(ctx.depth().0.saturating_add(1));
+    let under = Lvl(1);
     let mut body = ctx.add(Term::Var(Ix(0)), origin);
     // From the former that holds the position out to the type of the value.
     for level in std::iter::once(here).chain(around.iter().rev()) {
@@ -1063,8 +1063,16 @@ fn family<'r>(
     // which is what the core is asked here; a body it cannot read the type of,
     // or one whose type is not a `Type`, is no family, and then the checker
     // tries nothing else.
-    let mut locals = ctx.scope_locals();
-    locals.push_bound(*ty);
+    // The typing of the core reads the locals in scope as binders of its
+    // own, so the family is closed over them, and its body typed under them
+    // and its own binder.
+    let crate::ctx::TypingScope { mut locals, ids } = ctx.typing_scope()?;
+    let closed = ctx.close_over(made, &ids)?;
+    let Some(Term::Lam(_, body)) = ctx.cx().store().term(closed) else {
+        return Ok(None);
+    };
+    let binder = ctx.in_levels(ty, &ids)?;
+    locals.push_bound(binder);
     let (cx, levels) = ctx.core_mut();
     let Ok(sort) = type_of(cx, levels, &mut locals, body) else {
         return Ok(None);

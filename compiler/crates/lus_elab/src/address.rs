@@ -145,7 +145,10 @@ pub(crate) fn written_step<'r>(
 
 /// Whether an address is a local or a path of one.
 pub(crate) fn of_a_local<'r>(ctx: &Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, bool> {
-    Ok(matches!(ctx.force(at)?, Value::Rigid(Head::Var(_), _)))
+    Ok(matches!(
+        ctx.force(at)?,
+        Value::Rigid(Head::Var(_) | Head::Free(_), _)
+    ))
 }
 
 /// The step an address is: as it is written, or for a local as an equation

@@ -7,7 +7,7 @@
 //! a program reaches, bound around the body of `main` and nowhere else.
 
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Name, Origin, TermId};
+use lus_core::ids::{GlobalId, LocalId, Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind, StaticCell};
 use lus_core::term::{LetData, Term, Unfold, Written};
@@ -76,7 +76,7 @@ pub fn define<'r>(
     // value form as it is written, or a `const` with the value form it
     // computes to (`lang.md` 2.15).
     let origin = store.origin(term).unwrap_or(Origin::CHECKER);
-    let depth = ctx.depth();
+    let depth = lus_core::ids::Lvl(0);
     let global = match ctx.global_of_item(item) {
         // A declared type made the global already: it is the cell from here
         // on, a name with no body.
@@ -199,20 +199,21 @@ pub fn under_accesses<'r>(
         .statics()
         .map(|(_, cell)| cell.access)
         .collect();
-    let outer = ctx.locals_len();
+    let outer = ctx.mark();
     let mut bound = Vec::with_capacity(cells.len());
     for access in cells {
         let Some(decl) = ctx.cx().signature().global(access).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
         let ty = ctx.eval_in(&Env::empty(), decl.ty)?;
-        ctx.push_bound(None, decl.name, ty, None);
-        bound.push((access, decl));
+        let local = ctx.push_bound(None, decl.name, ty, None);
+        bound.push((access, decl, local));
     }
     let body = body(ctx);
-    ctx.truncate_locals(outer);
-    let mut body = body?;
-    for (access, decl) in bound.into_iter().rev() {
+    ctx.truncate(outer);
+    let locals: Vec<LocalId> = bound.iter().map(|(_, _, local)| *local).collect();
+    let mut body = ctx.close_over(body?, &locals)?;
+    for (access, decl, _) in bound.into_iter().rev() {
         let value = ctx.add(Term::Global(access), origin);
         let id = ctx.cx_mut().store_mut().add_let(LetData {
             name: decl.name,

@@ -14,11 +14,11 @@
 use lus_core::arith::translate::translate;
 use lus_core::class::Class4;
 use lus_core::ids::Mark;
-use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{GlobalId, LocalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::signature::Builtins;
-use lus_core::strict::variables_named;
+use lus_core::term::Term;
 use lus_core::value::{Head, Value};
 use lus_decide::omega::{Decision, decide};
 use lus_diag::codes;
@@ -111,8 +111,8 @@ impl Declared<'_> {
 /// scope exactly where the fact is, and what the fact speaks of.
 #[derive(Clone)]
 struct Stated<'r> {
-    /// The level of the token.
-    level: Lvl,
+    /// The token.
+    level: LocalId,
     /// Which local of the run it is.
     pushed: u64,
     /// The function that was called.
@@ -175,7 +175,7 @@ struct Pending<'r> {
     fact: Fact,
     function: GlobalId,
     /// The local its path starts at.
-    root: Lvl,
+    root: LocalId,
     /// The fields of the path, from the local inwards.
     steps: Vec<(u32, Name)>,
     /// What the fact speaks of.
@@ -212,8 +212,8 @@ pub fn stated_of<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     expected: &Value<'r>,
-    fields: &[Lvl],
-    body: &mut dyn FnMut(&mut Ctx<'_, 'r>, &[Lvl]) -> Elab<'r, TermId>,
+    fields: &[LocalId],
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>, &[LocalId]) -> Elab<'r, TermId>,
 ) -> Elab<'r, TermId> {
     let mut fields = fields.to_vec();
     stated_but(ctx, origin, expected, &mut fields, body, &mut Vec::new())
@@ -234,9 +234,9 @@ fn stated_but<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     expected: &Value<'r>,
-    follow: &mut Vec<Lvl>,
-    body: &mut dyn FnMut(&mut Ctx<'_, 'r>, &[Lvl]) -> Elab<'r, TermId>,
-    left: &mut Vec<(Lvl, Vec<u32>)>,
+    follow: &mut Vec<LocalId>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>, &[LocalId]) -> Elab<'r, TermId>,
+    left: &mut Vec<(LocalId, Vec<u32>)>,
 ) -> Elab<'r, TermId> {
     if Declared::none(ctx.cx()) {
         return body(ctx, follow);
@@ -282,7 +282,7 @@ fn stated_but<'r>(
     // before, and so does the source where it names it.
     let place = path_text(ctx, pending.root, &pending.steps);
     let named = match pending.steps.is_empty() {
-        true => ctx.local_at(pending.root).and_then(|local| local.sym),
+        true => ctx.local_of(pending.root).and_then(|local| local.sym),
         false => None,
     };
     let name = ctx.made_name(&format!("{callee}({place})"));
@@ -291,7 +291,7 @@ fn stated_but<'r>(
     // that does not match stands where that one came from: the binder of a
     // parameter (`lang.md` 1.1).
     let taken_apart_at = ctx
-        .local_at(pending.root)
+        .local_of(pending.root)
         .and_then(|local| local.written_at)
         .unwrap_or(origin);
     quiet(ctx);
@@ -311,7 +311,7 @@ fn stated_but<'r>(
                     *held = token;
                 }
             }
-            let pushed = ctx.local_at(token).map(|local| local.pushed());
+            let pushed = ctx.local_of(token).map(|local| local.pushed());
             if let Some(pushed) = pushed {
                 ctx.token_facts_mut().stated.push(Stated {
                     level: token,
@@ -326,8 +326,8 @@ fn stated_but<'r>(
                 ctx.set_anonymous_at(*fact, Anonymous::Token(*spoken));
             }
             // The tuple stands right before its fields.
-            if let Some(tuple) = token.0.checked_sub(1).map(Lvl)
-                && ctx.local_at(tuple).is_some_and(|local| local.name == name)
+            if let Some(tuple) = local_before(ctx, token)
+                && ctx.local_of(tuple).is_some_and(|local| local.name == name)
             {
                 ctx.set_anonymous_at(tuple, Anonymous::Token(Spoken::Value));
             }
@@ -354,7 +354,7 @@ fn stated_but<'r>(
 /// Called by: [`pending`].
 fn inside_a_value<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    root: Lvl,
+    root: LocalId,
     steps: &[(u32, Name)],
     origin: Origin,
 ) -> Elab<'r, bool> {
@@ -378,7 +378,7 @@ fn inside_a_value<'r>(
 fn pending<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    left: &[(Lvl, Vec<u32>)],
+    left: &[(LocalId, Vec<u32>)],
 ) -> Elab<'r, Option<Pending<'r>>> {
     let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
         return Ok(None);
@@ -386,10 +386,10 @@ fn pending<'r>(
     // A branch of a `match` and the body of a loop leave the tokens around
     // them as they found them (`lang.md` 2.6 and 2.14): a fact of one is
     // stated outside.
-    let own = ctx.exit_frames().last().map(|frame| frame.depth());
+    let own = ctx.exit_frames().last().map(|frame| frame.mark());
     // What a read through a `Frozen` gave is frozen again as it is: an
     // access of the part `thaw` gave.
-    let thawed: Vec<Lvl> = crate::memory::thawed(ctx)
+    let thawed: Vec<LocalId> = crate::memory::thawed(ctx)
         .iter()
         .map(|one| one.part)
         .collect();
@@ -407,7 +407,11 @@ fn pending<'r>(
     // A token of another former is no access ([`arguments_of`] reads none
     // off it).
     for token in unspent_of(ctx, access)? {
-        if own.is_some_and(|own| token.root < own) || held.contains(&token.root) {
+        let outside = own.is_some_and(|own| {
+            ctx.local_of(token.root)
+                .is_some_and(|local| own.keeps(local))
+        });
+        if outside || held.contains(&token.root) {
             continue;
         }
         let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
@@ -417,7 +421,7 @@ fn pending<'r>(
             continue;
         };
         let part_forced = ctx.force(part)?;
-        if let Value::Rigid(Head::Var(part), _) = &part_forced
+        if let Value::Rigid(Head::Free(part), _) = &part_forced
             && thawed.contains(part)
         {
             continue;
@@ -431,7 +435,7 @@ fn pending<'r>(
         }
         // A field of a value the source names is used by its path there:
         // the call would take it from under that path.
-        let Some(local) = ctx.local_at(token.root) else {
+        let Some(local) = ctx.local_of(token.root) else {
             continue;
         };
         if local.sym.is_some() && !token.steps.is_empty() {
@@ -443,7 +447,7 @@ fn pending<'r>(
         if inside_a_value(ctx, token.root, &token.steps, origin)? {
             continue;
         }
-        let Some(local) = ctx.local_at(token.root) else {
+        let Some(local) = ctx.local_of(token.root) else {
             continue;
         };
         let pushed = local.pushed();
@@ -517,7 +521,7 @@ fn pending<'r>(
 /// The variables that a value built by a constructor or as a tuple holds as
 /// its fields, at any depth. A value that is a path holds none: it is
 /// another name of what it names.
-fn fields_of<'r>(value: &Value<'r>, into: &mut Vec<Lvl>, rec: u32) {
+fn fields_of<'r>(value: &Value<'r>, into: &mut Vec<LocalId>, rec: u32) {
     if rec >= crate::path::MAX_PATH {
         return;
     }
@@ -527,7 +531,7 @@ fn fields_of<'r>(value: &Value<'r>, into: &mut Vec<Lvl>, rec: u32) {
     };
     for field in fields.iter() {
         match field {
-            Value::Rigid(Head::Var(level), _) => into.push(*level),
+            Value::Rigid(Head::Free(local), _) => into.push(*local),
             other => fields_of(other, into, rec.saturating_add(1)),
         }
     }
@@ -572,7 +576,7 @@ fn sized<'r>(
 
 /// A `Frozen` in scope: where it stands, its type and the address it is of.
 struct FrozenFact<'r> {
-    root: Lvl,
+    root: LocalId,
     steps: Vec<(u32, Name)>,
     ty: Value<'r>,
     at: Value<'r>,
@@ -633,12 +637,12 @@ fn in_scope_at<'r>(
     ctx: &mut Ctx<'_, 'r>,
     function: GlobalId,
     of: &[Value<'r>],
-) -> Elab<'r, Option<Lvl>> {
+) -> Elab<'r, Option<LocalId>> {
     let stated = std::mem::take(&mut ctx.token_facts_mut().stated);
     let live: Vec<Stated> = stated
         .into_iter()
         .filter(|one| {
-            ctx.local_at(one.level)
+            ctx.local_of(one.level)
                 .is_some_and(|local| local.pushed() == one.pushed)
         })
         .collect();
@@ -669,7 +673,7 @@ pub fn aligned_in_scope<'r>(
     ctx: &mut Ctx<'_, 'r>,
     cell: &Value<'r>,
     at: &Value<'r>,
-) -> Elab<'r, Option<Lvl>> {
+) -> Elab<'r, Option<LocalId>> {
     let Some(placed) = ctx.cx().signature().builtins().global(Known::MemoryPlaced) else {
         return Ok(None);
     };
@@ -678,16 +682,24 @@ pub fn aligned_in_scope<'r>(
         return Ok(None);
     };
     // The facts stand right after the token their call gave back.
-    let aligned = Lvl(token.0.saturating_add(1));
-    Ok(ctx.local_at(aligned).map(|local| local.level))
+    let Some(place) = ctx.place_of(token) else {
+        return Ok(None);
+    };
+    Ok(ctx.local(place.saturating_add(1)).map(|local| local.id))
+}
+
+/// The local that stands right before this one in scope.
+fn local_before<'r>(ctx: &Ctx<'_, 'r>, local: LocalId) -> Option<LocalId> {
+    let place = ctx.place_of(local)?.checked_sub(1)?;
+    ctx.local(place).map(|before| before.id)
 }
 
 /// Says that `placed` was called outside this module, and gave back
 /// `token`: the fact is in scope, and is not stated again.
-pub fn placed_here<'r>(ctx: &mut Ctx<'_, 'r>, token: Lvl, cell: &Value<'r>, at: &Value<'r>) {
+pub fn placed_here<'r>(ctx: &mut Ctx<'_, 'r>, token: LocalId, cell: &Value<'r>, at: &Value<'r>) {
     let (Some(function), Some(pushed)) = (
         ctx.cx().signature().builtins().global(Known::MemoryPlaced),
-        ctx.local_at(token).map(|local| local.pushed()),
+        ctx.local_of(token).map(|local| local.pushed()),
     ) else {
         return;
     };
@@ -735,7 +747,7 @@ impl PairFact {
 
 /// An access in scope that a fact of two tokens may take.
 struct Held<'r> {
-    root: Lvl,
+    root: LocalId,
     steps: Vec<(u32, Name)>,
     cell: Value<'r>,
     at: Value<'r>,
@@ -750,7 +762,7 @@ fn accesses<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Vec<Held<'r>>> {
     let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
         return Ok(Vec::new());
     };
-    let thawed: Vec<Lvl> = crate::memory::thawed(ctx)
+    let thawed: Vec<LocalId> = crate::memory::thawed(ctx)
         .iter()
         .map(|one| one.part)
         .collect();
@@ -765,7 +777,7 @@ fn accesses<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Vec<Held<'r>>> {
         if under_a_name.contains(&token.root) {
             continue;
         }
-        let Some(local) = ctx.local_at(token.root) else {
+        let Some(local) = ctx.local_of(token.root) else {
             continue;
         };
         if local.sym.is_some() && !token.steps.is_empty() {
@@ -777,7 +789,7 @@ fn accesses<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Vec<Held<'r>>> {
         let [cell, at, content, part] = args.as_slice() else {
             continue;
         };
-        if let Value::Rigid(Head::Var(part), _) = ctx.force(part)?
+        if let Value::Rigid(Head::Free(part), _) = ctx.force(part)?
             && thawed.contains(&part)
         {
             continue;
@@ -899,27 +911,55 @@ fn is_field_address<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, bool>
     })
 }
 
-/// The variables that these values name.
-pub(crate) fn levels_of<'r>(ctx: &mut Ctx<'_, 'r>, values: &[Value<'r>]) -> Elab<'r, Vec<Lvl>> {
-    let depth = ctx.depth();
+/// The locals that these values name.
+pub(crate) fn levels_of<'r>(ctx: &mut Ctx<'_, 'r>, values: &[Value<'r>]) -> Elab<'r, Vec<LocalId>> {
     let mut found = Vec::new();
     for value in values {
         let term = ctx.quote(value)?;
-        for ix in variables_named(ctx.cx(), term, depth)? {
-            if let Some(level) = Lvl::of_index(depth, lus_core::ids::Ix(ix)) {
-                found.push(level);
-            }
-        }
+        free_locals(ctx, term, &mut found);
     }
     found.sort();
     found.dedup();
     Ok(found)
 }
 
+/// Each local a term names by [`Term::Free`], at any depth.
+///
+/// # Cost
+///
+/// One look at each node of the term reached once, as a graph: a node
+/// shared by several parents is walked once.
+pub(crate) fn free_locals<'r>(ctx: &Ctx<'_, 'r>, term: TermId, into: &mut Vec<LocalId>) {
+    let store = ctx.cx().store();
+    let mut todo = vec![term];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(found) = store.term(at) else {
+            continue;
+        };
+        if let Term::Free(local) = found {
+            into.push(local);
+            continue;
+        }
+        match store.flat_parts(found) {
+            Some(parts) => todo.extend(parts),
+            None => todo.extend(
+                lus_core::children::children(store, ctx.cx().signature(), found)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|child| child.term),
+            ),
+        }
+    }
+}
+
 /// The variables that a problem with this goal names (`lang.md` 4.6): the
 /// ones of the goal, and the ones of each hypothesis in scope that the
 /// checker did not state of a token.
-fn named_by<'r>(ctx: &mut Ctx<'_, 'r>, goal: &Value<'r>) -> Elab<'r, Vec<Lvl>> {
+fn named_by<'r>(ctx: &mut Ctx<'_, 'r>, goal: &Value<'r>) -> Elab<'r, Vec<LocalId>> {
     let mut found = levels_of(ctx, std::slice::from_ref(goal))?;
     let locals: Vec<Value> = ctx
         .locals()
@@ -984,7 +1024,7 @@ pub fn pairs_read<'r>(
     if held.len() < 2 || (!of_a_request && holds_by_itself(ctx, goal)?) {
         return Ok(());
     }
-    let mut named: Option<Vec<Lvl>> = None;
+    let mut named: Option<Vec<LocalId>> = None;
     for (number, left) in held.iter().enumerate() {
         for right in held.iter().skip(number.saturating_add(1)) {
             if let Some(candidate) = candidate
@@ -1078,9 +1118,8 @@ fn holds_by_itself<'r>(ctx: &mut Ctx<'_, 'r>, goal: &Value<'r>) -> Elab<'r, bool
     if !levels_of(ctx, std::slice::from_ref(goal))?.is_empty() {
         return Ok(false);
     }
-    let depth = ctx.depth();
     let (cx, levels) = ctx.core_mut();
-    let Ok(translated) = translate(cx, levels, depth, goal, &[])? else {
+    let Ok(translated) = translate(cx, levels, Lvl(0), goal, &[])? else {
         return Ok(false);
     };
     Ok(matches!(
@@ -1340,7 +1379,7 @@ pub fn state_pair<'r>(
     let names: Vec<_> = [left, right]
         .iter()
         .map(|token| match token.steps.is_empty() {
-            true => ctx.local_at(token.root).and_then(|local| local.sym),
+            true => ctx.local_of(token.root).and_then(|local| local.sym),
             false => None,
         })
         .collect();
@@ -1358,7 +1397,7 @@ pub fn state_pair<'r>(
             let [first, second, stated] = levels.as_slice() else {
                 return body(ctx);
             };
-            if let Some(pushed) = ctx.local_at(*first).map(|local| local.pushed()) {
+            if let Some(pushed) = ctx.local_of(*first).map(|local| local.pushed()) {
                 ctx.token_facts_mut().stated.push(Stated {
                     level: *first,
                     pushed,
@@ -1368,8 +1407,8 @@ pub fn state_pair<'r>(
             }
             // Every hole reads a fact of two tokens.
             ctx.set_anonymous_at(*stated, Anonymous::Token(Spoken::Value));
-            if let Some(tuple) = first.0.checked_sub(1).map(Lvl)
-                && ctx.local_at(tuple).is_some_and(|local| local.name == name)
+            if let Some(tuple) = local_before(ctx, *first)
+                && ctx.local_of(tuple).is_some_and(|local| local.name == name)
             {
                 ctx.set_anonymous_at(tuple, Anonymous::Token(Spoken::Value));
             }

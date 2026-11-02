@@ -63,7 +63,7 @@ use lus_core::eval::{
 };
 use lus_core::filled::{Filled, Why as FilledWhy, filled, filled_of, known_of};
 use lus_core::ids::{
-    CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
+    CtorId, DecidedId, GlobalId, Ix, LocalId, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
 };
 use lus_core::integer::{Integer, Sign, Width, integer_at, nat_keys};
 use lus_core::level::LevelGraph;
@@ -98,7 +98,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 
 use crate::ctx::{Ctx, HoleSite};
-use crate::hypotheses::{fresh_env, value_of};
+use crate::hypotheses::{Hypothesis, Refinement, fresh_env, value_of};
 use crate::unify::HoleSolver;
 
 /// Which decision procedure of `lang.md` section 3 owns a goal, which is what
@@ -707,8 +707,11 @@ impl<'r> HoleSolver<'r> for Decide<'_, 'r> {
             site.meta
                 .is_some_and(|made| resolves_to_meta(cx, made, meta))
         });
-        let mine = site.filter(|site| same_scope(cx, site, meta, arity));
-        let (decided, hole) = self.decide(cx, levels, closed, &parts, mine, true)?;
+        let mine = match site.filter(|site| same_scope(cx, site, meta, arity)) {
+            Some(site) => Some(self.closed_site(cx, site)?),
+            None => None,
+        };
+        let (decided, hole) = self.decide(cx, levels, closed, &parts, mine.as_ref(), true)?;
         // What is decided is a function of the binders of the goal, and the
         // meta takes it applied to them where it was made.
         let solved = match decided {
@@ -747,7 +750,158 @@ impl<'r> HoleSolver<'r> for Decide<'_, 'r> {
     }
 }
 
+/// What a site read, closed over the binders of its goal: the locals of
+/// its scope its unknown is a function of, in order (`lang.md` 3.1). A site
+/// keeps its hypotheses and its refinements as they name the locals of its
+/// scope, so a binding put in front of the statement it stands in after it
+/// was read joins it at its place; they are closed when the hole is decided,
+/// over the binders it has then.
+///
+/// # Invariants
+///
+/// `hypotheses` and `defs_at` stand under `arity` binders, and hold no
+/// `Free`. `binders_key` tells the binders apart from those of another
+/// site, for what is kept from one hole to the next.
+pub(crate) struct ClosedSite<'r> {
+    pub(crate) arity: Lvl,
+    pub(crate) binders_key: u64,
+    pub(crate) hypotheses: Vec<Hypothesis<'r>>,
+    pub(crate) defs_at: Vec<(Lvl, Value<'r>)>,
+    pub(crate) in_hand: Vec<bool>,
+    pub(crate) limits: Vec<String>,
+    pub(crate) read: Option<(u64, [bool; 2])>,
+    pub(crate) settled: bool,
+}
+
+/// One more local in the key of a list of binders.
+fn key_with(before: u64, local: LocalId) -> u64 {
+    before.rotate_left(5).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(local.0)
+}
+
 impl<'r> Decide<'_, 'r> {
+    /// A site with what it read closed over its binders as they are now.
+    /// A hypothesis that names a local that is no binder is left out, as
+    /// one the unknown is no function of; so is a refinement of such a
+    /// local, or one whose value names one.
+    ///
+    /// # Cost
+    ///
+    /// One [`lus_core::abstraction::abstract_locals`] of the proof and of the
+    /// type of each hypothesis, and for each refinement one quote, one
+    /// abstraction and one evaluation. A closed term is kept in the reads of
+    /// the definition by the term and the binders, and so is the closed
+    /// value of a name (`lang.md` 4.2) by the binders up to its own: the
+    /// holes of a block close each once.
+    pub(crate) fn closed_site(
+        &self,
+        cx: &mut Cx<'r>,
+        site: &HoleSite<'r>,
+    ) -> Result<ClosedSite<'r>, CoreError> {
+        let binders = &site.binders;
+        let arity = Lvl(u32::try_from(binders.len()).unwrap_or(u32::MAX));
+        // The key of the binders up to each place, and of all of them.
+        let mut keys = Vec::with_capacity(binders.len());
+        let mut key = 0u64;
+        for local in binders {
+            key = key_with(key, *local);
+            keys.push(key);
+        }
+        let reads = self.kept(cx);
+        let close = |cx: &mut Cx<'r>, term: TermId| -> Result<Option<TermId>, CoreError> {
+            if let Some(closed) = reads.and_then(|reads| reads.closed_term(cx, term, key)) {
+                return Ok(Some(closed));
+            }
+            let closed = lus_core::abstraction::abstract_locals(cx, term, binders)?;
+            if !cx.store().holds_no_free(closed) {
+                return Ok(None);
+            }
+            if let Some(reads) = reads {
+                reads.keep_closed_term(cx, term, key, closed);
+            }
+            Ok(Some(closed))
+        };
+        let mut hypotheses = Vec::with_capacity(site.hypotheses.len());
+        for hypothesis in &site.hypotheses {
+            let (Some(term), Some(ty)) = (close(cx, hypothesis.term)?, close(cx, hypothesis.ty)?)
+            else {
+                continue;
+            };
+            hypotheses.push(Hypothesis {
+                term,
+                ty,
+                ..hypothesis.clone()
+            });
+        }
+        let mut defs_at = Vec::with_capacity(site.defs_at.len());
+        for refinement in &site.defs_at {
+            let Some(place) = binders.iter().position(|local| *local == refinement.local) else {
+                continue;
+            };
+            let at = Lvl(u32::try_from(place).unwrap_or(u32::MAX));
+            if let Some(value) = self.closed_refinement(cx, binders, &keys, (place, refinement))? {
+                defs_at.push((at, value));
+            }
+        }
+        let in_hand: BTreeMap<LocalId, bool> = site
+            .locals
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| (local.id, local.in_hand))
+            .collect();
+        Ok(ClosedSite {
+            arity,
+            binders_key: key,
+            hypotheses,
+            defs_at,
+            in_hand: binders
+                .iter()
+                .map(|local| in_hand.get(local).copied().unwrap_or(false))
+                .collect(),
+            limits: site.limits.clone(),
+            read: site.read,
+            settled: site.settled,
+        })
+    }
+
+    /// What a branch or a name says one binder is, as a value of the
+    /// binders of the hole, or `None` when it names a local that is none.
+    /// A name is written over the names before it (`lang.md` 4.2), so it is
+    /// closed over the binders up to its own and kept by them.
+    fn closed_refinement(
+        &self,
+        cx: &mut Cx<'r>,
+        binders: &[LocalId],
+        keys: &[u64],
+        (place, refinement): (usize, &Refinement<'r>),
+    ) -> Result<Option<Value<'r>>, CoreError> {
+        let reads = self.kept(cx).filter(|_| refinement.named);
+        let key = keys.get(place).copied().unwrap_or(0);
+        if let Some(value) = reads.and_then(|reads| reads.closed_name(cx, refinement.local, key)) {
+            return Ok(Some(value));
+        }
+        let over = match refinement.named {
+            true => binders.get(..=place).unwrap_or(binders),
+            false => binders,
+        };
+        // A name is the definition of its binder, and is written with
+        // its value, never with itself.
+        let was = cx.hide_name(Some(refinement.local.into()));
+        let term = quote(cx, Lvl(0), &refinement.value, QuoteMode::Folded);
+        cx.hide_name(was);
+        let term = lus_core::abstraction::abstract_locals(cx, term?, over)?;
+        if !cx.store().holds_no_free(term) {
+            return Ok(None);
+        }
+        let under = Lvl(u32::try_from(over.len()).unwrap_or(u32::MAX));
+        let Some(value) = value_of(cx, under, term) else {
+            return Ok(None);
+        };
+        if let Some(reads) = reads {
+            reads.keep_closed_name(cx, refinement.local, key, value);
+        }
+        Ok(Some(value))
+    }
+
     /// Decides one goal under what was read where it stands: what the
     /// branches of a `match` define there is in force while it is decided
     /// (`lang.md` 2.6). The first answer is the value a metavariable of that
@@ -764,7 +918,7 @@ impl<'r> Decide<'_, 'r> {
         levels: &mut LevelGraph,
         closed: TermId,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
         shown: bool,
     ) -> Result<(Option<Value<'r>>, FoundHole), CoreError> {
         let held = cx.def_count();
@@ -795,8 +949,9 @@ impl<'r> Decide<'_, 'r> {
     ///
     /// # Cost
     ///
-    /// One [`unknown_read`] of the goal and of the types it reads, a walk of each
-    /// term, then [`Decide::decide`] once. That reads the scope: for each hypothesis
+    /// One [`Decide::closed_site`], one [`unknown_read`] of the goal and of the
+    /// types it reads, a walk of each term, then [`Decide::decide`] once. That
+    /// reads the scope: for each hypothesis
     /// of the site it evaluates two terms with [`value_of`], writes the proof again
     /// with every solution ([`Decide::solved_proof`]) and scans the proof and the
     /// type for an unknown, so a goal costs the number and the size of the
@@ -834,6 +989,7 @@ impl<'r> Decide<'_, 'r> {
         closed: TermId,
         site: &HoleSite<'r>,
     ) -> Result<Answer<'r>, CoreError> {
+        let site = &self.closed_site(cx, site)?;
         if let Some(unknown) = unknown_read(cx, closed, site.arity.0, &self.measures)? {
             return Ok(Answer::Waits(Waits {
                 unknown,
@@ -1370,7 +1526,7 @@ impl<'r> Decide<'_, 'r> {
         levels: &mut LevelGraph,
         closed: TermId,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
         shown: bool,
     ) -> Result<(Option<Value<'r>>, FoundHole), CoreError> {
         let changes = cx.metas().changes();
@@ -1543,7 +1699,7 @@ impl<'r> Decide<'_, 'r> {
         levels: &mut LevelGraph,
         closed: TermId,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
         scope: &Scope<'r>,
         (goal, hypotheses): (&str, &[String]),
     ) -> Result<(Option<(Value<'r>, FoundHole)>, bool), CoreError> {
@@ -1606,7 +1762,10 @@ impl<'r> Decide<'_, 'r> {
         // A definition whose value is a path, as `t` where `.Tasks(t, ..) =
         // tasks` stands for `tasks.v`, names that path: `t.fresh` is
         // `tasks.v.fresh`.
-        let defs: Vec<Lvl> = cx.defs_in_force().map(|(level, _)| level).collect();
+        let defs: Vec<Lvl> = cx
+            .defs_in_force()
+            .filter_map(|(var, _)| var.level())
+            .collect();
         let mut aliases: BTreeMap<Lvl, Path> = BTreeMap::new();
         let mut computed = Vec::with_capacity(defs.len());
         for level in defs {
@@ -1739,7 +1898,7 @@ impl<'r> Decide<'_, 'r> {
         levels: &mut LevelGraph,
         closed: TermId,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
         binders: Scope<'r>,
     ) -> Result<Option<(Value<'r>, FoundHole)>, CoreError> {
         let left = cx.work_left();
@@ -1773,7 +1932,7 @@ impl<'r> Decide<'_, 'r> {
         &self,
         cx: &mut Cx<'r>,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
         binders: Scope<'r>,
     ) -> Result<(String, Vec<String>), CoreError> {
         let left = cx.work_left();
@@ -1794,7 +1953,7 @@ impl<'r> Decide<'_, 'r> {
         levels: &mut LevelGraph,
         closed: TermId,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
         (scope, unshown, goal, hypotheses): (
             &mut Scope<'r>,
             Option<Unshown<'r>>,
@@ -1912,7 +2071,7 @@ impl<'r> Decide<'_, 'r> {
         &self,
         cx: &Cx<'r>,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
     ) -> Vec<Option<String>> {
         let arity = parts.names.len();
         let mut found = vec![None; arity];
@@ -1942,7 +2101,7 @@ impl<'r> Decide<'_, 'r> {
         &self,
         cx: &mut Cx<'r>,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
     ) -> Result<Scope<'r>, CoreError> {
         let mut scope = self.scope_of_site(cx, parts, site)?;
         self.under_the_parameters(cx, &mut scope)?;
@@ -1958,7 +2117,7 @@ impl<'r> Decide<'_, 'r> {
         &self,
         cx: &mut Cx<'r>,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
         binders: Scope<'r>,
     ) -> Result<(Scope<'r>, Option<Rc<Prepared<'r>>>), CoreError> {
         let key = self.scope_key(cx, parts, site);
@@ -2009,7 +2168,7 @@ impl<'r> Decide<'_, 'r> {
         &self,
         cx: &Cx<'r>,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
     ) -> Option<ScopeKey> {
         let site = site?;
         if usize::try_from(cx.def_count()).ok() != Some(site.defs_at.len()) {
@@ -2040,7 +2199,7 @@ impl<'r> Decide<'_, 'r> {
         &self,
         cx: &mut Cx<'r>,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
         kept: &Scope<'r>,
     ) -> bool {
         let left = cx.work_left();
@@ -2079,7 +2238,7 @@ impl<'r> Decide<'_, 'r> {
         &self,
         cx: &mut Cx<'r>,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
     ) -> Result<Scope<'r>, CoreError> {
         let mut scope = self.binders_of_site(cx, parts, site)?;
         self.read_hypotheses(cx, parts, site, &mut scope)?;
@@ -2093,28 +2252,18 @@ impl<'r> Decide<'_, 'r> {
         &self,
         cx: &mut Cx<'r>,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
     ) -> Result<Scope<'r>, CoreError> {
         let arity = Lvl(u32::try_from(parts.names.len()).unwrap_or(u32::MAX));
         let under = fresh_env(cx, arity);
         let written = eval_at(cx, &under, parts.result, 0)?;
         // Which binders of the metavariable are in hand, by the locals they
         // were where the hole stands: a variable of the program, or a key
-        // (`lang.md` 2.10). A local that binds nothing, as the self name of
-        // a definition, carries the level of the binder after it, and is not
-        // that binder.
-        // The first local that binds each level, read once for the site.
-        let in_hand: BTreeMap<Lvl, bool> = site.map_or_else(BTreeMap::new, |site| {
-            let mut found = BTreeMap::new();
-            for local in site.locals.iter().filter(|local| local.kind.binds()) {
-                found.entry(local.level).or_insert(local.in_hand);
-            }
-            found
-        });
+        // (`lang.md` 2.10).
         let program = (0..parts.names.len())
             .map(|at| {
-                site.and_then(|site| site.binders.get(at))
-                    .and_then(|level| in_hand.get(level).copied())
+                site.and_then(|site| site.in_hand.get(at))
+                    .copied()
                     .unwrap_or(false)
             })
             .collect();
@@ -2195,7 +2344,7 @@ impl<'r> Decide<'_, 'r> {
         &self,
         cx: &mut Cx<'r>,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
         scope: &mut Scope<'r>,
     ) -> Result<(), CoreError> {
         let arity = scope.arity;
@@ -2208,27 +2357,16 @@ impl<'r> Decide<'_, 'r> {
             // The hypotheses were read where the `_` was written, so they hold
             // the fields of records and the equations of operators as well.
             Some(site) => {
-                // The values of a hypothesis that were kept with its local
-                // are the values of its two terms, where no branch defines
-                // a variable they would be read under.
+                // What was kept with the local of a hypothesis names the
+                // locals of the scope, and is read here through the terms
+                // closed over the binders of the hole.
                 let kept = self.kept(cx).is_some();
                 for hypothesis in &site.hypotheses {
                     let held = hypothesis.kept.as_ref().filter(|_| kept);
-                    let read = match held {
-                        Some(held) => {
-                            debug_assert!(
-                                !self.tries.tried()
-                                    || (same_value(cx, arity, &held.ty, hypothesis.ty)
-                                        && same_value(cx, arity, &held.value, hypothesis.term)),
-                                "what was kept of a hypothesis is not what its terms say"
-                            );
-                            (Some(held.ty), Some(held.value))
-                        }
-                        None => (
-                            value_of(cx, arity, hypothesis.ty),
-                            value_of(cx, arity, hypothesis.term),
-                        ),
-                    };
+                    let read = (
+                        value_of(cx, arity, hypothesis.ty),
+                        value_of(cx, arity, hypothesis.term),
+                    );
                     let (Some(ty), Some(value)) = read else {
                         continue;
                     };
@@ -2237,7 +2375,8 @@ impl<'r> Decide<'_, 'r> {
                     // decision and the core that stores it is fully explicit,
                     // so it is written again with every unknown solved, and a
                     // fact whose proof still holds one is not read at all.
-                    let (term, once) = self.solved_proof(cx, arity, hypothesis, held)?;
+                    let (term, once) =
+                        self.solved_proof(cx, (arity, site.binders_key), hypothesis, held)?;
                     // So is a fact whose type still holds one: what it says
                     // is not known yet (`lang.md` 4.6).
                     let unknown = has_unsolved_meta(cx, term)
@@ -2304,25 +2443,25 @@ impl<'r> Decide<'_, 'r> {
     }
 
     /// The proof of a hypothesis written again with every solution, under
-    /// the `arity` binders of the hole.
+    /// the `arity` binders of the hole, which `binders` names.
     ///
     /// Each hole reads the proof of every hypothesis in scope, and a hole
     /// decided earlier in the body is a solution in that proof, which only
     /// writing it again applies. Once that gives a term with no unknown,
-    /// another hole under as many binders gives the same term, so it is kept
-    /// with what the hypothesis holds and written once. It is kept only
+    /// another hole under the same binders gives the same term, so it is
+    /// kept with what the hypothesis holds and written once. It is kept only
     /// when the type holds no unknown either, and the second answer says it
     /// was: the reading of that type may then be kept too.
     fn solved_proof(
         &self,
         cx: &mut Cx<'r>,
-        arity: Lvl,
-        hypothesis: &crate::hypotheses::Hypothesis,
+        (arity, binders): (Lvl, u64),
+        hypothesis: &Hypothesis,
         held: Option<&Rc<crate::tokens::FactKept<'r>>>,
     ) -> Result<(TermId, bool), CoreError> {
         let keeps = self.kept(cx).zip(held);
         if let Some((reads, held)) = keeps
-            && let Some(term) = reads.proof(held, arity)
+            && let Some(term) = reads.proof(held, binders)
         {
             debug_assert!(
                 !self.tries.tried() || same_zonk(cx, arity, hypothesis.term, term),
@@ -2333,9 +2472,9 @@ impl<'r> Decide<'_, 'r> {
         let term = zonk(cx, arity, hypothesis.term)?;
         if let Some((reads, held)) = keeps
             && has_unsolved_meta(cx, term).is_none()
-            && fixed(cx, arity, &held.ty)
+            && fixed(cx, Lvl(0), &held.ty)
         {
-            reads.keep_proof(held, arity, term);
+            reads.keep_proof(held, binders, term);
             return Ok((term, true));
         }
         Ok((term, false))
@@ -7551,13 +7690,8 @@ fn paths_named<'r>(cx: &Cx<'r>, depth: Lvl, term: TermId) -> Result<BTreeSet<Pat
                     found.insert((level, Vec::new()));
                 }
             }
-            Term::Meta(meta) => {
-                for level in cx.metas().kept(meta).iter() {
-                    if level.0 < depth.0 {
-                        found.insert((*level, Vec::new()));
-                    }
-                }
-            }
+            // An unknown in a closed term is given each binder it may name
+            // as a term of its `MetaIn`, which the walk reads as a child.
             _ => {}
         }
         lus_core::children::each_child(cx.store(), cx.signature(), node, &mut |child| {
@@ -7670,7 +7804,7 @@ fn log2_fixed(count: usize) -> u64 {
 
 /// The levels a term at `depth` names, from the indices it names them by.
 fn levels_named<'r>(cx: &Cx<'r>, depth: Lvl, term: TermId) -> Result<BTreeSet<Lvl>, CoreError> {
-    Ok(variables_named(cx, term, depth)?
+    Ok(variables_named(cx, term)?
         .into_iter()
         .filter_map(|ix| depth.0.checked_sub(ix.saturating_add(1)).map(Lvl))
         .collect())
@@ -7731,7 +7865,8 @@ fn mentioned_at_once<'r>(
     let named = levels_named(cx, depth, term)?;
     let reaches_a_def = cx
         .defs_in_force()
-        .any(|(level, _)| level.0 >= depth.0 || named.contains(&level));
+        .filter_map(|(var, _)| var.level())
+        .any(|level| level.0 >= depth.0 || named.contains(&level));
     let alone: Vec<Lvl> = match reaches_a_def {
         true => read
             .open
@@ -7769,7 +7904,7 @@ fn mentioned_by_each<'r>(
     // A local the term does not name is never looked up, so reading the
     // term gives one answer for all of those: it is asked once for them,
     // and once for each local the term names.
-    let named: Option<Vec<Lvl>> = match variables_named(cx, term, depth) {
+    let named: Option<Vec<Lvl>> = match variables_named(cx, term) {
         Ok(found) => Some(
             found
                 .into_iter()
@@ -7870,7 +8005,13 @@ fn unfolded<'r>(
 ///
 /// [`closing`].
 fn unfolding<'r>(cx: &Cx<'r>, depth: Lvl) -> Unfolded<'r> {
-    let defs = cx.defs_below(depth);
+    // A goal is closed before it is decided: the definitions in force on it
+    // are of its own binders, by level.
+    let defs: BTreeMap<Lvl, Value<'r>> = cx
+        .defs_below(depth)
+        .into_iter()
+        .filter_map(|(var, value)| var.level().map(|level| (level, value)))
+        .collect();
     let current: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
     let open = (0..depth.0)
         .map(Lvl)
@@ -8017,7 +8158,7 @@ fn unknown_read<'r>(
     }
     let depth = u32::try_from(types.len()).unwrap_or(u32::MAX);
     let level_of = |under: u32, ix: u32| under.checked_sub(ix.saturating_add(1));
-    let mut todo: Vec<u32> = variables_named(cx, goal, Lvl(depth))?
+    let mut todo: Vec<u32> = variables_named(cx, goal)?
         .into_iter()
         .filter_map(|ix| level_of(depth, ix))
         .collect();
@@ -8037,7 +8178,7 @@ fn unknown_read<'r>(
             return Ok(Some(unknown));
         }
         todo.extend(
-            variables_named(cx, ty, Lvl(level))?
+            variables_named(cx, ty)?
                 .into_iter()
                 .filter_map(|ix| level_of(level, ix)),
         );
@@ -8263,7 +8404,7 @@ fn moved_onto<'r>(
                 .map(Ix)
                 .ok_or(CoreError::BadId)
         };
-        let renamed = lus_core::weaken::rename(cx, term, from, &mut map)?;
+        let renamed = lus_core::weaken::rename(cx, term, &mut map)?;
         debug_assert!(
             read_onto(cx, (term, renamed), (from, to), &place_of),
             "a term moved onto the kept locals reads otherwise than its renaming"
@@ -8588,11 +8729,11 @@ fn closed_under_scope<'r>(cx: &mut Cx<'r>, scope: &Scope<'r>, proof: TermId) -> 
 /// The metavariable that survived may not be the one the `_` made:
 /// unification solves the later of two with the earlier, so a meta a call
 /// made for a binder may be what is left. The two scopes are one when that
-/// earlier meta takes the very binders the site's meta takes, each at its own
+/// earlier meta takes the very locals the site's meta takes, each at its own
 /// place; the hypotheses and the refinements the site holds are written of
-/// those binders and stand as they are.
+/// those locals and are closed over them as they are.
 fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) -> bool {
-    if site.arity != Lvl(arity) {
+    if site.binders.len() != arity as usize {
         return false;
     }
     let Some(made) = site.meta else {
@@ -8607,20 +8748,33 @@ fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) ->
     if found != meta {
         return false;
     }
-    // Each meta reads the levels of its scope a solution may name, so the
-    // two take the same binders when those levels are the same.
-    let binders = cx.metas().kept(made);
-    match spine.as_slice() {
-        [] => *cx.metas().kept(meta) == *binders,
-        [Elim::Scope(args)] => {
-            args.len() == binders.len()
-                && args.iter().zip(binders.iter()).all(|(value, at)| {
-                    matches!(value, Value::Rigid(Head::Var(level), rest)
-                        if rest.is_empty() && level == at)
-                })
-        }
-        _ => false,
+    // Each meta reads the locals of its scope a solution may name, each as
+    // itself unless a value is given for it: the two take the same binders
+    // when each local of the one reads as the local of the other at its
+    // place.
+    let binders = cx.metas().kept_locals(made);
+    let kept = cx.metas().kept_locals(meta);
+    if kept.len() != binders.len() {
+        return false;
     }
+    let given = match spine.as_slice() {
+        [] => None,
+        [Elim::Scope(given)] => Some(*given),
+        _ => return false,
+    };
+    kept.iter().zip(binders.iter()).all(|(local, at)| {
+        let value = given.and_then(|given| {
+            given
+                .iter()
+                .find(|(listed, _)| listed == local)
+                .map(|(_, value)| *value)
+        });
+        match value {
+            None => local == at,
+            Some(Value::Rigid(Head::Free(found), rest)) => rest.is_empty() && found == *at,
+            Some(_) => false,
+        }
+    })
 }
 
 /// True when this metavariable, applied to the context it is a function of,
@@ -10006,7 +10160,7 @@ impl<'r> Decide<'_, 'r> {
         levels: &mut LevelGraph,
         read: &Scope<'r>,
         parts: &Parts,
-        site: Option<&HoleSite<'r>>,
+        site: Option<&ClosedSite<'r>>,
     ) -> Result<Option<Value<'r>>, CoreError> {
         // Only a hypothesis that two values differ refutes an equation.
         let mut any = false;

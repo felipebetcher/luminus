@@ -40,7 +40,7 @@ use std::collections::BTreeMap;
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
+use lus_core::ids::{GlobalId, LocalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::integer::{Operation, keys_at};
 use lus_core::library::Known;
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
@@ -50,7 +50,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Stmt, StmtId};
 
 use crate::call::{Applied, Entry};
-use crate::ctx::{Ctx, InFront, LocalKind, Position, SelfFunction};
+use crate::ctx::{Ctx, InFront, LetBound, LocalKind, LocalsMark, Position, SelfFunction};
 use crate::error::{Elab, ElabError};
 use crate::hypotheses::Anonymous;
 use crate::names::Resolved;
@@ -222,7 +222,7 @@ fn once<'r>(
     // are in scope there; the table as it was is back when this one ends.
     let outer = ctx.swap_in_front(BTreeMap::new());
     ctx.swap_in_front(outer.clone());
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     // What a binding of the point defines its fields to be leaves with them.
     let defs = ctx.cx().def_count();
     // A move that what follows the bindings asks is written after them,
@@ -239,7 +239,7 @@ fn once<'r>(
         expected,
         &mut after,
     );
-    ctx.truncate_locals(here);
+    ctx.truncate(here);
     ctx.cx_mut().truncate_defs(defs);
     ctx.swap_in_front(outer);
     for expr in found.iter().chain(own.iter()) {
@@ -413,7 +413,7 @@ fn variable_path<'r>(
             Resolved::Local(at) => {
                 let local = ctx.local(at)?;
                 match local.kind {
-                    LocalKind::Bound => Some((Value::var(local.level), local.ty)),
+                    LocalKind::Bound => Some((Value::free(local.id), local.ty)),
                     _ => None,
                 }
             }
@@ -440,8 +440,10 @@ fn variable_path<'r>(
 /// Whether a type is a function type that acts, under the variables in
 /// scope (rule 6 of `lang.md` 1.3).
 fn acts_by_type<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
-    let types = |level: Lvl| ctx.local_at(level).map(|local| local.ty);
-    lus_core::check::action::acts_by_type(ctx.cx(), ctx.depth(), &types, ty).unwrap_or(false)
+    // The locals of the scope are read by name: no binder of the evaluator
+    // is open where the elaborator stands.
+    let none = |_: Lvl| None;
+    lus_core::check::action::acts_by_type(ctx.cx(), Lvl(0), &none, ty).unwrap_or(false)
 }
 
 /// Whether a hoist point over this expression has anything to bind. A caller
@@ -673,7 +675,7 @@ fn bindings<'r>(
     let Some((&first, rest)) = found.split_first() else {
         return body(ctx);
     };
-    let from = ctx.locals_len();
+    let from = ctx.mark();
     if crate::memory::binds(ctx, first) {
         let whole = match expected {
             Some(value) => *value,
@@ -746,7 +748,7 @@ fn bindings<'r>(
 /// locals of the binding start.
 fn cells_of_binding<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    from: usize,
+    from: LocalsMark,
     value: ExprId,
     body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
 ) -> Elab<'r, TermId> {
@@ -783,7 +785,7 @@ fn cells_of_binding<'r>(
 /// move is written in front of it.
 fn after_one<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    from: usize,
+    from: LocalsMark,
     (at, rest): ((&Ast, &[ExprId]), &[ExprId]),
     (names, root): (Option<(ExprId, Ident)>, Root<'_, 'r>),
     expected: Option<&Value<'r>>,
@@ -791,7 +793,9 @@ fn after_one<'r>(
 ) -> Elab<'r, TermId> {
     match expected {
         // What follows the last binding is retried already, by the point.
-        Some(expected) if !rest.is_empty() && crate::tokens::holds_any_from(ctx, from) => {
+        Some(expected)
+            if !rest.is_empty() && crate::tokens::holds_any_from(ctx, ctx.mark_len(from)) =>
+        {
             crate::moves::retried(ctx, expected, &mut |ctx| {
                 bindings(ctx, at, rest, (names, root), Some(expected), body)
             })
@@ -820,7 +824,7 @@ fn reads_a_copied_field<'r>(
         return Ok(false);
     };
     let found =
-        ctx.attempt(|ctx| crate::path::field_by_name(ctx, &result, &Value::var(level), field));
+        ctx.attempt(|ctx| crate::path::field_by_name(ctx, &result, &Value::free(level), field));
     let Ok(found) = found else {
         return Ok(false);
     };
@@ -869,6 +873,8 @@ struct Binding {
     ty: TermId,
     /// How the value is bound.
     how: How,
+    /// The local the `Let` binds.
+    local: LocalId,
 }
 
 /// The two shapes of a binding of `lang.md` 2.12.
@@ -888,10 +894,14 @@ enum How {
         names: Vec<Name>,
         /// The hypothesis of the branch, after the fields.
         hypotheses: Vec<Binder>,
+        /// The locals of the fields and then of the hypothesis, which the
+        /// branch closes over.
+        locals: Vec<LocalId>,
     },
 }
 
-/// Wraps the rest of the point in one binding.
+/// Wraps the rest of the point in one binding: the branch closes over its
+/// fields and its hypothesis, and the `Let` over its local.
 fn wrap<'r>(ctx: &mut Ctx<'_, 'r>, binding: &Binding, rest: TermId) -> Elab<'r, TermId> {
     let body = match &binding.how {
         How::One => rest,
@@ -901,9 +911,18 @@ fn wrap<'r>(ctx: &mut Ctx<'_, 'r>, binding: &Binding, rest: TermId) -> Elab<'r, 
             motive,
             names,
             hypotheses,
+            locals,
         } => {
+            let fields = locals.len().saturating_sub(hypotheses.len());
+            let mut closed = Vec::with_capacity(hypotheses.len());
+            for (at, binder) in hypotheses.iter().enumerate() {
+                let before = locals.get(..fields.saturating_add(at)).unwrap_or_default();
+                let ty = ctx.close_over(binder.ty, before)?;
+                closed.push(binder.with_ty(ty));
+            }
+            let rest = ctx.close_over(rest, locals)?;
             let names = ctx.cx_mut().store_mut().add_names(names);
-            let hypotheses = ctx.cx_mut().store_mut().add_telescope(hypotheses);
+            let hypotheses = ctx.cx_mut().store_mut().add_telescope(&closed);
             let branch = BranchData {
                 ctor: None,
                 names,
@@ -926,14 +945,14 @@ fn wrap<'r>(ctx: &mut Ctx<'_, 'r>, binding: &Binding, rest: TermId) -> Elab<'r, 
     };
     // The scrutinee of a `match` is always a path, so the call is bound first
     // whatever takes it apart.
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
+    let bound = LetBound {
         name: binding.name,
         ty: binding.ty,
         written: Written::None,
         value: binding.value,
-        body,
-    });
-    Ok(ctx.add(Term::Let(id), binding.origin))
+        local: binding.local,
+    };
+    ctx.bind_lets(vec![bound], body, binding.origin)
 }
 
 /// One call of an action: the call is elaborated where the statement
@@ -948,14 +967,15 @@ fn one_call<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Binding> {
     // index built over many statements is one name here (`lang.md` 4.2).
     let ty = ctx.quote_named(&result)?;
     let name = crate::tokens::name_of_call(ctx, expr, value);
-    let level = ctx.push_bound(None, name, result, None);
-    ctx.set_in_front(expr, Some(InFront::Part(level, result)));
+    let local = ctx.push_bound(None, name, result, None);
+    ctx.set_in_front(expr, Some(InFront::Part(local, result)));
     Ok(Binding {
         origin,
         name,
         value,
         ty,
         how: How::One,
+        local,
     })
 }
 
@@ -991,7 +1011,7 @@ fn one_operator<'r>(
     };
     let applied = operation_call(ctx, expr, operation_of(op), (lhs, rhs), asked.as_ref())?;
     let ty = ctx.quote(&applied.result)?;
-    let how = match op {
+    let (how, local) = match op {
         BinOp::Lt | BinOp::EqEq => one_value(ctx, expr, &applied.result, applied.term)?,
         _ => {
             let (result, call) = (&applied.result, applied.term);
@@ -1004,6 +1024,7 @@ fn one_operator<'r>(
         value: applied.term,
         ty,
         how,
+        local,
     })
 }
 
@@ -1036,13 +1057,13 @@ fn one_value<'r>(
     expr: ExprId,
     result: &Value<'r>,
     value: TermId,
-) -> Elab<'r, How> {
+) -> Elab<'r, (How, LocalId)> {
     let made = ctx.eval(value)?;
     let name = ctx.no_name();
-    let level = ctx.push_defined(None, name, *result, made);
+    let local = ctx.push_defined(None, name, *result, made);
     let erased = ctx.position() == Position::Erased;
-    ctx.set_in_front(expr, Some(InFront::Operator(level, erased)));
-    Ok(How::One)
+    ctx.set_in_front(expr, Some(InFront::Operator(local, erased)));
+    Ok((How::One, local))
 }
 
 /// `(t, e) = add_exact(a, b);`: the tuple is taken apart, so that the value
@@ -1059,7 +1080,7 @@ fn tuple_of_value_and_equation<'r>(
     result: &Value<'r>,
     origin: Origin,
     expected: Option<&Value<'r>>,
-) -> Elab<'r, How> {
+) -> Elab<'r, (How, LocalId)> {
     let made = ctx.eval(call)?;
     let given = match ctx.force(&made)? {
         Value::Tuple(_, elements) => Some(elements),
@@ -1073,18 +1094,17 @@ fn tuple_of_value_and_equation<'r>(
     };
     let name = ctx.no_name();
     let bound = ctx.push_bound(None, name, *result, None);
-    let Some(ix) = bound.to_index(ctx.depth()) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let scrutinee = ctx.add(Term::Var(ix), origin);
+    let scrutinee = ctx.add(Term::Free(bound), origin);
     // The motive stands under one binder, the scrutinee, and says nothing
     // about it: what follows the binding is no function of the tuple.
     let motive_name = ctx.no_name();
-    let before = ctx.locals_len();
-    ctx.push_bound(None, motive_name, *result, None);
-    let motive = ctx.quote(&whole);
-    ctx.truncate_locals(before);
-    let motive = motive?;
+    let motive = lus_core::quote::quote(
+        ctx.cx_mut(),
+        Lvl(1),
+        &whole,
+        lus_core::quote::QuoteMode::Folded,
+    )?;
+    let mut locals: Vec<LocalId> = Vec::new();
     let Value::TupleTy(fields, _) = ctx.force(result)? else {
         // An operator that is no comparison gives the value and its
         // equation (`lang.md` 2.12).
@@ -1094,7 +1114,7 @@ fn tuple_of_value_and_equation<'r>(
     let mut env = fields.env;
     let mut names: Vec<Name> = Vec::with_capacity(list.len());
     let mut fields: Vec<Value> = Vec::with_capacity(list.len());
-    let mut value: Option<Lvl> = None;
+    let mut value: Option<LocalId> = None;
     for binder in &list {
         let ty = ctx.eval_in(&env, binder.ty)?;
         // The value of the whole binding is the name the source wrote; every
@@ -1123,9 +1143,10 @@ fn tuple_of_value_and_equation<'r>(
         if let Some(element) = given.as_ref().and_then(|given| given.get(fields.len())) {
             ctx.cx_mut().push_def(level, *element);
         }
-        env = env.push(ctx.cx().region(), Value::var(level));
-        fields.push(Value::var(level));
+        env = env.push(ctx.cx().region(), Value::free(level));
+        fields.push(Value::free(level));
         names.push(name);
+        locals.push(level);
         if value.is_none() {
             value = Some(level);
         }
@@ -1145,11 +1166,11 @@ fn tuple_of_value_and_equation<'r>(
                 Lazy::ready(ctx.cx().region(), *result),
                 ctx.cx().region().run(fields),
             );
-            let args = vec![*result, Value::var(bound), tuple];
+            let args = vec![*result, Value::free(bound), tuple];
             let ty = Value::TypeCon(eq, ctx.cx().region().run(args));
             let term = ctx.quote(&ty)?;
             let name = ctx.no_name();
-            ctx.push_bound(None, name, ty, Some(Mark::Erased));
+            locals.push(ctx.push_bound(None, name, ty, Some(Mark::Erased)));
             // In the branch the scrutinee is its constructor, a name refined
             // in the whole context (`lang.md` 2.6), as the kernel reads the
             // `match`: a fact read off a field of the binding is the fact of
@@ -1162,13 +1183,15 @@ fn tuple_of_value_and_equation<'r>(
         }
         None => Vec::new(),
     };
-    Ok(How::Tuple {
+    let how = How::Tuple {
         scrutinee,
         motive_name,
         motive,
         names,
         hypotheses,
-    })
+        locals,
+    };
+    Ok((how, bound))
 }
 
 /// The binders of a function type or of a tuple type.

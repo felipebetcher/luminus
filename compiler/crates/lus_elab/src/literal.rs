@@ -6,7 +6,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::float::{Float, Precision, float_at};
-use lus_core::ids::{CtorId, Lvl, Origin, TermId};
+use lus_core::ids::{CtorId, LocalId, Lvl, Origin, TermId};
 use lus_core::integer::{Integer, IntegerType, integer_at, keys_at};
 use lus_core::library::Known;
 use lus_core::nat::{self, BigUint};
@@ -259,7 +259,7 @@ fn float<'r>(
 }
 
 /// The precision of a float type, where it is a key of the definition.
-fn precision_key<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Lvl>> {
+fn precision_key<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<LocalId>> {
     let Value::Rigid(_, spine) = ctx.force(ty)? else {
         return Ok(None);
     };
@@ -270,10 +270,10 @@ fn precision_key<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<L
         return Ok(None);
     };
     match ctx.force(precision)? {
-        Value::Rigid(Head::Var(level), spine)
-            if spine.is_empty() && ctx.local_at(level).is_some_and(|local| local.key) =>
+        Value::Rigid(Head::Free(id), spine)
+            if spine.is_empty() && ctx.local_of(id).is_some_and(|local| local.key) =>
         {
-            Ok(Some(level))
+            Ok(Some(id))
         }
         _ => Ok(None),
     }
@@ -356,17 +356,17 @@ fn waits_on_unknown<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool>
 /// The first of the sign and the width of an integer type that is no
 /// constructor, where it is a key of the definition. `None` where one is
 /// neither, or is not yet known.
-fn open_key<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Lvl>> {
+fn open_key<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<LocalId>> {
     let Some((sign, width)) = keys_at(ctx.cx(), ty, 0)? else {
         return Ok(None);
     };
     for key in [sign, width] {
         match ctx.force(&key)? {
             Value::Ctor(..) => {}
-            Value::Rigid(Head::Var(level), spine)
-                if spine.is_empty() && ctx.local_at(level).is_some_and(|local| local.key) =>
+            Value::Rigid(Head::Free(id), spine)
+                if spine.is_empty() && ctx.local_of(id).is_some_and(|local| local.key) =>
             {
-                return Ok(Some(level));
+                return Ok(Some(id));
             }
             _ => return Ok(None),
         }
@@ -374,23 +374,19 @@ fn open_key<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Lvl>> 
     Ok(None)
 }
 
-/// A `match` on the key at `level`, with what `inside` makes in each case
-/// at the type `expected`. A key is closed in each copy, so the `match` is
-/// decided there and compiles to the branch taken (`lang.md` 2.15).
+/// A `match` on the key `key`, with what `inside` makes in each case at the
+/// type `expected`. A key is closed in each copy, so the `match` is decided
+/// there and compiles to the branch taken (`lang.md` 2.15).
 fn by_case<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    level: Lvl,
+    key: LocalId,
     origin: Origin,
     expected: &Value<'r>,
     inside: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
 ) -> Elab<'r, TermId> {
-    let depth = ctx.depth();
-    let ix = level
-        .to_index(depth)
-        .ok_or(ElabError::Core(CoreError::BadId))?;
-    let scrutinee = ctx.add(Term::Var(ix), origin);
+    let scrutinee = ctx.add(Term::Free(key), origin);
     let ty = ctx
-        .local_at(level)
+        .local_of(key)
         .map(|local| local.ty)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let Value::TypeCon(type_con, _) = ctx.force(&ty)? else {
@@ -404,14 +400,16 @@ fn by_case<'r>(
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let mut branches = Vec::with_capacity(ctors.len());
     for ctor in ctors {
-        let Some(made) = checker_branch(ctx, level, ctor, origin, inside)? else {
+        let Some(made) = checker_branch(ctx, key, ctor, origin, inside)? else {
             return Err(ElabError::Core(CoreError::Malformed));
         };
         let CheckerBranch {
             names,
             hypotheses,
             made: body,
+            locals,
         } = made;
+        let body = ctx.close_over(body, &locals)?;
         let names = ctx.cx_mut().store_mut().add_names(&names);
         let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
         branches.push(BranchData {
@@ -423,8 +421,7 @@ fn by_case<'r>(
     }
     // The motive stands under the scrutinee and says nothing of it: the
     // branch defines the key, which is a local.
-    let under = Lvl(depth.0.saturating_add(1));
-    let motive = quote(ctx.cx_mut(), under, expected, QuoteMode::Folded)?;
+    let motive = quote(ctx.cx_mut(), Lvl(1), expected, QuoteMode::Folded)?;
     let branches = ctx.cx_mut().store_mut().add_branches(&branches);
     let motive_name = ctx.no_name();
     let id = ctx.cx_mut().store_mut().add_match(MatchData {

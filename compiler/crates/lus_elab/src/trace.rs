@@ -244,9 +244,11 @@ pub(crate) fn find<'r>(
     item: &Value<'r>,
     origin: Origin,
 ) -> Elab<'r, Option<Did<'r>>> {
+    // The checker's locals are named by the proof; it numbers only the
+    // binders it writes itself.
     let at = At {
-        depth: ctx.depth(),
-        env: *ctx.env(),
+        depth: Lvl(0),
+        env: Env::empty(),
         origin,
     };
     let mut budget = MAX_STEPS;
@@ -258,8 +260,9 @@ pub(crate) fn find<'r>(
     }))
 }
 
-/// Where a part of the proof is made: under how many locals, the values
-/// they stand for, and the origin of what is made.
+/// Where a part of the proof is made: under how many binders the proof
+/// writes itself, the values they stand for, and the origin of what is
+/// made.
 struct At<'r> {
     depth: Lvl,
     env: Env<'r>,
@@ -332,7 +335,7 @@ fn step<'r>(
                 });
                 now = *tail;
             }
-            forced @ Value::Rigid(Head::Var(_), _) => {
+            forced @ Value::Rigid(Head::Var(_) | Head::Free(_), _) => {
                 match cases(ctx, at, &forced, done, item, budget, rec)? {
                     Some((did, proof)) => break (did, proof.map(|proof| (proof, false))),
                     None => return Ok(None),
@@ -551,16 +554,19 @@ fn cases<'r>(
     if rec >= MAX_CASES {
         return Ok(None);
     }
-    let Value::Rigid(Head::Var(level), spine) = held else {
-        return Ok(None);
+    // The variable is a local of the checker, or a binder the proof wrote.
+    let (variable, spine) = match held {
+        Value::Rigid(Head::Free(local), spine) => (Term::Free(*local), spine),
+        Value::Rigid(Head::Var(level), spine) => match level.to_index(at.depth) {
+            Some(ix) => (Term::Var(ix), spine),
+            None => return Ok(None),
+        },
+        _ => return Ok(None),
     };
     let [Elim::Match(id, env)] = spine.as_slice() else {
         return Ok(None);
     };
     let Some(data) = ctx.cx().store().match_data(*id) else {
-        return Ok(None);
-    };
-    let Some(ix) = level.to_index(at.depth) else {
         return Ok(None);
     };
     let branches = ctx.cx().store().branches(data.branches).to_vec();
@@ -621,7 +627,7 @@ fn cases<'r>(
         lists.push((branch, hypotheses, list));
         proofs.push((branch, hypotheses, proof, deeper, did));
     }
-    let scrutinee = ctx.add(Term::Var(ix), at.origin);
+    let scrutinee = ctx.add(variable, at.origin);
     let list_ty = list_of(ctx, item)?;
     let list_motive = quote(
         ctx.cx_mut(),
@@ -824,7 +830,7 @@ pub(crate) fn is_tail_call<'r>(
     if matches!(ctx.expr(head), Expr::Ctor(_)) {
         return Ok(false);
     }
-    hides_trace(ctx, expected, ctx.depth())
+    hides_trace(ctx, expected, Lvl(0))
 }
 
 /// A call whose result writes its trace, given back as a tuple of the type
@@ -855,7 +861,7 @@ fn given_back<'r>(
     else {
         return Ok(None);
     };
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     let made = (|ctx: &mut Ctx<'_, 'r>| -> Elab<'r, Option<TermId>> {
         let result_ty = ctx.quote(have_result)?;
         let name = ctx.made_name("result");
@@ -879,7 +885,7 @@ fn given_back<'r>(
         for (number, field) in (0u32..).zip(&have_fields) {
             let ty = ctx.eval_in(&env, field.ty)?;
             let value = Value::Rigid(
-                Head::Var(result),
+                Head::Free(result),
                 lus_core::value::Spine::one(Elim::Proj(number, field.name)),
             );
             held.push((field.name, number, value, ty));
@@ -905,7 +911,7 @@ fn given_back<'r>(
                 env = env.push(ctx.cx().region(), value);
                 continue;
             };
-            let base = ctx.quote(&Value::var(result))?;
+            let base = ctx.quote(&Value::free(result))?;
             let mut term = ctx.add(Term::Proj(base, number, field.name), origin);
             if let Some((host, [trace])) = ctx
                 .force(&ty)?
@@ -945,16 +951,18 @@ fn given_back<'r>(
         let tuple_ty = ctx.quote(want_result)?;
         let range = ctx.cx_mut().store_mut().add_terms(&terms);
         let tuple = ctx.add(Term::Tuple(tuple_ty, range), origin);
-        let bound = ctx.cx_mut().store_mut().add_let(lus_core::term::LetData {
-            name,
-            ty: result_ty,
-            written: lus_core::term::Written::None,
-            value: call,
-            body: tuple,
-        });
-        Ok(Some(ctx.add(Term::Let(bound), origin)))
+        let bound = crate::memory::let_over(
+            ctx,
+            (name, result),
+            result_ty,
+            lus_core::term::Written::None,
+            call,
+            tuple,
+            origin,
+        )?;
+        Ok(Some(bound))
     })(ctx);
-    ctx.truncate_locals(here);
+    ctx.truncate(here);
     made
 }
 
@@ -1143,12 +1151,13 @@ pub(crate) fn widen<'r>(
         return Ok(None);
     }
     let checkpoint = ctx.checkpoint();
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     let made = (|ctx: &mut Ctx<'_, 'r>| -> Elab<'r, Option<TermId>> {
         let fun = ctx.eval(term)?;
         // The binders asked, each a local, with the type asked; the found
         // function has to take each at its own type.
         let mut vars = Vec::with_capacity(want_binders.len());
+        let mut locals = Vec::with_capacity(want_binders.len());
         let mut binders = Vec::with_capacity(want_binders.len());
         for (have_binder, want_binder) in have_binders.iter().zip(&want_binders) {
             let want_ty = ctx.eval_in(
@@ -1159,15 +1168,16 @@ pub(crate) fn widen<'r>(
                 &have.env.extend(ctx.cx().region(), vars.iter().cloned()),
                 have_binder.ty,
             )?;
-            if !same(ctx, ctx.depth(), &have_ty, &want_ty)? {
+            if !same(ctx, Lvl(0), &have_ty, &want_ty)? {
                 return Ok(None);
             }
             let ty = ctx.quote(&want_ty)?;
             binders.push(lus_core::term::Binder { ty, ..*want_binder });
-            let level = ctx.push_bound(None, want_binder.name, want_ty, None);
-            vars.push(Value::var(level));
+            let local = ctx.push_bound(None, want_binder.name, want_ty, None);
+            vars.push(Value::free(local));
+            locals.push(local);
         }
-        let inner = ctx.depth();
+        let inner = Lvl(0);
         let have_result = ctx.close(&have, &vars)?;
         let want_result = ctx.close(&want, &vars)?;
         if !hides_trace(ctx, &want_result, inner)? || hides_trace(ctx, &have_result, inner)? {
@@ -1184,10 +1194,12 @@ pub(crate) fn widen<'r>(
         let Some(body) = given_back(ctx, call, &have_result, &want_result, origin)? else {
             return Ok(None);
         };
+        let body = ctx.close_over(body, &locals)?;
+        let binders = ctx.close_telescope(&binders, &locals)?;
         let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
         Ok(Some(ctx.add(Term::Lam(telescope, body), origin)))
     })(ctx);
-    ctx.truncate_locals(here);
+    ctx.truncate(here);
     match made {
         Ok(Some(term)) => Ok(Some(term)),
         Ok(None) | Err(ElabError::Mismatch(_)) => {

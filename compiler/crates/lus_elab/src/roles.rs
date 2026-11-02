@@ -165,7 +165,7 @@ pub fn runtime_roles<'r>(
         .to_vec();
     let mut env = *env;
     let mut entries = Vec::with_capacity(binders.len());
-    let depth = ctx.depth().0;
+    let depth = 0u32;
     for (at, binder) in binders.iter().enumerate() {
         let ty = ctx.eval_in(&env, binder.ty)?;
         let class = class_here(ctx, &ty)?;
@@ -350,7 +350,7 @@ pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r
             // The binders stand for nothing here: only the former of the
             // result is read.
             let count = ctx.cx().store().telescope_len(closure.telescope);
-            let base = ctx.cx().past_defs().0.max(ctx.depth().0);
+            let base = 0u32;
             let fresh: Vec<Value> = (0..count)
                 .map(|at| Value::var(lus_core::ids::Lvl(base.saturating_add(at))))
                 .collect();

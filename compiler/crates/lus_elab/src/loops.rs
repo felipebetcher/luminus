@@ -14,18 +14,19 @@
 //! caller sees the declared parameters only.
 //!
 //! **What stands where.** The binder types, the result and the measure are
-//! elaborated in the scope the source wrote them in, and the `Fix` may stand
-//! deeper than that scope: for a `function` it stands under the declared
-//! binders of the `Lam`. So every one of those terms is read again in the
-//! environment of the `Fix`'s own binders and written out there, which is
-//! what [`open_binders`] does.
+//! elaborated with the binders before them in scope as locals, and each is
+//! closed over those locals once it is made: it stands under the binders of
+//! the `Fix`, the first outermost. The `Fix` opens them again on locals of
+//! its own, which is what [`open_binders`] does, so it may stand deeper than
+//! the scope that wrote them: for a `function` it stands under the declared
+//! binders of the `Lam`.
 
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, LevelId, Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_core::ids::{CtorId, LevelId, LocalId, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
-    Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
-    Written,
+    Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, ScopeArg, SortClass, Term,
+    Unfold, Written,
 };
 use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
@@ -37,7 +38,7 @@ use lus_syntax::ast::{LoopData, LoopId, LoopState, Range};
 use lus_syntax::intern::Symbol;
 
 use crate::call::{self, Binders, Call, Matched};
-use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData};
+use crate::ctx::{Ctx, LetBound, LocalKind, LocalsMark, Position, SelfLoopData};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, infer, value_of_bare_name};
 use crate::function;
@@ -59,9 +60,9 @@ struct Declared {
     /// Whether it is a token from outside that the loop captures: no state
     /// the source wrote, though its name reaches it in the body.
     captured: bool,
-    /// The binder as it was declared, its type and its default under the
-    /// binders before it. Loop state carries no mark, so it is `0` until the
-    /// usage pass infers it (`lang.md` 1.2).
+    /// The binder as it was declared, its type and its default closed over
+    /// the binders before it. Loop state carries no mark, so it is `0` until
+    /// the usage pass infers it (`lang.md` 1.2).
     binder: Binder,
 }
 
@@ -83,10 +84,11 @@ struct Plan<'r> {
     kind: FixKind,
     /// The binders, with their types under the ones before them.
     declared: Vec<Declared>,
-    /// The result type, under those binders.
+    /// The result type, closed over those binders.
     result: TermId,
-    /// What the measure asks for, or `None` when the recursion owes no fuel:
-    /// an `unbounded` loop, or one the structural check accepts.
+    /// What the measure asks for, each term closed over the binders, or
+    /// `None` when the recursion owes no fuel: an `unbounded` loop, or one
+    /// the structural check accepts.
     fuel: Option<Built>,
     /// The search for the measure of the fuel.
     search: Option<u32>,
@@ -101,7 +103,7 @@ struct Plan<'r> {
 
 /// What the exits of a loop with hidden states give (`lang.md` 2.14).
 struct Exit<'r> {
-    /// The result alone, under the binders.
+    /// The result alone, closed over the binders.
     value: TermId,
     /// The locals from outside that the body changes.
     carried: Vec<Carried<'r>>,
@@ -244,7 +246,7 @@ fn elaborate_loop<'r>(
     let Some(data) = ctx.ast().and_then(|ast| ast.loop_data(id)).copied() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let outer = ctx.locals_len();
+    let outer = ctx.mark();
     // A type asked that is still unknown is made by the exits as well.
     let unknown = match expected {
         None => Some(None),
@@ -257,11 +259,11 @@ fn elaborate_loop<'r>(
         let made = loop_term(ctx, expr, &data, expected);
         // A rebind inside the body does not reach the enclosing block
         // (`lang.md` 2.14).
-        ctx.truncate_locals(outer);
+        ctx.truncate(outer);
         return made;
     };
     let checkpoint = ctx.checkpoint();
-    let inside = ctx.depth();
+    let inside = ctx.mark();
     ctx.loop_types().push(LoopType {
         meta,
         inside,
@@ -269,7 +271,7 @@ fn elaborate_loop<'r>(
     });
     let made = loop_term(ctx, expr, &data, expected);
     let frame = ctx.loop_types().pop();
-    ctx.truncate_locals(outer);
+    ctx.truncate(outer);
     let Some(LoopType {
         meta: Some((_, unknown)),
         skipped: Some(skipped),
@@ -284,7 +286,7 @@ fn elaborate_loop<'r>(
         return Err(skipped);
     }
     let ty = ctx.quote(&found)?;
-    let depth = ctx.depth();
+    let depth = Lvl(0);
     let ty = zonk(ctx.cx_mut(), depth, ty)?;
     ctx.note_kept_terms();
     ctx.rewind(checkpoint);
@@ -296,7 +298,7 @@ fn elaborate_loop<'r>(
         ctx.unify(origin, asked, &ty)?;
     }
     let made = loop_term(ctx, expr, &data, Some(&ty));
-    ctx.truncate_locals(outer);
+    ctx.truncate(outer);
     made
 }
 
@@ -304,9 +306,9 @@ fn elaborate_loop<'r>(
 pub struct LoopType<'r> {
     /// The unknown the loop's type is in the pass being read.
     pub(crate) meta: Option<(MetaId, Value<'r>)>,
-    /// The depth where the loop stands: a local at this level or deeper is
+    /// The scope where the loop stands: a local the mark does not keep is
     /// bound inside it.
-    pub(crate) inside: Lvl,
+    pub(crate) inside: LocalsMark,
     /// The first exit left out, with why its type cannot be the loop's.
     pub(crate) skipped: Option<ElabError<'r>>,
 }
@@ -319,7 +321,7 @@ pub struct LoopType<'r> {
 ///
 /// A scan of the stack of loop types from the innermost, linear in the
 /// number of loops around.
-pub(crate) fn makes_a_loop_type<'r>(ctx: &mut Ctx<'_, 'r>, meta: MetaId) -> Option<Lvl> {
+pub(crate) fn makes_a_loop_type<'r>(ctx: &mut Ctx<'_, 'r>, meta: MetaId) -> Option<LocalsMark> {
     ctx.loop_types()
         .iter()
         .rev()
@@ -375,18 +377,33 @@ enum StateOf<'s, 'r> {
     Token(&'s Leaving<'r>),
 }
 
-/// The type of a hidden state, written under the states before it.
-fn hidden_type<'r>(
+/// The arguments that read a term written under the variables of the start
+/// values as one written under the states: each such variable is the state
+/// at its place (`lang.md` 2.14).
+fn starts_as_states<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    (base, declared): (&Env<'r>, &[Declared]),
-    ty: &Value<'r>,
-    outer: usize,
-) -> Elab<'r, TermId> {
-    ctx.truncate_locals(outer);
-    open_binders(ctx, base, declared)?;
-    let made = ctx.quote(ty);
-    ctx.truncate_locals(outer);
-    made
+    starts: &[LocalId],
+    states: &[LocalId],
+) -> Vec<ScopeArg> {
+    starts
+        .iter()
+        .zip(states)
+        .map(|(start, state)| ScopeArg {
+            local: *start,
+            term: ctx.add(Term::Free(*state), Origin::CHECKER),
+        })
+        .collect()
+}
+
+/// Each term of a measure closed over the binders it was made under.
+fn close_built<'r>(ctx: &mut Ctx<'_, 'r>, built: Built, over: &[LocalId]) -> Elab<'r, Built> {
+    Ok(Built {
+        ty: ctx.close_over(built.ty, over)?,
+        less: ctx.close_over(built.less, over)?,
+        value: ctx.close_over(built.value, over)?,
+        all: ctx.close_over(built.all, over)?,
+        fuel: ctx.close_over(built.fuel, over)?,
+    })
 }
 
 fn loop_pass<'r>(
@@ -399,9 +416,7 @@ fn loop_pass<'r>(
 ) -> Elab<'r, Pass<'r>> {
     let origin = ctx.origin_of_expr(expr);
     let loc = ctx.expr_loc(expr);
-    let outer = ctx.locals_len();
-    let around = ctx.depth();
-    let base = *ctx.env();
+    let outer = ctx.mark();
     let level = ctx.fresh_level();
     let states = ctx
         .ast()
@@ -420,7 +435,7 @@ fn loop_pass<'r>(
     let hidden = hidden.chain(tokens.all.iter().map(StateOf::Token));
     let all: Vec<StateOf<'_, 'r>> = states.iter().map(StateOf::Written).chain(hidden).collect();
     for state in all {
-        ctx.truncate_locals(outer);
+        ctx.truncate(outer);
         let captured = matches!(state, StateOf::Token(_));
         let (start, first, binder, sym) = match state {
             StateOf::Written(state) => {
@@ -431,7 +446,7 @@ fn loop_pass<'r>(
                         // writes, as on any binder (`lang.md` 1.2 and 2.14).
                         let whole = written;
                         let (mark, written) = state_prefix(ctx, written)?;
-                        open_binders(ctx, &base, &declared)?;
+                        let (_, before, _) = open_binders(ctx, &declared)?;
                         let made = a_type(ctx, written, level, origin).and_then(|ty| {
                             let value = ctx.eval(ty)?;
                             let class = crate::roles::class_here(ctx, &value)?;
@@ -443,17 +458,18 @@ fn loop_pass<'r>(
                                 let prefix = function::read_prefix(ast, whole);
                                 function::mark_on(ctx, &prefix, &value, class)?;
                             }
-                            Ok((ty, class))
+                            Ok((ctx.close_over(ty, &before)?, class))
                         });
-                        ctx.truncate_locals(outer);
+                        ctx.truncate(outer);
                         let (ty, class) = made?;
                         let class = crate::roles::effective(mark, class);
                         // The first value sees the states before it at their first
                         // values, so the type it is checked against is the declared
                         // one there (`lang.md` 2.14).
-                        let env = base.extend(ctx.cx().region(), first_values.iter().cloned());
+                        let env =
+                            Env::empty().extend(ctx.cx().region(), first_values.iter().cloned());
                         let at_firsts = ctx.eval_in(&env, ty)?;
-                        push_starts(ctx, &starts);
+                        push_starts(ctx, &mut starts);
                         let first = match (state.start, class) {
                             // A state of class `0` with no start value is found by
                             // the checker at the entry (`lang.md` 2.14).
@@ -487,17 +503,26 @@ fn loop_pass<'r>(
                         // that mentions one gives a type that follows it from turn to
                         // turn (`lang.md` 2.14): `fuel = wf_nat(n = m)` with `i` in
                         // `m`.
-                        push_starts(ctx, &starts);
+                        let made_by = push_starts(ctx, &mut starts);
                         let (first, found) = first_value_of(ctx, state, None)?;
                         let class = crate::roles::class_here(ctx, &found)?;
-                        ctx.truncate_locals(outer);
-                        open_binders(ctx, &base, &declared)?;
-                        let ty = match type_under_states(ctx, first) {
+                        ctx.truncate(outer);
+                        let (_, before, _) = open_binders(ctx, &declared)?;
+                        let as_states = starts_as_states(ctx, &made_by, &before);
+                        let ty = match type_under_states(ctx, first, &as_states) {
                             Some(ty) => ty,
-                            None => ctx.quote(&found)?,
+                            None => {
+                                let written = ctx.quote(&found)?;
+                                lus_core::abstraction::substitute_locals(
+                                    ctx.cx_mut(),
+                                    written,
+                                    &as_states,
+                                )?
+                            }
                         };
-                        ctx.truncate_locals(outer);
-                        push_starts(ctx, &starts);
+                        let ty = ctx.close_over(ty, &before)?;
+                        ctx.truncate(outer);
+                        push_starts(ctx, &mut starts);
                         (ty, first, Written::None, class, found)
                     }
                 };
@@ -515,6 +540,7 @@ fn loop_pass<'r>(
                     // holds its tokens (`lang.md` 2.4), `0` erases it, and `1`
                     // counts it once (`lang.md` 1.2 and 2.14).
                     written,
+                    local: None,
                 };
                 // A loop is a runtime callee wherever it stands: a state that runs
                 // is named at every `self`, and a state of class `0` is found or
@@ -530,20 +556,21 @@ fn loop_pass<'r>(
             }
             // A local from outside that the body changes is a hidden state:
             // each turn sees its own, with no fact from the turns before
-            // (`lang.md` 2.14 "Writes").
+            // (`lang.md` 2.14 "Writes"). Its type is one of the scope around
+            // the loop, so it names no state before it.
             StateOf::Carried(one) => {
-                let ty = hidden_type(ctx, (&base, &declared), &one.ty, outer)?;
-                push_starts(ctx, &starts);
+                let ty = ctx.quote(&one.ty)?;
+                push_starts(ctx, &mut starts);
                 let first = carried_now(ctx, one, origin)?;
-                let ty_term = ctx.quote(&one.ty)?;
                 let value = ctx.eval(first)?;
                 let start = Start {
                     sym: None,
                     name: one.name,
                     ty: one.ty,
-                    ty_term,
+                    ty_term: ty,
                     value,
                     written: Written::None,
+                    local: None,
                 };
                 let zero = crate::roles::class_here(ctx, &one.ty)? == Class4::Zero;
                 let mut binder = Binder::new(one.name, ty, Written::None, zero);
@@ -555,32 +582,30 @@ fn loop_pass<'r>(
             }
             // A token from outside that the body uses is a state too: it is
             // given at the entry as it is found there, and found again at
-            // every `self` (`lang.md` 2.14).
+            // every `self` (`lang.md` 2.14). Its type is one of the scope
+            // around the loop as well.
             StateOf::Token(one) => {
                 let Some((root, steps)) = &one.path else {
                     return Err(ElabError::Core(CoreError::BadId));
                 };
-                let ty = hidden_type(ctx, (&base, &declared), &one.ty, outer)?;
-                push_starts(ctx, &starts);
-                let Some(ix) = root.to_index(ctx.depth()) else {
-                    return Err(ElabError::Core(CoreError::BadId));
-                };
-                let mut first = ctx.add(Term::Var(ix), origin);
+                let ty = ctx.quote(&one.ty)?;
+                push_starts(ctx, &mut starts);
+                let mut first = ctx.add(Term::Free(*root), origin);
                 for (number, name) in steps {
                     first = ctx.add(Term::Proj(first, *number, *name), origin);
                 }
                 let fields = steps.iter().map(|(number, _)| *number).collect();
                 crate::tokens::went(ctx, *root, fields, loc, "loop");
-                let ty_term = ctx.quote(&one.ty)?;
                 let value = ctx.eval(first)?;
                 let written = one.written(ctx)?;
                 let start = Start {
                     sym: None,
                     name: one.name,
                     ty: one.ty,
-                    ty_term,
+                    ty_term: ty,
                     value,
                     written,
+                    local: None,
                 };
                 let mut binder = Binder::new(one.name, ty, written, false);
                 binder.role = Role::Found;
@@ -588,10 +613,8 @@ fn loop_pass<'r>(
                 // which holds it from turn to turn, not the one outside.
                 let named = match steps.is_empty() {
                     true => ctx
-                        .locals()
-                        .iter()
-                        .rev()
-                        .find(|local| local.kind.binds() && local.level == *root)
+                        .local_of(*root)
+                        .filter(|local| local.kind.binds())
                         .and_then(|local| local.sym),
                     false => None,
                 };
@@ -614,25 +637,20 @@ fn loop_pass<'r>(
         });
     }
 
-    // 2. The result type, with the state in scope.
-    ctx.truncate_locals(outer);
-    open_binders(ctx, &base, &declared)?;
-    // A loop writes no result type: it is the one its place asks for.
+    // 2. The result type. A loop writes no result type: it is the one its
+    // place asks for, which stands outside the loop and names no state.
+    ctx.truncate(outer);
     let result = match expected {
-        // The expected type is no function of the state, so it is written
-        // out under the binders as it stands.
         Some(expected) => ctx.quote(expected)?,
         None => {
             // A loop with no exit and no type leaves this unsolved, which
             // is LUS2002 at the end of the definition (`lang.md` 2.14).
-            ctx.truncate_locals(outer);
             let (_, ty) = ctx.fresh_type_meta(origin)?;
             if let Value::Flex(meta, _) = &ty
                 && let Some(frame) = ctx.loop_types().last_mut()
             {
                 frame.meta = Some((*meta, ty));
             }
-            open_binders(ctx, &base, &declared)?;
             ctx.quote(&ty)?
         }
     };
@@ -666,10 +684,10 @@ fn loop_pass<'r>(
     // and neither does an `unbounded` one. One that the check refused is
     // elaborated again with a fuel whose measure the checker finds, from
     // the head of the loop (`lang.md` 2.14).
-    ctx.truncate_locals(outer);
+    ctx.truncate(outer);
     let (fuel, search) = match !data.unbounded && ctx.is_fuelled(expr) {
         true => {
-            open_binders(ctx, &base, &declared)?;
+            let (_, over, _) = open_binders(ctx, &declared)?;
             let head = Head {
                 self_names: data.label.map(|label| label.sym).into_iter().collect(),
                 states: declared
@@ -679,8 +697,9 @@ fn loop_pass<'r>(
                     .collect(),
                 body: data.body,
             };
-            let made = measure_search::begin(ctx, expr, &head, origin);
-            ctx.truncate_locals(outer);
+            let made = measure_search::begin(ctx, expr, &head, origin)
+                .and_then(|(built, search)| Ok((close_built(ctx, built, &over)?, search)));
+            ctx.truncate(outer);
             let (built, search) = made?;
             (Some(built), Some(search))
         }
@@ -707,20 +726,17 @@ fn loop_pass<'r>(
     };
     // The `Fix` stands under the variables the start values make, and is
     // entered with them, in order (`lang.md` 2.14).
-    let levels = push_starts(ctx, &starts);
+    let made_by = push_starts(ctx, &mut starts);
     // The first values are moved into the states (`lang.md` 2.14): a token
     // the variable of a start value holds is the state's in the body, and
     // no request there takes it again. One whose value is a path is none
     // already, since the path is; this is one built of several.
-    for level in &levels {
-        if ctx.local_at(*level).is_some_and(|local| local.tracked)
-            && let Some(ix) = level.to_index(ctx.depth())
-        {
-            let var = ctx.add(Term::Var(ix), origin);
+    for local in &made_by {
+        if ctx.local_of(*local).is_some_and(|local| local.tracked) {
+            let var = ctx.add(Term::Free(*local), origin);
             crate::tokens::used(ctx, var, loc);
         }
     }
-    let at_fix = *ctx.env();
     let mark = ctx.changes_mark();
     // The tokens around the loop, and how many uses were noted, where the
     // body starts: what the body uses of them is what the loop captures.
@@ -729,13 +745,16 @@ fn loop_pass<'r>(
         false => Vec::new(),
     };
     let uses = ctx.token_uses_len();
-    let made = assemble(ctx, &plan, &base);
+    let made = assemble(ctx, &plan);
     // What the body leaves pending is what it changed from outside it.
     let changes = ctx.take_rebinds(mark);
     let (made, took) = made?;
     let captured: Vec<Leaving> = unused
         .into_iter()
-        .filter(|token| token.root < around)
+        .filter(|token| {
+            ctx.local_of(token.root)
+                .is_some_and(|root| outer.keeps(root))
+        })
         .filter(|token| {
             let fields = token.fields();
             ctx.token_uses()
@@ -751,37 +770,37 @@ fn loop_pass<'r>(
             open: Vec::new(),
         })
         .collect();
-    let mut entry = Vec::with_capacity(starts.len());
-    for level in levels {
-        let Some(ix) = level.to_index(ctx.depth()) else {
-            return Err(ElabError::Core(CoreError::BadId));
-        };
-        entry.push(ctx.add(Term::Var(ix), origin));
+    let mut entry = Vec::with_capacity(made_by.len());
+    for local in &made_by {
+        entry.push(ctx.add(Term::Free(*local), origin));
     }
     let entered = Entry {
         firsts: &entry,
         values: &first_values,
-        at_levels: true,
+        starts: Some(made_by.as_slice()),
     };
-    let (mut term, ty) = applied_fix(ctx, &plan, &base, &at_fix, &made, &entered)?;
+    let (term, ty) = applied_fix(ctx, &plan, &made, &entered)?;
     let value_ty = match &plan.exit {
         Some(exit) => {
-            let under_firsts = base.extend(ctx.cx().region(), first_values.iter().cloned());
+            let under_firsts = Env::empty().extend(ctx.cx().region(), first_values.iter().cloned());
             Some(ctx.eval_in(&under_firsts, exit.value)?)
         }
         None => None,
     };
-    ctx.truncate_locals(outer);
-    for (start, first) in starts.iter().zip(firsts.iter()).rev() {
-        let id = ctx.cx_mut().store_mut().add_let(LetData {
+    ctx.truncate(outer);
+    let lets = starts
+        .iter()
+        .zip(&firsts)
+        .zip(&made_by)
+        .map(|((start, first), local)| LetBound {
             name: start.name,
             ty: start.ty_term,
             written: start.written,
             value: *first,
-            body: term,
-        });
-        term = ctx.add(Term::Let(id), origin);
-    }
+            local: *local,
+        })
+        .collect();
+    let term = ctx.bind_lets(lets, term, origin)?;
     Ok(Pass {
         term,
         ty,
@@ -805,24 +824,20 @@ fn loop_term<'r>(
     data: &LoopData,
     expected: Option<&Value<'r>>,
 ) -> Elab<'r, (TermId, Value<'r>, bool)> {
-    let depth = ctx.depth();
+    let outer = ctx.mark();
     let checkpoint = ctx.checkpoint();
     let opened = ctx.opened_roots_mark();
     let none = Hidden::default();
     let first = loop_pass(ctx, expr, data, expected, (&[], true), &none)?;
-    outer_rebinds(ctx, data, depth)?;
+    outer_rebinds(ctx, data, outer)?;
     let mut written = written_names(ctx, data);
     // A field of a record from outside written in the body changes the
     // whole record, which the loop carries as it carries a local written
     // whole (`lang.md` 2.10 and 2.14).
-    for level in ctx.opened_roots_since(opened) {
-        if level >= depth {
-            continue;
-        }
+    for root in ctx.opened_roots_since(opened) {
         let sym = ctx
-            .locals()
-            .iter()
-            .find(|local| local.kind.binds() && local.level == level)
+            .local_of(root)
+            .filter(|local| local.kind.binds() && outer.keeps(local))
             .and_then(|local| local.sym);
         if let Some(sym) = sym
             && !written.contains(&sym)
@@ -834,22 +849,22 @@ fn loop_term<'r>(
     // on from turn to turn until the jump uses it, so each turn has it once
     // (`lang.md` 1.2 and 2.14).
     let mut used = Vec::new();
-    if jumps_out(ctx, data, depth) {
-        for sym in used_ones(ctx, data, depth)? {
+    if jumps_out(ctx, data, outer) {
+        for sym in used_ones(ctx, data, outer)? {
             if !written.contains(&sym) {
                 written.push(sym);
                 used.push(sym);
             }
         }
     }
-    let carried = carried_changes(ctx, depth, &written, &first.changes)?;
+    let carried = carried_changes(ctx, outer, &written, &first.changes)?;
     // A loop in tail position of a branch or of another loop ends their
     // paths where it leaves: what those leave is asked there, of the
     // tokens this loop holds, and the loop gives nothing back itself.
     // So does a loop that jumps to a loop outside it: its exits give the
     // value of that loop.
     let leaves = exit_leaves(ctx, data.body);
-    let passes_on = jumps_out(ctx, data, depth)
+    let passes_on = jumps_out(ctx, data, outer)
         || ctx.exit_frames().last().is_some_and(|frame| {
             (frame.meet.is_some() || frame.passes_on)
                 && leaves.iter().any(|leaf| frame.leaves.contains(leaf))
@@ -891,7 +906,7 @@ fn loop_term<'r>(
     // one, so nothing after it reads what it changed: its exits give the
     // value of the loop they jump to, and a jump stays a jump (`lang.md`
     // 2.14).
-    let wraps = !jumps_out(ctx, data, depth);
+    let wraps = !jumps_out(ctx, data, outer);
     let made = loop {
         let again = ctx.checkpoint();
         let made = loop_pass(ctx, expr, data, expected, (&carried, wraps), &tokens)?;
@@ -994,8 +1009,12 @@ impl<'r> Carried<'r> {
 /// stands for are elaborated.
 #[derive(Clone)]
 pub struct ExitFrame<'r> {
-    /// The level of the loop's name.
-    self_level: Lvl,
+    /// Where the path was entered: a local the mark does not keep is the
+    /// path's own. For a loop it stands before the loop's name and the
+    /// fields of its fuel.
+    mark: LocalsMark,
+    /// The loop's name, for the frame of a loop.
+    itself: Option<LocalId>,
     /// Whether its exits give the tuple of its value and of its states: a
     /// loop that jumps to a loop outside it gives that loop's value, and
     /// its states end with it.
@@ -1046,15 +1065,15 @@ pub struct Ends<'r> {
 }
 
 impl<'r> ExitFrame<'r> {
-    /// The depth the path was entered at: a local at or past it is the
+    /// Where the path was entered: a local the mark does not keep is the
     /// path's own.
-    pub(crate) fn depth(&self) -> Lvl {
-        self.self_level
+    pub(crate) fn mark(&self) -> LocalsMark {
+        self.mark
     }
 
     /// The frame of a branch of a `match` whose branches leave the same
-    /// tokens (`lang.md` 2.6). `level` is the depth the branch starts at: a
-    /// loop inside it has its name past that.
+    /// tokens (`lang.md` 2.6). `mark` is where the branch starts: a loop
+    /// inside it has its name past that.
     ///
     /// # Cost
     ///
@@ -1064,14 +1083,15 @@ impl<'r> ExitFrame<'r> {
     ///
     /// `crate::meets::enter_path`.
     pub(crate) fn of_path(
-        level: Lvl,
+        mark: LocalsMark,
         ends: Ends<'r>,
         carried: Vec<Carried<'r>>,
         (tokens, back): (Vec<Leaving<'r>>, Vec<bool>),
         meet: usize,
     ) -> ExitFrame<'r> {
         ExitFrame {
-            self_level: level,
+            mark,
+            itself: None,
             wraps: ends.wraps,
             leaves: ends.leaves,
             result: ends.result,
@@ -1119,7 +1139,7 @@ impl<'r> ExitFrame<'r> {
 /// `crate::block::match_walk`.
 pub(crate) fn carried_changes<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    depth: Lvl,
+    outer: LocalsMark,
     written: &[Symbol],
     changes: &[crate::changes::Rebind<'r>],
 ) -> Elab<'r, Vec<Carried<'r>>> {
@@ -1132,13 +1152,13 @@ pub(crate) fn carried_changes<'r>(
         let Some(local) = ctx.lookup_local(sym).and_then(|at| ctx.local(at)) else {
             continue;
         };
-        if !local.kind.binds() || local.level >= depth {
+        if !local.kind.binds() || !outer.keeps(local) {
             continue;
         }
         // A write to a local with an address writes its cell (`lang.md`
         // 2.7), so the turns pass on the access, a token the loop captures,
         // and the name keeps reaching the cell.
-        if crate::memory::has_a_cell(ctx, local.level) {
+        if crate::memory::has_a_cell(ctx, local.id) {
             continue;
         }
         let ty = local.ty;
@@ -1195,7 +1215,7 @@ fn written_names<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData) -> Vec<Symbol> {
 /// in its value (`lang.md` 2.14 "Writes"). A write through an address, and
 /// one to a local with an address, change an access, which is a state of
 /// its own; a write to a constant is the error of 2.15.
-fn outer_rebinds<'r>(ctx: &mut Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> Elab<'r, ()> {
+fn outer_rebinds<'r>(ctx: &mut Ctx<'_, 'r>, data: &LoopData, outer: LocalsMark) -> Elab<'r, ()> {
     let Some(ast) = ctx.ast() else {
         return Ok(());
     };
@@ -1237,14 +1257,14 @@ fn outer_rebinds<'r>(ctx: &mut Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> Elab
         let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at)) else {
             continue;
         };
-        if !local.kind.binds() || local.level >= depth || local.constant.is_some() || local.key {
+        if !local.kind.binds() || !outer.keeps(local) || local.constant.is_some() || local.key {
             continue;
         }
-        let (level, ty) = (local.level, local.ty);
+        let (id, ty) = (local.id, local.ty);
         // A path from an address writes through it; the address itself,
         // written whole, is rebound as any other local is.
         let through = root != target && crate::memory::pointee(ctx, &ty)?.is_some();
-        if crate::memory::has_a_cell(ctx, level) || through {
+        if crate::memory::has_a_cell(ctx, id) || through {
             continue;
         }
         let text = ctx.text(name.sym).to_string();
@@ -1267,7 +1287,7 @@ fn outer_rebinds<'r>(ctx: &mut Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> Elab
 /// The locals of class `1` from outside a loop that its body names: a
 /// state of the loop hides the local of its name, and a lambda or a
 /// function names no runtime local from outside it (`lang.md` 2.5).
-fn used_ones<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> Elab<'r, Vec<Symbol>> {
+fn used_ones<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData, outer: LocalsMark) -> Elab<'r, Vec<Symbol>> {
     let Some(ast) = ctx.ast() else {
         return Ok(Vec::new());
     };
@@ -1295,7 +1315,7 @@ fn used_ones<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> Elab<'r, Vec
         let Some(local) = ctx.lookup_local(sym).and_then(|at| ctx.local(at)) else {
             continue;
         };
-        if !local.kind.binds() || local.level >= depth || local.mark == Some(Mark::Erased) {
+        if !local.kind.binds() || !outer.keeps(local) || local.mark == Some(Mark::Erased) {
             continue;
         }
         let ty = local.ty;
@@ -1331,13 +1351,13 @@ pub(crate) fn carried_now<'r>(
     origin: Origin,
 ) -> Elab<'r, TermId> {
     let at = ctx.lookup_local(one.sym).ok_or(CoreError::BadId)?;
-    let (level, ty) = ctx
+    let (id, ty) = ctx
         .local(at)
-        .map(|local| (local.level, local.ty))
+        .map(|local| (local.id, local.ty))
         .ok_or(CoreError::BadId)?;
     // A record with a field rebound is its fields as they are now
     // (`lang.md` 2.10).
-    let (term, found) = match crate::opened::read_whole(ctx, origin, level, None)? {
+    let (term, found) = match crate::opened::read_whole(ctx, origin, id, None)? {
         Some(found) => found,
         None => (ctx.local_use(at, origin)?.0, ty),
     };
@@ -1352,8 +1372,9 @@ pub(crate) fn carried_now<'r>(
 /// # Cost
 ///
 /// Quotes the type of the value, of every hidden state and of every token that
-/// leaves, each once, and builds one telescope: linear in the number of states
-/// and tokens, times the size of their types.
+/// leaves, each once, closes each over the fields before it, and builds one
+/// telescope: linear in the number of states and tokens, times the size of
+/// their types.
 ///
 /// # Called by
 ///
@@ -1366,16 +1387,17 @@ pub(crate) fn carried_tuple<'r>(
     tokens: &[Leaving<'r>],
     origin: Origin,
 ) -> Elab<'r, TermId> {
-    let locals = ctx.locals_len();
+    let mark = ctx.mark();
     let first = ctx.eval(value_ty)?;
     let mut binders = vec![Binder::new(ctx.no_name(), value_ty, Written::None, false)];
-    ctx.push_bound(None, crate::content::HIDDEN, first, None);
+    // The local of each field, which the fields after it are closed over.
+    let mut fields = vec![ctx.push_bound(None, crate::content::HIDDEN, first, None)];
     let mut made = Ok(());
     for one in carried {
         match ctx.quote(&one.ty) {
             Ok(ty) => {
                 binders.push(Binder::new(one.name, ty, Written::None, false));
-                ctx.push_bound(None, one.name, one.ty, None);
+                fields.push(ctx.push_bound(None, one.name, one.ty, None));
             }
             Err(error) => {
                 made = Err(error);
@@ -1395,8 +1417,9 @@ pub(crate) fn carried_tuple<'r>(
             match ctx.quote(&open.ty) {
                 Ok(ty) => {
                     binders.push(Binder::new(open.name, ty, Written::Ghost, false));
-                    let level = ctx.push_bound(None, open.name, open.ty, Some(Mark::Erased));
-                    contents.push(Value::var(level));
+                    let local = ctx.push_bound(None, open.name, open.ty, Some(Mark::Erased));
+                    fields.push(local);
+                    contents.push(Value::free(local));
                 }
                 Err(error) => {
                     made = Err(error);
@@ -1417,13 +1440,14 @@ pub(crate) fn carried_tuple<'r>(
         match ctx.quote(&field).and_then(|ty| Ok((ty, one.written(ctx)?))) {
             Ok((ty, written)) => {
                 binders.push(Binder::new(one.name, ty, written, false));
-                ctx.push_bound(None, one.name, field, None);
+                fields.push(ctx.push_bound(None, one.name, field, None));
             }
             Err(error) => made = Err(error),
         }
     }
-    ctx.truncate_locals(locals);
+    ctx.truncate(mark);
     made?;
+    let binders = ctx.close_telescope(&binders, &fields)?;
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     Ok(ctx.add(Term::TupleTy(telescope, None), origin))
 }
@@ -1650,13 +1674,23 @@ fn never_returns<'r>(ctx: &Ctx<'_, 'r>, value: TermId) -> bool {
 /// the body of a branch after `else` in it, the frame of that branch and the
 /// frame of the block are paths of one `match` (`lang.md` 2.7), and the end
 /// leaves it once, by the innermost.
-fn leaf_frames<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, callee: Option<Lvl>) -> Vec<ExitFrame<'r>> {
+fn leaf_frames<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    callee: Option<LocalId>,
+) -> Vec<ExitFrame<'r>> {
     let mut met: Vec<usize> = Vec::new();
+    // A frame inside the loop called is entered after its name.
+    let callee = callee.map(|id| ctx.local_of(id).cloned());
     ctx.exit_frames()
         .iter()
         .rev()
         .take_while(|frame| frame.leaves.contains(&expr))
-        .take_while(|frame| callee.is_none_or(|level| frame.self_level > level))
+        .take_while(|frame| {
+            callee
+                .as_ref()
+                .is_none_or(|local| local.as_ref().is_some_and(|local| frame.mark.keeps(local)))
+        })
         .filter(|frame| match frame.meet {
             Some(at) if met.contains(&at) => false,
             Some(at) => {
@@ -1693,9 +1727,8 @@ fn exit_tuple<'r>(
 ///
 /// # Cost
 ///
-/// When the value is a variable, one tuple. Otherwise one `quote` of its type,
-/// and a `weaken` of the type of the tuple and of each other field, each a walk of
-/// that whole term, so linear in the size of the tuple and its fields.
+/// When the value is a local, one tuple. Otherwise one `quote` of its type, one
+/// tuple and one `Let`.
 ///
 /// # Called by
 ///
@@ -1707,7 +1740,7 @@ pub(crate) fn value_first<'r>(
     rest: &[TermId],
     origin: Origin,
 ) -> Elab<'r, TermId> {
-    if matches!(ctx.cx().store().term(value), Some(Term::Var(_))) {
+    if matches!(ctx.cx().store().term(value), Some(Term::Free(_))) {
         let mut terms = Vec::with_capacity(rest.len() + 1);
         terms.push(value);
         terms.extend_from_slice(rest);
@@ -1717,15 +1750,12 @@ pub(crate) fn value_first<'r>(
     // The other fields and the type move under the local as they are
     // written: quoting them again would write each local a binding defines
     // as its definition, which would then run where the program reads the
-    // local.
+    // local. They name the locals of the scope by name, so the binder of the
+    // hidden local moves none of them.
     let ty = ctx.quote(value_ty)?;
     let mut terms = Vec::with_capacity(rest.len() + 1);
     terms.push(ctx.add(Term::Var(lus_core::ids::Ix(0)), origin));
-    let depth = ctx.depth();
-    for term in rest {
-        terms.push(lus_core::weaken::weaken(ctx.cx_mut(), *term, depth, 1)?);
-    }
-    let tuple_ty = lus_core::weaken::weaken(ctx.cx_mut(), tuple_ty, depth, 1)?;
+    terms.extend_from_slice(rest);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let body = ctx.add(Term::Tuple(tuple_ty, range), origin);
     let id = ctx.cx_mut().store_mut().add_let(LetData {
@@ -1822,7 +1852,7 @@ fn exit_leaves_step<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Vec<ExprId> {
 }
 
 /// Whether an exit of the loop's body calls the name of a loop outside it.
-fn jumps_out<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> bool {
+fn jumps_out<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData, outer: LocalsMark) -> bool {
     let own = data.label.map(|label| label.sym);
     exit_leaves(ctx, data.body).into_iter().any(|leaf| {
         let Expr::Call { head, .. } = ctx.expr(leaf) else {
@@ -1831,12 +1861,14 @@ fn jumps_out<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> bool {
         let Expr::Name(written) = ctx.expr(head) else {
             return false;
         };
-        Some(written.sym) != own && called_loop(ctx, leaf).is_some_and(|level| level < depth)
+        Some(written.sym) != own
+            && called_loop(ctx, leaf)
+                .and_then(|name| ctx.local_of(name))
+                .is_some_and(|name| outer.keeps(name))
     })
 }
 
-/// The level of the name of the loop the expression calls: `self` or a
-/// label.
+/// The name of the loop the expression calls: `self` or a label.
 ///
 /// # Cost
 ///
@@ -1845,7 +1877,7 @@ fn jumps_out<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> bool {
 /// # Called by
 ///
 /// [`exit_leaf`], [`jumps_out`], [`has_exit`], [`leaves_a_loop`].
-pub(crate) fn called_loop<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<Lvl> {
+pub(crate) fn called_loop<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<LocalId> {
     let Expr::Call { head, .. } = ctx.expr(expr) else {
         return None;
     };
@@ -1857,7 +1889,7 @@ pub(crate) fn called_loop<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<Lvl> {
     found
         .and_then(|at| ctx.local(at))
         .filter(|local| matches!(local.kind, LocalKind::SelfLoop(_)))
-        .map(|local| local.level)
+        .map(|local| local.id)
 }
 
 /// Whether a type holds a `Host`: is one, or holds one in a field of a
@@ -1898,10 +1930,7 @@ fn holds_a_host<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r,
                 if holds_a_host(ctx, &field, rec + 1)? {
                     return Ok(true);
                 }
-                env = env.push(
-                    ctx.cx().region(),
-                    Value::var(Lvl(ctx.depth().0.saturating_add(env.len()))),
-                );
+                env = env.push(ctx.cx().region(), Value::var(Lvl(env.len())));
             }
             Ok(false)
         }
@@ -1909,17 +1938,17 @@ fn holds_a_host<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r,
     }
 }
 
-/// The hidden states of the loop whose name is at that level, and the
-/// tokens it captures. The `Host` a written state carries is given back at
-/// the exits only: the state itself carries it to the next turn.
+/// The hidden states of the loop of that name, and the tokens it captures.
+/// The `Host` a written state carries is given back at the exits only: the
+/// state itself carries it to the next turn.
 fn hidden_of<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    level: Lvl,
+    name: LocalId,
 ) -> Option<(Vec<Carried<'r>>, Vec<Leaving<'r>>)> {
     ctx.exit_frames()
         .iter()
         .rev()
-        .find(|frame| frame.of_loop && frame.self_level == level)
+        .find(|frame| frame.of_loop && frame.itself == Some(name))
         .map(|frame| {
             let captured = frame
                 .tokens
@@ -1954,19 +1983,20 @@ fn has_exit<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData) -> bool {
 }
 
 /// The type of a start value with the states before it as variables and not
-/// as the values they start at, written where the caller stands. The start
-/// value was elaborated under the variables the start values make, which
-/// stand at the same levels as those states. Nothing when the core cannot
-/// type the term yet, as when an unknown in it is not solved; the type as it
-/// stands at the start values is then the one the state takes.
-fn type_under_states<'r>(ctx: &mut Ctx<'_, 'r>, first: TermId) -> Option<TermId> {
-    let depth = ctx.depth();
-    let term = lus_core::zonk::zonk(ctx.cx_mut(), depth, first).ok()?;
-    let mut locals = ctx.scope_locals();
-    let ty = {
-        let (cx, levels) = ctx.core_mut();
-        lus_core::check::typing::type_of(cx, levels, &mut locals, term).ok()?
-    };
+/// as the values they start at, written where the caller stands, with the
+/// states in scope. The start value was elaborated under the variables the
+/// start values make, and `as_states` reads each of those as the state at
+/// its place. Nothing when the core cannot type the term yet, as when an
+/// unknown in it is not solved; the type as it stands at the start values is
+/// then the one the state takes.
+fn type_under_states<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    first: TermId,
+    as_states: &[ScopeArg],
+) -> Option<TermId> {
+    let term = lus_core::zonk::zonk(ctx.cx_mut(), Lvl(0), first).ok()?;
+    let term = lus_core::abstraction::substitute_locals(ctx.cx_mut(), term, as_states).ok()?;
+    let ty = ctx.type_of(term).ok()?;
     ctx.quote(&ty).ok()
 }
 
@@ -1985,15 +2015,26 @@ struct Start<'r> {
     ty_term: TermId,
     /// The start value.
     value: Value<'r>,
+    /// The local of the variable, once it was brought into scope. Each time
+    /// it is brought back it is the same local, so a start value written
+    /// over it, and an unknown made while it was in scope, name the binding
+    /// that is made of it at the end.
+    local: Option<LocalId>,
 }
 
 /// Brings the variables of the start values into scope, in order, and
-/// gives their levels.
-fn push_starts<'r>(ctx: &mut Ctx<'_, 'r>, starts: &[Start<'r>]) -> Vec<Lvl> {
-    starts
-        .iter()
-        .map(|start| ctx.push_defined(start.sym, start.name, start.ty, start.value))
-        .collect()
+/// gives their locals.
+fn push_starts<'r>(ctx: &mut Ctx<'_, 'r>, starts: &mut [Start<'r>]) -> Vec<LocalId> {
+    let mut locals = Vec::with_capacity(starts.len());
+    for start in starts {
+        let local = match start.local {
+            Some(id) => ctx.push_defined_again(id, start.sym, start.name, start.ty, start.value),
+            None => ctx.push_defined(start.sym, start.name, start.ty, start.value),
+        };
+        start.local = Some(local);
+        locals.push(local);
+    }
+    locals
 }
 
 /// A `function` that calls itself and that the structural check refused,
@@ -2055,7 +2096,7 @@ pub fn function_with_fuel_named<'r>(
     let outer = signature.outer;
     // The function type stands outside the binders, so they go away while it
     // is read.
-    ctx.truncate_locals(outer);
+    ctx.truncate(outer);
     let pi = ctx.eval(signature.pi)?;
     // `function.rs` asks for a fuel only for a function with a body.
     if data.body.is_none() {
@@ -2101,7 +2142,6 @@ fn fuelled_body<'r>(
     let Some(body) = data.body else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let base = *ctx.env();
     let written = ctx
         .cx()
         .store()
@@ -2118,17 +2158,19 @@ fn fuelled_body<'r>(
     }
 
     // The measure stands with the declared binders in scope, as the result
-    // does.
+    // does, and is closed over them as the result is.
     let self_sym = data.label.map(|name| name.sym).or(forward);
     let also = forward.filter(|name| Some(*name) != self_sym);
+    let parameters: Vec<LocalId> = signature.locals.iter().map(|local| local.id).collect();
     function::open_signature(ctx, signature);
     let head = Head {
         self_names: self_sym.into_iter().chain(also).collect(),
         states: declared.iter().filter_map(|one| one.sym).collect(),
         body,
     };
-    let measure = measure_search::begin(ctx, expr, &head, origin);
-    ctx.truncate_locals(outer);
+    let measure = measure_search::begin(ctx, expr, &head, origin)
+        .and_then(|(built, search)| Ok((close_built(ctx, built, &parameters)?, search)));
+    ctx.truncate(outer);
     let (built, search) = measure?;
     let name = match self_sym {
         Some(sym) => ctx.name(sym),
@@ -2153,12 +2195,12 @@ fn fuelled_body<'r>(
     // The declared function takes the declared binders and hands them to the
     // `Fix` with the first fuel (`lang.md` 2.14).
     let made: Elab<TermId> = (|ctx: &mut Ctx<'_, 'r>| {
-        let (_, values) = open_binders(ctx, &base, &plan.declared)?;
+        let (_, mut over, values) = open_binders(ctx, &plan.declared)?;
         // A local function stays a `Fix` of its own, whose body stands under
         // its binders and then its name. The name is never called: every call
         // of the body goes to the inner `Fix`.
         if local {
-            ctx.push_bound(None, name, pi, None);
+            over.push(ctx.push_bound(None, name, pi, None));
         }
         let mut firsts = Vec::with_capacity(values.len());
         for value in &values {
@@ -2168,17 +2210,17 @@ fn fuelled_body<'r>(
         // They are handed to it, so its body is a function body of its own
         // that captures none of them (`lang.md` 2.5 and 2.14): a token of
         // the declared function is reached through the `Fix`'s binder only.
-        let at_fix = *ctx.env();
         let around = ctx.enter_body(signature.tracked);
-        let made = assemble(ctx, &plan, &base);
+        let made = assemble(ctx, &plan);
         ctx.leave_body(around);
         let (made, _) = made?;
         let entered = Entry {
             firsts: &firsts,
             values: &values,
-            at_levels: false,
+            starts: None,
         };
-        let (call, _) = applied_fix(ctx, &plan, &base, &at_fix, &made, &entered)?;
+        let (call, _) = applied_fix(ctx, &plan, &made, &entered)?;
+        let call = ctx.close_over(call, &over)?;
         if !local {
             return Ok(ctx.add(Term::Lam(signature.telescope, call), origin));
         }
@@ -2192,7 +2234,7 @@ fn fuelled_body<'r>(
         });
         Ok(ctx.add(Term::Fix(fix), origin))
     })(ctx);
-    ctx.truncate_locals(outer);
+    ctx.truncate(outer);
     Ok((made?, pi))
 }
 
@@ -2215,8 +2257,7 @@ fn declare_signature<'r>(ctx: &mut Ctx<'_, 'r>, pi: TermId) -> Elab<'r, ()> {
     if has_unsolved_meta(ctx.cx(), pi).is_some() {
         return Ok(());
     }
-    let depth = ctx.depth();
-    let pi = zonk(ctx.cx_mut(), depth, pi)?;
+    let pi = zonk(ctx.cx_mut(), Lvl(0), pi)?;
     let global = ctx.declare_item(definition.item, definition.name, pi, GlobalKind::Def);
     ctx.set_definition_global(global);
     Ok(())
@@ -2275,7 +2316,7 @@ pub fn call_of_self<'r>(
     let written = ctx.args(args);
     // The hidden states follow the written ones, and a call gives each the
     // value it has where the call stands (`lang.md` 2.14 "Writes").
-    let (hidden, tokens) = hidden_of(ctx, local.level).unwrap_or_default();
+    let (hidden, tokens) = hidden_of(ctx, local.id).unwrap_or_default();
     let shown = state.len().saturating_sub(hidden.len() + tokens.len());
     let mut written_state = state.get(..shown).unwrap_or(&state).to_vec();
     // A function calls itself with each key it has: its argument is no key
@@ -2344,10 +2385,7 @@ pub fn call_of_self<'r>(
         terms.push(term);
     }
     let result = ctx.close(&closure, &values)?;
-    let Some(ix) = local.level.to_index(ctx.depth()) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let head = ctx.add(Term::Var(ix), origin);
+    let head = ctx.add(Term::Free(local.id), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let term = ctx.add(Term::App(head, range), origin);
     // The call is a value like any other, so a result type that is the same
@@ -2453,19 +2491,20 @@ fn state_arguments<'r>(
 
 // ---- the `Fix` --------------------------------------------------------------
 
-/// Brings the binders of a plan into scope where the `Fix` stands and writes
-/// their types out there. `base` is the environment the types were read in;
-/// the `Fix` may stand deeper, and then each type is read again on the new
-/// variables.
+/// Brings the binders of a plan into scope as new locals and writes their
+/// types out there. Each type is closed over the binders before it, so it is
+/// read again on the locals of those, wherever the caller stands. It gives
+/// the binders with their types naming those locals, the locals, and their
+/// values.
 fn open_binders<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    base: &Env<'r>,
     declared: &[Declared],
-) -> Elab<'r, (Vec<Binder>, Vec<Value<'r>>)> {
+) -> Elab<'r, (Vec<Binder>, Vec<LocalId>, Vec<Value<'r>>)> {
     let mut binders = Vec::with_capacity(declared.len());
+    let mut locals = Vec::with_capacity(declared.len());
     let mut values = Vec::with_capacity(declared.len());
     for one in declared {
-        let env = base.extend(ctx.cx().region(), values.iter().cloned());
+        let env = Env::empty().extend(ctx.cx().region(), values.iter().cloned());
         let binder = one.binder;
         let ty = ctx.eval_in(&env, binder.ty)?;
         let written = ctx.quote(&ty)?;
@@ -2476,12 +2515,13 @@ fn open_binders<'r>(
             }
             None => None,
         };
-        let level = ctx.push_bound(one.sym, binder.name, ty, Some(binder.mark_shim()));
-        values.push(Value::var(level));
+        let local = ctx.push_bound(one.sym, binder.name, ty, Some(binder.mark_shim()));
+        locals.push(local);
+        values.push(Value::free(local));
         let binder = binder.with_ty(written).with_default(default);
         binders.push(binder);
     }
-    Ok((binders, values))
+    Ok((binders, locals, values))
 }
 
 /// The `Fix` a plan makes, and the type of its fuel binder under its own
@@ -2489,7 +2529,7 @@ fn open_binders<'r>(
 struct Made {
     /// The `Fix` term.
     fix: TermId,
-    /// The type of the fuel binder, under the binders of the `Fix`.
+    /// The type of the fuel binder, closed over the binders of the `Fix`.
     fuel: Option<TermId>,
 }
 
@@ -2498,28 +2538,19 @@ struct Made {
 ///
 /// It gives too, for each token a loop captures, the first exit whose
 /// value took it.
-fn assemble<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    plan: &Plan<'r>,
-    base: &Env<'r>,
-) -> Elab<'r, (Made, Vec<Option<Loc>>)> {
-    let here = ctx.locals_len();
-    let at_fix = *ctx.env();
-    let made = fix_term(ctx, plan, base, &at_fix);
-    ctx.truncate_locals(here);
+fn assemble<'r>(ctx: &mut Ctx<'_, 'r>, plan: &Plan<'r>) -> Elab<'r, (Made, Vec<Option<Loc>>)> {
+    let here = ctx.mark();
+    let made = fix_term(ctx, plan);
+    ctx.truncate(here);
     made
 }
 
-fn fix_term<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    plan: &Plan<'r>,
-    base: &Env<'r>,
-    at_fix: &Env<'r>,
-) -> Elab<'r, (Made, Vec<Option<Loc>>)> {
-    let first = ctx.locals_len();
-    let (mut binders, values) = open_binders(ctx, base, &plan.declared)?;
+fn fix_term<'r>(ctx: &mut Ctx<'_, 'r>, plan: &Plan<'r>) -> Elab<'r, (Made, Vec<Option<Loc>>)> {
+    let first = ctx.mark();
+    let (binders, mut over, values) = open_binders(ctx, &plan.declared)?;
+    let mut binders = ctx.close_telescope(&binders, &over)?;
     let state = ctx.cx_mut().store_mut().add_telescope(&binders);
-    let under_state = base.extend(ctx.cx().region(), values.iter().cloned());
+    let under_state = Env::empty().extend(ctx.cx().region(), values.iter().cloned());
 
     // The fuel is the last binder, erased: nothing of an `Acc` is there at
     // runtime (`lang.md` 2.8).
@@ -2527,15 +2558,17 @@ fn fix_term<'r>(
         Some(built) => {
             let ty = ctx.eval_in(&under_state, built.fuel)?;
             let written = ctx.quote(&ty)?;
+            let written = ctx.close_over(written, &over)?;
             let name = ctx.no_name();
-            let level = ctx.push_bound(None, name, ty, Some(Mark::Erased));
+            let local = ctx.push_bound(None, name, ty, Some(Mark::Erased));
             binders.push(Binder::new(
                 name,
                 written,
                 Written::from_mark(Mark::Erased),
                 false,
             ));
-            Some((level, ty, written))
+            over.push(local);
+            Some((local, ty, written))
         }
         None => None,
     };
@@ -2543,23 +2576,27 @@ fn fix_term<'r>(
     // The result stands under the binders and the fuel.
     let result_ty = ctx.eval_in(&under_state, plan.result)?;
     let result = ctx.quote(&result_ty)?;
+    let result = ctx.close_over(result, &over)?;
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     let pi = ctx.add(Term::Pi(telescope, result, PiClass::Computed), plan.origin);
-    let pi = ctx.eval_in(at_fix, pi)?;
+    let pi = ctx.eval(pi)?;
 
-    // The body stands under the binders and then the name, which is index
-    // zero there. The fuel is opened right after, so `below` is the binder
-    // that follows the name.
-    let self_level = ctx.depth();
-    let below = fuel.as_ref().map(|_| Lvl(self_level.0.saturating_add(1)));
-    ctx.push_self_loop(
+    // The body stands under the binders and then the name. The fuel is
+    // taken apart right inside it, and `below` is its field. The locals of
+    // the field and of the name are the turn's own.
+    let own = ctx.mark();
+    let opened = match &fuel {
+        Some((local, ty, _)) => Some(fuel_fields(ctx, plan, *local, ty)?),
+        None => None,
+    };
+    let itself = ctx.push_self_loop(
         plan.sym,
         plan.name,
         pi,
         SelfLoopData {
             kind: plan.kind,
             state,
-            below,
+            below: opened.as_ref().map(|opened| opened.below),
             search: plan.search,
             fuel: fuel.as_ref().map(|(_, _, written)| *written),
             entry: values.clone(),
@@ -2575,7 +2612,8 @@ fn fix_term<'r>(
                 false => Some(meets::start_turns(ctx, at_exits.len())),
             };
             ctx.exit_frames().push(ExitFrame {
-                self_level,
+                mark: own,
+                itself: Some(itself),
                 wraps: exit.wraps,
                 leaves: exit.leaves.clone(),
                 result,
@@ -2592,9 +2630,10 @@ fn fix_term<'r>(
         }
         None => None,
     };
-    let body = match &fuel {
-        Some((level, ty, _)) => open_fuel(ctx, plan, (first, *level), ty, &result_ty),
-        None => turn(ctx, plan, first, &result_ty),
+    let body = turn(ctx, plan, first, &result_ty);
+    let body = match opened {
+        Some(opened) => body.and_then(|body| fuel_match(ctx, plan, opened, &result_ty, body)),
+        None => body,
     };
     let mut took = Vec::new();
     if let Some(meets) = framed {
@@ -2603,7 +2642,8 @@ fn fix_term<'r>(
             took = meets::end_turns(ctx);
         }
     }
-    let body = body?;
+    over.push(itself);
+    let body = ctx.close_over(body?, &over)?;
     let id = ctx.cx_mut().store_mut().add_fix(FixData {
         name: plan.name,
         kind: plan.kind,
@@ -2625,12 +2665,12 @@ fn fix_term<'r>(
 }
 
 /// The body of one turn. A state whose address the body takes is a cell
-/// from the start of each turn, as a parameter is (`lang.md` 2.10): `first`
-/// is where the states start among the locals.
+/// from the start of each turn, as a parameter is (`lang.md` 2.10): the
+/// states are the locals `first` does not keep.
 fn turn<'r>(
     ctx: &mut Ctx<'_, 'r>,
     plan: &Plan<'r>,
-    first: usize,
+    first: LocalsMark,
     result: &Value<'r>,
 ) -> Elab<'r, TermId> {
     let nodes = [lus_syntax::ast::NodeId::Expr(plan.body)];
@@ -2639,17 +2679,34 @@ fn turn<'r>(
     })
 }
 
-/// `acc(below) = fuel;` around the body: a `Match` on the fuel whose one
-/// branch is the `acc` constructor (`lang.md` 2.14). A call then computes
-/// only when its fuel is a constructor, so a comparison never unfolds a
-/// loop without end. `first` is where the states start among the locals.
-fn open_fuel<'r>(
+/// The fuel taken apart by `acc(below) = fuel;`: the field of its `acc` and
+/// the hypothesis of the branch, in scope while the body is read.
+struct FuelOpened {
+    /// The fuel, which the `Match` takes apart.
+    fuel: LocalId,
+    /// `Acc`, the type of the fuel.
+    acc: TypeConId,
+    /// Its one constructor.
+    ctor: CtorId,
+    /// The names of the fields, for printing.
+    names: Vec<Name>,
+    /// The locals of the fields, then the one of the hypothesis: the
+    /// branch closes over them in that order.
+    locals: Vec<LocalId>,
+    /// The hypothesis, closed over the fields.
+    hypotheses: Vec<Binder>,
+    /// `below`, the field, which a call applies.
+    below: LocalId,
+}
+
+/// Brings the field of the `acc` the fuel is, and the hypothesis that says
+/// so, into scope for the body (`lang.md` 2.14).
+fn fuel_fields<'r>(
     ctx: &mut Ctx<'_, 'r>,
     plan: &Plan<'r>,
-    (first, fuel): (usize, Lvl),
+    fuel: LocalId,
     fuel_ty: &Value<'r>,
-    result: &Value<'r>,
-) -> Elab<'r, TermId> {
+) -> Elab<'r, FuelOpened> {
     let acc = measure::acc_type(ctx, plan.loc)?;
     let Value::TypeCon(found, params) = ctx.force(fuel_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
@@ -2657,61 +2714,78 @@ fn open_fuel<'r>(
     if found != acc {
         return Err(ElabError::Core(CoreError::Malformed));
     }
-    let Some(ix) = fuel.to_index(ctx.depth()) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let scrutinee = ctx.add(Term::Var(ix), plan.origin);
-
-    // The motive stands under one binder, the fuel. The type of a loop does
-    // not speak of its fuel, so it is the result type whatever the branch
-    // taught.
-    let motive_name = ctx.no_name();
-    let before = ctx.locals_len();
-    ctx.push_bound(None, motive_name, *fuel_ty, Some(Mark::Erased));
-    let motive = ctx.quote(result);
-    ctx.truncate_locals(before);
-    let motive = motive?;
-
     let ctor = measure::acc_ctor(ctx, plan.loc)?;
     let fields = field_binders(ctx, ctor)?;
     let mut env = Env::empty().extend(ctx.cx().region(), params.iter().cloned());
     let mut names = Vec::with_capacity(fields.len());
+    let mut locals = Vec::with_capacity(fields.len() + 1);
     let mut whole: Vec<Value> = params.iter().cloned().collect();
     for field in &fields {
         let ty = ctx.eval_in(&env, field.ty)?;
-        let level = ctx.push_bound(None, field.name, ty, Some(field.mark_shim()));
-        env = env.push(ctx.cx().region(), Value::var(level));
-        whole.push(Value::var(level));
+        let local = ctx.push_bound(None, field.name, ty, Some(field.mark_shim()));
+        env = env.push(ctx.cx().region(), Value::free(local));
+        whole.push(Value::free(local));
         names.push(field.name);
+        locals.push(local);
     }
+    let Some(below) = locals.first().copied() else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
     // The branch has the hypothesis `Eq(fuel, .Acc(below))` after its field,
     // as every branch has (`lang.md` 2.6). It says nothing a hole reads.
     let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
         Some(eq) => {
             let taken = Value::Ctor(ctor, ctx.cx().region().run(whole));
-            let args = vec![*fuel_ty, Value::var(fuel), taken];
+            let args = vec![*fuel_ty, Value::free(fuel), taken];
             let ty = Value::TypeCon(eq, ctx.cx().region().run(args));
             let term = ctx.quote(&ty)?;
+            let term = ctx.close_over(term, &locals)?;
             let name = ctx.no_name();
-            ctx.push_bound(None, name, ty, Some(Mark::Erased));
+            locals.push(ctx.push_bound(None, name, ty, Some(Mark::Erased)));
             vec![Binder::new(name, term, Written::Ghost, false)]
         }
         None => Vec::new(),
     };
-    let body = turn(ctx, plan, first, result);
-    ctx.truncate_locals(before);
-    let body = body?;
-    let names = ctx.cx_mut().store_mut().add_names(&names);
-    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
+    Ok(FuelOpened {
+        fuel,
+        acc,
+        ctor,
+        names,
+        locals,
+        hypotheses,
+        below,
+    })
+}
+
+/// `acc(below) = fuel;` around the body: a `Match` on the fuel whose one
+/// branch is the `acc` constructor (`lang.md` 2.14). A call then computes
+/// only when its fuel is a constructor, so a comparison never unfolds a
+/// loop without end.
+fn fuel_match<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    plan: &Plan<'r>,
+    opened: FuelOpened,
+    result: &Value<'r>,
+    body: TermId,
+) -> Elab<'r, TermId> {
+    let body = ctx.close_over(body, &opened.locals)?;
+    let scrutinee = ctx.add(Term::Free(opened.fuel), plan.origin);
+    // The motive stands under one binder, the fuel. The type of a loop does
+    // not speak of its fuel, so it is the result type whatever the branch
+    // taught, and names no binder of its own.
+    let motive_name = ctx.no_name();
+    let motive = ctx.quote(result)?;
+    let names = ctx.cx_mut().store_mut().add_names(&opened.names);
+    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&opened.hypotheses);
     let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {
-        ctor: Some(ctor),
+        ctor: Some(opened.ctor),
         names,
         hypotheses,
         body,
     }]);
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
         scrutinee,
-        type_con: Some(acc),
+        type_con: Some(opened.acc),
         motive_name,
         motive,
         branches,
@@ -2740,35 +2814,34 @@ struct Entry<'e, 'r> {
     firsts: &'e [TermId],
     /// The same, as values.
     values: &'e [Value<'r>],
-    /// True when each first argument is the variable at the level its binder
-    /// had where the measure was made: the variables the start values of a
-    /// `loop` make stand where its states stood (`lang.md` 2.14).
-    at_levels: bool,
+    /// For a `loop`, the variables the start values make, which are the first
+    /// arguments: a measure over the states is then the same measure over
+    /// them (`lang.md` 2.14).
+    starts: Option<&'e [LocalId]>,
 }
 
 /// The value of the whole form: the `Fix` applied to the first values and,
-/// with a measure, to the first fuel (`lang.md` 2.14). `at_fix` is the
-/// environment the `Fix` stands in, which its binders stand on.
+/// with a measure, to the first fuel (`lang.md` 2.14).
 fn applied_fix<'r>(
     ctx: &mut Ctx<'_, 'r>,
     plan: &Plan<'r>,
-    base: &Env<'r>,
-    at_fix: &Env<'r>,
     made: &Made,
     entry: &Entry<'_, 'r>,
 ) -> Elab<'r, (TermId, Value<'r>)> {
-    let under_firsts = base.extend(ctx.cx().region(), entry.values.iter().cloned());
+    let under_firsts = Env::empty().extend(ctx.cx().region(), entry.values.iter().cloned());
     let mut args = entry.firsts.to_vec();
     if let (Some(built), Some(fuel)) = (&plan.fuel, made.fuel) {
         // The first fuel is the measure at the first values, made accessible:
-        // `wf_nat(m)`. Where the variables of the start values stand at the
-        // levels of the states, the measure written over the states is the
-        // measure over them. Written out from the values instead, it would
-        // copy each start value into the fuel, and a call in one would stand
-        // twice, once where the source does not write it.
-        let at_firsts = match entry.at_levels {
-            true => built.value,
-            false => {
+        // `wf_nat(m)`. Where the first values are the variables of the start
+        // values, the measure written over the states is opened on those.
+        // Written out from the values instead, it would copy each start value
+        // into the fuel, and a call in one would stand twice, once where the
+        // source does not write it.
+        let at_firsts = match entry.starts {
+            Some(starts) => {
+                lus_core::abstraction::instantiate_locals(ctx.cx_mut(), built.value, starts)?
+            }
+            None => {
                 let value = ctx.eval_in(&under_firsts, built.value)?;
                 ctx.quote(&value)?
             }
@@ -2777,10 +2850,7 @@ fn applied_fix<'r>(
         // What the `Fix` asks for at the first values is what the first fuel
         // has to prove, so a fuel that does not fit is an error here and no
         // ill-typed term downstream.
-        let wanted = ctx.eval_in(
-            &at_fix.extend(ctx.cx().region(), entry.values.iter().cloned()),
-            fuel,
-        )?;
+        let wanted = ctx.eval_in(&under_firsts, fuel)?;
         ctx.unify(plan.origin, &found, &wanted)?;
         args.push(term);
     }
@@ -2904,18 +2974,16 @@ fn first_value_of<'r>(
 /// the next turn and `p` the proof that it went down (`lang.md` 2.8).
 fn next_fuel<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    below: Lvl,
+    below: LocalId,
     fuel: TermId,
     base: &Env<'r>,
     values: &[Value<'r>],
     origin: Origin,
 ) -> Elab<'r, TermId> {
-    // `below` is the field of the `acc` the body took apart, which is the
-    // binder that follows the name of the loop.
+    // `below` is the field of the `acc` the body took apart.
     let Some(ty) = ctx
-        .locals()
-        .iter()
-        .find(|local| local.kind.binds() && local.level == below)
+        .local_of(below)
+        .filter(|local| local.kind.binds())
         .map(|local| local.ty)
     else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -2968,10 +3036,7 @@ fn next_fuel<'r>(
     })(ctx);
     ctx.set_position(was);
     let (y, proof) = made?;
-    let Some(ix) = below.to_index(ctx.depth()) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let head = ctx.add(Term::Var(ix), origin);
+    let head = ctx.add(Term::Free(below), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&[y, proof]);
     Ok(ctx.add(Term::App(head, range), origin))
 }
@@ -2993,8 +3058,8 @@ fn named_token_here<'r>(ctx: &Ctx<'_, 'r>, sym: lus_syntax::intern::Symbol) -> b
     let Some(local) = ctx.local(at) else {
         return false;
     };
-    let level = local.level;
+    let id = local.id;
     !ctx.token_uses()
         .iter()
-        .any(|used| used.root == level && used.fields.is_empty())
+        .any(|used| used.root == id && used.fields.is_empty())
 }

@@ -22,13 +22,13 @@
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{Mark, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{LocalId, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::term::{Binder, Role, SOME_VALUE, SortClass, Term, Written};
 use lus_core::value::{Closure, Env, Head, Value};
 use lus_syntax::ast::{Arg, ExprId, Ident, Range};
 
 use crate::call::{Binders, Call, match_leaving_out};
-use crate::ctx::{Ctx, ErasedAs};
+use crate::ctx::{Ctx, ErasedAs, LocalsMark};
 use crate::error::{Elab, ElabError};
 use crate::roles::{self, Callee, Entry};
 
@@ -200,7 +200,7 @@ pub fn former<'r>(
         name,
         ..Call::default()
     };
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     // Everything inside a type is erased.
     let was = ctx.set_erased(ErasedAs::Type);
     let made: Elab<TermId> = (|ctx: &mut Ctx<'_, 'r>| {
@@ -210,7 +210,7 @@ pub fn former<'r>(
         close(ctx, origin, applied, here)
     })(ctx);
     ctx.set_position(was);
-    ctx.truncate_locals(here);
+    ctx.truncate(here);
     let term = made?;
     let sort = Value::Sort(ctx.fresh_level(), SortClass::Any);
     match expected {
@@ -230,22 +230,28 @@ fn close<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     applied: TermId,
-    here: usize,
+    here: LocalsMark,
 ) -> Elab<'r, TermId> {
-    let left: Vec<(Name, Value)> = (here..ctx.locals_len())
-        .filter_map(|at| ctx.local(at))
-        .map(|local| (local.name, local.ty))
+    let from = ctx.place_of_mark(here);
+    let left: Vec<(Name, Value, LocalId)> = ctx
+        .locals()
+        .get(from..)
+        .unwrap_or_default()
+        .iter()
+        .map(|local| (local.name, local.ty, local.id))
         .collect();
     if left.is_empty() {
         return Ok(applied);
     }
+    let ids: Vec<LocalId> = left.iter().map(|(_, _, id)| *id).collect();
     let value = ctx.eval(applied)?;
     let class = roles::class_here(ctx, &value)?;
     // The type of each variable stands under the ones before it only.
     let mut binders = Vec::with_capacity(left.len().saturating_add(1));
-    for (at, (name, ty)) in left.iter().enumerate().rev() {
-        ctx.truncate_locals(here.saturating_add(at));
-        let Ok(ty) = ctx.quote(ty) else {
+    for (at, (name, ty, _)) in left.iter().enumerate() {
+        let after = ids.get(at..).unwrap_or_default();
+        let written = ctx.quote(ty)?;
+        if ctx.close_over(written, after)? != written {
             let text = ctx.text_of(*name);
             return Err(ElabError::cannot_infer(
                 ctx.loc(origin),
@@ -253,15 +259,14 @@ fn close<'r>(
                     "the type of `{text}`, which is left out, is not known without what comes after it"
                 ),
             ));
-        };
-        binders.push(Binder::new(*name, ty, Written::Ghost, false));
+        }
+        binders.push(Binder::new(*name, written, Written::Ghost, false));
     }
-    binders.reverse();
     let value_name = ctx.made_name(SOME_VALUE);
     binders.push(Binder::new(value_name, applied, Written::None, false));
     let mut entries: Vec<Entry> = left
         .into_iter()
-        .map(|(_, ty)| Entry {
+        .map(|(_, ty, _)| Entry {
             class: Class4::Zero,
             default_at: None,
             ty,
@@ -276,6 +281,13 @@ fn close<'r>(
     // (`lang.md` 2.13).
     let found = roles::findable(ctx, &binders, &[]);
     roles::assign(ctx, Callee::of_class(class), &mut binders, &entries, &found)?;
+    // The field of the value, the last binder, stands under every variable.
+    let Some((last, vars)) = binders.split_last() else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let value_ty = ctx.close_over(last.ty, &ids)?;
+    let mut binders = ctx.close_telescope(vars, &ids)?;
+    binders.push(last.with_ty(value_ty));
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     Ok(ctx.add(Term::TupleTy(telescope, None), origin))
 }
@@ -369,7 +381,7 @@ pub fn of_type<'r>(
     if !left_out.iter().any(|left| *left) {
         return Ok(None);
     }
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     let made: Elab<TermId> = (|ctx: &mut Ctx<'_, 'r>| {
         let mut env = Env::empty();
         let mut given = Vec::with_capacity(binders.len());
@@ -377,7 +389,7 @@ pub fn of_type<'r>(
             let value = match *left {
                 true => {
                     let ty = ctx.eval_in(&env, binder.ty)?;
-                    Value::var(ctx.push_bound(None, binder.name, ty, Some(Mark::Erased)))
+                    Value::free(ctx.push_bound(None, binder.name, ty, Some(Mark::Erased)))
                 }
                 false => *arg,
             };
@@ -387,7 +399,7 @@ pub fn of_type<'r>(
         let applied = ctx.quote(&Value::TypeCon(id, ctx.cx().region().run(given)))?;
         close(ctx, origin, applied, here)
     })(ctx);
-    ctx.truncate_locals(here);
+    ctx.truncate(here);
     let term = made?;
     Ok(Some(ctx.eval(term)?))
 }
@@ -438,16 +450,16 @@ fn left_out_of_cell<'r>(
         if !may[at] {
             continue;
         }
-        let here = ctx.locals_len();
+        let here = ctx.mark();
         let read: Elab<bool> = (|ctx: &mut Ctx<'_, 'r>| {
             let env = Env::empty().extend(ctx.cx().region(), args[..at].iter().cloned());
             let ty = ctx.eval_in(&env, binder.ty)?;
-            let var = Value::var(ctx.push_bound(None, binder.name, ty, Some(Mark::Erased)));
+            let var = Value::free(ctx.push_bound(None, binder.name, ty, Some(Mark::Erased)));
             let mut given = args.to_vec();
             given[at] = var;
             Ok(!laid(ctx, given)?)
         })(ctx);
-        ctx.truncate_locals(here);
+        ctx.truncate(here);
         if read? {
             left_out[at] = false;
         }
@@ -512,7 +524,7 @@ fn former_text<'r>(
     left: usize,
     last: &Binder,
 ) -> Elab<'r, String> {
-    let depth = ctx.depth().0;
+    let depth: u32 = 0;
     let mut env = closure.env;
     for at in 0..left {
         let at = u32::try_from(at).unwrap_or(u32::MAX);

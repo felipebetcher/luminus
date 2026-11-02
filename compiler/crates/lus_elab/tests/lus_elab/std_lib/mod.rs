@@ -41,6 +41,8 @@ pub struct Out {
     pub dump: String,
     /// What the kernel refuses of a run with no error, each as it prints.
     pub kernel: Vec<String>,
+    /// The work of the elaborator over the library and `main.lus`.
+    pub counts: lus_elab::ctx::Counts,
 }
 
 /// Elaborates one file after the names of the library, runs the passes over
@@ -103,6 +105,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             .collect();
         assert!(phase_one.is_empty(), "phase 1 reported {phase_one:?}");
         let mut run = top::elaborate(&session);
+        let counts = run.ctx().counts();
         let dump = match session.module_by_name("main") {
             Some(module) => dump::print_module(&mut run, module),
             None => String::new(),
@@ -169,6 +172,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                 .join("\n"),
             dump,
             kernel,
+            counts,
         }
     })
 }

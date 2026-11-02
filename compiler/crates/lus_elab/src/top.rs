@@ -19,7 +19,7 @@ use lus_core::library::{Found, Kind, Known};
 use lus_core::region::Region;
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
-use lus_core::value::{Env, Head, Value};
+use lus_core::value::{Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_type_con};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
@@ -832,6 +832,7 @@ fn attempts_short<'r>(
         }
         run.ctx.rewind(start);
         run.rewinds = run.rewinds.saturating_add(1);
+        run.ctx.counts_mut().fuels += 1;
         // What never reduces was asked of bodies that are gone.
         run.closed.clear();
         start = run.ctx.checkpoint();
@@ -1479,19 +1480,14 @@ fn no_mention_of_main<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, ()> {
 fn check_classes<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     for mut check in ctx.take_class_checks() {
         // The argument may have been an unknown where it was noted; it is
-        // read again with every solution written in, under the variables of
-        // that scope.
-        let depth = Lvl(u32::try_from(check.types.len()).unwrap_or(u32::MAX));
-        let env = Env::empty().extend(
-            ctx.cx().region(),
-            (0..depth.0).map(|level| Value::var(Lvl(level))),
-        );
-        let term = zonk(ctx.cx_mut(), depth, check.arg)?;
-        let arg = ctx.eval_in(&env, term)?;
+        // read again with every solution written in. It names the locals of
+        // that scope by name, and a judgment reads their types by name.
+        let term = zonk(ctx.cx_mut(), Lvl(0), check.arg)?;
+        let arg = ctx.eval(term)?;
         // A `match` that does not reduce is checked branch by branch, and
         // the branch the sort does not hold is what is shown (rule 2 of
         // `lang.md` 1.3).
-        let locals = Locals::Types(&check.types);
+        let locals = Locals::Types(&[]);
         let Some(misfit) = lus_core::class::misfit(ctx.cx(), locals, &arg, check.sort)? else {
             continue;
         };
@@ -1742,8 +1738,7 @@ fn a_type<'r>(ctx: &mut Ctx<'_, 'r>, ty: ExprId) -> Elab<'r, TermId> {
 
 /// A term with every solved unknown replaced by its solution.
 fn zonked<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, TermId> {
-    let depth = ctx.depth();
-    Ok(zonk(ctx.cx_mut(), depth, term)?)
+    Ok(zonk(ctx.cx_mut(), Lvl(0), term)?)
 }
 
 /// Declares the `Mask` of the first thread, `Mask(invariant.first, .Top)`,

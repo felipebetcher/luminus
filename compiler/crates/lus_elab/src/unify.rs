@@ -19,13 +19,13 @@
 
 mod rename;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, Unfolding, force, force_at_with};
-use lus_core::ids::{GlobalId, Lvl, MetaId, Name, Origin, TelescopeId, TermId};
+use lus_core::ids::{GlobalId, LocalId, Lvl, MetaId, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
@@ -35,13 +35,12 @@ use lus_core::value::{Elim, Head, Spine, UnfoldHead, Value};
 use rename::{RenameError, rename};
 
 /// Where an equation was made: the place in the source, and the names of the
-/// locals by level. The depth of the context is the number of names.
+/// locals in scope.
 ///
 /// # Invariants
 ///
-/// `names` has one entry for each local in scope, outermost first, so the depth
-/// of the context is its length. It is shared, not copied, with every equation
-/// made at the same scope.
+/// `names` has one entry for each local in scope, outermost first. It is
+/// shared, not copied, with every equation made at the same scope.
 #[derive(Clone, Debug)]
 pub struct UnifyAt {
     /// The use that made the equation.
@@ -51,9 +50,10 @@ pub struct UnifyAt {
 }
 
 impl UnifyAt {
-    /// How many binders the two values stand under.
+    /// How many binders the two values stand under: none, since the
+    /// elaborator names its locals by `Free` and opens no binder of its own.
     pub fn depth(&self) -> Lvl {
-        Lvl(u32::try_from(self.names.len()).unwrap_or(u32::MAX))
+        Lvl(0)
     }
 }
 
@@ -501,14 +501,14 @@ impl<'r> Unifier<'r> {
     /// the elaborator made gives its unknown that term: reading the value
     /// back would walk every part it shares with another as often as it is
     /// shared. False, with nothing done, where the unknown is solved, stands
-    /// under a spine, is read at run time, or the term names a level its
+    /// under a spine, is read at run time, or the term names a local its
     /// scope does not keep; the caller then compares the two.
     ///
     /// # Cost
     ///
-    /// One walk of the term for the variables it names, one evaluation of
-    /// it where the unknown was made, then one pass over the waiting
-    /// equations, as a solution by comparison costs.
+    /// One walk of the parts of the term that name a local or an unknown
+    /// ([`names_only_kept`]), one evaluation of it, then one pass over the
+    /// waiting equations, as a solution by comparison costs.
     ///
     /// # Called by
     ///
@@ -531,22 +531,12 @@ impl<'r> Unifier<'r> {
         {
             return Ok(false);
         }
-        let depth = cx.metas().depth(meta);
-        let kept = cx.metas().kept(meta);
-        let named = lus_core::strict::variables_named(cx, term, depth)?;
-        let inside = named.iter().all(|ix| {
-            depth
-                .0
-                .checked_sub(ix.saturating_add(1))
-                .is_some_and(|level| kept.contains(&Lvl(level)))
-        });
-        if !inside {
+        if !names_only_kept(cx, meta, term)? {
             return Ok(false);
         }
         // The value is what the term reads where the unknown was made, as
         // a solution by comparison is.
-        let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env;
-        let solution = lus_core::eval::eval(cx, &env, term)?;
+        let solution = value_in_scope(cx, term)?;
         cx.metas_mut().solve(meta, solution, term)?;
         self.round(cx, levels)?;
         Ok(true)
@@ -697,8 +687,7 @@ impl<'r> Unifier<'r> {
             return Vec::new();
         };
         cx.metas().begin_reading();
-        let depth = cx.metas().depth(meta);
-        let quoted = quote(cx, depth, &ty, QuoteMode::Folded);
+        let quoted = quote(cx, Lvl(0), &ty, QuoteMode::Folded);
         let read = cx.metas().end_reading();
         if quoted.is_err() {
             return Vec::new();
@@ -1253,11 +1242,9 @@ impl<'a, 'r> Solver<'a, 'r> {
     /// whether it did. A check that the renaming failed is a `false`, and
     /// the equation waits.
     ///
-    /// The solution is written in the scope of the meta (`lang.md` 2.3).
-    /// Where the meta reads its own scope and is not called, and the value
-    /// passed the checks as it stands, the value itself is the solution, and
-    /// no lambda is built. Otherwise the term the renaming wrote is
-    /// evaluated where the meta was made.
+    /// The solution is written in the scope of the meta (`lang.md` 2.3),
+    /// naming its locals by `Free`: no lambda is built over the scope. A
+    /// meta that is called is the lambda over the variables of the call.
     ///
     /// # Cost
     ///
@@ -1274,7 +1261,6 @@ impl<'a, 'r> Solver<'a, 'r> {
         if !self.may_solve(cx, meta) {
             return Ok(false);
         }
-        let depth = cx.metas().depth(meta);
         // `?m(y)` is `v` when `?m` is the function of `y` whose body is
         // `v`: the binders of that function are the ones the type of the
         // meta gives it, written in its scope. A type that is no such
@@ -1292,21 +1278,18 @@ impl<'a, 'r> Solver<'a, 'r> {
             Err(RenameError::Core(error)) => return Err(error),
         };
         // `?m()` is `v` when `?m` is the function of no parameter whose body
-        // is `v` (`lang.md` 2.3). The variables of the scope are the binders
-        // outside it, so the body reads them where it did.
+        // is `v` (`lang.md` 2.3). The locals of the scope are named by
+        // `Free`, so the body reads them where it did.
         let term = match inner {
             Some(telescope) => cx
                 .store_mut()
                 .add(Term::Lam(telescope, renamed), Origin::CHECKER),
             None => renamed,
         };
-        // The value is what the term reads where the meta was made: a
-        // variable a `match` defined is its definition there, a call the
-        // checks unfolded is unfolded, and a binding a meta that stands for
-        // a term of the source names is what the binding was given.
-        let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env;
-        debug_assert_eq!(env.level(), depth);
-        let solution = lus_core::eval::eval(cx, &env, term)?;
+        // The value is what the term reads where the meta was made: a call
+        // the checks unfolded is unfolded, and a binding a meta that stands
+        // for a term of the source names is what the binding was given.
+        let solution = value_in_scope(cx, term)?;
         cx.metas_mut().solve(meta, solution, term)?;
         self.solved = true;
         Ok(true)
@@ -1377,9 +1360,78 @@ pub(crate) fn written_in_scope<'r>(
         Err(RenameError::Blocked(_)) => return Ok(None),
         Err(RenameError::Core(error)) => return Err(error),
     };
-    let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env;
-    let solution = lus_core::eval::eval(cx, &env, term)?;
+    let solution = value_in_scope(cx, term)?;
     Ok(Some((solution, term)))
+}
+
+/// The value of a solution, a term over the locals of the scope of its
+/// meta: each local is read as itself, or as the value of a transparent
+/// binding, and never as what a branch in force here defines it as. The
+/// solution holds wherever the meta is read, and a branch holds in that
+/// branch alone (`lang.md` 2.6).
+///
+/// # Cost
+///
+/// One evaluation of the term, and two swaps of the definitions in force.
+fn value_in_scope<'r>(cx: &mut Cx<'r>, term: TermId) -> Result<Value<'r>, CoreError> {
+    let defs = cx.swap_defs_only(SavedDefs::default());
+    let value = lus_core::eval::eval(cx, &lus_core::value::Env::empty(), term);
+    cx.swap_defs_only(defs);
+    value
+}
+
+/// Whether a term written where the elaborator stands names only locals a
+/// solution of `meta` may name, through the unknowns it holds too, whose
+/// locals stand for themselves where no value is given for them.
+///
+/// # Cost
+///
+/// One walk of the parts of the term whose summary says they hold a local
+/// or an unknown, and for each unknown met, a look in the tree of scopes,
+/// or one for each local it keeps where its scope is no part of the scope
+/// of `meta`.
+fn names_only_kept<'r>(cx: &Cx<'r>, meta: MetaId, term: TermId) -> Result<bool, CoreError> {
+    let mut todo = vec![term];
+    let mut seen = lus_core::ids::IdSet::default();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) || (cx.store().holds_no_free(at) && cx.store().holds_no_meta(at)) {
+            continue;
+        }
+        let node = cx.store().term(at).ok_or(CoreError::BadId)?;
+        if let Term::Free(local) = node
+            && !cx.metas().keeps(meta, local)
+        {
+            return Ok(false);
+        }
+        let other = match node {
+            Term::Meta(other) => Some((other, Vec::new())),
+            Term::MetaIn(other, args) => Some((
+                other,
+                cx.store()
+                    .scope_args(args)
+                    .iter()
+                    .map(|arg| arg.local)
+                    .collect::<Vec<_>>(),
+            )),
+            _ => None,
+        };
+        if let Some((other, listed)) = other
+            && !cx.metas().scope_part_of(other, meta)
+        {
+            let free = cx.metas().kept_locals(other);
+            let open = free
+                .iter()
+                .filter(|local| !listed.contains(*local))
+                .any(|local| !cx.metas().keeps(meta, *local));
+            if open {
+                return Ok(false);
+            }
+        }
+        lus_core::children::each_child(cx.store(), cx.signature(), node, &mut |child| {
+            todo.push(child.term);
+        })?;
+    }
+    Ok(true)
 }
 
 /// What a meta is applied to when its spine is a pattern.
@@ -1393,88 +1445,93 @@ struct Pattern {
     /// The distinct variables that call is made with, which are none of
     /// the variables of the scope. A call with no argument is the call of a
     /// function of no parameter.
-    more: Vec<Lvl>,
+    more: Vec<Variable>,
 }
 
-/// How a meta reads the variables of its scope.
+/// A variable a pattern is made of: a local of the elaborator, or a binder
+/// the comparison opened, by its level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Variable {
+    Free(LocalId),
+    Bound(Lvl),
+}
+
+/// How a meta reads the locals of its scope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scope {
-    /// As they were where it was made: each level stands for itself.
+    /// As they were where it was made: each local stands for itself.
     Own,
-    /// Given other values, each a distinct variable: the level of each, and
-    /// the level of the scope it stands for.
-    Given(BTreeMap<Lvl, Lvl>),
+    /// Some of them given other values, each a distinct variable: the
+    /// variable of each, and the local of the scope it stands for. The
+    /// locals given no value stand for themselves.
+    Given(BTreeMap<Variable, LocalId>),
 }
 
 /// The pattern of a spine, or `None` when it is no pattern.
 ///
 /// A meta reads its scope with no elimination, or with the values of
-/// [`Elim::Scope`] first, which have to be distinct variables. A call
-/// after that is a call the source wrote, `h()` with `h` unknown: a call
-/// with no argument stays a pattern, as a call with more arguments does
-/// when they are distinct variables, none of the scope: its one solution
-/// is a function of them (`lang.md` 2.3). A call with no argument and its
-/// head are two values, so `?m()` is never solved as `?m`.
+/// [`Elim::Scope`] first, which are given to some locals of its scope and
+/// have to be distinct variables, none of them a local the meta keeps that
+/// is given no value: that one stands for itself. A call after that is a
+/// call the source wrote, `h()` with `h` unknown: a call with no argument
+/// stays a pattern, as a call with more arguments does when they are
+/// distinct variables, none of the scope: its one solution is a function of
+/// them (`lang.md` 2.3). A call with no argument and its head are two
+/// values, so `?m()` is never solved as `?m`.
 fn pattern_of<'r>(
     cx: &Cx<'r>,
     meta: MetaId,
     spine: &Spine<'r>,
 ) -> Result<Option<Pattern>, CoreError> {
     let none: &[Value] = &[];
-    let (given, called, then): (Option<&[Value]>, bool, &[Value]) = match spine.as_slice() {
+    type Given<'r> = Option<lus_core::value::ScopeValues<'r>>;
+    let (given, called, then): (Given<'r>, bool, &[Value]) = match spine.as_slice() {
         [] => (None, false, none),
         [Elim::App(then)] => (None, true, then),
-        [Elim::Scope(args)] => (Some(args), false, none),
-        [Elim::Scope(args), Elim::App(then)] => (Some(args), true, then),
+        [Elim::Scope(given)] => (Some(*given), false, none),
+        [Elim::Scope(given), Elim::App(then)] => (Some(*given), true, then),
         _ => return Ok(None),
     };
-    // The levels met so far, by level: a meta reads every local in scope,
-    // so a search of the list for each would be quadratic in the scope.
-    let mut seen: Vec<bool> = Vec::new();
-    let mut fresh = |level: Lvl| {
-        let at = level.0 as usize;
-        if seen.len() <= at {
-            seen.resize(at + 1, false);
-        }
-        match seen.get_mut(at) {
-            Some(slot) if !*slot => {
-                *slot = true;
-                true
-            }
-            _ => false,
-        }
+    let mut seen: BTreeSet<Variable> = BTreeSet::new();
+    let listed: BTreeSet<LocalId> = given
+        .iter()
+        .flat_map(|given| given.iter().map(|(local, _)| *local))
+        .collect();
+    // A variable no other one stands for already: a local the meta keeps
+    // that is given no value stands for itself.
+    let fresh = |seen: &mut BTreeSet<Variable>, variable: Variable| {
+        let itself = match variable {
+            Variable::Free(local) => !listed.contains(&local) && cx.metas().keeps(meta, local),
+            Variable::Bound(_) => false,
+        };
+        !itself && seen.insert(variable)
     };
     let scope = match given {
         None => Scope::Own,
-        Some(args) => {
-            let kept = cx.metas().kept(meta);
-            if kept.len() != args.len() {
-                return Ok(None);
-            }
+        Some(given) => {
             let mut map = BTreeMap::new();
-            for (argument, place) in args.iter().zip(kept.iter()) {
-                let Some(level) = spine_variable(cx, argument)? else {
+            for (local, argument) in given.iter() {
+                let Some(variable) = spine_variable(cx, argument)? else {
                     return Ok(None);
                 };
-                if !fresh(level) {
+                if !fresh(&mut seen, variable) {
                     return Ok(None);
                 }
-                map.insert(level, *place);
+                map.insert(variable, *local);
             }
             Scope::Given(map)
         }
     };
-    let depth = cx.metas().depth(meta);
-    let mut more: Vec<Lvl> = Vec::with_capacity(then.len());
+    let mut more: Vec<Variable> = Vec::with_capacity(then.len());
     for argument in then {
-        let Some(level) = spine_variable(cx, argument)? else {
+        let Some(variable) = spine_variable(cx, argument)? else {
             return Ok(None);
         };
         // A variable the meta reads as its own is in its scope already.
-        if scope == Scope::Own && level.0 < depth.0 || !fresh(level) {
+        if !fresh(&mut seen, variable) {
             return Ok(None);
         }
-        more.push(level);
+        more.push(variable);
     }
     Ok(Some(Pattern {
         scope,
@@ -1499,8 +1556,7 @@ fn inner_telescope<'r>(
     if cx.store().telescope_len(inner.telescope) as usize != count {
         return Ok(None);
     }
-    let depth = cx.metas().depth(meta);
-    let written = quote(cx, depth, &result, QuoteMode::Folded)?;
+    let written = quote(cx, Lvl(0), &result, QuoteMode::Folded)?;
     Ok(match cx.store().term(written) {
         Some(Term::Pi(telescope, _, _)) => Some(telescope),
         _ => None,
@@ -1513,20 +1569,20 @@ fn inner_telescope<'r>(
 /// variable here *even when a `match` defined it*: a meta made outside a
 /// branch is still solved inside it, as a function of `n`, where `n` is
 /// `succ(k)`. Only something else is forced.
-fn spine_variable<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Lvl>, CoreError> {
-    if let Value::Rigid(Head::Var(level), spine) = value
-        && spine.is_empty()
-    {
-        return Ok(Some(*level));
+fn spine_variable<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Variable>, CoreError> {
+    let alone = |value: &Value<'r>| match value {
+        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(Variable::Bound(*level)),
+        Value::Rigid(Head::Free(local), spine) if spine.is_empty() => Some(Variable::Free(*local)),
+        _ => None,
+    };
+    if let Some(variable) = alone(value) {
+        return Ok(Some(variable));
     }
-    // A value a name stands for is the variable of the name (`lang.md` 4.2).
-    if let Some(level) = cx.named(value) {
-        return Ok(Some(level));
+    // A value a name stands for is the local of the name (`lang.md` 4.2).
+    if let Some(local) = cx.named(value).and_then(lus_core::eval::Var::local) {
+        return Ok(Some(Variable::Free(local)));
     }
-    match force(cx, *value)? {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Ok(Some(level)),
-        _ => Ok(None),
-    }
+    Ok(alone(&force(cx, *value)?))
 }
 
 #[cfg(test)]
@@ -1602,8 +1658,9 @@ mod tests {
     }
 
     /// A spine is a pattern when the meta reads its own scope, or when the
-    /// values it gives the scope are distinct variables, and a call after
-    /// that is made with distinct variables of no scope.
+    /// values it gives some locals of the scope are distinct variables, none
+    /// a local that stands for itself, and a call after that is made with
+    /// distinct variables of no scope.
     #[test]
     fn a_spine_is_a_pattern_only_when_it_is_distinct_variables() {
         let region = Region::new();
@@ -1611,65 +1668,74 @@ mod tests {
         let nat_ty = p.nat_ty;
         let mut cx = p.b.take_cx(&region);
         let nat = eval(&cx, &Env::empty(), nat_ty).unwrap_or(Value::Integer(IntegerType::U64, 0));
+        let (x, y) = (LocalId(0), LocalId(1));
         let first = cx
             .metas_mut()
-            .push_scope(None, Name(0), nat, Mark::Many, None);
+            .push_scope(None, x, Name(0), nat, Mark::Many, None);
         let second = cx
             .metas_mut()
-            .push_scope(Some(first), Name(0), nat, Mark::Many, None);
+            .push_scope(Some(first), y, Name(0), nat, Mark::Many, None);
         let scope = lus_core::meta::MetaScope {
             node: Some(second),
-            depth: Lvl(2),
-            env: Env::empty().extend(&region, [Value::var(Lvl(0)), Value::var(Lvl(1))]),
             defined: false,
         };
         let meta = cx
             .metas_mut()
             .fresh_in(nat, MetaMode::Erased, Origin::CHECKER, scope);
-        let args =
+        let bound =
             |levels: &[u32]| -> Args<'_> { region.run(levels.iter().map(|&l| Value::var(Lvl(l)))) };
-        let given = |pairs: &[(u32, u32)]| {
-            Scope::Given(pairs.iter().map(|&(l, p)| (Lvl(l), Lvl(p))).collect())
+        let free =
+            |locals: &[LocalId]| -> Args<'_> { region.run(locals.iter().map(|&l| Value::free(l))) };
+        let given = |pairs: &[(LocalId, LocalId)]| {
+            Elim::Scope(region.run(pairs.iter().map(|&(local, to)| (local, Value::free(to)))))
+        };
+        let mapped = |pairs: &[(LocalId, LocalId)]| {
+            Scope::Given(
+                pairs
+                    .iter()
+                    .map(|&(local, to)| (Variable::Free(to), local))
+                    .collect(),
+            )
         };
         let pattern = |scope: Scope, called: bool, more: &[u32]| Pattern {
             scope,
             called,
-            more: more.iter().map(|&l| Lvl(l)).collect(),
+            more: more.iter().map(|&l| Variable::Bound(Lvl(l))).collect(),
         };
+        let swap = [(x, y), (y, x)];
         let of = |elims: Vec<_>| pattern_of(&cx, meta, &Spine::of(&region, &elims));
         // Nothing applied: the meta reads its own scope.
         assert_eq!(of(vec![]), Ok(Some(pattern(Scope::Own, false, &[]))));
-        // The values of its scope, distinct variables.
+        // Values given to its locals, distinct variables.
         assert_eq!(
-            of(vec![Elim::Scope(args(&[1, 0]))]),
-            Ok(Some(pattern(given(&[(1, 0), (0, 1)]), false, &[])))
+            of(vec![given(&swap)]),
+            Ok(Some(pattern(mapped(&swap), false, &[])))
         );
         // The same variable twice is no pattern.
-        assert_eq!(of(vec![Elim::Scope(args(&[0, 0]))]), Ok(None));
+        assert_eq!(of(vec![given(&[(x, y), (y, y)])]), Ok(None));
+        // Nor is a local that stands for itself given to another.
+        assert_eq!(of(vec![given(&[(x, y)])]), Ok(None));
         // A call with no argument is a call, and not the meta alone.
         assert_eq!(
-            of(vec![Elim::App(args(&[]))]),
+            of(vec![Elim::App(bound(&[]))]),
             Ok(Some(pattern(Scope::Own, true, &[])))
         );
         // A call with a variable of no scope is the pattern of a function.
         assert_eq!(
-            of(vec![Elim::App(args(&[2]))]),
-            Ok(Some(pattern(Scope::Own, true, &[2])))
+            of(vec![Elim::App(bound(&[0]))]),
+            Ok(Some(pattern(Scope::Own, true, &[0])))
         );
-        // A variable of its own scope given again is no pattern.
-        assert_eq!(of(vec![Elim::App(args(&[0]))]), Ok(None));
-        // The same after values of its scope.
+        // A local of its own scope given again is no pattern.
+        assert_eq!(of(vec![Elim::App(free(&[x]))]), Ok(None));
+        // The same after values given to its locals.
         assert_eq!(
-            of(vec![Elim::Scope(args(&[1, 0])), Elim::App(args(&[2]))]),
-            Ok(Some(pattern(given(&[(1, 0), (0, 1)]), true, &[2])))
+            of(vec![given(&swap), Elim::App(bound(&[0]))]),
+            Ok(Some(pattern(mapped(&swap), true, &[0])))
         );
-        assert_eq!(
-            of(vec![Elim::Scope(args(&[1, 0])), Elim::App(args(&[0]))]),
-            Ok(None)
-        );
+        assert_eq!(of(vec![given(&swap), Elim::App(free(&[x]))]), Ok(None));
         // Two calls are no pattern.
         assert_eq!(
-            of(vec![Elim::App(args(&[])), Elim::App(args(&[]))]),
+            of(vec![Elim::App(bound(&[])), Elim::App(bound(&[]))]),
             Ok(None)
         );
         // A projection on a meta is no pattern.

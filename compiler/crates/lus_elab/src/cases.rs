@@ -57,7 +57,7 @@
 use std::collections::BTreeMap;
 
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, LocalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
@@ -66,7 +66,7 @@ use lus_core::value::{Elim, Env, Head, Spine, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, LocalsMark};
 use crate::error::{Elab, ElabError};
 use crate::matching::{CheckerBranch, checker_branch_of};
 use crate::memory::{Rest, Same, same_address, with_tuple};
@@ -129,7 +129,7 @@ struct Split<'r> {
 #[derive(Clone)]
 enum On<'r> {
     /// A local that nothing defined, which each branch defines.
-    Local(Lvl),
+    Local(LocalId),
     /// Any other value of a `type`, with its type: the checker binds it
     /// with no name, and the split is on that binding.
     Bound(Value<'r>, Value<'r>),
@@ -145,16 +145,16 @@ struct Bound<'r> {
     /// Its type.
     ty: Value<'r>,
     /// The binding.
-    level: Lvl,
+    level: LocalId,
     /// The hypothesis of the case, `Eq(value, .C(fields))`, where index
     /// unification held and the binding is that constructor.
-    hypothesis: Option<Lvl>,
+    hypothesis: Option<LocalId>,
 }
 
 /// A token in scope that may answer.
 #[derive(Clone)]
 struct Held<'r> {
-    root: Lvl,
+    root: LocalId,
     steps: Vec<(u32, Name)>,
     /// Its type as the cases read it: at the address it is tied to, where
     /// it is.
@@ -191,7 +191,7 @@ enum Stop {
 /// unknown left to solve, which is bound with no name first.
 fn split_on<'r>(ctx: &mut Ctx<'_, 'r>, scrutinee: &Value<'r>) -> Elab<'r, Option<On<'r>>> {
     let scrutinee = ctx.force(scrutinee)?;
-    if let Value::Rigid(Head::Var(level), spine) = &scrutinee
+    if let Value::Rigid(Head::Free(level), spine) = &scrutinee
         && spine.is_empty()
         && ctx.cx().def(*level).is_none()
     {
@@ -232,12 +232,12 @@ fn scrutinee_term<'r>(
     scrutinee: &Value<'r>,
     origin: Origin,
 ) -> Elab<'r, Option<TermId>> {
-    let defined: Vec<(Lvl, Value)> = ctx
+    let defined: Vec<(LocalId, Value)> = ctx
         .locals()
         .iter()
         .rev()
         .filter_map(|local| match &local.kind {
-            crate::ctx::LocalKind::Defined(value) => Some((local.level, *value)),
+            crate::ctx::LocalKind::Defined(value) => Some((local.id, *value)),
             _ => None,
         })
         .collect();
@@ -250,14 +250,10 @@ fn scrutinee_term<'r>(
             same = crate::call::converts_as_is(ctx, &value, scrutinee)?;
         }
         if same {
-            let Some(ix) = level.to_index(ctx.depth()) else {
-                return Err(ElabError::Core(CoreError::BadId));
-            };
-            return Ok(Some(ctx.add(Term::Var(ix), origin)));
+            return Ok(Some(ctx.add(Term::Free(level), origin)));
         }
     }
-    let depth = ctx.depth();
-    let Ok(written) = quote(ctx.cx_mut(), depth, scrutinee, QuoteMode::Folded) else {
+    let Ok(written) = quote(ctx.cx_mut(), Lvl(0), scrutinee, QuoteMode::Folded) else {
         return Ok(None);
     };
     Ok(Some(rebound(ctx, written)?))
@@ -269,9 +265,11 @@ fn scrutinee_term<'r>(
 /// program had, and a `match` that runs is on a path.
 fn rebound<'r>(ctx: &mut Ctx<'_, 'r>, written: TermId) -> Elab<'r, TermId> {
     let mut types = BTreeMap::new();
+    // The checker's locals are named by the term; the walk numbers only
+    // the binders of the term itself.
     let scope = Inside {
-        env: *ctx.env(),
-        depth: ctx.depth(),
+        env: Env::empty(),
+        depth: Lvl(0),
         types: Vec::new(),
     };
     scrutinee_types(ctx, written, &scope, false, &mut types, 0)?;
@@ -279,8 +277,7 @@ fn rebound<'r>(ctx: &mut Ctx<'_, 'r>, written: TermId) -> Elab<'r, TermId> {
         return Ok(written);
     }
     let name = ctx.no_name();
-    let depth = ctx.depth();
-    Ok(rebind(ctx.cx_mut(), written, (&types, name), depth, 0)?)
+    Ok(rebind(ctx.cx_mut(), written, (&types, name), 0)?)
 }
 
 /// Where a walk of a written term stands: the values of the binders in
@@ -579,7 +576,7 @@ fn scrutinee_type<'r>(
     Ok(None)
 }
 
-/// `term`, which stands under `depth` binders, with each `match` of `types`
+/// `term`, with each `match` of `types`
 /// on a binding of its scrutinee, `let s: T = e; match s`: the `match` moves
 /// under the binding, and its scrutinee is the binding. Inner ones first, so
 /// an outer binding moves them with the rest.
@@ -587,7 +584,6 @@ fn rebind<'r>(
     cx: &mut lus_core::eval::Cx<'r>,
     term: TermId,
     (types, name): (&BTreeMap<MatchId, TermId>, Name),
-    depth: Lvl,
     rec: u32,
 ) -> Result<TermId, CoreError> {
     if rec >= MAX_READ * MAX_READ {
@@ -596,8 +592,7 @@ fn rebind<'r>(
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     let origin = cx.store().origin(term).ok_or(CoreError::BadId)?;
     let mapped = lus_core::children::map_children(cx, node, &mut |cx, child| {
-        let under = Lvl(depth.0.saturating_add(child.binders));
-        rebind(cx, child.term, (types, name), under, rec.saturating_add(1))
+        rebind(cx, child.term, (types, name), rec.saturating_add(1))
     })?;
     let made = match mapped {
         Some(node) => cx.store_mut().add(node, origin),
@@ -617,7 +612,7 @@ fn rebind<'r>(
         .match_data(now)
         .ok_or(CoreError::BadId)?
         .scrutinee;
-    let moved = lus_core::weaken::weaken(cx, made, depth, 1)?;
+    let moved = lus_core::weaken::weaken(cx, made, 1)?;
     let Some(Term::Match(moved)) = cx.store().term(moved) else {
         return Err(CoreError::Malformed);
     };
@@ -643,7 +638,7 @@ fn rebind<'r>(
 /// Whether a term is a path: a local or a global, and fields of it.
 fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     match ctx.cx().store().term(term) {
-        Some(Term::Var(_) | Term::Global(_)) => true,
+        Some(Term::Var(_) | Term::Free(_) | Term::Global(_)) => true,
         Some(Term::Proj(base, ..)) => is_path(ctx, base),
         _ => false,
     }
@@ -695,7 +690,7 @@ pub fn by_case<'r>(
     // The search asks goals and makes terms that nothing keeps but the
     // scrutinees it binds.
     let mut count = 0;
-    let planned = ctx.probe(|ctx| plan(ctx, &wanted, &held, &mut count, true));
+    let planned = crate::memory::probing(ctx, |ctx| plan(ctx, &wanted, &held, &mut count, true));
     let node = match planned? {
         Ok(node) => node,
         Err(Stop::TooMany) => return Err(too_many(ctx, made)),
@@ -774,13 +769,14 @@ fn stable<'r>(value: &Value<'r>, rec: u32) -> bool {
     let all = |values: &[Value<'r>]| values.iter().all(|value| stable(value, next));
     let spine_stable = |spine: &[Elim<'r>]| {
         spine.iter().all(|elim| match elim {
-            Elim::App(args) | Elim::Scope(args) => all(args),
+            Elim::App(args) => all(args),
+            Elim::Scope(given) => given.iter().all(|(_, value)| stable(value, next)),
             Elim::Proj(..) => true,
             Elim::Match(..) => false,
         })
     };
     match value {
-        Value::Rigid(Head::Var(_) | Head::Global(_), spine) => spine_stable(spine),
+        Value::Rigid(Head::Free(_) | Head::Global(_), spine) => spine_stable(spine),
         Value::Rigid(Head::Form(form), spine) => all(&form.values()) && spine_stable(spine),
         Value::Unfold(lus_core::value::UnfoldHead::Global(_), spine, _) => spine_stable(spine),
         Value::Ctor(_, args) | Value::TypeCon(_, args) => all(args),
@@ -1102,9 +1098,12 @@ fn plan<'r>(
     })
 }
 
-/// The type the local at `level` is of, and its constructors.
-fn constructors_of<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, (TypeConId, Vec<CtorId>)> {
-    let Some(ty) = ctx.local_at(level).map(|local| local.ty) else {
+/// The type the local is of, and its constructors.
+fn constructors_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    level: LocalId,
+) -> Elab<'r, (TypeConId, Vec<CtorId>)> {
+    let Some(ty) = ctx.local_of(level).map(|local| local.ty) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let Value::TypeCon(type_con, _) = ctx.force(&ty)? else {
@@ -1122,16 +1121,16 @@ fn constructors_of<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, (TypeConId
 fn with_split_local<'r, T>(
     ctx: &mut Ctx<'_, 'r>,
     split: &Split<'r>,
-    body: &mut dyn FnMut(&mut Ctx<'_, 'r>, Lvl) -> Elab<'r, T>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>, LocalId) -> Elab<'r, T>,
 ) -> Elab<'r, T> {
     match &split.on {
         On::Local(level) => body(ctx, *level),
         On::Bound(_, ty) => {
-            let here = ctx.locals_len();
+            let here = ctx.mark();
             let name = ctx.no_name();
             let level = ctx.push_bound(None, name, *ty, None);
             let made = body(ctx, level);
-            ctx.truncate_locals(here);
+            ctx.truncate(here);
             made
         }
     }
@@ -1143,13 +1142,13 @@ fn with_split_local<'r, T>(
 fn case_of<'r, T>(
     ctx: &mut Ctx<'_, 'r>,
     split: &Split<'r>,
-    level: Lvl,
+    level: LocalId,
     (ctor, origin): (CtorId, Origin),
     bound: &[Bound<'r>],
     inside: &mut dyn FnMut(&mut Ctx<'_, 'r>, &[Bound<'r>]) -> Elab<'r, T>,
 ) -> Elab<'r, Option<CheckerBranch<T>>> {
     let said = match &split.on {
-        On::Local(_) => Value::var(level),
+        On::Local(_) => Value::free(level),
         On::Bound(value, _) => *value,
     };
     checker_branch_of(ctx, (level, &said), ctor, origin, &mut |ctx| {
@@ -1157,11 +1156,10 @@ fn case_of<'r, T>(
         if let On::Bound(value, ty) = &split.on {
             // Where index unification held, the binding is the constructor
             // and the hypothesis of the branch is the last local.
-            let hypothesis = ctx
-                .cx()
-                .def(level)
-                .is_some()
-                .then(|| Lvl(ctx.depth().0.saturating_sub(1)));
+            let hypothesis = match ctx.cx().def(level).is_some() {
+                true => ctx.locals().last().map(|local| local.id),
+                false => None,
+            };
             around.push(Bound {
                 value: *value,
                 ty: *ty,
@@ -1179,7 +1177,7 @@ fn read_as_binding<'r>(
     ctx: &mut Ctx<'_, 'r>,
     value: &Value<'r>,
     target: &Value<'r>,
-    to: Lvl,
+    to: LocalId,
 ) -> Elab<'r, (Value<'r>, bool)> {
     Ok(
         match crate::matching::read_as_local(ctx, value, target, to)? {
@@ -1223,13 +1221,13 @@ fn token_in_case<'r>(
             let Some(ctor) = ctx.cx().def(one.level).cloned() else {
                 return Err(ElabError::Core(CoreError::Malformed));
             };
-            let Some(ix) = hypothesis.to_index(ctx.depth()) else {
+            if ctx.place_of(hypothesis).is_none() {
                 return Err(ElabError::Core(CoreError::BadId));
-            };
-            let proof = ctx.add(Term::Var(ix), origin);
+            }
+            let proof = ctx.add(Term::Free(hypothesis), origin);
             let before = ty;
             let family = |ctx: &mut Ctx<'_, 'r>, at: &Value<'r>| -> Elab<'r, Value<'r>> {
-                let Value::Rigid(Head::Var(level), _) = at else {
+                let Value::Rigid(Head::Free(level), _) = at else {
                     return Err(ElabError::Core(CoreError::Malformed));
                 };
                 Ok(read_as_binding(ctx, &before, &one.value, *level)?.0)
@@ -1272,12 +1270,11 @@ pub fn split_by_case<'r>(
 ) -> Elab<'r, TermId> {
     // A scrutinee that came into scope inside what was undone is gone: the
     // binding stands further in.
-    let depth = ctx.depth();
     let mut split_on = Vec::new();
     scrutinees(&plan.node, &mut split_on);
     for on in &split_on {
         let gone = match on {
-            On::Local(level) => *level >= depth,
+            On::Local(level) => ctx.place_of(*level).is_none(),
             On::Bound(value, _) => scrutinee_term(ctx, value, made.at)?.is_none(),
         };
         if gone {
@@ -1303,13 +1300,13 @@ pub fn split_by_case<'r>(
         held.push(read);
         ties.push(Some(at));
     }
-    let outer = *ctx.env();
+    let outer = ctx.mark();
     let mut types = Vec::with_capacity(held.len());
     for field in 0..held.len() {
         let mut each = |ctx: &mut Ctx<'_, 'r>, leaf: Leaf, bound: &[Bound<'r>]| {
             field_type(ctx, plan, &held, (leaf, field), bound)
         };
-        let joined = join(ctx, &plan.node, origin, (&outer, depth), &[], &mut each, 0)?;
+        let joined = join(ctx, &plan.node, origin, outer, &[], &mut each, 0)?;
         types.push(joined);
     }
     let tuple_ty = tuple_type(ctx, &types, origin)?;
@@ -1442,15 +1439,15 @@ fn first_leaf<'r, T>(
 }
 
 /// One value for each leaf under `node`, which `each` gives in the scope of
-/// the leaf, joined into one value of the scope `(env, depth)` where `node`
-/// stands, with the scrutinees `bound` around it: the value every case
-/// gives, the head the cases share with each argument joined, and otherwise
-/// a `match` on the scrutinee of `node` over what each case gives.
+/// the leaf, joined into one value of the scope `at` where `node` stands,
+/// with the scrutinees `bound` around it: the value every case gives, the
+/// head the cases share with each argument joined, and otherwise a `match`
+/// on the scrutinee of `node` over what each case gives.
 fn join<'r>(
     ctx: &mut Ctx<'_, 'r>,
     node: &Node<'r>,
     origin: Origin,
-    (env, depth): (&Env<'r>, Lvl),
+    at: LocalsMark,
     bound: &[Bound<'r>],
     each: Each<'_, 'r, Value<'r>>,
     rec: u32,
@@ -1463,12 +1460,22 @@ fn join<'r>(
             if computed {
                 value = ctx.force(&value)?;
             }
-            Ok(quote(ctx.cx_mut(), depth, &value, QuoteMode::Folded).ok())
+            // A value that names a local of a case is none of the scope
+            // where `node` stands.
+            let Ok(term) = quote(ctx.cx_mut(), Lvl(0), &value, QuoteMode::Folded) else {
+                return Ok(None);
+            };
+            let mut named = Vec::new();
+            crate::facts::free_locals(ctx, term, &mut named);
+            let outside = named
+                .iter()
+                .all(|local| ctx.local_of(*local).is_some_and(|local| at.keeps(local)));
+            Ok(outside.then_some(term))
         })?;
         let Some(term) = term else {
             continue;
         };
-        let value = ctx.eval_in(env, term)?;
+        let value = ctx.eval(term)?;
         let every = every_leaf(ctx, node, origin, bound, &mut |ctx, found, bound| {
             let own = each(ctx, found, bound)?;
             crate::call::converts_as_is(ctx, &value, &own)
@@ -1501,29 +1508,20 @@ fn join<'r>(
                             .ok_or(ElabError::Core(CoreError::Malformed))
                     };
                     let next = rec.saturating_add(1);
-                    args.push(join(
-                        ctx,
-                        node,
-                        origin,
-                        (env, depth),
-                        bound,
-                        &mut arg,
-                        next,
-                    )?);
+                    args.push(join(ctx, node, origin, at, bound, &mut arg, next)?);
                 }
                 return Ok(shape.with(ctx.cx().region(), args));
             }
         }
     }
     let term = case_match(ctx, split, origin, bound, None, &mut |ctx, under, bound| {
-        let env = *ctx.env();
-        let depth = ctx.depth();
-        let value = join(ctx, under, origin, (&env, depth), bound, each, rec)?;
+        let here = ctx.mark();
+        let value = join(ctx, under, origin, here, bound, each, rec)?;
         let ty = crate::memory::type_of_value(ctx, &value)
             .ok_or(ElabError::Core(CoreError::Malformed))?;
         Ok((ctx.quote(&value)?, ty))
     })?;
-    ctx.eval_in(env, term)
+    ctx.eval(term)
 }
 
 /// The head of a value a join goes inside.
@@ -1603,12 +1601,8 @@ fn case_match<'r>(
     mut motive: Option<Motive<'_, 'r>>,
     branch: Branch<'_, 'r>,
 ) -> Elab<'r, TermId> {
-    let made = with_split_local(ctx, split, &mut |ctx, level| {
-        let depth = ctx.depth();
-        let Some(ix) = level.to_index(depth) else {
-            return Err(ElabError::Core(CoreError::BadId));
-        };
-        let scrutinee = ctx.add(Term::Var(ix), origin);
+    let (made, split_local) = with_split_local(ctx, split, &mut |ctx, level| {
+        let scrutinee = ctx.add(Term::Free(level), origin);
         let (type_con, _) = constructors_of(ctx, level)?;
         // The motive reads the binding of a scrutinee that is no local,
         // which each branch defines as its constructor.
@@ -1641,11 +1635,15 @@ fn case_match<'r>(
             let CheckerBranch {
                 names,
                 hypotheses,
+                locals,
                 made: (body, ty),
             } = made;
             if motive.is_none() {
                 motive = Some(ty);
             }
+            // The body names the fields and the hypotheses of the branch,
+            // which it binds.
+            let body = ctx.close_over(body, &locals)?;
             let names = ctx.cx_mut().store_mut().add_names(&names);
             let hypotheses: Vec<Binder> = hypotheses;
             let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
@@ -1661,8 +1659,7 @@ fn case_match<'r>(
         };
         // The motive stands under one binder, the scrutinee, and says nothing
         // of it: the branch defines the local the `match` is on.
-        let under = Lvl(depth.0.saturating_add(1));
-        let motive = quote(ctx.cx_mut(), under, &motive, QuoteMode::Folded)
+        let motive = quote(ctx.cx_mut(), Lvl(1), &motive, QuoteMode::Folded)
             .map_err(|_| ElabError::Core(CoreError::Malformed))?;
         let branches = ctx.cx_mut().store_mut().add_branches(&branches);
         let motive_name = ctx.no_name();
@@ -1676,7 +1673,7 @@ fn case_match<'r>(
             on_a_binding: false,
             place: None,
         });
-        Ok(ctx.add(Term::Match(id), origin))
+        Ok((ctx.add(Term::Match(id), origin), level))
     })?;
     let On::Bound(value, ty) = &split.on else {
         return Ok(made);
@@ -1686,25 +1683,24 @@ fn case_match<'r>(
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let name = ctx.no_name();
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name,
+    crate::memory::let_over(
+        ctx,
+        (name, split_local),
         ty,
-        written: Written::None,
+        Written::None,
         value,
-        body: made,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+        made,
+        origin,
+    )
 }
 
 /// `(found: T0, rest: T1, ...)`, the tuple type of the binding, from the
 /// type of each field, which mentions no field before it.
 fn tuple_type<'r>(ctx: &mut Ctx<'_, 'r>, types: &[Value<'r>], origin: Origin) -> Elab<'r, TermId> {
-    let depth = ctx.depth();
     let mut binders = Vec::with_capacity(types.len());
     for (number, ty) in types.iter().enumerate() {
-        let under = Lvl(depth
-            .0
-            .saturating_add(u32::try_from(number).unwrap_or(u32::MAX)));
+        // The type stands under the fields before it, and names none.
+        let under = Lvl(u32::try_from(number).unwrap_or(u32::MAX));
         let term = quote(ctx.cx_mut(), under, ty, QuoteMode::Folded)?;
         let name = ctx.made_name(match number {
             0 => "found",

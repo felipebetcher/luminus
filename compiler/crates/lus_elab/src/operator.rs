@@ -59,10 +59,7 @@ pub fn binary<'r>(
         // hoist point, so nothing of a source that parsed gets here.
         return Err(no_statement(ctx.expr_loc(expr)));
     };
-    let at = ctx
-        .locals()
-        .iter()
-        .position(|local| local.kind.binds() && local.level == level);
+    let at = ctx.place_of(level);
     let Some(at) = at else {
         return Err(ElabError::Core(CoreError::BadId));
     };

@@ -8,10 +8,10 @@
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, LevelId, Mark, Name, Origin, TelescopeId, TermId};
+use lus_core::ids::{GlobalId, LevelId, LocalId, Mark, Name, Origin, TelescopeId, TermId};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::{Binder, LetData, PiClass, Role, SortClass, Term, Unfold, Written};
+use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
@@ -21,7 +21,7 @@ use lus_syntax::ast::{FunctionData, FunctionId};
 use lus_syntax::ast::{Mark as AstMark, NodeId};
 use lus_syntax::intern::Symbol;
 
-use crate::ctx::{Ctx, InFront, Position, SelfFunction};
+use crate::ctx::{Ctx, InFront, LetBound, LocalsMark, Position, SelfFunction};
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::fix;
@@ -52,10 +52,15 @@ pub struct SignatureLocal<'r> {
     pub ty: Value<'r>,
     /// Its mark.
     pub mark: Mark,
+    /// The local it is in the scope of the signature, which the telescope
+    /// and the result are closed over.
+    pub id: LocalId,
 }
 
 /// A function type as elaboration produces it. The binders are in scope when this is
-/// given back; the caller drops them with `Ctx::truncate_locals(outer)`.
+/// given back; the caller drops them with `Ctx::truncate(outer)`. The telescope,
+/// the result and the function type are closed over the binders, which
+/// [`open_signature`] brings back under the same names.
 pub struct FunctionSignature<'r> {
     /// The binders, with their marks and their implicit flags.
     pub telescope: TelescopeId,
@@ -67,8 +72,8 @@ pub struct FunctionSignature<'r> {
     pub pi: TermId,
     /// The level of the function type.
     pub level: LevelId,
-    /// How many locals were in scope before the binders.
-    pub outer: usize,
+    /// The scope before the binders.
+    pub outer: LocalsMark,
     /// The binders as locals, so that a caller can bring them back.
     pub locals: Vec<SignatureLocal<'r>>,
     /// Whether the function runs: an erased function and a tracked one hold
@@ -156,7 +161,7 @@ pub fn infer_function_of_class<'r>(
     };
     let Some(body) = data.body else {
         let signature = signature_of_class(ctx, expr, id, written)?;
-        ctx.truncate_locals(signature.outer);
+        ctx.truncate(signature.outer);
         return Ok((signature.pi, Value::Sort(signature.level, SortClass::Any)));
     };
     // A function that calls itself, by `self` or by its label, has a self
@@ -176,7 +181,7 @@ pub fn infer_function_of_class<'r>(
     let outer = signature.outer;
     // The type is closed at the top level, and the self name stands before the
     // binders, so they go away while the global is declared.
-    ctx.truncate_locals(outer);
+    ctx.truncate(outer);
     let pi_value = ctx.eval(signature.pi)?;
     // A function with a signature is a function with a declared type
     // (`lang.md` 2.5), and a definition that fails keeps its declared type, so
@@ -187,7 +192,7 @@ pub fn infer_function_of_class<'r>(
         && !recursive
         && has_unsolved_meta(ctx.cx(), signature.pi).is_none()
     {
-        let depth = ctx.depth();
+        let depth = lus_core::ids::Lvl(0);
         let pi = zonk(ctx.cx_mut(), depth, signature.pi)?;
         self_global(ctx, pi)?;
     }
@@ -213,7 +218,7 @@ pub fn infer_function_of_class<'r>(
     });
     let checker_ran = ctx.set_checker_body(checker_runs || ctx.checker_body());
     let around = ctx.enter_body(signature.tracked);
-    let first_parameter = ctx.locals_len();
+    let first_parameter = ctx.mark();
     open_signature(ctx, &signature);
     let result_ty = signature.result_ty;
     // A function's body runs where it is called: nothing changed around it
@@ -266,7 +271,9 @@ pub fn infer_function_of_class<'r>(
     // What the value of the body read leaves no statement after it to bind.
     ctx.take_rebinds(0);
     let body = body?;
-    ctx.truncate_locals(outer);
+    ctx.truncate(outer);
+    let parameters: Vec<LocalId> = signature.locals.iter().map(|local| local.id).collect();
+    let body = ctx.close_over(body, &parameters)?;
     let term = ctx.add(Term::Lam(signature.telescope, body), origin);
     Ok((term, pi_value))
 }
@@ -332,19 +339,18 @@ fn under_first_root<'r>(
     let ty_value = ctx.eval_in(&Env::empty(), ty)?;
     let value = ctx.add(Term::Global(root), origin);
     let name = ctx.made_name(named);
-    let outer = ctx.locals_len();
-    ctx.push_bound(None, name, ty_value, None);
+    let outer = ctx.mark();
+    let local = ctx.push_bound(None, name, ty_value, None);
     let body = body(ctx);
-    ctx.truncate_locals(outer);
-    let body = body?;
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
+    ctx.truncate(outer);
+    let bound = LetBound {
         name,
         ty,
         written: Written::None,
         value,
-        body,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+        local,
+    };
+    ctx.bind_lets(vec![bound], body?, origin)
 }
 
 /// Elaborates the binders and the result of a `function`, and leaves the
@@ -379,8 +385,7 @@ pub fn signature_of_class<'r>(
     }
     let origin = ctx.origin_of_expr(expr);
     let list = ctx.binders(data.params);
-    let outer = ctx.locals_len();
-    let around = *ctx.env();
+    let outer = ctx.mark();
     let level = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
     // The binders are no part of a result that is being read around them.
@@ -388,7 +393,12 @@ pub fn signature_of_class<'r>(
     let made = binders_and_result(ctx, expr, &list, data.result, level, written);
     ctx.set_parameters(outside);
     ctx.set_position(was);
-    let (mut binders, entries, locals, result, result_ty, class, pending, hidden) = made?;
+    let (binders, entries, locals, result, result_ty, class, pending, hidden) = made?;
+    // The function type closes over its binders, each type over the ones
+    // before it and the result over all of them.
+    let ids: Vec<LocalId> = locals.iter().map(|local| local.id).collect();
+    let mut binders = ctx.close_telescope(&binders, &ids)?;
+    let result = ctx.close_over(result, &ids)?;
     let callee = match class {
         PiClass::Zero => Callee::Erased,
         // A tracked function is a counted callee, as one that runs is
@@ -402,7 +412,7 @@ pub fn signature_of_class<'r>(
             Class4::Zero => {
                 let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
                 let pi = ctx.add(Term::Pi(telescope, result, class), origin);
-                let value = ctx.eval_in(&around, pi)?;
+                let value = ctx.eval(pi)?;
                 Callee::of_class(roles::class_here(ctx, &value)?)
             }
             other => Callee::of_class(other),
@@ -412,7 +422,7 @@ pub fn signature_of_class<'r>(
     // ask the same of it (`lus_core::check::erased::check_group`).
     if class == PiClass::Zero && !ctx.is_own_function(id) {
         let shown = (&list[..], &hidden[..]);
-        zero_mark(ctx, expr, shown, (&binders, &entries), result, &around)?;
+        zero_mark(ctx, expr, shown, (&binders, &entries), result)?;
     }
     let found = roles::findable(ctx, &binders, &[result]);
     roles::assign(ctx, callee, &mut binders, &entries, &found)?;
@@ -484,11 +494,11 @@ const ZERO_ON_THE_BINDER: &str = "a `0 function` counts nothing, so it takes not
 /// 1.2): the function is not one its result erases already, and a binder
 /// with no mark is not of a type known to be used once. `shown` is the
 /// binders as written and the places of the hidden ones among `signed`, the
-/// binders and their entries; `around` is the scope the type stands in.
+/// binders and their entries.
 ///
 /// # Cost
 ///
-/// One telescope added to the store, one term, one [`Ctx::eval_in`] of the
+/// One telescope added to the store, one term, one [`Ctx::eval`] of the
 /// function type with its class computed and one [`roles::class_here`] of
 /// it. Then one look at each binder's entry.
 ///
@@ -506,14 +516,13 @@ fn zero_mark<'r>(
     shown: (&[AstBinder], &[usize]),
     signed: (&[Binder], &[Entry<'r>]),
     result: TermId,
-    around: &Env<'r>,
 ) -> Elab<'r, ()> {
     let (list, hidden) = shown;
     let (binders, entries) = signed;
     let origin = ctx.origin_of_expr(expr);
     let telescope = ctx.cx_mut().store_mut().add_telescope(binders);
     let computed = ctx.add(Term::Pi(telescope, result, PiClass::Computed), origin);
-    let value = ctx.eval_in(around, computed)?;
+    let value = ctx.eval(computed)?;
     if roles::class_here(ctx, &value)? == Class4::Zero {
         return Err(plain_prefix_error(ctx, expr, ZERO_SAYS_NOTHING));
     }
@@ -563,13 +572,14 @@ fn binders_and_result<'r>(
         // Each `_` in the place of an argument of the parameter's type is a
         // binder with no name in front of the parameter, which the call
         // finds by unification (`lang.md` 2.3).
-        let made = elab_binder_naming(ctx, binder, Some(level), &mut |_, nameless, ty| {
+        let made = elab_binder_naming(ctx, binder, Some(level), &mut |_, nameless, ty, id| {
             hidden.push(binders.len());
             locals.push(SignatureLocal {
                 sym: None,
                 name: nameless.name,
                 ty,
                 mark: Mark::Erased,
+                id,
             });
             binders.push(nameless);
             entries.push(Entry {
@@ -582,17 +592,18 @@ fn binders_and_result<'r>(
         pending = pending.or(made.pending.take());
         let name = made.binder.name;
         let mark = made.mark();
-        let level = ctx.push_bound(Some(binder.name.sym), name, made.value, Some(mark));
+        let id = ctx.push_bound(Some(binder.name.sym), name, made.value, Some(mark));
         // A key is no variable of the program in the binders after it and
         // in the result either (`lang.md` 2.15).
         if made.binder.key {
-            ctx.set_key(level);
+            ctx.set_key(id);
         }
         locals.push(SignatureLocal {
             sym: Some(binder.name.sym),
             name,
             ty: made.value,
             mark,
+            id,
         });
         binders.push(made.binder);
         entries.push(made.entry);
@@ -633,7 +644,8 @@ fn result_type<'r>(
         None => unit_type(ctx, expr),
     }
 }
-
+/// Brings the binders of a signature back into scope, as they were and under
+/// the same names: the terms of the signature name them.
 /// Brings the binders of a signature back into scope, as they were.
 pub fn open_signature<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'r>) {
     // A key is closed inside the body (`lang.md` 2.15), so the local keeps
@@ -651,7 +663,8 @@ pub fn open_signature<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'
         })
         .collect();
     for (at, local) in signature.locals.iter().enumerate() {
-        let level = ctx.push_bound(local.sym, local.name, local.ty, Some(local.mark));
+        let level =
+            ctx.push_bound_again(local.id, local.sym, local.name, local.ty, Some(local.mark));
         let Some((key, written_at)) = binders.get(at).copied() else {
             continue;
         };
@@ -833,14 +846,14 @@ pub fn elab_binder_waiting<'r>(
     let (default, default_at, pending) = match written.default {
         Some(default) => {
             let at = Some(ctx.expr_loc(default));
-            let locals = ctx.locals_len();
+            let locals = ctx.mark();
             let position = ctx.position();
             match elab_default(ctx, default, &value) {
                 Ok(term) => (Some(term), at, None),
                 Err(error) => {
                     // What the failed default left in scope goes, so the
                     // binders after it are read where they stand.
-                    ctx.truncate_locals(locals);
+                    ctx.truncate(locals);
                     ctx.set_position(position);
                     (None, at, Some(error))
                 }
@@ -884,7 +897,7 @@ pub fn elab_binder_naming<'r>(
     ctx: &mut Ctx<'_, 'r>,
     written: &AstBinder,
     within: Option<LevelId>,
-    nameless: &mut dyn FnMut(&mut Ctx<'_, 'r>, Binder, Value<'r>),
+    nameless: &mut dyn FnMut(&mut Ctx<'_, 'r>, Binder, Value<'r>, LocalId),
 ) -> Elab<'r, MadeBinder<'r>> {
     let holes = match ctx.ast() {
         Some(ast) => {
@@ -897,7 +910,7 @@ pub fn elab_binder_naming<'r>(
     let mut bound: Vec<ExprId> = Vec::with_capacity(holes.len());
     let mut failed = None;
     for hole in &holes {
-        let depth = ctx.depth();
+        let depth = ctx.mark();
         // The type heard may be a `match` stuck on a local, made again from
         // its terms: `Valid(T, contents(numbers(values)))` reads `values`
         // through the `match` of `numbers`. Those terms outlive the read.
@@ -927,8 +940,8 @@ pub fn elab_binder_naming<'r>(
         };
         let term = ctx.quote(&ty)?;
         let name = ctx.no_name();
-        let level = ctx.push_bound(None, name, ty, Some(Mark::Erased));
-        ctx.set_in_front(*hole, Some(InFront::Part(level, ty)));
+        let local = ctx.push_bound(None, name, ty, Some(Mark::Erased));
+        ctx.set_in_front(*hole, Some(InFront::Part(local, ty)));
         bound.push(*hole);
         nameless(
             ctx,
@@ -942,6 +955,7 @@ pub fn elab_binder_naming<'r>(
                 default: None,
             },
             ty,
+            local,
         );
     }
     let made = match failed {
@@ -1009,11 +1023,8 @@ fn given_binder<'r>(
     // the level of the whole (`lang.md` 1.4).
     if let Some(level) = within {
         let origin = ctx.origin_of_span(written.name.span);
-        let depth = ctx.depth();
-        let mut locals = ctx.scope_locals();
-        let (cx, levels) = ctx.core_mut();
-        let zonked = zonk(cx, depth, ty)?;
-        let sort = lus_core::check::typing::type_of(cx, levels, &mut locals, zonked)?;
+        let zonked = zonk(ctx.cx_mut(), lus_core::ids::Lvl(0), ty)?;
+        let sort = ctx.type_of(zonked)?;
         if let Value::Sort(of_field, _) = ctx.force(&sort)? {
             ctx.level_le(of_field, level, origin)?;
         }

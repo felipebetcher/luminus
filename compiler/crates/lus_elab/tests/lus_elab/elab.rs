@@ -1038,12 +1038,12 @@ fn a_meta_is_a_function_of_every_bound_local_a_match_defined_ones_too() {
     let n = ctx.push_bound(None, name_n, sort, Some(CoreMark::Many));
     // `p: n`, a type that mentions the local before it.
     let name_p = ctx.made_name("p");
-    ctx.push_bound(None, name_p, Value::var(n), Some(CoreMark::Many));
+    ctx.push_bound(None, name_p, Value::free(n), Some(CoreMark::Many));
     let name_k = ctx.made_name("k");
     let k = ctx.push_bound(None, name_k, sort, Some(CoreMark::Many));
     // What the branch for `succ(k)` learns: `n` is a value that mentions `k`,
     // which is bound after `p`.
-    ctx.cx_mut().push_def(n, Value::var(k));
+    ctx.cx_mut().push_def(n, Value::free(k));
 
     let Ok((term, value)) = ctx.fresh_meta(&sort, Origin::CHECKER) else {
         panic!("the meta is made");
@@ -1053,9 +1053,9 @@ fn a_meta_is_a_function_of_every_bound_local_a_match_defined_ones_too() {
     };
     assert!(spine.is_empty(), "it reads its own scope");
     assert_eq!(
-        ctx.cx().metas().kept(*meta).len(),
+        ctx.cx().metas().kept_locals(*meta).len(),
         3,
-        "every `Bound` local is a level a solution may name"
+        "every `Bound` local is a local a solution may name"
     );
     // Its type as a closed type is one `Pi` over the three, and it is
     // closed: quoting it under no binder is what says so.

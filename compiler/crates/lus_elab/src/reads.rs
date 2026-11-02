@@ -34,6 +34,12 @@
 //! before the checkpoint: the solutions and the globals it was read from
 //! are there again as they were.
 //!
+//! A hole reads the hypotheses and the refinements of its site closed over
+//! its binders. A closed term is kept by the term and the binders, and the
+//! closed value of a name (`lang.md` 4.2) by the name and the binders up to
+//! it, both while the store stands as it was when they were read: the holes
+//! of a block share their binders, and a name its binders before it.
+//!
 //! Last, the scope of the last goal as the decision prepared it: its facts,
 //! the steps taken on them, and what the decision read of them. It is known
 //! by the read of its site, which holds the definitions of the branches
@@ -48,7 +54,7 @@ use std::rc::Rc;
 use lus_core::arith::problem::Problem;
 use lus_core::arith::translate::Kept;
 use lus_core::eval::Cx;
-use lus_core::ids::{Lvl, TermId};
+use lus_core::ids::{LocalId, Lvl, TermId};
 use lus_core::store::StoreStamp;
 use lus_core::value::Value;
 use lus_decide::omega::{Decided, Decision, Solved, decide_within};
@@ -76,6 +82,12 @@ pub struct Reads<'r> {
     prepared: RefCell<Option<Rc<Prepared<'r>>>>,
     /// The value of the type of a binder of a hole.
     binder_types: RefCell<BinderTypes<'r>>,
+    /// A term of a site closed over the binders of its hole, by the term
+    /// and the key of the binders.
+    closed_terms: RefCell<BTreeMap<(TermId, u64), (TermId, StoreStamp)>>,
+    /// The value of a name closed over the binders up to its own, by the
+    /// name and the key of those binders.
+    closed_names: RefCell<BTreeMap<(LocalId, u64), (Value<'r>, StoreStamp)>>,
 }
 
 /// The value of the type of each binder read, by the term of the type and
@@ -107,8 +119,9 @@ pub(crate) struct FactRead<'r> {
     /// Whether its type holds no read of a content, when that was asked.
     pub no_read: Option<bool>,
     /// Its proof written with every solution, once that and its type hold
-    /// no unknown: what it was written from and under how many binders.
-    proof: Option<(Rc<FactKept<'r>>, Lvl, TermId)>,
+    /// no unknown: what it was written from and the key of the binders it
+    /// was closed over.
+    proof: Option<(Rc<FactKept<'r>>, u64, TermId)>,
 }
 
 impl<'r> Reads<'r> {
@@ -125,6 +138,8 @@ impl<'r> Reads<'r> {
         self.solved.borrow_mut().clear();
         self.decided.borrow_mut().clear();
         self.prepared.replace(None);
+        self.closed_terms.borrow_mut().clear();
+        self.closed_names.borrow_mut().clear();
     }
 
     /// How many values of types of binders were kept so far: a checkpoint
@@ -223,21 +238,68 @@ impl<'r> Reads<'r> {
         keep(self.facts.borrow_mut().entry(local).or_default());
     }
 
-    /// The proof of a hypothesis written with every solution under `arity`
-    /// binders, when it was kept from these values.
-    pub(crate) fn proof(&self, fact: &Rc<FactKept<'r>>, arity: Lvl) -> Option<TermId> {
+    /// The proof of a hypothesis written with every solution over the
+    /// binders `binders` is the key of, when it was kept from these values.
+    pub(crate) fn proof(&self, fact: &Rc<FactKept<'r>>, binders: u64) -> Option<TermId> {
         let facts = self.facts.borrow();
         let (from, under, term) = facts.get(&fact.local)?.proof.as_ref()?;
-        (Rc::ptr_eq(from, fact) && *under == arity).then_some(*term)
+        (Rc::ptr_eq(from, fact) && *under == binders).then_some(*term)
     }
 
-    /// Keeps the proof of a hypothesis written with every solution under
-    /// `arity` binders. It holds no unknown, so no later solution changes
-    /// it.
-    pub(crate) fn keep_proof(&self, fact: &Rc<FactKept<'r>>, arity: Lvl, term: TermId) {
+    /// Keeps the proof of a hypothesis written with every solution over
+    /// the binders `binders` is the key of. It holds no unknown, so no later
+    /// solution changes it.
+    pub(crate) fn keep_proof(&self, fact: &Rc<FactKept<'r>>, binders: u64, term: TermId) {
         self.keep_fact(fact.local, |read| {
-            read.proof = Some((Rc::clone(fact), arity, term));
+            read.proof = Some((Rc::clone(fact), binders, term));
         });
+    }
+
+    /// A term of a site closed over the binders `binders` is the key of,
+    /// when it was kept and the store stands as it was then.
+    pub(crate) fn closed_term(&self, cx: &Cx<'r>, term: TermId, binders: u64) -> Option<TermId> {
+        self.closed_terms
+            .borrow()
+            .get(&(term, binders))
+            .filter(|(_, store)| cx.store().stands(*store))
+            .map(|(closed, _)| *closed)
+    }
+
+    /// Keeps a term of a site closed over the binders `binders` is the key
+    /// of.
+    pub(crate) fn keep_closed_term(&self, cx: &Cx<'r>, term: TermId, binders: u64, closed: TermId) {
+        self.closed_terms
+            .borrow_mut()
+            .insert((term, binders), (closed, cx.store().stamp()));
+    }
+
+    /// The value of a name closed over the binders up to its own, which
+    /// `binders` is the key of, when it was kept and the store stands as it
+    /// was then.
+    pub(crate) fn closed_name(
+        &self,
+        cx: &Cx<'r>,
+        name: LocalId,
+        binders: u64,
+    ) -> Option<Value<'r>> {
+        self.closed_names
+            .borrow()
+            .get(&(name, binders))
+            .filter(|(_, store)| cx.store().stands(*store))
+            .map(|(value, _)| *value)
+    }
+
+    /// Keeps the value of a name closed over the binders up to its own.
+    pub(crate) fn keep_closed_name(
+        &self,
+        cx: &Cx<'r>,
+        name: LocalId,
+        binders: u64,
+        value: Value<'r>,
+    ) {
+        self.closed_names
+            .borrow_mut()
+            .insert((name, binders), (value, cx.store().stamp()));
     }
 
     /// The kept reading of the hypotheses that `first` begins with, read at

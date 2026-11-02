@@ -50,6 +50,7 @@ mod elab_loops;
 mod elab_masks;
 mod elab_match;
 mod elab_measure_search;
+mod elab_moves_in_front;
 mod elab_nested;
 mod elab_objective;
 mod elab_one_statement;

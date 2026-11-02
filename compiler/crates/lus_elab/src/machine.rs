@@ -73,8 +73,7 @@ use std::rc::Rc;
 use lus_core::children::{Child, children, map_children};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, Ix, Lvl, TermId};
-use lus_core::quote::{QuoteMode, quote};
+use lus_core::ids::{GlobalId, Ix, LocalId, Lvl, TermId};
 use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_core::zonk::zonk;
@@ -657,14 +656,7 @@ impl<'r> Reaching<'_, '_, 'r> {
             && let Some(level) = depth.checked_sub((ix - inside).saturating_add(1))
             && let Some(Reach::Cell(address)) = self.reach.get(&level).cloned()
         {
-            let here = self.named(address)?;
-            let at = self.ctx.depth();
-            return Ok(lus_core::weaken::weaken(
-                self.ctx.cx_mut(),
-                here,
-                at,
-                inside,
-            )?);
+            return self.named(address);
         }
         if let Term::Var(Ix(ix)) = node {
             if ix < inside {
@@ -674,14 +666,9 @@ impl<'r> Reaching<'_, '_, 'r> {
             let Some(level) = depth.checked_sub(outer.saturating_add(1)) else {
                 return Err(ElabError::Core(CoreError::BadId));
             };
-            let here = self.local(level, rec)?;
-            let at = self.ctx.depth();
-            return Ok(lus_core::weaken::weaken(
-                self.ctx.cx_mut(),
-                here,
-                at,
-                inside,
-            )?);
+            // It names the locals of the scope by name, so it reads the same
+            // under the binders of the term.
+            return self.local(level, rec);
         }
         // The children are rebuilt first, since the walk needs the context
         // that `map_children` holds while it runs; it then takes them in the
@@ -729,40 +716,43 @@ impl<'r> Reaching<'_, '_, 'r> {
         let Some(at) = self.ctx.lookup_local(sym) else {
             return Err(ElabError::Core(CoreError::BadId));
         };
-        let level = self
+        let id = self
             .ctx
             .local(at)
-            .map(|local| local.level.0)
+            .map(|local| local.id)
             .ok_or(ElabError::Core(CoreError::BadId))?;
-        let depth = self.ctx.depth().0;
-        let ix = depth
-            .checked_sub(level.saturating_add(1))
-            .ok_or(ElabError::Core(CoreError::BadId))?;
-        Ok(self.ctx.add(Term::Var(Ix(ix)), self.origin))
+        Ok(self.ctx.add(Term::Free(id), self.origin))
     }
 }
 
 /// The value a branch's index unification gave the pattern variable at
-/// `level`, where it names only the locals before it: in the branch the
-/// variable is that value, as a transparent binding is, and a state that
-/// keeps what is typed by it keeps it as that value (`lang.md` 2.6).
-fn solved<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, Option<TermId>> {
-    let Some(value) = ctx.cx().def(level).cloned() else {
+/// `level`, `ids[level]`, where it names only the locals before it: in the
+/// branch the variable is that value, as a transparent binding is, and a
+/// state that keeps what is typed by it keeps it as that value
+/// (`lang.md` 2.6). The value is written over the binders before it, by
+/// level, as [`Seen`] keeps every term.
+fn solved<'r>(ctx: &mut Ctx<'_, 'r>, ids: &[LocalId], level: usize) -> Elab<'r, Option<TermId>> {
+    let Some(id) = ids.get(level).copied() else {
         return Ok(None);
     };
-    let depth = ctx.depth();
-    let whole = quote(ctx.cx_mut(), depth, &value, QuoteMode::Folded)?;
-    if free_levels(ctx.cx(), whole, depth.0)?
-        .iter()
-        .any(|named| *named >= level.0)
-    {
+    let Some(value) = ctx.cx().def(id).cloned() else {
+        return Ok(None);
+    };
+    let whole = ctx.quote(&value)?;
+    let written = ctx.close_over(whole, ids.get(..level).unwrap_or_default())?;
+    // A value that names the variable itself or one after it is no value
+    // of the binders before it.
+    let after = ids.get(level..).unwrap_or_default();
+    if ctx.close_over(written, after)? != written {
         return Ok(None);
     }
-    Ok(Some(quote(ctx.cx_mut(), level, &value, QuoteMode::Folded)?))
+    Ok(Some(written))
 }
 
-/// What is in scope where the elaboration stands, as [`Seen`] keeps it. The
-/// request is read later, off the call that answers it.
+/// What is in scope where the elaboration stands, as [`Seen`] keeps it: each
+/// local that binds by its level among them, and each term written over the
+/// binders before it, by level. The request is read later, off the call
+/// that answers it.
 fn see<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Seen> {
     let locals: Vec<_> = ctx
         .locals()
@@ -770,15 +760,19 @@ fn see<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Seen> {
         .filter(|local| local.kind.binds())
         .cloned()
         .collect();
+    let ids: Vec<LocalId> = locals.iter().map(|local| local.id).collect();
+    let level_of = |id: LocalId| ids.iter().position(|one| *one == id);
     let mut kept = BTreeMap::new();
-    for local in locals {
-        let level = local.level;
-        let ty = quote(ctx.cx_mut(), level, &local.ty, QuoteMode::Folded)?;
+    for (level, local) in locals.iter().enumerate() {
+        let before = ids.get(..level).unwrap_or_default();
+        let ty = ctx.quote(&local.ty)?;
+        let ty = ctx.close_over(ty, before)?;
         let value = match &local.kind {
             LocalKind::Defined(value) => {
-                Some(quote(ctx.cx_mut(), level, value, QuoteMode::Folded)?)
+                let written = ctx.quote(value)?;
+                Some(ctx.close_over(written, before)?)
             }
-            LocalKind::Bound => solved(ctx, level)?,
+            LocalKind::Bound => solved(ctx, &ids, level)?,
             _ => None,
         };
         let held = if local.tracked {
@@ -798,7 +792,7 @@ fn see<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Seen> {
             _ => None,
         };
         kept.insert(
-            level.0,
+            to_level(level),
             SeenLocal {
                 sym: local.sym,
                 ty,
@@ -812,13 +806,21 @@ fn see<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Seen> {
     }
     let mut unused = Vec::new();
     for token in crate::tokens::unused(ctx)? {
-        if !given(ctx, &token.ty)? {
-            unused.push((token.root.0, token.steps.len(), token.text.clone()));
+        if !given(ctx, &token.ty)?
+            && let Some(root) = level_of(token.root)
+        {
+            unused.push((to_level(root), token.steps.len(), token.text.clone()));
         }
     }
     let levels = crate::memory::cell_levels(ctx);
-    let places = levels.iter().map(|(value, _)| value.0).collect();
-    let cells = levels.into_iter().map(|(_, cell)| cell.0).collect();
+    let places = levels
+        .iter()
+        .filter_map(|(value, _)| level_of(*value).map(to_level))
+        .collect();
+    let cells = levels
+        .into_iter()
+        .filter_map(|(_, cell)| level_of(cell).map(to_level))
+        .collect();
     let mut frames = BTreeMap::new();
     for place in crate::memory::places(ctx)? {
         // The cell of an `alloca` has no name of the source, and no local
@@ -831,15 +833,23 @@ fn see<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Seen> {
                 None => continue,
             },
         };
-        let level = place.value;
+        let (Some(level), Some(cell)) = (level_of(place.value), level_of(place.cell)) else {
+            continue;
+        };
+        let before = ids.get(..level).unwrap_or_default();
         // The cell has the type of the local where it leaves no parameter
         // out (`lang.md` 2.10).
-        let ty = match ctx.local(level.0 as usize) {
-            Some(_) if alloca => Some(quote(ctx.cx_mut(), level, &place.ty, QuoteMode::Folded)?),
+        let ty = match locals.get(level) {
+            Some(_) if alloca => {
+                let written = ctx.quote(&place.ty)?;
+                Some(ctx.close_over(written, before)?)
+            }
             Some(local) => {
                 let local_ty = local.ty;
-                let of_cell = quote(ctx.cx_mut(), level, &place.ty, QuoteMode::Folded)?;
-                let of_local = quote(ctx.cx_mut(), level, &local_ty, QuoteMode::Folded)?;
+                let of_cell = ctx.quote(&place.ty)?;
+                let of_cell = ctx.close_over(of_cell, before)?;
+                let of_local = ctx.quote(&local_ty)?;
+                let of_local = ctx.close_over(of_local, before)?;
                 (of_cell == of_local).then_some(of_cell)
             }
             None => None,
@@ -852,10 +862,10 @@ fn see<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Seen> {
             _ => CellHeld::Other,
         };
         frames.insert(
-            level.0,
+            to_level(level),
             SeenPlace {
                 sym,
-                cell: place.cell.0,
+                cell: to_level(cell),
                 site: place.site.span,
                 ty,
                 held,
@@ -863,7 +873,7 @@ fn see<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Seen> {
         );
     }
     Ok(Seen {
-        depth: ctx.depth().0,
+        depth: to_level(locals.len()),
         locals: kept,
         unused,
         want: None,
@@ -873,6 +883,11 @@ fn see<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Seen> {
         places,
         frames,
     })
+}
+
+/// A level among the locals that bind, as [`Seen`] keeps it.
+fn to_level(at: usize) -> u32 {
+    u32::try_from(at).unwrap_or(u32::MAX)
 }
 
 /// Whether a token is one the driver gives a step and takes back at each
@@ -11166,12 +11181,5 @@ pub fn type_of_core<'r>(
     value: &Value<'r>,
 ) -> Elab<'r, Value<'r>> {
     let _ = value;
-    let mut locals = ctx.scope_locals();
-    let (cx, levels) = ctx.core_mut();
-    Ok(lus_core::check::typing::type_of(
-        cx,
-        levels,
-        &mut locals,
-        term,
-    )?)
+    ctx.type_of(term)
 }

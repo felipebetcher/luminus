@@ -8,7 +8,7 @@
 //! body of `main` and nowhere else.
 
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Origin, TermId};
+use lus_core::ids::{GlobalId, LocalId, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{LetData, Term, Unfold, Written};
@@ -62,7 +62,7 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
     let args = vec![*held, at, part];
     let token = crate::memory::applied(ctx, Former::Type(device), args.clone())?;
     let token = ctx.quote(&token)?;
-    let depth = ctx.depth();
+    let depth = lus_core::ids::Lvl(0);
     let token = zonk(ctx.cx_mut(), depth, token)?;
     // The constructor takes the parameters of its type and no field.
     let mut params = Vec::with_capacity(args.len());
@@ -113,20 +113,21 @@ pub fn under_devices<'r>(
         .devices()
         .map(|(_, device)| device)
         .collect();
-    let outer = ctx.locals_len();
+    let outer = ctx.mark();
     let mut bound = Vec::with_capacity(devices.len());
     for device in devices {
         let Some(decl) = ctx.cx().signature().global(device).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
         let ty = ctx.eval_in(&Env::empty(), decl.ty)?;
-        ctx.push_bound(None, decl.name, ty, None);
-        bound.push((device, decl));
+        let local = ctx.push_bound(None, decl.name, ty, None);
+        bound.push((device, decl, local));
     }
     let body = body(ctx);
-    ctx.truncate_locals(outer);
-    let mut body = body?;
-    for (device, decl) in bound.into_iter().rev() {
+    ctx.truncate(outer);
+    let locals: Vec<LocalId> = bound.iter().map(|(_, _, local)| *local).collect();
+    let mut body = ctx.close_over(body?, &locals)?;
+    for (device, decl, _) in bound.into_iter().rev() {
         let value = ctx.add(Term::Global(device), origin);
         let id = ctx.cx_mut().store_mut().add_let(LetData {
             name: decl.name,

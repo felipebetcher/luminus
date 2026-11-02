@@ -74,19 +74,14 @@ pub fn check<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, expected: &Value<'r>) -> E
         && sort != SortClass::Any
     {
         let loc = ctx.expr_loc(expr);
-        let types = ctx
-            .locals()
-            .iter()
-            .filter(|local| local.kind.binds())
-            .map(|local| local.ty)
-            .collect();
-        let names = ctx.names().to_vec();
+        // The term names the locals in scope by name, read from the local
+        // context of the core where the class is checked.
         ctx.note_class_check(ClassCheck {
             loc,
             arg: term,
             sort,
-            types,
-            names,
+            types: Vec::new(),
+            names: Vec::new(),
             marked: None,
         });
     }
@@ -372,9 +367,7 @@ fn array_of_length<'r>(
 ) -> Elab<'r, TermId> {
     // A term that is an array itself is compared as any value is, so that
     // two lengths that differ as written are cast (`lang.md` 3.4).
-    let mut locals = ctx.scope_locals();
-    let (cx, levels) = ctx.core_mut();
-    if let Ok(found) = lus_core::check::typing::type_of(cx, levels, &mut locals, term)
+    if let Ok(found) = ctx.type_of(term)
         && matches!(ctx.force(&found)?, Value::Array(_))
     {
         return check_against(ctx, term, &found, expected, origin);
@@ -1038,10 +1031,10 @@ fn taken_before<'r>(ctx: &Ctx<'_, 'r>, resolved: Resolved, name: Ident) -> Optio
     let Resolved::Local(at) = resolved else {
         return None;
     };
-    let level = ctx.local(at)?.level;
+    let id = ctx.local(at)?.id;
     let here = ctx.loc_of_span(name.span);
     let used = ctx.token_uses().iter().find(|used| {
-        used.root == level
+        used.root == id
             && used.fields.is_empty()
             && used.at.file == here.file
             && used.at.span.end <= here.span.start
@@ -1188,12 +1181,12 @@ fn local_value<'r>(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let ty = local.ty;
-    let level = local.level;
+    let id = local.id;
     let binds = local.kind.binds();
     // A local with an address is read through its access (`lang.md` 2.10).
-    // One that binds nothing, as the self name of a definition, carries the
-    // level of the binder after it, and has no cell.
-    if binds && let Some(found) = crate::memory::name_read(ctx, origin, level)? {
+    // One that binds nothing, as the self name of a definition, has no
+    // cell.
+    if binds && let Some(found) = crate::memory::name_read(ctx, origin, id)? {
         return Ok(found);
     }
     let (term, _) = ctx.local_use(at, origin)?;
@@ -1201,7 +1194,7 @@ fn local_value<'r>(
     crate::tokens::used(ctx, term, ctx.loc(origin));
     // A record something rebound is no variable any more: it is the
     // fields as they are now, put together again (`lang.md` 2.10).
-    if let Some(made) = opened::read_whole(ctx, origin, level, expected)? {
+    if let Some(made) = opened::read_whole(ctx, origin, id, expected)? {
         return Ok(made);
     }
     Ok((term, ty))

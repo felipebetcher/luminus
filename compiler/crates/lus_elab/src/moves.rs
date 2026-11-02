@@ -5,19 +5,25 @@
 //! one cut, mended, split or joined, it stops with a [`Move`], which says
 //! what to do to which token. The move is written in front of the statement
 //! the request stands in, as a call of a `tracked function` of `memory.lus`
-//! or as a built-in form, and the statement is elaborated again under it:
-//! [`retried`] is the one place that does so. So the core and the kernel
-//! check a move as they check any call, and nothing here is trusted.
+//! or as a built-in form. So the core and the kernel check a move as they
+//! check any call, and nothing here is trusted.
+//!
+//! Where it can, [`put_in_front`] puts the move there while the statement
+//! is elaborated: its writer runs with the scope as it stood where the
+//! statement opened, binds what it makes in front of the statement, and
+//! the request is asked again under it. The statement writes those
+//! bindings around its term where it closes. Otherwise [`retried`] undoes
+//! the statement and elaborates it again under the move.
 //!
 //! A move names its tokens by their paths, and what it asks by values that
-//! mention no unknown: the elaboration that found it is undone before the
-//! move is written.
+//! mention no unknown: where the statement is elaborated again, what found
+//! the move is undone before the move is written.
 
 use lus_core::arith::rational::Rational;
 use lus_core::check::tokens::{CutPiece, Refused};
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId};
+use lus_core::ids::{CtorId, GlobalId, LocalId, Lvl, Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::term::{Form, Term, Written};
@@ -30,8 +36,8 @@ use crate::call::{Binders, Entry, apply_binders};
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::memory::{
-    Along, Rest, Rest4, applied, arguments_of, binding, form_judged, held_value, is_uninit,
-    is_whole, same_by_proof, with_tuple,
+    Along, Rest, Rest4, applied, arguments_of, form_judged, held_value, is_uninit, is_whole,
+    let_over, same_by_proof, with_tuple,
 };
 use crate::tokens::Unused;
 
@@ -108,7 +114,7 @@ pub const EMPTY: &str = "the cell at another type";
 #[derive(Clone)]
 pub struct Token {
     /// The local the path starts at.
-    pub root: Lvl,
+    pub root: LocalId,
     /// The fields of the path, from the local inwards.
     pub steps: Vec<(u32, Name)>,
 }
@@ -559,7 +565,15 @@ fn retried_at<'r>(
     }
     loop {
         let checkpoint = ctx.checkpoint();
-        let mut made = match (body(ctx), expected) {
+        if let Some(expected) = expected {
+            open_statement(ctx, expected, moves);
+        }
+        let outcome = body(ctx);
+        let outcome = match expected {
+            Some(_) => close_statement(ctx, outcome),
+            None => outcome,
+        };
+        let mut made = match (outcome, expected) {
             (Err(ElabError::Move(made)), Some(_)) => made,
             (Err(ElabError::Bind(mut unbound)), _) if retries == Retries::Statement => {
                 // A part bound already that still stands nowhere is its own
@@ -588,7 +602,8 @@ fn retried_at<'r>(
         forget_undone(ctx, &mut made)?;
         // What the move brings into scope is a candidate for a request that
         // waits, too.
-        ctx.requests_see_from(ctx.locals_len());
+        let mark = ctx.mark();
+        ctx.requests_see_from(mark);
         return moved(
             ctx,
             *made,
@@ -596,6 +611,294 @@ fn retried_at<'r>(
             body,
             (moves.saturating_add(1), retries),
         );
+    }
+}
+
+// ---- moves put in front of their statement ---------------------------------------
+
+/// A statement whose requests put the moves they ask in front of it
+/// (`lang.md` 4.6), from where it opens to where it closes. A move put in
+/// front binds what it makes there, as the move written in front of the
+/// statement elaborated again under it would, and the request that asked
+/// goes on under it: nothing is elaborated again.
+///
+/// # Invariants
+///
+/// `put` lists the moves put in front, in the order they were put, each
+/// with the bindings its writer left to the end of the statement, in the
+/// order they were made. The writers of the moves before them in the list
+/// stand around theirs, as the writers of the moves of one statement nest
+/// when it is elaborated again under each. `stacks` are the depths of the
+/// stacks of the context that a writer reads, where the statement opened.
+#[derive(Clone)]
+pub(crate) struct Statement<'r> {
+    front: crate::ctx::Front,
+    expected: Value<'r>,
+    /// How many moves stand in front of the statement, those written as it
+    /// was elaborated again counted.
+    moves: u32,
+    put: Vec<Put<'r>>,
+    stacks: Stacks,
+    position: crate::ctx::Position,
+    builds: u32,
+}
+
+/// One move put in front of a statement, and what its writer bound there.
+#[derive(Clone)]
+struct Put<'r> {
+    made: Move<'r>,
+    closings: Vec<Closing>,
+}
+
+/// The depths of the stacks of the context that a writer of a move reads,
+/// and that a statement pushes as it is elaborated: a `match` whose branches
+/// note their uses apart, a loop or a `match` that leaves a tuple, the end
+/// of a path. Where one is deeper at a request than where its statement
+/// opened, the request stands inside such a construct, and what a writer
+/// does there is not what it does in front of the statement: the move is
+/// written as the statement is elaborated again under it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stacks {
+    branches: usize,
+    exits: usize,
+    tuples: usize,
+    meets: usize,
+    loops: usize,
+    ends: usize,
+}
+
+impl Stacks {
+    fn now<'r>(ctx: &mut Ctx<'_, 'r>) -> Stacks {
+        Stacks {
+            branches: ctx.branches_len(),
+            exits: ctx.exit_frames().len(),
+            tuples: ctx.tuple_frames().len(),
+            meets: ctx.meets().len(),
+            loops: ctx.loop_types().len(),
+            ends: ctx.block_ends().len(),
+        }
+    }
+}
+
+/// A binding a move put in front of its statement left to where the
+/// statement closes, to write around its term.
+#[derive(Clone)]
+pub(crate) enum Closing {
+    /// A tuple a call of the move gave, bound and taken apart.
+    Tuple(crate::memory::TupleMade),
+}
+
+impl Closing {
+    /// Writes the binding around `term`, closing over what it binds.
+    ///
+    /// # Cost
+    ///
+    /// As [`crate::memory::write_tuple`].
+    fn write<'r>(&self, ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, TermId> {
+        match self {
+            Closing::Tuple(made) => crate::memory::write_tuple(ctx, made, term),
+        }
+    }
+}
+
+/// Opens a statement that moves may be put in front of.
+fn open_statement<'r>(ctx: &mut Ctx<'_, 'r>, expected: &Value<'r>, moves: u32) {
+    let front = ctx.open_front();
+    let stacks = Stacks::now(ctx);
+    let statement = Statement {
+        front,
+        expected: *expected,
+        moves,
+        put: Vec::new(),
+        stacks,
+        position: ctx.position(),
+        builds: ctx.builds(),
+    };
+    ctx.memory().statements.push(statement);
+}
+
+/// Closes the innermost statement: the moves put in front of it are written
+/// around its term, the last one innermost, and their bindings leave
+/// scope. Where the statement asks a move that is not put in front, the
+/// first one that was is written as the statement is elaborated again under
+/// it, so the moves stand in the order they were asked: the statement
+/// elaborated again asks the others again, under it.
+///
+/// # Cost
+///
+/// One [`Ctx::close_front`], and one write of each binding the moves put in
+/// front left: see [`Closing::write`].
+fn close_statement<'r>(ctx: &mut Ctx<'_, 'r>, outcome: Elab<'r, TermId>) -> Elab<'r, TermId> {
+    let Some(statement) = ctx.memory().statements.pop() else {
+        return outcome;
+    };
+    ctx.close_front(statement.front);
+    match outcome {
+        Ok(mut term) => {
+            for put in statement.put.iter().rev() {
+                for closing in put.closings.iter().rev() {
+                    term = closing.write(ctx, term)?;
+                }
+            }
+            Ok(term)
+        }
+        Err(ElabError::Move(made)) => match statement.put.into_iter().next() {
+            Some(first) => Err(ElabError::Move(Box::new(first.made))),
+            None => Err(ElabError::Move(made)),
+        },
+        Err(error) => Err(error),
+    }
+}
+
+/// The front of the innermost statement, while a move is being put in front
+/// of it: the writers bind what they make there.
+pub(crate) fn putting<'r>(ctx: &Ctx<'_, 'r>) -> Option<crate::ctx::Front> {
+    let state = ctx.memory_now();
+    if !state.putting {
+        return None;
+    }
+    state
+        .statements
+        .last()
+        .map(|statement| statement.front.clone())
+}
+
+/// Notes a binding the move being put in front left to where its statement
+/// closes.
+pub(crate) fn note_closing<'r>(ctx: &mut Ctx<'_, 'r>, closing: Closing) {
+    if let Some(put) = ctx
+        .memory()
+        .statements
+        .last_mut()
+        .and_then(|statement| statement.put.last_mut())
+    {
+        put.closings.push(closing);
+    }
+}
+
+/// Whether a move of this kind may be put in front of its statement. A
+/// split by case answers the request under each case, so the statement is
+/// elaborated under each branch. A move that stands on terms the request
+/// made, a mend, which may ask a move first and reads a content the undo
+/// forgets, and a fact of two tokens, which is declined where it cannot be
+/// stated, are written as the statement is elaborated again under them.
+fn stands_in_front(made: &Move<'_>) -> bool {
+    !made.stands_on_terms()
+        && !matches!(
+            made.kind,
+            Kind::Case { .. } | Kind::Mend(_) | Kind::MendArray { .. } | Kind::Pair { .. }
+        )
+}
+
+/// Puts the move a request asked in front of the innermost statement
+/// (`lang.md` 4.6): its writer runs where the statement opened, with the
+/// scope as it stood there and the moves put before it, and binds what it
+/// makes in front of the statement, which writes it around its term where
+/// it closes. `true` where it did: the request is asked again, under it.
+/// `false` where the move is to be written as the statement is elaborated
+/// again under it: nothing is changed then.
+///
+/// A writer that opens a scope only for what follows it, or binds what
+/// it makes around what follows it as it stands, is not put in front: what
+/// it wrote is undone.
+///
+/// # Cost
+///
+/// One [`Ctx::checkpoint`], the writer of the move under [`Ctx::at_front`],
+/// and one [`Ctx::rewind`] where it is not put in front. A scan of the
+/// requests that wait.
+///
+/// # Called by
+///
+/// `crate::tokens::ask`.
+pub(crate) fn put_in_front<'r>(ctx: &mut Ctx<'_, 'r>, made: &Move<'r>) -> Elab<'r, bool> {
+    let state = ctx.memory_now();
+    let Some(statement) = state.statements.last().cloned() else {
+        return Ok(false);
+    };
+    // The pieces of a read through a `Frozen` are looked at again under a
+    // move, and what it gave back is frozen again in front of the
+    // statement: both stand where the statement is elaborated again.
+    let busy = state.putting
+        || state.probing > 0
+        || crate::memory::is_moving(ctx)
+        || !crate::memory::thawed(ctx).is_empty();
+    if busy
+        || !stands_in_front(made)
+        || statement.moves >= MAX_MOVES
+        || Stacks::now(ctx) != statement.stacks
+    {
+        return Ok(false);
+    }
+    // A token that came into scope in the statement is not in scope in
+    // front of it: the move stands further in, or nowhere.
+    let before = statement.front.mark();
+    for token in made.tokens() {
+        let Some(local) = ctx.local_of(token.root) else {
+            return Ok(false);
+        };
+        if !before.keeps(local) && !statement.holds(ctx, token.root) {
+            return Ok(false);
+        }
+    }
+    let checkpoint = ctx.checkpoint();
+    if let Some(open) = ctx.memory().statements.last_mut() {
+        open.put.push(Put {
+            made: made.clone(),
+            closings: Vec::new(),
+        });
+    }
+    let mut reached = false;
+    let expected = statement.expected;
+    let written = ctx.at_front(&statement.front, |ctx| {
+        let aside = crate::memory::set_aside(ctx);
+        let position = ctx.set_position(statement.position);
+        let builds = ctx.set_builds(statement.builds);
+        let floor = ctx.set_request_floor(ctx.requests_len());
+        ctx.memory().putting = true;
+        ctx.memory().scoped = false;
+        let moving = crate::memory::set_moving(ctx, 1);
+        // What the writer gives back is what it was given where it binds
+        // nothing around it: a node no term holds.
+        let end = ctx.add(Term::Free(LocalId(u32::MAX)), Origin::CHECKER);
+        let written = write_move(ctx, made, &expected, &mut |_| {
+            reached = true;
+            Ok(end)
+        });
+        crate::memory::set_moving(ctx, moving);
+        let scoped = std::mem::take(&mut ctx.memory().scoped);
+        ctx.memory().putting = false;
+        ctx.set_request_floor(floor);
+        ctx.set_builds(builds);
+        ctx.set_position(position);
+        crate::memory::put_back(ctx, aside);
+        written.map(|term| term == end && !scoped)
+    });
+    if !matches!(written, Ok(true)) || !reached {
+        ctx.rewind(checkpoint);
+        return Ok(false);
+    }
+    if let Some(open) = ctx.memory().statements.last_mut() {
+        open.moves = open.moves.saturating_add(1);
+    }
+    let counts = ctx.counts_mut();
+    counts.moves += 1;
+    counts.moves_in_front += 1;
+    // What the move brought into scope is a candidate for a request made
+    // before the statement that waits, as it is where the statement is
+    // elaborated again under the move. One the statement made sees it.
+    ctx.requests_see_from(before);
+    Ok(true)
+}
+
+impl<'r> Statement<'r> {
+    /// Whether a move put in front of the statement brought the local.
+    fn holds(&self, ctx: &Ctx<'_, 'r>, local: LocalId) -> bool {
+        self.put.iter().any(|put| {
+            put.closings.iter().any(|closing| match closing {
+                Closing::Tuple(made) => made.holds(local),
+            })
+        }) && ctx.place_of(local).is_some()
     }
 }
 
@@ -616,7 +919,8 @@ pub(crate) fn write_here<'r>(
     undo(ctx, checkpoint, &made);
     made.at = ctx.origin_of_span(at.span);
     forget_undone(ctx, &mut made)?;
-    ctx.requests_see_from(ctx.locals_len());
+    let mark = ctx.mark();
+    ctx.requests_see_from(mark);
     moved(ctx, *made, expected, body, (1, Retries::Moves))
 }
 
@@ -696,8 +1000,11 @@ fn moved<'r>(
     }
     // A token that came into scope inside what was undone is gone: the
     // move stands further in, or nowhere.
-    let depth = ctx.depth();
-    if made.tokens().iter().any(|token| token.root >= depth) {
+    if made
+        .tokens()
+        .iter()
+        .any(|token| ctx.place_of(token.root).is_none())
+    {
         // A fact of two tokens that cannot be stated where they stand is
         // not stated: the statement is read again without it.
         if let Kind::Pair { fact, of, .. } = &made.kind {
@@ -897,7 +1204,10 @@ fn open_content<'r>(
                 return Err(ElabError::Core(CoreError::Malformed));
             };
             let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
-            let to = Value::Ctor(init, ctx.cx().region().run(vec![*cell, Value::var(*value)]));
+            let to = Value::Ctor(
+                init,
+                ctx.cx().region().run(vec![*cell, Value::free(*value)]),
+            );
             let proof = crate::memory::var(ctx, *same, origin)?;
             let Some((cast, cast_ty)) =
                 crate::equal_types::cast_along(ctx, origin, path, &ty, (2, &to), proof)?
@@ -910,28 +1220,28 @@ fn open_content<'r>(
                 cell: *cell,
                 held: *content,
                 now: to,
-                proof: Value::var(*same),
+                proof: Value::free(*same),
             };
-            let here = ctx.locals_len();
+            let here = ctx.mark();
             let name = ctx.made_name(&place);
             let ty_term = ctx.quote(&cast_ty)?;
-            let level = ctx.push_bound(None, name, cast_ty, None);
+            let local = ctx.push_bound(None, name, cast_ty, None);
             let token = Token {
-                root: level,
+                root: local,
                 steps: Vec::new(),
             };
             let rest =
                 crate::memory::while_opened(ctx, opened, &mut |ctx| then(ctx, token.clone()));
-            ctx.truncate_locals(here);
-            Ok(binding(
+            ctx.truncate(here);
+            let_over(
                 ctx,
-                name,
+                (name, local),
                 ty_term,
                 Written::None,
                 cast,
                 rest?,
                 origin,
-            ))
+            )
         },
     )
 }
@@ -941,14 +1251,18 @@ fn open_content<'r>(
 /// its address, `cell.ref`: the other locals of that name, its value and
 /// the token its write gave, are no part of an address.
 fn address_text<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> String {
+    // The names of the locals in scope, by place.
     let mut names = ctx.names().to_vec();
     let hidden = ctx.no_name();
     for (_, cell) in crate::memory::cell_levels(ctx) {
-        let Some(&name) = names.get(cell.0 as usize) else {
+        let Some(place) = ctx.place_of(cell) else {
             continue;
         };
-        for (level, slot) in names.iter_mut().enumerate() {
-            if *slot == name && level != cell.0 as usize {
+        let Some(&name) = names.get(place) else {
+            continue;
+        };
+        for (other, slot) in names.iter_mut().enumerate() {
+            if *slot == name && other != place {
                 *slot = hidden;
             }
         }
@@ -1097,11 +1411,11 @@ pub fn field_outside<'r>(
 fn content_variable<'r>(
     ctx: &mut Ctx<'_, 'r>,
     content: &Value<'r>,
-) -> Elab<'r, Option<(Lvl, Value<'r>, CtorId)>> {
+) -> Elab<'r, Option<(LocalId, Value<'r>, CtorId)>> {
     let Some(value) = held_value(ctx, content)? else {
         return Ok(None);
     };
-    let Value::Rigid(Head::Var(level), spine) = ctx.force(&value)? else {
+    let Value::Rigid(Head::Free(level), spine) = ctx.force(&value)? else {
         return Ok(None);
     };
     if !spine.is_empty() || ctx.cx().def(level).is_some() {
@@ -1116,7 +1430,7 @@ fn content_variable<'r>(
     {
         return Ok(None);
     }
-    let Some(ty) = ctx.local_at(level).map(|local| local.ty) else {
+    let Some(ty) = ctx.local_of(level).map(|local| local.ty) else {
         return Ok(None);
     };
     let Value::TypeCon(type_con, _) = ctx.force(&ty)? else {
@@ -1174,7 +1488,7 @@ fn cut<'r>(
     {
         let term = crate::memory::var(ctx, level, origin)?;
         let text = ctx
-            .local_at(level)
+            .local_of(level)
             .map(|local| ctx.text_of(local.name))
             .unwrap_or_default();
         return crate::matching::open_token(
@@ -1589,7 +1903,7 @@ fn holds_every_piece<'r>(
     place: &str,
     named: &[Value<'r>],
 ) -> Elab<'r, bool> {
-    ctx.probe(|ctx| {
+    crate::memory::probing(ctx, |ctx| {
         let mut tokens = named.iter();
         for one in pieces {
             let found = match one.cell {
@@ -1597,14 +1911,7 @@ fn holds_every_piece<'r>(
                     piece(ctx, made, (Taken::Access, one), place, false, None),
                     Ok(Part::Found(..))
                 ),
-                false
-                    if lus_core::check::tokens::whole_by_type(
-                        ctx.cx(),
-                        ctx.depth(),
-                        &one.ty,
-                        0,
-                    )? =>
-                {
+                false if lus_core::check::tokens::whole_by_type(ctx.cx(), Lvl(0), &one.ty, 0)? => {
                     crate::tokens::holds(ctx, &one.ty)?
                 }
                 false => match tokens.next() {
@@ -1718,9 +2025,7 @@ fn mend<'r>(
     for one in &pieces {
         let name = match one.cell {
             true => None,
-            false if lus_core::check::tokens::whole_by_type(ctx.cx(), ctx.depth(), &one.ty, 0)? => {
-                None
-            }
+            false if lus_core::check::tokens::whole_by_type(ctx.cx(), Lvl(0), &one.ty, 0)? => None,
             false => names.next(),
         };
         if let Some((_, term)) = built.iter().find(|(field, _)| *field == one.field) {
@@ -1790,13 +2095,13 @@ fn mend<'r>(
     }
     let form = ctx.cx_mut().store_mut().add_form(form);
     let value = ctx.add(Term::Form(form), origin);
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     let name = ctx.made_name(&format!("{place}.{}", taken.what()));
     let ty = ctx.quote(&made_ty)?;
-    ctx.push_bound(None, name, made_ty, None);
+    let local = ctx.push_bound(None, name, made_ty, None);
     let rest = body(ctx);
-    ctx.truncate_locals(here);
-    Ok(binding(ctx, name, ty, Written::None, value, rest?, origin))
+    ctx.truncate(here);
+    let_over(ctx, (name, local), ty, Written::None, value, rest?, origin)
 }
 
 /// A content a record is mended to, with the tokens that building it took,
@@ -2899,23 +3204,23 @@ fn frozen_again<'r>(
     let called = crate::call::apply_named(ctx, freeze, &entries, origin, FREEZE)?;
     crate::tokens::settle_statement(ctx, floor)?;
     crate::tokens::used_by_kept(ctx, path, loc, FREEZE);
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     let name = ctx.no_name();
     let ty_term = ctx.quote(&called.result)?;
-    ctx.push_bound(None, name, called.result, None);
+    let fact = ctx.push_bound(None, name, called.result, None);
     // A fact with no name is listed by where it was stated.
-    ctx.set_anonymous(crate::hypotheses::Anonymous::Statement(loc));
+    ctx.set_anonymous_at(fact, crate::hypotheses::Anonymous::Statement(loc));
     let rest = frozen_again(ctx, expected, body);
-    ctx.truncate_locals(here);
-    Ok(binding(
+    ctx.truncate(here);
+    let_over(
         ctx,
-        name,
+        (name, fact),
         ty_term,
         Written::None,
         called.term,
         rest?,
         origin,
-    ))
+    )
 }
 
 /// Writes the mend that frozen again asks of a record read through its
@@ -2953,7 +3258,7 @@ fn mended_first<'r>(
 
 /// The local that is the part of an `Access` or of a `Shell`, when its
 /// part is a variable: the part a `thaw` gave is one.
-fn part_variable<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Lvl>> {
+fn part_variable<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<LocalId>> {
     let builtins = *ctx.cx().signature().builtins();
     // An access has four arguments, and a shell five.
     for (former, arity) in [
@@ -2969,10 +3274,10 @@ fn part_variable<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<L
         let Some(part) = args.get(3) else {
             continue;
         };
-        if let Value::Rigid(Head::Var(level), spine) = ctx.force(part)?
+        if let Value::Rigid(Head::Free(local), spine) = ctx.force(part)?
             && spine.is_empty()
         {
-            return Ok(Some(level));
+            return Ok(Some(local));
         }
     }
     Ok(None)
@@ -3578,24 +3883,24 @@ fn with_fact<'r>(
     origin: Origin,
     body: Rest<'_, 'r>,
 ) -> Elab<'r, TermId> {
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     let name = ctx.no_name();
     let ty_term = ctx.quote(&ty)?;
-    ctx.push_bound(None, name, ty, Some(lus_core::ids::Mark::Erased));
+    let fact = ctx.push_bound(None, name, ty, Some(lus_core::ids::Mark::Erased));
     // A fact with no name is listed by where it was stated.
     let at = ctx.loc(origin);
-    ctx.set_anonymous(crate::hypotheses::Anonymous::Statement(at));
+    ctx.set_anonymous_at(fact, crate::hypotheses::Anonymous::Statement(at));
     let rest = body(ctx);
-    ctx.truncate_locals(here);
-    Ok(binding(
+    ctx.truncate(here);
+    let_over(
         ctx,
-        name,
+        (name, fact),
         ty_term,
         Written::Ghost,
         term,
         rest?,
         origin,
-    ))
+    )
 }
 
 /// A call of an erased function of the library with these arguments, in
@@ -3688,7 +3993,7 @@ fn block_in<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Block<
 }
 
 /// What takes the accesses a cut gave, by their locals, and makes the rest.
-type Pieces<'a, 'r> = &'a mut dyn FnMut(&mut Ctx<'_, 'r>, &[Lvl]) -> Elab<'r, TermId>;
+type Pieces<'a, 'r> = &'a mut dyn FnMut(&mut Ctx<'_, 'r>, &[LocalId]) -> Elab<'r, TermId>;
 
 /// The cut of a token at an array at `k`, around what `then` makes: the
 /// tokens at its first `k` cells and at the rest (`lang.md` 4.6), by `cut`
@@ -3880,7 +4185,7 @@ fn is_number<'r>(ctx: &Ctx<'_, 'r>, value: &Value<'r>, number: u32) -> Elab<'r, 
 fn inside_the_array<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
-    piece: Lvl,
+    piece: LocalId,
     body: Rest<'_, 'r>,
 ) -> Elab<'r, TermId> {
     let ty = local_type(ctx, piece)?;
@@ -3896,7 +4201,7 @@ fn inside_the_array<'r>(
 fn back_of_back<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
-    piece: Lvl,
+    piece: LocalId,
     body: Rest<'_, 'r>,
 ) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
@@ -3977,7 +4282,7 @@ fn sized_cells<'r>(
     block: &Block<'r>,
     cells: &Value<'r>,
 ) -> Elab<'r, Value<'r>> {
-    if matches!(ctx.force(cells)?, Value::Rigid(Head::Var(_), ref spine) if spine.is_empty()) {
+    if matches!(ctx.force(cells)?, Value::Rigid(Head::Free(_), ref spine) if spine.is_empty()) {
         return Ok(*cells);
     }
     let builtins = *ctx.cx().signature().builtins();
@@ -4091,8 +4396,8 @@ fn cells_types<'r>(ctx: &Ctx<'_, 'r>, elem: &Value<'r>) -> Elab<'r, (Value<'r>, 
 }
 
 /// The type of a local.
-pub(crate) fn local_type<'r>(ctx: &Ctx<'_, 'r>, level: Lvl) -> Elab<'r, Value<'r>> {
-    ctx.local_at(level)
+pub(crate) fn local_type<'r>(ctx: &Ctx<'_, 'r>, local: LocalId) -> Elab<'r, Value<'r>> {
+    ctx.local_of(local)
         .map(|local| local.ty)
         .ok_or(ElabError::Core(CoreError::BadId))
 }
@@ -4105,21 +4410,21 @@ pub(crate) fn bound_token<'r>(
     origin: Origin,
     body: Rest<'_, 'r>,
 ) -> Elab<'r, TermId> {
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     let name = ctx.made_name(text);
     let ty_term = ctx.quote(&ty)?;
-    ctx.push_bound(None, name, ty, None);
+    let local = ctx.push_bound(None, name, ty, None);
     let rest = body(ctx);
-    ctx.truncate_locals(here);
-    Ok(binding(
+    ctx.truncate(here);
+    let_over(
         ctx,
-        name,
+        (name, local),
         ty_term,
         Written::None,
         term,
         rest?,
         origin,
-    ))
+    )
 }
 
 /// The last steps of a cut around one cell. The cells after it are spelled
@@ -4129,7 +4434,7 @@ pub(crate) fn bound_token<'r>(
 fn after_cell<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
-    (single, rest): (Lvl, Lvl),
+    (single, rest): (LocalId, LocalId),
     (outer, index, to): (&Block<'r>, &Value<'r>, &Value<'r>),
     expected: &Value<'r>,
     body: Rest<'_, 'r>,
@@ -4177,7 +4482,7 @@ fn after_cell<'r>(
 fn as_cell<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
-    single: Lvl,
+    single: LocalId,
     (outer, index, to): (&Block<'r>, &Value<'r>, &Value<'r>),
     expected: &Value<'r>,
     body: Rest<'_, 'r>,
@@ -4230,7 +4535,7 @@ fn as_cell<'r>(
 fn one_content<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
-    (single, single_term): (Lvl, TermId),
+    (single, single_term): (LocalId, TermId),
     (outer, cells): (&Block<'r>, &Value<'r>),
     index: &Value<'r>,
 ) -> Elab<'r, (TermId, Value<'r>)> {
@@ -4279,7 +4584,7 @@ fn one_content<'r>(
 fn at_its_index<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
-    cell: Lvl,
+    cell: LocalId,
     (to, by): (&Value<'r>, &str),
     text: &str,
     body: Rest<'_, 'r>,
@@ -4371,7 +4676,12 @@ fn at_its_index<'r>(
     };
     let fact = Value::TypeCon(eq, ctx.cx().region().run(vec![ref_ty, *first, current]));
     with_fact(ctx, (proof, fact), origin, &mut |ctx| {
-        let stated = Lvl(ctx.depth().0.saturating_sub(1));
+        // The fact is the innermost local here.
+        let stated = ctx
+            .locals()
+            .last()
+            .map(|local| local.id)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
         let proof = crate::memory::var(ctx, stated, origin)?;
         let term = crate::memory::var(ctx, cell, origin)?;
         let Some((cast, cast_ty)) =
@@ -5065,7 +5375,7 @@ fn mend_two<'r>(
 fn spelled<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
-    mended: Lvl,
+    mended: LocalId,
     (front, back): (&Block<'r>, &Block<'r>),
     expected: &Value<'r>,
     then: Rest<'_, 'r>,
@@ -5487,13 +5797,13 @@ fn same_cell<'r>(
     };
     // function (j: Nat) { at_cell(T, n, base, j) }
     let nat_term = ctx.quote(&nat_ty)?;
-    let before = ctx.locals_len();
+    let before = ctx.mark();
     let name = ctx.no_name();
-    let level = ctx.push_bound(None, name, nat_ty, Some(lus_core::ids::Mark::Erased));
-    let body = applied(ctx, at_cell, vec![*elem, *cells, *base, Value::var(level)])
+    let local = ctx.push_bound(None, name, nat_ty, Some(lus_core::ids::Mark::Erased));
+    let body = applied(ctx, at_cell, vec![*elem, *cells, *base, Value::free(local)])
         .and_then(|value| ctx.quote(&value));
-    ctx.truncate_locals(before);
-    let body = body?;
+    ctx.truncate(before);
+    let body = ctx.close_over(body?, &[local])?;
     let telescope = ctx
         .cx_mut()
         .store_mut()
@@ -5917,14 +6227,14 @@ fn empty<'r>(
     crate::tokens::used_by(ctx, path, loc, EMPTY);
     let form = ctx.cx_mut().store_mut().add_form(form);
     let value = ctx.add(Term::Form(form), origin);
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     let place = crate::tokens::path_text(ctx, token.root, &token.steps);
     let name = ctx.made_name(&place);
     let ty = ctx.quote(&made_ty)?;
-    ctx.push_bound(None, name, made_ty, None);
+    let local = ctx.push_bound(None, name, made_ty, None);
     let rest = body(ctx);
-    ctx.truncate_locals(here);
-    Ok(binding(ctx, name, ty, Written::None, value, rest?, origin))
+    ctx.truncate(here);
+    let_over(ctx, (name, local), ty, Written::None, value, rest?, origin)
 }
 
 fn as_bytes<'r>(
@@ -5979,7 +6289,10 @@ fn as_bytes<'r>(
     // What follows the fact: `held` is the access `placed` gave back here,
     // and none where the fact was stated already and the token stands as
     // it did.
-    let mut rest = |ctx: &mut Ctx<'_, 'r>, held: Option<Lvl>, aligned: Lvl| -> Elab<'r, TermId> {
+    let mut rest = |ctx: &mut Ctx<'_, 'r>,
+                    held: Option<LocalId>,
+                    aligned: LocalId|
+     -> Elab<'r, TermId> {
         {
             let aligned_term = crate::memory::var(ctx, aligned, origin)?;
             let aligned_ty = local_type(ctx, aligned)?;
@@ -6332,13 +6645,13 @@ fn value_of_its_bytes<'r>(
     let held_ty = Value::TypeCon(held, ctx.cx().region().run(vec![*cell]));
     let cell_term = ctx.quote(cell)?;
     // function (item: T) { .Init(item) }
-    let before = ctx.locals_len();
+    let before = ctx.mark();
     let name = ctx.no_name();
-    let level = ctx.push_bound(None, name, *cell, Some(lus_core::ids::Mark::Erased));
-    let full = Value::Ctor(init, ctx.cx().region().run(vec![*cell, Value::var(level)]));
+    let local = ctx.push_bound(None, name, *cell, Some(lus_core::ids::Mark::Erased));
+    let full = Value::Ctor(init, ctx.cx().region().run(vec![*cell, Value::free(local)]));
     let body = ctx.quote(&full);
-    ctx.truncate_locals(before);
-    let body = body?;
+    ctx.truncate(before);
+    let body = ctx.close_over(body?, &[local])?;
     let telescope = ctx
         .cx_mut()
         .store_mut()
@@ -6382,15 +6695,15 @@ fn owed_valid<'r>(
         return Ok(None);
     };
     let goal = Value::TypeCon(valid, ctx.cx().region().run([*cell, bytes]));
-    let locals: Vec<(Lvl, Value)> = ctx
+    let locals: Vec<(LocalId, Value)> = ctx
         .locals()
         .iter()
         .filter(|local| local.kind.binds())
-        .map(|local| (local.level, local.ty))
+        .map(|local| (local.id, local.ty))
         .collect();
-    for (level, ty) in locals.into_iter().rev() {
+    for (local, ty) in locals.into_iter().rev() {
         if crate::call::converts_as_is(ctx, &ty, &goal)? {
-            let term = crate::memory::var(ctx, level, origin)?;
+            let term = crate::memory::var(ctx, local, origin)?;
             return Ok(Some(Entry::Term(term, ty)));
         }
     }

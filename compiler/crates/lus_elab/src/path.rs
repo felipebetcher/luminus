@@ -254,7 +254,7 @@ fn path_base<'r>(ctx: &mut Ctx<'_, 'r>, base: ExprId) -> Elab<'r, (TermId, Value
         let ty = local.ty;
         // A local with an address is the content of its cell where it is
         // only mentioned (`lang.md` 2.10).
-        if let Some(found) = crate::memory::name_read(ctx, origin, local.level)? {
+        if let Some(found) = crate::memory::name_read(ctx, origin, local.id)? {
             return Ok(found);
         }
         let (term, _) = ctx.local_use(at, origin)?;
@@ -469,7 +469,7 @@ fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> bool {
         return false;
     }
     match ctx.cx().store().term(term) {
-        Some(Term::Var(_) | Term::Global(_)) => true,
+        Some(Term::Var(_) | Term::Free(_) | Term::Global(_)) => true,
         Some(Term::Proj(base, ..)) => is_path(ctx, base, depth.saturating_add(1)),
         _ => false,
     }

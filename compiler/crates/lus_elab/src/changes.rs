@@ -3,13 +3,13 @@
 //! it.
 
 use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, Name, Origin, TermId};
-use lus_core::term::{LetData, Term, Written};
+use lus_core::ids::{LocalId, Name, Origin, TermId};
+use lus_core::term::{Term, Written};
 use lus_core::value::Value;
 use lus_diag::span::Loc;
 use lus_syntax::intern::Symbol;
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, LetBound};
 use crate::error::{Elab, ElabError};
 
 /// A binding the block puts after the statement being elaborated: the new
@@ -32,7 +32,7 @@ pub struct Rebind<'r> {
     /// The hidden tuple a block left and the field of it that holds the
     /// value at run time, so that it is read there, not computed again
     /// (`lang.md` 2.7).
-    pub from: Option<(Lvl, u32)>,
+    pub from: Option<(LocalId, u32)>,
 }
 
 /// Where a branch changed a local that outlives the `match`: the block
@@ -57,38 +57,33 @@ pub fn bind_rebinds<'r>(
     origin: Origin,
     body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
 ) -> Elab<'r, TermId> {
-    let locals = ctx.locals_len();
+    let locals = ctx.mark();
     let mut made = Vec::with_capacity(rebinds.len());
     for rebind in rebinds {
         let ty = ctx.quote(&rebind.ty)?;
         let value = match rebind.from {
             Some((tuple, field)) => {
-                let ix = tuple
-                    .to_index(ctx.depth())
-                    .ok_or(ElabError::Core(CoreError::BadId))?;
-                let var = ctx.add(Term::Var(ix), origin);
+                if ctx.place_of(tuple).is_none() {
+                    return Err(ElabError::Core(CoreError::BadId));
+                }
+                let var = ctx.add(Term::Free(tuple), origin);
                 let name = ctx.no_name();
                 ctx.add(Term::Proj(var, field, name), origin)
             }
             None => ctx.quote(&rebind.value)?,
         };
-        ctx.push_defined(Some(rebind.local), rebind.name, rebind.ty, rebind.value);
-        made.push((rebind.name, ty, value));
-    }
-    let result = body(ctx);
-    ctx.truncate_locals(locals);
-    let mut term = result?;
-    for (name, ty, value) in made.into_iter().rev() {
+        let local = ctx.push_defined(Some(rebind.local), rebind.name, rebind.ty, rebind.value);
         // A local keeps the value it was written in the block, which runs
         // where the program does.
-        let id = ctx.cx_mut().store_mut().add_let(LetData {
-            name,
+        made.push(LetBound {
+            name: rebind.name,
             ty,
             written: Written::None,
             value,
-            body: term,
+            local,
         });
-        term = ctx.add(Term::Let(id), origin);
     }
-    Ok(term)
+    let result = body(ctx);
+    ctx.truncate(locals);
+    ctx.bind_lets(made, result?, origin)
 }

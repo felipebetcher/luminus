@@ -18,7 +18,7 @@
 
 use lus_core::error::CoreError;
 
-use lus_core::ids::{Ix, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{Ix, LocalId, Name, Origin, TermId, TypeConId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, LetData, MatchData, Term, Written};
 use lus_core::value::Value;
@@ -29,7 +29,9 @@ use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Pat, Range, Stmt,
 use lus_syntax::intern::Symbol;
 
 use crate::changes::Branched;
-use crate::ctx::{Ctx, ErasedAs, InFront, LocalKind, Position, Stale, StaleKind};
+use crate::ctx::{
+    Ctx, ErasedAs, InFront, LetBound, LocalKind, LocalsMark, Position, Stale, StaleKind,
+};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, check_against, infer};
 use crate::hoist;
@@ -116,8 +118,7 @@ pub fn check_block<'r>(
         return made;
     }
     let list = ctx.stmt_list(stmts);
-    let outer = ctx.locals_len();
-    let depth = ctx.depth();
+    let outer = ctx.mark();
     // What a statement outside rebinds is bound after that statement, so
     // the block sets it aside. What that statement changed before the
     // block stays unbound for the whole block, past its own statements.
@@ -149,11 +150,10 @@ pub fn check_block<'r>(
     let written: Vec<crate::changes::Rebind> = match &made {
         Ok(_) => {
             let at = ctx.expr_loc(expr);
-            let mut written: Vec<crate::changes::Rebind> =
-                written_outside(ctx, (outer, depth), &left, at)?
-                    .into_iter()
-                    .map(|(rebind, _)| rebind)
-                    .collect();
+            let mut written: Vec<crate::changes::Rebind> = written_outside(ctx, outer, &left, at)?
+                .into_iter()
+                .map(|(rebind, _)| rebind)
+                .collect();
             // A local the block wrote that is not in scope here any more:
             // its value is the block's, read where the block's tuple is
             // built, and nowhere else.
@@ -161,16 +161,16 @@ pub fn check_block<'r>(
             // may have changed it (`lang.md` 2.7).
             for (sym, ty) in at_end {
                 let known = written.iter().chain(&left).any(|had| had.local == sym);
-                let Some(level) = local_level(ctx, sym) else {
+                let Some(id) = local_level(ctx, sym) else {
                     continue;
                 };
-                if known || level >= depth {
+                if known || inside(ctx, outer, id) {
                     continue;
                 }
                 written.push(crate::changes::Rebind {
                     name: ctx.name(sym),
                     ty,
-                    value: Value::var(level),
+                    value: Value::free(id),
                     branch: Some(Branched {
                         at,
                         why: NOT_A_COPY,
@@ -192,7 +192,7 @@ pub fn check_block<'r>(
         .and_then(|frame| frame.made.as_ref())
         .map(|made| made.fields.clone())
         .unwrap_or_default();
-    ctx.truncate_locals(outer);
+    ctx.truncate(outer);
     for rebind in aside {
         ctx.note_rebind(rebind);
     }
@@ -213,10 +213,10 @@ pub fn check_block<'r>(
             continue;
         };
         // A local of the block is gone with it.
-        if head >= depth {
+        if inside(ctx, outer, head) {
             continue;
         }
-        if rebind.branch.is_none() && looped.is_some_and(|level| head < level) {
+        if rebind.branch.is_none() && looped.is_some_and(|looped| ctx.stands_after(looped, head)) {
             // A loop body runs again and again, and which run is the last
             // is decided at run time: its change is one path of several,
             // as a branch's is.
@@ -261,16 +261,15 @@ const STALE_IN_A_STATEMENT: &str =
 /// frames are pushed and popped around that elaboration only, so the last frame
 /// is the innermost. `made` is set once the value of the construct is reached;
 /// for a branch, `owner` is the place in the stack of the frame that lists its
-/// body, which `left` of that frame hears. `outer` and `depth` are the number of
-/// locals and the depth where it started: anything past them is its own.
+/// body, which `left` of that frame hears. `outer` is the scope where it
+/// started: a local past it is its own.
 #[derive(Clone)]
 pub struct TupleFrame<'r> {
     /// The block.
     pub block: ExprId,
-    /// The locals in scope where it starts.
-    outer: usize,
-    /// The depth where it starts: a local under it is the block's own.
-    depth: Lvl,
+    /// The scope where it starts: a local the mark does not keep is the
+    /// block's own.
+    outer: LocalsMark,
     /// What its value made, once it is reached.
     made: Option<Tupled<'r>>,
     /// For a `match` and for each of its branches: the locals every branch
@@ -320,7 +319,7 @@ fn block_ends<'r>(ctx: &Ctx<'_, 'r>, block: ExprId, stmts: Range<StmtId>) -> Vec
 /// innermost.
 pub struct BlockEnd<'r> {
     block: ExprId,
-    outer: usize,
+    outer: LocalsMark,
     written: Vec<(Symbol, Value<'r>)>,
 }
 
@@ -369,7 +368,8 @@ fn note_block_end<'r>(ctx: &mut Ctx<'_, 'r>, block: ExprId) {
 /// (LUS2032), so each is a write, the newest first. A token the checker
 /// gave back under the name of the one it took is no write
 /// ([`crate::ctx::Local::given_back`]).
-fn names_written<'r>(ctx: &Ctx<'_, 'r>, outer: usize) -> Vec<Symbol> {
+fn names_written<'r>(ctx: &Ctx<'_, 'r>, outer: LocalsMark) -> Vec<Symbol> {
+    let outer = ctx.place_of_mark(outer);
     let mut found: Vec<Symbol> = Vec::new();
     let inner = ctx.locals().get(outer..).unwrap_or_default();
     for local in inner.iter().rev() {
@@ -401,6 +401,9 @@ fn names_written<'r>(ctx: &Ctx<'_, 'r>, outer: usize) -> Vec<Symbol> {
 struct Tupled<'r> {
     ty: Value<'r>,
     fields: Vec<crate::changes::Rebind<'r>>,
+    /// For each field, whether every branch left the same content in it,
+    /// which the field then holds with no read ([`agreed`]).
+    agreed: Vec<bool>,
 }
 
 /// The type a block in front of its statement is checked against.
@@ -497,8 +500,7 @@ fn in_front<'r>(
     };
     let mut frame = TupleFrame {
         block,
-        outer: ctx.locals_len(),
-        depth: ctx.depth(),
+        outer: ctx.mark(),
         made: None,
         fixed: None,
         branches: Vec::new(),
@@ -563,6 +565,7 @@ fn in_front<'r>(
         frame.made = Some(Tupled {
             ty: asked,
             fields: changed.iter().map(crate::loops::Carried::rebind).collect(),
+            agreed: Vec::new(),
         });
         match found {
             // Each end of a branch gives the tuple: its value, what it
@@ -610,7 +613,7 @@ fn in_front<'r>(
         let none = ctx.cx().region().run(Vec::new());
         ctx.unify(origin, &expected, &Value::TypeCon(unit, none))?;
     }
-    let Some(Tupled { ty, fields }) = frame.and_then(|frame| frame.made) else {
+    let Some(Tupled { ty, fields, agreed }) = frame.and_then(|frame| frame.made) else {
         // A loop that changes no local from outside, where the statement
         // binds nothing in front of it, was elaborated as it would be where
         // it stands: the statement reads its term, as it reads a quiet walk
@@ -635,7 +638,7 @@ fn in_front<'r>(
     // a token with one the branches were held to (`lang.md` 2.6).
     let ty_term = ctx.quote(&ty)?;
     let value = ctx.eval(term)?;
-    let locals = ctx.locals_len();
+    let locals = ctx.mark();
     // What a loop leaves is opaque: after it, a local it changed has no
     // fact (`lang.md` 2.14 "Writes").
     // A `match` or a block that runs an action gives a new value, which
@@ -649,13 +652,13 @@ fn in_front<'r>(
     for (at, mut rebind) in fields.into_iter().enumerate() {
         // Every branch of a `match` left the same value: it is that value
         // after the `match` (`lang.md` 2.7).
-        if rebind.from.is_some() {
+        if agreed.get(at).copied().unwrap_or(false) {
             rebind.from = None;
             rebinds.push(rebind);
             continue;
         }
         let field = u32::try_from(at + 1).unwrap_or(u32::MAX);
-        let var = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
+        let var = ctx.add(Term::Free(tuple), origin);
         let name = ctx.no_name();
         let read = ctx.add(Term::Proj(var, field, name), origin);
         rebind.value = ctx.eval(read)?;
@@ -664,16 +667,15 @@ fn in_front<'r>(
     }
     let made = crate::changes::bind_rebinds(ctx, rebinds, origin, body);
     ctx.set_in_front(block, None);
-    ctx.truncate_locals(locals);
-    let rest = made?;
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
+    ctx.truncate(locals);
+    let bound = LetBound {
         name: crate::content::HIDDEN,
         ty: ty_term,
         written: Written::None,
         value: term,
-        body: rest,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+        local: tuple,
+    };
+    ctx.bind_lets(vec![bound], made?, origin)
 }
 
 /// Marks each field of a `match`'s tuple that every branch left the same,
@@ -689,10 +691,11 @@ fn agreed<'r>(ctx: &mut Ctx<'_, 'r>, frame: &mut TupleFrame<'r>) -> Elab<'r, ()>
         return Ok(());
     }
     let at = lus_core::conv::ConvAt {
-        depth: ctx.depth(),
+        depth: Lvl(0),
         mode: lus_core::conv::ConvMode::Full,
         origin: Origin::CHECKER,
     };
+    made.agreed = vec![false; made.fields.len()];
     for (place, rebind) in made.fields.iter_mut().enumerate() {
         // A value of class `1` moves into the tuple, and only the field
         // holds it after.
@@ -733,7 +736,9 @@ fn agreed<'r>(ctx: &mut Ctx<'_, 'r>, frame: &mut TupleFrame<'r>) -> Elab<'r, ()>
         }
         if same {
             rebind.value = first;
-            rebind.from = Some((Lvl(0), 0));
+            if let Some(slot) = made.agreed.get_mut(place) {
+                *slot = true;
+            }
         }
     }
     Ok(())
@@ -776,17 +781,21 @@ pub fn nested<'r>(
     }
     let marks = ctx.changes_mark();
     let uses = ctx.token_uses_len();
-    let depth = ctx.depth();
+    let before = ctx.mark();
     let made = make(ctx);
     let failed = match made {
         Ok((term, ty)) => {
             let changed = ctx.changes_mark() > marks;
-            let used = ctx
-                .token_uses()
-                .iter()
-                .skip(uses)
-                .any(|one| one.root < depth);
-            let new = lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)?;
+            let used = ctx.token_uses().iter().skip(uses).any(|one| {
+                ctx.local_of(one.root)
+                    .is_some_and(|local| before.keeps(local))
+            });
+            let new = lus_core::eval::gives_a_new_value(
+                ctx.cx(),
+                &lus_core::value::Env::empty(),
+                term,
+                0,
+            )?;
             if !changed && !used && !new {
                 return Ok((term, ty));
             }
@@ -798,7 +807,7 @@ pub fn nested<'r>(
         Err(error) => Some(Box::new(error)),
     };
     if let Some(expected) = expected
-        && let Some(ty) = settled(ctx, expected, depth, 0)?
+        && let Some(ty) = settled(ctx, expected, before, 0)?
     {
         ctx.note_bind_type(expr, ty);
     }
@@ -870,21 +879,20 @@ pub fn read_in_front<'r>(
     let (term, found) = infer(ctx, expr)?;
     let ty_term = ctx.quote(&found)?;
     let value = ctx.eval(term)?;
-    let locals = ctx.locals_len();
-    let level = bring(ctx, None, crate::content::HIDDEN, found, term, value)?;
-    ctx.set_in_front(expr, Some(InFront::Part(level, found)));
+    let locals = ctx.mark();
+    let local = bring(ctx, None, crate::content::HIDDEN, found, term, value)?;
+    ctx.set_in_front(expr, Some(InFront::Part(local, found)));
     let made = body(ctx);
     ctx.set_in_front(expr, None);
-    ctx.truncate_locals(locals);
-    let inner = made?;
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
+    ctx.truncate(locals);
+    let bound = LetBound {
         name: crate::content::HIDDEN,
         ty: ty_term,
         written: Written::None,
         value: term,
-        body: inner,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+        local,
+    };
+    ctx.bind_lets(vec![bound], made?, origin)
 }
 
 /// A block in front of its statement, elaborated as the one branch of a
@@ -948,7 +956,7 @@ fn match_walk<'r>(
     ctx.counts_mut().walks += 1;
     let checkpoint = ctx.checkpoint();
     let marks = ctx.changes_mark();
-    let depth = ctx.depth();
+    let outer = ctx.mark();
     let tokens = ctx.tokens_made();
     // What the point of the statement binds in front of it runs before the
     // `match`, which is elaborated again under it (`lang.md` 2.7): a walk
@@ -967,8 +975,8 @@ fn match_walk<'r>(
     };
     let changes = ctx.take_rebinds(marks);
     let carried = match made {
-        Ok(_) => crate::loops::carried_changes(ctx, depth, &[], &changes)
-            .and_then(|carried| left_types(ctx, block, depth, carried, &changes)),
+        Ok(_) => crate::loops::carried_changes(ctx, outer, &[], &changes)
+            .and_then(|carried| left_types(ctx, block, outer, carried, &changes)),
         Err(_) => Ok(Vec::new()),
     };
     let brought = ctx.tokens_made() != tokens;
@@ -1017,7 +1025,7 @@ fn match_walk<'r>(
 fn left_types<'r>(
     ctx: &mut Ctx<'_, 'r>,
     block: ExprId,
-    depth: Lvl,
+    outer: crate::ctx::LocalsMark,
     mut carried: Vec<crate::loops::Carried<'r>>,
     changes: &[crate::changes::Rebind<'r>],
 ) -> Elab<'r, Vec<crate::loops::Carried<'r>>> {
@@ -1031,9 +1039,9 @@ fn left_types<'r>(
         }
         // A type that names a local of a branch that has ended is no type
         // here.
-        let left = match settled(ctx, &rebind.ty, depth, 0)? {
+        let left = match settled(ctx, &rebind.ty, outer, 0)? {
             Some(ty) => Some(ty),
-            None => match settled_match(ctx, &rebind.ty, depth) {
+            None => match settled_match(ctx, &rebind.ty, outer) {
                 Err(ElabError::Core(lus_core::error::CoreError::BadId)) => None,
                 made => made?,
             },
@@ -1114,8 +1122,7 @@ pub fn enter_branch<'r>(
     let value = ctx.eval_in(&fields.env, first)?;
     let frame = TupleFrame {
         block: body,
-        outer: ctx.locals_len(),
-        depth: ctx.depth(),
+        outer: ctx.mark(),
         made: None,
         fixed: Some(fixed),
         branches: Vec::new(),
@@ -1157,10 +1164,7 @@ pub fn in_front_value<'r>(
         _ => return Ok(None),
     };
     let origin = ctx.origin_of_expr(block);
-    let ix = level
-        .to_index(ctx.depth())
-        .ok_or(ElabError::Core(CoreError::BadId))?;
-    let var = ctx.add(Term::Var(ix), origin);
+    let var = ctx.add(Term::Free(level), origin);
     let name = ctx.no_name();
     let value = ctx.add(Term::Proj(var, 0, name), origin);
     // The value moves out of the tuple here, so a token in it is found
@@ -1193,10 +1197,7 @@ pub fn bound_part_use<'r>(
         return Err(crate::call::action_not_in_code(ctx, expr));
     }
     let origin = ctx.origin_of_expr(expr);
-    let ix = level
-        .to_index(ctx.depth())
-        .ok_or(ElabError::Core(CoreError::BadId))?;
-    Ok(Some((ctx.add(Term::Var(ix), origin), ty)))
+    Ok(Some((ctx.add(Term::Free(level), origin), ty)))
 }
 
 /// A type as it stands once every unknown in it is solved, when it is made
@@ -1218,7 +1219,7 @@ pub fn bound_part_use<'r>(
 pub(crate) fn settled<'r>(
     ctx: &mut Ctx<'_, 'r>,
     ty: &Value<'r>,
-    depth: Lvl,
+    depth: LocalsMark,
     rec: u32,
 ) -> Elab<'r, Option<Value<'r>>> {
     use lus_core::value::{Elim, Head, Spine};
@@ -1247,7 +1248,7 @@ pub(crate) fn settled<'r>(
         }
         Value::Rigid(head, spine) => {
             let below = match head {
-                Head::Var(level) => *level < depth,
+                Head::Free(id) => ctx.local_of(*id).is_some_and(|local| depth.keeps(local)),
                 Head::Global(_) => true,
                 _ => false,
             };
@@ -1298,21 +1299,21 @@ pub(crate) fn settled<'r>(
 fn settled_match<'r>(
     ctx: &mut Ctx<'_, 'r>,
     value: &Value<'r>,
-    depth: Lvl,
+    depth: LocalsMark,
 ) -> Elab<'r, Option<Value<'r>>> {
-    let here = ctx.depth();
     let term = ctx.quote(value)?;
     if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some() {
         return Ok(None);
     }
-    for ix in lus_core::strict::variables_named(ctx.cx(), term, here)? {
-        let below = here
-            .0
-            .checked_sub(ix.saturating_add(1))
-            .is_some_and(|level| level < depth.0);
-        if !below {
-            return Ok(None);
-        }
+    // A local the mark does not keep is named where closing over it
+    // changes the term.
+    let later: Vec<LocalId> = ctx
+        .locals_since(depth)
+        .iter()
+        .map(|local| local.id)
+        .collect();
+    if ctx.close_over(term, &later)? != term {
+        return Ok(None);
     }
     let made = ctx.eval(term)?;
     ctx.note_kept_terms();
@@ -1325,7 +1326,7 @@ fn settled_call<'r>(
     ctx: &mut Ctx<'_, 'r>,
     id: lus_core::ids::GlobalId,
     spine: &[lus_core::value::Elim<'r>],
-    depth: Lvl,
+    depth: LocalsMark,
     rec: u32,
 ) -> Elab<'r, Option<Value<'r>>> {
     let head = ctx.add(Term::Global(id), Origin::CHECKER);
@@ -1346,7 +1347,7 @@ fn settled_call<'r>(
 fn settled_all<'r>(
     ctx: &mut Ctx<'_, 'r>,
     list: &[Value<'r>],
-    depth: Lvl,
+    depth: LocalsMark,
     rec: u32,
 ) -> Elab<'r, Option<Vec<Value<'r>>>> {
     let mut made = Vec::with_capacity(list.len());
@@ -1382,7 +1383,7 @@ fn tupled<'r>(
     }
     let at = ctx.expr_loc(block);
     let mut fields: Vec<(crate::changes::Rebind, TermId)> = Vec::new();
-    for (mut rebind, term) in written_outside(ctx, (frame.outer, frame.depth), &[], at)? {
+    for (mut rebind, term) in written_outside(ctx, frame.outer, &[], at)? {
         // A record left invalid in the middle of a change is no value: it
         // leaves as before, and a read of it after is refused.
         let Some(term) = term else {
@@ -1394,30 +1395,18 @@ fn tupled<'r>(
     if fields.is_empty() {
         return Ok(value);
     }
-    let locals = ctx.locals_len();
     let mut binders = Vec::with_capacity(fields.len() + 1);
     let mut terms = Vec::with_capacity(fields.len() + 1);
     let first = ctx.quote(expected)?;
     binders.push(Binder::new(ctx.no_name(), first, Written::None, false));
     terms.push(value);
-    ctx.push_bound(None, crate::content::HIDDEN, *expected, None);
-    // Each field's type is read under the fields before it, as a telescope's
-    // binder is.
-    let mut made = Ok(());
+    // Each field's type names the locals of the scope and no field before
+    // it, so it is written as it is, under the binders before it.
     for (rebind, term) in &fields {
-        let ty = match ctx.quote(&rebind.ty) {
-            Ok(ty) => ty,
-            Err(error) => {
-                made = Err(error);
-                break;
-            }
-        };
+        let ty = ctx.quote(&rebind.ty)?;
         binders.push(Binder::new(rebind.name, ty, Written::None, false));
         terms.push(*term);
-        ctx.push_bound(None, rebind.name, rebind.ty, None);
     }
-    ctx.truncate_locals(locals);
-    made?;
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     let tuple_ty = ctx.add(Term::TupleTy(telescope, None), origin);
     let tuple = crate::loops::value_first(
@@ -1430,7 +1419,11 @@ fn tupled<'r>(
     let ty = ctx.eval(tuple_ty)?;
     let fields = fields.into_iter().map(|(rebind, _)| rebind).collect();
     if let Some(frame) = ctx.tuple_frames().last_mut() {
-        frame.made = Some(Tupled { ty, fields });
+        frame.made = Some(Tupled {
+            ty,
+            fields,
+            agreed: Vec::new(),
+        });
     }
     Ok(tuple)
 }
@@ -1466,7 +1459,11 @@ fn branch_tuple<'r>(
     let fields = fixed.iter().map(crate::loops::Carried::rebind).collect();
     let frames = ctx.tuple_frames();
     if let Some(frame) = frames.last_mut() {
-        frame.made = Some(Tupled { ty, fields });
+        frame.made = Some(Tupled {
+            ty,
+            fields,
+            agreed: Vec::new(),
+        });
     }
     // The `match` the branch is in hears what it left.
     let owner = frames.last().and_then(|frame| frame.owner);
@@ -1499,7 +1496,11 @@ pub fn front_made<'r>(
         .filter(|frame| frame.block == expr && frame.made.is_none())
     {
         Some(frame) => {
-            frame.made = Some(Tupled { ty, fields });
+            frame.made = Some(Tupled {
+                ty,
+                fields,
+                agreed: Vec::new(),
+            });
             true
         }
         None => false,
@@ -1536,10 +1537,16 @@ fn in_the_tuple<'r>(
 const NOT_A_COPY: &str =
     "a value written inside a block to a local from outside it that is not a name or a literal";
 
-/// The level of the local of that name in scope, when it binds one.
-fn local_level<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol) -> Option<Lvl> {
+/// The local of that name in scope, when it binds one.
+fn local_level<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol) -> Option<LocalId> {
     let local = ctx.local(ctx.lookup_local(sym)?)?;
-    local.kind.binds().then_some(local.level)
+    local.kind.binds().then_some(local.id)
+}
+
+/// Whether a local came into scope past the mark: one of the scope that
+/// opened there. A local out of scope is no local of it.
+fn inside<'r>(ctx: &Ctx<'_, 'r>, mark: LocalsMark, id: LocalId) -> bool {
+    ctx.local_of(id).is_some_and(|local| !mark.keeps(local))
 }
 
 /// The new values of the locals from outside a block that the block
@@ -1548,7 +1555,7 @@ fn local_level<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol) -> Option<Lvl> {
 /// already, and newer.
 fn written_outside<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    (outer, depth): (usize, Lvl),
+    outer: LocalsMark,
     left: &[crate::changes::Rebind<'r>],
     at: Loc,
 ) -> Elab<'r, Vec<(crate::changes::Rebind<'r>, Option<TermId>)>> {
@@ -1570,16 +1577,15 @@ fn written_outside<'r>(
         let Some(ty) = ty else {
             continue;
         };
-        made.push((local_rebind(ctx, sym, (ty, value), depth, at), Some(term)));
+        made.push((local_rebind(ctx, sym, (ty, value), outer, at), Some(term)));
     }
-    for level in opened {
-        if level >= depth {
+    for id in opened {
+        if ctx.local_of(id).is_none_or(|local| !outer.keeps(local)) {
             continue;
         }
         let Some(sym) = ctx
-            .locals()
-            .iter()
-            .find(|local| local.kind.binds() && local.level == level)
+            .local_of(id)
+            .filter(|local| local.kind.binds())
             .and_then(|local| local.sym)
         else {
             continue;
@@ -1596,22 +1602,20 @@ fn written_outside<'r>(
         // one that is not a value of a type here is not bound after the
         // block, and a read of it there is refused.
         let whole = ctx.attempt(|ctx| {
-            let (term, ty) = crate::opened::rebound_value(ctx, Origin::CHECKER, level, None)?;
+            let (term, ty) = crate::opened::rebound_value(ctx, Origin::CHECKER, id, None)?;
             Ok((ty, ctx.eval(term)?, term))
         });
         let (ty, value, copy) = match whole {
             Ok((ty, value, term)) => (ty, value, Some(term)),
             Err(_) => {
                 let ty = ctx
-                    .locals()
-                    .iter()
-                    .find(|local| local.kind.binds() && local.level == level)
+                    .local_of(id)
                     .map(|local| local.ty)
                     .ok_or(ElabError::Core(CoreError::BadId))?;
-                (ty, Value::var(level), None)
+                (ty, Value::free(id), None)
             }
         };
-        let mut rebind = local_rebind(ctx, sym, (ty, value), depth, at);
+        let mut rebind = local_rebind(ctx, sym, (ty, value), outer, at);
         if copy.is_none() {
             rebind.branch = Some(Branched {
                 at,
@@ -1631,11 +1635,11 @@ fn local_rebind<'r>(
     ctx: &mut Ctx<'_, 'r>,
     sym: Symbol,
     (ty, value): (Value<'r>, Value<'r>),
-    depth: Lvl,
+    outer: LocalsMark,
     at: Loc,
 ) -> crate::changes::Rebind<'r> {
     let name = ctx.name(sym);
-    let branch = (!copies(&value, depth)).then_some(Branched {
+    let branch = (!copies(ctx, &value, outer)).then_some(Branched {
         at,
         why: NOT_A_COPY,
     });
@@ -1652,10 +1656,10 @@ fn local_rebind<'r>(
 /// Whether a value is a copy of what is in scope outside the block, which
 /// runs again at no cost and with no effect: a variable from outside, a
 /// literal, a type, or a constructor or a tuple of those.
-fn copies<'r>(value: &Value<'r>, depth: Lvl) -> bool {
+fn copies<'r>(ctx: &Ctx<'_, 'r>, value: &Value<'r>, outer: LocalsMark) -> bool {
     match value {
-        Value::Rigid(lus_core::value::Head::Var(level), spine) => {
-            *level < depth && spine.is_empty()
+        Value::Rigid(lus_core::value::Head::Free(id), spine) => {
+            spine.is_empty() && ctx.local_of(*id).is_some_and(|local| outer.keeps(local))
         }
         // A top-level definition read whole is a constant.
         Value::Rigid(lus_core::value::Head::Global(_), spine)
@@ -1663,7 +1667,7 @@ fn copies<'r>(value: &Value<'r>, depth: Lvl) -> bool {
         Value::Integer(..) | Value::Nat(_) | Value::Str(_) => true,
         Value::Sort(..) | Value::TypeCon(..) | Value::Pi(..) | Value::TupleTy(..) => true,
         Value::Ctor(_, items) | Value::Tuple(_, items) => {
-            items.iter().all(|item| copies(item, depth))
+            items.iter().all(|item| copies(ctx, item, outer))
         }
         _ => false,
     }
@@ -1674,14 +1678,14 @@ fn copies<'r>(value: &Value<'r>, depth: Lvl) -> bool {
 /// statement after it cannot bind.
 fn reads_outside<'r>(ctx: &mut Ctx<'_, 'r>, rebind: &crate::changes::Rebind<'r>) -> Elab<'r, bool> {
     let fits = |ctx: &mut Ctx<'_, 'r>, value: &Value<'r>| match ctx.quote(value) {
-        Ok(_) => Ok(true),
+        Ok(term) => ctx.stands_in_scope(term),
         Err(ElabError::Core(lus_core::error::CoreError::BadId)) => Ok(false),
         Err(error) => Err(error),
     };
     Ok(fits(ctx, &rebind.ty)? && fits(ctx, &rebind.value)?)
 }
 
-/// The level of the name of the innermost `loop` in scope, if any.
+/// The name of the innermost `loop` in scope, if any.
 ///
 /// # Cost
 ///
@@ -1690,12 +1694,12 @@ fn reads_outside<'r>(ctx: &mut Ctx<'_, 'r>, rebind: &crate::changes::Rebind<'r>)
 /// # Called by
 ///
 /// [`check_block`], `crate::checker_call::stand`.
-pub(crate) fn innermost_loop<'r>(ctx: &Ctx<'_, 'r>) -> Option<lus_core::ids::Lvl> {
+pub(crate) fn innermost_loop<'r>(ctx: &Ctx<'_, 'r>) -> Option<LocalId> {
     ctx.locals()
         .iter()
         .rev()
         .find(|local| matches!(local.kind, crate::ctx::LocalKind::SelfLoop(_)))
-        .map(|local| local.level)
+        .map(|local| local.id)
 }
 
 /// `{ stmts }` with no type to go by: the block gets a fresh unknown for its
@@ -2169,7 +2173,7 @@ pub(crate) fn exited_end<'r>(
         return Ok(None);
     };
     let bare = matches!(ctx.force(ty)?, Value::TypeCon(id, _) if id == exited);
-    let depth = ctx.depth();
+    let depth = Lvl(0);
     // The calls bound in front of the value run first.
     let store = ctx.cx().store();
     let mut at = term;
@@ -2185,7 +2189,7 @@ pub(crate) fn exited_end<'r>(
             .match_data(id)
             .filter(|data| data.type_con == Some(exited) && data.branches.is_empty())
             .map(|data| data.scrutinee),
-        Some(Term::Var(_) | Term::Proj(..)) if bare => Some(at),
+        Some(Term::Var(_) | Term::Free(_) | Term::Proj(..)) if bare => Some(at),
         // A call is bound first, as a scrutinee that runs is (`lang.md`
         // 2.6).
         _ if bare => {
@@ -2253,6 +2257,16 @@ fn exited_inside<'r>(
         Some(Term::Var(ix)) => {
             return Ok(is_exited_var(ctx, ix, (exited, lets))?.then_some(term));
         }
+        Some(Term::Free(id)) => {
+            let Some(local) = ctx
+                .local_of(id)
+                .filter(|local| matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_)))
+            else {
+                return Ok(None);
+            };
+            let is = matches!(ctx.force(&local.ty)?, Value::TypeCon(found, _) if found == exited);
+            return Ok(is.then_some(term));
+        }
         Some(Term::App(fun, args)) if matches!(store.term(fun), Some(Term::Ctor(_))) => args,
         Some(Term::Tuple(_, fields)) => fields,
         _ => return Ok(None),
@@ -2267,7 +2281,7 @@ fn exited_inside<'r>(
 
 /// Whether the variable `ix`, under the bindings `lets` in front of the
 /// value, is of type `Exited`: a binding of them by the type it is written
-/// with, a local of the scope by its type.
+/// with.
 fn is_exited_var<'r>(
     ctx: &Ctx<'_, 'r>,
     ix: Ix,
@@ -2285,20 +2299,7 @@ fn is_exited_var<'r>(
         };
         return Ok(matches!(head, Some(Term::TypeCon(id)) if id == exited));
     }
-    let outer = from_inner - lets.len();
-    let Some(level) = (ctx.depth().0 as usize).checked_sub(outer) else {
-        return Ok(false);
-    };
-    for local in ctx.locals().iter().rev() {
-        if local.level.0 as usize == level
-            && matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_))
-        {
-            return Ok(matches!(ctx.force(&local.ty)?, Value::TypeCon(id, _) if id == exited));
-        }
-        if (local.level.0 as usize) < level {
-            break;
-        }
-    }
+    // A local of the scope is written `Term::Free`, never by an index.
     Ok(false)
 }
 
@@ -2502,21 +2503,21 @@ pub(crate) fn bring<'r>(
     ty: Value<'r>,
     term: TermId,
     made: Value<'r>,
-) -> Elab<'r, Lvl> {
-    if lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)? {
+) -> Elab<'r, LocalId> {
+    if lus_core::eval::gives_a_new_value(ctx.cx(), &lus_core::value::Env::empty(), term, 0)? {
         return Ok(ctx.push_bound(sym, name, ty, None));
     }
     // A path from a local held at `0` is no value of the program: it holds
     // no token to move, and its tokens stay where they are (`lang.md` 4.6).
     let erased = crate::tokens::path_of(ctx, term)
-        .and_then(|(root, _)| ctx.local_at(root))
+        .and_then(|(root, _)| ctx.local_of(root))
         .is_some_and(|local| local.mark == Some(lus_core::ids::Mark::Erased));
-    let level = ctx.push_defined(sym, name, ty, made);
+    let local = ctx.push_defined(sym, name, ty, made);
     // The core binds it too, so a value that is a path moves into it.
     if !erased {
         ctx.mark_moved_in();
     }
-    Ok(level)
+    Ok(local)
 }
 
 /// The expressions of a statement that a hoist point covers. The declared type
@@ -2620,7 +2621,7 @@ fn one_statement<'r>(
                 // before it, so what it asks is found first (`lang.md` 4.6).
                 let floor = ctx.request_floor();
                 crate::tokens::settle_statement(ctx, floor)?;
-                let first = ctx.locals_len();
+                let first = ctx.mark();
                 let nodes = scope_nodes(rest, tail);
                 let mut body = |ctx: &mut Ctx<'_, 'r>| {
                     crate::memory::with_cells(ctx, first, &nodes, block, origin, &mut |ctx| {
@@ -2643,7 +2644,8 @@ fn one_statement<'r>(
             // A binding is its value, and a literal where a type names it
             // is the list of its full cells (`lang.md` 2.10).
             let made = crate::content::as_named(ctx, &scrutinee_ty, written_value)?;
-            bring(ctx, Some(bound.sym), text, scrutinee_ty, scrutinee, made)?;
+            let first = ctx.mark();
+            let local = bring(ctx, Some(bound.sym), text, scrutinee_ty, scrutinee, made)?;
             if written == Written::Ghost {
                 ctx.mark_erased();
             }
@@ -2652,20 +2654,15 @@ fn one_statement<'r>(
             if ty_declares_a_constant(ctx, stmt) {
                 ctx.mark_constant(written_value);
                 let body = statements(ctx, block, rest, tail, expected)?;
-                return Ok(binding_term(
-                    ctx, text, ty, written, scrutinee, body, origin,
-                ));
+                return binding_term(ctx, text, ty, written, scrutinee, body, local, origin);
             }
             // A local whose address is taken in the rest of the block, or
             // that holds an array, is a cell from here (`lang.md` 2.10).
-            let first = ctx.locals_len().saturating_sub(1);
             let nodes = scope_nodes(rest, tail);
             let body = crate::memory::with_cells(ctx, first, &nodes, block, origin, &mut |ctx| {
                 statements(ctx, block, rest, tail, expected)
             })?;
-            Ok(binding_term(
-                ctx, text, ty, written, scrutinee, body, origin,
-            ))
+            binding_term(ctx, text, ty, written, scrutinee, body, local, origin)
         }
         // A statement is never the value of its block: that is the tail
         // (`lang.md` 2.1).
@@ -2752,20 +2749,12 @@ fn one_statement<'r>(
             let text = ctx.name(base.sym);
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
-            bring(ctx, Some(base.sym), text, scrutinee_ty, scrutinee, made)?;
+            let local = bring(ctx, Some(base.sym), text, scrutinee_ty, scrutinee, made)?;
             if constant {
                 ctx.mark_constant(made);
             }
             let body = statements(ctx, block, rest, tail, expected)?;
-            Ok(binding_term(
-                ctx,
-                text,
-                ty,
-                Written::None,
-                scrutinee,
-                body,
-                origin,
-            ))
+            binding_term(ctx, text, ty, Written::None, scrutinee, body, local, origin)
         }
         // The parser leaves nothing else in a block, and a file it could not
         // read is not checked.
@@ -2783,9 +2772,13 @@ fn one_statement<'r>(
 /// layout (`lang.md` 2.10), as 3.1 decides the lengths of their arrays. A type
 /// that still holds an unknown fits, and its check is left to the core.
 fn fits<'r>(ctx: &mut Ctx<'_, 'r>, from: &Value<'r>, to: &Value<'r>) -> Elab<'r, bool> {
-    let mut locals = ctx.scope_locals();
+    // The typing of the core reads the locals in scope as binders of its
+    // own, so both types are read over those binders.
+    let crate::ctx::TypingScope { mut locals, ids } = ctx.typing_scope()?;
+    let from = ctx.in_levels(from, &ids)?;
+    let to = ctx.in_levels(to, &ids)?;
     let (cx, levels) = ctx.core_mut();
-    match lus_core::check::typing::same_layout(cx, levels, &mut locals, from, to) {
+    match lus_core::check::typing::same_layout(cx, levels, &mut locals, &from, &to) {
         Ok(answer) => Ok(answer),
         Err(lus_core::error::CoreError::Malformed | lus_core::error::CoreError::BadId) => Ok(true),
         Err(error) => Err(error.into()),
@@ -3088,19 +3081,11 @@ fn fact_of_statement<'r>(
     let (expr, term, ty) = value;
     let ty_term = ctx.quote(&ty)?;
     let made = ctx.eval(term)?;
-    bring(ctx, None, name, ty, term, made)?;
+    let local = bring(ctx, None, name, ty, term, made)?;
     let at = ctx.expr_loc(expr);
     ctx.set_anonymous(Anonymous::Statement(at));
     let body = rest(ctx)?;
-    Ok(binding_term(
-        ctx,
-        name,
-        ty_term,
-        Written::None,
-        term,
-        body,
-        origin,
-    ))
+    binding_term(ctx, name, ty_term, Written::None, term, body, local, origin)
 }
 
 /// Whether `_ = e;` binds a fact: its value is of a goal form of 3.1. Such a
@@ -3110,7 +3095,8 @@ fn is_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
     decides_a_hole(ctx.cx(), ty, 0).is_some()
 }
 
-/// One binding around the rest of the block.
+/// One binding of `local` around the rest of the block.
+#[allow(clippy::too_many_arguments)]
 fn binding_term<'r>(
     ctx: &mut Ctx<'_, 'r>,
     name: Name,
@@ -3118,16 +3104,17 @@ fn binding_term<'r>(
     written: Written,
     value: TermId,
     body: TermId,
+    local: LocalId,
     origin: Origin,
-) -> TermId {
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
+) -> Elab<'r, TermId> {
+    let bound = LetBound {
         name,
         ty,
         written,
         value,
-        body,
-    });
-    ctx.add(Term::Let(id), origin)
+        local,
+    };
+    ctx.bind_lets(vec![bound], body, origin)
 }
 
 /// The value of a binding, its type and the mark written on it: with a

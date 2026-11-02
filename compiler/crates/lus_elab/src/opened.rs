@@ -9,7 +9,7 @@
 //! **A rebind never writes over what an outer scope opened.** It pushes a new
 //! record that copies the innermost one and changes one field, so leaving a
 //! branch or a body puts the outer state back by itself: the records are
-//! scoped like the locals and `Ctx::truncate_locals` drops them.
+//! scoped like the locals and `Ctx::truncate` drops them.
 //!
 //! **A record is its fields** (`lang.md` 2.10), so `v` as a whole is no
 //! variable once something in it was rebound: it is the constructor of its
@@ -20,15 +20,15 @@
 
 use lus_core::error::CoreError;
 use lus_core::eval::project;
-use lus_core::ids::{Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
-use lus_core::term::{Binder, LetData, Term, Written};
+use lus_core::ids::{LocalId, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Args, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Ident, StmtId};
 
 use crate::closest::closest;
-use crate::ctx::{Ctx, Opened, OpenedField, Position};
+use crate::ctx::{Ctx, LetBound, Opened, OpenedField, Position};
 use crate::error::{Elab, ElabError};
 use crate::path::{self, Field, MAX_PATH, Selector};
 
@@ -66,17 +66,17 @@ fn rebind_at<'r>(
     let name = ctx.no_name();
     // The value of a rebind is a binding of the block, as `x = e;` is: it has
     // no name of the source, and only the opened record reaches it.
-    let level = ctx.push_defined(None, name, *value_ty, made);
-    open_with(ctx, place, level);
+    let local = ctx.push_defined(None, name, *value_ty, made);
+    open_with(ctx, place, local);
     let body = body(ctx)?;
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
+    let bound = LetBound {
         name,
         ty,
         written: Written::None,
         value,
-        body,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
+        local,
+    };
+    ctx.bind_lets(vec![bound], body, origin)
 }
 
 /// Where a rebind put one field, when it put it in a local of its own.
@@ -127,7 +127,7 @@ pub fn read_field<'r>(
 pub fn read_whole<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    local: Lvl,
+    local: LocalId,
     expected: Option<&Value<'r>>,
 ) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     let Some(opened) = ctx.opened_record(local).cloned() else {
@@ -138,10 +138,7 @@ pub fn read_whole<'r>(
     let Some(ty) = level_type(ctx, local) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Some(ix) = local.to_index(ctx.depth()) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let base = ctx.add(Term::Var(ix), origin);
+    let base = ctx.add(Term::Free(local), origin);
     let base_value = ctx.eval(base)?;
     let made = whole(ctx, origin, base, &opened, (&base_value, &ty, expected))?;
     Ok(Some(made))
@@ -169,12 +166,12 @@ fn opened_field<'r>(ctx: &Ctx<'_, 'r>, base: TermId, field: u32) -> Option<Opene
 /// The local a path starts at and the fields it goes through, the one nearest
 /// the root first. Anything that is no variable and no projection of one
 /// starts no path.
-fn chain_of<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> Option<(Lvl, Vec<u32>)> {
+fn chain_of<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> Option<(LocalId, Vec<u32>)> {
     if depth >= MAX_PATH {
         return None;
     }
     match ctx.cx().store().term(term) {
-        Some(Term::Var(ix)) => Some((Lvl::of_index(ctx.depth(), ix)?, Vec::new())),
+        Some(Term::Free(id)) => Some((id, Vec::new())),
         Some(Term::Proj(base, number, _)) => {
             let (root, mut chain) = chain_of(ctx, base, depth.saturating_add(1))?;
             chain.push(number);
@@ -204,15 +201,12 @@ fn step<'r>(
 fn local_value<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    level: Lvl,
+    level: LocalId,
 ) -> Elab<'r, (TermId, Value<'r>)> {
     let Some(ty) = level_type(ctx, level) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Some(ix) = level.to_index(ctx.depth()) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    Ok((ctx.add(Term::Var(ix), origin), ty))
+    Ok((ctx.add(Term::Free(level), origin), ty))
 }
 
 /// What a field a rebind put in a local reads as: the variable of that local,
@@ -223,7 +217,7 @@ fn local_value<'r>(
 pub(crate) fn rebound_value<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    level: Lvl,
+    level: LocalId,
     expected: Option<&Value<'r>>,
 ) -> Elab<'r, (TermId, Value<'r>)> {
     let (term, ty) = local_value(ctx, origin, level)?;
@@ -235,20 +229,20 @@ pub(crate) fn rebound_value<'r>(
 }
 
 /// The type of the binder at a level.
-fn level_type<'r>(ctx: &Ctx<'_, 'r>, level: Lvl) -> Option<Value<'r>> {
+fn level_type<'r>(ctx: &Ctx<'_, 'r>, level: LocalId) -> Option<Value<'r>> {
     ctx.locals()
         .iter()
         .rev()
-        .find(|local| local.kind.binds() && local.level == level)
+        .find(|local| local.kind.binds() && local.id == level)
         .map(|local| local.ty)
 }
 
 /// The name of the binder at a level, for the text of a path.
-fn level_name<'r>(ctx: &Ctx<'_, 'r>, level: Lvl) -> Option<Name> {
+fn level_name<'r>(ctx: &Ctx<'_, 'r>, level: LocalId) -> Option<Name> {
     ctx.locals()
         .iter()
         .rev()
-        .find(|local| local.kind.binds() && local.level == level)
+        .find(|local| local.kind.binds() && local.id == level)
         .map(|local| local.name)
 }
 
@@ -263,7 +257,7 @@ fn path_text<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> String {
             let base = path_text(ctx, base, depth.saturating_add(1));
             format!("{base}.{}", ctx.text_of(name))
         }
-        Some(Term::Var(ix)) => Lvl::of_index(ctx.depth(), ix)
+        Some(Term::Free(id)) => Some(id)
             .and_then(|level| level_name(ctx, level))
             .map_or_else(|| "_".to_string(), |name| ctx.text_of(name)),
         _ => "_".to_string(),
@@ -275,7 +269,7 @@ fn path_text<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> String {
 /// Which field of which record a rebind changes.
 struct Place {
     /// The local at the head of the path.
-    root: Lvl,
+    root: LocalId,
     /// From the root down to the field being rebound: the number of the field
     /// and how many fields the record it lives in has.
     steps: Vec<(u32, usize)>,
@@ -350,7 +344,7 @@ fn head_of<'r>(
 }
 
 /// The local a path term starts at.
-fn root_of<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> Elab<'r, Lvl> {
+fn root_of<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> Elab<'r, LocalId> {
     let Some((root, _)) = chain_of(ctx, term, 0) else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
@@ -367,7 +361,7 @@ fn width_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, value: &Value<'r>) -> Ela
 
 /// Opens the record of a rebind: a new record that copies the innermost one
 /// of the same local and holds the new local at the field the path names.
-fn open_with<'r>(ctx: &mut Ctx<'_, 'r>, place: &Place, bound: Lvl) {
+fn open_with<'r>(ctx: &mut Ctx<'_, 'r>, place: &Place, bound: LocalId) {
     let innermost = ctx.opened_record(place.root).cloned();
     let made = with_rebound(innermost, &place.steps, place.root, bound);
     ctx.open_record(made);
@@ -376,7 +370,12 @@ fn open_with<'r>(ctx: &mut Ctx<'_, 'r>, place: &Place, bound: Lvl) {
 /// The same record with one field replaced. A field on the way that holds no
 /// record yet gets one, and an intermediate record carries the level of the
 /// local at the root, which nothing reads.
-fn with_rebound(current: Option<Opened>, steps: &[(u32, usize)], root: Lvl, bound: Lvl) -> Opened {
+fn with_rebound(
+    current: Option<Opened>,
+    steps: &[(u32, usize)],
+    root: LocalId,
+    bound: LocalId,
+) -> Opened {
     let Some(((number, width), rest)) = steps.split_first() else {
         return current.unwrap_or(Opened {
             local: root,

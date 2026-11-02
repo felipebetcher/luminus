@@ -10,7 +10,7 @@
 //! through it is written as a call through the type.
 
 use lus_core::error::CoreError;
-use lus_core::ids::{Origin, TelescopeId, TermId};
+use lus_core::ids::{LocalId, Origin, TelescopeId, TermId};
 use lus_core::term::{Binder, PiClass, Role, Term};
 use lus_core::value::{Closure, Value};
 use lus_diag::codes;
@@ -18,7 +18,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{ExprId, FieldPat, Ident, Pat, PatId, Range};
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, LocalsMark};
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::pattern;
@@ -119,7 +119,7 @@ pub fn check_lambda<'r>(
         return Err(wrong_count(ctx, loc, &list, plain.len()));
     }
 
-    let outer = ctx.locals_len();
+    let outer = ctx.mark();
     // What the statement around the lambda changes is bound after that
     // statement. A lambda captures erased variables only (`lang.md` 2.5),
     // so every local its body changes is its own, and what the body
@@ -154,7 +154,7 @@ pub fn check_lambda<'r>(
     ctx.leave_body(around);
     ctx.set_body_runs(ran);
     ctx.take_rebinds(0);
-    ctx.truncate_locals(outer);
+    ctx.truncate(outer);
     for rebind in aside {
         ctx.note_rebind(rebind);
     }
@@ -175,9 +175,10 @@ fn binders<'r>(
 ) -> Elab<'r, (TelescopeId, TermId)> {
     let mut values: Vec<Value> = Vec::with_capacity(list.len());
     let mut made: Vec<Binder> = Vec::with_capacity(list.len());
+    let mut ids: Vec<LocalId> = Vec::with_capacity(list.len());
     let mut opened: Vec<Opened> = Vec::new();
     let mut next = 0;
-    let first = ctx.locals_len();
+    let first = ctx.mark();
     for (at, binder) in list.iter().enumerate() {
         let env = closure
             .env
@@ -212,8 +213,9 @@ fn binders<'r>(
             None => (None, binder.name, false),
             Some(_) => (None, binder.name, true),
         };
-        let level = ctx.push_bound(sym, name, ty, Some(binder.mark_shim()));
-        values.push(Value::var(level));
+        let local = ctx.push_bound(sym, name, ty, Some(binder.mark_shim()));
+        values.push(Value::free(local));
+        ids.push(local);
         // The binder keeps the name and the role the type gave it: a call
         // through the lambda writes its entries as a call through the type
         // does (`lang.md` 2.3).
@@ -226,6 +228,8 @@ fn binders<'r>(
     }
     let result = ctx.close(closure, &values)?;
     let term = take_apart(ctx, &opened, (0, first), body, &result, origin)?;
+    let term = ctx.close_over(term, &ids)?;
+    let made = ctx.close_telescope(&made, &ids)?;
     let telescope = ctx.cx_mut().store_mut().add_telescope(&made);
     Ok((telescope, term))
 }
@@ -233,11 +237,11 @@ fn binders<'r>(
 /// Opens the body with every parameter that is a pattern and not a name, the
 /// leftmost outermost. A parameter whose address the body takes, and a
 /// variable a pattern binds, is a cell from the start of the body
-/// (`lang.md` 2.10): `first` is where the parameters start among the locals.
+/// (`lang.md` 2.10): `first` is the scope before the parameters.
 fn take_apart<'r>(
     ctx: &mut Ctx<'_, 'r>,
     opened: &[Opened<'r>],
-    (at, first): (usize, usize),
+    (at, first): (usize, LocalsMark),
     body: ExprId,
     expected: &Value<'r>,
     origin: Origin,

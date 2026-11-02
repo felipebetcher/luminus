@@ -41,12 +41,19 @@ pub fn infer_fix<'r>(
     let outer = signature.outer;
     // The function type stands outside the binders, so they go away while it
     // is read.
-    ctx.truncate_locals(outer);
+    ctx.truncate(outer);
     let pi = ctx.eval(signature.pi)?;
     let ran = ctx.set_body_runs(signature.runs);
     let around = ctx.enter_body(signature.tracked);
-    let first_parameter = ctx.locals_len();
+    let first_parameter = ctx.mark();
     open_signature(ctx, &signature);
+    // The binders of the body, in order: the parameters, then the function.
+    let mut bound: Vec<_> = ctx
+        .locals_since(first_parameter)
+        .iter()
+        .filter(|local| local.kind.binds())
+        .map(|local| local.id)
+        .collect();
     let name = match data.label {
         Some(label) => ctx.name(label.sym),
         None => ctx.no_name(),
@@ -55,12 +62,13 @@ pub fn infer_fix<'r>(
     // `Fix` is read with the self name after the binders. So a parameter of the
     // same name is hidden by it, and not in reverse as at the top level. With
     // no label, `self` is the one name of it (`lang.md` 2.1).
-    ctx.push_self_function(
+    let itself = ctx.push_self_function(
         data.label.map(|label| label.sym),
         name,
         pi,
         SelfFunction::Local,
     );
+    bound.push(itself);
     let result_ty = signature.result_ty;
     // A parameter whose address the body takes is a cell from the start of
     // the body (`lang.md` 2.10).
@@ -70,8 +78,8 @@ pub fn infer_fix<'r>(
     });
     ctx.leave_body(around);
     ctx.set_body_runs(ran);
-    ctx.truncate_locals(outer);
-    let body = made?;
+    ctx.truncate(outer);
+    let body = ctx.close_over(made?, &bound)?;
 
     let id = ctx.cx_mut().store_mut().add_fix(FixData {
         name,

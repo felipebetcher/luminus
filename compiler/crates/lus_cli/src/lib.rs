@@ -354,6 +354,8 @@ fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
     let lines = [
         ("statements", counts.statements),
         ("moves", counts.moves),
+        ("moves put in front", counts.moves_in_front),
+        ("fuels given again", counts.fuels),
         ("match walks", counts.walks),
         ("match walks kept", counts.walks_kept),
         ("token requests", counts.requests),

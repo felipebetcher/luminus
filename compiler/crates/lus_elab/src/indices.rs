@@ -243,8 +243,9 @@ fn name_parts<'r>(
     origin: Origin,
     body: Rest<'_, 'r>,
 ) -> Elab<'r, TermId> {
-    let here = ctx.locals_len();
+    let here = ctx.mark();
     let mut bound = Vec::with_capacity(parts.len());
+    let mut ids = Vec::with_capacity(parts.len());
     for part in parts {
         // A part that an earlier one of this statement is already names it.
         if ctx.cx().named(&part.value).is_some() {
@@ -253,13 +254,17 @@ fn name_parts<'r>(
         let value = ctx.quote(&part.value)?;
         let ty = ctx.quote(&part.ty)?;
         let name = ctx.made_name("index");
-        ctx.push_named(name, part.ty, part.value);
+        ids.push(ctx.push_named(name, part.ty, part.value));
         bound.push((name, ty, value));
     }
     let made = body(ctx);
-    ctx.truncate_locals(here);
-    let mut term = made?;
-    for (name, ty, value) in bound.into_iter().rev() {
+    ctx.truncate(here);
+    let mut term = ctx.close_over(made?, &ids)?;
+    for (at, (name, ty, value)) in bound.into_iter().enumerate().rev() {
+        // Each binding stands under the names bound before it.
+        let before = ids.get(..at).unwrap_or_default();
+        let ty = ctx.close_over(ty, before)?;
+        let value = ctx.close_over(value, before)?;
         term = crate::memory::binding(ctx, name, ty, Written::Ghost, value, term, origin);
     }
     Ok(term)

@@ -31,7 +31,7 @@
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, MetaId, Name, Origin, TermId};
+use lus_core::ids::{LocalId, Lvl, MetaId, Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::term::Written;
 use lus_core::value::{Elim, Head, Spine, Value};
@@ -40,7 +40,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::ExprId;
 
-use crate::ctx::{Ctx, TokenUse};
+use crate::ctx::{Ctx, LocalsMark, TokenUse};
 use crate::error::{Elab, ElabError};
 use crate::hypotheses::line_of;
 use crate::loops::{Ends, ExitFrame};
@@ -56,7 +56,7 @@ pub struct Leaving<'r> {
     /// Its type, in the scope around the `match` or the loop.
     pub ty: Value<'r>,
     /// For a token a loop captures: its path in the scope around the loop.
-    pub path: Option<(Lvl, Vec<(u32, Name)>)>,
+    pub path: Option<(LocalId, Vec<(u32, Name)>)>,
     /// The contents in its type that the branches leave different: each is
     /// a field of the tuple too, which every branch gives as it left it
     /// (`lang.md` 2.6).
@@ -180,8 +180,9 @@ pub enum Meet<'r> {
 pub struct Probe<'r> {
     /// The bodies of its branches.
     bodies: Vec<ExprId>,
-    /// The depth it stands at: a local at or past it is a branch's own.
-    depth: Lvl,
+    /// The scope it stands in: a local this does not hold is a branch's
+    /// own.
+    depth: LocalsMark,
     /// How many uses were noted where it starts.
     from: usize,
     /// The tokens in scope and unused where it starts.
@@ -202,7 +203,7 @@ pub struct Probe<'r> {
     ends_left: Vec<Vec<(usize, bool)>>,
     /// The tokens around the `match` that a path after the first one ended
     /// holding, by their local and fields.
-    held_later: Vec<(Lvl, Vec<u32>)>,
+    held_later: Vec<(LocalId, Vec<u32>)>,
     /// Whether a path ended holding a token of its own whose type names
     /// what only its branch has.
     names_a_branch: bool,
@@ -231,8 +232,8 @@ pub struct Found<'r> {
 pub struct Branches<'r> {
     /// The bodies of its branches.
     bodies: Vec<ExprId>,
-    /// The depth it stands at.
-    depth: Lvl,
+    /// The scope it stands in.
+    depth: LocalsMark,
     /// How many uses were noted where it starts.
     from: usize,
     /// What the first walk found.
@@ -291,7 +292,7 @@ pub fn start_probe<'r>(ctx: &mut Ctx<'_, 'r>, bodies: Vec<ExprId>) -> Elab<'r, (
     let probe = Probe {
         trace,
         bodies,
-        depth: ctx.depth(),
+        depth: ctx.mark(),
         from: ctx.token_uses_len(),
         open: vec![Vec::new(); around.len()],
         ends_around: vec![Vec::new(); around.len()],
@@ -328,7 +329,7 @@ pub fn end_probe<'r>(ctx: &mut Ctx<'_, 'r>) -> Option<Found<'r>> {
         .token_uses()
         .iter()
         .skip(probe.from)
-        .filter(|used| used.root < probe.depth)
+        .filter(|used| outside(ctx, probe.depth, used.root))
         .cloned()
         .collect();
     let mut used = Vec::new();
@@ -397,7 +398,7 @@ pub fn start_branches<'r>(
 ) {
     let branches = Branches {
         bodies,
-        depth: ctx.depth(),
+        depth: ctx.mark(),
         from: ctx.token_uses_len(),
         found,
         carried,
@@ -528,9 +529,9 @@ pub fn enter_path<'r>(
         }
     };
     let back = vec![true; tokens.len()];
-    let self_level = ctx.depth();
+    let here = ctx.mark();
     ctx.exit_frames().push(ExitFrame::of_path(
-        self_level,
+        here,
         Ends {
             wraps,
             leaves,
@@ -692,7 +693,7 @@ fn end_of_probed_path<'r>(ctx: &mut Ctx<'_, 'r>, at: usize) -> Elab<'r, ()> {
         let mut held = Vec::new();
         let mut names = false;
         for token in tokens::unused(ctx)? {
-            if token.root < depth {
+            if outside(ctx, depth, token.root) {
                 held.push((token.root, token.fields()));
             } else if crate::block::settled(ctx, &token.ty, depth, 0)?.is_none() {
                 names = true;
@@ -708,13 +709,13 @@ fn end_of_probed_path<'r>(ctx: &mut Ctx<'_, 'r>, at: usize) -> Elab<'r, ()> {
         .token_uses()
         .iter()
         .skip(from)
-        .filter(|used| used.root < depth)
+        .filter(|used| outside(ctx, depth, used.root))
         .cloned()
         .collect();
     let mut left = Vec::new();
     let mut names = false;
     for token in tokens::unused(ctx)? {
-        if token.root < depth {
+        if outside(ctx, depth, token.root) {
             continue;
         }
         // A type that names what only the branch has is no type outside
@@ -747,7 +748,7 @@ fn end_of_probed_path<'r>(ctx: &mut Ctx<'_, 'r>, at: usize) -> Elab<'r, ()> {
 fn held_at_this_end<'r>(
     ctx: &mut Ctx<'_, 'r>,
     ty: &Value<'r>,
-    depth: Lvl,
+    depth: LocalsMark,
     branch: usize,
 ) -> Elab<'r, Option<(bool, Vec<Open<'r>>)>> {
     if tokens::holds(ctx, ty)? {
@@ -1115,14 +1116,14 @@ fn trace_of_spent_host<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Option<Value<'r>>>
         .cloned()
         .collect();
     for used in uses {
-        let Some(local) = ctx.local_at(used.root).cloned() else {
+        let Some(local) = ctx.local_of(used.root).cloned() else {
             continue;
         };
         // A binding is transparent (`lang.md` 2.7): the fields of a local a
         // binding defines are read off its value.
         let mut value = match &local.kind {
             crate::ctx::LocalKind::Defined(defined) if !used.fields.is_empty() => *defined,
-            _ => Value::var(used.root),
+            _ => Value::free(used.root),
         };
         let mut ty = local.ty;
         let mut reached = true;
@@ -1257,11 +1258,11 @@ fn match_of_contents<'r>(
         let origin = ctx.origin_of_expr(scrutinee);
         let (term, ty) = crate::expr::infer(ctx, scrutinee)?;
         let variable = match ctx.cx().store().term(term) {
-            Some(lus_core::term::Term::Var(ix)) => Lvl::of_index(ctx.depth(), ix),
+            Some(lus_core::term::Term::Free(local)) => Some(local),
             _ => None,
         };
         let bound = variable
-            .and_then(|level| ctx.local_at(level))
+            .and_then(|local| ctx.local_of(local))
             .is_some_and(|local| matches!(local.kind, crate::ctx::LocalKind::Bound));
         if !bound {
             return Ok(None);
@@ -1464,7 +1465,7 @@ impl<'r> Former<'r> {
 fn ask_leaving<'r>(
     ctx: &mut Ctx<'_, 'r>,
     token: &Leaving<'r>,
-    depth: Lvl,
+    depth: LocalsMark,
     origin: Origin,
 ) -> Elab<'r, Result<Vec<TermId>, Vec<String>>> {
     let mut terms = Vec::with_capacity(token.open.len() + 1);
@@ -1514,19 +1515,19 @@ fn ask_leaving<'r>(
 /// leaves as the path found it, and no other of its type stands for it, so
 /// two tokens of one type in scope do not make the ask ambiguous (`lang.md`
 /// 2.6). `None` anywhere else: the token is then asked as a call asks a
-/// found binder. A token of the branch is a local of that branch, and the
-/// same level in another branch is another local, so it is always asked.
+/// found binder. A token of the branch is a local of that branch alone, so
+/// it is always asked.
 fn at_its_path<'r>(
     ctx: &mut Ctx<'_, 'r>,
     token: &Leaving<'r>,
     asked: &Value<'r>,
-    depth: Lvl,
+    depth: LocalsMark,
     origin: Origin,
 ) -> Elab<'r, Option<TermId>> {
     let Some((root, steps)) = &token.path else {
         return Ok(None);
     };
-    if *root >= depth {
+    if !outside(ctx, depth, *root) {
         return Ok(None);
     }
     let fields: Vec<u32> = steps.iter().map(|(number, _)| *number).collect();
@@ -1573,7 +1574,7 @@ fn end_of_branch<'r>(ctx: &mut Ctx<'_, 'r>, at: usize, origin: Origin) -> Elab<'
     }
     for token in tokens::unused(ctx)? {
         let fields = token.fields();
-        if token.root >= depth {
+        if !outside(ctx, depth, token.root) {
             // A token of the branch that the first branch does not leave
             // has nowhere to go, which is the usage error of the end of a
             // block (`lang.md` 2.7). One whose type names the branch could
@@ -1607,7 +1608,13 @@ fn end_of_branch<'r>(ctx: &mut Ctx<'_, 'r>, at: usize, origin: Origin) -> Elab<'
 /// which names the scope around the branch. The mend is asked as any
 /// request at the address of the cell asks it, and is written in front of
 /// the end of the branch.
-fn mend_variants<'r>(ctx: &mut Ctx<'_, 'r>, depth: Lvl, origin: Origin) -> Elab<'r, ()> {
+/// Whether a local stands outside what opened at `mark`: it is in scope and
+/// the mark holds it. A local of a branch that ended is out of scope.
+fn outside<'r>(ctx: &Ctx<'_, 'r>, mark: LocalsMark, root: LocalId) -> bool {
+    ctx.local_of(root).is_some_and(|local| mark.keeps(local))
+}
+
+fn mend_variants<'r>(ctx: &mut Ctx<'_, 'r>, depth: LocalsMark, origin: Origin) -> Elab<'r, ()> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(shell), Some(access), Some(part_ty)) = (
         builtins.global(Known::MemoryShell),
@@ -1617,7 +1624,7 @@ fn mend_variants<'r>(ctx: &mut Ctx<'_, 'r>, depth: Lvl, origin: Origin) -> Elab<
         return Ok(());
     };
     for token in tokens::unused(ctx)? {
-        if token.root < depth {
+        if outside(ctx, depth, token.root) {
             continue;
         }
         let Some(args) = crate::memory::arguments_of(ctx, &token.ty, shell, 5)? else {
@@ -1677,7 +1684,7 @@ fn exit_of_loop<'r>(
         // The `Host` a state carried leaves at the trace the loop started
         // from, behind what the loop did (`lang.md` 2.14, 4.2).
         if back && token.open.iter().any(|open| open.trace.is_some()) {
-            match ask_leaving(ctx, token, frame.depth(), origin)? {
+            match ask_leaving(ctx, token, frame.mark(), origin)? {
                 Ok(found) => terms.extend(found),
                 Err(went) => return Err(not_as_found(ctx, here, token, "exit", &went)),
             }

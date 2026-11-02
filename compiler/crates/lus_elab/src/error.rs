@@ -7,8 +7,9 @@
 use lus_core::conv::Step;
 use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, force_at_with};
+use lus_core::ids::LocalId;
 use lus_core::ids::{Lvl, MetaId, Name, Origin, TermId};
-use lus_core::print::{Hooks, InferredMarks, PrintOptions, print_open_pair};
+use lus_core::print::{Hooks, InferredMarks, PrintOptions, ScopeLocals, print_open_pair};
 use lus_core::print::{print_open_term_hooked, print_open_term_in};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::value::Value;
@@ -195,7 +196,7 @@ impl<'r> Ctx<'_, 'r> {
         // events are asked (`lang.md` 4.2).
         let hidden = mismatch.found.as_ref().is_some_and(|place| {
             let under = u32::try_from(place.under.len()).unwrap_or(u32::MAX);
-            let depth = Lvl(mismatch.at.depth().0.saturating_add(under));
+            let depth = Lvl(under);
             let hides =
                 |value: &Value<'r>| crate::trace::hides_trace(self, value, depth).unwrap_or(false);
             hides(&place.left) && !hides(&place.right)
@@ -460,8 +461,14 @@ impl<'r> Ctx<'_, 'r> {
                 .unwrap_or_else(|| "_".to_string())
         };
         let modules = ModulePrefixes::new(self);
+        let ids = self.printed_scope(names);
+        let locals = ScopeLocals {
+            ids: &ids,
+            names: self.cx(),
+        };
         let hooks = Hooks {
             modules: &modules,
+            locals: &locals,
             ..Hooks::none()
         };
         print_open_pair(
@@ -489,8 +496,14 @@ impl<'r> Ctx<'_, 'r> {
     /// one and the same error reads the same whatever was elaborated before it.
     pub fn print_with(&self, term: TermId, names: &[Name], options: PrintOptions) -> String {
         let modules = ModulePrefixes::new(self);
+        let ids = self.printed_scope(names);
+        let locals = ScopeLocals {
+            ids: &ids,
+            names: self.cx(),
+        };
         let hooks = Hooks {
             modules: &modules,
+            locals: &locals,
             ..Hooks::none()
         };
         self.print_hooked(term, names, options, hooks)
@@ -511,6 +524,32 @@ impl<'r> Ctx<'_, 'r> {
             ..Hooks::none()
         };
         self.print_hooked(term, names, options, hooks)
+    }
+
+    /// The ids of the locals in scope that bind, where `names` begins with
+    /// their names: a term printed under `names` writes such a local as the
+    /// entry of its place, as it wrote its variable. Empty where `names` is
+    /// another scope's: each local is then written by its own name.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the locals in scope.
+    fn printed_scope(&self, names: &[Name]) -> Vec<LocalId> {
+        let binding: Vec<(LocalId, Name)> = self
+            .locals()
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| (local.id, local.name))
+            .collect();
+        let same = binding.len() <= names.len()
+            && binding
+                .iter()
+                .zip(names)
+                .all(|((_, name), given)| name == given);
+        match same {
+            true => binding.into_iter().map(|(id, _)| id).collect(),
+            false => Vec::new(),
+        }
     }
 
     /// A term under the names of a context, with what `hooks` hands over.
@@ -534,7 +573,9 @@ impl<'r> Ctx<'_, 'r> {
         };
         // A variable alone writes only the entries inside it, which is
         // cheaper than finding a context that is kept.
-        if let Some(lus_core::term::Term::Var(_)) = self.cx().store().term(term) {
+        if let Some(lus_core::term::Term::Var(_) | lus_core::term::Term::Free(_)) =
+            self.cx().store().term(term)
+        {
             return print_open_term_hooked(
                 self.cx().store(),
                 self.cx().signature(),

@@ -2,11 +2,17 @@
 //! the metavariable it is about to solve.
 //!
 //! It is not `quote`. The scope check and the occurs check are part of the
-//! same walk: a variable the meta reads becomes the variable of its scope it
-//! stands for, a variable it does not read is replaced by what a `match`
-//! defined it as, and an occurrence of the meta itself is refused. A glued call is kept
-//! as it was written and is unfolded only when the folded form fails one of
-//! those checks, which is the rule that keeps a solution readable.
+//! same walk: a variable the meta reads becomes the local of its scope or
+//! the binder of its solution it stands for, a local the meta keeps and no
+//! value of its scope gives stands for itself, a variable it does not read
+//! is replaced by what a `match` defined it as, and an occurrence of the meta
+//! itself is refused. A glued call is kept as it was written and is unfolded
+//! only when the folded form fails one of those checks, which is the rule
+//! that keeps a solution readable.
+//!
+//! A solution names the locals of the scope by `Free`, so it needs no
+//! binder for them: only the variables of a call of the meta are binders of
+//! it, those of the lambda it is.
 //!
 //! A check that fails is not an error: the caller postpones the equation. Only
 //! a [`CoreError`] ends the definition.
@@ -17,16 +23,16 @@
 //! `TermStore`.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::children::branch_fields;
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, apply_spine, close_body, eval_at, force_at, open_telescope};
 
-use crate::unify::Scope;
-use lus_core::ids::{FixId, Ix, LetId, Lvl, MatchId, MetaId, Origin, TelescopeId, TermId};
+use crate::unify::{Scope, Variable};
+use lus_core::ids::{FixId, Ix, LetId, LocalId, Lvl, MatchId, MetaId, Origin, TelescopeId, TermId};
 use lus_core::quote::{QuoteMode, quote_at};
-use lus_core::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Term};
+use lus_core::term::{Binder, BranchData, FixData, Form, LetData, MatchData, ScopeArg, Term};
 use lus_core::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// Why a renaming could not go on. Neither is an error yet.
@@ -60,45 +66,60 @@ impl From<Blocked> for RenameError {
     }
 }
 
+/// What a variable of the value becomes in the solution.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Target {
+    /// A binder of the solution, by its level: the variables of a call of
+    /// the meta first, then the binders the value opens.
+    Binder(Lvl),
+    /// A local of the scope of the meta.
+    Local(LocalId),
+}
+
 /// The solution of `meta` as a term in its scope: `value`, which stands
-/// under `outer` binders, written with each variable the meta reads as the
-/// variable of its scope it stands for (`scope`), and each variable of
-/// `more` as one binder after the scope, in order.
+/// under `outer` binders the comparison opened, written with each variable
+/// the meta reads as the local of its scope it stands for (`scope`), each
+/// local the meta keeps and no value of its scope gives as itself, and each
+/// variable of `more` as one binder of the solution, in order.
 ///
 /// # Cost
 ///
 /// One walk of `value` ([`Rename::value`]), which reads each part once, builds
 /// the map of the spine, and writes a term for each part: linear in the size of
-/// the value as quote reads it. A solved meta in it is applied to its solution and
-/// that is walked too. A glued call is written folded first; when a check
-/// (the occurs check or the scope check) refuses it, it is unfolded and walked
-/// again, so a call that fails the check is read twice, and calls nested in
-/// calls multiply that. Nothing is kept between calls: each solution is renamed
-/// from scratch.
+/// the value as quote reads it, with a look in the tree of scopes, logarithmic
+/// in its depth, for each local it names. A solved meta in it is applied to its
+/// solution and that is walked too. A glued call is written folded first; when
+/// a check (the occurs check or the scope check) refuses it, it is unfolded and
+/// walked again, so a call that fails the check is read twice, and calls nested
+/// in calls multiply that. Nothing is kept between calls: each solution is
+/// renamed from scratch.
 ///
 /// # Called by
 ///
-/// `crate::unify::Solver::solve`.
+/// `crate::unify::Solver::solve`, [`crate::unify::written_in_scope`].
 pub fn rename<'r>(
     cx: &mut Cx<'r>,
     meta: MetaId,
     outer: Lvl,
     scope: &Scope,
-    more: &[Lvl],
+    more: &[Variable],
     value: &Value<'r>,
 ) -> Result<TermId, RenameError> {
-    let depth = cx.metas().depth(meta);
     let mut extra = BTreeMap::new();
-    for (place, &level) in more.iter().enumerate() {
-        extra.insert(level, Lvl(depth.0.saturating_add(count(place))));
+    for (place, &variable) in more.iter().enumerate() {
+        extra.insert(variable, Lvl(count(place)));
     }
+    let listed = match scope {
+        Scope::Own => BTreeSet::new(),
+        Scope::Given(map) => map.values().copied().collect(),
+    };
     let pass = Rename {
         meta,
         scope: scope.clone(),
-        depth,
+        listed,
         more: extra,
         outer,
-        binders: depth.0.saturating_add(count(more.len())),
+        binders: count(more.len()),
         bound: RefCell::new(Vec::new()),
     };
     // A solution is written with the names its meta sees (`lang.md` 4.2).
@@ -110,18 +131,18 @@ pub fn rename<'r>(
 struct Rename<'r> {
     /// The meta the solution is for, which the solution may not mention.
     meta: MetaId,
-    /// How the meta reads the variables of its scope.
+    /// How the meta reads the locals of its scope.
     scope: Scope,
-    /// How many binders its scope has.
-    depth: Lvl,
-    /// The binder each variable of a call of the meta becomes, after its
-    /// scope.
-    more: BTreeMap<Lvl, Lvl>,
-    /// The depth the equation stands at. A variable below it belongs to the
-    /// context; one at it or above belongs to the value itself.
+    /// The locals of its scope a value is given for: they do not stand for
+    /// themselves.
+    listed: BTreeSet<LocalId>,
+    /// The binder each variable of a call of the meta becomes.
+    more: BTreeMap<Variable, Lvl>,
+    /// The depth the equation stands at. A bound variable below it was
+    /// opened by the comparison; one at it or above belongs to the value
+    /// itself.
     outer: Lvl,
-    /// How many binders the solution stands under: the scope, then the
-    /// variables of a call.
+    /// How many binders the solution stands under: the variables of a call.
     binders: u32,
     /// Each binding with no definition written so far, with the environment it
     /// was made in, the depth it was written at and what it was written as.
@@ -140,28 +161,56 @@ impl<'r> Rename<'r> {
             .saturating_add(depth.0.saturating_sub(self.outer.0)))
     }
 
-    /// The binder a variable becomes, and `None` for one the meta cannot see.
-    fn target(&self, cx: &Cx<'r>, level: Lvl) -> Option<Lvl> {
-        if level.0 >= self.outer.0 {
-            return Some(Lvl(self.binders.saturating_add(level.0 - self.outer.0)));
+    /// What a variable becomes, and `None` for one the meta cannot see.
+    fn target(&self, cx: &Cx<'r>, variable: Variable) -> Option<Target> {
+        if let Variable::Bound(level) = variable
+            && level.0 >= self.outer.0
+        {
+            return Some(Target::Binder(Lvl(self
+                .binders
+                .saturating_add(level.0 - self.outer.0))));
         }
-        if let Some(found) = self.more.get(&level) {
-            return Some(*found);
+        if let Some(found) = self.more.get(&variable) {
+            return Some(Target::Binder(*found));
         }
-        match &self.scope {
-            // A transparent binding that is no name is no variable a
-            // solution names: read in another scope, it would be given no
-            // value there.
-            Scope::Own => cx.metas().keeps_level(self.meta, level).then_some(level),
-            Scope::Given(map) => map.get(&level).copied(),
+        if let Scope::Given(map) = &self.scope
+            && let Some(local) = map.get(&variable)
+        {
+            return Some(Target::Local(*local));
+        }
+        match variable {
+            // A local the meta keeps stands for itself where no value of
+            // its scope is given for it. A transparent binding that is no
+            // name is no local a solution names: it is its value wherever
+            // it is read.
+            Variable::Free(local)
+                if !self.listed.contains(&local) && cx.metas().keeps(self.meta, local) =>
+            {
+                Some(Target::Local(local))
+            }
+            _ => None,
         }
     }
 
-    /// An unsolved meta other than the one solved, with what waits on it:
-    /// alone where it reads its scope and every level of it stands for
-    /// itself in the solution, and otherwise with the variables of its
-    /// scope written out, each of which has to be one the solution may
-    /// name (`lang.md` 2.3).
+    /// The term of a target where the value stands under `depth` binders.
+    fn written(&self, cx: &mut Cx<'r>, depth: Lvl, target: Target) -> Result<TermId, RenameError> {
+        match target {
+            Target::Binder(level) => {
+                let ix = level
+                    .to_index(self.target_depth(depth))
+                    .ok_or(Blocked::Escapes)?;
+                Ok(add(cx, Term::Var(ix)))
+            }
+            Target::Local(local) => Ok(add(cx, Term::Free(local))),
+        }
+    }
+
+    /// An unsolved meta other than the one solved, with what waits on it.
+    /// Each local of its scope a solution may name is given what it stands
+    /// for in the solution: the values its scope is given, renamed, and for
+    /// the others the local itself, which has to be one the solution may
+    /// name, or the value it has, for a binding this meta may not name
+    /// (`lang.md` 2.3). Those that stand for themselves are not written.
     fn other_meta(
         &self,
         cx: &mut Cx<'r>,
@@ -171,49 +220,61 @@ impl<'r> Rename<'r> {
         rec: u32,
     ) -> Result<TermId, RenameError> {
         let (given, rest) = match spine.as_slice() {
-            [Elim::Scope(args), rest @ ..] => (Some(args), Spine::of(cx.region(), rest)),
+            [Elim::Scope(given), rest @ ..] => (Some(*given), Spine::of(cx.region(), rest)),
             _ => (None, *spine),
         };
-        let scope = cx.metas().depth(meta);
-        let base = match given {
-            Some(args) => {
-                let args = self.values(cx, depth, args, rec)?;
-                let range = cx.store_mut().add_terms(&args);
-                add(cx, Term::MetaIn(meta, range))
+        // Its scope is a part of the scope of this meta, where every local
+        // stands for itself: it is written alone.
+        if given.is_none()
+            && self.scope == Scope::Own
+            && cx.metas().scope_part_of(meta, self.meta)
+            && (!cx.metas().names_definitions(meta) || cx.metas().names_definitions(self.meta))
+        {
+            let base = add(cx, Term::Meta(meta));
+            return self.spine(cx, depth, base, &rest, rec);
+        }
+        let mut args = Vec::new();
+        let mut listed = BTreeSet::new();
+        if let Some(given) = given {
+            for (local, value) in given.iter() {
+                let term = self.value(cx, depth, value, rec)?;
+                args.push(ScopeArg {
+                    local: *local,
+                    term,
+                });
+                listed.insert(*local);
             }
-            None if self.scope == Scope::Own
-                && scope.0 <= self.depth.0
-                && self.more.is_empty()
-                && (!cx.metas().names_definitions(meta)
-                    || cx.metas().names_definitions(self.meta)) =>
-            {
-                add(cx, Term::Meta(meta))
-            }
-            None => {
-                let kept = cx.metas().kept(meta);
-                let target_depth = self.target_depth(depth);
-                let mut args = Vec::with_capacity(kept.len());
-                for level in kept.iter() {
-                    match self.target(cx, *level) {
-                        Some(target) => {
-                            let ix = target.to_index(target_depth).ok_or(Blocked::Escapes)?;
-                            args.push(add(cx, Term::Var(ix)));
-                        }
-                        // A binding the other meta may name and this one
-                        // may not is given the value it has where this meta
-                        // was made, which is of this meta's scope.
-                        None if self.scope == Scope::Own && level.0 < self.depth.0 => {
-                            let given = cx
-                                .metas()
-                                .scope(self.meta)
-                                .and_then(|scope| scope.env.at_level(*level).cloned())
-                                .ok_or(Blocked::Escapes)?;
-                            args.push(self.value(cx, depth, &given, rec)?);
-                        }
-                        None => return Err(Blocked::Escapes.into()),
-                    }
+        }
+        let kept = cx.metas().kept_locals(meta);
+        for local in kept.iter().filter(|local| !listed.contains(*local)) {
+            match self.target(cx, Variable::Free(*local)) {
+                Some(Target::Local(same)) if same == *local => {}
+                Some(target) => {
+                    let term = self.written(cx, depth, target)?;
+                    args.push(ScopeArg {
+                        local: *local,
+                        term,
+                    });
                 }
-                let range = cx.store_mut().add_terms(&args);
+                // A binding the other meta may name and this one may not is
+                // given the value it has, which is of this meta's scope.
+                None => {
+                    let value = cx.local_value(*local).ok_or(Blocked::Escapes)?;
+                    if is_the_local(&value, *local) {
+                        return Err(Blocked::Escapes.into());
+                    }
+                    let term = self.value(cx, depth, &value, rec)?;
+                    args.push(ScopeArg {
+                        local: *local,
+                        term,
+                    });
+                }
+            }
+        }
+        let base = match args.is_empty() {
+            true => add(cx, Term::Meta(meta)),
+            false => {
+                let range = cx.store_mut().add_scope_args(&args);
                 add(cx, Term::MetaIn(meta, range))
             }
         };
@@ -234,11 +295,11 @@ impl<'r> Rename<'r> {
         let next = rec.saturating_add(1);
         // A value a name stands for is the name, where the meta sees it
         // (`lang.md` 4.2).
-        if let Some(level) = cx.named(value)
-            && let Some(target) = self.target(cx, level)
-            && let Some(ix) = target.to_index(self.target_depth(depth))
+        if let Some(local) = cx.named(value).and_then(lus_core::eval::Var::local)
+            && let Some(target) = self.target(cx, Variable::Free(local))
+            && let Ok(term) = self.written(cx, depth, target)
         {
-            return Ok(add(cx, Term::Var(ix)));
+            return Ok(term);
         }
         match value {
             // A built-in form of memory is renamed part by part
@@ -253,7 +314,12 @@ impl<'r> Rename<'r> {
                 let len = self.value(cx, depth, &parts.1, next)?;
                 Ok(add(cx, Term::Array(elem, len)))
             }
-            Value::Rigid(Head::Var(level), spine) => self.variable(cx, depth, *level, spine, next),
+            Value::Rigid(Head::Var(level), spine) => {
+                self.variable(cx, depth, Variable::Bound(*level), spine, next)
+            }
+            Value::Rigid(Head::Free(local), spine) => {
+                self.variable(cx, depth, Variable::Free(*local), spine, next)
+            }
             Value::Rigid(Head::Global(id), spine) => {
                 let base = add(cx, Term::Global(*id));
                 self.spine(cx, depth, base, spine, next)
@@ -285,8 +351,16 @@ impl<'r> Rename<'r> {
                 }
                 self.other_meta(cx, depth, *meta, spine, next)
             }
-            // A binding is renamed as what it stands for: no term names it.
-            Value::Unfold(UnfoldHead::Local(_), _, _) => {
+            // A binding a meta that stands for a term of the source names is
+            // written as the binding (`lang.md` 3.4).
+            Value::Unfold(UnfoldHead::Free(local), spine, _)
+                if let Some(target) = self.target(cx, Variable::Free(*local)) =>
+            {
+                let base = self.written(cx, depth, target)?;
+                self.spine(cx, depth, base, spine, next)
+            }
+            // Any other binding is renamed as what it stands for.
+            Value::Unfold(UnfoldHead::Local(_) | UnfoldHead::Free(_), _, _) => {
                 let value = lus_core::eval::see_through_local(cx, *value, next)?;
                 self.value(cx, depth, &value, next)
             }
@@ -353,24 +427,29 @@ impl<'r> Rename<'r> {
     }
 
     /// A variable with what waits on it. One the meta can see becomes its
-    /// binder; one it cannot is replaced by what a `match` defined it as, and
-    /// without a definition it escapes.
+    /// local or its binder; one it cannot is replaced by what a `match`
+    /// defined it as, and without a definition it escapes.
     fn variable(
         &self,
         cx: &mut Cx<'r>,
         depth: Lvl,
-        level: Lvl,
+        variable: Variable,
         spine: &Spine<'r>,
         rec: u32,
     ) -> Result<TermId, RenameError> {
-        if let Some(target) = self.target(cx, level) {
-            let ix = target
-                .to_index(self.target_depth(depth))
-                .ok_or(CoreError::BadId)?;
-            let base = add(cx, Term::Var(ix));
+        if let Some(target) = self.target(cx, variable) {
+            let base = self.written(cx, depth, target)?;
             return self.spine(cx, depth, base, spine, rec);
         }
-        let Some(definition) = cx.def(level).cloned() else {
+        let definition = match variable {
+            Variable::Bound(level) => cx.def(level).cloned(),
+            // What a local stands for here, when it is no longer the local
+            // itself: a branch defined it (`lang.md` 2.6).
+            Variable::Free(local) => cx
+                .local_value(local)
+                .filter(|value| !is_the_local(value, local)),
+        };
+        let Some(definition) = definition else {
             return Err(Blocked::Escapes.into());
         };
         let value = apply_spine(cx, definition, *spine, rec)?;
@@ -438,7 +517,7 @@ impl<'r> Rename<'r> {
                 let (id, env) = (*id, *env);
                 self.fix(cx, depth, id, &env, rec)?
             }
-            UnfoldHead::Local(_) => return Err(CoreError::Malformed.into()),
+            UnfoldHead::Local(_) | UnfoldHead::Free(_) => return Err(CoreError::Malformed.into()),
         };
         self.spine(cx, depth, base, spine, rec)
     }
@@ -720,6 +799,12 @@ impl<'r> Rename<'r> {
 /// solution there.
 fn add<'r>(cx: &mut Cx<'r>, term: Term) -> TermId {
     cx.store_mut().add(term, Origin::CHECKER)
+}
+
+/// True when a value is the local itself, with nothing applied: what a
+/// local with no definition in force stands for.
+fn is_the_local(value: &Value<'_>, local: LocalId) -> bool {
+    matches!(value, Value::Rigid(Head::Free(found), spine) if *found == local && spine.is_empty())
 }
 
 /// A length as a `u32`. A context never holds more variables than that.

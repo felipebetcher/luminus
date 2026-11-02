@@ -364,11 +364,8 @@ fn states<'r>(ctx: &mut Ctx<'_, 'r>, head: &Head) -> Elab<'r, Vec<(Kind, TermId)
         if !local.kind.binds() {
             continue;
         }
-        let Some(ix) = local.level.to_index(ctx.depth()) else {
-            continue;
-        };
         let origin = Origin::CHECKER;
-        let var = ctx.add(Term::Var(ix), origin);
+        let var = ctx.add(Term::Free(local.id), origin);
         if let Some(keys) = unsigned(ctx.cx(), &local.ty)? {
             if let Some(nat) = builtins.global(Known::MachineNat) {
                 found.push((Kind::U64, number(ctx, nat, &keys, var)));

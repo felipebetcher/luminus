@@ -14,8 +14,7 @@ use lus_core::check::closed::{self, Table};
 use lus_core::children::children;
 use lus_core::class::Class4;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
-use lus_core::integer::IntegerType;
+use lus_core::ids::{GlobalId, LocalId, Lvl, Mark, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::Computed;
 use lus_core::signature::GlobalKind;
@@ -60,11 +59,14 @@ pub fn settle<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table) -> Elab<'r, BTreeSet
 /// array it fills takes the cell apart by its value (`lang.md` 2.10, 2.15).
 /// Any other waits for the end of the definition. True when it was computed.
 pub fn settle_now<'r>(ctx: &mut Ctx<'_, 'r>, site: &ConstSite<'r>) -> Elab<'r, bool> {
-    let depth = ctx.depth();
+    let depth = Lvl(0);
     let term = zonk(ctx.cx_mut(), depth, site.term)?;
-    if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
-        || !strict::variables_named(ctx.cx(), term, depth)?.is_empty()
-    {
+    if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some() {
+        return Ok(false);
+    }
+    // A term that names a local of the scope is closed nowhere here.
+    let locals = ctx.binding_locals();
+    if ctx.close_over(term, &locals)? != term {
         return Ok(false);
     }
     let kept = settle_one(ctx, &mut Table::new(), site)?;
@@ -95,7 +97,7 @@ fn settle_one<'r>(
         ctx.enter_scope(was);
         outcome?;
     }
-    let depth = ctx.depth();
+    let depth = Lvl(0);
     let term = zonk(ctx.cx_mut(), depth, site.term)?;
     let written = site.kind == ConstKind::Written;
     if written && roles::class_here(ctx, &site.ty)? == Class4::Zero {
@@ -143,7 +145,7 @@ fn settle_one<'r>(
             put(ctx, site.node, Term::Const(term, written), node)?;
             Ok(None)
         }
-        Err(Stop::Stuck(Stuck::Var(level))) if known_per_instance(ctx, level)? => {
+        Err(Stop::Stuck(Stuck::Local(level))) if known_per_instance(ctx, level)? => {
             // A key has a value at each instance and none here: the term
             // stays as it is written, and each instance computes it
             // (`lang.md` 2.15). The unknown is solved with the term's own
@@ -270,7 +272,7 @@ pub(crate) enum Subject<'a> {
 /// Writes a node into the core under an id that is already in the terms that
 /// hold it.
 fn put<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId, term: Term, origin: Origin) -> Elab<'r, ()> {
-    if ctx.overwrite(node, term, origin) {
+    if ctx.overwrite(node, term, origin)? {
         Ok(())
     } else {
         Err(ElabError::Core(lus_core::error::CoreError::BadId))
@@ -288,16 +290,10 @@ fn put_as<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId, term: TermId) -> Elab<'r, ()>
 
 /// Runs a term of the scope strictly to its value form (`lang.md` 2.15).
 fn run<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table, term: TermId) -> Result<Value<'r>, Stop> {
-    let depth = ctx.depth();
-    let mut types = vec![Value::Integer(IntegerType::U64, 0); depth.0 as usize];
-    for local in ctx.locals() {
-        if local.kind.binds()
-            && let Some(slot) = types.get_mut(local.level.0 as usize)
-        {
-            *slot = local.ty;
-        }
-    }
-    let env = *ctx.env();
+    // The locals of the scope are read by name from the local context of
+    // the core: no binder of the evaluator is open here.
+    let types: Vec<Value<'r>> = Vec::new();
+    let env = lus_core::value::Env::empty();
     let cell = RefCell::new(std::mem::take(table));
     let outcome = {
         let cx = ctx.cx();
@@ -403,7 +399,7 @@ fn is_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
 /// True when a `const` may be stuck at the variable at that level: a key, or
 /// a `Type` binder, which is a key without the word. Each has a value at
 /// every instance and none in the generic body (`lang.md` 2.15).
-fn known_per_instance<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, bool> {
+fn known_per_instance<'r>(ctx: &mut Ctx<'_, 'r>, level: LocalId) -> Elab<'r, bool> {
     let Some(local) = local_at(ctx, level).cloned() else {
         return Ok(false);
     };
@@ -417,17 +413,17 @@ fn known_per_instance<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, bool> {
 }
 
 /// The local at a level, when it binds one.
-fn local_at<'a, 'r>(ctx: &'a Ctx<'_, 'r>, level: Lvl) -> Option<&'a crate::ctx::Local<'r>> {
+fn local_at<'a, 'r>(ctx: &'a Ctx<'_, 'r>, level: LocalId) -> Option<&'a crate::ctx::Local<'r>> {
     ctx.locals()
         .iter()
         .rev()
-        .find(|local| local.level == level && local.kind.binds())
+        .find(|local| local.id == level && local.kind.binds())
 }
 
 /// True when the variable at that level is a runtime variable of the scope:
 /// a parameter, a state or a pattern name that is no key, is not written
 /// `0` and whose type is not of class `0` (`lang.md` 2.15).
-fn runs<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, bool> {
+fn runs<'r>(ctx: &mut Ctx<'_, 'r>, level: LocalId) -> Elab<'r, bool> {
     let Some(local) = local_at(ctx, level).cloned() else {
         return Ok(false);
     };
@@ -441,7 +437,7 @@ fn runs<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, bool> {
 }
 
 /// The name of the local at a level, as the source wrote it.
-fn local_name<'r>(ctx: &Ctx<'_, 'r>, level: Lvl) -> String {
+fn local_name<'r>(ctx: &Ctx<'_, 'r>, level: LocalId) -> String {
     local_at(ctx, level)
         .map(|local| ctx.text_of(local.name))
         .unwrap_or_else(|| "_".to_string())
@@ -482,7 +478,10 @@ fn describe<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stuck: Stuck) -> (String, String) {
             .unwrap_or_default()
     };
     match stuck {
-        Stuck::Var(level) => describe_local(ctx, loc, level),
+        Stuck::Local(level) => describe_local(ctx, loc, level),
+        // The elaborator names its locals by id, and opens no binder of
+        // the evaluator around a `const`.
+        Stuck::Var(_) => ("_".to_string(), "a parameter".to_string()),
         Stuck::Extern(id) => {
             let kind = ctx.cx().signature().global(id).map(|decl| decl.kind);
             let what = if kind == Some(GlobalKind::Extern) {
@@ -578,7 +577,7 @@ fn fix_line<'r>(ctx: &Ctx<'_, 'r>, id: lus_core::ids::FixId) -> Option<u32> {
 
 /// A variable an evaluation stopped at: a parameter, a loop state, a name a
 /// pattern binds, or the function or loop the `const` stands in.
-fn describe_local<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, level: Lvl) -> (String, String) {
+fn describe_local<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, level: LocalId) -> (String, String) {
     let Some(local) = local_at(ctx, level) else {
         return ("_".to_string(), "a parameter".to_string());
     };
@@ -605,18 +604,25 @@ fn describe_local<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, level: Lvl) -> (String, Strin
     (name, what.to_string())
 }
 
-/// True when the level is a state of a `loop` in scope: its states stand
-/// right under its name, after the fuel when it has one.
-fn is_loop_state<'r>(ctx: &Ctx<'_, 'r>, level: Lvl) -> bool {
-    ctx.locals().iter().any(|local| {
+/// True when the local is a state of a `loop` in scope: its states are the
+/// binders right before its name, before the fuel when it has one.
+fn is_loop_state<'r>(ctx: &Ctx<'_, 'r>, id: LocalId) -> bool {
+    let binders: Vec<&crate::ctx::Local<'r>> = ctx
+        .locals()
+        .iter()
+        .filter(|local| local.kind.binds())
+        .collect();
+    binders.iter().enumerate().any(|(at, local)| {
         let LocalKind::SelfLoop(data) = &local.kind else {
             return false;
         };
-        let states = ctx.cx().store().telescope_len(data.state);
-        let fuel = u32::from(data.fuel.is_some());
-        let end = local.level.0.saturating_sub(fuel);
+        let states = ctx.cx().store().telescope_len(data.state) as usize;
+        let fuel = usize::from(data.fuel.is_some());
+        let end = at.saturating_sub(fuel);
         let start = end.saturating_sub(states);
-        (start..end).contains(&level.0)
+        binders
+            .get(start..end)
+            .is_some_and(|states| states.iter().any(|state| state.id == id))
     })
 }
 
@@ -741,7 +747,7 @@ fn check_key<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table, site: &KeySite<'r>) -
             let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
             put(ctx, node, Term::Const(term, form), origin)
         }
-        Err(Stop::Stuck(Stuck::Var(level))) if known_per_instance(ctx, level)? => {
+        Err(Stop::Stuck(Stuck::Local(level))) if known_per_instance(ctx, level)? => {
             // The argument stays as it is written: each instance computes
             // it once its keys have values (`lang.md` 2.15).
             match site.node {
@@ -770,7 +776,7 @@ fn form_of<'r>(
     if calls_a_checker_function(ctx, term) && strict::holds_acting_lambda(ctx.cx(), value, 0)? {
         return Ok(term);
     }
-    let depth = ctx.depth();
+    let depth = Lvl(0);
     let written = strict::write_back(ctx.cx_mut(), depth, value).map_err(stop_error)?;
     array_form(ctx, written, ty)
 }
@@ -789,7 +795,7 @@ fn held_term<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId) -> Elab<'r, TermId> {
     let Some(Term::Const(term, _)) = ctx.cx().store().term(node) else {
         return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
     };
-    let depth = ctx.depth();
+    let depth = Lvl(0);
     Ok(zonk(ctx.cx_mut(), depth, term)?)
 }
 
@@ -797,7 +803,6 @@ fn held_term<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId) -> Elab<'r, TermId> {
 /// around it: a value form, a constructor or a tuple of such, or a key of
 /// the definition (`lang.md` 2.15).
 fn is_key_form<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
-    let depth = ctx.depth();
     let mut todo = vec![term];
     while let Some(at) = todo.pop() {
         let Some(node) = ctx.cx().store().term(at) else {
@@ -815,10 +820,8 @@ fn is_key_form<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
             | Term::Pi(..)
             | Term::TupleTy(..)
             | Term::Const(..) => {}
-            Term::Var(ix) => {
-                let Some(level) = Lvl::of_index(depth, ix) else {
-                    return Ok(false);
-                };
+            Term::Var(_) => return Ok(false),
+            Term::Free(level) => {
                 let Some(local) = local_at(ctx, level).cloned() else {
                     return Ok(false);
                 };
@@ -901,7 +904,12 @@ fn repeats_written<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, TermId> 
 
 /// LUS2030: the value of a binding of type `const T` mentions a variable of
 /// the program (`lang.md` 2.15).
-fn binding_not_closed<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, name: &str, level: Lvl) -> ElabError<'r> {
+fn binding_not_closed<'r>(
+    ctx: &Ctx<'_, 'r>,
+    loc: Loc,
+    name: &str,
+    level: LocalId,
+) -> ElabError<'r> {
     let variable = local_name(ctx, level);
     ElabError::of(
         Diagnostic::new(
@@ -915,7 +923,7 @@ fn binding_not_closed<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, name: &str, level: Lvl) -
 }
 
 /// LUS2030: a key given a term that mentions a runtime variable.
-fn not_closed<'r>(ctx: &mut Ctx<'_, 'r>, site: &KeySite<'r>, level: Lvl) -> ElabError<'r> {
+fn not_closed<'r>(ctx: &mut Ctx<'_, 'r>, site: &KeySite<'r>, level: LocalId) -> ElabError<'r> {
     let variable = local_name(ctx, level);
     let instances = instances_of(ctx, &site.ty).unwrap_or_default();
     let name = &site.name;
@@ -943,21 +951,21 @@ fn not_closed<'r>(ctx: &mut Ctx<'_, 'r>, site: &KeySite<'r>, level: Lvl) -> Elab
 /// stands in are none, and a binding is read through. The parts of a
 /// decided hole are closed on their own. The walk keeps its own list, so a
 /// deep term costs no stack.
-pub(crate) fn runtime_variable<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, Option<Lvl>> {
-    let depth = ctx.depth();
+pub(crate) fn runtime_variable<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    term: TermId,
+) -> Elab<'r, Option<LocalId>> {
     let mut todo: Vec<(TermId, u32)> = vec![(term, 0)];
-    let mut read: BTreeSet<Lvl> = BTreeSet::new();
+    let mut read: BTreeSet<LocalId> = BTreeSet::new();
     while let Some((at, under)) = todo.pop() {
         let Some(node) = ctx.cx().store().term(at) else {
             continue;
         };
-        if let Term::Var(ix) = node {
-            let Some(outer) = ix.0.checked_sub(under) else {
-                continue;
-            };
-            let Some(level) = depth.0.checked_sub(outer.saturating_add(1)).map(Lvl) else {
-                continue;
-            };
+        // A binder of the term itself is no variable of the scope.
+        if let Term::Var(_) = node {
+            continue;
+        }
+        if let Term::Free(level) = node {
             if !read.insert(level) {
                 continue;
             }
@@ -1027,7 +1035,7 @@ fn instances_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Vec<Strin
         return Ok(Vec::new());
     }
     let here = ctx.module();
-    let depth = ctx.depth();
+    let depth = Lvl(0);
     let count = ctx.cx().signature().global_count();
     let mut found = Vec::new();
     for index in 0..count {

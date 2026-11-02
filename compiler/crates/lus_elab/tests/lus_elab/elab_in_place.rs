@@ -14,8 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use lus_core::ids::TermId;
-use lus_core::ids::{Ix, Name};
+use lus_core::ids::{Name, TermId};
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::store::Evidence;
 use lus_core::term::Term;
@@ -299,21 +298,21 @@ fn run_with(text: &str, in_place: bool, budget: Option<u64>) -> Out {
                     .hole_sites()
                     .iter()
                     .enumerate()
-                    .filter_map(|(at, site)| Some((at, site.origin, site.meta?, site.arity)))
+                    .filter_map(|(at, site)| {
+                        let binders = site.binders.clone();
+                        Some((at, site.origin, site.meta?, site.arity, binders))
+                    })
                     .collect();
-                for (at, origin, meta, arity) in sites {
+                for (at, origin, meta, arity, binders) in sites {
                     let loc = ctx.loc(origin);
                     if Some(loc.file) != file {
                         continue;
                     }
                     let line = session.sources.position(loc.file, loc.span.start).line;
-                    let store = ctx.cx_mut().store_mut();
-                    let args: Vec<TermId> = (0..arity.0)
-                        .rev()
-                        .map(|ix| store.add(Term::Var(Ix(ix)), origin))
-                        .collect();
-                    let args = store.add_terms(&args);
-                    let term = store.add(Term::MetaIn(meta, args), origin);
+                    let unknown = ctx.add(Term::Meta(meta), origin);
+                    let Ok(term) = ctx.close_over(unknown, &binders) else {
+                        continue;
+                    };
                     let Ok(term) = zonk(ctx.cx_mut(), arity, term) else {
                         continue;
                     };

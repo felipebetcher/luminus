@@ -52,11 +52,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use lus_core::ids::Lvl;
+use lus_core::eval::Var;
+use lus_core::ids::{LocalId, Lvl};
 use lus_core::value::Value;
 
 use super::{Candidate, Former, Path, Scan, Whole, held_of_local, may_answer, path_of_value, walk};
-use crate::ctx::{Ctx, Local, LocalKind, TokenUse};
+use crate::ctx::{Ctx, Local, LocalKind, LocalsMark, TokenUse};
 use crate::error::Elab;
 use crate::holes::decides_a_hole;
 
@@ -129,18 +130,18 @@ impl Exactly {
 /// the same.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Under {
-    /// The number of the innermost local definition at or below the level of
-    /// the local.
+    /// The number of the innermost local definition of a local at or before
+    /// the place of the local.
     rests_on: Option<u64>,
     /// How many solutions had been taken back.
     taken_back: u64,
 }
 
 impl Under {
-    /// What a read of a local at this level stands under.
-    fn at<'r>(ctx: &Ctx<'_, 'r>, defs: &Defs, level: Lvl) -> Under {
+    /// What a read of the local at this place stands under.
+    fn at<'r>(ctx: &Ctx<'_, 'r>, defs: &Defs, place: usize) -> Under {
         Under {
-            rests_on: defs.at_or_below(level),
+            rests_on: defs.at_or_below(place),
             taken_back: ctx.cx().metas().taken_back(),
         }
     }
@@ -263,15 +264,19 @@ pub(super) enum Wanted {
     Of(Former),
 }
 
-/// The local definitions in force, by the level each defines.
+/// The local definitions in force, by the place of the local each defines.
+/// A local names only locals that stand before it, so a read of it stands on
+/// the definitions at or before its place.
 ///
 /// # Invariants
 ///
-/// `innermost` is sorted by level, and the number of an entry is the greatest of
-/// the definitions at or below its level, so the numbers only go up.
+/// `innermost` is sorted by place, and the number of an entry is the greatest of
+/// the definitions at or before its place, so the numbers only go up. A binding
+/// put in front of a statement moves the places after it: an earlier copy then
+/// differs from the first of them on, and what stands there is read again.
 pub(crate) struct Defs {
-    /// Sorted by level. The number is the greatest of the definitions at or
-    /// below the level, which is the innermost of them: a number only goes
+    /// Sorted by place. The number is the greatest of the definitions at or
+    /// before the place, which is the innermost of them: a number only goes
     /// up.
     innermost: Vec<(u32, u64)>,
 }
@@ -281,13 +286,17 @@ impl Defs {
     ///
     /// # Cost
     ///
-    /// Collects every local definition in force and sorts them by level: linear
-    /// in them, with the sort. Made once for each read of the scope.
+    /// Collects every local definition in force, finds the place of each
+    /// local and sorts them by place: linear in them, with the sort and one
+    /// [`Ctx::place_of`] each. Made once for each read of the scope.
     pub(crate) fn in_force<'r>(ctx: &Ctx<'_, 'r>) -> Defs {
         let mut innermost: Vec<(u32, u64)> = ctx
             .cx()
             .defs_in_force()
-            .map(|(level, number)| (level.0, number))
+            .filter_map(|(var, number)| match var {
+                Var::Local(local) => Some((u32::try_from(ctx.place_of(local)?).ok()?, number)),
+                Var::Level(_) => None,
+            })
             .collect();
         innermost.sort_unstable();
         let mut greatest = 0u64;
@@ -298,9 +307,9 @@ impl Defs {
         Defs { innermost }
     }
 
-    /// The lowest level at which the definitions in force differ from
-    /// `before`, as an earlier [`Defs`] held them: from there up, the
-    /// innermost definition at or below a level may be another one.
+    /// The first place at which the definitions in force differ from
+    /// `before`, as an earlier [`Defs`] held them: from there on, the
+    /// innermost definition at or before a place may be another one.
     fn first_change(&self, before: &[(u32, u64)]) -> Option<u32> {
         let same = self
             .innermost
@@ -315,10 +324,12 @@ impl Defs {
         }
     }
 
-    /// The number of the innermost definition of a variable at or below a
-    /// level.
-    fn at_or_below(&self, level: Lvl) -> Option<u64> {
-        let past = self.innermost.partition_point(|(at, _)| *at <= level.0);
+    /// The number of the innermost definition of a local at or before a
+    /// place.
+    fn at_or_below(&self, place: usize) -> Option<u64> {
+        let past = self
+            .innermost
+            .partition_point(|(at, _)| *at as usize <= place);
         let (_, number) = self.innermost.get(past.checked_sub(1)?)?;
         Some(*number)
     }
@@ -415,15 +426,11 @@ impl Part {
     }
 
     /// Reads into the part each local born since and each one changed in
-    /// place, and each local at or above the lowest level whose definitions
+    /// place, and each local at or after the first place whose definitions
     /// in force changed since: a read of it may find another thing there.
     fn bring_up<'r>(&mut self, ctx: &mut Ctx<'_, 'r>, fact: bool, defs: &Defs) -> Elab<'r, ()> {
-        if let Some(level) = defs.first_change(&self.defs) {
-            let from = ctx
-                .locals()
-                .iter()
-                .position(|local| local.level.0 >= level)
-                .unwrap_or(ctx.locals_len());
+        if let Some(place) = defs.first_change(&self.defs) {
+            let from = (place as usize).min(ctx.locals_len());
             self.upto = self.upto.min(from);
             self.defs = defs.innermost.clone();
         }
@@ -465,6 +472,25 @@ impl Part {
             self.formers_of.insert(at, formers);
         }
         made
+    }
+
+    /// A local came into scope at `at`, in front of a statement: the places
+    /// from there on move one up, and it is read.
+    fn inserted(&mut self, at: usize) {
+        let up = |place: usize| if place >= at { place + 1 } else { place };
+        for places in self.by_former.values_mut() {
+            *places = places.iter().map(|place| up(*place)).collect();
+        }
+        self.formers_of = std::mem::take(&mut self.formers_of)
+            .into_iter()
+            .map(|(place, formers)| (up(place), formers))
+            .collect();
+        self.volatile = self.volatile.iter().map(|place| up(*place)).collect();
+        self.pending = self.pending.iter().map(|place| up(*place)).collect();
+        if self.upto > at {
+            self.upto += 1;
+            self.pending.insert(at);
+        }
     }
 
     /// The places of things of `former`, or of any former, in scope order.
@@ -513,6 +539,23 @@ impl Index {
         if self.valid {
             self.tokens.cut_at(len);
             self.facts.cut_at(len);
+        }
+    }
+
+    /// A local was put in front of a statement at `at`: the places after
+    /// it move, and it is read at the next read.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the places held.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::push_in_front`.
+    pub(crate) fn inserted(&mut self, at: usize) {
+        if self.valid {
+            self.tokens.inserted(at);
+            self.facts.inserted(at);
         }
     }
 
@@ -645,8 +688,8 @@ fn spent<'r>(ctx: &mut Ctx<'_, 'r>, at: usize) {
 /// [`crate::tokens::every_value`].
 pub(super) fn read<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    limit: usize,
-    after: Option<usize>,
+    limit: LocalsMark,
+    after: Option<LocalsMark>,
     fact: bool,
     wanted: Wanted,
 ) -> Elab<'r, Scan<'r>> {
@@ -667,9 +710,12 @@ pub(super) fn read<'r>(
 pub(super) fn read_from<'r>(
     ctx: &mut Ctx<'_, 'r>,
     from: usize,
-    (limit, after, fact): (usize, Option<usize>, bool),
+    (limit, after, fact): (LocalsMark, Option<LocalsMark>, bool),
     wanted: Wanted,
 ) -> Elab<'r, Scan<'r>> {
+    // The marks are read as places here, where the scope stands still.
+    let limit = ctx.mark_len(limit);
+    let after = after.map(|after| ctx.mark_len(after));
     let mut out = Scan::default();
     let first = match fact {
         true => 0,
@@ -764,7 +810,7 @@ fn under<'r>(
     if !local.kind.binds() {
         return Ok(None);
     }
-    let now = Under::at(ctx, defs, local.level);
+    let now = Under::at(ctx, defs, at);
     if let Some(kept) = ctx.kept(at).and_then(|kept| kept.of(fact))
         && kept.holds(ctx, now)
     {
@@ -776,7 +822,7 @@ fn under<'r>(
         return Ok(Some(kept));
     }
     let (value, defined) = match &local.kind {
-        LocalKind::Bound => (Value::var(local.level), false),
+        LocalKind::Bound => (Value::free(local.id), false),
         // A name the checker bound to a path is that path, which its own
         // local gives. A binding the core makes too took the value, so its
         // tokens are under it.
@@ -797,7 +843,7 @@ fn under<'r>(
     let ty = local.ty;
     let reads = ctx.cx().def_reads();
     let before = (Exactly::now(ctx), ctx.cx().metas().count());
-    let found = read_under(ctx, local.level, &value, &ty, held)?;
+    let found = read_under(ctx, local.id, &value, &ty, held)?;
     let through = ctx.cx().def_reads() != reads;
     // An unknown that is solved later may give the type a former, or a
     // field a class: what mentions none is kept under `now`. Anything else,
@@ -841,15 +887,14 @@ fn settled<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, value: Option<&Value<'r>>)
     if !known(ctx, ty) || value.is_some_and(|value| !known(ctx, value)) {
         return false;
     }
-    let depth = ctx.depth();
-    let defs: Vec<Value> = ctx.cx().defs_below(depth).into_values().collect();
+    let defs: Vec<Value> = ctx.cx().defs_below(Lvl(0)).into_values().collect();
     defs.iter().all(|def| known(ctx, def))
 }
 
 /// One read of a local and of the fields under it.
 fn read_under<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    root: Lvl,
+    root: LocalId,
     value: &Value<'r>,
     ty: &Value<'r>,
     held: Option<super::Held>,
@@ -905,7 +950,7 @@ fn still_so<'r>(ctx: &mut Ctx<'_, 'r>, at: usize, fact: bool, kept: &Walked<'r>)
         return false;
     };
     let value = match &local.kind {
-        LocalKind::Bound => Value::var(local.level),
+        LocalKind::Bound => Value::free(local.id),
         LocalKind::Defined(value) => *value,
         _ => return false,
     };
@@ -913,7 +958,7 @@ fn still_so<'r>(ctx: &mut Ctx<'_, 'r>, at: usize, fact: bool, kept: &Walked<'r>)
         true => None,
         false => held_of_local(local),
     };
-    let (root, ty) = (local.level, local.ty);
+    let (root, ty) = (local.id, local.ty);
     let left = ctx.cx().work_left();
     let found = read_under(ctx, root, &value, &ty, held);
     ctx.cx().set_work(left);
@@ -1051,7 +1096,7 @@ fn kept_answer<'r>(
     (asked, value): (Asked, Option<&Value<'r>>),
     read: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> bool,
 ) -> bool {
-    let now = Under::at(ctx, defs, local.level);
+    let now = Under::at(ctx, defs, at);
     let here = ctx
         .local(at)
         .is_some_and(|here| here.pushed() == local.pushed());
@@ -1125,7 +1170,7 @@ pub(crate) fn kept_fields<'r>(
     defs: &Defs,
     places: usize,
 ) -> Option<Rc<FieldsKept<'r>>> {
-    let now = Under::at(ctx, defs, local.level);
+    let now = Under::at(ctx, defs, at);
     let here = ctx.local(at)?;
     let kept = ctx.kept(at)?.fields.as_ref()?;
     (here.pushed() == local.pushed() && kept.places == places && kept.under == now)
@@ -1153,7 +1198,7 @@ pub(crate) fn keep_fields<'r>(
     places: usize,
     (facts, notes): (Vec<(String, Value<'r>, Value<'r>)>, Vec<String>),
 ) {
-    let under = Under::at(ctx, defs, local.level);
+    let under = Under::at(ctx, defs, at);
     if ctx
         .local(at)
         .is_none_or(|here| here.pushed() != local.pushed())
@@ -1193,7 +1238,7 @@ pub(crate) fn kept_fact<'r>(
     defs: &Defs,
     places: usize,
 ) -> Option<Rc<FactKept<'r>>> {
-    let now = Under::at(ctx, defs, local.level);
+    let now = Under::at(ctx, defs, at);
     let here = ctx.local(at)?;
     let kept = ctx.kept(at)?.fact.as_ref()?;
     (here.pushed() == local.pushed() && kept.places == places && kept.under == now)
@@ -1221,7 +1266,7 @@ pub(crate) fn keep_fact<'r>(
     places: usize,
     (value, ty): (Value<'r>, Value<'r>),
 ) -> Option<Rc<FactKept<'r>>> {
-    let under = Under::at(ctx, defs, local.level);
+    let under = Under::at(ctx, defs, at);
     let here = ctx.local(at)?;
     if here.pushed() != local.pushed() {
         return None;

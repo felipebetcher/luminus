@@ -78,8 +78,8 @@ impl<'r> Binders<'r> {
                 other => *other,
             };
             forced.push(match seen {
-                Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
-                    Value::Rigid(Head::Var(level), spine)
+                Value::Rigid(Head::Free(local), spine) if spine.is_empty() => {
+                    Value::Rigid(Head::Free(local), spine)
                 }
                 _ => *value,
             });
@@ -451,7 +451,7 @@ fn in_code<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, term: TermId) -> Elab<'r, ()
     if !erased && ctx.stands_in_code(expr) {
         return Ok(());
     }
-    if !lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)? {
+    if !lus_core::eval::gives_a_new_value(ctx.cx(), &Env::empty(), term, 0)? {
         return Ok(());
     }
     if erased {
@@ -887,10 +887,10 @@ fn match_with<'r>(
         // A positional binder of a former written with none is a variable
         // from here on: the binders after it stand under it.
         if left_out && leaving_out && binder.role == Role::Positional {
-            let level = ctx.push_bound(None, binder.name, ty, Some(Mark::Erased));
+            let local = ctx.push_bound(None, binder.name, ty, Some(Mark::Erased));
             terms.push(None);
-            metas.push(Value::var(level));
-            values.push(Value::var(level));
+            metas.push(Value::free(local));
+            values.push(Value::free(local));
             continue;
         }
         let asked = left_out && is_asked(binder, call);
@@ -1518,8 +1518,7 @@ fn requests<'r>(
             stands_for: *stands_for,
             node: *node,
             origin,
-            limit: ctx.locals_len(),
-            depth: ctx.depth(),
+            limit: ctx.mark(),
             builds: ctx.builds(),
             within: ctx.building().map(str::to_string),
             own: own.clone(),
@@ -1566,7 +1565,7 @@ fn pairs_before_requests<'r>(
         if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none() {
             continue;
         }
-        let depth = ctx.depth();
+        let depth = Lvl(0);
         let (cx, _) = ctx.core_mut();
         if !crate::unify::mentioned_metas(cx, depth, &ty)?.is_empty() {
             continue;
@@ -2020,7 +2019,7 @@ pub(crate) fn converts_as_is<'r>(
     other: &Value<'r>,
 ) -> Elab<'r, bool> {
     let at = lus_core::conv::ConvAt {
-        depth: ctx.depth(),
+        depth: Lvl(0),
         mode: lus_core::conv::ConvMode::Full,
         origin: Origin::CHECKER,
     };
@@ -2498,13 +2497,10 @@ fn type_of_default<'r>(
         let Ok(term) = ctx.quote(&value) else {
             return Ok(None);
         };
-        let depth = ctx.depth();
-        let mut locals = ctx.scope_locals();
-        let (cx, levels) = ctx.core_mut();
-        let Ok(term) = zonk(cx, depth, term) else {
+        let Ok(term) = zonk(ctx.cx_mut(), Lvl(0), term) else {
             return Ok(None);
         };
-        return Ok(type_of(cx, levels, &mut locals, term).ok());
+        return Ok(ctx.type_of(term).ok());
     }
     let mut locals = Locals::new(ctx.cx().region());
     for (before, binder) in list.iter().enumerate().take(at) {
@@ -2719,14 +2715,11 @@ fn array_parts<'r>(
     }
 }
 
-/// The types of the variables in scope, by level, as the class of a type
-/// reads them.
+/// The types of the binders the evaluator stands under where the call is,
+/// by level, as the class of a type reads them: the locals of the scope are
+/// read by name from the local context of the core.
 fn scope_types<'r>(ctx: &Ctx<'_, 'r>) -> Vec<Value<'r>> {
-    ctx.locals()
-        .iter()
-        .filter(|local| local.kind.binds())
-        .map(|local| local.ty)
-        .collect()
+    ctx.types_in_scope().to_vec()
 }
 
 /// One argument as the source wrote it: what it is, and where it stands among
@@ -2781,7 +2774,7 @@ fn waits_for_tokens<'r>(
     if !matches!(ty, Value::Pi(_, PiClass::Tracked)) {
         return Ok(false);
     }
-    let depth = ctx.depth();
+    let depth = Lvl(0);
     let (cx, _) = ctx.core_mut();
     Ok(!crate::unify::mentioned_metas(cx, depth, &ty)?.is_empty())
 }
