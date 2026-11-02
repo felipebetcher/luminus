@@ -667,7 +667,7 @@ fn keyed(ctx: &Ctx, term: TermId, under: u32, sought: &Sought<'_>) -> bool {
             .cx()
             .signature()
             .global(global)
-            .is_some_and(|decl| decl.body.is_some()),
+            .is_some_and(|decl| lus_core::watch::has_body(global, decl.body)),
         _ => false,
     }
 }

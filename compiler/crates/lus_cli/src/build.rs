@@ -154,7 +154,7 @@ fn compiled(
     clock: &mut Clock,
     err: &mut dyn Write,
 ) -> Result<(Clang, String), u8> {
-    let program = lowered(entry, target, clock, err)?;
+    let program = lowered(entry, target, settings.jobs, clock, err)?;
     // The C compiler is found first: the IR is written for the LLVM it has.
     let clang = found_clang(settings, err).ok_or(2u8)?;
     let ir = emitted(&program, target, attributes, &clang, err)?;
@@ -167,6 +167,7 @@ fn compiled(
 pub(crate) fn dump_rir(
     entry: &Entry,
     target: Option<Target>,
+    settings: &Settings,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
@@ -174,6 +175,7 @@ pub(crate) fn dump_rir(
     match lowered(
         entry,
         target.unwrap_or_else(default_target),
+        settings.jobs,
         &mut clock,
         err,
     ) {
@@ -191,6 +193,7 @@ pub(crate) fn dump_rir(
 fn lowered(
     entry: &Entry,
     target: Target,
+    jobs: usize,
     clock: &mut Clock,
     err: &mut dyn Write,
 ) -> Result<Program, u8> {
@@ -200,7 +203,7 @@ fn lowered(
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session);
+    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session, jobs);
     clock.lap("types and holes");
     let mut passes = lus_elab::passes::finish(&mut run, passed);
     passes.extend(declared_layouts(&session, &run));

@@ -597,7 +597,13 @@ fn timings_prints_the_time_of_each_phase_and_the_counts_to_standard_error() {
             "telescope binders the signature reaches",
             "metas",
             "scope nodes",
-            "name nodes"
+            "name nodes",
+            "bodies taken from processes",
+            "bodies made again in a process",
+            "bodies made by the run itself",
+            "statements the spine read again",
+            "waits for bodies",
+            "runs made again in order"
         ],
         "{err}"
     );

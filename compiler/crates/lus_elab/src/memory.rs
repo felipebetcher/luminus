@@ -4733,7 +4733,8 @@ fn top_address(ctx: &mut Ctx, expr: ExprId) -> Option<(Value, Value)> {
         return None;
     };
     let declared = ctx.cx().signature().global(id).is_some_and(|decl| {
-        decl.body.is_none() && decl.kind == lus_core::signature::GlobalKind::Extern
+        decl.kind == lus_core::signature::GlobalKind::Extern
+            && !lus_core::watch::has_body(id, decl.body)
     });
     if !declared || !matches!(pointee(ctx, &ty), Ok(Some(_))) {
         return None;
@@ -4891,7 +4892,8 @@ fn constant_named(ctx: &mut Ctx, expr: ExprId, named: bool) -> Option<GlobalId> 
     };
     // A forward declaration has no body either, and is no value yet.
     let defined = ctx.cx().signature().global(global).is_some_and(|decl| {
-        decl.body.is_some() || (named && decl.kind == lus_core::signature::GlobalKind::Extern)
+        lus_core::watch::has_body(global, decl.body)
+            || (named && decl.kind == lus_core::signature::GlobalKind::Extern)
     });
     if !defined || matches!(ctx.force(&ty), Ok(Value::Pi(..)) | Err(_)) {
         return None;

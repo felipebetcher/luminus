@@ -104,6 +104,7 @@ pub fn fill_actions(cx: &mut Cx, group: &[GlobalId]) -> Result<(), CoreError> {
             && !cx.signature().is_ghost(id)
             && !cx.signature().runs_in_checker(id)
             && !erased_by_type(cx, decl.ty)?;
+        crate::watch::body(id);
         bodies.extend(decl.body.filter(|_| open).map(|body| (id, body)));
     }
     close_over_group(
@@ -506,6 +507,7 @@ fn projected(
     let value = match store.term(base).ok_or(CoreError::BadId)? {
         Term::Global(id) => {
             let decl = signature.global(id).ok_or(CoreError::BadId)?;
+            crate::watch::body(id);
             match (decl.kind, decl.body) {
                 (GlobalKind::Def, Some(body)) if !signature.is_action(id) => body,
                 _ => return Ok(None),

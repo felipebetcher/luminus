@@ -271,6 +271,7 @@ fn globals_group(cx: &Cx, cycle: &[GlobalId]) -> Result<Group, CoreError> {
     for &id in cycle {
         let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
         let (name, ty) = (decl.name, decl.ty);
+        crate::watch::body(id);
         let Some(body) = decl.body else {
             continue;
         };

@@ -30,6 +30,7 @@ use crate::term::{Binder, Form, Term};
 /// `lus_elab::top::universe_cycle`.
 pub fn check_group(cx: &Cx, levels: &mut LevelGraph, group: &[GlobalId]) -> Result<(), CoreError> {
     for &id in group {
+        crate::watch::body(id);
         let Some(body) = cx.signature().global(id).and_then(|decl| decl.body) else {
             continue;
         };

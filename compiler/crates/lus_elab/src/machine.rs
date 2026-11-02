@@ -3154,7 +3154,10 @@ fn build_parts<'s>(
     let plain = plain_item(ctx, function);
     let checked = plain
         .and_then(|item| ctx.global_of_item(item))
-        .and_then(|global| ctx.cx().signature().global(global))
+        .and_then(|global| {
+            lus_core::watch::body(global);
+            ctx.cx().signature().global(global)
+        })
         .is_some_and(|decl| decl.body.is_some());
     if seen.len() < awaits.len() || entries.len() < loops.len() || !checked {
         return Err(match plain {
@@ -3354,7 +3357,10 @@ fn slots_by_callee(ctx: &Ctx, seen: &BTreeMap<usize, Rc<Seen>>) -> BTreeMap<usiz
 fn performed(ctx: &Ctx, function: ExprId, level: u32, argument: usize) -> Elab<Vec<(TermId, u32)>> {
     let body = plain_item(ctx, function)
         .and_then(|item| ctx.global_of_item(item))
-        .and_then(|global| ctx.cx().signature().global(global))
+        .and_then(|global| {
+            lus_core::watch::body(global);
+            ctx.cx().signature().global(global)
+        })
         .and_then(|decl| decl.body);
     let Some(body) = body else {
         return Ok(Vec::new());
@@ -3510,7 +3516,10 @@ fn failed_before(ctx: &Ctx, function: ExprId, part: Part) -> Option<crate::items
         };
         let no_body = ctx
             .global_of_item(item)
-            .and_then(|global| ctx.cx().signature().global(global))
+            .and_then(|global| {
+                lus_core::watch::body(global);
+                ctx.cx().signature().global(global)
+            })
             .is_some_and(|decl| decl.body.is_none());
         (ctx.is_absent(item) || no_body).then_some(item)
     })
@@ -8020,19 +8029,21 @@ impl Lowering<'_, '_, '_, '_> {
         // by, a function to the type: the same equation.
         let is_eq = |head: TermId| match store.term(head) {
             Some(Term::TypeCon(id)) => builtins.type_con(Known::PreludeEq) == Some(id),
-            Some(Term::Global(id)) => cx
-                .signature()
-                .global(id)
-                .and_then(|decl| decl.body)
-                .and_then(|body| match store.term(body) {
-                    Some(Term::Lam(_, inner)) => store.term(inner),
-                    other => other,
-                })
-                .is_some_and(|inner| {
-                    matches!(inner, Term::App(head, _)
+            Some(Term::Global(id)) => {
+                lus_core::watch::body(id);
+                cx.signature()
+                    .global(id)
+                    .and_then(|decl| decl.body)
+                    .and_then(|body| match store.term(body) {
+                        Some(Term::Lam(_, inner)) => store.term(inner),
+                        other => other,
+                    })
+                    .is_some_and(|inner| {
+                        matches!(inner, Term::App(head, _)
                     if matches!(store.term(head), Some(Term::TypeCon(found))
                         if builtins.type_con(Known::PreludeEq) == Some(found)))
-                }),
+                    })
+            }
             _ => false,
         };
         match store.term(head) {

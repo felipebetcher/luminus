@@ -235,6 +235,7 @@ metavariables and the side tables.
 | `pub` signatures name `pub` things | `pub_signature` |
 | The passes over the core, driven a module at a time, and their errors | `passes` |
 | Errors to diagnostics, the dumps | `error`, `closest`, `print`, `dump` |
+| Bodies made by processes forked from the run, the memory they hand back in | `parallel`, `process`, `shared` |
 
 **Implicit arguments.** Whether a binder is implicit is read off the text of
 the signature, never off what unification found, so a call is written the
@@ -328,6 +329,47 @@ signature reaches of what it made (`TermStore::cut_back`, `Tail`,
 its holes keep where they are and which unknown, and the unknowns let go of
 their environments. A run whose reader reads the unknowns or the sites of
 holes after it, as tests do, keeps the store whole.
+
+**Bodies made in processes** (`parallel`, with `$LUS_JOBS` past 0 on the
+command line's run, on a Unix whose `lus` allocator takes the slots of
+`shared`). The run reads every item of every module once, in order, as the
+spine: a definition whose type is written before its body stops once its
+global has its type (`Ctx::set_declarations_only`), as a forward declaration
+does. The spine makes whole every other item, a value that is no function,
+and a definition shorter than 800 bytes. A name of the library and a type
+former that a forward declaration stood for it makes whole only once every
+body before them is in, since what is made before them never sees them. A
+global the spine declared and whose body is still to come is watched
+(`lus_core::watch`): evaluation reads it stuck, as a forward declaration,
+and notes the read. A statement of the spine that read such a body is taken
+back from its checkpoint, the spine waits for that body, and reads the
+statement again. What it read of whether such a global has a body or is an
+action is checked when the body comes in; one that turns out wrong has the
+run made again in order.
+
+The spine gives the declared items to `$LUS_JOBS` processes forked from it,
+8 at a time, and declares at most 16 items ahead when none is free. A
+process sees each item before its batch as the spine left it, and each item
+from its batch on as the run in order does. It gives each item of its
+batch its body over the declaration, with the name of that item no forward
+declaration (`Ctx::set_over_own_declaration`), notes every read of a body
+still to come and of a body made in the batch, and builds what it made in
+its slot of shared memory: the store past the fork, cut back to what the
+signature reaches, and the names, strings, origins, levels and what each
+item left. The run takes the batches in order once the spine cannot go on.
+An item whose reads all hold, a read of a body made in the batch holding
+where the run took that body too, is written into the store with each id
+the process made read as the run's (`Tail::term_into`, `Remap`). One whose
+reads do not hold is made again in a process forked once every body before
+it is in, and the rest of its batch waits behind it and is read again. One
+made so already, one that made a global, a type former or a constructor,
+and one where no process can be had, the run makes itself. A body made
+there that made a global or a type former put it past what the spine
+declared since, and has the run made again in order too. When and where the run takes a batch, and
+what each process is given, follow from the counts of items alone, never
+from time, so a run is the same each time. The run hands the kernel each
+module so far up to the first item that is not final, and each module whole
+once its last item is.
 
 **Holes.** A hole reads its hypotheses where the `_` is written. It is
 decided at the end of the definition, so that unification fixes its type
@@ -690,7 +732,10 @@ is not final, and no cycle reaches past it. On such a piece the passes run
 (`lus_elab::passes::part`), the terms added since the piece before are
 copied to the kernel's thread with the signature and the tables of the
 passes (`TermStore::delta_since`, `StoreCopy::apply`), and the kernel
-checks the piece there (`lus_kernel::Checking`). A piece is cut at the end
+checks the piece there (`lus_kernel::Checking`). With `$LUS_X_THREADS` past
+1, as many kernels check each piece on threads of their own, each the
+globals `lus_kernel::share` deals it, and at the end their level graphs are
+read as one. A piece is cut at the end
 of each module, and inside one once the store has grown by 32,768 nodes
 since the last: each costs a copy of the signature.
 What no global reaches and the levels are checked once, at the end. The
@@ -704,7 +749,8 @@ where the copy holds it, marked by the high bit of its first place; a
 copy asked for what it does not hold notes it.
 The thread's answer counts only on a run with no error, when each copy was
 a prefix of the core at the end (no list cut back or node overwritten
-below it, each signature `extends` the one before), the signature and the
+below it, each signature `extends` the one before on every global checked
+so far, since one past them may get its body later), the signature and the
 tables at the end are the last ones sent, the run was not made again from
 the start, and the kernel refused nothing there and asked the copy for
 nothing it does not hold. Otherwise the kernel runs
@@ -991,7 +1037,10 @@ these ten lines on standard error and ends with status 2; there is no
 |---|---|---|
 | `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
 | `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
-| `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match` and the ones kept, token requests and the candidates compared, goals asked and the ones remembered, scopes read, holes decided at the end of a definition, hypotheses read into a problem of 3.1, atoms compared by conversion, goals read under every hypothesis after the rings, unfoldings; and at the end of the run the terms, argument entries and telescope binders of the store and those the signature reaches, the unknowns, the scope nodes and the name nodes. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
+| `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match` and the ones kept, token requests and the candidates compared, goals asked and the ones remembered, scopes read, holes decided at the end of a definition, hypotheses read into a problem of 3.1, atoms compared by conversion, goals read under every hypothesis after the rings, unfoldings; and at the end of the run the terms, argument entries and telescope binders of the store and those the signature reaches, the unknowns, the scope nodes and the name nodes; and what processes made of the run
+(`$LUS_JOBS`, 3.3): bodies taken from processes, bodies made again in a
+process, bodies made by the run itself, statements the spine read again,
+waits for bodies, and runs made again in order. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
 | `--target` | `check`, `build`, `dump core`, `dump rir` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the other dumps take the default |
 | `--no-attributes` | `build` | No fact a proof gave reaches LLVM |
 | `--emit-ir` | `build` | Keeps the LLVM IR as `OUT.ll` |
@@ -1012,6 +1061,11 @@ when a signal killed it. On a machine that is neither target `lus run` is
 status 2. A dump prints what one phase made on standard output and the
 diagnostics on standard error; `dump core` elaborates and `dump rir` lowers
 for `--target`, else the default target.
+
+`$LUS_JOBS`, a number, is how many processes make the bodies of the
+definitions beside `check`, `build`, `run` and `dump rir` (3.3); unset, 0
+or no number, the run makes each itself. What the command prints is the
+same either way, but for the counts of `--timings`.
 
 | Status | Meaning |
 |---|---|

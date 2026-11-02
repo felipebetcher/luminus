@@ -1951,7 +1951,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             return Ok(Sym::constant(Class4::Many));
         }
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
-        if decl.body.is_some() {
+        if crate::watch::has_body(id, decl.body) {
             // A definition that never unfolds is a call that does not reduce.
             let declared = self.declared(id, spine, rec)?;
             return Ok(declared.unwrap_or_else(|| self.taken(Class4::One)));

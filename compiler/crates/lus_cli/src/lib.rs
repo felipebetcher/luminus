@@ -24,7 +24,7 @@ use lus_diag::codes;
 use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::json::quoted;
 use lus_diag::source::SourceMap;
-use lus_elab::top::{Elaboration, elaborate};
+use lus_elab::top::{Elaboration, MadeAhead, elaborate};
 use lus_elab::{
     DiskFiles, ModuleState, Overlay, Session, collect, load, root_clash, target_module,
 };
@@ -65,6 +65,10 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     run_with(args, Settings::from_env(), out, err)
 }
 
+/// The variable that says how many processes make the bodies of the
+/// definitions (`lus_elab::top::elaborate_each`).
+pub const JOBS_VARIABLE: &str = "LUS_JOBS";
+
 /// What the environment tells the command. The process environment is one for
 /// every test of a binary, so it is read once, in [`run`], and handed down.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
@@ -72,6 +76,9 @@ pub struct Settings {
     /// The C compiler that `$LUS_CLANG` names, if it names one. With none,
     /// `clang` is looked for on the path.
     pub clang: Option<std::ffi::OsString>,
+    /// How many processes `$LUS_JOBS` asks to make the bodies of the
+    /// definitions beside the run: none when it is not a number.
+    pub jobs: usize,
 }
 
 impl Settings {
@@ -79,6 +86,10 @@ impl Settings {
     pub fn from_env() -> Settings {
         Settings {
             clang: std::env::var_os(lus_backend::driver::CLANG_VARIABLE),
+            jobs: std::env::var(JOBS_VARIABLE)
+                .ok()
+                .and_then(|jobs| jobs.parse().ok())
+                .unwrap_or(0),
         }
     }
 }
@@ -172,7 +183,9 @@ fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn
         Command::Check(check) => check_files(&check, settings, out, err),
         Command::Build(what) => build::build(&what, &settings, err),
         Command::Run(running) => build::run(&running, &settings, out, err),
-        Command::Dump(Dump::Rir(entry, target)) => build::dump_rir(&entry, target, out, err),
+        Command::Dump(Dump::Rir(entry, target)) => {
+            build::dump_rir(&entry, target, &settings, out, err)
+        }
         Command::Dump(Dump::Tokens(file)) => dump_file(OneFile::Tokens, &file, out, err),
         Command::Dump(Dump::Ast(file)) => dump_file(OneFile::Tree, &file, out, err),
         Command::Dump(Dump::Modules { roots, paths }) => dump_modules(&roots, &paths, out, err),
@@ -298,7 +311,7 @@ enum OneFile {
 /// `lus check`: finds the modules of the run, names their top level, checks
 /// the types of every definition, runs the kernel on those with no error,
 /// and prints the diagnostics to standard output in the order of the modules.
-fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+fn check_files(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut clock = Clock::new();
     let target = check.target.unwrap_or_else(build::default_target);
     let session = session_of(&check.roots, &check.paths, target);
@@ -306,7 +319,7 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session);
+    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session, settings.jobs);
     clock.lap("types and holes");
     // A hole the checker could not decide is the error of the definition it
     // stands in (`lang.md` section 3), so it is already among the errors of
@@ -322,7 +335,7 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     clock.lap("output");
     if check.timings {
         clock.write(err);
-        write_counts(err, run.ctx());
+        write_counts(err, run.ctx(), run.made_ahead());
     }
     // What the command makes goes to standard output, and that is what was
     // not checked as much as the errors. Only the count is left on standard
@@ -343,8 +356,9 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
 /// One line for each count of the work of the elaborator, and for the
 /// unfoldings of the evaluator: counts, so that one program gives one
 /// answer on every machine, and a change to the checker is read as fewer
-/// of something.
-fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
+/// of something. What processes made of the run is the same on every
+/// machine for one count of them (`$LUS_JOBS`).
+fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx, ahead: MadeAhead) {
     // What the signature reaches is what a later reader can still read;
     // the rest of the store is what the run kept and needs no more.
     let roots = pipeline::roots_of_all(ctx.cx().signature());
@@ -393,6 +407,15 @@ fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
         ("metas", u64::from(ctx.cx().metas().count())),
         ("scope nodes", u64::from(ctx.cx().metas().scope_count())),
         ("name nodes", u64::from(ctx.cx().name_count())),
+        ("bodies taken from processes", u64::from(ahead.taken)),
+        ("bodies made again in a process", u64::from(ahead.again)),
+        ("bodies made by the run itself", u64::from(ahead.here)),
+        (
+            "statements the spine read again",
+            u64::from(ahead.read_again),
+        ),
+        ("waits for bodies", u64::from(ahead.waited)),
+        ("runs made again in order", u64::from(ahead.in_order)),
     ];
     for (name, count) in lines {
         let _ = writeln!(err, "count {name}: {count}");
@@ -500,10 +523,11 @@ fn kernel(
 /// `lus_elab::passes::finish`.
 fn elaborate_beside_kernel(
     session: &Session,
+    jobs: usize,
 ) -> (Elaboration<'_>, lus_elab::passes::Passed, Pipeline) {
     let mut pipeline = Pipeline::start();
     let mut passed = lus_elab::passes::Passed::default();
-    let run = lus_elab::top::elaborate_each(session, &mut |run, so_far, whole| {
+    let run = lus_elab::top::elaborate_each(session, jobs, &mut |run, so_far, whole| {
         if !pipeline.wants(run, whole) {
             return;
         }

@@ -1023,7 +1023,7 @@ fn instances_of(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<String>> {
         let Some(decl) = ctx.cx().signature().global(id).copied() else {
             continue;
         };
-        if decl.body.is_none() {
+        if !lus_core::watch::has_body(id, decl.body) {
             continue;
         }
         let Some(item) = ctx.item_of_global(id) else {

@@ -28,7 +28,9 @@
 //! - the run ends with no error, since the kernel runs on no other;
 //! - every copy was a prefix of the core at the end: no list of the store
 //!   was cut back and no node overwritten below a copy, and each signature
-//!   extends the one before (`Signature::extends`);
+//!   extends the one before on every global checked so far
+//!   (`Signature::extends_up_to`): a global declared ahead of its body, past
+//!   them, may get its body later, and nothing checked mentions it;
 //! - the signature and the tables of the passes at the end are the last
 //!   ones sent;
 //! - the run was not made again from the start, and the globals and the
@@ -426,7 +428,16 @@ impl Copy {
             mains,
         } = module;
         // Before the first global is checked, nothing read can have changed.
-        let kept = self.globals.is_empty() || signature.extends(&self.signature);
+        // A global past the ones checked may have been declared ahead of its
+        // definition, and given its body since: no global checked mentions
+        // it.
+        let checked = self
+            .globals
+            .iter()
+            .map(|global| global.index() as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let kept = self.globals.is_empty() || signature.extends_up_to(&self.signature, checked);
         if !kept || !self.store.apply(delta) {
             return None;
         }
@@ -601,7 +612,7 @@ later = function (b: Bit) -> Bit { b };
         like: &str,
     ) -> (Elaboration<'s>, Vec<Diagnostic>) {
         let mut passed = passes::Passed::default();
-        let mut run = elaborate_each(session, &mut |run, so_far, whole| {
+        let mut run = elaborate_each(session, 0, &mut |run, so_far, whole| {
             swap_type(session, run, so_far, of, like);
             if !pipeline.wants(run, whole) {
                 return;
@@ -706,7 +717,7 @@ later = function (b: Bit) -> Bit { b };
         let mut pipeline = Pipeline::start_with(0);
         let mut passed = passes::Passed::default();
         let mut pieces: Vec<Declared> = Vec::new();
-        let mut run = elaborate_each(&session, &mut |run, so_far, whole| {
+        let mut run = elaborate_each(&session, 0, &mut |run, so_far, whole| {
             if let Some(piece) = passes::part(run, &mut passed, so_far, whole) {
                 pieces.push(piece);
                 pipeline.left(&session, run, &piece);
